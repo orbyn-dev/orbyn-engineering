@@ -2,6 +2,8 @@ import { memo, type CSSProperties } from "react";
 import { useUi } from "../../../product/state/ui";
 import "./botFaces.css";
 import "./styles/babyFounder.css";
+import "./botFacesReactions.css";
+import { resolveBotReaction } from "./reactions";
 import { useFaceMotion } from "./useFaceMotion";
 import { motionPhase } from "./phase";
 import { DEFAULT_BOT_FACE_STYLE } from "./styles/meta";
@@ -39,7 +41,16 @@ export const BotFace = memo(function BotFace({
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");
 
-  const root = useFaceMotion(isAnimated && resolvedAnimMode !== "off" && size > 24, state, reaction);
+  // W7 reactions are canonical (verified, failure, handoff...); legacy names (success, look-up,
+  // focus, send, receive) are mapped before the style components see the event.
+  const resolvedReaction = resolveBotReaction(reaction);
+  const faceReaction = resolvedReaction && reaction ? { ...reaction, kind: resolvedReaction.kind } : undefined;
+  const root = useFaceMotion(
+    isAnimated && resolvedAnimMode !== "off" && size > 24,
+    state,
+    reaction,
+    size > 24,
+  );
   const meta = role === "custom" ? null : ROLE_META[role];
   const headFill = color ?? (meta ? meta.colorVar : "var(--color-primary)");
 
@@ -81,7 +92,7 @@ export const BotFace = memo(function BotFace({
               state,
               color,
               variant,
-              reaction,
+              reaction: faceReaction,
             })}
           </g>
         </svg>

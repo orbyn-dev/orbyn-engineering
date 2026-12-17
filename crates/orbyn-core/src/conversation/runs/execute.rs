@@ -218,6 +218,13 @@ impl RunManager {
             return Ok(());
         }
         let root = self.workspace.root()?;
+        let library = if Path::new(&thread.cwd) == root {
+            root.clone()
+        } else {
+            self.skills
+                .overlay_library()
+                .map_or_else(|| root.clone(), |(root, _)| root)
+        };
         let checkout = if Path::new(&thread.cwd) == root {
             root.clone()
         } else {
@@ -266,7 +273,7 @@ impl RunManager {
             run_id: String::new(),
             thread_id: thread.id.clone(),
             cwd: warm_start.0,
-            library: root,
+            library,
             // A warm process's folder is made when it starts, so it cannot hold this
             // run's copy; a run that needs the device-local skills starts fresh.
             local_skills: None,
@@ -281,12 +288,12 @@ impl RunManager {
             options: chosen.options,
             resume: self.store.engine_session(&thread.id)?,
             mcp_url: Some(url.clone()),
-            // Under the runs folder, so a confined worker cannot read the token file the
-            // process writes there, and a start-up sweep removes it if the core dies.
+            // Under the runs folder, so a confined worker cannot read the token file it writes.
             run_dir: self
                 .runs_dir
                 .join(format!("warm-{}", crate::util::new_id())),
             confine: None,
+            server_url: None,
             crew_task: None,
             result_schema: None,
             attachments: Vec::new(),

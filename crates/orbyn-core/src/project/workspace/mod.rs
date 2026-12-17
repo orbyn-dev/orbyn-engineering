@@ -6,6 +6,7 @@
 mod boundary;
 mod ops;
 mod provision;
+mod skills_overlay;
 mod status;
 
 #[cfg(test)]
@@ -68,6 +69,9 @@ pub(super) struct WorkspaceState {
 pub struct Workspace {
     pub(super) store: Arc<Store>,
     pub(super) data_dir: PathBuf,
+    /// Validated skill-library revisions shared with `SkillService`; workspace updates,
+    /// upgrades and rollbacks publish through it before the live root moves.
+    pub(super) skill_library: Arc<crate::tools::skills_refresh::SkillLibraryStore>,
     pub(super) default_url: String,
     /// The folder of the library snapshot that ships with the app.
     pub(super) bundle: Option<PathBuf>,
@@ -80,6 +84,8 @@ pub struct Workspace {
     pub(super) library_access: tokio::sync::RwLock<()>,
     #[cfg(test)]
     pub(super) replacement_ready: tokio::sync::Notify,
+    #[cfg(test)]
+    pub(super) fail_next_rollback_reset: AtomicBool,
     pub(super) upgrade_wake: tokio::sync::Notify,
     pub(super) idle_poll: std::time::Duration,
     pub(super) state: RwLock<Option<WorkspaceState>>,
@@ -113,9 +119,13 @@ impl Workspace {
         let state = store
             .setting(STATE_KEY)?
             .and_then(|text| serde_json::from_str(&text).ok());
+        let skill_library = Arc::new(crate::tools::skills_refresh::SkillLibraryStore::open(
+            &data_dir,
+        ));
         Ok(Self {
             store,
             data_dir,
+            skill_library,
             default_url,
             bundle,
             upgrading: tokio::sync::Mutex::new(()),
@@ -123,6 +133,8 @@ impl Workspace {
             library_access: tokio::sync::RwLock::new(()),
             #[cfg(test)]
             replacement_ready: tokio::sync::Notify::new(),
+            #[cfg(test)]
+            fail_next_rollback_reset: AtomicBool::new(false),
             upgrade_wake: tokio::sync::Notify::new(),
             idle_poll: provision::idle_poll(),
             state: RwLock::new(state),

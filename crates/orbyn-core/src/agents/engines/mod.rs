@@ -16,7 +16,7 @@ pub use lifecycle::{install, maintenance, notice, outcomes, probe, start_issue, 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use orbyn_contracts::{AuthState, CustomEngine, EngineTier, InstallerKind};
@@ -69,6 +69,11 @@ pub struct EngineConfig {
     pub engine_host: Option<crate::agents::driver::host::HostConfig>,
     /// Where Option B per-instance Cursor browser auth files live (`<data_dir>/cursor-auth`).
     pub cursor_auth_dir: Option<PathBuf>,
+    /// The bundled DeepSeek Harness runtime folder this package ships, from
+    /// `ORBYN_DEEPSEEK_RUNTIME` (`deepseek` in the app resources). `None` means this
+    /// build ships no runtime, so DeepSeek is not offered at all; `Some` always uses
+    /// that folder and never PATH.
+    pub deepseek_runtime: Option<PathBuf>,
 }
 
 impl Default for EngineConfig {
@@ -85,13 +90,21 @@ impl Default for EngineConfig {
             approval_timeout: crate::app::DEFAULT_APPROVAL_TIMEOUT,
             engine_host: None,
             cursor_auth_dir: None,
+            deepseek_runtime: std::env::var_os("ORBYN_DEEPSEEK_RUNTIME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
         }
     }
 }
 
+/// On-demand variant probe answers, keyed by (connection, model), with the time they ran.
+type VariantProbes = HashMap<(String, String), (Option<orbyn_contracts::ModelOption>, Instant)>;
+
 pub struct EngineManager {
     store: Arc<Store>,
     credentials: Mutex<crate::credentials::Credentials>,
+    /// Per-instance keychain secrets, released to a spawn only while their endpoint binding matches.
+    instance_secrets: Mutex<crate::credentials::InstanceSecrets>,
     terminals: Arc<TerminalManager>,
     http: reqwest::Client,
     config: EngineConfig,
@@ -116,6 +129,11 @@ pub struct EngineManager {
     changes: tokio::sync::watch::Sender<u64>,
     /// The last good list of each engine, for checks that cannot wait for an engine.
     known_models: Mutex<HashMap<String, EngineModels>>,
+    /// On-demand model variant probes, keyed by (connection, model), with the time they ran.
+    /// Bounded and time-limited; cleared when an engine set, update or sign-in changes.
+    variant_probes: Mutex<VariantProbes>,
+    /// Serializes on-demand probes so a burst of reads never fans out into many ACP processes.
+    probe_gate: tokio::sync::Mutex<()>,
     /// The same lists on disk, so a restart keeps what the engine last said.
     catalog: CatalogCache,
     /// Processes started ahead of each thread's next turn, by thread.
@@ -209,6 +227,9 @@ impl EngineManager {
             credentials: Mutex::new(crate::credentials::Credentials::system(
                 crate::credentials::default_service(),
             )),
+            instance_secrets: Mutex::new(crate::credentials::InstanceSecrets::system(
+                crate::credentials::default_instance_env_service(),
+            )),
             terminals,
             http,
             config,
@@ -235,6 +256,8 @@ impl EngineManager {
                 *old == new
             }),
             known_models: Mutex::new(HashMap::new()),
+            variant_probes: Mutex::new(HashMap::new()),
+            probe_gate: tokio::sync::Mutex::new(()),
             changes: tokio::sync::watch::channel(0).0,
         }
     }
@@ -248,6 +271,20 @@ impl EngineManager {
     #[cfg(feature = "test-support")]
     pub(crate) fn set_credentials(&self, credentials: crate::credentials::Credentials) {
         *lock(&self.credentials) = credentials;
+    }
+
+    /// Uses the same keychain backend and instance-secret service as the Core's credential store.
+    pub(crate) fn with_instance_secrets(
+        self,
+        secrets: crate::credentials::InstanceSecrets,
+    ) -> Self {
+        *lock(&self.instance_secrets) = secrets;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn set_instance_secrets(&self, secrets: crate::credentials::InstanceSecrets) {
+        *lock(&self.instance_secrets) = secrets;
     }
 
     pub(crate) fn credentials(&self) -> crate::credentials::Credentials {
@@ -278,6 +315,9 @@ impl EngineManager {
             return Err(crate::error::CoreError::Invalid(format!(
                 "{engine_id} is not a Codex engine."
             )));
+        }
+        if let Some(program) = self.executable_override_for(engine_id, "codex")? {
+            return Ok(program);
         }
         let instance_program = self
             .instances()?

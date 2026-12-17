@@ -269,7 +269,8 @@ async fn create_thread_custom_naming_skips_an_engine_that_cannot_one_shot() {
     let dir = TempDir::new();
     let (record, options) = one_shot_options(&dir, "release/should-not-be-used");
     let (service, project, _repo) = project(&dir, options).await;
-    // Terminal drivers support neither writing nor one-shot prompts.
+    // A terminal engine has no one-shot or writing path: the driver says so before any model
+    // lookup or usage audit. (ACP engines, custom ones included, now answer one-shot prompts.)
     let (status, body) = service
         .send(
             "/api/engines/custom",

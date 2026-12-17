@@ -68,6 +68,8 @@ impl RunManager {
             in_flight_tools: InFlightTools::default(),
             last_step: LastStepTracker::default(),
             is_compact,
+            usage_sequence: 0,
+            last_usage_fingerprint: None,
         };
         let early_outcome = if is_compact {
             let compacting = AgUiEvent::Custom {
@@ -309,9 +311,10 @@ impl RunManager {
         events: Vec<AgUiEvent>,
     ) -> Option<EngineOutcome> {
         for event in events {
-            // Only the service may attest a skill read or a prepared/included plan.
+            // Only the service may attest a skill read, context, plan, attachment block or
+            // monitoring notice delivery/clearance record.
             if matches!(&event, AgUiEvent::Custom { name, .. } if matches!(name.as_str(),
-                "skill.loaded" | "skill.partial" | "session_plan.prepared" | "session_plan.included"))
+                "skill.loaded" | "skill.partial" | "skill.unavailable" | "skill.inventory" | "context.injection" | "session_plan.prepared" | "session_plan.included" | "crew.monitoring" | "crew_attachments" | "crew.plan_restore"))
             {
                 continue;
             }

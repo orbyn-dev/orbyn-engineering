@@ -29,6 +29,8 @@ export interface BotSessionPanelProps {
   helpers?: readonly FlowSubagentRow[];
   toolCalls?: readonly BotToolCallItem[];
   onStop?: (botId: string) => void;
+  /** Refresh the thread's bot summaries after a direct message acknowledgment. */
+  onRefreshBots?: () => void;
   onViewDiff?: () => void;
 }
 

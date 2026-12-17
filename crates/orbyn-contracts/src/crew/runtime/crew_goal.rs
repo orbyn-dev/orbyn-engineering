@@ -16,13 +16,37 @@ pub struct CrewGoalPlan {
 }
 
 wire! {
+/// One goal plan step. The template fields are optional: an ordinary `action="plan", steps` plan
+/// omits them, while a plan started from a saved workflow carries the workflow's role, review
+/// gate, check definition and substituted prompt template alongside the plan fields.
 #[serde(deny_unknown_fields)]
+#[derive(Default)]
 pub struct CrewGoalStep {
     pub id: String,
     pub title: String,
     /// work, check, review or delivery.
     pub kind: String,
     pub depends_on: Vec<String>,
+    /// The workflow role this step expects (`lead` only for delivery).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub role: Option<crate::crew::CrewWorkflowRole>,
+    /// True for an independent review gate; omitted when false so ordinary plans keep their JSON.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub review: bool,
+    /// `independent` for a review step; omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub review_kind: Option<String>,
+    /// The workflow's check definition on a check step; omitted on ordinary plans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub check: Option<crate::crew::CrewWorkflowCheck>,
+    /// The workflow's prompt template with `{objective}` substituted; omitted without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prompt_template: Option<String>,
 }
 }
 

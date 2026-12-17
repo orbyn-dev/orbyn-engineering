@@ -282,7 +282,7 @@ async fn ready_team_thread_hides_legacy_crew_route_and_directs_crew_delegate() {
                 face_color: "#22C55E".into(),
                 provider: "codex".into(),
                 model: "default".into(),
-                effort: BotEffort::Medium,
+                effort: BotEffort::Default,
                 worktree_isolated: false,
                 enabled: true,
                 skill_profile: None,

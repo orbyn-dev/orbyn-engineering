@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
+use super::status::revision_of;
 use super::{CLONE_SYMLINKS, Workspace, WorkspaceState, upstream_of, validate_library};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -75,6 +76,7 @@ impl Workspace {
     async fn keep_found_library(&self, root: PathBuf) -> Result<()> {
         let tracked = upstream_of(&root).await.is_some();
         let origin = git(&root, &["remote", "get-url", "origin"]).await;
+        self.clear_skill_library_overlay()?;
         self.save(WorkspaceState {
             root,
             adopted: false,
@@ -111,6 +113,7 @@ impl Workspace {
         // State first: a crash here reads as a library that went missing, and a
         // finished folder never exists with nothing saying what it is.
         trace_phase("snapshot.state", "begin");
+        self.clear_skill_library_overlay()?;
         self.save(WorkspaceState {
             root: root.to_path_buf(),
             adopted: false,
@@ -212,6 +215,17 @@ impl Workspace {
             Err(_) => return Err(CoreError::Git("The clone took too long.".into())),
         };
         validate_library(&staging.0).await?;
+        // Publish the clone's commit as a validated revision before the swap. A strict
+        // validation failure refuses the upgrade and leaves the snapshot and any current
+        // overlay revision untouched. The wait loop below still keeps the root move
+        // behind active runs, while new assignments can read the new revision and old
+        // pins keep reading the snapshot's generation.
+        let commit = text(&git(&staging.0, &["rev-parse", "HEAD"]).await?)
+            .trim()
+            .to_owned();
+        let previous = revision_of(&state).await?;
+        self.publish_skill_library_staging(&staging.0, &commit, &state.root, Some(&previous))
+            .await?;
         loop {
             #[cfg(test)]
             self.replacement_ready.notify_one();

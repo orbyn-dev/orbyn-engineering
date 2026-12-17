@@ -174,6 +174,10 @@ pub struct ThreadChannelHandoff {
     pub task_id: String,
     pub sender_bot_id: String,
     pub recipient_bot_id: String,
+    /// The attempt/task id the handoff belongs to; passed explicitly for motion triggers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub attempt_id: Option<String>,
 }
 }
 

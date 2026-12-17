@@ -83,7 +83,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
       <div className="set-back">
         <NativeButton size="sm" variant="ghost" icon={<ChevronLeft size={13} strokeWidth={1.5} aria-hidden />} onClick={onBack}>Providers</NativeButton>
         <ProviderLogo engine={engine} size={16} decorative />
-        <h2 className="set-back-title">{engine.name}</h2>
+        <h2 className="set-back-title" tabIndex={-1}>{engine.name}</h2>
         {zeroKey ? <span className="sub mono" title="DeepSeek Harness (dsh) over ACP">dsh · ACP</span> : null}
         {preview ? <StatusPill tone="preview" label="Preview" /> : null}
         {instance && !opencode ? <NativeButton size="sm" className="set-back-end" onClick={onEdit}>Edit</NativeButton> : null}

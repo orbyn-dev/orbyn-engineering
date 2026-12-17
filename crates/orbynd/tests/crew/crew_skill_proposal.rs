@@ -251,11 +251,67 @@ async fn an_approved_local_skill_is_found_and_loaded_through_the_mcp_tools() {
     assert_eq!(rows[0]["thread_id"], second);
     let run = rows[0]["run_id"].as_str().unwrap();
     let receipt = &rows[0]["event"]["value"];
-    assert_eq!(receipt.as_object().unwrap().len(), 4);
+    // The receipt carries identity and delivered-vs-original evidence only: no content.
+    let fields: std::collections::BTreeSet<&str> = receipt
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            "body_digest",
+            "delivered_bytes",
+            "digest",
+            "file",
+            "library_revision",
+            "original_bytes",
+            "original_digest",
+            "pinned",
+            "selection_basis",
+            "skill_id",
+            "source",
+            "truncated",
+        ]
+        .into_iter()
+        .collect(),
+        "{receipt}"
+    );
+    assert_eq!(receipt["selection_basis"], "device_approved");
+    assert!(
+        receipt.get("purpose").is_none(),
+        "no purpose was given for this load"
+    );
+    let written = std::fs::read(
+        dir.path()
+            .join("data/skills-local")
+            .join(name)
+            .join("SKILL.md"),
+    )
+    .unwrap();
+    let expected = orbyn_core::util::sha256_hex(&written);
     assert_eq!(receipt["skill_id"], name);
     assert_eq!(receipt["source"], "device");
+    assert_eq!(receipt["file"], "SKILL.md");
     assert!(receipt["library_revision"].is_null());
-    assert_eq!(receipt["digest"].as_str().unwrap().len(), 64);
+    assert_eq!(receipt["digest"], expected);
+    assert_eq!(receipt["original_digest"], expected);
+    assert_eq!(receipt["body_digest"], expected);
+    assert_eq!(
+        receipt["original_bytes"].as_u64(),
+        Some(written.len() as u64)
+    );
+    assert_eq!(
+        receipt["delivered_bytes"].as_u64(),
+        Some(written.len() as u64)
+    );
+    assert_eq!(receipt["truncated"], false);
+    assert_eq!(receipt["pinned"], true);
+    assert!(
+        !receipt.to_string().contains("Dev seed lesson"),
+        "receipt must not carry skill content: {receipt}"
+    );
     let gate = service
         .json(&format!("/api/threads/{second}/runs/{run}/gate"))
         .await;
@@ -280,9 +336,20 @@ async fn an_approved_local_skill_is_found_and_loaded_through_the_mcp_tools() {
     assert_eq!(rows.len(), 1);
     let receipt = &rows[0]["event"]["value"];
     let bytes = std::fs::read(dir.path().join("library/skills/how/SKILL.md")).unwrap();
+    let expected = orbyn_core::util::sha256_hex(&bytes);
     assert_eq!(receipt["source"], "library");
     assert_eq!(receipt["skill_id"], "how");
-    assert_eq!(receipt["digest"], orbyn_core::util::sha256_hex(&bytes));
+    assert_eq!(receipt["file"], "SKILL.md");
+    assert_eq!(receipt["digest"], expected);
+    assert_eq!(receipt["original_digest"], expected);
+    assert_eq!(receipt["body_digest"], expected);
+    assert_eq!(receipt["original_bytes"].as_u64(), Some(bytes.len() as u64));
+    assert_eq!(
+        receipt["delivered_bytes"].as_u64(),
+        Some(bytes.len() as u64)
+    );
+    assert_eq!(receipt["truncated"], false);
+    assert_eq!(receipt["pinned"], true);
     assert!(matches!(
         receipt["library_revision"].as_str().unwrap().len(),
         40 | 64

@@ -58,6 +58,9 @@ impl CrewRuntime {
             bot_drain.clone(),
         ));
         channels.rehydrate_persisted_queues(store);
+        if let Err(error) = crate::crew::settle_after_restart(store, &bot_drain) {
+            tracing::warn!(%error, "could not settle orphaned direct messages after restart");
+        }
         let channel_runs = Arc::new(Mutex::new(
             crate::crew::channel_runner::ChannelRunRegistry::load(store),
         ));

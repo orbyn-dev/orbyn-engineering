@@ -30,7 +30,12 @@ async fn a_host_that_says_hello_and_ready_is_running() {
     );
     assert_eq!(
         status.capabilities,
-        Some(vec!["steer".into(), "stopTask".into(), "background".into()])
+        Some(vec![
+            "steer".into(),
+            "stopTask".into(),
+            "background".into(),
+            "usage".into()
+        ])
     );
     assert!(status.pooled);
     assert!(!status.sdk_missing);

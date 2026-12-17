@@ -8,9 +8,14 @@ import type {
   ToolEntry,
   ToolState,
   UsageReport,
+  UsageRequestPage,
+  UsageRequestRow,
+  UsageSessionPage,
+  UsageSessionRow,
 } from "../../src/api/types.ts";
 import { iso } from "./core.ts";
 
+import { accountUsage, combineAccounts } from "./usageAccounts.ts";
 export const usageEngines = (): EngineUsage[] => {
   const days = [
     { date: iso(-86_400).slice(0, 10), tokens: 1_250_000, estimated_cost: 1.25 },
@@ -38,6 +43,7 @@ export const usageEngines = (): EngineUsage[] => {
         },
       ],
       days,
+      accounts: [accountUsage("claude-work", "claude-sonnet", 120_000, 90_000, 4_000_000, 40_000, 4.25)],
     },
   ];
 };
@@ -56,6 +62,7 @@ const makeMockEngine = (
   cached: number,
   cost: number | null,
   baseIso: string,
+  accountName = engine,
 ): EngineUsage => {
   const total = input + output + cached;
   const yesterdayTokens = Math.floor(total * 0.35);
@@ -86,6 +93,7 @@ const makeMockEngine = (
     history_path: historyPath,
     models: [model],
     days,
+    accounts: [accountUsage(accountName, modelName, input, output, cached, 0, cost)],
   };
 };
 
@@ -99,6 +107,7 @@ const mergeMockEngines = (lists: readonly EngineUsage[][]): EngineUsage[] => {
           ...entry,
           models: [...entry.models],
           days: entry.days.map((day) => ({ ...day })),
+          accounts: combineAccounts([entry.accounts]),
         });
         continue;
       }
@@ -118,6 +127,7 @@ const mergeMockEngines = (lists: readonly EngineUsage[][]): EngineUsage[] => {
         files_skipped: existing.files_skipped + entry.files_skipped,
         models: [...existing.models, ...entry.models],
         days: [...dayMap.values()].sort((a, b) => a.date.localeCompare(b.date)),
+        accounts: combineAccounts([existing.accounts, entry.accounts]),
       });
     }
   }
@@ -143,8 +153,8 @@ export const usageReportForDevice = (device: string | null, nowIso: string): Usa
       },
       engines: [
         ...usageEngines(),
-        makeMockEngine("codex", "~/.codex/sessions", "gpt-5.2-codex", 350_000, 150_000, 1_300_000, 2.1, macScanned),
-        makeMockEngine("cursor", "~/.cursor/chats", "cursor-fast", 400_000, 250_000, 0, null, macScanned),
+        makeMockEngine("codex", "~/.codex/sessions", "gpt-5.2-codex", 350_000, 150_000, 1_300_000, 2.1, macScanned, "codex"),
+        makeMockEngine("cursor", "~/.cursor/chats", "cursor-fast", 400_000, 250_000, 0, null, macScanned, "cursor"),
       ],
     },
     {
@@ -159,9 +169,9 @@ export const usageReportForDevice = (device: string | null, nowIso: string): Usa
         engines: ["codex", "opencode", "pi"],
       },
       engines: [
-        makeMockEngine("codex", "~/.codex/sessions", "gpt-5.2-codex", 450_000, 250_000, 1_700_000, 2.8, linuxScanned),
-        makeMockEngine("opencode", "~/.opencode/history", "qwen-coder", 600_000, 300_000, 200_000, 0.9, linuxScanned),
-        makeMockEngine("pi", "~/.pi/sessions", "pi-default", 300_000, 150_000, 0, null, linuxScanned),
+        makeMockEngine("codex", "~/.codex/sessions", "gpt-5.2-codex", 450_000, 250_000, 1_700_000, 2.8, linuxScanned, "linux-ws"),
+        makeMockEngine("opencode", "~/.opencode/history", "qwen-coder", 600_000, 300_000, 200_000, 0.9, linuxScanned, "opencode"),
+        makeMockEngine("pi", "~/.pi/sessions", "pi-default", 300_000, 150_000, 0, null, linuxScanned, "pi"),
       ],
     },
     {
@@ -176,8 +186,8 @@ export const usageReportForDevice = (device: string | null, nowIso: string): Usa
         engines: ["claude", "grok"],
       },
       engines: [
-        makeMockEngine("claude", "~/.claude/projects", "claude-opus", 300_000, 200_000, 1_000_000, 5.25, winScanned),
-        makeMockEngine("grok", "~/.grok/history", "grok-3", 500_000, 400_000, 0, 1.35, winScanned),
+        makeMockEngine("claude", "~/.claude/projects", "claude-opus", 300_000, 200_000, 1_000_000, 5.25, winScanned, "claude-personal"),
+        makeMockEngine("grok", "~/.grok/history", "grok-3", 500_000, 400_000, 0, 1.35, winScanned, "grok"),
       ],
     },
   ];
@@ -351,3 +361,239 @@ export function limits(scenario: string, checkedAt: string): LimitsOverview {
   }
 }
 
+const requestCoverage = [
+  "Mock fixture: request rows are derived from the Usage report fixture; per-request values are illustrative.",
+];
+
+/**
+ * `GET /api/usage/requests`: request-level rows derived from the merged Usage report so the Usage
+ * readings read a `UsageRequestPage`, never the report served by `GET /api/usage`. Two Codex
+ * accounts share `gpt-5.2-codex` (the Mac and the Linux workstation), which exercises the
+ * duplicate-model rendering as well as account attribution.
+ */
+export const usageRequestPage = (days: number | null, nowIso: string): UsageRequestPage => {
+  const report = usageReportForDevice("all", nowIso);
+  const since = days === null || !Number.isFinite(days) ? null : shiftIso(nowIso, -Math.max(0, days - 1) * 86_400_000).slice(0, 10);
+  const rows: UsageRequestRow[] = [];
+  const seen = new Map<string, number>();
+  let id = 0;
+  for (const engine of report?.engines ?? []) {
+    if (engine.status === "no_history") continue;
+    const day = engine.days.at(-1)?.date ?? nowIso.slice(0, 10);
+    if (since !== null && day < since) continue;
+    for (const model of engine.models) {
+      const key = `${engine.engine}:${model.model}`;
+      const index = seen.get(key) ?? 0;
+      seen.set(key, index + 1);
+      const account = engine.engine === "codex" && index > 0
+        ? "linux-ws"
+        : engine.engine === "claude"
+          ? model.model === "claude-opus" ? "claude-personal" : "claude-work"
+          : engine.engine;
+      const prompt = model.input_tokens + model.cache_read_tokens + model.cache_write_tokens;
+      id += 1;
+      rows.push({
+        id,
+        request_key: `${engine.engine}:${account}:${model.model}:${index}`,
+        workspace: null,
+        account,
+        harness: engine.engine,
+        backend: null,
+        endpoint: null,
+        runtime_version: null,
+        session: `mock-session-${id}`,
+        run: null,
+        bot: null,
+        attempt: 0,
+        request_id: `mock-${engine.engine}-${id}`,
+        sequence: 0,
+        at: `${day}T12:00:00Z`,
+        day,
+        evidence: "provider_response",
+        activity: "user",
+        model: model.model,
+        tier: "standard",
+        input_tokens: model.input_tokens,
+        output_tokens: model.output_tokens,
+        cache_read_tokens: model.cache_read_tokens,
+        cache_write_tokens: model.cache_write_tokens,
+        prompt_tokens: prompt,
+        reasoning_tokens: null,
+        reasoning_in_output: false,
+        total_tokens: prompt + model.output_tokens,
+        semantics: "increment",
+        operation: "billable",
+        reported_cost: null,
+        reported_currency: null,
+        estimated_cost: model.estimated_cost,
+        cost_currency: model.estimated_cost === null ? null : "USD",
+        pricing_source: model.estimated_cost === null ? "unpriced" : "rate_card",
+        rate_version: model.estimated_cost === null ? null : "undated",
+        parent_key: null,
+        overlap: "none",
+        billable: true,
+      });
+    }
+  }
+  return { requests: rows, total: rows.length, next_before: null, coverage: requestCoverage };
+};
+
+const sessionCoverage = [
+  "Mock fixture: session rows are illustrative and derived from the Usage report fixture; session cumulative usage is separate from context occupancy.",
+];
+
+/**
+ * `GET /api/usage/sessions`: per-thread readings for the Session breakdown, plus the current
+ * thread when the composer asks with `thread=`. A thread with runs but no reported usage reads
+ * Unknown; a thread that has not started reads a measured zero.
+ */
+export const usageSessionPage = (threadId: string | null, nowIso: string): UsageSessionPage => {
+  const report = usageReportForDevice("all", nowIso);
+  const modelsOf = (engine: string) => report?.engines.find((entry) => entry.engine === engine)?.models ?? [];
+  const sum = (engine: string, pick: (model: ModelUsage) => number) => modelsOf(engine).reduce((total, model) => total + pick(model), 0);
+  const tokensOf = (engine: string) => sum(engine, (model) => model.input_tokens + model.output_tokens + model.cache_read_tokens + model.cache_write_tokens);
+  const shareOf = (engine: string) => {
+    const input = sum(engine, (model) => model.input_tokens);
+    const read = sum(engine, (model) => model.cache_read_tokens);
+    const write = sum(engine, (model) => model.cache_write_tokens);
+    const denominator = input + read + write;
+    return denominator > 0 ? read / denominator : null;
+  };
+  const rows: UsageSessionRow[] = [
+    {
+      thread_id: "mock-session-chief",
+      project_id: "p-app",
+      title: "Chief thread",
+      bot: "Chief of Staff",
+      engine: "claude",
+      account: "claude",
+      session: "mock-session-chief",
+      turns: 6,
+      steps: 12,
+      cumulative_tokens: tokensOf("claude"),
+      uncached_input_tokens: sum("claude", (model) => model.input_tokens),
+      cache_read_tokens: sum("claude", (model) => model.cache_read_tokens),
+      cache_write_tokens: sum("claude", (model) => model.cache_write_tokens),
+      output_tokens: sum("claude", (model) => model.output_tokens),
+      cache_hit: shareOf("claude"),
+      unknown_requests: 0,
+      speed_tokens_per_second: 65,
+      context_used_tokens: 43_520,
+      context_window_tokens: 128_000,
+      context_percent: 34,
+      last_at: shiftIso(nowIso, -60_000),
+      measured_zero: false,
+      unknown: false,
+    },
+    {
+      thread_id: "mock-session-builder",
+      project_id: "p-app",
+      title: "Worker attempt 1",
+      bot: "U2 · Builder",
+      engine: "codex",
+      account: "codex, linux-ws",
+      session: "mock-session-builder",
+      turns: 1,
+      steps: 2,
+      cumulative_tokens: tokensOf("codex"),
+      uncached_input_tokens: sum("codex", (model) => model.input_tokens),
+      cache_read_tokens: sum("codex", (model) => model.cache_read_tokens),
+      cache_write_tokens: sum("codex", (model) => model.cache_write_tokens),
+      output_tokens: sum("codex", (model) => model.output_tokens),
+      cache_hit: shareOf("codex"),
+      unknown_requests: 0,
+      speed_tokens_per_second: 74,
+      context_used_tokens: 65_536,
+      context_window_tokens: 128_000,
+      context_percent: 51.2,
+      last_at: shiftIso(nowIso, -3_600_000),
+      measured_zero: false,
+      unknown: false,
+    },
+    {
+      thread_id: "mock-session-reviewer",
+      project_id: "p-app",
+      title: "Worker attempt 2",
+      bot: "U3 · Reviewer",
+      engine: "opencode",
+      account: "opencode",
+      session: null,
+      turns: 0,
+      steps: 0,
+      cumulative_tokens: 0,
+      uncached_input_tokens: null,
+      cache_read_tokens: null,
+      cache_write_tokens: null,
+      output_tokens: null,
+      cache_hit: null,
+      unknown_requests: 0,
+      speed_tokens_per_second: null,
+      context_used_tokens: null,
+      context_window_tokens: null,
+      context_percent: null,
+      last_at: shiftIso(nowIso, -7_200_000),
+      measured_zero: true,
+      unknown: false,
+    },
+    {
+      thread_id: "mock-session-researcher",
+      project_id: "p-app",
+      title: "Worker attempt 3",
+      bot: "U4 · Researcher",
+      engine: "pi",
+      account: "pi",
+      session: null,
+      turns: null,
+      steps: null,
+      cumulative_tokens: null,
+      uncached_input_tokens: null,
+      cache_read_tokens: null,
+      cache_write_tokens: null,
+      output_tokens: null,
+      cache_hit: null,
+      unknown_requests: 0,
+      speed_tokens_per_second: null,
+      context_used_tokens: null,
+      context_window_tokens: null,
+      context_percent: null,
+      last_at: shiftIso(nowIso, -10_800_000),
+      measured_zero: false,
+      unknown: true,
+    },
+  ];
+  if (threadId) {
+    const known = rows.find((row) => row.thread_id === threadId);
+    if (known) return { sessions: [known], coverage: sessionCoverage };
+    return {
+      sessions: [
+        {
+          thread_id: threadId,
+          project_id: "p-app",
+          title: threadId,
+          bot: null,
+          engine: "claude",
+          account: "",
+          session: null,
+          turns: null,
+          steps: null,
+          cumulative_tokens: null,
+          uncached_input_tokens: null,
+          cache_read_tokens: null,
+          cache_write_tokens: null,
+          output_tokens: null,
+          cache_hit: null,
+          unknown_requests: 0,
+          speed_tokens_per_second: null,
+          context_used_tokens: null,
+          context_window_tokens: null,
+          context_percent: null,
+          last_at: nowIso,
+          measured_zero: false,
+          unknown: true,
+        },
+      ],
+      coverage: ["No request-level usage is recorded for this thread in the mock fixture."],
+    };
+  }
+  return { sessions: rows, coverage: sessionCoverage };
+};

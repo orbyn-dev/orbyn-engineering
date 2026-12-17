@@ -1,7 +1,14 @@
 import * as fixtures from "../fixtures.ts";
 import { customModels, instanceEngines, providerInstances } from "../instances.ts";
 import { resetMapMock } from "../map.ts";
-import { seedInvoicePlan } from "../sessionPlans.ts";
+import { WORKSPACE_BINDING_SECRETS, workspaceCustomModels, workspaceEngines, workspaceModelLists, workspaceProviderInstances } from "../providers/providerWorkspace.ts";
+import { resetProviderWorkspaceState } from "../providers/workspaceConfig.ts";
+import { resetProviderSetupState } from "../providers/workspaceSetup.ts";
+import { seedInstanceSecret } from "./routesSettings.ts";
+import { seedInvoicePlan, seedThreadPlan } from "../sessionPlans.ts";
+import { appendMonitoringSample } from "../crew/monitoring.ts";
+import { planRestoreWorkerLog } from "../crew/sessionViewGeneric.ts";
+import { appendPlanEEvents, appendSkillInventorySample } from "../crew/sessionViewShared.ts";
 import { consentDemoApproval } from "./consentDemo.ts";
 import type { MockContext } from "./state.ts";
 import type { Scenario } from "./types.ts";
@@ -11,10 +18,14 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     for (const timer of ctx.timers) clearTimeout(timer);
     ctx.timers.clear();
     ctx.scenario = next;
+    ctx.queued = [];
+    ctx.uploadedAttachments = [];
+    resetProviderWorkspaceState(ctx, next);
+    resetProviderSetupState(ctx, next);
     ctx.accountMock.reset(next === "account");
     ctx.crewMock.reset(next);
     ctx.crewBriefMock.reset();
-    ctx.crewChannelMock.reset(next === "crew-goals");
+    ctx.crewChannelMock.reset(next === "crew-goals" || next === "crew-crash-loop" || next === "crew-plan-e", next === "crew-needs-choice", next === "crew-goals" || next === "crew-plan-e");
     ctx.codeModeMock.reset();
     ctx.capacityMock.reset(next);
     ctx.oracleMock.reset(next);
@@ -24,6 +35,8 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.backtestMock.reset(next);
     ctx.backgroundMock.reset(next);
     ctx.needsYouMock.reset();
+    ctx.crewNotifyMock.reset();
+    ctx.workflowsMock.reset();
     ctx.reviewControlsMock.reset(next);
     ctx.flowStateMock.reset();
     resetMapMock();
@@ -147,6 +160,41 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
       ctx.approvals = [fixtures.codeModeApproval()];
       ctx.codeModeMock.seedDemo();
     }
+    // Round-16 replay fixtures: a Chief plan (To-dos in the thread), a held queued message after
+    // the interrupted run (Held after the last run stopped. + Resume), and the invoice plan on
+    // crew-invoice so its thread also shows To-dos.
+    if (next === "crew" || next === "crew-goals" || next === "crew-crash-loop" || next === "crew-plan-e") {
+      ctx.queued = [{
+        id: "q-held-interrupted", thread_id: "t-interrupted",
+        prompt: "Backfill the missing audit rows after the crash.", attachment_ids: [], held: true, created_at: ctx.now(),
+      }];
+      seedThreadPlan(ctx.sessionPlans, "t-interrupted", "interrupted");
+      seedThreadPlan(ctx.sessionPlans, "t-done", "event-log");
+    }
+    if (next === "crew-invoice") seedInvoicePlan(ctx.sessionPlans);
+    // Round-16 monitoring sample: a delivered + cleared Chief notice record on t-done's log
+    // (context.injection monitoring source + crew.monitoring delivery record).
+    if ((next === "crew" || next === "crew-goals") && ctx.logs["t-done"]) {
+      ctx.logs["t-done"] = appendMonitoringSample(ctx.logs["t-done"]!, "t-done");
+    }
+    // Round-17 F5 restored-plan sample: the running Builder's own thread carries the restored-plan
+    // context source and the matching crew.plan_restore applied event (Explain reads these).
+    if (next === "crew-plan-e" && ctx.logs["t-done"]) {
+      ctx.logs["t-done"] = appendSkillInventorySample(ctx.logs["t-done"]!, "t-done");
+    }
+    if (next === "crew" || next === "crew-goals" || next === "crew-plan-e") {
+      ctx.logs["w-trace-replay-1"] = next === "crew-plan-e"
+        ? appendPlanEEvents(planRestoreWorkerLog("w-trace-replay-1"), "w-trace-replay-1")
+        : planRestoreWorkerLog("w-trace-replay-1");
+      // Worker threads for the t-done Builder workers so the bot pane and Explain can read their own log.
+      const parent = ctx.threads.find((thread) => thread.id === "t-done");
+      if (parent && (next === "crew-goals" || next === "crew-plan-e") && !ctx.threads.some((thread) => thread.id === "w-trace-replay-1")) {
+        ctx.threads = [...ctx.threads, {
+          ...parent, id: "w-trace-replay-1", title: "Crew @build", updated_at: ctx.now(), active_run: null, last_run_state: "running",
+          lifecycle: { ...parent.lifecycle, parent_thread_id: "t-done", relation: "crew" },
+        } as (typeof ctx.threads)[number]];
+      }
+    }
     if (next === "computer-consent") {
       const computerApproval = consentDemoApproval();
       ctx.pluginsMock.seedConsentDemo();
@@ -223,5 +271,17 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
       // The project scope's own Codex choice, as the textgen-list frame draws it.
       const firstProject = ctx.projects[0]?.id;
       if (firstProject) ctx.preferenceOverrides[firstProject] = { text_generation_models: { codex: "gpt-5.2-codex" } };
+    }
+    if (next.startsWith("providers")) {
+      ctx.engines = structuredClone(workspaceEngines(next));
+      ctx.modelLists = structuredClone(workspaceModelLists(next));
+      ctx.preferenceValues = {
+        ...ctx.preferenceValues,
+        provider_instances: structuredClone(workspaceProviderInstances),
+        custom_models: structuredClone(workspaceCustomModels),
+      };
+      if (next === "providers-binding") {
+        for (const seed of WORKSPACE_BINDING_SECRETS) for (const key of seed.keys) seedInstanceSecret(ctx, seed.instance, key);
+      }
     }
 }

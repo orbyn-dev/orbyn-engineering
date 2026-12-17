@@ -1,4 +1,5 @@
 import type { JSX } from "react";
+import type { BotSelectionView } from "../../../generated/BotSelectionView";
 import type { EngineModels, ModelInfo } from "../../../api/types";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { BotFaceStyleButton } from "../bot-faces";
@@ -12,14 +13,12 @@ import {
 } from "./botRole";
 import { roleTypeUpdatePatch, toWireProvider } from "./crewProfileCodec";
 import {
-  DEFAULT_CREW_MODEL,
   defaultEffortForModel,
-  effortOptionsForModel,
-  isDefaultCrewModel,
-  type CrewEffort,
   type CrewRoleConfig,
 } from "./crewProfileStore";
 import { CrewModelPicker } from "./picker/CrewModelPicker";
+import { CrewEffortSelect } from "./selection/CrewEffortSelect";
+import type { CrewSelectionEffortOverrides } from "./selection/crewSelection";
 
 export interface CrewSetupRoleTableProps {
   roles: readonly CrewRoleConfig[];
@@ -29,6 +28,11 @@ export interface CrewSetupRoleTableProps {
   liveModelsFor: (provider: string) => readonly ModelInfo[] | undefined;
   onUpdateRole: (id: string, patch: Partial<CrewRoleConfig>) => void;
   onRemoveRole: (id: string) => void;
+  /** Saved v2 views per bot; absent keeps the legacy six-label effort select. */
+  selectionViews?: Readonly<Record<string, BotSelectionView>>;
+  /** Explicit live effort ids picked in this edit. */
+  selectionEfforts?: CrewSelectionEffortOverrides;
+  onEffortChange?: (id: string, effortId: string | null) => void;
 }
 
 export function CrewSetupRoleTable({
@@ -39,6 +43,9 @@ export function CrewSetupRoleTable({
   liveModelsFor,
   onUpdateRole,
   onRemoveRole,
+  selectionViews,
+  selectionEfforts,
+  onEffortChange,
 }: CrewSetupRoleTableProps): JSX.Element {
   const hasRemovableRole = roles.some((role) => !isCoreRoleId(role.id));
 
@@ -62,17 +69,6 @@ export function CrewSetupRoleTable({
           const roleLabel = role.name || role.role;
           const isCore = isCoreRoleId(role.id);
           const canIsolate = isWriterBotRole(role.role);
-          const engineEntry = byEngine[toWireProvider(role.provider)];
-          const selectedModel = isDefaultCrewModel(role.model)
-            ? DEFAULT_CREW_MODEL
-            : role.model.trim();
-          const effortOptions = effortOptionsForModel(
-            role.provider,
-            selectedModel,
-            role.effort,
-            engineEntry,
-          );
-
           return (
             <tr key={role.id}>
               <td>
@@ -143,16 +139,16 @@ export function CrewSetupRoleTable({
                 />
               </td>
               <td data-field="Effort">
-                <NativeSelect
-                  ariaLabel={`${roleLabel} effort`}
+                <CrewEffortSelect
+                  role={role}
+                  view={selectionViews?.[role.id]}
+                  overrides={selectionEfforts}
+                  byEngine={byEngine}
+                  liveModelsFor={liveModelsFor}
                   className="ch-role-select"
-                  options={effortOptions}
-                  value={role.effort}
-                  onChange={(value) =>
-                    onUpdateRole(role.id, {
-                      effort: value as CrewEffort,
-                    })
-                  }
+                  ariaLabel={`${roleLabel} effort`}
+                  onUpdateRole={onUpdateRole}
+                  onEffortChange={onEffortChange}
                 />
               </td>
               <td data-align="center" data-field="Isolated">

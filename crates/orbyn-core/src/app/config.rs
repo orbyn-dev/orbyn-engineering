@@ -108,9 +108,18 @@ pub struct CoreConfig {
     /// (issue #436). Ships `true`: a writing worker gets `<repo>-wt/crew-<member>` on branch
     /// `crew-<member>` and the protected-file and index-flag baselines are recorded from it.
     pub crew_writer_worktrees: bool,
+    /// How long a running worker may go without meaningful progress before the session view
+    /// reports it quiet (a configurable review point; never a cancellation). Ships 5 minutes.
+    pub crew_quiet_secs: i64,
+    /// How long without meaningful progress before a worker may be stuck. Ships 15 minutes.
+    pub crew_stall_secs: i64,
     /// How often the lifecycle asks whether automatic cleanup is due. Ships one hour; only a
     /// debug build's `ORBYN_AUTO_CLEANUP_CHECK_MS` shortens it, so a real-service test need not wait.
     pub auto_cleanup_check: Duration,
+    /// Where provider config ownership reads and writes Codex and Claude profile files.
+    /// `None` uses the person's real home and the provider environment variables; a test
+    /// points it at a temporary folder so it never touches real configuration.
+    pub provider_home: Option<PathBuf>,
 }
 
 impl CoreConfig {
@@ -151,7 +160,10 @@ impl CoreConfig {
             counterexamples_runner: None,
             crew_confine_workers: true,
             crew_writer_worktrees: true,
+            crew_quiet_secs: 5 * 60,
+            crew_stall_secs: 15 * 60,
             auto_cleanup_check: Duration::from_secs(60 * 60),
+            provider_home: None,
         }
     }
 

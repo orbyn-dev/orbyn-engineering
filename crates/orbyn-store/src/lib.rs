@@ -25,7 +25,7 @@ mod account;
 mod audit;
 mod billing;
 pub mod code_runs;
-mod crew;
+pub(crate) mod crew;
 pub mod crew_always_on;
 mod crew_continuity;
 pub mod crew_maintenance;
@@ -103,7 +103,10 @@ pub use projects::setup::{NewSetup, SetupState};
 pub use pulls::issue_watches::{IssueWatchRow, IssueWatchUpdate};
 pub use pulls::issues::{TrackerConnection, tracker_of, tracker_text as tracker_name};
 pub use pulls::queue::{PullGuideWrite, WatchRow, WatchUpdate};
-pub use runs::{Admission, CumulativeTokens, Recovery, RunUsageTotal, WriterRecoveryInput};
+pub use runs::{
+    Admission, CumulativeTokens, NewUsageRequest, Recovery, RunUsageContext, RunUsageTotal,
+    StoredUsageRequest, WriterRecoveryInput,
+};
 pub use session_plan::receipt::SoloPlanStamp;
 pub use session_plan::session_plan_prerequisites;
 pub use threads::changes::{KeptChange, Snapshot};

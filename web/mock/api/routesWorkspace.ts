@@ -1,11 +1,52 @@
-import type { ProjectFileView, PullDetailsResponse, UpdateThread } from "../../src/api/types.ts";
+import type { ProjectFileView, PullDetailsResponse, UpdateThread, UsageReport, UsageRequestPage } from "../../src/api/types.ts";
 import type { ModelInfo } from "../../src/generated/ModelInfo.ts";
 import type { AntigravityAuthMethod } from "../../src/features/settings/providers/antigravity/antigravityApi.ts";
 import * as fixtures from "../fixtures.ts";
+import { usageScenarioReport, usageScenarioRequestPage } from "../fixtures/usageScenarios.ts";
 import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "../multiRepo.ts";
 import { providerList } from "../providers.ts";
+import { providerMatrix, providerReadiness } from "../providers/providerWorkspace.ts";
+import { noteSetupProbe } from "../providers/workspaceSetup.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
+import { capabilityMatrix, readinessFor } from "./readiness.ts";
+
+/** providers-usage-reported: Codex reports a provider charge beside its rate-card estimate, as the usage API can. */
+function withReportedUsage(ctx: MockContext, report: UsageReport): UsageReport {
+  if (ctx.scenario !== "providers-usage-reported") return report;
+  return {
+    ...report,
+    engines: report.engines.map((engine) => engine.engine === "codex"
+      ? {
+          ...engine,
+          reported_cost: 2.1,
+          reported_currency: "USD",
+          cost_currency: "USD",
+          models: engine.models.map((model) => ({ ...model, reported_cost: 2.1, reported_currency: "USD", cost_currency: "USD", pricing_source: "reported" })),
+          accounts: (engine.accounts ?? []).map((account) => account.account === "codex"
+            ? {
+                ...account,
+                reported_cost: 2.1,
+                reported_currency: "USD",
+                cost_currency: "USD",
+                costs_by_currency: account.costs_by_currency.map((line) => ({ ...line, reported_cost: 2.1 })),
+              }
+            : account),
+        }
+      : engine),
+  };
+}
+
+/** providers-usage-reported: the Codex request rows carry the same provider charge as the report. */
+function withReportedUsageRequests(ctx: MockContext, page: UsageRequestPage): UsageRequestPage {
+  if (ctx.scenario !== "providers-usage-reported") return page;
+  return {
+    ...page,
+    requests: page.requests.map((row) => row.harness === "codex"
+      ? { ...row, reported_cost: 2.1, reported_currency: "USD", estimated_cost: null, cost_currency: "USD", pricing_source: "reported" }
+      : row),
+  };
+}
 
 export function handleWorkspaceRoutes(
   ctx: MockContext,
@@ -165,15 +206,32 @@ export function handleWorkspaceRoutes(
       }
       case "GET /api/usage": {
         if (seg[2] === "scan") return { status: 200, body: { running: false, engines: [] } };
+        if (seg[2] === "requests" && seg.length === 3) {
+          const rawDays = query.get("days");
+          const days = rawDays === null ? null : Number(rawDays);
+          if (days !== null && (!Number.isInteger(days) || days < 1)) return err(400, "invalid_input", "`days` must be a positive number.");
+          const before = query.get("before");
+          if (before !== null && !Number.isFinite(Number(before))) return err(400, "invalid_input", "`before` must be a number.");
+          const scenarioPage = usageScenarioRequestPage(ctx.scenario, ctx.now());
+          return { status: 200, body: withReportedUsageRequests(ctx, scenarioPage ?? fixtures.usageRequestPage(days, ctx.now())) };
+        }
+        if (seg[2] === "sessions" && seg.length === 3) {
+          const rawDays = query.get("days");
+          if (rawDays !== null && (!Number.isInteger(Number(rawDays)) || Number(rawDays) < 1)) return err(400, "invalid_input", "`days` must be a positive number.");
+          return { status: 200, body: fixtures.usageSessionPage(query.get("thread"), ctx.now()) };
+        }
+        // Unknown usage sub-paths must not fall through to the report: that served a 200 report
+        // where /api/usage/requests and /api/usage/sessions expect their own page shapes.
+        if (seg.length > 2) return err(404, "not_found", `No mock for GET /${seg.join("/")}.`);
         const deviceParam = query.get("device") ?? "all";
-        const report = fixtures.usageReportForDevice(deviceParam, ctx.now());
-        return report ? { status: 200, body: report } : err(404, "not_found", "Computer not found.");
+        const report = usageScenarioReport(ctx.scenario, ctx.now()) ?? fixtures.usageReportForDevice(deviceParam, ctx.now());
+        return report ? { status: 200, body: withReportedUsage(ctx, report) } : err(404, "not_found", "Computer not found.");
       }
       case "POST /api/usage": {
         if (seg[2] !== "refresh") break;
         const deviceParam = query.get("device") ?? "all";
-        const report = fixtures.usageReportForDevice(deviceParam, ctx.now());
-        return report ? { status: 200, body: report } : err(404, "not_found", "Computer not found.");
+        const report = usageScenarioReport(ctx.scenario, ctx.now()) ?? fixtures.usageReportForDevice(deviceParam, ctx.now());
+        return report ? { status: 200, body: withReportedUsage(ctx, report) } : err(404, "not_found", "Computer not found.");
       }
       case "GET /api/limits": {
                 if (!ctx.scenario.startsWith("limits")) return { status: 200, body: { pooled: [], engines: [], unavailable: [] } };
@@ -314,6 +372,16 @@ export function handleWorkspaceRoutes(
         };
       }
       case "GET /api/engines":
+        // Provider workspace scenarios use the richer mirrors in providerWorkspace.ts; other scenarios keep W2's readiness mock.
+        if (ctx.scenario.startsWith("providers") && seg[2] === "capabilities") return { status: 200, body: providerMatrix(ctx.engines) };
+        if (ctx.scenario.startsWith("providers") && seg[3] === "readiness") {
+          const id = seg[2] ?? "";
+          const entry = ctx.engines.find((engine) => engine.id === id);
+          if (!entry) return err(404, "not_found", "Engine not found.");
+          noteSetupProbe(ctx, query.get("refresh") === "true");
+          const models = ctx.modelLists[id] ?? fixtures.engineModels(id);
+          return { status: 200, body: providerReadiness(entry, models, ctx.now()) };
+        }
         if (seg[2] === "antigravity" && seg[3] === "status") {
           return { status: 200, body: { ...ctx.antigravity, instance_id: query.get("instance_id") ?? ctx.antigravity.instance_id } };
         }
@@ -353,6 +421,11 @@ export function handleWorkspaceRoutes(
             .flatMap((entry) => entry && typeof entry === "object" && !Array.isArray(entry) && entry.engine === seg[2] && typeof entry.id === "string"
               ? [{ id: entry.id, label: typeof entry.label === "string" ? entry.label : entry.id, description: null, is_default: false, custom: true, options: [] }] : []);
           return { status: 200, body: { ...listing, models: [...listed, ...custom] } };
+        }
+        if (seg[2] === "capabilities" && seg.length === 3) return { status: 200, body: capabilityMatrix(ctx.engines) };
+        if (seg[3] === "readiness") {
+          const engine = ctx.engines.find((entry) => entry.id === seg[2]);
+          return engine ? { status: 200, body: readinessFor(engine, ctx.now()) } : err(404, "not_found", "Engine not found.");
         }
         return { status: 200, body: ctx.engines };
       case "PUT /api/engines":

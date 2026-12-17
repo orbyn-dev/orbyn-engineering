@@ -1,4 +1,4 @@
-//! Migration 134, plugin state persistence, computer app grants, audit action queries, and health checks.
+//! Migration 141, plugin state persistence, computer app grants, audit action queries, and health checks.
 
 use orbyn_contracts::{
     AppConsentDecision, ComputerMode, ComputerUseConfig, PolicyEffect,
@@ -13,9 +13,9 @@ use crate::tests::fixture;
 use crate::{AuditRecord, NewProject, NewThread, Store};
 
 #[test]
-fn migration_134_upgrades_from_133_preserving_existing_rows_and_passes_health_check() {
+fn migration_141_upgrades_from_133_preserving_existing_rows_and_passes_health_check() {
     let dir = TempDir::new();
-    let path = dir.path().join("upgrade-134.sqlite3");
+    let path = dir.path().join("upgrade-141.sqlite3");
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch(
         "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
@@ -48,10 +48,10 @@ fn migration_134_upgrades_from_133_preserving_existing_rows_and_passes_health_ch
     .unwrap();
     drop(conn);
 
-    let store = Store::open(&path, "epoch-134").unwrap();
-    let upgrade = store.upgrade().expect("expected upgrade from 133 to 134");
+    let store = Store::open(&path, "epoch-141").unwrap();
+    let upgrade = store.upgrade().expect("expected upgrade from 133 to 141");
     assert_eq!(upgrade.from, 133);
-    assert_eq!(upgrade.to, 134);
+    assert_eq!(upgrade.to, 141);
     store.quick_health_check().unwrap();
 
     assert_eq!(store.project("proj-1").unwrap().name, "repo");

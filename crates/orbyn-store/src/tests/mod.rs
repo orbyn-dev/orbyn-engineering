@@ -12,6 +12,7 @@ use crate::{Admission, NewApproval, NewThread, Store};
 
 mod approvals_and_migrations;
 mod runs_and_admission;
+mod thread_tool_events;
 mod usage_and_recovery;
 
 pub(super) struct Fixture {

@@ -23,7 +23,6 @@ Each keeps its own login and license.
 | [Codex](https://github.com/openai/codex) CLI | The Codex driver and `engine-host` Codex family, through `codex app-server`. |
 | OpenCode, Muse, Pi and `kiro-cli` | Run as external CLIs through `engine-host` families (`opencode`, `muse`, `pi`, and `acp` for `kiro-cli` when enabled). |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`@google/gemini-cli`), Apache-2.0 | First-class ACP CLI (`gemini --acp`) through the ACP driver and `engine-host` ACP family (`gemini`), keeping its own Google login with no Orbyn credential storage or `GEMINI_HOME` override. |
-| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`@deepseek-ai/dsh`, MIT) | External CLI run via `dsh --profile acp` through the ACP driver and `engine-host` `acp` family. |
 | ACP and AG-UI agents, such as [OpenBot](https://github.com/CopilotKit/openbot) | Any agent you add as a provider instance. |
 | [agent-desktop](https://github.com/vercel-labs/agent-desktop), Apache-2.0 | The optional computer gateway, when it is on your `PATH` or set in `ORBYN_AGENT_DESKTOP`. |
 | `agent-device` (optional) | Optional device automation CLI installed via `POST /api/devices/tools/agent-device/install`. |
@@ -40,12 +39,21 @@ Each keeps its own login and license.
 | `engine-host` npm packages (including `@anthropic-ai/claude-agent-sdk`, `@cursor/sdk`) | Their own licenses; see [engine-host/THIRD_PARTY_NOTICES.md](engine-host/THIRD_PARTY_NOTICES.md) | `engine-host/package.json`, `engine-host/package-lock.json` |
 | [Ataraxy-Labs/sem](https://github.com/Ataraxy-Labs/sem) (`v0.30.1`, commit `036dde8e9cbeb2e9a835a87558f9ec306415a9bf`; bundled local-only semantic VCS helper binary strictly excluding `sem-cloud-client`, invoked 100% offline with `SEM_NO_NETWORK=1`, `SEM_NO_TELEMETRY=1`, `DO_NOT_TRACK=1`) | MIT OR Apache-2.0 | `UPSTREAM.md`, [web/scripts/third-party-notices.mjs](web/scripts/third-party-notices.mjs) |
 | [rokartur/rscode](https://github.com/rokartur/rscode) (pinned reference commit `1a82b327c26ce46cacb1a2ed9abfacde41ff2999`; opt-in GPUI desktop host shell beside `desktop/src-tauri`, derived from VS Code 1.150.0 and `gpui-fast`, zero GPL) | Apache-2.0 (RSCode, `gpui-fast`) and MIT (VS Code 1.150.0); see [desktop/src-gpui/NOTICE.txt](desktop/src-gpui/NOTICE.txt) | `UPSTREAM.md`, [desktop/src-gpui/NOTICE.txt](desktop/src-gpui/NOTICE.txt) |
+| [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) (`@deepseek-ai/dsh`, tag `dsh-v0.3.0-rc.2` = commit `3c8592f5417a5cb74e52832ac656260f3a3b58ee`; built from source at that commit with pnpm 11.28.5 and Node 26.13.1, no local patches; the app's `deepseek/` resources carry the built runtime, its required ACP modules, the Node executable, the MIT `LICENSE`, upstream `THIRD_PARTY_NOTICES.md`, Node's `LICENSE` and `NOTICE.md`) | MIT; third-party dependencies per the shipped `THIRD_PARTY_NOTICES.md` | [scripts/deepseek-pin.json](scripts/deepseek-pin.json) |
 
 ## Keeping up
 
 - **The skills library.** Change the commit in `scripts/library.lock` to a merged
   library commit. Start the service on a fresh data folder with the new bundle and
   confirm it provisions with no problem. Label the pull request `area: library`.
+  In the app, an update or snapshot upgrade validates the target commit (catalog,
+  every `SKILL.md`, reference files, hashes and caps) and publishes it as a skill
+  library revision before moving the live root; a bad or incomplete target is
+  refused with the previous revision kept. Rollback publishes the target before
+  resetting and restores the prior pointer if the reset fails, and old revisions
+  are pruned to the current revision, a small recent set and active pins. See
+  [docs/architecture.md](docs/architecture.md) (`Validated library revisions`,
+  `Update and upgrade wiring`).
 - **Engines.** Users update their engines from the app. When an engine changes its
   protocol, fix the driver and name the engine version you tested in the pull
   request, with the engine label.
@@ -53,6 +61,61 @@ Each keeps its own login and license.
   this table in the same pull request.
 - **Dependencies.** Dependabot handles these; see
   [CONTRIBUTING.md](CONTRIBUTING.md#dependencies).
+- **DeepSeek Harness.** It is the one agent runtime Orbyn ships, and the only runtime
+  for the built-in DeepSeek provider: Orbyn never looks for `dsh` on `PATH`, does not
+  inspect another installation and never falls back to a global CLI. The pin, checksums,
+  tool versions and patch digests live in [scripts/deepseek-pin.json](scripts/deepseek-pin.json);
+  `dsh-v0.3.0-rc.2` is a qualified candidate and the production pin is recorded separately
+  when it is qualified. During release preparation run
+  `node scripts/deepseek/check-upstream.mjs`; a version change is a reviewed change to
+  the pin, built with `node scripts/deepseek/build-runtime.mjs` on each target platform
+  (macOS arm64 and Windows x64; native packages are per-platform), verified with
+  `node scripts/deepseek/verify-runtime.mjs --dir <stage> --smoke` against the staged folder, and
+  shipped in the app package. Last upstream recheck (17 Dec 2026): the latest upstream tag is
+  `dsh-v0.3.0-rc.3` (`181d6850adc0aee018af2e4d66def7f42f23e3be`, 16 Dec 2026) and `master` is
+  `d87fa15ef2c744cab21b4684eb7bd3d882c36a39`; the shipped candidate pin remains
+  `dsh-v0.3.0-rc.2` until a reviewed upgrade changes the pin and its `upstreamCheck` block.
+  **Privacy overlay.** Orbyn launches the runtime with `--profile acp --patch <data-dir>/deepseek/privacy.patch.yml`.
+  The overlay is Orbyn-owned, written on every resolve/preflight (atomic, read back, and
+  rewritten when missing or altered), and Orbyn fails closed rather than launching without it.
+  It disables upstream's default-on `session-log-deepseek` upload (`enabled: false`) and
+  `session-telemetry-otel` (`disabled: true`); the shipped ACP profile is otherwise intact, and
+  `DSH_TELEMETRY_DISABLED` is not relied on because it covers OTel only. The overlay sits
+  outside the profile snapshot, so rollback and profile cleanup never remove or restore it.
+  **Compaction counts.** DSH logs `compaction/summary` and `compaction/prune` only to its
+  local session log under `$DSH_HOME/sessions`; ACP forwards no compaction events.
+  `coveredItems` is the exact `shadowedSeqs.length` and `coveredTokens` is DSH's
+  heuristic `shadowedTokenCount` (estimated, not provider-reported); Orbyn reads those
+  counts/metadata read-only for the run session and never copies summary content.
+  The runtime's own data lives in Orbyn's data folder under
+  `deepseek/dsh-home`, isolated from any `~/.dsh`. Never pull a moving branch at app
+  startup. The source archive and lockfile checksums are re-verified with
+  `node scripts/deepseek/verify-pin.mjs --source <clone>`.
+  **Build and stage.** On a host of the target platform with Node 26.13.1, pnpm 11.28.5
+  and network access for the consumer install:
+  `node scripts/deepseek/build-runtime.mjs --source-repo <clone at the pin> --out build/deepseek-runtime/<target> --node <node> --node-license <node LICENSE> --pnpm <pnpm> --archive <tgz>`.
+  It runs `pnpm install --frozen-lockfile`, `pnpm run build:official`, validates
+  `pnpm dsh --profile acp` from the built checkout, packs the dsh and vendor release
+  families, installs the local closure into a throwaway consumer with pnpm's hoisted
+  linker, prunes type maps/sources/docs from `app/node_modules`, stages the bundled Node
+  executable and notices, writes `runtime-packages.json` (the installed package/license
+  inventory, the source of the runtime SBOM), `runtime.json` and `runtime.files.sha256`, then runs the
+  packaged entry by absolute path in a clean environment. `prepare-bundle.mjs` reads
+  `DEEPSEEK_RUNTIME_DIR` (default `build/deepseek-runtime/<target>`) and copies it to
+  `build/deepseek`; release packaging must set `ORBYN_REQUIRE_DEEPSEEK=1` so a package
+  cannot ship without it. `release.yml` builds and stages the runtime per matrix target on
+  a matching runner (macOS arm64/x64, Windows x64/arm64), runs the release checks,
+  requires the runtime in staging, CLI packing and release evidence, and adds the CycloneDX
+  runtime SBOM (`deepseek-runtime.cdx.json` plus the merged `sbom.cdx.json`). No Windows
+  leg has run yet: build it on Windows with the same command, the Node 26.13.1
+  distribution for that architecture and `pnpm` on PATH (the build resolves pnpm through
+  `cmd.exe` on Windows). On macOS,
+  the release signer signs the staged `deepseek/node/bin/node` with the engine host's V8
+  entitlements and the native modules beside it with none; `check-macos-entitlements.sh`
+  checks the same rule. Release checks on a staged folder or an app bundle:
+  `node scripts/deepseek/release-checks.mjs --runtime <stage> --label <local-verified|remote-verified>`;
+  they include `runtime-sbom`, which cross-checks `runtime-packages.json` against the pin,
+  the stage manifest and a generated CycloneDX inventory.
 - **`sem`.** Update the pinned tag and commit SHA in `UPSTREAM.md` and
   `web/scripts/third-party-notices.mjs`, and verify `sem-cloud-client` stays
   excluded.

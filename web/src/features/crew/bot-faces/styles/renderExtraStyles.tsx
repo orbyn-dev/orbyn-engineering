@@ -7,6 +7,7 @@ import {
   type BabyRenderContext,
   type ShadesGeometry,
 } from "./accessories";
+import { resolveBotReaction } from "../reactions";
 
 const COFFEE_HOODIE_SHADES: ShadesGeometry = {
   barX1: 15,
@@ -138,7 +139,7 @@ export function renderDoodleStyle(ctx: BabyRenderContext) {
 export function renderPixelStyle(ctx: BabyRenderContext) {
   const { role, state, color, variant, reaction } = ctx;
   const isFailed = state === "failed";
-  const isSuccess = !isFailed && reaction?.kind === "success";
+  const isSuccess = !isFailed && resolveBotReaction(reaction)?.kind === "verified";
   const glintColor = glintColorFor(role, color);
   const glintOffset = variant === 1 ? -1 : variant === 2 ? 1 : 0;
   const sproutX = variant === 1 ? 24 : 28;

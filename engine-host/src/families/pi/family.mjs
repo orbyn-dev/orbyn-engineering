@@ -7,6 +7,7 @@ import {
 import { runPiOneShot } from "./oneShot.mjs";
 import { defaultSpawn, num, piModels, piStats, recordContextWindow, str, within } from "./protocol.mjs";
 import { createPiRuntime } from "./runtime.mjs";
+import { rememberEntries } from "./compaction.mjs";
 
 export function piFamily({
   spawn = defaultSpawn,
@@ -67,6 +68,7 @@ export function piFamily({
                 }
                 session.engineSessionId = file;
                 const entries = await readEntries(session);
+                rememberEntries(session, entries, false);
                 session.leaf = str(entries, "leafId");
                 session.turns = branchTurns(entries);
                 await applySelection(session, {}, state);
@@ -248,6 +250,7 @@ export function piFamily({
               }
               session.engineSessionId = file;
               const entries = await readEntries(session);
+              rememberEntries(session, entries, false);
               session.leaf = str(entries, "leafId");
               session.turns = branchTurns(entries).slice(0, keptCount);
               return { ok: true, engineSessionId: file };

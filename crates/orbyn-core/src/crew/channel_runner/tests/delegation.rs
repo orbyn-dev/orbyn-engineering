@@ -159,7 +159,22 @@ async fn crew_delegate_registers_before_dispatch_cleans_up_on_error_and_warns_no
 #[tokio::test]
 async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults() {
     let dir = TempDir::new();
-    let core = stub_core(&dir, Vec::new());
+    // The Chief's legacy model and High effort migrate against the live catalog before the new
+    // thread's model/effort are synced onto it (H2).
+    let mut chief_model = orbyn_contracts::ModelInfo {
+        id: "alpha-chief-v2".into(),
+        label: "Alpha Chief".into(),
+        description: None,
+        is_default: true,
+        custom: false,
+        options: Vec::new(),
+        input_modalities: vec!["text".into()],
+        upgrade: None,
+    };
+    chief_model
+        .options
+        .push(crate::agents::driver::effort_option(["high"], Some("high")));
+    let core = stub_core(&dir, vec![chief_model]);
     let project_dir = dir.path().join("project");
     std::fs::create_dir_all(&project_dir).unwrap();
     let project_path = project_dir.to_string_lossy().into_owned();
@@ -382,7 +397,7 @@ async fn crew_delegate_validates_owned_paths_supports_target_repo_and_persists_w
             scratch: false,
         })
         .unwrap();
-    let mut bot = test_bot(BotEffort::Medium);
+    let mut bot = test_bot(BotEffort::Default);
     bot.worktree_isolated = true;
     core.crew_save_project_profile(&project.id, test_profile(&project.id, bot))
         .await

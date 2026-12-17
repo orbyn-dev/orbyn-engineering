@@ -9,6 +9,7 @@
 //!   surfaced back onto `parent_thread_id` (`crew.bot_result` + assistant message + SSE)
 
 mod checkout;
+pub(crate) mod checkpoint;
 mod delegate;
 mod drain;
 mod goals;
@@ -16,6 +17,7 @@ mod observe;
 pub(super) mod parallel;
 mod planning;
 mod prompts;
+pub(crate) mod restore;
 mod retire;
 mod run_ended;
 mod session_plan_sync;

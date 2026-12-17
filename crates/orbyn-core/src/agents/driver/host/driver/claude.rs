@@ -10,7 +10,7 @@ use super::super::{HostHub, Slot};
 use super::{HostDriver, PathSetting, RouterTokenLookup, refused};
 use crate::agents::driver::host::connection::RequestError;
 use crate::agents::driver::host::options;
-use crate::agents::driver::{EngineDriver, RunSpec};
+use crate::agents::driver::{EngineDriver, InstanceEnv, RunSpec};
 use crate::error::{CoreError, Result};
 
 impl HostHub {
@@ -28,12 +28,13 @@ impl HostHub {
             {
                 pool.mark_wrapped();
                 let core = self.core.clone();
-                let router_token: RouterTokenLookup = Arc::new(move |instance_id: &str| {
-                    let core = core.get()?.upgrade()?;
-                    core.claude_router_token_for_spawn(instance_id)
-                        .ok()
-                        .flatten()
-                });
+                let router_token: RouterTokenLookup =
+                    Arc::new(move |instance_id: &str, endpoint: Option<&str>| {
+                        let core = core.get()?.upgrade()?;
+                        core.claude_router_token_for_spawn_bound(instance_id, endpoint)
+                            .ok()
+                            .flatten()
+                    });
                 return Arc::new(
                     HostDriver::new(inner, pool.clone(), program)
                         .with_path(path)
@@ -122,6 +123,17 @@ impl HostDriver {
         inner: Arc<dyn EngineDriver>,
         instance: &orbyn_contracts::ProviderInstance,
     ) -> Arc<dyn EngineDriver> {
+        self.claude_instance_with_env(inner, instance, self.instance_env.clone())
+    }
+
+    /// As [`HostDriver::claude_instance`], with the connection's environment and bound
+    /// keychain secrets for its SDK child process.
+    pub(super) fn claude_instance_with_env(
+        &self,
+        inner: Arc<dyn EngineDriver>,
+        instance: &orbyn_contracts::ProviderInstance,
+        env: InstanceEnv,
+    ) -> Arc<dyn EngineDriver> {
         let program = instance
             .program
             .clone()
@@ -139,7 +151,8 @@ impl HostDriver {
                 Some(instance.id.clone()),
                 instance.config_dir.clone(),
                 instance.base_url.clone(),
-            );
+            )
+            .with_instance_env(env);
         if let Some(router_token) = &self.claude_router_token {
             driver = driver.with_claude_router_token(router_token.clone());
         }
@@ -163,9 +176,12 @@ impl HostDriver {
                 .as_deref()
                 .is_some_and(|url| !url.trim().is_empty())
         {
-            self.claude_router_token
-                .as_ref()
-                .and_then(|lookup| lookup(self.instance_id.as_deref().unwrap_or(engine)))
+            self.claude_router_token.as_ref().and_then(|lookup| {
+                lookup(
+                    self.instance_id.as_deref().unwrap_or(engine),
+                    self.claude_base_url.as_deref(),
+                )
+            })
         } else {
             None
         };
@@ -178,6 +194,8 @@ impl HostDriver {
                 config_dir: config_dir.as_deref(),
                 base_url: self.claude_base_url.as_deref(),
                 router_token: router_secret.as_ref().map(|secret| secret.expose()),
+                extra_env: &self.instance_env.plain,
+                extra_secrets: &self.instance_env.secrets,
             },
         )
     }

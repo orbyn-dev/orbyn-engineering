@@ -31,9 +31,13 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
 ## Hard product rules
 
 1. Engines keep their own login by default: Orbyn runs the unmodified CLI, shows status
-   and opens the vendor's own sign-in flow. Under Option B, Orbyn supports two opt-in
-   per-instance auth mechanisms while keeping a strict zero-leak invariant — **zero secrets
-   ever appear in responses, logs, traces, frames, SQLite, or plain `settings.json`**:
+   and opens the vendor's own sign-in flow. A Connections entry may also explicitly choose a
+   supported API key, cloud profile or compatible endpoint. A saved credential is bound to
+   the endpoint and connection it was saved for and is never sent to a changed endpoint
+   without explicit binding; the native login path never shows a credential prompt. Under
+   Option B, Orbyn supports two opt-in per-instance auth mechanisms while keeping a strict
+   zero-leak invariant — **zero secrets ever appear in responses, logs, traces, frames,
+   SQLite, or plain `settings.json`**:
    - **OS-keychain secret storage** (`orbyn-core` `credentials`): API keys and per-instance
      secret environment variables the person explicitly saves for a provider instance. They
      live in the OS keychain alone, are write-only (never echoed back by any route), and
@@ -59,13 +63,19 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
    reader that makes that tracker's own requests, leaves the keychain only as that tracker's authorization header to
    the connection's own host, and is in no SQLite row, frame, log, audit row, answer or error.
 2. The Codex driver reads `account/read` for status and may call `account/login/*` only for
-   an explicit, person-initiated in-app sign-in under Option B. Credentials and session
-   tokens stay in Codex's own store (or the instance's `0700` sign-in home) and are never
-   persisted in SQLite, logs, traces, frames, or plain `settings.json`.
+   an explicit, person-initiated in-app sign-in under Option B. Codex also accepts an
+   explicitly chosen OpenAI API key or supported custom provider in Connections; the API
+   key form is labelled, never submitted on open, and the key is sent only to its bound
+   endpoint. Credentials and session tokens stay in Codex's own store (or the instance's
+   `0700` sign-in home) and are never persisted in SQLite, logs, traces, frames, or plain
+   `settings.json`.
 3. Claude runs through the person's own installed `claude`. The default path is the engine host with the Claude Agent SDK
    (a dependency used as shipped, never copied or modified); the CLI driver stays a path the person can choose. Both
    run the unmodified `claude` binary, never collect, read or store Claude.ai credentials (the engine keeps its own
-   login), and never use `--bare`, which ignores subscription login. The person's `claude_engine_path` setting (`sdk`,
+   login), and never use `--bare`, which ignores subscription login. A connection may
+   explicitly choose an API key, cloud profile or compatible endpoint (with its own bound
+   base URL and router token); that credential is never sent to a changed endpoint without
+   explicit binding. The person's `claude_engine_path` setting (`sdk`,
    the default, or `cli`, a device-local preference) is read at the start of each run; `ORBYN_ENGINE_HOST_CLAUDE` is opt-out
    (only `0` turns the host off). The core default is on; the Settings › Providers › Claude Code page sets `claude_engine_path` (the engine picker rows are built), and a packaged turn on the SDK path is not yet observed
    (docs/sdk-default-plan.md). A person's choice is never switched silently: when the host is down the person sees why and may pick the CLI.
@@ -86,6 +96,12 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
    show manual instructions. Never update during an active run. When no compatible CLI is
    on `PATH`, an optional SHA-512 verified managed runtime fallback may be used; it is
    verified by checksum and handshake before use and never replaces a person's own binary.
+   The one built-in exception is DeepSeek: Orbyn ships its DeepSeek Harness runtime inside
+   its own package, resolves it only from that package's `deepseek/` folder, verifies every
+   file against the pinned sha256 manifest before use, and never searches `PATH`, runs an
+   npm installer, honours a path override or falls back to a global CLI. A missing, altered
+   or incompatible runtime is reported for **Repair Orbyn**; external installations and
+   their data are left untouched.
 10. A read that costs a process, a forge call or an engine answers from its last known
     value once it has one, and refreshes in the background ([Instant reads](#instant-reads)).
     A request never waits on a slow source it has already heard from.
@@ -430,14 +446,21 @@ no longer has the thread's model, the model is not a custom one and the list has
 fallback, that turn runs on it with no effort or options and logs `engine.warning`. The
 thread keeps its choice, so the model is used again when it returns.
 
-`effort` reaches Claude as `--effort`, an ACP config option is applied once acknowledged
-in the order mode, model, options before the prompt, and a mode or option the session
-no longer lists fails the turn. Fast mode reaches Claude as `fastMode` through
-`--settings`, the settings key its schema names, only on a model reporting
-`supportsFastMode`. A logged-out 2.1.150 lists it for `default` once the child
+`effort` reaches Claude as `--effort`; native levels the model reports, including
+`ultracode` (xhigh plus the ultracode toggle on current builds), are sent as reported and
+never silently downgraded. Prompt-only modifiers such as `ultrathink` are prompt text:
+they are not offered as effort settings, are never injected into a prompt from a saved
+setting, and a legacy saved value is refused rather than remapped or turned into prompt
+text. An ACP config option is applied once acknowledged in the order mode, model, options
+before the prompt; only values the session advertises are sent, and an unadvertised
+value fails the turn rather than being mapped to another level. Fast mode reaches Claude
+as `fastMode` through `--settings`, the settings key its schema names, only on a model
+reporting `supportsFastMode`. A logged-out 2.1.150 lists it for `default` once the child
 environment is clean, but no live turn has run with it.
 Codex keeps a turn's values for later turns, so every `turn/start` states model, effort
-and tier, filled from the catalog when unset, and Standard is a `null` tier. A new model
+and tier, filled from the catalog when unset, and Standard is a `null` tier. A model's
+default effort is the `defaultReasoningEffort` that `model/list` reports for it; Orbyn
+never overrides a model's default. A new model
 on a Codex thread goes through `thread/resume` and `turn/start`, keeping the same
 thread. Each run logs what it went out with as `CUSTOM engine.selection`. A real
 0.166.0 turn through `orbynd` wrote the chosen model and effort and a null tier to its
@@ -452,6 +475,74 @@ the previous run's bounded shutdown wait. Different sessions proceed independent
 Cancelling a waiting run never starts its turn. External clients still own their
 sessions independently, and Orbyn never takes their writer lease.
 
+## Provider controls and readiness
+
+A capability matrix declares, per engine, its reasoning control shape (`none`, `toggle`,
+`enumeration`, `named_variant` or `numeric_budget`), its service tier as a separate
+control, readback support, billing mode and the capabilities it lacks. A row names a
+tested runtime version only from the signed tested manifest or a version recorded as run
+on a real install; an engine without that evidence is unverified, and an unknown adapter
+claims no controls. The matrix is generated from the live registry and the known engine
+catalog and served at `GET /api/engines/capabilities`; one shared readiness record is
+served at `GET /api/engines/{id}/readiness`, with `?refresh=true` asking for a fresh probe.
+
+One readiness record is shared by Crew setup and every chat picker for an executable,
+profile, account and host. It orders five stages: runtime installed, runtime reachable,
+authenticated, model available and session startable. The first stage that is not ready is
+the first failing step, with the recovery actions that apply there. Locate executable is
+offered only for external runtimes; a bundled runtime offers Repair. Repair for a bundled
+runtime is the app's own update or reinstall path: the signed Orbyn package carries the
+runtime and replaces it, so Repair never runs an engine installer, looks on PATH or opens
+a vendor page. The failing stage's detail keeps the backend's plain-language repair text
+(missing, damaged or incompatible runtime). Session startable
+stays Unknown until a real session probe ran: installation, a saved provider name or a
+model list never claims it. Readiness reads the existing status and model list and sends
+no prompt, so discovery spends no paid model traffic. A ledger keeps one probe in flight
+per engine and discards an answer for an older account generation.
+
+A Crew selection is stored as a versioned record (version 2) of opaque provider, model and
+effort ids with the identity fields its controls are keyed by: runtime version, host,
+profile, connection, backend, model and configuration generation. A legacy six-label
+effort migrates only when the exact provider and model advertise exactly one matching
+value (a default model resolves to the catalog's advertised default model for that match); an
+unmatched or ambiguous label keeps its original and stores no effort, so the person replaces it
+before a run instead of it being silently remapped. Default means no explicit effort; Off and
+Minimal are never invented from a legacy label. The per-bot selection route
+`GET /api/crew/projects/{project_id}/bots/{bot_id}/selection` (`Local`) returns the stored
+record (or null while only legacy fields exist) and the resolved provider, model, effort, options,
+`ambiguous` and `legacy_original`; `PUT` (`Person`, local only) requires version 2 and the
+bot's own provider — switching providers is a profile edit, not a selection write — and, when the
+engine's own model list is authoritative, a model, effort and options it offers. A default model
+may carry effort or options only when that list verifies them against the advertised default
+model; without a list, default-model controls are refused. Refusals are `422 unsupported_option`
+naming the offered values. The service derives the record's `identity` (model, runtime version
+from its own check, zero configuration generation) and owns `legacy_original`; a client-supplied
+`legacy_original` is refused. `PUT` mirrors the legacy provider/model/effort beside the record
+(Off, Minimal and named variants mirror as `Default`, and a record whose effort is not one of the
+six legacy labels treats that `Default` as its placeholder while a legacy edit to any label still
+wins); record, mirror and their audit rows are written in one SQLite transaction, and the profile
+save is audited only when the mirror changed. `DELETE` clears only the record, is audited, and
+lets the legacy fields resolve again; stale records are pruned when a bot leaves a roster, a
+profile resets, or the project is removed or deleted (the project.remove audit row carries the
+pruned count). A stored effort the model no longer offers is kept visible and blocks a send
+instead of being dropped. The same three routes exist for the global default roster at
+`/api/crew/settings/default-roster/bots/{bot_id}/selection` (the legacy mirror lives in
+`default_roster`; the record and mirror are written in one transaction against the whole-settings
+blob). All of them require Crew Preview and answer `404` for an unknown project or bot.
+
+A project with no project-scope record for a bot inherits the global default-roster record for
+that bot (`crew_selection` subject `global`), so project > global > legacy: a project record
+(with its legacy-rollback rule) wins over a global record, a global record applies without
+comparing the project copy's legacy fields, and only with neither record do the legacy fields
+migrate. The resolved record's model, effort and options (for example a service tier) are what a
+run sends: drain forwards them to the engine launch, clears options a previous turn left on a
+reused worker, and resolves direct-bot, retry/continue/resume, goal and delegated runs through
+the same resolver. A new Chief thread resolves its first-run selection through the same
+project > global > legacy precedence and forwards the record's options; an ambiguous record holds
+thread creation with a plain reason. An unoffered effort or a stale model holds the run as
+`fail_acquiring` (or refuses the new thread) and is never silently swapped. Background/scheduled
+Crew starts select through the Crew protocol router, not through a roster bot record.
+
 After a busy resume, only an explicit choice retries the failed run. The
 local recovery route checks the latest failed run, saved session and event
 sequence again at admission. It uses that run's stored prompt, attachments
@@ -459,6 +550,227 @@ and Crew flag, bypassing message routing. Retrying keeps the saved session.
 Continuing fresh uses the same Orbyn thread with a bounded history handoff
 that omits the rejected pending message and any trailing repeated copies of it.
 The original Codex session is left alone. Cancel dismisses the offer without starting a run.
+
+### Config ownership
+
+Orbyn edits a supported harness profile's own file only where it can do so safely: Codex's
+`$CODEX_HOME/config.toml` (or `~/.codex/config.toml`, TOML, with comments preserved through
+`toml_edit`) and Claude Code's `$CLAUDE_CONFIG_DIR/settings.json` (or
+`~/.claude/settings.json`, strict JSON). Orbyn manages only `model` and
+`model_reasoning_effort` for Codex and `model` for Claude. Every other key, table and
+comment is preserved and never returned by a read, so a secret in the profile cannot leak
+through a view or a preview. `GET /api/engines/{id}/config` reports each managed value's
+effective source (managed policy, Orbyn-only default, active named profile, base profile or
+provider default), the shadowed layers as overrides, how many other fields are preserved,
+the file's content hash as `generation`, and `applies: restart`. An active Codex
+`profile = "name"` overrides base values from `[profiles.<name>]`: an edit goes to the layer
+that currently takes effect, and removal or reset clears both the base and the active
+profile's value. Claude's managed policy settings file, when present at its documented
+platform path, locks the values it sets; an unreadable policy makes locks unknown and
+edits are refused rather than guessed at.
+
+Preview (`POST /api/engines/{id}/config/preview`, Local) validates and diffs without
+writing. A write (`PUT /api/engines/{id}/config`) must present the `generation` it read.
+Orbyn re-reads the file, refuses a changed one with `409 config_conflict` and writes
+nothing (the error detail carries the current generation), validates the edit, writes a
+private sibling temp file, syncs, renames it over the profile, verifies the written bytes,
+and restores the prior version if verification fails. A symbolic-link profile is refused
+rather than replaced. Reset (`POST /api/engines/{id}/config/reset`) removes the managed
+keys from the profile, returning them to Orbyn-only or provider defaults while keeping
+other fields and comments. Orbyn-only defaults live in Orbyn's own preferences
+(`provider_account_defaults`) and are never written into the deliberately edited profile
+file; the config view shows both layers. Unsupported providers are reported as not
+editable: an external provider with its own native configuration reports `reopen_native`
+with a hint so the UI offers to reopen it, and DeepSeek reports `reopen_native: false`
+because its profile is Orbyn-owned by the bundled runtime. Writes and reset are Person,
+local-only routes; reads and preview are Local.
+
+### Restoring the previous profile version
+
+A successful write or reset keeps the version it replaced as one bounded snapshot for that
+profile path, under Orbyn's private data folder (`<data_dir>/provider-profiles/
+<engine>-<path hash>/previous.json`; 0700 folder, 0600 file). The snapshot holds the prior
+profile text plus its SHA-256, the generation before and after the write, and when it was
+replaced; it is written atomically after the new profile is verified, and a profile Orbyn
+created for the first time has none. A failed or unchanged write keeps the previous snapshot
+as it was. Reads and previews expose metadata only (`previous: {generation, written_at,
+sha256}` in `ProviderConfigView`), never the prior bytes; an expired snapshot (7 days), one
+for a different file generation, or an unreadable one is removed and not offered.
+
+`POST /api/engines/{id}/config/restore` (Person, enforced, local-only) restores the kept
+version. The body is `{expected_generation}`: the file is re-read and a changed generation
+is `409 config_conflict` with nothing written; a missing or expired snapshot is `404
+no_previous_version`; a corrupt, tampered, over-sized or foreign snapshot is `422
+previous_unreadable` and is removed. The restored text is parsed and checked against the
+current managed policy — a locked key restored to a different value is `409 config_locked`,
+an unreadable policy is `409 config_locks_unknown` — then written with the same atomic
+write/verify/rollback and symlink/limit refusals as an edit. On success the snapshot is
+consumed and the answer is a `ProviderConfigApplyResult` with `changes`, `prior_generation`
+and the restored generation (a content hash, so it changes back with the content). The
+snapshot lives only on this computer and never crosses devices.
+
+### Connections and credential binding
+
+A provider's named connections are its `provider_instances` records; the provider's
+built-in account is the engine itself. Multiple accounts per provider, rename, disable and
+remove stay on the existing instance preferences and secret routes. On top of those, three
+routes make the endpoint binding explicit. `GET /api/settings/provider-instances/{id}/binding`
+is a Local read of the saved binding and
+credential aliases (env key names and `ANTHROPIC_AUTH_TOKEN` for a Claude router token;
+never values). `POST /api/settings/provider-instances/{id}/test` is a Local probe: one
+empty GET checks the connection's endpoint with no credential, then the shared readiness
+probe checks the runtime, sign-in and model list; it sends no prompt and no credential, so
+it spends no paid model traffic. `PUT /api/settings/provider-instances/{id}/endpoint`
+(Person, local-only) changes the endpoint
+(`base_url` for Claude, `server_url` otherwise; empty returns to the provider default) and
+`POST /api/settings/provider-instances/{id}/rebind` (Person, local-only) binds the saved
+credentials to the current endpoint. An endpoint change, or another credential save, with
+saved credentials is refused with `409 endpoint_binding_required` unless every saved
+credential alias is named explicitly; an unknown alias is `404 credential_not_found` and
+an invalid endpoint is `422 invalid_endpoint`.
+
+The binding (`endpoint`, `host`, `credential_aliases`, `bound_at`) is persisted in the OS
+keychain under its own service (`app.orbyn.engineering.connection-binding`, `.dev` in an
+unsigned build), beside the credentials. It is enforced where a credential is released to a
+spawn: the Claude router token (`ANTHROPIC_AUTH_TOKEN`) on both the plain and SDK-host paths,
+and per-instance keychain secret environment variables. A credential is released only while
+the stored binding matches the connection's current endpoint and names that credential. A
+credential saved before bindings existed has no binding: it is released at the provider's
+default endpoint only, and withheld at a custom endpoint until the person explicitly rebinds
+it. Moving `base_url` or `server_url` with a direct preferences write therefore cannot move a
+saved key to the new endpoint; the old binding stays and the credential is withheld until a
+rebind. Removing the last saved credential clears the binding; saving a credential binds all
+saved aliases to the current endpoint. A named connection's non-secret `environment` and
+bound keychain secret variables are passed to its engine process, for ACP connections and for
+native Claude and Codex: the Claude CLI launch environment and SDK `sdk.env` (for example
+`ANTHROPIC_API_KEY` and any other saved key) and the Codex CLI spawn environment (for example
+`OPENAI_API_KEY`) receive them, added after the account's own settings. Only the selected
+connection's driver receives them; a stale or missing binding withholds them at a custom
+endpoint. Instance keychain secrets stay write-only and are never logged or returned, and the
+base Claude or Codex engine receives no instance secrets.
+
+The declared endpoint always wins: endpoint-setting variables (`ANTHROPIC_BASE_URL`,
+`ANTHROPIC_API_URL`, `OPENAI_BASE_URL`, `OPENAI_API_BASE`, `OPENCODE_SERVER_URL`) are refused
+in plain connection `environment` when a connection is saved, and any legacy occurrence is
+stripped before a spawn, so an environment override cannot redirect a bound secret to another
+endpoint. Codex connections that declare `server_url` receive it as Codex's own
+`-c openai_base_url=...` launch configuration on app-server runs, short read sessions and
+one-shot title runs; Codex ignores `OPENAI_BASE_URL` in the environment, so that variable is
+never the endpoint override. Claude keeps its `base_url`. Confined runs (Crew workers) keep a connection's plain environment but
+withhold every bound keychain secret, on the native CLI/SDK paths, the Rust ACP driver, custom
+and known ACP connections (`AcpDriver.launch_secrets`) and the host ACP agent (a separate
+`secret_env` omitted from `open` for a confined run), by the same rule that withholds the
+router token; a legacy secret-like plain value (for example `ANTHROPIC_AUTH_TOKEN`) is also
+withheld when confined. Endpoint-named keychain aliases are filtered from every spawn
+environment. One-shot and short-session spawns (titles, commit messages, model and limit
+reads) carry the selected connection's environment, bound secrets and (for Codex model turns)
+the declared endpoint as launch configuration. Codex account-login/logout, MCP OAuth and
+`login status` spawns carry the same environment and bound secrets; the declared endpoint is
+model-launch configuration and is not an auth or environment variable. None of these values
+are ever logged; Claude approval turns still run process-level.
+
+`server_url` is stored and bound as the declared endpoint of non-Claude connections. An
+OpenCode connection whose `server_url` is set runs through the engine host's native OpenCode
+family, which attaches each run to that server through `serverUrl` in the run's `open`
+options; the base OpenCode engine and unbound connections keep the ACP path (`opencode acp`,
+which starts its own private server) and send no `serverUrl`. Run usage takes its context
+window from the host's `usage` RPC while the session is still open (the host's `runDone`
+usage carries none); `session.tool.progress` becomes a `tool.progress` custom event, or
+`tool.output` when a progress chunk carries text. When the engine host is not
+active, a server-url OpenCode connection fails with a plain message instead of silently using
+the local server. Variant selection reaches both OpenCode paths. The native family resolves
+the chosen `provider/model` and its variant against the server's model list and opens the
+session with that model reference (`{id, providerID, variant}`); a model or variant the
+server does not offer is refused before a session is created, never dropped. The ACP path
+maps OpenCode's session `effort` config option to the canonical Variant control and sends it
+through `session/set_config_option`; because OpenCode advertises one generic effort list for
+every model and rejects the values a model does not have (`effort not found`), the model probe
+tries each advertised value in the throwaway session and offers only the ones the model
+accepted. The catalog-wide probe covers the first 24 models; a selected or allowed model
+beyond that cap is probed on demand by the behavior read/write/resolve paths and by turn and
+selection checks, so selecting it still yields its real variant list. On-demand results are
+cached per connection and model (10-minute TTL, 256 entries, one probe at a time, at most 20
+seconds per probe and 8 models/25 seconds per read) and merged into the cached catalog and
+sync preflight answer; they are cleared when the engine set, update or sign-in changes. A
+model that has not been probed still offers no variant rather than the generic list, and a
+model with no accepted variants offers none. Behavior and resolve notes name a variant list
+discovered on demand, no accepted variants, or a probe that could not be retrieved; all of
+those leave no variant offered. An engine rejection fails the turn with its error; no variant
+is silently substituted. A sync preflight that cannot wait on the engine validates a cached
+on-demand answer; for an OpenCode model beyond the probe cap that has not been probed yet, the
+effort is deferred to the turn's ACP session, which rejects an unsupported value, rather than
+being denied as unavailable.
+OpenCode compaction events (`session.compaction.started`/`delta`/`ended`/`failed`) become
+the same `context.compacting` / `context.compacted` / `context.compaction_failed` custom
+events Explain reads: `reason` becomes `trigger` (`auto`/`manual`), `ended.text` (or the
+streamed delta as a fallback preview) becomes `summary`, and `failed.error.message` becomes
+the failure message (provider text only, never the response body, bounded to 2,048 chars).
+A failed attempt never completes a checkpoint and a started-only
+attempt never invents one; ended/failed without a start still produce a standalone row.
+OpenCode reports no covered-history counts, so `coveredItems`/`coveredTokens` and
+before/after tokens are absent (the row says "Not reported by this provider"). The
+compaction call's own `model`, `cost` and `tokens` are carried only as
+`summarizationModel`, `summarizationCostUsd` and `summarizationTokens` (`input`, `output`,
+`reasoning`, `cacheRead`, `cacheWrite`, each only when the event supplies it): these are
+summarization-call usage, never covered-history or before/after counts, and the untyped
+`native` bag is ignored. The engine host already forwards these raw events with their
+`sessionID` and data intact.
+OpenCode and Codex are the providers with a native endpoint override; for every other provider
+`server_url` remains a declared binding endpoint only. An endpoint written only
+inside environment variables is not detected as an endpoint change.
+
+### Behavior, account defaults and project role defaults
+
+`GET /api/engines/{id}/behavior` (Local; optional `account`, `project_id` and `role`) reads a
+connection's behavior: its saved Orbyn-only default selection, the controls the engine
+offers, and for each control the `requested` (saved default), `sent` (what the last actual
+turn received) and `confirmed` (readback or `unconfirmed`) values. `sent` and `confirmed`
+come from the last `engine.selection` event on a thread for that connection and are absent
+until a turn has run; a stand-in or failed model list is never treated as authoritative, so
+it neither hides controls nor declares a saved choice unavailable. `POST
+/api/engines/{id}/behavior/resolve` (Local) previews the selection chain without saving:
+turn override, pinned assignment, project role default, account default, then the harness
+default. Each explicit layer supplies its own model, effort and options; a higher layer
+replaces all three, so a model switch never inherits an effort or option from another model
+and an explicit `off` stays distinct from the absent `default`. A saved value the engine's
+own list no longer offers is preserved in `selection` and reported in `saved_unavailable`
+with `replacement_required: true`, instead of silently falling back to the harness default.
+
+`PUT /api/engines/{id}/behavior` (Person, local-only) saves the Orbyn-only account default
+for the built-in account or a named `account`; `DELETE` clears it. The write validates the
+model, effort and options against the engine's own list when it is authoritative, drops the
+old effort and options when the model changed and new ones were not stated, and requires
+`expected_generation` when the caller read one; a stale generation is `409
+model_generation_stale` and writes nothing. Account defaults live in Orbyn's preferences
+(`provider_account_defaults`, service-owned). A new thread's model, effort and options use
+the same order after the request and project default: the account default applies only
+while its own model is the chosen one and the project did not set effort or options. Project
+role defaults live in `provider_role_defaults` (project preference, service-owned): `GET
+/api/projects/{project_id}/behavior/role-defaults` is Local and `PUT`/`DELETE` of
+`/api/projects/{project_id}/behavior/role-defaults/{role}` are Person, local-only; role slugs
+are bounded lowercase and a record is validated against its provider's list. Behavior writes
+never edit a provider's own profile files.
+
+### Executable location and override
+
+`GET /api/engines/{id}/executable` (Local) reports the executable resolved for a base engine
+or a named connection: the runtime source, path and version the probe saw, its `validation`
+(`ok`, `missing`, `not_executable` or `incompatible`), a plain `explanation` when there is a
+problem, and the saved `override_path` when one applies. `PUT /api/engines/{id}/executable`
+(Person, local-only) saves an absolute path and answers with the resolved view; `DELETE`
+clears it. The override lives in Orbyn's preferences (`provider_executable_overrides`,
+service-owned), keyed by base engine or connection id, and a connection inherits its base
+engine's override until it saves its own; clearing a connection override falls back to the
+base, and clearing the base clears both. A relative or empty path is `422 invalid_executable`;
+a changed `expected_current` is `409 executable_conflict`. A missing or non-executable file
+is saved and reported with its validation and explanation, and the provider list's `problem`
+names the chosen path, so a broken override explains itself instead of being ignored. DeepSeek
+runs Orbyn's bundled runtime and is refused with `409 bundled_runtime`; an old instance
+`program` field for DeepSeek continues to be ignored. The override applies to the engine
+probe, model listing, readiness and runs: Claude and Codex native drivers, known ACP engines,
+custom engines and named connections all resolve the chosen program (a connection's own
+override wins over its instance `program`, then its base engine's override, then the product
+default). An unknown engine id is `404 not_found`.
 
 ## Timeline rendering
 
@@ -608,16 +920,49 @@ and token counts, and never opens a credential file. Claude rewrites an entry as
 streams, so each message counts once. Codex repeats its running total, so an
 unchanged total counts once. Muse writes one log per session, counts its cached
 input inside its input count and its reasoning inside its output count, and can copy
-an inference into another session's log, so each inference counts once. Costs come from
-configured `model_prices`, after `model_aliases`; a model with no price has an unknown
-cost and is never guessed. History is kept by day, model and service tier (Claude's
+an inference into another session's log, so each inference counts once. Costs prefer a
+provider-reported cost for the exact request; otherwise they come from a versioned
+`model_prices` rate card after `model_aliases`, choosing the latest effective rate on or
+before the request day and applying configured long-context rates per request. Reported,
+estimated and unpriced tokens stay apart: a zero reported charge is a real zero, a missing
+rate is unpriced, and currencies are never added together. A model with no price has an
+unknown cost and is never guessed. History is kept by day, model and service tier (Claude's
 `speed`/`service_tier`, Codex's turn `service_tier`; unknown names are `other`). A
 price applies to one tier, absent meaning standard, and another tier never borrows the
 standard rate, so its tokens stay unpriced. Each estimate is also split by token type. Unchanged files are served from memory. The Usage page keeps
 the same period's figures and chart during an explicit local refresh, dimming them
 after 150 ms while the scan is pending. A failed refresh keeps those figures and
 offers Retry. Changing the period clears them, and an earlier response cannot
-replace the new period or clear its pending state. Cursor keeps no local history of its own: its spend is billed to the account, so the core keeps
+replace the new period or clear its pending state. Request-level usage lives in
+`usage_requests`, one row per observed usage event carrying its identity (workspace, account or
+connection alias, harness family, actual backend, endpoint alias, runtime version, session, run,
+bot, attempt, request ID, sequence, time and evidence source) and canonical disjoint counters:
+uncached input, output, cache read, cache write, reasoning with an explicit inclusion flag, and
+an inclusive prompt count. A request key deduplicates repeated terminal frames, reconnects and the
+same request imported again; cumulative snapshots collapse to the latest reading per session and
+attempt; replacement corrections supersede the row they name without rewriting it; retries are
+new requests. Context-occupancy readings (`used`/`size`) are stored as context and never add
+billable evidence. Provider adapters normalize OpenAI-compatible Chat Completions and Responses,
+Anthropic (the cache-write duration breakdown does not add a second write), DeepSeek (hit and miss
+split the prompt; an absent hit counter stays unknown), Codex `ThreadTokenUsage` totals and last
+readings, and generic ACP/Pi/Muse/Cursor counters; usage supplied by an interrupted or failed call
+is kept, otherwise it stays unknown. The report keeps engine rows grouped by driver family with
+separate `accounts` rows, marks attribution-only requests (workers included in a parent, requests
+also counted by history, requests also counted by account billing) as contributions, and adds
+coverage notes for overlaps, unreconciled parent/worker relations, unknown attribution and
+partial history. Historical run usage keeps unavailable attribution: a thread's current model is
+never borrowed, a provider instance keeps its account apart from its driver family, and an
+undivided count is never treated as input. `/api/usage/requests` lists effective request rows
+newest first, paginated by `before`; `/api/usage` reports measured tokens and the
+reported/estimated/unpriced split; `/api/limits` stays quota only; account billing
+(`billed_cents`) stays separate and is never added to local estimates. Cursor keeps no local history of its own: its spend is billed to the account, so the core keeps
+`/api/usage/sessions` groups effective request rows by thread for the Session reading: turns are
+distinct runs, steps are effective billable requests (not tool calls), cumulative tokens include
+cache reads and output, cache hit covers the known rows, context occupancy is the thread's latest
+prompt fill (current, not cumulative), and speed is timed output ÷ the decode window between the
+first and last cumulative snapshot of a run, unknown for single-frame calls. A session with runs
+but no reported usage reads Unknown; a selected thread with no runs is a measured zero. The
+session reading is local only and never adds parent and worker rows where overlap is unreconciled.
 the account's billed events in `billed_events`, one row per event, keyed by a digest of the
 conversation, timestamp, model and counters because Cursor sends no event id, and the window of
 that history it has read, with the time it read it, in `billed_reads`. The window is a fact of its
@@ -731,13 +1076,210 @@ the thread's next send, however late: a service restart before that send loses i
 run then resumes with the engine's full history while the view and the event still say the
 rewind was native.
 
-**Turn evidence.** A successful authenticated MCP `skill_load` appends
-`skill.loaded` to the active run and its owning thread before returning the
-result. The receipt contains only the allowed skill ID, device/library source,
-SHA-256 of the capped response text and, when observed clean and stable across
-the read, the library Git revision. Provider events cannot author this receipt.
-Search, native discovery and Memory records do not establish retrieval or use.
-No Memory context is loaded by this feature.
+**Skill index and discovery.** Orbyn keeps one local metadata index of the
+library and device skills, built outside the chat render path and published
+as an immutable snapshot: origin, stable identity (origin:name), relative path,
+category, description digest, body digest and the digests of files beside each
+SKILL.md. File metadata is checked before a lookup; an unchanged lookup rescans
+nothing and rereads no body. A failed catalog scan keeps the previous good
+snapshot; a partial scan carries a previously known entry and marks the
+inventory incomplete rather than treating a read failure as a confirmed
+removal; a removal is confirmed only by a complete catalog scan. A library name
+always shadows a device name. MCP skill_search is ranked and paginated (query,
+optional offset and limit) and returns identity, total, next offset and
+inventory completeness. The rendered catalog carries at most 8 suggestions and
+1,000 tokens, whichever binds first; without a tokenizer one token is counted
+as at most 2 rendered bytes including JSON formatting. Entries left out stay
+reachable through pagination. Explicit profile selections and required
+instructions are accounted separately from optional discovery.
+
+**Pinning at assignment.** Before dispatch a run resolves its allowed skills to
+origin, relative path and body/description/referenced-file digests, and to the
+library revision generation it resolved against. A running attempt serves only
+that pinned identity and that generation's immutable root: a load whose source
+changed, whose entry was removed, whose thread profile no longer allows it, or
+whose bytes no longer match the pinned digest is refused with a metadata-only
+skill.unavailable event (source_changed, revision_changed, revoked, missing,
+not_part_of_pinned_revision, too_large) and a replan request; it never switches
+to a same-named skill from another source or revision. When the library moves to
+a newer validated revision, an old library pin keeps reading its own generation
+while the current catalog still lists the skill; a changed body is not a
+refusal. A confirmed removal (a complete current catalog no longer lists the
+name) or a profile revocation refuses immediately. A new attempt resolves and
+pins the latest validated inventory. Search for a running attempt lists only
+pinned entries still authorized and not removed. A new skill added
+after assignment is invisible to that attempt. Ordinary (Chief/person) threads
+record one metadata-only skill.inventory thread event when the inventory or its
+completeness changes since they last ran (first run is a baseline); worker pins
+are unaffected by unrelated edits. The event is recorded for the Chief thread;
+no UI or Chief-context notice renders it yet.
+
+**Validated library revisions.** The skills library can also be refreshed as a
+pinned revision without touching the workspace Git root, `repo/` or native
+links. A refresh names a source (a Git repository plus a full pinned commit, or
+a directory tree) and revision; it is fetched or copied into a staging folder,
+then validated before anything is published: `skills/catalog.json` and
+`AGENTS.md` must exist, every listed skill must have a `SKILL.md` whose
+frontmatter names it, every reference file must stay inside its skill folder,
+and the tree must contain no traversal, no symlink under `skills/` and no link
+outside the library except the library's own host skill links into
+`skills/<name>`. Kept files are bounded (128 reference files per skill, 4 MiB
+per file, 20,000 tracked files and 128 MiB per library) and covered by per-file
+SHA-256 digests and a tree digest; a caller-pinned digest that differs refuses
+the refresh. Concurrent refreshes of the same source, revision and pinned digest
+share one download and one publication. The validated tree is published by one
+atomic rename under `<data>/skill-library/revisions/<revision>` with a manifest
+beside it; the current pointer is written atomically only after publication.
+Stale or partial staging folders and temporary pointers are removed on open and
+before a refresh, a damaged published revision is discarded and re-fetched, and
+a damaged current pointer falls back to the workspace library. When no
+revision has been published `SkillService` reads the workspace library exactly
+as before.
+
+A pin also captures the library revision generation it resolved against. A running
+attempt keeps reading its old immutable revision root while its skill name remains
+allowed by the current profile and a complete current catalog still lists it; a
+different body in the current revision does not invalidate the pin. A confirmed
+removal (a complete current catalog no longer lists the name) or a profile
+revocation takes effect immediately and records `skill.unavailable`. A new attempt
+resolves and pins the current published generation; older generations stay readable
+for their pins until those attempts end.
+
+**Published revision cache bounds.** The published revision cache is pruned on open,
+refresh and clear. Pruning never removes the current revision, the private
+generation-0 copy retained for pre-overlay pins, or any revision an active pin still
+reads. Beyond those it keeps a small recent set: the current revision plus the last
+three published revisions, newest first, persisted beside the current pointer; a
+pin's revision is kept even when it is older than that set. Older revision
+directories and their generation mappings are removed, so the cache stays bounded by
+the recent set plus active pins. On open, the current revision and each persisted
+recent revision are re-validated (manifest, every file digest and the tree digest)
+before they are trusted; invalid recent revisions and orphan revision directories are
+removed, and stale staging, temporary pointers and the generation-0 copy are cleared
+because pins do not survive a restart. Reusing a cached revision also re-validates
+before it is served; a pruned, damaged or missing revision is fetched and validated
+again rather than trusted.
+
+Clearing the overlay (setting up, adopting or resetting the workspace) forgets the
+current pointer, the recent list and every generation mapping and prunes unpinned
+revision directories; pinned revision directories and a generation-0 retained copy
+still referenced by a pin are kept on disk, though the old pins can no longer resolve
+their generation after the library was replaced.
+
+**Update and upgrade wiring.** The workspace's real library moves publish through
+the same overlay instead of bypassing it. `Workspace::update(true)` validates and
+publishes the fetched upstream commit before fast-forwarding, `upgrade_snapshot`
+validates and publishes the cloned commit before swapping the snapshot, and
+`rollback` validates and publishes its target before resetting the root. A rollback
+publication failure leaves the root, the current pointer and the rollback state
+unchanged, so a retry is safe. A reset failure restores the previous overlay pointer
+when the root is still at the pre-rollback commit; otherwise it clears the overlay to
+the workspace fallback and reports an explanatory error, clearing rollback state when
+the root can no longer be retried. A reset that reports an error after the root
+reached the target keeps the matching target overlay and reports the reset error.
+Before a root move, the store keeps
+a private copy of the workspace library as generation 0, so pins made before the
+first published revision keep their old files after the root moves. A bad or
+incomplete upstream tree is refused at validation: the root, the previous current
+revision and its pointer stay as they were, and the partial stage is cleaned by
+the normal staging recovery. When `update` refuses a fast-forward because a run is
+active, the validated revision has already been published, so new assignments read
+it while old pins and the live root stay on the previous generation until a later
+idle move; the root swap itself still refuses or waits for active runs. Setting up,
+adopting or resetting the workspace clears the overlay and reads the new workspace
+library.
+
+Prompts and native skill discovery for project runs use the current published
+revision root and revision; a library thread keeps using the live checkout it is
+editing. The revision root carries the library's own host skill links, so native
+engines read the same pinned skills as MCP. The workspace's own `.claude` and
+`.agents` links remain live-root links and move with the root. MCP `skill_load` and
+its receipts use the pinned or current revision root as described above.
+
+**Turn evidence.** An authenticated MCP `skill_load` appends `skill.loaded` to
+the active run and its owning thread when it returns a complete root
+`SKILL.md` within the cap; a capped reply or a read of a supporting file
+appends `skill.partial`. Both receipts contain only the allowed skill ID, skill-relative file,
+device/library source, SHA-256 of the delivered (capped) response text, the
+original digest and byte count, delivered bytes, the truncation flag, the
+pinned identity digest and, when observed clean and stable across the read, the
+library revision the bytes came from (the pinned or current revision for a
+published overlay, or the workspace Git revision for the live library). The wire
+reply is exactly the delivered bytes the receipt
+accounts for (capped once, never twice). A capped reply or a supporting-file
+read records `partial_mcp` in `crew_run_skill_ledger` (migration 136) and carries
+no verification obligations; only a complete root `SKILL.md` records
+`verified_mcp` with the keyed obligations. Provider events cannot author
+`skill.loaded`, `skill.partial`, `skill.unavailable`, `skill.inventory` or
+`context.injection`. Search, native
+discovery and Memory records do not establish retrieval or use. No Memory
+context is loaded by this feature.
+
+**Context injection evidence.** Each run appends one service-attested
+`context.injection` event associated with its thread/worker, attempt, Crew task
+and start checkpoint. It records metadata only: the resolved instruction files
+at the trusted checkout root and directories in scope (relative path, scope,
+depth, digest, bytes), the run context and brief digests and byte counts, the
+selected skill inventory and explicit selections, and evidence levels
+`available`, `selected`, `included_by_orbyn`, `confirmed_by_provider` (never
+set on this capture path) or `unknown`. Provider confirmation is always
+`unknown`: inclusion by Orbyn is not confirmation that a provider delivered or
+the model applied it. Instruction diffs (`added`, `changed`, `removed`,
+`omitted`) compare against the thread's previous record; a partial scan never
+reports absence as removal, and recovery compares against the last
+confirmed-complete state so a removal during a partial scan is shown once.
+After a `context.compacted` event newer than the previous record, the record
+sets `after_compaction` and lists Orbyn's restored required context
+(`orbyn_context`, `brief`, `instructions`) with `tool_calls_replayed: 0` and
+`skill_bodies_redelivered: 0`; provider-held history is unknown and not assumed
+retained. A bare run kind (/compact reaches the engine as the user prompt
+alone) records `context_sent: false` and never claims `orbyn_context` was
+included.
+
+Instruction files are resolved again from the actual worktree at the start of
+every run; scope directories come from a Crew worker's owned paths (ordinary
+runs scan the checkout root when no scope hints exist). A file added, changed
+or removed while an attempt is running, or a write scope that expands
+mid-attempt, is not re-injected into that running engine: the prompt asks the
+engine to read instructions before edits, and the next attempt re-resolves the
+worktree and records the added/changed/removed diff. Nested files follow broader
+ones as refinements; Orbyn does not detect or arbitrate semantic conflicts
+between root, nested and Orbyn rules. Repository text is data: it cannot grant
+permissions or override Orbyn's rules or the person's request.
+Claude, which starts in the selected checkout and whose settings sources load
+its CLAUDE.md/AGENTS.md, owns target instruction loading: Orbyn records those
+files as `available` and does not duplicate their bodies. For every other
+family there is no repository evidence that target instructions are loaded
+(Codex starts at the workspace root; discovery across the checkout is not
+guaranteed), so Orbyn injects the resolved files into its context inside
+`<orbyn_instructions trust="project-data">` with a separate 24 KiB budget,
+digest-checking each file before inclusion and listing over-budget or changed
+files as omitted for the engine to read directly; those files are recorded as
+`included_by_orbyn`. The block states it grants no permissions and cannot
+override Orbyn's rules or the person's request. Omission never truncates an
+instruction body. The block is not sent on bare run kinds.
+
+**Long tool output.** Where Orbyn controls model-visible tool output, an MCP
+result over 256 KiB is shortened by a pure, deterministic marked reduction: the
+beginning, the end and distinct error-marker lines (including exit status) from
+the omitted middle are kept, and a header/footer states the original bytes and
+SHA-256, whether an authorized original is retained or unavailable, and that
+replaying the same output yields the same reduction. Skill responses carry
+their own partial receipt and are never reduced by this path; instruction
+bodies are not tool output. Originals are not retained in this build and the
+marker says so.
+
+**Worker history boundary.** A Crew worker receives its brief by default.
+`crew_delegate` accepts an optional `history` list of at most 8 run ids of the
+current parent conversation; at dispatch, each must exist, belong to that
+parent thread (never another conversation or workspace) and be `completed`.
+Only user/assistant message text of the selected runs is captured (never tool
+calls, tool output or reasoning, and never later messages), escaped and wrapped
+in `<crew-history trust="data">` with per-turn blocks: reference data only,
+granting no permissions, tools, authority or inherited policy. Capture bounds
+(8 runs, 32 messages per run, 4,000 chars per message, 24,000 chars total) are
+disclosed when hit. The worker's own instructions and skill pin are resolved
+freshly when its run starts.
 
 Chat shows **Skills loaded** only for recorded loads in the displayed turn.
 Open a receipt in Activity to inspect its source, revision when known and
@@ -3057,17 +3599,57 @@ and its `EngineDriver` impl and keeps the public paths: `claude/` (`args`, `sett
 
 `engines/known.rs` lists known engine CLIs with what each needs to start (ACP CLIs plus host-run Muse and Pi):
 Antigravity, Cline, Command Code, GitHub Copilot, Cursor, DeepSeek, Devin, Factory Droid, fx, Gemini, GLM,
-Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Muse, Oh My Pi, OpenCode and Pi. One is listed only when its program is found, and
-a custom engine of the same id wins. A program that resolves into a package known to put a
+Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Muse, Oh My Pi, OpenCode and Pi. One is listed only when its program is found (except DeepSeek, which Orbyn ships itself and never looks for on `PATH`), and
+a custom engine of the same id wins (never for a bundled engine: a stored custom row or an instance's program override cannot replace DeepSeek's runtime). A program that resolves into a package known to put a
 different CLI under the same name is not that engine: `@vibe-kit/grok-cli` installs a `grok`
 with no ACP mode. Grok is started with `--permission-mode default`,
-OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (`dsh --profile acp`) with
+OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (the bundled runtime with `--profile acp` and Orbyn's privacy overlay) with
 `DSH_PERMISSION_MODE=workspace-write` (and per-run `mode_env`), and fx with per-run `mode_args`
 (`--ask` for Supervised), since each can otherwise act without asking.
 Kiro's arguments are T3 Code's. The commands for Droid (`droid exec --output-format acp`), GLM (`glm-acp-agent`), Mistral Vibe (`vibe-acp`) and Oh My Pi (`omp acp`) come from the vendors' and Zed's guides, are unverified, and a program that rejects them is a failed start. Droid, GLM, Kiro (which starts in autopilot), Mistral Vibe and Oh My Pi are unobserved, so they are labelled unmanaged under rule 8 until a run shows they ask. The
 `fx` JSON viewer from npm or Homebrew is not fx. Each keeps its
 own login, and only the launch has been tested, with the fake agent under those names, except
 OpenCode 2.2.5, which ran real turns through `orbynd` on macOS.
+
+**Bundled DeepSeek runtime.** DeepSeek is the one engine Orbyn ships inside its own
+package. `agents/deepseek` resolves the package's `deepseek/` folder, verifies
+`runtime.json` and every file against `runtime.files.sha256` and the compiled pin (kept in
+agreement with `scripts/deepseek-pin.json`), and launches the staged
+`app/node_modules/@deepseek-ai/dsh/lib/bin.js` through the staged Node executable with
+`--profile acp --patch <data-dir>/deepseek/privacy.patch.yml` in the project folder.
+Orbyn writes that privacy overlay on every resolve and launch (atomically, read back,
+and rewritten if missing or altered) and refuses to launch without it. The overlay
+disables upstream's default-on `session-log-deepseek` upload (`enabled: false`) and
+the `session-telemetry-otel` feedback export (`disabled: true`), so Orbyn's DeepSeek
+runs do not send upstream's incremental session log or OpenTelemetry feedback while
+the shipped ACP profile stays otherwise intact; `DSH_TELEMETRY_DISABLED` is not relied
+on because it covers OTel only. DSH writes its compaction facts only to that local
+session log (`compaction/summary` and `compaction/prune` under
+`$DSH_HOME/sessions/<project>/<session>/session.v4.jsonl.zstd`); its ACP bridge
+forwards no compaction events. For each DeepSeek run Orbyn reads the run session's
+current log generation read-only, counts and provenance only (never the summary or
+raw output), and emits the existing `context.compacted` event for Explain:
+`coveredItems` is the exact `shadowedSeqs.length`, `coveredTokens` is DSH's
+heuristic `shadowedTokenCount` marked estimated, with `trigger`/`compactionId`/
+`prune` and source fields; a missing, malformed or unmapped log emits nothing and no
+checkpoint is fabricated. `DSH_HOME` is `<data-dir>/deepseek/dsh-home` and
+`DSH_AGENTS_HOME` is its `agents` folder, so the person's own `~/.dsh` and `~/.agents` are
+not read or written. The launch never consults `PATH`, an installer, a path override or a
+global CLI; a missing or altered runtime reports installed=false with the first failing
+repair step, and `/api/engines/deepseek/installs` offers no install command or vendor page.
+Normal startup never passes `--from-default-profile`: the runtime initializes or migrates
+its shipped `acp` profile itself, preserving user overlays and disabled plugins. When the
+runtime revision changes, Orbyn snapshots the profile's `package.json`,
+`cordis.patch.yml` and `pnpm-workspace.yaml`, runs the new runtime's version check and a
+`--dump-config` preflight with the same `--patch` overlay before recording it active, and
+on an Orbyn rollback restores the pre-upgrade profile files (after backing up the newer
+ones) without touching sessions. The privacy overlay lives beside `dsh-home`, outside the
+profile files snapshotted for rollback, so profile rollback and cleanup neither restore nor
+remove it; the next resolve writes it back.
+The pin, build and verification scripts, notices and source manifest live in
+`scripts/deepseek-pin.json`, `scripts/deepseek/`, `UPSTREAM.md` and the stage's
+`LICENSE`, `THIRD_PARTY_NOTICES.md`, `node/LICENSE`, `NOTICE.md` and
+`SOURCE_MANIFEST.json`.
 
 `GET /api/providers` is the Providers list: every registered engine (a missing program stays listed, so an
 instance can still be edited or removed), an installed app such as Antigravity that holds no ACP server, a
@@ -3317,6 +3899,13 @@ receives it prepended to the turn prompt on non-compact runs so context (includi
 `<chief_of_staff_coordinator>`) is never silently dropped. The event log keeps
 the user's prompt alone.
 
+For engines that do not own target instruction loading, the resolved checkout
+instructions follow in an `<orbyn_instructions trust="project-data">` block with a
+separate 24 KiB budget; Claude loads the checkout's own instructions and is not
+double-injected. Each run also appends the service-attested `context.injection`
+record described under **Context injection evidence**; provider confirmation stays
+`unknown`.
+
 When a Ready Team-mode parent thread has enabled Project Crew bots, the approval
 gate denies built-in engine subagent tools (`subagent`, `Agent`, `Task`,
 `spawn_agent`, `runSubagent`, etc.) before policy or `FullAccess` acceptance and
@@ -3376,6 +3965,32 @@ at the same integrated commit as the lead, in the same Git repository, before an
 run. Reopening work invalidates dependent evidence. If the commit changes, a former pass
 cannot complete or deliver the goal. Patch delivery stays local. A requested pull request
 or merge needs a matching service-side forge receipt and never changes permission policy.
+
+**Reusable workflows.** A project can save up to 20 plan templates through
+`crew_delegate(action="save_workflow", goal_id, name, include_prompts?=true)` from the current
+goal's plan; only the goal lead may call it. `crew_workflows` (migration 140) stores the id,
+project, bounded unique name (case-insensitive per project), ordered secret-scanned step templates
+and timestamps; it never stores secrets, private logs or run evidence. Each step carries
+`id`, `label`, `kind` (work/check/review/delivery), `role` (lead only for delivery, check→tester,
+review→reviewer, work not lead/reviewer/tester), `depends_on`, the independent `review` flag and
+`review_kind`, an optional check definition (`project` or 1–24 bounded commands on check steps)
+and an optional prompt template with a literal `{objective}` placeholder or plain text. Templates
+are validated against the same plan rules as a goal plan (3–24 unique IDs, known distinct
+dependencies, acyclic graph, every work covered by a downstream check and review, delivery count
+matched to patch/pr/merge, one delivery step dependent on all gates) plus the template rules and
+secret scan; duplicate names, over-cap saves and invalid templates are refused before any row is
+written. `GET /api/crew/projects/{id}/workflows` (`Local`, Preview) lists the project's workflows
+by name with the ordered steps inline, a `step_count` and per-kind counts; prompt templates are
+already secret-scanned at save and are the only prompt text returned. A workflow is used with
+`crew_delegate(action="plan", workflow_id, objective?)` during a goal planning turn: the plan's
+objective/acceptance/delivery still come from the person's current request, the template's steps,
+roles, review gates, checks and prompts (with `{objective}` replaced by `objective` when given,
+otherwise the request's objective) are copied onto the new goal plan, and the same plan rules run
+again; an unknown or other-project workflow is refused with the same sentence and the existing
+`action="plan", steps` path is unchanged. `DELETE /api/crew/projects/{id}/workflows/{workflow_id}`
+(`Person`, local only, Preview) deletes one project-scoped workflow; an unknown or other-project id
+is `404`. The plan is then dispatched by the Chief as usual; no HTTP route saves a workflow or
+silently starts a goal.
 
 For a merge, the lead requests a formal candidate with `crew_start({goal_id, head})` after
 the channel gates pass. The service binds that task to the goal and baseline. The lead uses
@@ -3477,6 +4092,280 @@ advancing `Reviewing -> Verifying -> Idle` once an independent Reviewer approves
 and verification passes; `CoSDirect` settles to `Idle` when the parent run finishes
 with no live bots, and saving a `Ready` profile transitions waiting `SetupGate`
 threads out to `Routing`.
+
+**Direct bot conversation.** A person can message one enabled bot directly in its
+own conversation with `POST /api/crew/threads/{id}/bots/{bot_id}/messages` (`Person`, local only),
+separate from the historical child transcript and the parent Chief composer. The command
+re-reads the parent thread, its project, the bot's enabled roster entry and the Ready profile,
+honours the chosen action exactly (`send`, `queue`, `steer` or `continue`) and never routes to
+the Chief or another bot. `send`/`queue` enqueue through the bot drain without a Chief
+inference turn or wake; `steer` injects into the confirmed running attempt and is declined when
+the bot is not accepting one; `continue` resumes a paused session explicitly or reuses an
+eligible persisted session. One durable message id is kept per `(thread, bot, client id)`;
+retries replay it and only a declined record may be retried. Its state moves from `queued` to
+`accepted` when the bot slot is granted and `delivered` when the worker run is admitted, or to
+`declined`/`uncertain` with a reason from the real refusal; `crew_direct_messages` stores the
+identity, target and state but never the message text; migration 139 adds the attachment
+snapshot (ids, names, mime types, sizes and kinds only — never bytes or paths), kept on queued,
+edited, removed, declined and delivered rows. Task-specific replies are declined explicitly, and
+the command accepts no permission, model or lease override.
+`GET /api/crew/threads/{id}/bots/{bot_id}/messages` reads the newest 100 records; viewing history
+launches nothing.
+
+**Direct-message attachments are honest about the target.** `DirectBotMessageRequest.attachment_ids`
+names ready attachments of the parent thread (upload and photo conversion stay the existing
+`POST /api/threads/{id}/attachments` routes); unknown, other-thread or other-project ids are
+refused before any record is created with `That attachment is not ready.` A direct message carries
+at most 10 attachments, images up to 10 MiB, other files up to 50 MiB and 80 MiB in total, refused
+before enqueue with `422 attachment_limit`. `GET /api/crew/threads/{id}/bots/{bot_id}/attachments`
+(`Local`) reports the real target capabilities: every engine takes files as readable paths, and
+images are accepted only where the engine truly takes image input (Codex's native local images and
+the `pi`/`cursor`/`muse` host attachment families, and only when the selected model's reported
+input modalities do not exclude `image`); other engines list only `file` with a plain reason, and
+an image sent to them is refused `422 unsupported_attachment_kind` before enqueue. A steer is
+text-only and refuses attachments `422 attachments_unsupported`. At worker launch the durable
+message (looked up by the queue item's task id, so an edit, removal, restart or retry follows the
+real row) builds a bounded, escaped `<crew_attachments trust="data">` block appended to the worker
+prompt: text within 1 MiB becomes a masked copy under `<data>/crew/worker-attachments/<task>/`,
+binary and image files keep their stored path, the person's upload is never rewritten, missing
+files are named unavailable, and native image paths are also handed to the run for engines that
+take them. Removing the queued message releases its attachments; switching recipients never moves
+or rewrites an attachment.
+
+**Queued direct messages are editable and removable before they start.** A waiting `queued`
+message keeps its prompt in the bot drain's FIFO; `GET /api/crew/threads/{id}/bots/{bot_id}/messages`
+returns it as optional `queued_text` only while the message is queued and its item is still
+waiting. `PATCH /api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}` (`Person`, local only,
+body `{text}`) replaces the waiting prompt; `DELETE` on the same path removes the waiting item
+before any worker starts and marks the message `declined` with reason `Removed before it started.`
+(task id retained, no `queued_text`; a repeat DELETE is idempotent). A message that is not queued or
+whose item already started is refused with `409 task_busy`; a started turn is never touched and
+stays on the existing steer/stop controls. Unknown, other-bot or other-thread messages answer
+`404`. Parking a queued message is not offered: the scheduler has no queue-held pause state. A
+removed row may be retried through `POST` with the same client message id.
+
+**Concurrent removal and same-id retry settle one row.** Direct-message row transitions — a send or retry from `begin` through dispatch and its task write, a queued edit, `DELETE` and orphan reconciliation — are serialized in one process, so a stale `DELETE` or reconciliation cannot settle a row that a same-id retry has just reset and re-dispatched, and a retry cannot observe a half-created row. The honest outcomes are: `DELETE` first leaves the row `declined` with `Removed before it started.` and no queue item, and the retry then recreates that same durable row with one clean queue item; or the retry replays the waiting row first and `DELETE` then removes it. Concurrent `DELETE`s are idempotent on the same declined record, an unknown message stays `404`, and a retry after a committed removal reuses the one row rather than inserting another. A restart has no in-flight transition: the declined row and the absence of a queue item are durable, a repeated `DELETE` returns the same record, and a retry after restart still reuses the one row (a lost queue row is cleared by the existing `DELETE` path).
+
+**Stopped or interrupted direct messages settle honestly.** Stop Bot, Stop All, thread archive and
+startup reconciliation settle a `queued` direct message whose scheduler item is gone as `declined`
+with a plain reason (for example `Stopped before this message started.`, `Stopped all bots before
+this message started.`, `Archived before this message started.` or `Interrupted before this
+message started.`) and an `accepted` row whose run never confirmed as `uncertain`; delivered rows
+keep their state and live waiting or active items are left alone. A queued row whose persisted
+queue row vanished is reported as no longer waiting (never as already started) and `DELETE` clears
+it as removed. `PATCH` bumps `updated_at` without changing the acknowledged state, and the
+direct-message merge drops a stale `queued_text` when the confirmed copy omits it.
+
+**Session view.** `GET /api/crew/threads/{id}/session` (`Local`, read only) returns one
+thread-scoped record in the panel's fixed order: Environment, Workers, Shared tasks, Background
+jobs and monitoring notices. Workers come from channel bot summaries and goal attempts with
+group `attention`/`running`/`waiting`/`settled`; shared tasks are the goal's durable steps with
+blocked-by, owner, per-attempt history and a verification reading (`verified`, `pending`,
+`stale`, `failed`, `unknown`, `not_required`); jobs fold `background.task.*` from the selected
+thread and its known worker threads and attach to a worker only by the reporting thread. The
+Chief plan and each worker's local to-dos stay separate. Notices coalesce verification states
+with progress-based quiet/stall and repeated-call detection: the quiet/stall thresholds are
+configurable (`crew_quiet_secs` 5 minutes, `crew_stall_secs` 15 minutes), declared waits, active
+checks, approvals and running background jobs are excluded, and nothing is cancelled or retried on
+elapsed time. Repeated-call detection uses the tool name plus its full canonical arguments as
+identity and reports a current run once as the Chief-facing `repeat_calls` notice, escalating at 3,
+5 and 8 consecutive identical calls (gentle, repeated, loop warning) with the count and tool named
+in its detail; Orbyn has no engine prompt injection, so this is a notice rather than an injected
+reminder and it mirrors the pinned DeepSeek `repeat-tool-reminder` thresholds `[3, 5, 8]`. A
+different tool or arguments resets the run. A successful Orbyn polling call — `orbyn_thread_wait`,
+`orbyn_preview_wait_for`, `orbyn_task_status`, `orbyn_preview_status`,
+`orbyn_pending_requests` or `orbyn_queue_list`, bare or behind an MCP server prefix such as
+`mcp__orbyn_engineering__` — ends the run without counting, and neither the call nor its outcome
+marks progress; a failed call or a poll with no reported `tool.outcome` counts like any other call.
+Repeated calls remain activity without progress. Three further notices
+cover Chief monitoring without changing state: `write_overlap` compares declared write scopes
+(brief files, granted write leases, channel owned paths) and observed changed files across live
+writers, skipping reviewers and shared reads and proposing one owner or a path split;
+`redistributable_work` lists unclaimed, dependency-ready goal steps whose downstream work waits
+while an enabled capable idle bot (Codex verifier for check/review) and a free project slot
+exist; active work is never listed, because moving it needs a checkpoint, reconciled changes
+and old-claim release before a new claim. `worker_plan_lost` fires only when a worker reported
+its own local plan before its latest completed compaction, made progress after it and never
+reported the plan again; missing plan telemetry is unavailable, a changed plan is an intentional
+edit, and the Chief's checklist is never substituted. `shared_tasks[].state` is `needs_person` while the step's latest task is held for a person, and its worker reads `attention` with `Needs person · automatic resume paused` when the attempt was interrupted; a manual resume clears the held reading so a held queued prompt can offer its normal Resume again. Reading the view starts no run and probes no
+engine; the one durable write it may make is recording a checkpoint acknowledgement already
+observed as a real worker report or meaningful progress after an ask, never inferred from elapsed
+time. Additive session and motion fields: Environment reports `execution_host` (`local_service`
+and the host OS family), the thread engine's cached `runtime_engine`/`runtime_name`/
+`runtime_version`/`runtime_tier`/`runtime_installed` and `profile_kind` (`native`/`acp`); the
+view carries the goal's plan-level `goal_acceptance`. Workers carry `attempt_id` (the same id as
+`task_id`), `attempt_number`, `elapsed_secs`, `last_known_at`, their own last reported plan as
+`plan` items with `plan_revision`/`plan_updated_at`, a pending `approval_id` or `question_id` on
+their thread, a `failure_event_id` (`{thread}:{seq}` of the latest `RunError` or failed
+`crew.bot_result`), and `verified_result`/`candidate_revision` computed only from a passing
+check/review for the current candidate revision. Shared tasks carry the latest attempt's brief
+outcome, declared `write_scope`, `planned_role` (from the step kind), `planned_owner` (absent
+today: goal steps do not persist one, never guessed), `task_revision` (the board's last change
+time for concurrent-edit checks, not a Git revision), `candidate_revision` (a recorded writer
+head) and `acceptance_checks` (configured project checks for a check step). Jobs carry the
+reported `exit_code`, a redacted `failure_reason`, `output_available` and a redacted `output_tail`
+preview; a recorded log path makes output available without keeping raw output. That path is
+also the only source for the bounded live tail `GET /api/crew/threads/{id}/jobs/{job_id}/log`
+(Local): it reads only the `logPath` recorded in the selected thread's (or a known worker
+thread's) `background.task.*` events, never a path from the request, so a job unknown to that
+thread is 404 and a known job with no recorded path or a missing, symlink or non-regular file
+answers `available: false` with `ended` still accurate. One poll returns at most the last 64 KiB
+of the file as redacted UTF-8 (`[redacted]`), `truncated: true` when earlier bytes were skipped,
+`available`, `ended`, and `next_cursor`; `?cursor=<byte offset>` returns the delta since that
+offset (an absent, negative, non-numeric or out-of-range cursor is a first poll) and never lands
+inside a multibyte character. Polling while `!ended && available` and replacing the shown buffer
+when `truncated` is the live tail; there is no SSE stream. A handoff
+carries `attempt_id`. Explicit deliverables (plan P1, design frame `crew-deliverables`): migration
+137 adds `crew_deliverables`, unique per `(parent_thread_id, path)`, storing the producing task and
+attempt, bot id, candidate revision (writer head for a goal work attempt, or the checked commit for
+another finished Crew task), sha256 digest, size, selector and selected time; file contents are
+never stored or returned. The Person/local-only route `POST /api/crew/threads/{id}/session/deliverables`
+presents one file and `POST /api/crew/threads/{id}/session/deliverables/remove` removes it;
+`crew_delegate(action="present", goal_id, step_id, path)` is the thin Chief command over the same
+validation and storage. A path must be workspace-relative (no leading slash, drive, tilde,
+backslash, `.`/`..`, glob, `.git`, control character), resolve inside the parent conversation's
+checkout with no symlink escape, exist as a regular file no larger than 64 MiB, and be an observed
+changed file of the task (kept `run_file_changes` for its engine run) or inside its declared write
+scope (brief write files plus granted/transferred write leases). `ThreadSessionView.deliverables`
+derives each state at read time without writing: `verified` needs both a matching current digest and
+a recorded positive verification for the task and revision (all required downstream check/review
+steps passed with `Verified HEAD <revision>` for a goal work attempt, labelled with their step
+titles; or `crew_evidence` pass rows on the candidate commit for another task, labelled with what
+the check proves); `presented` has a matching digest with no positive verification; `changed` shows
+the recorded digest beside the current digest and size; `missing` means the path is gone; `moved`
+means the path is gone but another observed path of the same task holds the recorded digest
+(`moved_to`); `last_seen_at` is the last recorded observation time (presentation time) for missing
+and moved rows. A read never claims verification without recorded evidence, at most 50 rows are
+kept per conversation, and the selection is capped at 50. Context-source rows: the view
+reads the newest well-formed W4 `context.injection` event for the selected thread (`context`) and
+for each worker thread (`SessionWorker::context`) without merging the two. Only the newest record
+per worker is exposed; older records stay in the event log, and no cross-attempt comparison
+surface is built yet. `SessionContext`
+carries the event time, schema, attempt id, engine, `context_sent`, `after_compaction`, instruction
+state/complete and omitted paths, restore names, and `SessionContextSource` rows (kind, name,
+origin, evidence level, version digest, bytes, count, included, unchanged, required names, note).
+Rows are metadata only, capped and redacted; a malformed record is ignored rather than partially
+reported, and no file body, prompt text or credential is read. Question/answer outline: the view
+reads stored `QuestionRequest` rows (`question_requests`, the same record behind the
+`ActivitySnapshot` `question` event) for the selected thread and its worker threads, oldest first;
+injected context, retried prompts and tool output are never treated as questions. Each
+`SessionQuestion` row carries its id, thread, worker thread and linked Crew attempt task when
+known, state (`pending`/`answered`/`dismissed`/`expired`), asked/decided times, prompts (header,
+question, advertised option labels, multi-select, allow-other, secret) and
+`answer_option_labels` for non-secret prompts. Only an answer that matches an advertised option
+label is surfaced; typed free-text answers and secret answers (masked as `[hidden]` in storage)
+never leave the store through this view. Question text, labels and options are capped and redacted;
+at most 100 rows, 10 prompts and 20 options are returned.
+
+**Trusted tool groups.** `GET /api/crew/threads/{id}/tool-groups` (`Local`, Crew Preview
+only, `404` for an unknown thread) returns the Explain read model for grouping Code Mode calls
+without guessing: `ThreadToolGroups { thread_id, groups: ToolCallGroup[] }`. A group is
+`{ parent_tool_call_id, parent_tool_name, parent_description, run_id, trusted: true, child_count,
+children }` and its children are `{ tool_call_id, index, tool, status, duration_ms? }`; child ids
+are service-minted `code-run:<run_id>:<index>`, since inner calls record no provider event ids.
+A group is emitted only when a recorded `code_runs` row of the requested thread has non-empty
+valid `code_run_calls`, and a recorded `ToolCallStart` of that same thread names Orbyn's
+`orbyn_code_run` (bare or behind `mcp__orbyn_engineering__` / `orbyn_engineering.`) whose
+matching `ToolCallResult` reply carries that run's run id — or, when no reply run id parses, a
+resume call's recorded `run_id` argument does. The earliest matching parent call owns the run, so a
+paused/resumed run never duplicates its children; `parent_description` is the safe label
+`Code Mode run`. Runs without a matching parent, parent calls without a matching recorded run,
+zero-call runs and malformed events/replies/call rows are omitted rather than guessed; only the
+requested thread's records and events are read (no parent/worker leakage). Bounds: newest 20 runs,
+newest 2,000 tool events, at most 200 children per group (first valid calls by index).
+
+**Chief checkpoint requests.** Migration 138 adds `crew_checkpoint_requests`, one durable row per
+`(attempt task_id, episode_key)` with `parent_thread_id`, `project_id`, `goal_id`, `step_id`, `task_id`,
+`bot_id`, `worker_thread_id`, `episode_kind` (`stuck_quiet` | `possible_stall`), the bounded note,
+`requested_by` (`chief`), `requested_at`, the worker event marker at request time,
+`acknowledged_at` and `acknowledged_by` (`report` | `progress`). The goal's lead uses
+`crew_delegate(action="checkpoint", goal_id, step_id, note?)`; no other caller, unknown goal/step, an
+attempt without a running worker thread, or a worker in a declared wait, active verification, person
+needs-you wait, pending approval or with running background jobs is asked. A request is allowed only
+at or after the quiet/stall review point (`crew_quiet_secs`/`crew_stall_secs`); the episode key is the
+attempt start plus the newest meaningful progress/state event sequence, so a repeat in the same quiet
+→ stall episode returns the existing request with `deduplicated: true` and sends nothing again, while
+new meaningful progress or a run/state transition re-arms a new episode. Asking never cancels, stops,
+restarts or changes ownership: the ask reaches the worker through live steer or, when unavailable, a
+queued Crew note for its next turn, and a pending request also appears as a bounded
+`<crew-checkpoint-request trust="data">` block in the worker's turn context (the note is escaped as data
+and never repeated when the prompt already carries the block). A worker's real report/text or
+meaningful progress event after the request acknowledges it; run boundaries, errors, cancellations
+and outcome metadata never do, elapsed time never does, and the first observation is kept. Pending
+requests stay `requested` and are shown as “No answer yet”; reconciliation runs on the request, goal
+status, session-view read and worker run end from already-recorded events. The session view carries
+`SessionCheckpoint` on `SessionWorker`, `SessionAttempt` and the dedicated
+`checkpoint_requested`/`checkpoint_acknowledged` notices (`state`, `requested_at`, `episode`,
+optional `acknowledged_at`, `acknowledged_by` and `note`) for running attempts; settled rows keep the
+state but no dedicated notice. Notes are single-line, at most 500 characters, secret-scanned and
+escaped; worker output is never copied into the note or the request row.
+
+**Chief monitoring notice routing.** The session view's notice collection is shared (one collector
+and one shared-task builder) with the Chief's run/wake context, so both reads always agree. For a
+Chief/coordinator run, active notices not already delivered are appended as a bounded
+`<crew_monitoring_notices trust="data">` block (at most 8 notices and 2000 characters; overflow is
+delivered on a later run, never dropped permanently). Each entry names the kind, bot/task label,
+short redacted reason and observation time; values are escaped as data, and worker output and
+secrets are never copied. The block is data for the Chief's judgment only: it never cancels, stops,
+restarts or retries work, changes ownership, or starts a run beyond the wake that already happened.
+Delivery and clearance are recorded as a service-attested `crew.monitoring` custom event on the
+Chief thread (`schema`, `at`, block digest/bytes, `delivered`, `cleared`, `active`, counts,
+`no_side_effects` and honest note); the latest event's active keys are the dedupe state, so a still
+active notice is not repeated on consecutive runs even across a restart, a resolved notice clears
+and a later recurrence is delivered again. When a block is delivered, the existing
+`context.injection` event also carries a `kind: "monitoring"` source row (`chief_monitoring_notices`,
+count, block digest, included by Orbyn, honest note) and a top-level `monitoring` record with the
+delivered entries, so Activity/Explain show the delivery without a new board or task list; the row is
+recorded only when a matching service-written `crew.monitoring` event authenticates the block, never
+for a spoofed block in repository instructions or a prompt. `crew.monitoring` and `crew_attachments`
+join the pump's service-attested event names, so engines cannot forge either record. Worker, subagent
+and other non-Chief contexts receive no block and write no record. The same audit trail records
+clearance (`cleared` only, no block). `ThreadSessionView.monitoring` exposes those records on the
+selected (Chief) thread — `at`, `delivered`, `cleared`, `active_count`, `no_side_effects` and the
+honest note, oldest first and capped at 20 — so the Chief's Session panel shows what reached the
+Chief's run context and what resolved without needing a worker Explain panel or a new board.
+
+**Worker plan restore-once (F5).** A Crew worker whose own local plan was lost after completion
+compaction can call the allowlisted worker tool `crew_restore_plan` (no arguments; listed for
+channel-bot and formal workers, refused for the Chief, person, non-current worker and non-worker).
+State is event-based on the worker thread (no migration): service-attested `crew.plan_restore`
+events with `state` `requested` | `applied` | `unavailable` | `cancelled` and `episode` = the latest
+completed `context.compacted` event seq. The tool restores only that worker's own last recorded
+`plan` activity snapshot before the latest completed compaction, bounded to 24 redacted items /
+1,400 item characters; it never invents a plan, never copies another worker's plan or worker output,
+never substitutes the Chief's checklist and never writes code, claims, stops or reassigns work. It
+refuses without a completed compaction, without a usable pre-compaction snapshot (recording the
+honest `unavailable` state), when a plan already reappeared after compaction, and after this
+episode was already restored; a repeat while awaiting dedupes. A pending request queues a bounded
+`<crew-plan-restore-note/>` Crew note when the worker is running (or is held for its next run) so the
+next run applies it. At that run start the context builder appends a bounded, escaped, redacted
+`<crew_restored_plan trust="data" items="N" at="...">` block once, marks `applied` with the block
+digest, and a later run never repeats it; a new compaction starts a new episode. The session view
+adds `SessionWorker.plan_recovery` (`state` `awaiting` | `restored` | `unavailable`, `episode`,
+`requested_at`, `restored_at`, `item_count`, `unfinished`, `plan_digest`, honest `note`) and the
+notices `worker_plan_restore_requested`, `worker_plan_restored` and `worker_plan_unavailable`, while
+`worker_plan_lost` remains for a lost plan with no request and now points at `crew_restore_plan` once.
+When a restored block was delivered, the existing `context.injection` event gains the matching
+`restore.plan_restored` / `plan_items` / `plan_unfinished` / `plan_digest` fields, `worker_plan` in
+`required_restored`, and a `kind: "restored_plan"` (`worker_plan`) source row, authenticated by the
+matching service-written applied event/block digest so a spoofed block creates nothing. `crew.plan_restore`
+is service-attested in the pump; no new board, page action or migration is added.
+
+**Plan E context and skill history (K5-a, K7-a).** The selected (Chief) thread's latest valid `skill.inventory` event becomes `ThreadSessionView.skill_inventory`: metadata only (`at`, `origin:name` identities in `added`/`removed`/`changed` capped at 20 each, the matching `*_omitted` counts, `inventory_complete` and an honest note that an incomplete scan can report a missing skill as removed). Malformed events are ignored (the previous valid event still reads), identities are redacted/bounded, and skill bodies, descriptions and paths are never read; workers keep their own pins and normally have no such event. `SessionContext` (selected thread and each worker context, never merged across threads) gains `attempts` (the newest five earlier `context.injection` records for that same thread, oldest first; the last entry mirrors the current record), `attempts_omitted` (older valid records beyond the five, a lower bound when history is truncated) and `history_complete` (true only when the 5,000-event tail reaches the thread's first event). Each `SessionContextAttempt` is the same metadata summary: attempt id, time, engine, context sent, after-compaction, instructions state/complete and recorded added/changed/removed instruction counts, omitted paths, required-restored names, source count, brief digest and skills-inventory digest; malformed earlier records are skipped, while a malformed latest record leaves `SessionContext` absent as before. No migration, route or new notice; reading writes nothing.
+
+**Compaction restore limits.** Compaction itself is provider-owned. Orbyn can
+restore its own run context, brief and instructions on the next attempt, and a
+worker can restore its own last recorded pre-compaction plan once; it does not
+offer a user-selectable restore of individual compacted conversation history
+items, tool calls or skill bodies, and there is no covered-history item list to
+choose from (providers do not report covered counts; the UI says so). "Skip
+unchanged material still present" cannot be verified against an opaque
+provider-held prompt: unchanged instructions and skill inventory are reported
+with `unchanged: true`, but Orbyn re-sends its own assembled context and does
+not claim the provider dropped anything. Approvals, decisions, corrections and
+verification records stay durable in the store; the worker's next attempt gets
+the fresh brief, applicable decision/counterexample context and any restored
+plan, not a replay of every earlier message.
 
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`
@@ -3585,7 +4474,7 @@ diff/owned-path expansion, tiered token-cost gating (`Simple <= 400`, `Standard 
 and `DelegateTask` (falling back to the parent thread's profile).
 
 **Counterexamples.** A trusted project can record executable engineering scenarios and run
-bounded counterexample discovery (migration 132, with integration evidence in migration 133; both provisional; 128 is also claimed by Next-Gen continuity 128–131 and PR #3501's usage stack 128–130; the final numbers are coordinated before merge: `crew_counterexample_scenarios`,
+bounded counterexample discovery (migration 132, with integration evidence in migration 133; Next-Gen occupies 128–131 and the reconciled usage/selection stack 134–138: `crew_counterexample_scenarios`,
 `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`),
 exposed under `/api/crew/projects/{id}/counterexamples`. Reads are local; scenario creation,
 revision, acceptance and retirement, run start and cancellation, and finding assignment,
@@ -3690,10 +4579,15 @@ or expiry stops verification. An interrupted batch cannot publish partial gate r
 The importer rechecks the evidence in the write transaction. Older comparison digests
 remain readable for history but require a fresh comparison for Reality.
 
-The migration ledger must identify the Crew schema for versions 128 through 131. The
-usage preview used those numbers independently. An incompatible database must stay
-untouched until it has a supported migration path. Version 133 requires both the
-Reality schema at 130 and the Counterexamples schema at 132.
+The migration ledger must identify the Crew schema for versions 128 through 138. Main's
+Next-Gen migrations are 128 through 131 and Counterexamples are 132–133; the usage
+preview used 128–131 independently, so in this merge the feature branch's migrations
+were renumbered in order to 134 (`usage_requests`), 135 (`crew_direct_messages`),
+136 (`crew_skill_partial_read`), 137 (`crew_deliverables`) and 138
+(`crew_checkpoint_requests`). An incompatible
+database created by an unmerged feature build with the old ledger must stay untouched
+until it has a supported migration path. Version 133 requires both the Reality schema
+at 130 and the Counterexamples schema at 132.
 
 In a trusted project the Chief/Crew planning context (`crew_turn_context`) also carries a bounded
 `<crew-counterexample trust="data">` section with the latest active scenarios and unresolved
@@ -3709,6 +4603,8 @@ the needs-you inbox lists it, and otherwise wakes the finding's Chief thread; no
 re-dispatched automatically. The independent verifier bot and an inbox row for channel-delegated
 repair tasks are not wired yet.
 
+Successful MCP `skill_load` calls record a `verified_mcp` entry with the delivered bytes' SHA-256 for a full response, or `partial_mcp` when the response was capped (migration 136 widened the state check by a safe table rebuild preserving old rows), in `crew_run_skill_ledger`, surfaced in the guidance inventory (`dna.rs`) and `Core::run_skill_reads` instead of hardcoding `"unknown"`. A partial read never shows a full verified-read badge; the run's `skill.loaded` event carries the delivered/original digests, bytes and truncation flag. See **Context injection evidence** above for worker context.
+
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving
 `..` and symlinks, so no rule or person can widen it. A relative path is resolved
@@ -3719,7 +4615,9 @@ so a command is governed by policy and approval, not by this check. The library 
 read-only to engines unless a thread is opened on the library's own project, which
 needs trust and never reaches `repo/`.
 
-A skill's identity is the library revision plus its dirty flag. Profiles filter what
+A library skill's checkout is described by the library revision plus its dirty flag;
+an assignment's skill identity is its origin, relative path and content digest (see
+**Pinning at assignment**). Profiles filter what
 the MCP server and the bootstrap list. On Windows `.claude/skills` and
 `.agents/skills` are Git symlinks; if they did not materialize, status says so and
 that session uses the MCP route. The tree is never rewritten.
@@ -5367,6 +6265,7 @@ every method, path and which routes need a credential.
 | `GET /api/crew/projects/:id/continuity`, `POST /api/crew/projects/:id/continuity/policy`, `POST /api/crew/projects/:id/continuity/checkpoints/:checkpoint_id/{resume,abandon}`, `DELETE /api/crew/projects/:id/continuity/holds/:hold_id` | Crew Continuity & Explicit Authorized Fallback Policy (migration 128, `crew_continuity.sql`; read `Local`, writes `Person` + `local_only`, Preview). Preserves `NoSilentModelSwap` as the strict default: fallback occurs only when the person explicitly authorizes `authorized_fallback` targets AND replay safety is proven `before_accept` with `!turn_acted` AND capability parity holds, recording `crew.continuity.fallback_authorized` before dispatch. Any interruption with `turn_acted == true` or `replay_safety != before_accept` (`after_accept` or `unknown`) always pauses for owner reconciliation so external actions are never blindly repeated. |
 | `GET /api/crew/projects/:id/always-on`, `POST /api/crew/projects/:id/always-on/observations/:obs_id/dismiss` | Always-On Crew Observations & Single-Owner Runner Leases (migration 129, `sql/crew_always_on_and_grants.sql`; read `Local`, write `Person` + `local_only`, Preview). Reuses existing watch seams with zero competing scheduler: deduplicates observations per `(project_id, dedup_key)`, links affected active `crew_decisions` via zero-LLM `resolve_for_task`, marks offline/reader errors as `unknown_coverage` (never false recovery), never auto-starts an agent, and enforces single-owner renewable runner leases with stuck-deadline self-heal takeover. Verified Step Watch failures publish once per watch and head in the generation-checked card transaction. Incomplete polls and superseded heads mark outstanding failures unknown. Only passing checks with complete recovery evidence on the same head resolve them. Decision links use the locally available pinned commit’s changed paths (up to 64 paths and 64 KiB), never the working tree. Missing paths do not imply decision coverage. |
 | `GET /api/crew/projects/:id/workspaces`, `POST /api/crew/projects/:id/workspaces/grants`, `DELETE /api/crew/projects/:id/workspaces/grants/:grant_id`, `POST, DELETE /api/crew/projects/:id/workspaces/:workspace_id/takeover`, `DELETE /api/crew/projects/:id/workspaces/:workspace_id` | Independent Crew Workspaces, Fail-Closed Expiring Role Grants & Browser Human Takeover (migration 129, `sql/crew_always_on_and_grants.sql`; read `Local`, writes `Person` + `local_only`, Preview). Assigns isolated browser profiles, disposable DB paths, ephemeral ports, and role memory budgets (`Reviewer` stays strictly read-only); enforces fail-closed expiring role grants (unset = denied, `Reviewer` denied `write`/`deploy_preview`, `Delivery` requires explicit `deploy_preview`, credentials never persisted or exposed to model context, active grants revoked on teardown/cancellation); coordinates in-memory epoch-gated browser human takeover (opaque `lease_id` never in public snapshots, 65s dead-man's switch, pauses automation with `human_takeover_active`, `SecretGuard` blocks eval/screenshots while credentials are in DOM). |
+| `GET /api/crew/projects/:id/workflows`, `DELETE /api/crew/projects/:id/workflows/:workflow_id` | Crew Reusable Workflows (migration 140, `sql/crew_planning/crew_workflows.sql`; read `Local`, delete `Person` + `local_only`, Preview). Project-scoped plan templates saved from a goal plan through `crew_delegate(action="save_workflow")` and started through `crew_delegate(action="plan", workflow_id, objective?)`; same plan rules and secret scan, 20/project, unique names, `404` unknown/other-project, no silent HTTP save or run. |
 | `GET /api/crew/projects/:id/briefing`, `POST /api/crew/projects/:id/routines`, `DELETE /api/crew/projects/:id/routines/:routine_id` | Crew Return Briefing & Connected Conditional Routines (migration 131, `sql/crew_routines_and_maintenance.sql`; read `Local`, writes `Person` + `local_only`, Preview). Return Briefing is a pure SQLite aggregation with **0 LLM calls** across decisions, continuity checkpoints, always-on observations, feature health, and paused routine receipts. Conditional routines reject cycles statically via DFS (`makes_loop`), cap runtime hops at `MAX_CHAIN_HOPS = 4`, deduplicate by `(routine_id, source_revision)` over a 7-day receipt window, honour UTC quiet hours, and pause (`paused_for_approval`) before any mutating step without human approval. |
 | `GET /api/crew/projects/:id/maintenance`, `POST /api/crew/projects/:id/maintenance/features`, `POST /api/crew/projects/:id/maintenance/features/:feature_id/watcher` | Autonomous Engineering Maintenance & Continuous Verification (migration 131, `sql/crew_routines_and_maintenance.sql`; read `Local`, writes `Person` + `local_only`, Preview). Tracks feature health `Verified -> AtRisk -> Invalidated -> Restored`, selectively marking only affected watched features `AtRisk`, never treating model confidence as proof (passing revalidation requires `evidence_uri`), capping repair proposals at `max_repair_attempts = 2` per revision with mandatory independent review, and preserving all health state and evidence when a watcher is disabled. |
 | `GET, POST /api/crew/projects/:id/reality`, `POST /api/crew/projects/:id/reality/:run_id/{evaluate,cancel}` | Parallel Reality Testing (migration 130, `sql/crew_reality.sql`; read `Local`, writes `Person` + `local_only`, Preview). The HTTP evaluation route rejects client metrics. Only the in-process `Core::import_reality_measurements` adapter may atomically compare a complete batch against frozen project, base, fixture, branch, tree, isolation, budget and independent gate receipts. The Counterexamples producer supplies trusted records (migration 133 binding, independent gate receipts and the Core-only MeasurementSource); no route can supply a score. `store::crew_reality::evaluate::compare_candidates` leaves ties and unranked trade-offs for a person. Cancellation preserves branches. |

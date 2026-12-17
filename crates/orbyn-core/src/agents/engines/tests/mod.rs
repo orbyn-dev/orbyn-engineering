@@ -6,6 +6,7 @@ use orbyn_contracts::VersionSupport;
 mod discovery;
 mod gemini;
 mod probe_and_install;
+mod runtime_env;
 mod updates;
 
 #[test]

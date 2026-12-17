@@ -490,6 +490,11 @@ impl Store {
                        SELECT 1 FROM json_each(e.event, '$.value.attachments') item
                        WHERE json_extract(item.value, '$.id') = ?2
                    )
+             ) OR EXISTS (
+                 SELECT 1 FROM crew_direct_messages m, json_each(m.attachments) item
+                 WHERE m.parent_thread_id = ?1
+                   AND m.status IN ('queued', 'accepted', 'delivered', 'uncertain')
+                   AND json_extract(item.value, '$.id') = ?2
              )",
             params![thread_id, attachment_id],
             |row| row.get(0),

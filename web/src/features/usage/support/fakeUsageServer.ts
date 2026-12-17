@@ -1,11 +1,13 @@
 import { vi } from "vitest";
-import type { EngineLimits, EngineStatus, LimitsOverview, UsageReport, UsageScanProgress } from "../../../api/types";
+import type { EngineLimits, EngineStatus, LimitsOverview, UsageReport, UsageRequestPage, UsageScanProgress, UsageSessionPage } from "../../../api/types";
 
 export type MaybePromise<T> = T | Promise<T>;
 export type HandlerResult<T> = MaybePromise<T | Response>;
 
 export interface UsageRequest { days: number; device?: string; signal?: AbortSignal }
 export interface LimitsRequest { force: boolean; signal?: AbortSignal }
+export interface UsageRequestsRequest { days: number; before?: number; signal?: AbortSignal }
+export interface UsageSessionsRequest { days?: number; thread?: string; signal?: AbortSignal }
 export interface EngineLimitsRequest { engine: string; force: boolean; signal?: AbortSignal }
 export interface DeferredResponse<T> {
   promise: Promise<Response>;
@@ -82,6 +84,8 @@ export class FakeUsageServer {
   readonly usageCalls: UsageRequest[] = [];
   readonly refreshCalls: UsageRequest[] = [];
   readonly limitsCalls: LimitsRequest[] = [];
+  readonly requestCalls: UsageRequestsRequest[] = [];
+  readonly sessionCalls: UsageSessionsRequest[] = [];
   readonly engineLimitsCalls: EngineLimitsRequest[] = [];
   enginesCalls = 0;
 
@@ -95,6 +99,16 @@ export class FakeUsageServer {
     apiError("unavailable", "Engine limits unavailable.", 503);
   private enginesData: EngineStatus[] = [];
   private scanData: UsageScanProgress = { running: false, engines: [] };
+  private requestsHandler: (req: UsageRequestsRequest) => HandlerResult<UsageRequestPage> = () => ({
+    requests: [],
+    total: 0,
+    next_before: null,
+    coverage: [],
+  });
+  private sessionsHandler: (req: UsageSessionsRequest) => HandlerResult<UsageSessionPage> = () => ({
+    sessions: [],
+    coverage: [],
+  });
 
   setUsage(data: HandlerResult<UsageReport>): this { this.usageHandler = () => data; return this; }
   onUsage(handler: (req: UsageRequest) => HandlerResult<UsageReport>): this { this.usageHandler = handler; return this; }
@@ -105,6 +119,10 @@ export class FakeUsageServer {
   queueLimits(...items: Array<HandlerResult<LimitsOverview>>): this { this.limitsQueue.push(...items); return this; }
   onEngineLimits(handler: (req: EngineLimitsRequest) => HandlerResult<EngineLimits>): this { this.engineLimitsHandler = handler; return this; }
   setEngines(engines: EngineStatus[]): this { this.enginesData = engines; return this; }
+  setRequests(data: HandlerResult<UsageRequestPage>): this { this.requestsHandler = () => data; return this; }
+  onRequests(handler: (req: UsageRequestsRequest) => HandlerResult<UsageRequestPage>): this { this.requestsHandler = handler; return this; }
+  setSessions(data: HandlerResult<UsageSessionPage>): this { this.sessionsHandler = () => data; return this; }
+  onSessions(handler: (req: UsageSessionsRequest) => HandlerResult<UsageSessionPage>): this { this.sessionsHandler = handler; return this; }
 
   install(): this {
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => this.handle(input, init));
@@ -142,6 +160,28 @@ export class FakeUsageServer {
 
     if (method === "GET" && path === "/api/usage/scan") {
       return Promise.resolve(jsonResponse(this.scanData));
+    }
+
+    if (method === "GET" && path === "/api/usage/requests") {
+      const before = url.searchParams.get("before");
+      const req: UsageRequestsRequest = {
+        days: Number(url.searchParams.get("days") ?? "0"),
+        before: before === null ? undefined : Number(before),
+        signal,
+      };
+      this.requestCalls.push(req);
+      return raceAbort(toResponse(this.requestsHandler(req)), signal);
+    }
+
+    if (method === "GET" && path === "/api/usage/sessions") {
+      const days = url.searchParams.get("days");
+      const req: UsageSessionsRequest = {
+        days: days === null ? undefined : Number(days),
+        thread: url.searchParams.get("thread") ?? undefined,
+        signal,
+      };
+      this.sessionCalls.push(req);
+      return raceAbort(toResponse(this.sessionsHandler(req)), signal);
     }
 
     if (method === "GET" && path === "/api/limits") {

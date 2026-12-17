@@ -29,6 +29,52 @@ async fn engine_feedback_refuses_wrong_types_without_echoing_values() {
     service.stop().await;
 }
 
+#[tokio::test]
+async fn engine_capabilities_and_readiness_are_shared_reads() {
+    let dir = TempDir::new();
+    let (service, _) = setup(&dir, Options::default(), "codex").await;
+
+    // The capability matrix is generated from the live registry plus the known catalog.
+    let matrix = service.json("/api/engines/capabilities").await;
+    let entries = matrix["entries"].as_array().expect("matrix entries");
+    let codex = entries
+        .iter()
+        .find(|entry| entry["engine"] == "codex")
+        .expect("codex row");
+    assert_eq!(codex["reasoning"]["kind"], "enumeration");
+    assert_eq!(codex["service_tier"]["option_id"], "service_tier");
+    assert_eq!(codex["tested_version"], "0.166.0");
+    assert_eq!(codex["unverified"], false);
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry["engine"] == "gemini" && entry["unverified"] == true)
+    );
+
+    // One readiness record, served from the shared ledger: the repeated read is the same
+    // record (same key and probe time), not a second probe.
+    let readiness = service.json("/api/engines/codex/readiness").await;
+    assert_eq!(readiness["engine"], "codex");
+    assert_eq!(readiness["host"], "local");
+    assert_eq!(readiness["runtime"]["source"], "external");
+    assert_eq!(readiness["stages"].as_array().expect("stages").len(), 5);
+    assert!(readiness["role_capabilities"]["follow_up"].is_boolean());
+    let again = service.json("/api/engines/codex/readiness").await;
+    assert_eq!(again["key"], readiness["key"]);
+    assert_eq!(again["probed_at"], readiness["probed_at"]);
+    assert_eq!(again["generation"], readiness["generation"]);
+
+    // An unknown engine names the missing engine rather than fabricating readiness.
+    let missing = service
+        .get("/api/engines/not-an-engine/readiness")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status().as_u16(), 404);
+
+    service.stop().await;
+}
+
 async fn set_instances(service: &Service, list: Value) -> (u16, Value) {
     let response = service
         .client
@@ -485,7 +531,6 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
     for program in [
         "fx",
         "kimi",
-        "dsh",
         "command-code",
         "cline",
         "kilo",
@@ -517,15 +562,13 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
         .unwrap()
         .to_owned();
     // fx asks through `acp --ask`, so it reports the Supervised, Auto and Full access matrix of `permission_modes::offered`.
-    // DeepSeek asks through `dsh --profile acp` + `DSH_PERMISSION_MODE`, offering Supervised, AutoEdits and Full access.
+    // DeepSeek is not found on PATH at all: it runs only from Orbyn's bundled runtime (engine_deepseek_modes.rs).
     let fx_modes = json!(["supervised", "auto", "full_access"]);
-    let deepseek_modes = json!(["supervised", "auto_edits", "full_access"]);
     let every_mode = json!(["supervised", "auto_edits", "auto", "full_access"]);
     for (id, expected_args, expected_modes) in [
         // A new thread is Supervised, and fx's own ask mode is a launch flag.
         ("fx", json!(["acp", "--ask"]), fx_modes),
         ("kimi", json!(["acp"]), every_mode.clone()),
-        ("deepseek", json!(["--profile", "acp"]), deepseek_modes),
         ("commandcode", json!(["acp"]), every_mode.clone()),
         ("cline", json!(["--acp"]), every_mode.clone()),
         ("kilo", json!(["acp"]), every_mode.clone()),
@@ -553,7 +596,7 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
             "{id}"
         );
 
-        // The fake agent answers `acp`, `--acp` (Cline), `--profile acp` (DeepSeek) and Grok's `--no-auto-update ... agent stdio`, so every
+        // The fake agent answers `acp`, `--acp` (Cline) and Grok's `--no-auto-update ... agent stdio`, so every
         // listed engine runs.
         let thread = service.thread(&project, id).await;
         let (code, saved) = service

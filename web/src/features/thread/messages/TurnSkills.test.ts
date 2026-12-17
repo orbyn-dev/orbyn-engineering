@@ -42,6 +42,14 @@ it("keeps different revisions, served bytes and provenance separate even for ide
   expect(turnSkills(events, thread).get(run)?.map((item) => item.seq)).toEqual([2, 4, 5, 6]);
 });
 
+it("keeps two referenced files of the same skill separate", () => {
+  const events = [
+    start, loaded(2, { ...payload, file: "SKILL.md" }),
+    loaded(3, { ...payload, file: "references/guide.md" }),
+  ];
+  expect(turnSkills(events, thread).get(run)?.map((item) => item.seq)).toEqual([2, 3]);
+});
+
 it("ignores malformed receipts, raw paths, extra private fields and other event names", () => {
   const invalid: JsonValue[] = [
     null, [], "invoice-export", {}, { ...payload, skill_id: "" },

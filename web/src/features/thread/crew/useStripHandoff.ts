@@ -5,6 +5,11 @@ import { eligiblePair, type LiveHandoff } from "./liveHandoff";
 // A strip remount or a settings change must not replay an event skipped on receipt.
 const consumed = new WeakSet<LiveHandoff>();
 
+/** The handoff's attempt identity: W5's explicit attempt id, or the task id for older payloads. */
+export function handoffAttempt(pair: Pick<LiveHandoff, "attempt_id" | "task_id">): string {
+  return pair.attempt_id?.trim() || pair.task_id;
+}
+
 export function useStripHandoff(bots: readonly DelegatedBotSummary[], pair: LiveHandoff | undefined, animated: boolean) {
   const root = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState<LiveHandoff>();
@@ -53,8 +58,18 @@ export function useStripHandoff(bots: readonly DelegatedBotSummary[], pair: Live
   }, [pair, eligible]);
   const reaction = (id: string) => {
     if (!eligible || !playing || playing !== pair) return;
-    const kind = id === playing.sender_bot_id ? "send" : id === playing.recipient_bot_id ? "receive" : null;
-    if (kind) return { kind, id: JSON.stringify([playing.threadId, playing.task_id]) } as const;
+    const side = id === playing.sender_bot_id ? "sender" : id === playing.recipient_bot_id ? "recipient" : null;
+    if (side) {
+      const attempt = handoffAttempt(playing);
+      return {
+        kind: "handoff",
+        side,
+        // Strip rows are stacked vertically, so the sender glances down at the recipient row.
+        direction: "down",
+        id: JSON.stringify([playing.threadId, playing.task_id, attempt]),
+        attempt,
+      } as const;
+    }
   };
   return { root, reaction };
 }

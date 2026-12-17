@@ -116,6 +116,7 @@ export function Transcript({
   header,
   footer,
   readUpTo,
+  quoteToBot,
 }: {
   threadId: string;
   active: boolean;
@@ -127,6 +128,8 @@ export function Transcript({
   /** Pinned at the top of the column while the transcript scrolls. */
   header?: ReactNode;
   footer?: ReactNode;
+  /** The chosen bot's reply-quote action, passed down as a prop so message rows need no per-row context hook. */
+  quoteToBot?: import("./crew/direct/quoteContext").CrewQuoteAction;
 }) {
   useClearSelectionOnLeave("transcript");
   const log = useThreadLogs((state) => state.logs[threadId]);
@@ -182,7 +185,7 @@ export function Transcript({
 
   const held = useHeldRows(scroller, indexByKey, entryKeys);
   const win = useRowWindow({ threadId, entries, scroller, pinned, following, indexByKey, held, restore, onUnpin: unpin });
-  const { scrollToIndex, offsetOfRow, onScroll: windowScrolled } = win;
+  const { scrollToIndex, offsetOfRow, onScroll: windowScrolled, restoreAnchor, targeting } = win;
 
   const { stickToEnd } = win;
   const entriesNow = useRef(entries);
@@ -221,6 +224,7 @@ export function Transcript({
     const content = inner.current;
     if (!element || !content || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      layoutChangedAt.current = Date.now();
       if (pinned.current) stickToEnd();
     });
     observer.observe(content);
@@ -272,6 +276,12 @@ export function Transcript({
   const lastTop = useRef(0);
   const lastHeight = useRef(0);
   const wasAtEnd = useRef(restore === null);
+  /** Last scroll intent (wheel, touch, scroll keys or a scrollbar drag); a layout-caused scroll has none. */
+  const userScrollAt = useRef(0);
+  /** Last observed resize of the transcript/content (panel/disclosure/composer reflow). */
+  const layoutChangedAt = useRef(restore ? Date.now() : 0);
+  /** Last click/key action that can change layout (open/close panel, expand a disclosure, Escape). */
+  const layoutIntentAt = useRef(restore ? Date.now() : 0);
   const onScroll = () => {
     const element = scroller.current;
     if (!element || !element.clientHeight) return;
@@ -282,6 +292,27 @@ export function Transcript({
     // nothing remembered to compare against; being well away from the end is a move up all the same.
     const farFromEnd = element.scrollHeight - element.scrollTop - element.clientHeight > FAR_FROM_END * element.clientHeight;
     const movedUp = (element.scrollTop < lastTop.current - 1 || farFromEnd) && !clamped;
+    const now = Date.now();
+    const user = now - userScrollAt.current < 400;
+    // Only observed layout activity counts: a plain programmatic scroll (deep link, find,
+    // Jump to latest) has no layout change behind it and must behave as before.
+    const recentLayout = now - layoutChangedAt.current < 400;
+    const clickLayout = now - layoutIntentAt.current < 300;
+    const hasAnchor = anchorNow.current() !== null;
+    // Opening/closing the side panel, expanding a disclosure or growing the composer can move the
+    // virtualized transcript on its own. While the reader is upthread, that move is not a new
+    // reading place: keep the recorded row+offset, do not recapture the anchor, and never pin the
+    // view just because the reflow landed near the end. A user scroll (wheel/touch/key/pointer) or
+    // a deliberate jump away from the end still captures and unpins as before.
+    const layoutShift = !pinned.current && !user && !targeting() && hasAnchor && (recentLayout || clickLayout);
+    if (layoutShift) {
+      restoreAnchor();
+      lastTop.current = element.scrollTop;
+      lastHeight.current = element.scrollHeight;
+      wasAtEnd.current = false;
+      windowScrolled();
+      return;
+    }
     lastTop.current = element.scrollTop;
     lastHeight.current = element.scrollHeight;
     wasAtEnd.current = atEnd;
@@ -289,6 +320,53 @@ export function Transcript({
     else if (movedUp) setPinned(false);
     windowScrolled();
   };
+
+  // Real scroll intent: wheel, touch, scroll keys or a scrollbar/track drag (pointerdown on the
+  // scroller itself). Clicks elsewhere may change layout (panel, disclosure, bot row), so they mark
+  // layout intent instead; a layout reflow then cannot masquerade as a new reading position.
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const markScroll = () => { userScrollAt.current = Date.now(); };
+    const markLayout = () => { layoutIntentAt.current = Date.now(); };
+    const keys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Spacebar"]);
+    // Controls that open/close a panel or disclosure and reflow the thread; anything outside the
+    // transcript column (sidebar, header, side panel) reflows it too. Clicks on ordinary transcript
+    // content (a fold, a tool card, a link) are not layout intent and keep the old behaviour.
+    const LAYOUT_CONTROL = ".crew-disclosure, .crew-delrow, [data-crew-session-trigger], .crew-bpanel, [aria-label*='Close' i], [aria-label*='Open conversation' i]";
+    const isLayoutTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Element) || target === element) return false;
+      if (target.closest(LAYOUT_CONTROL)) return true;
+      return !element.contains(target);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (keys.has(event.key)) markScroll();
+      else if (event.key === "Escape") markLayout();
+    };
+    const onPointer = (event: Event) => {
+      if (event.target === element) markScroll();
+      else if (isLayoutTarget(event.target)) markLayout();
+    };
+    const onClick = (event: Event) => {
+      if (isLayoutTarget(event.target)) markLayout();
+    };
+    element.addEventListener("wheel", markScroll, { passive: true });
+    element.addEventListener("touchstart", markScroll, { passive: true });
+    element.addEventListener("touchmove", markScroll, { passive: true });
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("mousedown", onPointer, true);
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      element.removeEventListener("wheel", markScroll);
+      element.removeEventListener("touchstart", markScroll);
+      element.removeEventListener("touchmove", markScroll);
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("mousedown", onPointer, true);
+      document.removeEventListener("click", onClick, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, []);
 
   const jump = () => {
     const element = scroller.current;
@@ -320,6 +398,7 @@ export function Transcript({
       <div
         ref={scroller}
         className="transcript"
+        data-following={following ? "true" : "false"}
         onScroll={onScroll}
         tabIndex={0}
         role="log"
@@ -359,7 +438,7 @@ export function Transcript({
                     ) : null}
                     <div ref={win.rowRef} className={`item item-${entry.kind}`} data-entry={entry.key}>
                       {skills?.before && <TurnSkills threadId={threadId} {...skills} />}
-                      <Row entry={entry} live={active} tools={tools} />
+                      <Row entry={entry} live={active} tools={tools} quoteToBot={quoteToBot} />
                       {skills && !skills.before && <TurnSkills threadId={threadId} {...skills} />}
                       {entry.key === firstToolEntryKey && engine ? <UnmanagedFirstAction engine={engine} /> : null}
                     </div>

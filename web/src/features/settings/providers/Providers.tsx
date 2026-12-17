@@ -12,18 +12,17 @@ import { SettingRow } from "../rows/SettingRow";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { InstanceEditor, useProviderInstances } from "./ProviderInstances";
-import { ProviderDetail } from "./ProviderDetail";
 import { AcpRegistryView } from "./AcpRegistry";
 import { AddProviderView } from "./AddEngineView";
 import { HistoryImportView } from "./ProviderViews";
-import { ProviderListActions, ProviderTable, useProviderList } from "./ProviderTable";
+import { ProviderListActions, useProviderList } from "./ProviderTable";
+import { ProviderWorkspace } from "./workspace/ProviderWorkspace";
+import { clearProviderDrafts } from "./workspace/state/providerDrafts";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { followEngineUpdates } from "./engineUpdates";
 import { skippedNoInstaller, UpdateAllFacts, UpdateAllView } from "./UpdateAll";
-import { hasProviderDetail, hasProviderDetailForDriver } from "./providerDetailFamily";
 import { EngineHostGroup } from "../engineHost/HostGroup";
 import { KeyStorageGroup } from "../engineHost/KeyStorage";
-import { NeedsAttentionGroup } from "../engineHost/NeedsAttention";
 
 const POLL_WHILE_UPDATING_MS = 1500;
 
@@ -33,7 +32,7 @@ function wantsUpdate(engine: EngineStatus) {
     && engine.latest !== null && engine.latest !== engine.version;
 }
 
-type View = { page: "list" } | { page: "detail"; id: string } | { page: "history" } | { page: "registry" } | { page: "add-provider" };
+type View = { page: "list" } | { page: "history" } | { page: "registry" } | { page: "add-provider" };
 
 /** How many conversations Claude and Codex keep on this computer, as the service counts them. Hidden until it answers, and when there are none. */
 function NativeSessionsRow({ engines, onReview }: { engines: EngineStatus[]; onReview(): void }) {
@@ -66,11 +65,22 @@ export function ProvidersSection() {
   const [confirmingAll, setConfirmingAll] = useState(false);
   const [updatingAll, setUpdatingAll] = useState<EngineStatus[] | null>(null);
   const [view, setView] = useState<View>({ page: "list" });
+  // Keyboard continuity for in-place views: remember which trigger opened the view so Back and
+  // Escape return focus to it, and move focus into the new view instead of leaving it on body.
+  const viewRoot = useRef<HTMLDivElement | null>(null);
+  const opener = useRef<string | null>(null);
+  const openView = (next: View) => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) {
+      opener.current = (active.getAttribute("aria-label") ?? active.textContent ?? "").trim() || null;
+    }
+    setView(next);
+  };
   const [editing, setEditing] = useState<string | null>(null);
   const [creating, setCreating] = useState<{ instance: ProviderInstance; program: string; title: string } | null>(null);
   const { catalog, reload: reloadCatalog } = useProviderList(engines.data ?? []);
   const mounted = useRef(false);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearProviderDrafts(); }; }, []);
   const checkedAt = useRef<number | null>(null);
   if (engines.data && !offline) checkedAt.current = Date.now();
 
@@ -112,6 +122,47 @@ export function ProvidersSection() {
     };
   }, [updating, refreshEngines]);
 
+  // Escape leaves a provider sub-view back to the list (returning focus to its trigger) instead
+  // of closing Settings. Dialogs, menus and text areas keep Escape for themselves.
+  useEffect(() => {
+    if (view.page === "list") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented || event.key !== "Escape") return;
+      if (document.querySelector('dialog[open], [role="dialog"], .shell[data-drawer="open"]')) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('dialog[open], [role="dialog"], [role="menu"], [role="listbox"], [role="combobox"], [contenteditable="true"]')) return;
+      if (target instanceof HTMLTextAreaElement) return;
+      event.preventDefault();
+      setView({ page: "list" });
+    };
+    // Capture phase so this runs before the Settings page's own Escape-to-close listener.
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [view.page]);
+
+  // Move focus into a new in-place view (the Add provider search field, or the view heading),
+  // and return it to the trigger when the list comes back.
+  useEffect(() => {
+    const root = viewRoot.current;
+    if (!root) return;
+    if (view.page === "list") {
+      const label = opener.current;
+      opener.current = null;
+      if (!label) return;
+      const trigger = [...root.querySelectorAll<HTMLElement>("button, a")].find((element) =>
+        ((element.getAttribute("aria-label") ?? element.textContent ?? "").trim()) === label);
+      trigger?.focus();
+      return;
+    }
+    const field = view.page === "add-provider"
+      ? root.querySelector<HTMLElement>('input[aria-label="Search providers"]')
+      : null;
+    const target = field
+      ?? root.querySelector<HTMLElement>(".set-back-title")
+      ?? root.querySelector<HTMLElement>("button");
+    target?.focus();
+  }, [view]);
+
   const recheck = async () => {
     setRefreshing(true);
     setError(null);
@@ -135,19 +186,19 @@ export function ProvidersSection() {
       instance={creating.instance}
       create={{ program: creating.program, title: creating.title }}
       onClose={() => setCreating(null)}
-      onSaved={(saved) => setView(hasProviderDetailForDriver(saved.driver) ? { page: "detail", id: saved.id } : { page: "list" })}
+      onSaved={() => { setCreating(null); setView({ page: "list" }); }}
     />
   ) : null;
 
-  if (updatingAll) return <UpdateAllView engines={updatingAll} onBack={() => setUpdatingAll(null)} />;
-  if (view.page === "history") return <HistoryImportView onBack={list} />;
-  if (view.page === "registry") return <AcpRegistryView onBack={list} />;
+  if (updatingAll) return <div ref={viewRoot} className="providers-view"><UpdateAllView engines={updatingAll} onBack={() => setUpdatingAll(null)} /></div>;
+  if (view.page === "history") return <div ref={viewRoot} className="providers-view"><HistoryImportView onBack={list} /></div>;
+  if (view.page === "registry") return <div ref={viewRoot} className="providers-view"><AcpRegistryView onBack={list} /></div>;
   if (view.page === "add-provider") {
     return (
-      <>
+      <div ref={viewRoot} className="providers-view">
         <AddProviderView
           onBack={list}
-          onOpen={(id) => setView({ page: "detail", id })}
+          onOpen={() => { setView({ page: "list" }); }}
           onAddInstance={(choice) =>
             setCreating({
               instance: { id: "", driver: choice.id, enabled: true },
@@ -162,21 +213,12 @@ export function ProvidersSection() {
             })}
         />
         {createModal}
-      </>
-    );
-  }
-  const detail = view.page === "detail" ? engines.data?.find((engine) => engine.id === view.id) : undefined;
-  if (detail && hasProviderDetail(detail)) {
-    return (
-      <>
-        <ProviderDetail engine={detail} store={store} onBack={list} onEdit={() => setEditing(detail.id)} />
-        {editInstance ? <InstanceEditor store={store} engines={base} instance={editInstance} onClose={() => setEditing(null)} /> : null}
-      </>
+      </div>
     );
   }
 
   return (
-    <>
+    <div ref={viewRoot} className="providers-view">
       <div className="section-bar">
         {updatable.length > 1 && !updating ? (
           <NativeButton size="sm" disabled={offline} onClick={() => setConfirmingAll(true)}>
@@ -212,31 +254,53 @@ export function ProvidersSection() {
           <h4 className="empty-title">No providers yet</h4>
           <p>Add an agent installation to start threads.</p>
           <span className="set-tools">
-            <NativeButton variant="primary" size="sm" onClick={() => setView({ page: "add-provider" })}>Add provider</NativeButton>
-            <NativeButton size="sm" onClick={() => setView({ page: "registry" })}>ACP registry</NativeButton>
+            <NativeButton variant="primary" size="sm" onClick={() => openView({ page: "add-provider" })}>Add provider</NativeButton>
+            <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>ACP registry</NativeButton>
           </span>
         </div>
-      ) : (<>
-        <SettingsBanner role="note" tone="info" icon={<Info size={16} aria-hidden />}>
-          Installed providers appear below. Badges show verified features; “Not verified” isn’t confirmed yet.
-        </SettingsBanner>
-        <NeedsAttentionGroup engines={base} onOpen={(id) => setView({ page: "detail", id })} />
-        <ProviderTable engines={engines.data} catalog={catalog} store={store} onOpen={(id) => setView({ page: "detail", id })} onEdit={setEditing} />
-        <ProviderListActions onAdd={() => setView({ page: "add-provider" })} onRecheck={() => void recheck()} checking={refreshing} />
-        <AdvancedGroup id="providers-advanced" label="Advanced" summary="History import, ACP registry, engine host, and key storage">
-          <SettingRow title="Agent history import" description="Import past local agent sessions without changing original files.">
-            <NativeButton size="sm" onClick={() => setView({ page: "history" })}>Import…</NativeButton>
-          </SettingRow>
-          <NativeSessionsRow engines={engines.data} onReview={() => setView({ page: "history" })} />
-          <SettingRow title="ACP registry" description="Install extra agents that support the Agent Client Protocol.">
-            <NativeButton size="sm" onClick={() => setView({ page: "registry" })}>Browse</NativeButton>
-          </SettingRow>
-          <EngineHostGroup />
-          <KeyStorageGroup />
-        </AdvancedGroup>
-      </>)}
+      ) : (
+        <ProviderWorkspace
+          engines={engines.data}
+          catalog={catalog}
+          store={store}
+          offline={offline}
+          checking={refreshing}
+          onAddProvider={() => openView({ page: "add-provider" })}
+          onReloadCatalog={async () => { await reloadCatalog(); }}
+          onEditInstance={setEditing}
+          onAddAccount={(driver) => {
+            const chosen = base.find((engine) => engine.id === driver);
+            setCreating({
+              instance: { id: "", driver, enabled: true },
+              program: "",
+              title: `Add ${chosen?.name ?? driver} account`,
+            });
+          }}
+          note={(
+            <SettingsBanner role="note" tone="info" icon={<Info size={16} aria-hidden />}>
+              Installed providers appear below. Badges show verified features; “Not verified” isn’t confirmed yet.
+            </SettingsBanner>
+          )}
+          footer={(
+            <>
+              <ProviderListActions onAdd={() => openView({ page: "add-provider" })} onRecheck={() => void recheck()} checking={refreshing} />
+              <AdvancedGroup id="providers-advanced" label="Advanced" summary="History import, ACP registry, engine host, and key storage">
+                <SettingRow title="Agent history import" description="Import past local agent sessions without changing original files.">
+                  <NativeButton size="sm" onClick={() => openView({ page: "history" })}>Import…</NativeButton>
+                </SettingRow>
+                <NativeSessionsRow engines={engines.data} onReview={() => openView({ page: "history" })} />
+                <SettingRow title="ACP registry" description="Install extra agents that support the Agent Client Protocol.">
+                  <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>Browse</NativeButton>
+                </SettingRow>
+                <EngineHostGroup />
+                <KeyStorageGroup />
+              </AdvancedGroup>
+            </>
+          )}
+        />
+      )}
       {editInstance ? <InstanceEditor store={store} engines={base} instance={editInstance} onClose={() => setEditing(null)} /> : null}
       {createModal}
-    </>
+    </div>
   );
 }

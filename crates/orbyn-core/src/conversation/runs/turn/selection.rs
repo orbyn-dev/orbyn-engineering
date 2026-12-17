@@ -15,7 +15,10 @@ impl RunManager {
         if !keeps && selection::is_empty(&chosen) {
             return Ok(chosen);
         }
-        let catalog = self.engines.models(&thread.engine, false).await?;
+        let catalog = self
+            .engines
+            .models_for(&thread.engine, &[chosen.model.as_deref()])
+            .await?;
         let is_crew_worker = self
             .crew
             .get()

@@ -1,8 +1,9 @@
 //! Thread creation, worktree options, and custom branch naming for [`Core`].
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use orbyn_contracts::{PermissionMode, Thread, UpdateThread};
+use orbyn_contracts::{ModelSelection, PermissionMode, SelectionRecord, Thread, UpdateThread};
 
 use crate::agents::driver::EngineDriver;
 use crate::error::{CoreError, Result};
@@ -25,6 +26,65 @@ fn real_title(title: Option<&str>) -> Option<String> {
 enum ThreadPurpose {
     Conversation,
     Job,
+}
+
+/// One account default as a thread selection: the Orbyn-only default for the engine or
+/// connection, with Default effort kept absent and an explicit Off kept explicit.
+fn account_record_selection(record: &SelectionRecord) -> ModelSelection {
+    let model = record.model.trim();
+    ModelSelection {
+        model: (!model.is_empty() && !crate::agents::selection::is_default_model_sentinel(model))
+            .then(|| model.to_owned()),
+        effort: record
+            .effort
+            .as_ref()
+            .map(|effort| effort.id.trim().to_owned())
+            .filter(|effort| !effort.is_empty() && !effort.eq_ignore_ascii_case("default")),
+        options: record.options.clone(),
+    }
+}
+
+/// Picks a new thread's selection from the request, the project's default, the account's
+/// Orbyn-only default, the remembered selection and the harness default. Effort and options
+/// carry only with the model they belong to, so an account default applies its effort and
+/// options only when its own model is the chosen one and the project did not set them.
+fn resolve_new_thread_selection(
+    request: &orbyn_contracts::CreateThread,
+    project_default: Option<ModelSelection>,
+    account: Option<ModelSelection>,
+    remembered: ModelSelection,
+) -> (Option<String>, Option<String>, BTreeMap<String, String>) {
+    let model = request
+        .model
+        .clone()
+        .or(project_default
+            .as_ref()
+            .and_then(|default| default.model.clone()))
+        .or(account.as_ref().and_then(|account| account.model.clone()))
+        .or(remembered.model.clone());
+    let defaulted = project_default.filter(|default| default.model == model);
+    let accounted = account.filter(|account| account.model == model);
+    let carried = (model == remembered.model).then_some(remembered);
+    let effort = request
+        .effort
+        .clone()
+        .or(defaulted
+            .as_ref()
+            .and_then(|default| default.effort.clone()))
+        .or(accounted
+            .as_ref()
+            .and_then(|account| account.effort.clone()))
+        .or(carried.as_ref().and_then(|last| last.effort.clone()));
+    let options = if !request.options.is_empty() {
+        request.options.clone()
+    } else if let Some(default) = defaulted.filter(|default| !default.options.is_empty()) {
+        default.options
+    } else if let Some(account) = accounted.filter(|account| !account.options.is_empty()) {
+        account.options
+    } else {
+        carried.map(|last| last.options).unwrap_or_default()
+    };
+    (model, effort, options)
 }
 
 impl Core {
@@ -132,31 +192,16 @@ impl Core {
         } else {
             let remembered = self.store.remembered_selection(&request.engine)?;
             let default = self.project_default_selection(&request.engine, &project_id)?;
-            let model = request
-                .model
-                .clone()
-                .or(default.as_ref().and_then(|default| default.model.clone()))
-                .or(remembered.model.clone());
-            // Effort and options belong to a model, so they carry only with that model:
-            // the project's default effort and options with its default model, else what
-            // was last chosen with the same model.
-            let defaulted = default.filter(|default| default.model == model);
-            let carried = (model == remembered.model).then_some(remembered);
-            let effort = request
-                .effort
-                .clone()
-                .or(defaulted
-                    .as_ref()
-                    .and_then(|default| default.effort.clone()))
-                .or(carried.as_ref().and_then(|last| last.effort.clone()));
-            let options = if !request.options.is_empty() {
-                request.options.clone()
-            } else if let Some(default) = defaulted.filter(|default| !default.options.is_empty()) {
-                default.options
-            } else {
-                carried.map(|last| last.options).unwrap_or_default()
-            };
-            (model, effort, options)
+            let account = crate::agents::defaults::account_default(&self.store, &request.engine)?
+                .filter(|record| {
+                    crate::agents::defaults::provider_matches(
+                        record,
+                        &request.engine,
+                        &driver.family(),
+                    )
+                })
+                .map(|record| account_record_selection(&record));
+            resolve_new_thread_selection(&request, default, account, remembered)
         };
         let setup_script = if worktree.is_some() {
             self.project_file_at(&project_id, Path::new(&cwd))?
@@ -307,3 +352,7 @@ impl Core {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "threads_tests.rs"]
+mod tests;

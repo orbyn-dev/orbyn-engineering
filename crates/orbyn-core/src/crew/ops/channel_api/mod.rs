@@ -2,7 +2,10 @@
 //! ThreadChannelService routing, and per-thread delegated bot summaries / SSE subscriptions.
 
 mod control;
+pub(crate) mod direct;
 mod roster;
+
+pub(crate) use direct::settle_after_restart;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

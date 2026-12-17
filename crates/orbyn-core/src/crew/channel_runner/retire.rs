@@ -22,6 +22,13 @@ impl Core {
             tracing::warn!(%err, %thread_id, "could not close archived Crew goal");
         }
         let retired = self.crew.channels.retire_thread(thread_id);
+        if let Err(error) = self.settle_orphaned_direct_messages_for_thread(
+            thread_id,
+            "Archived before this message started.",
+            "Archived before the run was confirmed.",
+        ) {
+            tracing::warn!(%error, %thread_id, "could not settle archived direct messages");
+        }
         let active_children: Vec<String> = {
             let mut reg = self
                 .crew
@@ -338,6 +345,16 @@ impl Core {
             self.kick_channel_drain(snap.project_id);
         }
 
+        // A queued direct message whose waiting item this stop dropped is settled honestly; a
+        // message still waiting behind a paused item or already delivered is left alone.
+        if let Err(error) = self.settle_orphaned_direct_messages_for_thread(
+            thread_id,
+            "Stopped before this message started.",
+            "Stopped before the run was confirmed.",
+        ) {
+            tracing::warn!(%error, %thread_id, "could not settle stopped direct messages");
+        }
+
         Ok(self.crew.channels.thread_bots(thread_id))
     }
 
@@ -439,6 +456,15 @@ impl Core {
 
         for project_id in affected_projects {
             self.kick_channel_drain(project_id);
+        }
+        // Stop All clears every queued item; queued direct messages become declined and rows whose
+        // slot was granted but whose run never confirmed become uncertain, never stuck queued.
+        if let Err(error) = self.settle_orphaned_direct_messages_for_thread(
+            thread_id,
+            "Stopped all bots before this message started.",
+            "Stopped all bots before the run was confirmed.",
+        ) {
+            tracing::warn!(%error, %thread_id, "could not settle stopped direct messages");
         }
 
         Ok(self.crew.channels.thread_bots(thread_id))

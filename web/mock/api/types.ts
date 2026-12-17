@@ -8,6 +8,10 @@ export interface MockResponse {
 
 export type Scenario =
   | "default"
+  /** W3 Round-17 crash-loop held state: t-interrupted is held needs_person after repeated restarts (no automatic resume). */
+  | "crew-crash-loop"
+  /** Round-20 Plan E UI fixtures: K5-a skill inventory, K7-a context attempts, K3-a selection basis, provider compaction rows. */
+  | "crew-plan-e"
   | "empty"
   | "first-run"
   | "no-skills"
@@ -76,6 +80,10 @@ export type Scenario =
   | "invoice-plan"
   | "invoice-jump"
   | "pulls-unreachable"
+  /** Usage acceptance scenarios: U4 cumulative snapshots + context + pagination, U5 two accounts + deduped import + model switch, U6 parent/worker inclusion + unreconciled overlap. */
+  | "usage-u4"
+  | "usage-u5"
+  | "usage-u6"
   /** The Usage page's Limits tab: Claude Code reads Not reported, Codex reports its windows, and the other providers have no route. */
   | "limits"
   | "limits-claude"
@@ -96,8 +104,31 @@ export type Scenario =
   | "transcript-import"
   | "transcript-import-no-default"
   | "transcript-imported"
+  /** Settings → Providers workspace: the six priority harnesses, a limited custom adapter and OpenCode accounts; "providers-repair" breaks the bundled DeepSeek runtime, "providers-antigravity-behavior" signs Antigravity in, "providers-variant" gives OpenCode's Work account a custom variant, "providers-binding" stores a secret key for the endpoint-binding confirmation and "providers-behavior" saves a valid DeepSeek effort. */
   /** Computer Use consent & history demo with Figma computer approval on `t-approval`. */
-  | "computer-consent";
+  | "computer-consent"
+  | "providers"
+  | "providers-repair"
+  | "providers-antigravity-behavior"
+  | "providers-variant"
+  | "providers-binding"
+  | "providers-behavior"
+  | "providers-config"
+  | "providers-config-conflict"
+  | "providers-config-previous"
+  | "providers-config-restore-conflict"
+  | "providers-config-restore-missing"
+  | "providers-config-restore-expired"
+  | "providers-config-restore-unreadable"
+  | "providers-config-restore-locked"
+  | "providers-config-restore-locks-unknown"
+  | "providers-usage-reported"
+  | "providers-behavior-stale"
+  | "providers-executable-missing"
+  | "providers-executable-conflict"
+  | "providers-role-defaults"
+  | "providers-setup-recovery"
+  | `providers${"" | `-${string}`}`;
 
 export type Subscriber = (event: WireThreadEvent) => void;
 

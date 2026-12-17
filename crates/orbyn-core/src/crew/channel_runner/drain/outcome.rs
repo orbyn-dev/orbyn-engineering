@@ -163,6 +163,13 @@ impl Core {
         reason: &str,
     ) {
         let scrubbed = redact(reason);
+        // A queued direct message whose bot session never started is declined, not left queued.
+        let _ = self.store.ack_direct_bot_messages_for_task(
+            task_id,
+            orbyn_contracts::DirectBotMessageStatus::Declined,
+            None,
+            Some(&scrubbed),
+        );
         let caller_run_id = self
             .crew
             .bot_drain

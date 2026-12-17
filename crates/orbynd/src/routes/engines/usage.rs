@@ -11,6 +11,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use orbyn_contracts::ConsumeResetCreditRequest;
 use orbyn_core::agents::driver::claude::account::{credits, env as claude_env};
+use orbyn_core::agents::usage::requests::parse_cursor;
 
 use super::engine_credentials::redact_errors;
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
@@ -28,6 +29,8 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/usage", get(usage).post(usage))
         .route("/api/usage/refresh", post(refresh_usage))
         .route("/api/usage/scan", get(scan_progress))
+        .route("/api/usage/requests", get(usage_requests))
+        .route("/api/usage/sessions", get(usage_sessions))
         .route("/api/limits", get(limits_overview))
         .route("/api/threads/{id}/limits", get(thread_limits))
         .route("/api/engines/{id}/limits", get(engine_limits))
@@ -119,8 +122,58 @@ async fn scan_progress(State(state): State<AppState>) -> impl IntoResponse {
     Json(state.core.usage.scan_progress())
 }
 
+/// Request-level usage rows with identity, canonical counters and cost evidence. Paginated by
+/// `before`; kept separate from `/api/usage` totals, `/api/limits` quota and account billing.
+async fn usage_requests(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult<impl IntoResponse> {
+    let settings = state.core.settings()?;
+    let days = period(&query)?;
+    let before = parse_cursor(query.get("before").map(String::as_str)).map_err(|_| {
+        ApiFailure::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "`before` must be a number.",
+        )
+    })?;
+    let limit = query
+        .get("limit")
+        .map(|raw| {
+            raw.parse::<u32>().map_err(|_| {
+                ApiFailure::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_input",
+                    "`limit` must be a number.",
+                )
+            })
+        })
+        .transpose()?;
+    Ok(Json(
+        state
+            .core
+            .usage_request_page(&settings, days, before, limit)?,
+    ))
+}
+
 fn forced(query: &HashMap<String, String>) -> bool {
     query.get("force").is_some_and(|value| value == "true")
+}
+
+/// Per-session cumulative usage, context occupancy and timing, read from effective request
+/// rows. `thread` narrows the page to one session (the composer's strip); kept separate from
+/// `/api/usage` totals, `/api/usage/requests` rows and limits.
+async fn usage_sessions(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult<impl IntoResponse> {
+    let days = period(&query)?;
+    let thread = query
+        .get("thread")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    Ok(Json(state.core.usage_session_page(days, thread)?))
 }
 
 async fn limits_overview(

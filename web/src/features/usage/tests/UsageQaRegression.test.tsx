@@ -1,0 +1,268 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { UsageReport, UsageRequestPage, UsageSessionPage, UsageSessionRow } from "../../../api/types";
+import { createMockApi } from "../../../../mock/api";
+import { codexLimits, createFakeUsageServer, type FakeUsageServer } from "../support/fakeUsageServer";
+import { UsageCostDetails } from "../UsageCostDetails";
+import { UsagePage } from "../UsagePage";
+import { UsageView } from "../UsageView";
+
+const today = new Date().toISOString().slice(0, 10);
+const at = `${today}T01:00:00Z`;
+
+type Engine = UsageReport["engines"][number];
+type Model = Engine["models"][number];
+
+const model = (over: Partial<Model> = {}): Model => ({
+  model: "local-model",
+  input_tokens: 400,
+  output_tokens: 200,
+  cache_read_tokens: 600,
+  cache_write_tokens: 0,
+  estimated_cost: null,
+  cost_split: null,
+  tiers: [{ tier: "standard", tokens: 1200, estimated_cost: null }],
+  unpriced_tokens: 1200,
+  days: [],
+  ...over,
+});
+
+const engine = (over: Partial<Engine> = {}): Engine => ({
+  engine: "claude",
+  status: "scanned",
+  files_scanned: 1,
+  files_skipped: 0,
+  history_path: null,
+  models: [],
+  days: [],
+  ...over,
+});
+
+const day = (tokens: number, estimated: number | null = null) => ({ date: today, tokens, estimated_cost: estimated });
+
+const usageReport = (engines: Engine[]): UsageReport => ({
+  host_id: "local",
+  scanned_at: at,
+  engines,
+  devices: [{ device_id: "local", device_name: "This Mac", os: "macos", is_self: true, scanned_at: at, total_tokens: 0, total_cost: null, engines: [] }],
+});
+
+const sessionRow = (over: Partial<UsageSessionRow> = {}): UsageSessionRow => ({
+  thread_id: "t-chief",
+  project_id: "p",
+  title: "Chief thread",
+  bot: "Chief of Staff",
+  engine: "claude",
+  account: "claude",
+  session: "sess-1",
+  turns: 6,
+  steps: 141,
+  cumulative_tokens: 8_049_685,
+  uncached_input_tokens: 500_000,
+  cache_read_tokens: 6_000_000,
+  cache_write_tokens: 0,
+  output_tokens: 1_500_000,
+  cache_hit: 0.8587,
+  unknown_requests: 0,
+  speed_tokens_per_second: 65,
+  context_used_tokens: 43_520,
+  context_window_tokens: 128_000,
+  context_percent: 34,
+  last_at: at,
+  measured_zero: false,
+  unknown: false,
+  ...over,
+});
+
+const sessionPage = (sessions: UsageSessionRow[]): UsageSessionPage => ({ sessions, coverage: [] });
+
+const card = (label: string) => {
+  const node = screen
+    .getAllByText(label)
+    .map((element) => element.closest(".usage-reading-card"))
+    .find((element): element is HTMLElement => element instanceof HTMLElement);
+  if (!node) throw new Error(`no reading card ${label}`);
+  return node;
+};
+
+/** The priced report the mock serves alongside a wrong-shaped request page. */
+const pricedReport = () =>
+  usageReport([
+    engine({
+      models: [
+        model({
+          estimated_cost: 0.0022,
+          cost_currency: "USD",
+          pricing_source: "rate_card",
+          rate_version: "undated",
+          unpriced_tokens: 0,
+          costs_by_currency: [{ currency: "USD", tokens: 1200, estimated_cost: 0.0022, reported_cost: null }],
+          days: [day(1200, 0.0022)],
+        }),
+      ],
+      days: [day(1200, 0.0022)],
+      estimated_cost: 0.0022,
+      cost_currency: "USD",
+      costs_by_currency: [{ currency: "USD", tokens: 1200, estimated_cost: 0.0022, reported_cost: null }],
+    }),
+  ]);
+
+let server: FakeUsageServer;
+beforeEach(() => {
+  window.localStorage.clear();
+  server = createFakeUsageServer();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("renders every Usage reading when the requests route answers with the report shape", async () => {
+  const report = pricedReport();
+  server.setUsage(report);
+  // The QA regression: /api/usage/requests answered with a UsageReport (no requests array).
+  server.onRequests(() => report as unknown as UsageRequestPage);
+  server.setSessions(sessionPage([sessionRow()]));
+  server.setLimits(codexLimits(85));
+  render(<UsagePage />);
+  await screen.findByRole("row", { name: /local-model/ });
+
+  // Tokens stays up and says the request-level read was malformed instead of crashing.
+  expect(screen.getByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
+  expect(await screen.findByText("Request-level usage could not be read")).toBeVisible();
+  expect(card("Total tokens")).toHaveTextContent("1,200");
+  expect(screen.queryByText("This screen did not open")).toBeNull();
+
+  // Cost (the reported crash) renders its cards and an honest error, with no request table.
+  await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByText("Request-level usage could not be read")).toBeVisible();
+  expect(screen.getByText(/The cost totals and rate provenance below come from the report/)).toBeVisible();
+  expect(card("Estimated")).toHaveTextContent("$0.0022");
+  expect(card("Estimated")).toHaveTextContent("request detail unavailable");
+  expect(card("Reported")).toHaveTextContent("Unavailable");
+  expect(screen.queryByRole("table", { name: /Request/ })).toBeNull();
+  expect(screen.queryByText("Request-level pricing evidence is not available for this scope")).toBeNull();
+
+  // Limits and Account billing stay their own readings.
+  await userEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Limits" })).toBeVisible();
+  expect(await screen.findByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuetext", "85% used");
+  await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
+  expect(card("Account billing")).toHaveTextContent("Not connected");
+
+  // Session breakdown is reachable from Tokens and renders its own page shape.
+  await userEvent.click(screen.getByRole("tab", { name: "Tokens" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Session breakdown" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
+  const chief = await screen.findByRole("row", { name: /Chief of Staff/ });
+  expect(chief).toHaveTextContent("8,049,685");
+  expect(screen.queryByText("This screen did not open")).toBeNull();
+});
+
+it("shows an honest error for a wrong-shaped session page instead of crashing", async () => {
+  server.setUsage(pricedReport());
+  server.onSessions(() => pricedReport() as unknown as UsageSessionPage);
+  render(<UsagePage />);
+  await screen.findByRole("row", { name: /local-model/ });
+  await userEvent.click(screen.getByRole("button", { name: "Session breakdown" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
+  expect(await screen.findByText("Session usage could not be read")).toBeVisible();
+  expect(screen.getByText(/Nothing is shown as zero/)).toBeVisible();
+  expect(screen.queryByRole("row", { name: /Chief of Staff/ })).toBeNull();
+  expect(screen.queryByText("This screen did not open")).toBeNull();
+});
+
+it("UsageCostDetails separates an absent page from a malformed one", () => {
+  const report = pricedReport();
+  const common = { report, days: 30 as const, only: null, now: Date.now(), nameOf: (id: string) => id, onTab: () => undefined };
+  const malformed = render(<UsageCostDetails {...common} requests={report as unknown as UsageRequestPage} />);
+  expect(screen.getByText("Request-level usage could not be read")).toBeVisible();
+  expect(card("Estimated")).toHaveTextContent("$0.0022");
+  expect(card("Estimated")).toHaveTextContent("request detail unavailable");
+  expect(screen.queryByText(/Request-level pricing evidence is not available for this scope/)).toBeNull();
+  malformed.unmount();
+
+  render(<UsageCostDetails {...common} requests={null} />);
+  expect(screen.queryByText("Request-level usage could not be read")).toBeNull();
+  expect(screen.getByText(/Request-level pricing evidence is not available for this scope/)).toBeVisible();
+  expect(card("Estimated")).toHaveTextContent("$0.0022");
+  expect(card("Estimated")).toHaveTextContent("request detail unavailable");
+});
+
+it("renders two accounts sharing one model without duplicate React keys", async () => {
+  const duplicate = usageReport([
+    engine({
+      engine: "codex",
+      models: [
+        model({ model: "gpt-5.2-codex", days: [day(1200)] }),
+        model({ model: "gpt-5.2-codex", days: [day(1200)] }),
+      ],
+      days: [day(2400)],
+    }),
+  ]);
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const { rerender } = render(
+    <UsageView report={duplicate} metric="tokens" days={30} only={null} now={Date.now()} nameOf={(id) => id} onSaved={() => undefined} />,
+  );
+  // Both account rows stay visible: the key includes the row position, not only engine:model.
+  expect(await screen.findAllByRole("button", { name: "Set price for gpt-5.2-codex" })).toHaveLength(2);
+  await waitFor(() => expect(errors.mock.calls.some((call) => call.some((arg) => String(arg).includes("same key")))).toBe(false));
+
+  rerender(
+    <UsageView report={duplicate} metric="cost" days={30} only={null} now={Date.now()} nameOf={(id) => id} onSaved={() => undefined} />,
+  );
+  expect(await screen.findAllByRole("button", { name: "Set price for gpt-5.2-codex" })).toHaveLength(2);
+  expect(errors.mock.calls.some((call) => call.some((arg) => String(arg).includes("same key")))).toBe(false);
+});
+
+it("renders every Usage reading against the development mock API without crashing", async () => {
+  const mock = createMockApi();
+  // The mock's Limits route answers only in a limits scenario; the Usage report is the same fixture.
+  mock.reset("limits-near");
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? "GET").toUpperCase();
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const reply = mock.handle(method, url, body);
+    return Promise.resolve(new Response(JSON.stringify(reply.body ?? null), { status: reply.status, headers: { "Content-Type": "application/json" } }));
+  });
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  render(<UsagePage />);
+
+  // Tokens: the mock's merged report has two Codex accounts on gpt-5.2-codex (R3), and both render.
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
+  expect(await screen.findAllByRole("button", { name: "Set price for gpt-5.2-codex" })).toHaveLength(2);
+  expect(screen.queryByText("This screen did not open")).toBeNull();
+
+  // Cost: the reported crash (R2). Request rows come from the mock's /api/usage/requests page.
+  await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect((await screen.findAllByText(/mock-codex-/)).length).toBeGreaterThan(0);
+  expect(screen.queryByText("This screen did not open")).toBeNull();
+  expect(screen.queryByText("Request-level usage could not be read")).toBeNull();
+
+  // Limits and Account billing remain their own readings.
+  await userEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Limits" })).toBeVisible();
+  // The mock's limits fixture uses its fixed clock, so windows can read as ended; the Limits
+  // reading itself renders its rows and never falls through to the request page.
+  expect((await screen.findAllByText("5-hour window")).length).toBeGreaterThan(0);
+  expect(screen.queryByText("Request-level usage could not be read")).toBeNull();
+  await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
+  expect(card("Account billing")).toHaveTextContent("Not connected");
+
+  // Session breakdown comes from the mock's /api/usage/sessions page (zero and Unknown stay apart).
+  await userEvent.click(screen.getByRole("tab", { name: "Tokens" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Session breakdown" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
+  expect(await screen.findByRole("row", { name: /Chief of Staff/ })).toHaveTextContent("Chief thread");
+  expect(await screen.findByRole("row", { name: /U3 · Reviewer/ })).toHaveTextContent("0 · 0");
+  expect(await screen.findByRole("row", { name: /U4 · Researcher/ })).toHaveTextContent("Unknown");
+
+  // No duplicate React key errors across the readings (R3).
+  expect(errors.mock.calls.some((call) => call.some((arg) => String(arg).includes("same key")))).toBe(false);
+});

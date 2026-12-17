@@ -5,7 +5,10 @@ mod governance;
 mod threads;
 mod workspace;
 
-use orbyn_contracts::{CustomEngine, DatabaseUpgrade, ServerSettings, SkillProfile, UsageReport};
+use orbyn_contracts::{
+    CustomEngine, DatabaseUpgrade, ServerSettings, SkillProfile, UsageReport, UsageRequestPage,
+    UsageSessionPage,
+};
 
 use crate::Core;
 use crate::error::Result;
@@ -56,5 +59,26 @@ impl Core {
         self.usage
             .report_for_device(Some(&self.store), settings, days, device)
             .await
+    }
+
+    /// Request-level usage rows for reconciliation, newest first.
+    pub fn usage_request_page(
+        &self,
+        settings: &ServerSettings,
+        days: Option<u32>,
+        before: Option<i64>,
+        limit: Option<u32>,
+    ) -> Result<UsageRequestPage> {
+        self.usage
+            .request_page(&self.store, settings, days, before, limit)
+    }
+
+    /// Per-session cumulative usage, context occupancy and timing over effective request rows.
+    pub fn usage_session_page(
+        &self,
+        days: Option<u32>,
+        thread: Option<&str>,
+    ) -> Result<UsageSessionPage> {
+        self.usage.session_page(&self.store, days, thread)
     }
 }

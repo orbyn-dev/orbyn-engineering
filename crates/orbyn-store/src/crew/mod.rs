@@ -37,6 +37,8 @@ mod crew_run_signatures;
 mod crew_runs;
 #[path = "core/crew_schema.rs"]
 pub(super) mod crew_schema;
+#[path = "core/crew_selection.rs"]
+pub(crate) mod crew_selection;
 #[cfg(test)]
 #[path = "core/crew_tests/mod.rs"]
 mod crew_tests;
@@ -175,6 +177,8 @@ mod crew_skill_proposals_tests;
 
 #[path = "planning/crew_added_lanes.rs"]
 mod crew_added_lanes;
+#[path = "planning/crew_checkpoint_requests.rs"]
+mod crew_checkpoint_requests;
 #[path = "planning/crew_counterexample_comparisons.rs"]
 mod crew_counterexample_comparisons;
 #[path = "planning/crew_counterexample_reality.rs"]
@@ -190,6 +194,10 @@ pub use crew_counterexample_reality::{
 };
 #[path = "planning/crew_decisions/mod.rs"]
 pub mod crew_decisions;
+#[path = "planning/crew_deliverables.rs"]
+mod crew_deliverables;
+#[path = "planning/crew_direct_messages.rs"]
+mod crew_direct_messages;
 #[path = "planning/crew_futures.rs"]
 mod crew_futures;
 #[path = "planning/crew_goal/mod.rs"]
@@ -203,6 +211,9 @@ mod crew_oracle;
 mod crew_oracle_tests;
 #[path = "planning/crew_plan_steps/mod.rs"]
 pub(super) mod crew_plan_steps;
+#[path = "planning/crew_workflows.rs"]
+mod crew_workflows;
+pub use crew_workflows::MAX_CREW_WORKFLOWS;
 
 pub(super) use crew::read_object;
 pub use crew::{CrewPinnedRef, CrewTask};
@@ -224,6 +235,14 @@ pub use crew_backtest::{
 pub use crew_bus::{CrewBusEvent, CrewDelivery, FactWrite};
 pub use crew_cancel::CancelStart;
 pub use crew_capacity::{SampleBatch, SampledTask};
+pub use crew_checkpoint_requests::{
+    CHECKPOINT_NOTE_CHARS, CHECKPOINT_REQUESTS_LIMIT, CrewCheckpointRequest,
+    NewCrewCheckpointRequest,
+};
+pub use crew_deliverables::{
+    CrewDeliverable, DELIVERABLE_PATH_CHARS, DELIVERABLES_LIMIT, NewCrewDeliverable,
+};
+pub use crew_direct_messages::{DIRECT_MESSAGES_LIMIT, NewDirectBotMessage};
 pub use crew_escape_checks::{CheckFinish, CheckProposal, EscapeCheckRecord};
 pub use crew_escape_person::{EVENTS_PER_PROJECT_MAX, EscapeDecision};
 pub use crew_escape_scan::{EscapesAdded, PossibleEscape};

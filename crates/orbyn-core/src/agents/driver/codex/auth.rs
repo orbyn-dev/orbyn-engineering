@@ -71,6 +71,7 @@ impl CodexAuthDesk {
         program: &str,
         shadow: Option<&Path>,
         data_dir: Option<&Path>,
+        launch_env: &[(String, String)],
     ) -> CodexAuthStatus {
         let managed = managed_runtime_status(program, data_dir);
         let snap = self
@@ -81,7 +82,7 @@ impl CodexAuthDesk {
             .map(|f| f.status.clone());
         let busy = snap.as_ref().is_some_and(|s| is_busy(s.phase));
         let live = if !busy && resolve_codex_executable(program, data_dir).is_ok() {
-            match spawn_auth(program, shadow, data_dir, None).await {
+            match spawn_auth(program, shadow, data_dir, None, launch_env).await {
                 Ok(s) => fetch_account(&s.rpc).await.ok(),
                 Err(_) => None,
             }
@@ -111,6 +112,7 @@ impl CodexAuthDesk {
         program: &str,
         shadow: Option<&Path>,
         data_dir: Option<&Path>,
+        launch_env: &[(String, String)],
         req: CodexAuthStartRequest,
     ) -> Result<CodexAuthStatus> {
         let mut key = Zeroizing::new(req.api_key.unwrap_or_default());
@@ -125,7 +127,7 @@ impl CodexAuthDesk {
         }
         self.stop_active(engine_id).await;
         let flow_id = format!("auth_{}", new_id());
-        let s = spawn_auth(program, shadow, data_dir, None).await?;
+        let s = spawn_auth(program, shadow, data_dir, None, launch_env).await?;
         let mut st = empty_status(engine_id, shadow, managed_runtime_status(program, data_dir));
         st.flow_id = Some(flow_id.clone());
         st.method = Some(req.method);
@@ -193,9 +195,12 @@ impl CodexAuthDesk {
         program: &str,
         shadow: Option<&Path>,
         data_dir: Option<&Path>,
+        launch_env: &[(String, String)],
     ) -> Result<CodexAuthStatus> {
         self.stop_active(engine_id).await;
-        Ok(self.status(engine_id, program, shadow, data_dir).await)
+        Ok(self
+            .status(engine_id, program, shadow, data_dir, launch_env)
+            .await)
     }
 
     pub async fn logout(
@@ -204,16 +209,19 @@ impl CodexAuthDesk {
         program: &str,
         shadow: Option<&Path>,
         data_dir: Option<&Path>,
+        launch_env: &[(String, String)],
     ) -> Result<CodexAuthStatus> {
         self.stop_active(engine_id).await;
-        let s = spawn_auth(program, shadow, data_dir, None).await?;
+        let s = spawn_auth(program, shadow, data_dir, None, launch_env).await?;
         s.rpc
             .call("account/logout", Value::Null, Duration::from_secs(30))
             .await?;
         drop(s);
         self.flows.lock().await.remove(engine_id);
         self.notify();
-        Ok(self.status(engine_id, program, shadow, data_dir).await)
+        Ok(self
+            .status(engine_id, program, shadow, data_dir, launch_env)
+            .await)
     }
 
     pub async fn start_mcp_oauth(
@@ -221,6 +229,7 @@ impl CodexAuthDesk {
         program: &str,
         shadow: Option<&Path>,
         data_dir: Option<&Path>,
+        launch_env: &[(String, String)],
         req: CodexMcpOauthRequest,
     ) -> Result<CodexMcpOauthResponse> {
         let srv = req.server.trim();
@@ -232,7 +241,7 @@ impl CodexAuthDesk {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from);
-        let s = spawn_auth(program, shadow, data_dir, cwd.as_deref()).await?;
+        let s = spawn_auth(program, shadow, data_dir, cwd.as_deref(), launch_env).await?;
         if is_mcp_connected(&s.rpc, srv).await {
             return Ok(mcp_resp(srv, true, None, None, "connected"));
         }
@@ -415,6 +424,7 @@ async fn spawn_auth(
     shadow: Option<&Path>,
     data_dir: Option<&Path>,
     cwd: Option<&Path>,
+    launch_env: &[(String, String)],
 ) -> Result<AuthSession> {
     let command = resolve_codex_executable(program, data_dir)?;
     let mut args = vec![OsString::from("app-server")];
@@ -424,10 +434,16 @@ async fn spawn_auth(
         args.extend(codex_home_launch_args(sh));
         env_home = Some(sh.to_string_lossy().into_owned());
     }
-    let env: Vec<(&str, &str)> = env_home
-        .as_deref()
-        .map(|h| ("CODEX_HOME", h))
-        .into_iter()
+    let mut owned: Vec<(String, String)> = Vec::new();
+    if let Some(h) = &env_home {
+        owned.push(("CODEX_HOME".into(), h.clone()));
+    }
+    // The selected connection's plain environment, bound secrets and declared endpoint;
+    // values are only handed to the child, never logged.
+    owned.extend(launch_env.iter().cloned());
+    let env: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect();
     let run_cwd = cwd.map_or_else(std::env::temp_dir, Path::to_path_buf);
     let p = spawn_engine_with(&command, &args, &run_cwd, &env)?;

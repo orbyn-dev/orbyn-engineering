@@ -1,4 +1,5 @@
 import type { BotReaction, BotRole, BotState } from "../types";
+import { resolveBotReaction } from "../reactions";
 
 export type BabyMouthKind = "grin" | "open" | "tongue" | "o";
 
@@ -107,7 +108,7 @@ export function ReactiveMouth({
       </>
     );
   }
-  if (reaction?.kind === "success" || defaultKind === "open") {
+  if (resolveBotReaction(reaction)?.kind === "verified" || defaultKind === "open") {
     return (
       <>
         <path d={`M${cx - 5.3} ${cy - 1.3} Q${cx} ${cy + 6.3} ${cx + 5.3} ${cy - 1.3} Z`} fill={strokeColor} />
@@ -176,7 +177,7 @@ export function WayfarerShades({
   } = geometry;
 
   const isFailed = state === "failed";
-  const isSuccess = !isFailed && reaction?.kind === "success";
+  const isSuccess = !isFailed && resolveBotReaction(reaction)?.kind === "verified";
   const glintColor = glintColorFor(role, color, defaultGlint);
   const glintShift = variant === 1 ? 0.45 : variant === 2 ? -0.45 : variant === 3 ? 0.75 : 0;
 

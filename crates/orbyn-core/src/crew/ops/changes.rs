@@ -90,6 +90,14 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/worker-provider/set"),
     ("POST", "/api/crew/profile/apply"),
     ("PUT", "/api/crew/settings"),
+    (
+        "PUT",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+    ),
+    (
+        "DELETE",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+    ),
     ("PUT", "/api/crew/projects/{id}/futures"),
     ("POST", "/api/crew/projects/{id}/futures/preview"),
     ("POST", "/api/crew/projects/{id}/futures/{experiment}/start"),
@@ -197,11 +205,31 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "DELETE",
         "/api/crew/projects/{id}/workspaces/{workspace_id}",
     ),
+    ("DELETE", "/api/crew/projects/{id}/workflows/{workflow_id}"),
     ("PUT", "/api/crew/projects/{id}/profile"),
     ("DELETE", "/api/crew/projects/{id}/profile"),
+    (
+        "PUT",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+    ),
     ("POST", "/api/crew/projects/{id}/profile/probe"),
     ("POST", "/api/crew/threads/{id}/channel/post"),
+    ("POST", "/api/crew/threads/{id}/bots/{bot_id}/messages"),
+    (
+        "PATCH",
+        "/api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}",
+    ),
+    (
+        "DELETE",
+        "/api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}",
+    ),
     ("POST", "/api/crew/threads/{id}/bots/{bot_id}/stop"),
+    ("POST", "/api/crew/threads/{id}/session/deliverables"),
+    ("POST", "/api/crew/threads/{id}/session/deliverables/remove"),
     ("POST", "/api/crew/threads/{id}/goal"),
     ("POST", "/api/crew/threads/{id}/goal/start"),
     ("POST", "/api/crew/threads/{id}/stop-all"),
@@ -283,6 +311,10 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/tasks/{id}/ledger"),
     ("GET", "/api/crew/tasks/{id}/samples"),
     ("GET", "/api/crew/settings"),
+    (
+        "GET",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+    ),
     ("GET", "/api/crew/projects/{id}/futures"),
     ("GET", "/api/crew/projects/{id}/futures/{experiment}"),
     ("GET", "/api/crew/projects/{id}/always-on"),
@@ -305,10 +337,20 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/projects/{id}/decisions"),
     ("GET", "/api/crew/projects/{id}/maintenance"),
     ("GET", "/api/crew/projects/{id}/profile"),
+    (
+        "GET",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+    ),
     ("GET", "/api/crew/projects/{id}/reality"),
     ("GET", "/api/crew/projects/{id}/workspaces"),
+    ("GET", "/api/crew/projects/{id}/workflows"),
     ("GET", "/api/crew/threads/{id}/bots"),
+    ("GET", "/api/crew/threads/{id}/bots/{bot_id}/attachments"),
+    ("GET", "/api/crew/threads/{id}/bots/{bot_id}/messages"),
     ("GET", "/api/crew/threads/{id}/channel/stream"),
+    ("GET", "/api/crew/threads/{id}/jobs/{job_id}/log"),
+    ("GET", "/api/crew/threads/{id}/session"),
+    ("GET", "/api/crew/threads/{id}/tool-groups"),
 ];
 
 const PREFIX: &str = "/api/crew";

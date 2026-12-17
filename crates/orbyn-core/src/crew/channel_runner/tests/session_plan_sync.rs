@@ -443,18 +443,24 @@ async fn crew_goal_plan_auto_attaches_and_syncs_step_lifecycle_even_after_detach
                 title: "Update calendar logic".into(),
                 kind: "work".into(),
                 depends_on: Vec::new(),
+
+                ..Default::default()
             },
             CrewGoalStep {
                 id: "check-1".into(),
                 title: "Run cargo test".into(),
                 kind: "check".into(),
                 depends_on: vec!["work-1".into()],
+
+                ..Default::default()
             },
             CrewGoalStep {
                 id: "review-1".into(),
                 title: "Review calendar diff".into(),
                 kind: "review".into(),
                 depends_on: vec!["work-1".into()],
+
+                ..Default::default()
             },
         ],
     };

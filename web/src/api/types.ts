@@ -39,6 +39,10 @@ import type { NativeSessionCount as NativeSessionCountWire } from "../generated/
 import type { CleanupPreview as CleanupPreviewWire } from "../generated/CleanupPreview";
 import type { ThreadEvent } from "../generated/ThreadEvent";
 import type { UsageReport as UsageReportWire } from "../generated/UsageReport";
+import type { UsageRequestPage as UsageRequestPageWire } from "../generated/UsageRequestPage";
+import type { UsageRequestRow as UsageRequestRowWire } from "../generated/UsageRequestRow";
+import type { UsageSessionPage as UsageSessionPageWire } from "../generated/UsageSessionPage";
+import type { UsageSessionRow as UsageSessionRowWire } from "../generated/UsageSessionRow";
 import type { UsageScanProgress as UsageScanProgressWire } from "../generated/UsageScanProgress";
 
 export type { AcpRegistryEntry } from "../generated/AcpRegistryEntry";
@@ -147,6 +151,10 @@ export type UsageReport = Omit<Wired<UsageReportWire>, "engines"> & {
   selected_device?: string;
 };
 export type UsageScanProgress = Wired<UsageScanProgressWire>;
+export type UsageRequestRow = Wired<UsageRequestRowWire>;
+export type UsageRequestPage = Wired<UsageRequestPageWire>;
+export type UsageSessionRow = Wired<UsageSessionRowWire>;
+export type UsageSessionPage = Wired<UsageSessionPageWire>;
 export type EngineUsage = Wired<EngineUsageWire> & { billed_cents?: number };
 export type ModelUsage = Wired<ModelUsageWire>;
 export type LimitsOverview = Omit<Wired<LimitsOverviewWire>, "engines"> & {

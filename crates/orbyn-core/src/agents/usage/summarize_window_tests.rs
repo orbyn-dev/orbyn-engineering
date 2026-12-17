@@ -150,6 +150,7 @@ fn prices_follow_aliases_and_an_unpriced_model_has_no_cost() {
         cache_read: 1.0,
         cache_write: 0.0,
         tier: None,
+        ..ModelPrice::default()
     }];
     settings.model_aliases = vec![ModelAlias {
         model: "base-2026".into(),
@@ -211,6 +212,7 @@ fn tiers_come_from_history_and_are_priced_only_by_their_own_rate() {
         cache_read: 0.0,
         cache_write: 0.0,
         tier: tier.map(str::to_owned),
+        ..ModelPrice::default()
     };
     let million = |input: u64| Tokens {
         input: input * 1_000_000,

@@ -1,0 +1,156 @@
+// DEVELOPMENT ONLY. Round-16 design captures for W5's Chief monitoring delivery record: the
+// reachable Chief-thread SessionPanel "Monitoring record" (delivered/cleared rows + record note)
+// and the Context source row. Uses the mock crew-goals t-done session view (view.monitoring).
+import { click } from "./crewSessionFrames.mjs";
+
+const scrollTo = (top) => ({ do: "scroll", selector: ".crew-sp-scroll", top });
+const hoverRow = (text) => ({ do: "hover", selector: ".crew-sp-row", text });
+
+export const crewRound16Frames = {
+  // crew-monitoring-delivery: Chief SessionPanel "Monitoring record" with delivered/cleared rows + note.
+  "crew-monitoring-delivery": {
+    route: "#/threads/t-done",
+    scenario: "crew-goals",
+    steps: [click("button", "Session panel"), scrollTo(1485)],
+    wait: 1500,
+  },
+  // crew-monitoring-context: the same Chief SessionPanel at the Context section (monitoring source row).
+  "crew-monitoring-context": {
+    route: "#/threads/t-done",
+    scenario: "crew-goals",
+    steps: [click("button", "Session panel"), scrollTo(620)],
+    wait: 1500,
+  },
+  // Round 17: F5 restore-once, W3 crash-loop held state, Z4 claim/Ready details.
+  "crew-plan-restored": {
+    route: "#/threads/t-done",
+    scenario: "crew-goals",
+    steps: [click("button", "Session panel"), scrollTo(200), hoverRow("Plan restored at 10:42")],
+    wait: 1600,
+  },
+  // F5: the lost -> requested -> restored notice rows (plus verification unknown).
+  "crew-plan-restore-notices": {
+    route: "#/threads/t-done",
+    scenario: "crew-goals",
+    steps: [click("button", "Session panel"), scrollTo(1690)],
+    wait: 1600,
+  },
+  // F5: Explain Context with the restored-plan source row and Required restored: worker plan.
+  "crew-plan-restore-explain": {
+    route: "#/threads/t-done",
+    scenario: "crew-goals",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Builder · Working", { prefix: true }),
+      click("button", "Explain execution", { prefix: true }),
+      { do: "scroll", selector: ".crew-explain-panel", top: 300 },
+    ],
+    wait: 1800,
+  },
+  // F5: unavailable (no pre-compaction plan snapshot recorded) on t-interrupted, with its notices.
+  "crew-plan-restore-unavailable": {
+    route: "#/threads/t-interrupted",
+    scenario: "crew",
+    steps: [click("button", "Session panel"), scrollTo(190), hoverRow("Plan restore unavailable")],
+    wait: 1600,
+  },
+  // W3 crash-loop held state: Recovery with automatic resume paused and manual resume.
+  "crew-crash-loop": {
+    route: "#/threads/t-interrupted",
+    scenario: "crew-crash-loop",
+    steps: [click("button", "Session panel"), scrollTo(1400)],
+    wait: 1600,
+  },
+  // Z4 claim / attempt-ID linkage: trace-replay expanded (Claim row + current + superseded attempt history).
+  "crew-claim-linkage": {
+    route: "#/threads/t-done",
+    scenario: "crew-goals",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Trace replay from the last recorded event", { prefix: true }),
+      scrollTo(1260),
+    ],
+    wait: 1600,
+  },
+  // Z4 Ready detail completeness: resume-report expanded (Claim: No claim yet, checks, brief, scope, revision).
+  "crew-ready-detail": {
+    route: "#/threads/t-done",
+    scenario: "crew-goals",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Report the resume behaviour", { prefix: true }),
+      scrollTo(1180),
+    ],
+    wait: 1600,
+  },
+  // Round 18: held queued prompt while the task needs a person (guidance, no Resume) + normal contrast.
+  "crew-held-prompt": {
+    route: "#/threads/t-interrupted",
+    scenario: "crew-crash-loop",
+    steps: [],
+    wait: 1600,
+  },
+  "crew-held-prompt-resumed": {
+    route: "#/threads/t-interrupted",
+    scenario: "crew",
+    steps: [],
+    wait: 1600,
+  },
+  // Round 20 / Plan E: K5-a skill inventory, K7-a attempt compare, K3-a selection basis (scenario crew-plan-e).
+  "crew-skill-inventory": {
+    route: "#/threads/t-done",
+    scenario: "crew-plan-e",
+    steps: [click("button", "Session panel"), click("button", "Skill library changed", { prefix: true })],
+    wait: 1600,
+  },
+  "crew-skill-inventory-explain": {
+    route: "#/threads/t-done",
+    scenario: "crew-plan-e",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Builder · Working", { prefix: true }),
+      click("button", "Explain execution", { prefix: true }),
+      click("button", "Skill library changed", { prefix: true }),
+    ],
+    wait: 1800,
+  },
+  "crew-skill-inventory-narrow": {
+    route: "#/threads/t-done",
+    scenario: "crew-plan-e",
+    width: 420,
+    steps: [click("button", "Session panel"), click("button", "Skill library changed", { prefix: true })],
+    wait: 1600,
+  },
+  "crew-explain-attempts": {
+    route: "#/threads/t-done",
+    scenario: "crew-plan-e",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Builder · Working", { prefix: true }),
+      click("button", "Explain execution", { prefix: true }),
+      { do: "scroll", selector: ".crew-explain-panel", top: 260 },
+    ],
+    wait: 1800,
+  },
+  "crew-explain-attempt-empty": {
+    route: "#/threads/t-approval",
+    scenario: "crew-plan-e",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Builder · Working", { prefix: true }),
+      click("button", "Explain execution", { prefix: true }),
+    ],
+    wait: 1800,
+  },
+  "crew-explain-selection-basis": {
+    route: "#/threads/t-done",
+    scenario: "crew-plan-e",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Builder · Working", { prefix: true }),
+      click("button", "Explain execution", { prefix: true }),
+      { do: "scroll", selector: ".crew-explain-panel", top: 1640 },
+    ],
+    wait: 1800,
+  },
+};

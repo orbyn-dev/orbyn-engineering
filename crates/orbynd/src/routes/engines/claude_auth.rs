@@ -124,6 +124,21 @@ async fn blocking_cred<T: Send + 'static>(
     }
 }
 
+/// Runs a keychain-touching Core call off the async thread. Binding refusals carry their own
+/// status and code through `CoreError`.
+async fn blocking_core<T: Send + 'static>(
+    work: impl FnOnce() -> orbyn_core::Result<T> + Send + 'static,
+) -> ApiResult<T> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => Ok(result?),
+        Err(_) => Err(ApiFailure::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "keychain_failed",
+            "The keychain could not be used. Try again.",
+        )),
+    }
+}
+
 async fn start_login(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -215,7 +230,7 @@ async fn save_router_token(
     let _ = state.core.engines.claude_instance_config(&id)?;
     let core = state.core.clone();
     let token = body.token;
-    blocking_cred(move || core.claude_router_token_save(&id, &token)).await?;
+    blocking_core(move || core.save_claude_router_token(&id, &token)).await?;
     Ok(Json(json!({ "saved": true })))
 }
 
@@ -225,7 +240,7 @@ async fn remove_router_token(
 ) -> ApiResult<impl IntoResponse> {
     let _ = state.core.engines.claude_instance_config(&id)?;
     let core = state.core.clone();
-    blocking_cred(move || core.claude_router_token_remove(&id)).await?;
+    blocking_core(move || core.remove_claude_router_token(&id)).await?;
     Ok(Json(json!({ "saved": false })))
 }
 

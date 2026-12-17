@@ -14,10 +14,14 @@ pub(crate) mod limits_tests;
 #[path = "usage/limits_unified_tests.rs"]
 mod limits_unified_tests;
 mod opencode_usage;
+mod pricing;
 mod profile;
+pub mod provider_usage;
 mod report;
+pub mod requests;
 mod scan;
 mod scanners;
+mod sessions;
 mod summarize;
 
 #[cfg(test)]
@@ -50,6 +54,13 @@ use scan::{EngineProgress, SCANNED, ScanCache, ScanFlight, Scans, scan_engine};
 
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, write_private};
+
+/// Engines whose local session history is the authoritative local usage source: a live request
+/// row for the same default account is attribution evidence while the history scan covers that
+/// day, so the report counts the call once.
+pub(crate) fn is_history_engine(family: &str) -> bool {
+    SCANNED.iter().any(|(name, _)| *name == family)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tokens {

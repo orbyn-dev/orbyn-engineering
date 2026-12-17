@@ -95,6 +95,9 @@ pub struct Core {
     /// instance is a new driver on every lookup.
     pub(crate) tool_probes:
         Mutex<std::collections::HashMap<String, Arc<crate::agents::tools_report::ToolsProbe>>>,
+    /// Shared provider readiness records: one probe in flight per engine, late account answers
+    /// discarded. Served to every picker and Crew setup from the same answer.
+    pub(crate) readiness: Mutex<crate::agents::readiness::ReadinessLedger>,
     /// Fences a cleanup pass (write) from thread creation that makes a worktree (read).
     /// Lock order: creation takes the read side and never awaits the write side; a pass
     /// takes the write side for its whole pass and never creates a thread.
@@ -171,7 +174,11 @@ impl Core {
                 http.clone(),
                 engine_config,
             )
-            .with_credentials(credentials.clone()),
+            .with_credentials(credentials.clone())
+            .with_instance_secrets(crate::credentials::InstanceSecrets::new(
+                credentials.backend().clone(),
+                crate::credentials::default_instance_env_service(),
+            )),
         );
         let workspace = Arc::new(Workspace::new(
             store.clone(),
@@ -331,6 +338,7 @@ impl Core {
             }),
             tool_lists: Mutex::new(Default::default()),
             tool_probes: Mutex::new(Default::default()),
+            readiness: Mutex::new(Default::default()),
             cleanup_policy_gate: tokio::sync::RwLock::new(()),
             workspace_restores: tokio::sync::Mutex::new(()),
             crew,
@@ -407,6 +415,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         Ok(self
             .codex_auth
             .status(
@@ -414,6 +423,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
             )
             .await)
     }
@@ -425,6 +435,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         let status = self
             .codex_auth
             .start(
@@ -432,6 +443,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
                 req,
             )
             .await?;
@@ -445,6 +457,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         let status = self
             .codex_auth
             .cancel(
@@ -452,6 +465,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
             )
             .await?;
         self.refresh_codex_statuses().await;
@@ -464,6 +478,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         let status = self
             .codex_auth
             .logout(
@@ -471,6 +486,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
             )
             .await?;
         self.refresh_codex_statuses().await;
@@ -484,11 +500,13 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexMcpOauthResponse> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         self.codex_auth
             .start_mcp_oauth(
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
                 req,
             )
             .await

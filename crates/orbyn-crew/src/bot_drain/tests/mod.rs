@@ -2,6 +2,7 @@ use super::*;
 
 mod lease;
 mod lifecycle;
+mod queue_edit;
 mod recovery_and_persistence;
 
 pub fn item(

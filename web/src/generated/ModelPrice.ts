@@ -8,4 +8,28 @@ export type ModelPrice = { model: string, input: number, output: number, cache_r
  * The service tier these rates apply to, as the engine names it: `fast`,
  * `priority`, `batch`, `flex` or `other`. Absent means the standard tier.
  */
-tier?: string, };
+tier?: string, 
+/**
+ * Currency of these rates (ISO 4217), such as `USD` or `EUR`. Absent means `USD`.
+ */
+currency?: string, 
+/**
+ * First UTC day (`YYYY-MM-DD`) these rates apply to. Absent applies to every day.
+ * When several rates match a model and tier, the latest effective date on or before
+ * the request day applies, so a changed price sheet keeps older days priced at the
+ * rate that was in force.
+ */
+effective_from?: string, 
+/**
+ * Effective input tokens (uncached input + cache reads + cache writes) in one request
+ * above which the long-context rates below apply to that request. Absent disables the
+ * long-context rule. Aggregated history cannot know one request's input, so it is
+ * priced at the standard rates and labelled as such.
+ */
+long_context_threshold?: bigint, 
+/**
+ * Long-context rate per million tokens; a missing field falls back to the standard
+ * rate above for that token type. Only used when `long_context_threshold` is set and
+ * the request exceeds it.
+ */
+long_context_input?: number, long_context_output?: number, long_context_cache_read?: number, long_context_cache_write?: number, };

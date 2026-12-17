@@ -167,3 +167,69 @@ export function seedInvoicePlan(api: ReturnType<typeof createSessionPlansMock>) 
     ],
   } });
 }
+
+/** Seed a thread's attached Chief plan for the replay fixtures (To-dos visible in the thread). */
+export function seedThreadPlan(
+  api: ReturnType<typeof createSessionPlansMock>,
+  thread: string,
+  kind: "event-log" | "interrupted",
+) {
+  if (kind === "interrupted") {
+    api.handle(thread, "POST", [], {
+      expected_revision: 0,
+      plan: {
+        id: "", title: "Backfill audit rows after the crash",
+        markdown: "Track the interrupted backfill, its verification and the report.",
+        constraints: "Keep the existing audit rows append-only.",
+        steps: [
+          { id: "inspect", title: "Inspect the crash and the last recorded audit row", completed: true, status: "completed" },
+          { id: "backfill", title: "Backfill the missing audit rows", completed: false, status: "pending" },
+          { id: "verify", title: "Verify the audit rows", completed: false, status: "pending" },
+        ],
+      },
+    });
+    return;
+  }
+  // Z4 replay fixture: the Chief plan moves 11 -> 11 -> 8 -> 10 entries; the latest 10 have
+  // 3 complete, 1 in progress and 6 pending, kept separate from the 8 shared tasks and the
+  // worker's own 8-item local checklist.
+  const planBase = {
+    id: "", title: "Explain how the event log resumes",
+    markdown: "Track the resume trace, the boundary check and the report for this thread.",
+    constraints: "Keep the existing event log and replay boundary.",
+  };
+  const make = (n: number, completed: number, inProgress: number, titles: string[]) => Array.from({ length: n }, (_, at) => ({
+    id: "event-log-" + (at + 1),
+    title: titles[at] ?? "Event-log step " + (at + 1),
+    completed: at < completed,
+    status: at < completed ? "completed" : at < completed + inProgress ? "in_progress" : "pending",
+  }));
+  const draftTitles = [
+    "Read the event-log resume path", "Trace replay from the last recorded event", "Report the resume behaviour",
+    "Add the replay boundary check", "Verify replay from the last event", "Review the replay boundary",
+    "Document the resume limits", "Run the event-log check", "Confirm the event-log schema", "Check the replay fixtures",
+    "Write the resume notes",
+  ];
+  const latestTitles = [
+    "Read the event-log resume path", "Check the replay fixtures", "Confirm the event-log schema",
+    "Trace replay from the last recorded event", "Report the resume behaviour", "Add the replay boundary check",
+    "Verify replay from the last recorded event", "Review the replay boundary", "Document the resume limits",
+    "Run the event-log check",
+  ];
+  const revisions = [
+    { completed: 1, inProgress: 1, titles: draftTitles },
+    { completed: 1, inProgress: 1, titles: draftTitles },
+    { completed: 2, inProgress: 1, titles: latestTitles.slice(0, 8) },
+    { completed: 3, inProgress: 1, titles: latestTitles },
+  ];
+  let planId = "";
+  revisions.forEach((revision, index) => {
+    const steps = make(index === 3 ? 10 : index === 2 ? 8 : 11, revision.completed, revision.inProgress, revision.titles);
+    const answer = api.handle(thread, "POST", [], {
+      expected_revision: index,
+      plan: { ...planBase, id: planId, steps },
+    });
+    const state = answer.body as SessionPlanState;
+    if (!planId && state.plan) planId = state.plan.id;
+  });
+}

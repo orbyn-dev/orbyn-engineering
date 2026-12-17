@@ -8,7 +8,7 @@ import { PREFS_KEY } from "../../../product/state/ui/defaults";
 import { savedPrefs } from "../../../product/state/ui/savedPrefs";
 import { crewPreviewRoute } from "../previews";
 import { flowApi } from "../flow/live/api";
-import BotFacesPreview from "./preview";
+import BotFacesPreview from "./preview/preview";
 import {
   BOT_FACE_STYLE_IDS,
   BotFace,
@@ -36,6 +36,7 @@ const STATES: readonly BotState[] = ["idle", "thinking", "working", "compacting"
 const SIZES: readonly BotSize[] = [16, 24, 28, 32, 40, 48, 56, 64];
 
 const cssText = readFileSync(join(process.cwd(), "src/features/crew/bot-faces/botFaces.css"), "utf8");
+const reactionsCssText = readFileSync(join(process.cwd(), "src/features/crew/bot-faces/botFacesReactions.css"), "utf8");
 const babyCssText = readFileSync(join(process.cwd(), "src/features/crew/bot-faces/styles/babyFounder.css"), "utf8");
 
 beforeEach(() => {
@@ -171,7 +172,7 @@ describe("BotFace", () => {
       <BotFace role="builder" state="idle" reaction={{ id: "done-1", kind: "success" }} />,
     );
     const root = container.querySelector(".bf-root");
-    expect(root).toHaveAttribute("data-reaction", "success");
+    expect(root).toHaveAttribute("data-reaction", "verified");
     expect(container.querySelector(".bf-smile")).toBeInTheDocument();
     const checks = container.querySelectorAll('[data-lens-mark="success"]');
     expect(checks).toHaveLength(2);
@@ -213,7 +214,7 @@ describe("BotFace", () => {
     expect(face).not.toHaveAttribute("data-reaction");
     const success = { id: "fresh-task", kind: "success" } as const;
     rerender(<BotFace role="builder" state="idle" reaction={success} />);
-    expect(face).toHaveAttribute("data-reaction", "success");
+    expect(face).toHaveAttribute("data-reaction", "verified");
     expect(container.querySelector(".bf-smile")).toBeInTheDocument();
     rerender(<BotFace role="builder" state="failed" reaction={success} />);
     expect(face).not.toHaveAttribute("data-reaction");
@@ -222,13 +223,39 @@ describe("BotFace", () => {
     expect(face).not.toHaveAttribute("data-reaction");
     rerender(<BotFace role="builder" state="waiting" size={24} reaction={{ id: "another", kind: "look-up" }} />);
     expect(face).not.toHaveAttribute("data-reaction");
+    expect(face).not.toHaveAttribute("data-reaction-static");
   });
 
-  it("keeps explicit reactions still under reduced motion", () => {
+  it("renders the custom role without role metadata and honours its face style", () => {
+    const { container, rerender } = render(<BotFace role="custom" label="Default custom" />);
+    const root = screen.getByRole("img", { name: "Default custom" });
+    expect(root).toHaveAttribute("data-role", "custom");
+    expect(root).toHaveAttribute("data-state", "idle");
+    expect(root).toHaveAttribute("data-face-style", "mochi");
+    expect(root).toHaveAttribute("data-halo", "true");
+    rerender(<BotFace role="custom" faceStyle="pixel" label="Pixel custom" />);
+    expect(root).toHaveAttribute("data-face-style", "pixel");
+    expect(container.querySelectorAll(".bb-head")).toHaveLength(1);
+  });
+
+  it("shows the attentive waiting mouth instead of the resting mouth", () => {
+    // W7's wider eyes are superseded by the Baby-Founder faces; waiting now reads through the
+    // attentive "o" mouth, while idle keeps the role's resting mouth.
+    const { container, rerender } = render(<BotFace role="builder" state="idle" />);
+    expect(container.querySelectorAll('ellipse[fill="var(--bb-mouth)"]')).toHaveLength(0);
+    rerender(<BotFace role="builder" state="waiting" />);
+    expect(container.querySelectorAll('ellipse[fill="var(--bb-mouth)"]')).toHaveLength(1);
+    expect(container.querySelectorAll('ellipse[fill="var(--bb-tongue-soft)"]')).toHaveLength(1);
+  });
+
+  it("uses the static alternative under reduced motion with no animation", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     try {
       const { container } = render(<BotFace role="reviewer" state="waiting" reaction={{ id: "request", kind: "look-up" }} />);
-      expect(container.querySelector(".bf-root")).not.toHaveAttribute("data-reaction");
+      const face = container.querySelector(".bf-root");
+      expect(face).not.toHaveAttribute("data-reaction");
+      // Legacy look-up is canonical waiting; the static alternative keeps the event visible without motion.
+      expect(face).toHaveAttribute("data-reaction-static", "waiting");
     } finally {
       vi.unstubAllGlobals();
     }
@@ -345,10 +372,20 @@ describe("botFaces.css animation and token rules", () => {
     const expected = [
       "type", "look", "halo-think", "bob", "halo-work", "dot-pulse", "compact", "spin",
       "scan", "tilt", "sheen", "crown", "visor", "accent", "eye-focus", "halo-compact",
-      "focus", "nod", "smile", "send",
     ];
     expect(keyframeBlocks.map((match) => match[1]).sort()).toEqual(expected.map((name) => `bf-${name}`).sort());
     for (const [, name, body = ""] of keyframeBlocks) {
+      const properties = [...body.matchAll(/([a-z-]+)\s*:/gi)].map((m) => m[1]!.toLowerCase());
+      expect(properties.length, name).toBeGreaterThan(0);
+      for (const prop of properties) {
+        expect(["transform", "opacity"], `${name} uses ${prop}`).toContain(prop);
+      }
+    }
+
+    // W7's one-shot reactions live in botFacesReactions.css and are GPU-composited too.
+    const reactionBlocks = [...reactionsCssText.matchAll(/@keyframes\s+([a-z0-9-]+)\s*\{([\s\S]*?)\}\s*\}/gi)];
+    expect(reactionBlocks.length).toBeGreaterThan(0);
+    for (const [, name, body = ""] of reactionBlocks) {
       const properties = [...body.matchAll(/([a-z-]+)\s*:/gi)].map((m) => m[1]!.toLowerCase());
       expect(properties.length, name).toBeGreaterThan(0);
       for (const prop of properties) {
@@ -496,24 +533,33 @@ describe("BotFacesPreview and preview route", () => {
     const { container } = render(<BotFacesPreview />);
     expect(container.querySelector("[data-reaction]")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Replay reactions" }));
-    for (const kind of ["look-up", "focus", "success", "send", "receive"]) {
+    for (const kind of ["assigned", "reading", "building", "waiting", "handoff", "verified", "failure"]) {
       expect(container.querySelector(`[data-reaction="${kind}"]`)).toBeInTheDocument();
     }
-    fireEvent.click(screen.getByRole("button", { name: /Bot animations:/i }));
+    // Legacy names map onto canonical kinds; they are never drawn as data-reaction values.
+    for (const kind of ["look-up", "focus", "success", "send", "receive"]) {
+      expect(container.querySelector(`[data-reaction="${kind}"]`)).toBeNull();
+    }
+    fireEvent.click(screen.getByRole("radio", { name: "Off" }));
     expect(container.querySelector("[data-reaction]")).toBeNull();
   });
 
-  it("resolves dev preview routes for bot-faces and renders interactive animation toggle", () => {
+  it("resolves dev preview routes for bot-faces and renders the animation controls", () => {
     expect(crewPreviewRoute("#/preview/crew/bot-faces")).toBe("bot-faces");
     expect(crewPreviewRoute("#/preview/crew/crew-bot-faces")).toBe("crew-bot-faces");
 
     const { container } = render(<BotFacesPreview />);
     expect(container.querySelector("#crew-bot-faces")).not.toBeNull();
-    const toggle = screen.getByRole("button", { name: /Bot animations:/i });
-    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("radiogroup", { name: "Bot face animations" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Subtle" })).toBeChecked();
 
-    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("radio", { name: "Off" }));
     expect(useUi.getState().botAnimations).toBe(false);
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("radio", { name: "Off" })).toBeChecked();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Expressive" }));
+    expect(useUi.getState().botAnimations).toBe(true);
+    expect(useUi.getState().botAnimMode).toBe("expressive");
+    expect(screen.getByRole("radio", { name: "Expressive" })).toBeChecked();
   });
 });

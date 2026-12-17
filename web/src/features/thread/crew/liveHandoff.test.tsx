@@ -5,9 +5,11 @@ import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary
 import type { ThreadChannelEvent } from "../../../generated/ThreadChannelEvent";
 import { useUi } from "../../../product/state/ui";
 import * as crew from "../../crew";
+import { resetBotReactionHistory } from "../../crew/bot-faces/reactions";
 import { ThreadDelegationCard } from "./ThreadDelegationCard";
 import { useThreadCrewChannel } from "./useThreadCrewChannel";
 import { handoffWindow } from "./liveHandoff";
+import { handoffAttempt } from "./useStripHandoff";
 
 const bots: DelegatedBotSummary[] = ["a", "b", "c"].map((id) => ({
   thread_id: "t", bot_id: id, bot_name: id, role: "builder", face_shape: "hex",
@@ -30,6 +32,8 @@ let sink: hub.HubSink;
 let intersect: ((ratio: number) => void) | undefined;
 const reactions = () => Array.from(document.querySelectorAll("[data-reaction]"), (node) => [
   node.closest("[data-bot-strip-id]")?.getAttribute("data-bot-strip-id"), node.getAttribute("data-reaction"),
+  node.getAttribute("data-reaction-side"),
+  node.getAttribute("data-reaction-direction"),
 ]);
 function frame(kind: string, payload: ThreadChannelEvent, expand = true) {
   act(() => sink.frames([{ kind, event: payload }]));
@@ -40,6 +44,7 @@ const previous = useUi.getState();
 
 beforeEach(() => {
   vi.useFakeTimers();
+  resetBotReactionHistory();
   useUi.setState({ botAnimations: true, botAnimMode: "subtle" });
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   vi.spyOn(crew, "getThreadBots").mockImplementation(() => new Promise<never>(() => {}));
@@ -87,7 +92,7 @@ it("pairs only exact visible bots once and keeps the gesture through a queued re
   frame("update", event(3, "task"));
   expect(reactions()).toEqual([]);
   act(() => intersect?.(1));
-  expect(reactions()).toEqual([["a", "send"], ["b", "receive"]]);
+  expect(reactions()).toEqual([["a", "handoff", "sender", "down"], ["b", "handoff", "recipient", "down"]]);
   frame("update", { ...event(4), bots: bots.map((bot) => ({ ...bot, state: "executing" })) });
   expect(reactions()).toHaveLength(2);
   act(() => vi.advanceTimersByTime(710));
@@ -189,4 +194,10 @@ it("requires a named legacy update and treats the shared stream's last event as 
   } finally {
     stop();
   }
+});
+
+it("uses the handoff's explicit attempt id for motion, falling back to the task id only when absent", () => {
+  expect(handoffAttempt({ task_id: "task-1", attempt_id: "attempt-9" })).toBe("attempt-9");
+  expect(handoffAttempt({ task_id: "task-1", attempt_id: "  " })).toBe("task-1");
+  expect(handoffAttempt({ task_id: "task-1" })).toBe("task-1");
 });

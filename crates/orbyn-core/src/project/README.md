@@ -18,6 +18,7 @@ Projects and the files inside them, and the one managed workspace that holds the
 | `files` | Reading and editing a thread's checkout inside its write scope |
 | `file_bytes` | Raw bytes of a checkout file for media and binary views |
 | `outside_files` | Read-only files outside a thread's checkout |
+| `instructions` | Resolving the trusted checkout root and in-scope nested instruction files (AGENTS.md, AGENT.md, CLAUDE.md, codex.md, .cursorrules, CONTRIBUTING.md) for run context: read state, digest, omissions, never permissions |
 
 `workspace` owns the managed library and project boundary, including the lock
 that coordinates library replacement with run admission. `conversation::runs`,

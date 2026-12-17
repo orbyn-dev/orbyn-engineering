@@ -135,8 +135,8 @@ it("s-x-provider-states: offline, the list says the versions are from the last c
   expect(await screen.findByText(/^You’re offline\. Versions and sign-ins are from the last check( at \d{2}:\d{2})?\.$/)).toBeVisible();
   // One Check again in the offline banner and one under the list.
   expect(screen.getAllByRole("button", { name: "Check again" })).toHaveLength(2);
-  // The one Claude engine has one row with its version.
-  expect(screen.getAllByText("2.1.318")).toHaveLength(1);
+  // The one Claude engine has one row with its runtime and version.
+  expect(screen.getAllByText(/2\.1\.318/)).toHaveLength(1);
 });
 
 it("s-x-provider-add: the unified Add provider view lists detected engines, all 12 families without Planned, custom command, and ACP registry", async () => {

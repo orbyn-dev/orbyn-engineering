@@ -162,7 +162,7 @@ In this repository at `aa909eee`:
 
 | Already there | Where |
 | --- | --- |
-| Drivers for Claude (native), Codex (app-server), ACP (OpenCode, Cursor, Kimi, Copilot, DeepSeek (`dsh --profile acp`) and others), AG-UI and terminal, all normalised to `EngineEvent` | `crates/orbyn-core/src/agents/driver/` |
+| Drivers for Claude (native), Codex (app-server), ACP (OpenCode, Cursor, Kimi, Copilot, DeepSeek (bundled runtime, `--profile acp`) and others), AG-UI and terminal, all normalised to `EngineEvent` | `crates/orbyn-core/src/agents/driver/` |
 | Orbyn MCP served to every engine, including ACP agents through a stdio bridge | `tools/mcp/`, `agents/acp_mcp_bridge.rs` |
 | `orbyn_delegate_task` with an `engine` field: one engine can already start a thread on another | `conversation/automations.rs:742`, `orbyn-contracts/src/automations.rs:194` |
 | `orbyn_thread_send`, `orbyn_thread_wait`, `orbyn_thread_read`, `orbyn_orchestrator_capabilities`, `orbyn_worktree_handoff` | `tools/mcp/tools/definitions.rs` |
@@ -2485,8 +2485,9 @@ Phase 2-3 (`#3068`-`#3072`, `#3074`, `5c2d6eaf3`) implements the contracts, dete
 ### Daemon HTTP and SSE routes (`#3069`)
 
 - **Gating (`crates/orbyn-core/src/crew/ops/channel_api/mod.rs`, `crates/orbynd/src/routes/crew_ops/crew_channel.rs`):** all endpoints require `crew_preview_only()`.
-- **`Local` reads:** `GET /api/crew/settings`, `GET /api/crew/projects/{id}/profile`, `GET /api/crew/threads/{id}/bots`, and `GET /api/crew/threads/{id}/channel/stream` (15s keep-alive, subscribe-before-snapshot, lagged recovery).
-- **`Person` + `local_only` + `STATE_CHANGING` writes:** `PUT /api/crew/settings`, `PUT /api/crew/projects/{id}/profile`, `POST /api/crew/projects/{id}/profile/probe`, and `POST /api/crew/threads/{id}/channel/post`.
+- **`Local` reads:** `GET /api/crew/settings`, `GET /api/crew/projects/{id}/profile`, `GET /api/crew/projects/{project_id}/bots/{bot_id}/selection` and `GET /api/crew/settings/default-roster/bots/{bot_id}/selection` (saved version 2 selection record plus resolved provider/model/effort/options and ambiguity), `GET /api/crew/threads/{id}/bots`, `GET /api/crew/threads/{id}/bots/{bot_id}/messages` (newest 100 direct messages; a `queued` row carries `queued_text` only while its item still waits), and `GET /api/crew/threads/{id}/channel/stream` (15s keep-alive, subscribe-before-snapshot, lagged recovery).
+- **`Person` + `local_only` + `STATE_CHANGING` writes:** `PUT /api/crew/settings`, `PUT /api/crew/projects/{id}/profile`, `POST /api/crew/projects/{id}/profile/probe`, `PUT`/`DELETE /api/crew/projects/{project_id}/bots/{bot_id}/selection` and `PUT`/`DELETE /api/crew/settings/default-roster/bots/{bot_id}/selection`, `POST /api/crew/threads/{id}/channel/post`, `POST /api/crew/threads/{id}/bots/{bot_id}/messages` (send/queue/steer/continue), `PATCH /api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}` (`{text}`; edits a waiting queued prompt), and `DELETE /api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}` (removes a waiting item and marks the row declined `Removed before it started.`, idempotent on that record).
+- **Direct-message and selection write/read split:** the three direct-message writes above are Person + local only; their `GET` list is Local. The v2 selection routes are `GET`/`PUT`/`DELETE` on `/api/crew/projects/{project_id}/bots/{bot_id}/selection` and `/api/crew/settings/default-roster/bots/{bot_id}/selection` (project scope overrides global default-roster scope; a project with no record inherits the global one; legacy fields are the fallback).
 - **Tests:** 4 integration tests in `crates/orbynd/src/routes/crew_ops/crew_channel_tests.rs`.
 
 ### Bot faces and GPU motion (`#3071`, `#3074`)

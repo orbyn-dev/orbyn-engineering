@@ -55,6 +55,8 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const nameOf = (step) => (step.exact ? new RegExp(`^${escape(step.name)}$`) : step.prefix ? new RegExp(`^${escape(step.name)}`) : step.name);
 
 async function route(page, spec) {
+  // replies: one JSON body per request in order (the last repeats), for polling/log-tail fixtures.
+  let replyIndex = 0;
   await page.route(spec.route, async (request) => {
     if (spec.threadMarks) {
       const response = await request.fetch();
@@ -68,7 +70,13 @@ async function route(page, spec) {
       const body = spec.events.filter((row) => row.seq > last).map((row) => `id: ${row.seq}\ndata: ${JSON.stringify(row)}\n\n`).join("");
       return request.fulfill({ contentType: "text/event-stream", body });
     }
-    if (spec.json !== undefined) return request.fulfill({ json: spec.json });
+    if (spec.replies) {
+      const reply = spec.replies[Math.min(replyIndex, spec.replies.length - 1)];
+      replyIndex += 1;
+      return request.fulfill({ json: reply });
+    }
+    // A JSON body may carry an error status (e.g. an upload failure fixture), so both can be given together.
+    if (spec.json !== undefined) return request.fulfill({ json: spec.json, ...(spec.status ? { status: spec.status } : {}) });
     if (spec.delay) await new Promise((resolve) => setTimeout(resolve, spec.delay));
     if (spec.status) return request.fulfill({ status: spec.status, contentType: "application/json", body: JSON.stringify({ code: spec.code ?? "bad_gateway", message: "The forge did not answer." }) });
     return request.continue();
@@ -124,6 +132,11 @@ async function run(page, step) {
     case "wait":
       await page.waitForTimeout(step.ms);
       return;
+    case "scroll": {
+      await page.locator(step.selector).first().evaluate((node, top) => { node.scrollTop = top; }, step.top ?? 0);
+      await page.waitForTimeout(500);
+      return;
+    }
     case "route":
       await route(page, step);
       return;
@@ -170,10 +183,13 @@ async function run(page, step) {
       const content = step.sessionDraft
         ? JSON.stringify({ ...step.sessionDraft, origin: new URL(page.url()).origin })
         : step.content ?? "";
+      // base64 lets a frame attach real image bytes; padTo makes its reported size match the design value.
+      const raw = step.base64 ? Buffer.from(step.base64, "base64") : Buffer.from(content);
+      const buffer = step.padTo && raw.length < step.padTo ? Buffer.concat([raw, Buffer.alloc(step.padTo - raw.length)]) : raw;
       await page
         .locator(step.selector ?? 'input[data-transcript-file]')
         .first()
-        .setInputFiles({ name: step.name, mimeType: step.mime ?? "application/json", buffer: Buffer.from(content) });
+        .setInputFiles({ name: step.name, mimeType: step.mime ?? "application/json", buffer });
       await page.waitForTimeout(600);
       return;
     }

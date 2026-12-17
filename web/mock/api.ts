@@ -18,6 +18,9 @@ import type { ModelInfo } from "../src/generated/ModelInfo.ts";
 import type { ProviderEntry } from "../src/generated/ProviderEntry.ts";
 import type { RecentRequests } from "../src/generated/RecentRequests.ts";
 import { resetMockContext } from "./api/reset.ts";
+import { handleProviderBehaviorRoutes } from "./providers/workspaceBehavior.ts";
+import { handleProviderWorkspaceStateRoutes } from "./providers/workspaceConfig.ts";
+import { handleProviderExecutableRoutes } from "./providers/workspaceExecutable.ts";
 import { handleEarlyRoutes } from "./api/routesEarly.ts";
 import { handlePostDeleteRoutes } from "./api/routesPostDelete.ts";
 import { handleSettingsRoutes } from "./api/routesSettings.ts";
@@ -42,6 +45,9 @@ export function createMockApi(options: MockOptions = {}) {
     const data = (body ?? {}) as Record<string, unknown>;
 
     return (
+      handleProviderWorkspaceStateRoutes(ctx, method, seg, query, data) ??
+      handleProviderBehaviorRoutes(ctx, method, seg, query, data) ??
+      handleProviderExecutableRoutes(ctx, method, seg, query, data) ??
       handleEarlyRoutes(ctx, method, path, seg, query, body, data) ??
       handleSettingsRoutes(ctx, key, seg, query, body, data) ??
       handleWorkspaceRoutes(ctx, key, seg, query, data) ??
@@ -104,8 +110,11 @@ export function createMockApi(options: MockOptions = {}) {
         return ctx.crewChannelMock.startGoal(thread.id, prompt, () => ctx.startRun(thread, prompt), expected);
       }
       if (parsed.pathname.startsWith("/api/crew")) {
+        const workflowAnswer = ctx.workflowsMock.handle(ctx.scenario, method, parsed.pathname, body);
+        if (workflowAnswer) return workflowAnswer;
         return (
-          ctx.crewChannelMock.handle(method, parsed.pathname, body) ??
+          ctx.crewChannelMock.handle(method, parsed.pathname, body, parsed.searchParams) ??
+          ctx.workflowsMock.handle(ctx.scenario, method, parsed.pathname, body) ??
           ctx.crewBriefMock.handle(method, parsed.pathname, body) ??
           ctx.reviewControlsMock.handle(ctx.scenario, method, parsed.pathname, body) ??
           mapMock(ctx.scenario, method, parsed.pathname, parsed.searchParams, body) ??
@@ -113,6 +122,7 @@ export function createMockApi(options: MockOptions = {}) {
           dashboardMock.handle(ctx.scenario, method, parsed.pathname, parsed.searchParams) ??
           ctx.flowStateMock.handle(ctx.scenario, method, parsed.pathname, parsed.searchParams, body) ??
           ctx.backgroundMock.handle(method, parsed.pathname, parsed.searchParams, body) ??
+          ctx.crewNotifyMock.handle(ctx.scenario, method, parsed.pathname, body) ??
           ctx.needsYouMock.handle(ctx.scenario, method, parsed.pathname, body) ??
           ctx.escapesMock.handle(method, parsed.pathname, parsed.searchParams, body) ??
           ctx.lessonsMock.handle(method, parsed.pathname, parsed.searchParams, body) ??

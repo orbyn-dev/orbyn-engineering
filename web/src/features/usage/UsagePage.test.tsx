@@ -134,7 +134,7 @@ it("splits cost by token type and tier and keeps an unpriced tier unknown", asyn
   server.setUsage(priced);
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  await userEvent.click(screen.getByRole("radio", { name: "Cost" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   const split = screen.getByRole("region", { name: "Cost split" });
   expect(split).toHaveTextContent("Output$10.00");
   expect(split).toHaveTextContent("Fast · 50 tokens$6.00");
@@ -180,7 +180,7 @@ it("draws a provider share bar and a daily cost chart for the period", async () 
   const tokens = screen.getByRole("group", { name: "Share of tokens" });
   expect(within(tokens).getByLabelText("Claude 75.0%")).toBeInTheDocument();
   expect(within(tokens).getByLabelText("Codex 25.0%")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("radio", { name: "Cost" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   expect(within(screen.getByRole("group", { name: "Share of priced cost" })).getByLabelText("Claude 100.0%")).toBeInTheDocument();
   expect(screen.getByRole("img", { name: "Daily estimated cost by engine" })).toBeInTheDocument();
 });
@@ -315,21 +315,28 @@ it("shows a per-engine failure without the previous account's window while still
   expect(screen.queryByText(/37% used/)).toBeNull();
 });
 
-it("moves between the Usage and Limits tabs with the arrow keys and reads a meter as what is used", async () => {
+it("moves between the four usage readings with the arrow keys and reads a meter as what is used", async () => {
   server.setLimits(codexLimits(85));
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  const usage = screen.getByRole("tab", { name: "Usage" });
+  const tokens = screen.getByRole("tab", { name: "Tokens" });
+  const cost = screen.getByRole("tab", { name: "Cost" });
   const limits = screen.getByRole("tab", { name: "Limits" });
-  expect(usage).toHaveAttribute("aria-selected", "true");
-  expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", usage.id);
-  usage.focus();
+  const billing = screen.getByRole("tab", { name: "Account billing" });
+  expect(tokens).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", tokens.id);
+  tokens.focus();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(cost).toHaveAttribute("aria-selected", "true");
+  expect(cost).toHaveFocus();
   await userEvent.keyboard("{ArrowRight}");
   expect(limits).toHaveAttribute("aria-selected", "true");
   expect(limits).toHaveFocus();
   expect(await screen.findByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuetext", "85% used");
+  await userEvent.keyboard("{End}");
+  expect(billing).toHaveAttribute("aria-selected", "true");
   await userEvent.keyboard("{Home}");
-  expect(usage).toHaveAttribute("aria-selected", "true");
+  expect(tokens).toHaveAttribute("aria-selected", "true");
 });
 
 it("usage-claude-windows: renders Claude Code reported windows when available and falls back to Not reported otherwise", async () => {
@@ -567,20 +574,23 @@ it("usage-first-load: shows Checking your limits… after the wait while Limits 
   }
 });
 
-it("usage: names the page, the Usage and Limits tabs, the periods, the provider filter, the totals and the model table", async () => {
+it("usage: names the page, the four reading tabs, the periods, the provider filter, the totals and the model table", async () => {
   render(<UsagePage />);
   const line = await screen.findByRole("row", { name: /local-model/ });
   expect(screen.getByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
-  expect(screen.getByRole("tab", { name: "Usage" })).toHaveAttribute("aria-selected", "true");
-  expect(screen.getByRole("tab", { name: "Limits" })).toHaveAttribute("aria-selected", "false");
+  expect(screen.getByRole("tab", { name: "Tokens" })).toHaveAttribute("aria-selected", "true");
+  for (const label of ["Cost", "Limits", "Account billing"]) {
+    expect(screen.getByRole("tab", { name: label })).toHaveAttribute("aria-selected", "false");
+  }
   const periods = screen.getByRole("radiogroup", { name: "Usage period" });
   for (const label of ["Past 24h", "7 days", "30 days", "90 days"]) expect(within(periods).getByRole("radio", { name: label })).toBeVisible();
   expect(screen.getByRole("button", { name: /All providers/ })).toBeVisible();
   const totals = screen.getByRole("region", { name: "Totals" });
   expect(totals).toHaveTextContent("Processed tokens");
   expect(totals).toHaveTextContent("Cache hits");
+  expect(screen.getByRole("heading", { name: "Measured tokens" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Breakdown" })).toBeVisible();
-  for (const head of ["Model", "Cost", "Cache hit", "Share", "Tokens"]) expect(screen.getByRole("columnheader", { name: head })).toBeVisible();
+  for (const head of ["Model", "Cost", "Cache hit", "Share", "Tokens"]) expect(screen.getAllByRole("columnheader", { name: head }).length).toBeGreaterThan(0);
   expect(line).toHaveTextContent("101");
 });
 

@@ -1,11 +1,11 @@
 import { readProjects } from "../../../lib/async/readProjects";
-import { ChevronRight, Lock } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Lock } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useModelStore } from "../../../product/state/modelStore";
 import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { LinkButton } from "../../../ui/controls";
-import { NativeButton, NativeSelect, StatusPill, ToggleSwitch, type NativeSelectOption, type StatusPillTone } from "../../../ui/native";
+import { NativeButton, NativeSelect, StatusPill, ToggleSwitch, type StatusPillTone } from "../../../ui/native";
 import { FaceStylePicker } from "../bot-faces";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
@@ -14,6 +14,9 @@ import {
   type CustomBotRole,
 } from "../home/botRole";
 import { buildCustomCrewRole, toWireProvider } from "../home/crewProfileCodec";
+import { loadBotSelection, saveBotSelection } from "../home/selection/crewSelectionActions";
+import { selectionPreflightError } from "../home/selection/crewSelection";
+import { useCrewSelection } from "../home/selection/useCrewSelection";
 import {
   CREW_PROVIDERS,
   defaultEffortForModel,
@@ -21,7 +24,6 @@ import {
   isAuthoritativeEngineModels,
   normalizeProviderName,
   useCrewProfiles,
-  useCrewProfileWrites,
   type BotAnimMode,
   type CrewRoleConfig,
   type CrewThreadMode,
@@ -30,101 +32,15 @@ import {
 } from "../home/crewProfileStore";
 import { DeviceNotifications } from "../notify/DeviceNotifications";
 import { CrewTemplateTable } from "./CrewTemplateTable";
+import {
+  CrewAdvancedGroup,
+  CrewSaveFeedback,
+  CrewSegmented,
+  SettingLine,
+  TURN_LIMIT_OPTIONS,
+  WORKTREE_CLEANUP_OPTIONS,
+} from "./CrewSettingsControls";
 import "./crewSettings.css";
-
-const TURN_LIMIT_OPTIONS = [12, 24, 40, 60] as const;
-const WORKTREE_CLEANUP_OPTIONS: readonly NativeSelectOption[] = [
-  { value: "on_archive", label: "When thread is archived" },
-  { value: "on_complete", label: "When task finishes" },
-  { value: "manual", label: "Manually" },
-];
-
-function SettingLine({ id, layout, title, description, scope, children }: { id?: string; layout?: "stacked"; title: string; description: string; scope?: string; children: ReactNode }) {
-  return (
-    <div id={id} tabIndex={id ? -1 : undefined} className="crew-setting-row" data-layout={layout}>
-      <div className="crew-setting-text">
-        <span className="crew-setting-title">{title}</span>
-        <span className="crew-setting-desc">{description}</span>
-        {scope ? <span className="crew-setting-desc">{scope}</span> : null}
-      </div>
-      <div className="crew-setting-control">{children}</div>
-    </div>
-  );
-}
-
-function CrewSegmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly { value: T; label: string }[]; onChange(value: T): void }) {
-  const listRef = useRef<HTMLDivElement>(null);
-  const rafRef = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-  }, []);
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
-    if (step === 0) return;
-    event.preventDefault();
-    const currentIndex = Math.max(0, options.findIndex((option) => option.value === value));
-    const nextOption = options[(currentIndex + step + options.length) % options.length];
-    if (!nextOption || nextOption.value === value) return;
-    onChange(nextOption.value);
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    rafRef.current = requestAnimationFrame(() => {
-      rafRef.current = null;
-      listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
-    });
-  };
-
-  return (
-    <div ref={listRef} className="crew-segmented" role="tablist" aria-label={label} onKeyDown={onKeyDown}>
-      {options.map((option, index) => {
-        const selected = option.value === value;
-        return (
-          <button key={option.value} type="button" role="tab" aria-selected={selected} tabIndex={selected || (index === 0 && !options.some((entry) => entry.value === value)) ? 0 : -1} onClick={() => onChange(option.value)}>
-            {option.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function CrewAdvancedGroup({ id, label, summary, defaultOpen = false, children }: { id: string; label: string; summary: string; defaultOpen?: boolean; children: ReactNode }) {
-  const bodyId = useId();
-  const summaryId = useId();
-  const [open, setOpen] = useState(defaultOpen);
-  const rootRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    const node = rootRef.current;
-    if (!node) return;
-    const onReveal = () => setOpen(true);
-    node.addEventListener("reveal-setting", onReveal);
-    return () => node.removeEventListener("reveal-setting", onReveal);
-  }, []);
-
-  return (
-    <section ref={rootRef} className="crew-adv" id={id}>
-      <button type="button" className="crew-adv-toggle" aria-label={label} aria-describedby={summaryId} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((was) => !was)}>
-        <ChevronRight size={14} aria-hidden className="crew-adv-chevron" data-open={open || undefined} />
-        <span className="crew-adv-label">{label}</span>
-        <span id={summaryId} className="crew-adv-summary">{summary}</span>
-      </button>
-      <div id={bodyId} className="crew-adv-body" hidden={!open}>
-        {children}
-      </div>
-    </section>
-  );
-}
-
-function CrewSaveFeedback({ projectId, label }: { projectId: string | null; label: string }) {
-  const status = useCrewProfileWrites((writes) => writes.get(projectId));
-  if (!status) return null;
-  if (status.state === "failed") {
-    return <div role="alert" className="field-error">
-      Couldn’t save changes for {label}. <NativeButton variant="secondary" size="sm" onClick={status.retry}>Retry</NativeButton>
-    </div>;
-  }
-  return <span role="status" className="crew-setting-desc">{label} · {status.state === "saving" ? "Saving…" : "Saved"}</span>;
-}
 
 export function CrewSettingsPage() {
   const scopeSelectId = useId();
@@ -189,6 +105,13 @@ export function CrewSettingsPage() {
   const scopedProfile = isProjectScope ? (storedProjectProfile ?? getProjectProfile(selectedProject.id)) : null;
   const hasProjectOverride = Boolean(storedProjectProfile && !storedProjectProfile.useGlobalDefaults);
   const activeRoles = hasProjectOverride && scopedProfile ? scopedProfile.roles : global.roles;
+  // Global defaults use the global default-roster selection scope; a project override uses the
+  // project's bot selection routes.
+  const selectionScope = !isProjectScope || !hasProjectOverride ? "global" : selectedProject?.id ?? "global";
+  const activeRoleIdsKey = useMemo(() => activeRoles.map((role) => role.id).join(","), [activeRoles]);
+  const selection = useCrewSelection(selectionScope, activeRoleIdsKey, (id) =>
+    loadBotSelection(selectionScope, id),
+  );
   const maxParallelBots = hasProjectOverride && scopedProfile ? scopedProfile.maxParallelBots : global.maxParallelBots;
   const activeDefaultThreadMode: CrewThreadMode =
     hasProjectOverride && scopedProfile?.defaultThreadMode
@@ -224,16 +147,15 @@ export function CrewSettingsPage() {
 
   const handleRemoveRole = (id: string) => {
     if (isCoreRoleId(id)) return;
-    if (!selectedProject || !scopedProfile) {
-      removeGlobalRole(id);
-      return;
-    }
+    if (!selectedProject || !scopedProfile) { removeGlobalRole(id); return; }
     patchScopedProject({
       roles: activeRoles.filter((role) => role.id !== id),
     });
   };
 
   const handleUpdateRole = (id: string, patch: Partial<CrewRoleConfig>) => {
+    selection.setError("");
+    if ("provider" in patch || "model" in patch) selection.clearView(id);
     if (!selectedProject || !scopedProfile) {
       updateGlobalRole(id, patch);
       return;
@@ -241,6 +163,43 @@ export function CrewSettingsPage() {
     patchScopedProject({
       roles: activeRoles.map((role) => (role.id === id ? { ...role, ...patch } : role)),
     });
+  };
+
+  const handleEffortChange = async (id: string, effortId: string | null) => {
+    const role = activeRoles.find((candidate) => candidate.id === id);
+    if (!role) return;
+    selection.setError("");
+    const view = selection.views[id];
+    const scope = selectionScope;
+    const preflight = selectionPreflightError(role, view, { [id]: effortId }, byEngine);
+    if (preflight) {
+      selection.setError(preflight);
+      return;
+    }
+    selection.chooseEffort(id, effortId);
+    let updated;
+    try {
+      updated = await saveBotSelection(scope, id, role, view, effortId ?? undefined);
+    } catch (error) {
+      if (selection.isCurrentScope(scope)) {
+        selection.clearEffort(id);
+        selection.setError(
+          error instanceof Error
+            ? error.message
+            : "Couldn’t save that effort. Choose an offered value and try again.",
+        );
+      }
+      return;
+    }
+    selection.updateView(scope, id, updated);
+    // The PUT mirrored the legacy role fields on the service; read the scope again instead of
+    // writing a second local copy in parallel with the record.
+    try {
+      if (scope === "global") await hydrateGlobal(undefined, "require-fresh");
+      else await hydrateProject(scope, undefined, "require-fresh");
+    } catch {
+      // The record is saved and its view is updated; the next load catches the role list up.
+    }
   };
 
   const handleAddRole = (roleType: CustomBotRole) => {
@@ -409,6 +368,7 @@ export function CrewSettingsPage() {
           </div>
         </div>
 
+        {selection.error && <p role="alert" className="field-error">{selection.error}</p>}
         <CrewTemplateTable
           roles={activeRoles}
           providerChoices={providerChoices}
@@ -416,6 +376,9 @@ export function CrewSettingsPage() {
           liveModelsFor={liveModelsFor}
           onUpdateRole={handleUpdateRole}
           onRemoveRole={handleRemoveRole}
+          selectionViews={selection.views}
+          selectionEfforts={selection.efforts}
+          onEffortChange={handleEffortChange}
         />
       </section>
 
