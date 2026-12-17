@@ -67,15 +67,15 @@ function makeStage({ dir = tempDir(), platform = process.platform, arch = proces
   return { dir, manifest: writeRuntimeManifest(dir, runtime) };
 }
 
-test("the active pin names the rc.2 candidate revision and records every checksum", () => {
+test("the active pin names the rc.3 candidate revision and records every checksum", () => {
   assert.equal(pin.schemaVersion, 1);
   assert.equal(pin.active, "candidate");
   assert.equal(pin.pins.production, null, "production is qualified separately from the candidate");
-  assert.equal(active.tag, "dsh-v0.3.0-rc.2");
-  assert.equal(active.commit, "3c8592f5417a5cb74e52832ac656260f3a3b58ee");
-  assert.equal(active.version, "0.3.0-rc.2");
+  assert.equal(active.tag, "dsh-v0.3.0-rc.3");
+  assert.equal(active.commit, "181d6850adc0aee018af2e4d66def7f42f23e3be");
+  assert.equal(active.version, "0.3.0-rc.3");
   assert.equal(active.productionQualified, false);
-  assert.equal(active.source.bytes, 57011033);
+  assert.equal(active.source.bytes, 57080596);
   assert.match(active.source.sha256, /^[0-9a-f]{64}$/);
   assert.match(active.lockfile.sha256, /^[0-9a-f]{64}$/);
   assert.equal(active.lockfile.path, "pnpm-lock.yaml");
@@ -119,26 +119,26 @@ test("the pin file is structurally validated", () => {
   }
 });
 
-test("the recorded upstream check keeps the rc.2 pin and names the reviewed rc.3 and master refs", () => {
+test("the recorded upstream check matches the rc.3 pin and names the reviewed master ref", () => {
   const check = pin.upstreamCheck;
   assert.equal(check.checkedAt, "2026-12-17");
-  assert.equal(check.latestTag, "dsh-v0.3.0-rc.3", "the latest upstream tag is recorded, not pinned");
+  assert.equal(check.latestTag, "dsh-v0.3.0-rc.3", "the latest upstream tag is recorded and pinned");
   assert.equal(check.latestTagCommit, "181d6850adc0aee018af2e4d66def7f42f23e3be");
   assert.equal(check.latestTagDate, "2026-12-16");
   assert.equal(check.master, "d87fa15ef2c744cab21b4684eb7bd3d882c36a39");
   assert.equal(check.masterDate, "2026-12-16");
-  // The check is a snapshot beside the pin; it never moves the shipped pin.
-  assert.equal(active.tag, "dsh-v0.3.0-rc.2");
-  assert.equal(active.commit, "3c8592f5417a5cb74e52832ac656260f3a3b58ee");
-  assert.equal(active.version, "0.3.0-rc.2");
-  assert.equal(active.source.bytes, 57011033);
-  assert.equal(active.source.sha256, "3cc706002266ab6921a97a782bf275862ad4d9892a6ac0fcb39be8b9f48f8c7f");
+  // The check is a snapshot beside the pin, and the upgrade moved both together.
+  assert.equal(active.tag, "dsh-v0.3.0-rc.3");
+  assert.equal(active.commit, "181d6850adc0aee018af2e4d66def7f42f23e3be");
+  assert.equal(active.version, "0.3.0-rc.3");
+  assert.equal(active.source.bytes, 57080596);
+  assert.equal(active.source.sha256, "6ec7c4f67bf1e344082c8c7ddd1126c9ccc605c523713530f7a8712f0b12e85d");
   const report = comparePin(active, {
     latest: { tag: check.latestTag, version: "0.3.0-rc.3", commit: check.latestTagCommit },
     master: check.master,
   });
-  assert.equal(report.status.tagMatchesLatest, false);
-  assert.equal(report.status.newerTag, "dsh-v0.3.0-rc.3");
+  assert.equal(report.status.tagMatchesLatest, true);
+  assert.equal(report.status.newerTag, null);
   assert.equal(report.status.masterAhead, true);
   assert.equal(report.status.productionReady, false);
 });
@@ -234,13 +234,14 @@ test("a stage with an unsupported node version or symlink is refused", () => {
 
 test("upstream tags and master are summarized and compared with the pin", () => {
   const lines = [
+    "181d6850adc0aee018af2e4d66def7f42f23e3be\trefs/tags/dsh-v0.3.0-rc.3",
     "3c8592f5417a5cb74e52832ac656260f3a3b58ee\trefs/tags/dsh-v0.3.0-rc.2",
     "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87\trefs/tags/dsh-v0.3.0-rc.1",
     "5cbf6b8d614020bb10f4c1343b0f26c61a40767f\trefs/heads/master",
     "d98f5d68519215da48f3002da2cb9c9d2068d81d\trefs/tags/dsh-v0.2.3-alpha.1^{}",
   ];
   const upstream = summarizeUpstream(lines);
-  assert.equal(upstream.latest.tag, "dsh-v0.3.0-rc.2");
+  assert.equal(upstream.latest.tag, "dsh-v0.3.0-rc.3");
   assert.equal(upstream.master, "5cbf6b8d614020bb10f4c1343b0f26c61a40767f");
   const current = comparePin(active, upstream);
   assert.equal(current.status.tagMatchesLatest, true);

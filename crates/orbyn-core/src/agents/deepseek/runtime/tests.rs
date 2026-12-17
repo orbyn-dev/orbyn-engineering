@@ -402,7 +402,9 @@ fn a_runtime_reporting_another_version_is_not_activated() {
         panic!("a version mismatch must not activate");
     };
     assert!(
-        problem.contains("reported version 9.9.9, not the pinned 0.3.0-rc.2"),
+        problem.contains(&format!(
+            "reported version 9.9.9, not the pinned {UPSTREAM_VERSION}"
+        )),
         "{problem}"
     );
     assert!(
