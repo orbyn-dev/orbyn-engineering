@@ -180,8 +180,12 @@ unsigned, which is enough: the updater verifies the minisign signature over the 
 installer's Authenticode signature, so the throwaway NSIS build exercises the same assertions the
 release path does. Its limits: throwaway product name and identifier, throwaway keys, loopback `http`
 through `dangerousInsecureTransportProtocol`, the debug-assertions service profile, no Authenticode and
-no SmartScreen (a loopback download carries no mark-of-the-web), one sandboxed environment reaching the
-installer and the restarted app, so nothing here measures a real profile's paths, and the Windows leg
+no SmartScreen (a loopback download carries no mark-of-the-web), on a non-elevated machine one sandboxed environment reaches the installer and the
+restarted app; on an elevated runner (GitHub windows-2022 runs as administrator with UAC off)
+NSIS RunAsUser restarts the app through CreateProcessWithTokenW, whose NULL environment comes
+from the user profile, so the harness writes the case's sandbox ORBYN_* variables into the user
+profile for the relaunch and restores them afterwards; the app's other profile paths stay real,
+so nothing here measures a real profile's paths, and the Windows leg
 of `release.yml` is manual (`workflow_dispatch`), not a required check.
 
 What these checks need, and what they do not cover: `updater-e2e-macos.mjs` builds its two throwaway

@@ -8,6 +8,7 @@ import {
   latestManifest,
   namesVersion,
   readPlistString,
+  relaunchUserEnv,
   serviceVersion,
   shortVersion,
   windowsBundle,
@@ -148,4 +149,17 @@ test("namesVersion accepts the zero-padded PE form and refuses another version",
   assert.equal(namesVersion("0.1.1", undefined), false);
 });
 
-
+test("relaunchUserEnv carries only the sandbox ORBYN_* variables for an elevated relaunch", () => {
+  const set = relaunchUserEnv({
+    HOME: "/sandbox/home",
+    PATH: "/bin",
+    ORBYN_DATA_DIR: "/sandbox/data",
+    ORBYN_DEV_DISABLE_PERSON_KEY: "1",
+    ORBYN_OFFLINE: undefined,
+    OTHER: "x",
+  });
+  assert.deepEqual(set, {
+    ORBYN_DATA_DIR: "/sandbox/data",
+    ORBYN_DEV_DISABLE_PERSON_KEY: "1",
+  });
+});
