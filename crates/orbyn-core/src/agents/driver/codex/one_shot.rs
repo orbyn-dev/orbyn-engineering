@@ -6,8 +6,18 @@ use super::runtime::{
 use crate::agents::driver::ProbeDir;
 use crate::agents::driver::pipes::one_shot_at;
 use crate::error::Result;
-use orbyn_contracts::ProviderInstance;
+use orbyn_contracts::{AuthState, ProviderInstance};
 use std::path::Path;
+
+pub(super) fn parse_login(status: i32, stdout: &str) -> AuthState {
+    if status == 0 && stdout.to_ascii_lowercase().contains("logged in") {
+        AuthState::LoggedIn
+    } else if status != 0 || stdout.to_ascii_lowercase().contains("not logged in") {
+        AuthState::LoggedOut
+    } else {
+        AuthState::Unknown
+    }
+}
 
 pub(super) fn exec_args<'a>(
     sh_args: &'a [String],

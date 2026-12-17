@@ -861,6 +861,49 @@ OpenCode and Codex are the providers with a native endpoint override; for every 
 `server_url` remains a declared binding endpoint only. An endpoint written only
 inside environment variables is not detected as an endpoint change.
 
+**Compaction route declaration (Order 3 Slice 1).** Each engine route declares one compaction
+owner (`native_auto`, `host_triggered` or `unsupported`) and version through
+`EngineDriver::compaction_route()`: Claude (`claude-cli`), Codex (`codex-app-server`), Pi
+(`pi-compaction`), Cursor (`cursor-sdk`), Muse (`muse-compaction`) and DeepSeek
+(`deepseek-dsh-log-v4`) are native-auto; Kiro (`kiro-extension`) is host-triggered; `fx`,
+Agui/Terminal engines and any unknown custom Native tier are unsupported (a custom Native driver
+may override `compaction_route()` to declare its own); other ACP agents and OpenCode are
+negotiated through the engine's advertised `compact` command, with an unsupported effective owner
+until one is advertised. OpenCode reads the engine host's read-only
+`supportsDisableBackgroundCompaction` and `serverVersion` from the `open` reply: with the
+capability (server 2.3.1 or later) the host owns compaction because the default run options
+disable background auto; without it the provider stays native-auto; before the first open the
+route is undecided/unsupported. The composer shows Orbyn's `compact` only for routes that
+statically offer it, and shows negotiated routes only through engine-advertised commands; a
+statically unsupported route never appears compact-capable. Admission refuses `/compact` for a
+statically unsupported route and records it; negotiated ACP agents still report unsupported
+before `session/prompt`, and a statically unsupported ACP route is refused in `start_run` before
+any process. Slice 1 adds no trigger, suppression, retry, checkpoint change or provider default:
+it records existing observation as Core-only service-attested `context.recovery` events (schema 1;
+`owner_selected`, `manual_compaction_recorded`, `native_compacted`, `native_compaction_failed`,
+`host_compaction_failed`, `manual_compaction_failed`, `unsupported_route` and
+`stale_generation`; closed snake_case codes and owners; schema, thread, run, generation, episode,
+routeOwner, routeVersion, owner, code, afterCompaction, attempt counters and at; IDs and
+timestamps only, no payloads or free text; unknown codes fail parsing). A failed manual `/compact`
+is `manual_compaction_failed`, an auto failure on a host-triggered route is
+`host_compaction_failed`, and a generic ACP or Kiro old-version `/compact` refusal maps to
+`unsupported_route`. The generation key includes the engine: `session:<engine>:<session>`,
+`fresh:<engine>:<run>` before a session exists, or `thread:<engine>:<thread>` for an admission
+refusal (components are escaped; an engine switch or fallback clears `engine_session` through the
+handoff, so a new generation starts). The pump captures the observed episode's generation in
+`PumpState` at run start; a fresh run (`fresh:<engine>:<run>`) adopts its first session, and each
+`context.compacting` refreshes the captured generation. A run that starts with a saved session
+keeps its key until a `context.compacting` event, so a different first session is conservatively
+recorded as stale until a later slice reassigns ownership. OpenCode route observation runs at run
+start (before the run's own open), so a same-session route change is reflected at the next
+`owner_selected`/run. A terminal whose captured generation no longer matches the thread's current
+generation is recorded as
+`stale_generation` (thread-level, never `native_compacted`/`*_failed`). Duplicate terminal events
+for one episode collapse to one observation; only an equal provider compaction id or an identical
+payload with no id counts as a duplicate. Slice 1 is event-only: `SessionContext` gains no
+read-model summary. The pump drops provider copies of `context.recovery`, like
+`context.injection`.
+
 ### Behavior, account defaults and project role defaults
 
 `GET /api/engines/{id}/behavior` (Local; optional `account`, `project_id` and `role`) reads a

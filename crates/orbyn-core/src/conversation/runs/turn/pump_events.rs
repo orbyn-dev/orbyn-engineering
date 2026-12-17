@@ -6,9 +6,60 @@ use super::super::*;
 use super::helpers::{compaction_failure_message, is_post_compaction_context_snapshot};
 use super::stall::stall_failure_message;
 use super::trackers::{HumanWaitTracker, InFlightTools, LastStepTracker};
+use crate::agents::context_recovery::{self, CompactionRoute, RecoveryCode, RecoveryTracker};
 use crate::agents::usage::is_history_engine;
 use crate::agents::usage::provider_usage::{Provider, parse_usage};
 use crate::agents::usage::requests::{RequestIdentity, ledger_request_from_parsed};
+
+pub(super) fn route_for_thread(runs: &RunManager, thread: &Thread) -> CompactionRoute {
+    match runs.engines.driver(&thread.engine) {
+        Ok(driver) => context_recovery::route_for(&runs.store, &thread.engine, driver.as_ref()),
+        Err(_) => CompactionRoute::unsupported(),
+    }
+}
+
+/// Record one terminal compaction observation after its provider event was written. The latest
+/// event sequence names the episode; `observe_terminal` collapses duplicates and rejects stale
+/// generations using the generation captured by the pump.
+#[allow(clippy::too_many_arguments)]
+fn record_terminal(
+    runs: &RunManager,
+    thread: &Thread,
+    scope: &RunScope,
+    tracker: &mut RecoveryTracker,
+    generation: &str,
+    manual_request: bool,
+    code: RecoveryCode,
+    value: &Value,
+) {
+    let name = if code == RecoveryCode::NativeCompacted {
+        "context.compacted"
+    } else {
+        "context.compaction_failed"
+    };
+    let Ok(Some(seq)) = runs.store.latest_custom_event_seq(&thread.id, name) else {
+        return;
+    };
+    let route = route_for_thread(runs, thread);
+    let code = if code == RecoveryCode::NativeCompactionFailed {
+        context_recovery::failure_code(&route, value, manual_request)
+    } else {
+        code
+    };
+    if let Err(error) = context_recovery::observe_terminal(
+        &runs.store,
+        thread,
+        &scope.run_id,
+        generation,
+        &route,
+        tracker,
+        code,
+        seq,
+        value,
+    ) {
+        tracing::debug!(%error, "could not record a compaction observation");
+    }
+}
 
 pub(super) struct PumpState {
     pub(super) replied: bool,
@@ -29,6 +80,10 @@ pub(super) struct PumpState {
     pub(super) is_compact: bool,
     pub(super) usage_sequence: u32,
     pub(super) last_usage_fingerprint: Option<String>,
+    pub(super) recovery: RecoveryTracker,
+    /// Generation captured for the observed compaction episode: run start, first session, or
+    /// the last `context.compacting`. A session change later makes the terminal stale.
+    pub(super) recovery_generation: String,
 }
 
 /// The provider request id inside a usage block when the payload names one; the resolved model
@@ -99,6 +154,12 @@ impl PumpState {
         }
         match &event {
             AgUiEvent::Custom { name, .. } if name == "context.compacting" => {
+                self.recovery.on_compacting();
+                self.recovery_generation = context_recovery::current_generation(
+                    &runs.store,
+                    &thread.id,
+                    Some(&scope.run_id),
+                );
                 if self.emitted_compacting {
                     return None;
                 }
@@ -106,6 +167,7 @@ impl PumpState {
                 runs.write_events(scope, self.shaper.push(event))
             }
             AgUiEvent::Custom { name, value } if name == "context.compacted" => {
+                let value = value.clone();
                 self.compacted = true;
                 self.emitted_compacting = false;
                 let after_tokens = value.get("afterTokens").and_then(Value::as_u64);
@@ -113,6 +175,17 @@ impl PumpState {
                 if let Some(outcome) = runs.write_events(scope, self.shaper.push(event)) {
                     return Some(outcome);
                 }
+                let generation = self.recovery_generation.clone();
+                record_terminal(
+                    runs,
+                    thread,
+                    scope,
+                    &mut self.recovery,
+                    &generation,
+                    self.is_compact,
+                    RecoveryCode::NativeCompacted,
+                    &value,
+                );
                 let next_usage = after_tokens.map(|tokens| ThreadUsage {
                     total_tokens: Some(tokens),
                     context_window: self.last_context_window,
@@ -136,10 +209,25 @@ impl PumpState {
                     }),
                 )
             }
-            AgUiEvent::Custom { name, .. } if name == "context.compaction_failed" => {
+            AgUiEvent::Custom { name, value } if name == "context.compaction_failed" => {
+                let value = value.clone();
                 self.compaction_failed = true;
                 self.emitted_compacting = false;
-                runs.write_events(scope, self.shaper.push(event))
+                if let Some(outcome) = runs.write_events(scope, self.shaper.push(event)) {
+                    return Some(outcome);
+                }
+                let generation = self.recovery_generation.clone();
+                record_terminal(
+                    runs,
+                    thread,
+                    scope,
+                    &mut self.recovery,
+                    &generation,
+                    self.is_compact,
+                    RecoveryCode::NativeCompactionFailed,
+                    &value,
+                );
+                None
             }
             _ => runs.write_events(scope, self.shaper.push(event)),
         }
@@ -335,19 +423,32 @@ impl PumpState {
         } else {
             outcome
         };
+        let generation = self.recovery_generation.clone();
         if self.is_compact
             && matches!(outcome, EngineOutcome::Completed)
             && !self.compacted
             && !self.compaction_failed
         {
+            let compacted_value = json!({ "trigger": "manual" });
             let compacted_event = AgUiEvent::Custom {
                 name: "context.compacted".into(),
-                value: json!({ "trigger": "manual" }),
+                value: compacted_value.clone(),
             };
             if let Some(core) = &self.crew {
                 core.crew_channel_observe_event(&scope.thread_id, &compacted_event);
             }
-            let _ = runs.write_events(scope, vec![compacted_event]);
+            if runs.write_events(scope, vec![compacted_event]).is_none() {
+                record_terminal(
+                    runs,
+                    thread,
+                    scope,
+                    &mut self.recovery,
+                    &generation,
+                    self.is_compact,
+                    RecoveryCode::NativeCompacted,
+                    &compacted_value,
+                );
+            }
             if let Err(error) = runs.store.set_thread_usage(&thread.id, None) {
                 tracing::debug!(%error, "could not clear thread usage after compaction");
             }
@@ -368,18 +469,30 @@ impl PumpState {
         {
             let cancelled = matches!(outcome, EngineOutcome::Cancelled);
             let message = compaction_failure_message(&outcome);
+            let failed_value = json!({
+                "trigger": if self.is_compact { "manual" } else { "auto" },
+                "message": message,
+                "cancelled": cancelled,
+            });
             let failed_event = AgUiEvent::Custom {
                 name: "context.compaction_failed".into(),
-                value: json!({
-                    "trigger": if self.is_compact { "manual" } else { "auto" },
-                    "message": message,
-                    "cancelled": cancelled,
-                }),
+                value: failed_value.clone(),
             };
             if let Some(core) = &self.crew {
                 core.crew_channel_observe_event(&scope.thread_id, &failed_event);
             }
-            let _ = runs.write_events(scope, vec![failed_event]);
+            if runs.write_events(scope, vec![failed_event]).is_none() {
+                record_terminal(
+                    runs,
+                    thread,
+                    scope,
+                    &mut self.recovery,
+                    &generation,
+                    self.is_compact,
+                    RecoveryCode::NativeCompactionFailed,
+                    &failed_value,
+                );
+            }
         }
         if let Some(request) = &self.request
             && matches!(outcome, EngineOutcome::Completed)

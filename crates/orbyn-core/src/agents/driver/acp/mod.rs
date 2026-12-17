@@ -27,7 +27,9 @@ use orbyn_contracts::{
     AuthState, CustomEngine, EngineCapabilities, EngineTier, ModelOption, ModelOptionValue,
     SkillDelivery,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -37,8 +39,8 @@ use super::pipes::{resolve_engine, track_worker_tree};
 use super::rpc::RpcClient;
 use super::worker_identity::worker_env;
 use super::{
-    EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, MCP_SERVER_NAME, ModelCatalog,
-    ProbeDir, RunHandle, RunSpec,
+    CompactionRoute, EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, MCP_SERVER_NAME,
+    ModelCatalog, ProbeDir, RunHandle, RunSpec, acp_route, refuse_static_compact,
 };
 use crate::agents::deepseek::compaction;
 use crate::agents::engines::start_issue::clear_start_issue;
@@ -435,6 +437,10 @@ impl EngineDriver for AcpDriver {
             .map_or_else(|| self.engine.id.clone(), |known| known.id.to_owned())
     }
 
+    fn compaction_route(&self) -> CompactionRoute {
+        acp_route(self.family().as_str())
+    }
+
     fn supports_one_shot(&self) -> bool {
         one_shot::supports_text_generation(self.asks, &self.family())
     }
@@ -486,6 +492,7 @@ impl EngineDriver for AcpDriver {
         spec: RunSpec,
         events: mpsc::Sender<EngineEvent>,
     ) -> Result<RunHandle> {
+        refuse_static_compact(&self.compaction_route(), &spec.kind)?;
         let command = self.resolve().map_err(|error| {
             let failure = StartFailure::core(error);
             self.note_start_failure(&failure);
@@ -565,19 +572,6 @@ impl EngineDriver for AcpDriver {
 
 #[cfg(test)]
 use handshake::agent_label_for;
-
-/// The MCP servers an `open` over the engine host carries (stdio bridge, else HTTP fallback).
-pub(crate) fn host_mcp_servers(url: Option<&str>, run_dir: &std::path::Path) -> Value {
-    let Some(url) = url else {
-        return json!([]);
-    };
-    if let Some(program) = crate::agents::acp_mcp_bridge::bridge_program()
-        && let Ok(file) = crate::agents::acp_mcp_bridge::write_endpoint(run_dir, url)
-    {
-        return json!([crate::agents::acp_mcp_bridge::stdio_server(&program, &file)]);
-    }
-    json!([{"type":"http","name":MCP_SERVER_NAME,"url":url,"headers":[]}])
-}
 
 /// A `session/request_permission` as the approval gate sees it.
 pub(crate) fn permission_action(input: &Value) -> crate::governance::approvals::ActionAsk {
