@@ -2,6 +2,7 @@
 //! finite pause/continue behavior.
 
 mod continuous;
+mod decode;
 mod snapshot;
 
 use std::collections::VecDeque;

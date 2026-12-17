@@ -260,17 +260,25 @@ impl ProjectCrewStore {
                     }
                     Some(value) => Some(value),
                 };
-                // A supplied execution policy must be this build's version; an unknown version
-                // is refused on save rather than silently treated as continuous. A legacy client
-                // that omits the field keeps the stored policy (legacy reads are finite; explicit
-                // finite or continuous stay), and a new profile that omits it pins finite v1.
-                if let Some(policy) = &profile.execution_policy
-                    && policy.version != EXECUTION_POLICY_VERSION
-                {
-                    return Err(CoreError::Invalid(format!(
-                        "execution_policy version {} is not supported (expected {EXECUTION_POLICY_VERSION})",
-                        policy.version
-                    )));
+                // A supplied execution policy must be one this build understands: version 1 with
+                // a known finite/continuous mode. Unknown versions or modes are refused on save
+                // rather than silently treated as finite or continuous. A legacy client that
+                // omits the field keeps the stored policy (legacy reads are finite; explicit
+                // finite or continuous stay, and a stored future/unknown policy stays as stored
+                // for newer builds); a new profile that omits it pins finite v1.
+                if let Some(policy) = &profile.execution_policy {
+                    if policy.version != EXECUTION_POLICY_VERSION {
+                        return Err(CoreError::Invalid(format!(
+                            "execution_policy version {} is not supported (expected {EXECUTION_POLICY_VERSION})",
+                            policy.version
+                        )));
+                    }
+                    if !policy.mode.is_known() {
+                        return Err(CoreError::Invalid(format!(
+                            "execution_policy mode '{}' is not supported (expected finite or continuous)",
+                            policy.mode.label()
+                        )));
+                    }
                 }
                 if profile.execution_policy.is_none() {
                     profile.execution_policy = Some(

@@ -295,18 +295,18 @@ fn reprobe_pins_finite_for_legacy() {
 }
 
 #[test]
-fn save_rejects_unknown_execution_policy_version() {
+fn save_rejects_unknown_execution_policy_version_or_mode() {
     let dir = TempDir::new();
     let (store, project_id) = open_project(&dir);
     let crew_store = ProjectCrewStore::new(store.clone());
-    let unknown = CrewExecutionPolicy {
+    let unknown_version = CrewExecutionPolicy {
         version: EXECUTION_POLICY_VERSION + 1,
         mode: CrewExecutionMode::Continuous,
     };
     let err = crew_store
         .save_profile(
             &project_id,
-            ready_profile(&project_id, Some(unknown)),
+            ready_profile(&project_id, Some(unknown_version)),
             None,
             "person",
         )
@@ -318,6 +318,114 @@ fn save_rejects_unknown_execution_policy_version() {
         "{err}"
     );
     assert!(store.project_crew_profile(&project_id).unwrap().is_none());
+
+    // A future mode under this build's version is refused too, never treated as finite.
+    let unknown_mode: CrewExecutionPolicy = serde_json::from_value(serde_json::json!({
+        "version": EXECUTION_POLICY_VERSION,
+        "mode": "adaptive",
+    }))
+    .unwrap();
+    let err = crew_store
+        .save_profile(
+            &project_id,
+            ready_profile(&project_id, Some(unknown_mode)),
+            None,
+            "person",
+        )
+        .unwrap_err();
+    assert!(matches!(err, CoreError::Invalid(_)), "{err:?}");
+    assert!(
+        err.to_string()
+            .contains("execution_policy mode 'adaptive' is not supported"),
+        "{err}"
+    );
+    assert!(store.project_crew_profile(&project_id).unwrap().is_none());
+}
+
+#[test]
+fn unknown_version_and_mode_read_preserve_stored_value_and_reprobe_pins_finite() {
+    let dir = TempDir::new();
+    let (store, project_id) = open_project(&dir);
+    let crew_store = ProjectCrewStore::new(store.clone());
+    let unknown: CrewExecutionPolicy = serde_json::from_value(serde_json::json!({
+        "version": 2,
+        "mode": "adaptive",
+    }))
+    .unwrap();
+    let stored = ready_profile(&project_id, Some(unknown.clone()));
+    store.save_project_crew_profile(&stored, "test").unwrap();
+    let raw = stored_json(&store, &project_id);
+    assert!(raw.contains(r#""version":2"#), "{raw}");
+    assert!(raw.contains(r#""mode":"adaptive""#), "{raw}");
+
+    // A future version with a future mode decodes, preserves the stored value, and is finite.
+    let read = crew_store.profile(&project_id).unwrap();
+    assert_eq!(read.execution_policy, Some(unknown.clone()));
+    assert_eq!(
+        read.effective_execution_policy(),
+        CrewExecutionPolicy::default()
+    );
+    let raw = stored_json(&store, &project_id);
+    assert!(raw.contains(r#""version":2"#), "{raw}");
+    assert!(raw.contains(r#""mode":"adaptive""#), "{raw}");
+
+    // A staleness write keeps the stored future policy intact rather than rewriting finite.
+    let signed_out = vec![fake_engine("codex", true, AuthState::LoggedOut, true)];
+    let stale = crew_store
+        .profile_with_staleness(&project_id, &signed_out)
+        .unwrap();
+    assert_eq!(stale.state, ProjectCrewProfileState::Stale);
+    assert_eq!(stale.execution_policy, Some(unknown));
+    let raw = stored_json(&store, &project_id);
+    assert!(raw.contains(r#""version":2"#), "{raw}");
+    assert!(raw.contains(r#""mode":"adaptive""#), "{raw}");
+
+    // Re-probing this build pins explicit finite v1, replacing the unsupported policy.
+    let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
+    let proposal = crew_store
+        .probe_and_propose(&project_id, None, &statuses, "person")
+        .unwrap();
+    assert_eq!(
+        proposal.profile.execution_policy,
+        Some(CrewExecutionPolicy::default())
+    );
+    let raw = stored_json(&store, &project_id);
+    assert_eq!(raw.matches(FINITE_JSON).count(), 1, "{raw}");
+    assert!(!raw.contains(r#""version":2"#), "{raw}");
+    assert!(!raw.contains(r#""adaptive""#), "{raw}");
+}
+
+#[test]
+fn old_client_save_omitting_policy_preserves_unknown_stored_policy() {
+    let dir = TempDir::new();
+    let (store, project_id) = open_project(&dir);
+    let crew_store = ProjectCrewStore::new(store.clone());
+    let unknown: CrewExecutionPolicy = serde_json::from_value(serde_json::json!({
+        "version": 2,
+        "mode": "adaptive",
+    }))
+    .unwrap();
+    store
+        .save_project_crew_profile(&ready_profile(&project_id, Some(unknown.clone())), "test")
+        .unwrap();
+
+    // An old client reads the profile, omits execution_policy on save, and edits the window.
+    let mut omitted = crew_store.profile(&project_id).unwrap();
+    omitted.execution_policy = None;
+    omitted.turn_budget = 10;
+    let saved = crew_store
+        .save_profile(&project_id, omitted, None, "person")
+        .unwrap();
+    assert_eq!(saved.execution_policy, Some(unknown));
+    assert_eq!(
+        saved.effective_execution_policy(),
+        CrewExecutionPolicy::default()
+    );
+    assert_eq!(saved.turn_budget, 10);
+    let raw = stored_json(&store, &project_id);
+    assert!(raw.contains(r#""version":2"#), "{raw}");
+    assert!(raw.contains(r#""mode":"adaptive""#), "{raw}");
+    assert!(raw.contains(r#""turn_budget":10"#), "{raw}");
 }
 
 #[test]

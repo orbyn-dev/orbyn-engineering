@@ -186,3 +186,51 @@ async fn stop_all_ends_a_continuous_run() {
 
     core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn continuous_admission_skips_the_turn_window_with_twenty_prior_turns() {
+    let dir = TempDir::new();
+    let (core, project_id, parent_id) = setup(&dir).await;
+    let driver = Arc::new(UsageDriver::new(vec![RunPlan::steps(1)]));
+    register_usage_driver(&core, &driver);
+    let profile = save_mode_profile(&core, &project_id, CrewExecutionMode::Continuous, 20).await;
+
+    // Record 20 prior turns before the launch: a finite launch would pause at admission here.
+    let task_id = dispatch(
+        &core,
+        &parent_id,
+        &profile,
+        "continuous admission with prior turns",
+    );
+    for _ in 0..20 {
+        core.crew
+            .channels
+            .record_task_turn_started(&parent_id, &task_id);
+    }
+    assert_eq!(core.crew.channels.task_turns_used(&parent_id, &task_id), 20);
+
+    core.drain_project_queues(&project_id).await;
+    wait_for_driver_started(&driver, 1).await;
+    wait_for_bot_state(&core, &parent_id, BotSessionState::Dormant, "Done").await;
+    assert_eq!(
+        driver.started(),
+        1,
+        "continuous admission must launch despite prior_turns >= turn_budget"
+    );
+    let bots = core.crew_thread_bots(&parent_id).unwrap();
+    let builder = bots.bots.iter().find(|b| b.bot_id == "builder").unwrap();
+    assert_ne!(builder.status_label, "Stopped · turn budget");
+    assert_eq!(
+        builder.last_summary.as_deref(),
+        Some("usage steps complete")
+    );
+
+    let after = core.crew_project_profile(&project_id).await.unwrap();
+    assert_eq!(after.turn_budget, 20);
+    assert_eq!(
+        after.effective_execution_policy().mode,
+        CrewExecutionMode::Continuous
+    );
+
+    core.runs.shutdown().await;
+}

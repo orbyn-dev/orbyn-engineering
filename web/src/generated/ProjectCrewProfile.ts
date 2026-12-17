@@ -33,6 +33,8 @@ chief_wake_ceiling?: number | null,
  * `turn_budget` window; `continuous` keeps running past it. `None` appears only on
  * legacy records or old-client requests: a legacy record resolves once to finite version 1
  * on decode, a save that omits it preserves the stored policy, and new profiles pin finite.
+ * A stored policy this build does not understand (unknown version or mode) decodes
+ * tolerantly, is preserved as stored, and fails safe to finite when effective.
  */
 execution_policy?: CrewExecutionPolicy | null, cleanup_worktrees: boolean, 
 /**

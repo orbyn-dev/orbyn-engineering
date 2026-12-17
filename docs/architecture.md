@@ -4243,26 +4243,36 @@ pending wake batches (including nested helper batches).
 
 **Execution policy.** Channel bot tasks run under the project profile's versioned
 `execution_policy` (`CrewExecutionPolicy`, `EXECUTION_POLICY_VERSION = 1`): `finite`
-(the default and the policy every new profile pins) pauses a task at its saved `turn_budget`
+(the default; new creation pins finite version 1) pauses a task at its saved `turn_budget`
 step window (`Stopped · turn budget`; `"continue"` grants a fresh window), while
-`continuous` explicitly keeps running past the saved window. A missing policy on a legacy
-stored record reads as finite version 1, including an ambiguous saved 20-turn window; a
-version this build does not understand is rejected on save and fails safe to finite when
-read (it never runs continuous). A save that omits `execution_policy` preserves the stored
-policy, and a new profile saved that way pins finite, so old clients never turn finite work
-continuous or silently drop a saved continuous choice. Each launch snapshots the effective
-policy on `ActiveChannelBotRun`, so editing the profile mid-run does not change the active
-run; the next launch uses the current policy. Continuous launches skip the admission window
-pause and the per-step `turn_budget_hit` cancel, but still count `step_count` and mirror
-context usage. `turn_budget` keeps its saved value (0 is still rejected; there is no zero
-or unlimited sentinel), so switching back to finite restores the saved window. Human
+`continuous` is an explicit saved choice that keeps running past the saved window. A
+missing policy on a legacy stored record reads as finite version 1, including an ambiguous
+saved 20-turn window. A stored policy this build does not understand — an unknown version, a
+future/unknown mode (for example `{"version":2,"mode":"adaptive"}`), or a non-string mode
+(a missing mode defaults to finite) — decodes without error, is kept as stored (the stored
+version and mode round-trip verbatim), and has effective policy finite version 1; it never
+runs continuous and is never accepted by a save. A supplied policy must be version 1 with a
+known `finite`/`continuous` mode: an unknown version or mode is rejected on save
+(`invalid_input`, 400), so a GET-echoing client that sends a stored future policy back is
+refused instead of downgrading it. A save that omits `execution_policy` preserves the
+stored policy — legacy finite, explicit finite or continuous, or a stored future/unknown
+policy — and a new profile saved that way pins finite, so old clients never turn finite work
+continuous or silently drop a saved choice. Each launch snapshots the effective policy on
+`ActiveChannelBotRun`, so editing the profile mid-run does not change the active run; the
+next launch uses the current policy. Continuous launches skip the admission window pause and
+the per-step `turn_budget_hit` cancel, but still count `step_count` and mirror context
+usage. `turn_budget` keeps its saved value (0 is still rejected; there is no zero or
+unlimited sentinel), so switching back to finite restores the saved window. Human
 stop/stop-all, verification and goal proof, leases, approvals, goal attempts, the consecutive
 Chief wake ceiling, provider availability and monitoring remain authoritative under
 continuous. Two independent limits that do not gate channel bot launches today are unchanged
 and are not replaced by this policy: the device-local crew-wide `crew_turn_budget` (it sums
 formal `crew_tasks`/`crew_runs` only) and the background crews' per-engine daily budget.
-Rollback restores finite policy interpretation while keeping stored policies; deleting the
-field never makes an old record continuous.
+Rollback: an older build that predates `execution_policy` ignores it and runs finite, and a
+profile write from that build drops the field, so after re-upgrade the record reads finite
+again; keep a build that understands the stored policy if a saved continuous choice must
+survive rollback. Restoring finite policy interpretation never turns a finite record
+continuous, and deleting the field never makes an old record continuous.
 
 For `crew_delegate` channel bots, `StrictDepthOne` is enforced across every
 delegation surface: `Core::crew_caller` treats channel bots as workers (never
