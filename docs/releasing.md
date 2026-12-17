@@ -41,9 +41,15 @@ the pin, smoke, SBOM and workflow-guard tests (`scripts/deepseek/*.test.mjs`).
   inventory (`runtime-sbom`).
 - Updating the pin updates the Node/pnpm versions in this workflow too: a guard test
   (`scripts/deepseek/release-workflow.test.mjs`) checks the workflow against
-  `scripts/deepseek-pin.json`, so a drift fails pull-request CI. The production pin is
-  still a candidate; release checks run without `--require-production` until a production
-  pin is qualified.
+  `scripts/deepseek-pin.json`, so a drift fails pull-request CI. The shipped pin is still
+  a candidate (`pins.production` is `null`); release checks run without
+  `--require-production` until a production pin is qualified and recorded. Qualification
+  is a separate reviewed change that records `pins.production` (`productionQualified`,
+  `qualifiedAt`), switches `active` to `production` and updates the pin tests and docs;
+  `check-upstream --require-production` and `release-checks --require-production` then
+  enforce it. The remaining release-acceptance items (live authenticated turn, Windows
+  x64/arm64, macOS x64, signed/notarized bundle, clean-machine packaged-app
+  install/update + Repair/update UI, production qualification) are tracked on #3534.
 - **Release-acceptance rehearsal (remote-verified, Linux x64, rc.3):** on a remote Linux
   x64 host against the real rc.3 stage and a current-`main` `orbynd`: offline runtime
   init and ACP session create/list/resume passed with a stripped `PATH` (no `dsh`,
