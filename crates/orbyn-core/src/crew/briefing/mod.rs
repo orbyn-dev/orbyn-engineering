@@ -2,6 +2,9 @@
 //! Pure SQLite aggregation with **0 LLM calls**: summarizes verified outcomes,
 //! unresolved blockers, decisions needing attention, discovered regressions,
 //! paused checkpoints, and recommended next actions from durable local state.
+//!
+//! `read` holds the extracted snapshot and pure aggregation for the registered Kernel read; the
+//! original `crew_return_briefing` below stays intact as the independent fallback.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -13,6 +16,8 @@ use orbyn_contracts::{
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::util::now;
+
+pub(crate) mod read;
 
 #[cfg(test)]
 mod tests;
