@@ -109,7 +109,7 @@ struct Snapshot {
 }
 
 enum Resolution {
-    Supported(ProfilePlan),
+    Supported(Box<ProfilePlan>),
     Unsupported(Box<ProviderConfigView>),
 }
 
