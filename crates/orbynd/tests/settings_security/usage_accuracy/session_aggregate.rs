@@ -46,6 +46,20 @@ async fn sessions_aggregate_request_rows_by_thread_and_keep_unknown_and_zero_apa
     insert_run("run-chief-2", &chief, "claude", "2026-12-10T10:00:00Z");
     insert_run("run-worker-1", &worker, "codex", "2026-12-10T11:00:00Z");
     insert_run("run-silent-1", &silent, "claude", "2026-12-10T12:00:00Z");
+    // The worker rows carry no bot of their own: the session bot comes from the Crew run member.
+    let crew_task = format!("sha256:{}", "c".repeat(64));
+    db.execute(
+        "INSERT INTO crew_tasks (id, crew_id, run_id, state, created_at, updated_at)
+         VALUES (?1, 'crew-usage', 'crew-run-usage', 'running', '2026-12-10T11:00:00Z', '2026-12-10T11:00:00Z')",
+        [&crew_task],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO crew_runs (task_id, lead_thread_id, member, worker_thread_id, worktree, base_commit)
+         VALUES (?1, ?2, 'U2 · Builder', ?3, '/work', 'abc')",
+        rusqlite::params![&crew_task, &chief, &worker],
+    )
+    .unwrap();
     let set_context = |thread: &str, used: u64, window: u64| {
         db.execute(
             "UPDATE threads SET usage = ?2 WHERE id = ?1",
@@ -80,6 +94,8 @@ async fn sessions_aggregate_request_rows_by_thread_and_keep_unknown_and_zero_apa
     ));
     let mut second = identity("claude", "claude", "req-chief-2", "2026-12-10T10:00:00Z");
     second.run = Some("run-chief-2".into());
+    first.bot = Some("Chief of Staff".into());
+    second.bot = Some("Chief of Staff".into());
     second.session = Some("sess-chief".into());
     second.workspace = Some(project.clone());
     assert!(record(
@@ -128,6 +144,10 @@ async fn sessions_aggregate_request_rows_by_thread_and_keep_unknown_and_zero_apa
     };
     let chief_row = row(&chief);
     assert_eq!(chief_row["title"], "Chief thread");
+    assert_eq!(
+        chief_row["bot"], "Chief of Staff",
+        "the session keeps the bot recorded on its request rows"
+    );
     assert_eq!(chief_row["engine"], "claude");
     assert_eq!(chief_row["account"], "claude");
     assert_eq!(chief_row["session"], "sess-chief");
@@ -142,6 +162,10 @@ async fn sessions_aggregate_request_rows_by_thread_and_keep_unknown_and_zero_apa
     assert_eq!(chief_row["speed_tokens_per_second"], Value::Null);
 
     let worker_row = row(&worker);
+    assert_eq!(
+        worker_row["bot"], "U2 · Builder",
+        "a worker without a request-row bot falls back to its Crew run member"
+    );
     assert_eq!(worker_row["turns"], 1);
     assert_eq!(worker_row["steps"], 1);
     assert_eq!(worker_row["cumulative_tokens"], 640);
@@ -155,6 +179,11 @@ async fn sessions_aggregate_request_rows_by_thread_and_keep_unknown_and_zero_apa
     );
 
     let silent_row = row(&silent);
+    assert_eq!(
+        silent_row["bot"],
+        Value::Null,
+        "a session with no bot attribution stays null"
+    );
     assert_eq!(silent_row["unknown"], true);
     assert_eq!(silent_row["measured_zero"], false);
     assert_eq!(silent_row["turns"], Value::Null);
