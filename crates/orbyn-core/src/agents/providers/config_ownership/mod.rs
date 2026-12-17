@@ -9,6 +9,7 @@ mod claude;
 mod codex;
 mod codex_admin;
 mod locks;
+mod native_policy;
 mod paths;
 mod service;
 mod snapshot;
@@ -568,6 +569,10 @@ mod tests;
 #[cfg(test)]
 #[path = "admin_tests.rs"]
 mod admin_tests;
+
+#[cfg(test)]
+#[path = "native_policy_tests.rs"]
+mod native_policy_tests;
 
 #[cfg(test)]
 #[path = "restore_tests.rs"]

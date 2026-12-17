@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{AppliesTiming, ModelSelection, ReadbackSupport};
+use super::{AppliesTiming, ModelSelection, ProviderNativePolicy, ReadbackSupport};
 use crate::SelectionRecord;
 
 wire_enum! {
@@ -121,6 +121,11 @@ pub struct ProviderBehaviorView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub notes: Vec<String>,
+    /// Read-only provider-native MCP servers and permission policy, when this provider has
+    /// such a configuration that can be read safely. Absent for providers that report none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub native_policy: Option<ProviderNativePolicy>,
 }
 }
 

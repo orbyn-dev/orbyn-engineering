@@ -232,6 +232,7 @@ impl Core {
         );
         let mut notes = resolved.notes.clone();
         notes.extend(probe_notes);
+        let native_policy = self.provider_native_policy(&target.effective, project_id)?;
         if last.is_none() {
             notes.push(
                 "No turn has been sent for this connection yet; sent and confirmed are absent."
@@ -273,6 +274,7 @@ impl Core {
             readback: capability.readback,
             applies: AppliesTiming::NextTurn,
             notes,
+            native_policy,
         })
     }
 

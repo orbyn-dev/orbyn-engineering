@@ -429,6 +429,7 @@ mod capabilities;
 mod config_ownership;
 mod connections;
 mod executable;
+mod native_policy;
 mod providers;
 mod readiness;
 
@@ -437,5 +438,6 @@ pub use capabilities::*;
 pub use config_ownership::*;
 pub use connections::*;
 pub use executable::*;
+pub use native_policy::*;
 pub use providers::*;
 pub use readiness::*;

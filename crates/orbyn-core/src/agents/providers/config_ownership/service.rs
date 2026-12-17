@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use orbyn_contracts::{
     ProviderConfigResetRequest, ProviderConfigRestoreRequest, ProviderConfigView,
-    ProviderConfigWriteRequest, SelectionRecord,
+    ProviderConfigWriteRequest, ProviderNativePolicy, SelectionRecord,
 };
 
 use super::*;
@@ -198,6 +198,25 @@ impl Core {
     /// Effective configuration ownership for an engine or connection, with sources, locks
     /// and overrides. A profile Orbyn cannot read safely is reported as not editable, with
     /// the reason, rather than guessed at.
+    /// Read-only provider-native MCP and permission policy for one connection. Absent for
+    /// providers without a readable native policy; never edits and never returns secrets,
+    /// commands, URLs, env values, rule text or paths. Claude's project `.mcp.json` is read
+    /// only from the store's project path for a validated `project_id`.
+    pub fn provider_native_policy(
+        &self,
+        engine_id: &str,
+        project_id: Option<&str>,
+    ) -> Result<Option<ProviderNativePolicy>> {
+        let plan = match self.resolve_profile(engine_id)? {
+            Resolution::Supported(plan) => *plan,
+            Resolution::Unsupported(_) => return Ok(None),
+        };
+        let project_path = project_id
+            .and_then(|id| self.store.project(id).ok())
+            .map(|project| std::path::PathBuf::from(project.path));
+        Ok(Some(native_policy::read(&plan, project_path.as_deref())))
+    }
+
     pub async fn provider_config(&self, engine_id: &str) -> Result<ProviderConfigView> {
         let plan = match self.resolve_profile(engine_id)? {
             Resolution::Supported(plan) => *plan,
