@@ -1,3 +1,4 @@
+mod continuity_replay;
 mod delegation;
 mod drain_failures;
 mod goals;
