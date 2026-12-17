@@ -65,12 +65,15 @@ impl RunHost {
 }
 
 /// A tool a script may name: an Orbyn tool, never Code Mode itself.
-/// The two K9 recorded-context tools a Crew worker may call from a script. Exact names only: they
-/// are never prefix-matched, and a non-worker script is refused before dispatch.
+/// The worker restore tools a Crew worker may call from a script: F5 `crew_restore_plan` and the
+/// K9 recorded-context pair. Exact names only: they are never prefix-matched, and a non-worker
+/// script is refused before dispatch.
 pub(crate) fn is_restore_tool(name: &str) -> bool {
     matches!(
         name,
-        crate::crew::CONTEXT_CANDIDATES_TOOL | crate::crew::RESTORE_CONTEXT_TOOL
+        crate::crew::RESTORE_PLAN_TOOL
+            | crate::crew::CONTEXT_CANDIDATES_TOOL
+            | crate::crew::RESTORE_CONTEXT_TOOL
     )
 }
 
@@ -79,7 +82,7 @@ pub(crate) fn is_inner_tool(name: &str) -> bool {
         && (crate::tools::mcp_tools::is_tool(name) || is_restore_tool(name))
 }
 
-/// A K9 worker tool returns Crew JSON text (`CrewError` on refusal); an ordinary inner tool returns
+/// A worker restore tool returns Crew JSON text (`CrewError` on refusal); an ordinary inner tool returns
 /// a value. Keep the script's `ToolFailure` contract while preserving the tool's own refusal text.
 async fn call_restore_tool(
     core: &Arc<Core>,
@@ -188,9 +191,9 @@ impl ToolHost for RunHost {
         let Some(core) = self.core.upgrade() else {
             return Err(failure("failed", "Orbyn is shutting down."));
         };
-        // These two tools are Crew worker tools only. A non-worker script cannot reach them even
-        // by naming them; a worker still passes the allow-list check below and each tool's own
-        // caller, trusted-project and episode checks.
+        // These restore tools are Crew worker tools only. A non-worker script cannot reach them
+        // even by naming them; a worker still passes the allow-list check below and each tool's
+        // own caller, trusted-project, own-plan/episode and caps checks.
         let restore_caller = core.is_crew_worker(&self.binding).unwrap_or(false)
             || core.is_channel_bot_thread(&self.binding.scope.thread_id);
         if is_restore_tool(name) && !restore_caller {

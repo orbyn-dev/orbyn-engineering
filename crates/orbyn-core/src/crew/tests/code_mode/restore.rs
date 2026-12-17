@@ -153,3 +153,102 @@ async fn a_worker_can_read_and_restore_recorded_facts_through_code_mode() {
     );
     assert!(!lead_found.contains(RESTORE_CONTEXT_TOOL), "{lead_found}");
 }
+
+/// F5 in Code Mode: the worker may request restoration of its own pre-compaction plan once; the
+/// inner call goes through the F5 handler (own plan, own thread, one-shot), a repeat dedupes, and
+/// a lead script cannot call it by name.
+#[tokio::test]
+async fn a_worker_can_restore_its_own_plan_through_code_mode() {
+    use crate::crew::RESTORE_PLAN_TOOL;
+    use crate::crew::tests::context_restore::fixture;
+    use crate::crew::tests::restore::{lost_events, restore_events};
+    use crate::governance::approvals::RunScope;
+
+    let f = fixture().await;
+    let w = &f.w;
+    let worker = f.worker.clone();
+    let lead = lead_binding(w);
+    let active = w
+        .core
+        .store
+        .thread(&worker)
+        .unwrap()
+        .active_run
+        .expect("the fixture worker has an open run");
+    let binding = McpBinding {
+        scope: RunScope {
+            thread_id: worker.clone(),
+            run_id: active.id.clone(),
+            ..lead.scope.clone()
+        },
+        ..lead.clone()
+    };
+    lost_events(w, &worker);
+    w.core
+        .code_runs
+        .set_executor(Arc::new(Fake), Duration::from_secs(10));
+
+    assert!(allowed(RESTORE_PLAN_TOOL));
+    assert!(is_inner_tool(RESTORE_PLAN_TOOL));
+    let (found, failed) = w
+        .core
+        .code_tool_text(
+            &binding,
+            SEARCH_TOOL,
+            &json!({ "query": "plan", "detail": "name", "limit": 50 }),
+        )
+        .await;
+    assert!(!failed, "{found}");
+    assert!(found.contains(RESTORE_PLAN_TOOL), "{found}");
+
+    let first = run_text(w, &binding, json!({ "code": "call crew_restore_plan" })).await;
+    assert_eq!(first["status"], "completed", "{first}");
+    let answer = &first["result"][0];
+    assert_eq!(answer["state"], "awaiting", "{first}");
+    assert_eq!(answer["deduplicated"], false, "{first}");
+    assert_eq!(answer["item_count"], 3, "{first}");
+    assert_eq!(answer["unfinished"], 2, "{first}");
+    assert!(
+        answer["episode"]
+            .as_str()
+            .is_some_and(|episode| episode.starts_with("compaction:")),
+        "{first}"
+    );
+    assert_eq!(restore_events(w, &worker).len(), 1);
+    assert_eq!(restore_events(w, &worker)[0]["state"], "requested");
+
+    // A repeat while awaiting dedupes with no second event, and one run restores it once.
+    let again = run_text(w, &binding, json!({ "code": "call crew_restore_plan" })).await;
+    assert_eq!(again["status"], "completed", "{again}");
+    assert_eq!(again["result"][0]["deduplicated"], true, "{again}");
+    assert_eq!(restore_events(w, &worker).len(), 1);
+    let thread = w.core.store.thread(&worker).unwrap();
+    let context = w
+        .core
+        .crew_turn_context(&thread, "<crew-plan-restore-note/>\nContinue.", &[])
+        .expect("restored plan");
+    assert_eq!(context.matches("<crew_restored_plan").count(), 1);
+    assert!(context.contains("- [in_progress] Fix the CSV boundary case"));
+    let second = w
+        .core
+        .crew_turn_context(&thread, "Continue again.", &[])
+        .unwrap_or_default();
+    assert!(!second.contains("crew_restored_plan"));
+
+    // After apply, another request through Code Mode is refused, not replayed or duplicated.
+    let after = run_text(w, &binding, json!({ "code": "try crew_restore_plan" })).await;
+    assert_eq!(after["status"], "completed", "{after}");
+    assert_eq!(after["result"][0]["code"], "invalid", "{after}");
+    assert!(
+        after["result"][0]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("already restored once")),
+        "{after}"
+    );
+    assert_eq!(restore_events(w, &worker).len(), 2);
+
+    // A lead script cannot call the worker's plan restore even by name.
+    let lead_reply = run_text(w, &lead, json!({ "code": "try crew_restore_plan" })).await;
+    assert_eq!(lead_reply["status"], "completed", "{lead_reply}");
+    assert_eq!(lead_reply["result"][0]["code"], "denied", "{lead_reply}");
+}
