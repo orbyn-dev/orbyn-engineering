@@ -223,12 +223,9 @@ pub fn declaration(engine: &str, _tier: Option<EngineTier>) -> EngineControlMatr
             EngineControlMatrixEntry {
                 engine: engine.to_owned(),
                 tested_version: None,
-                reasoning: enumeration(
-                    Some("config:reasoning_effort"),
-                    "Reasoning effort",
-                    DEEPSEEK_EFFORTS,
-                    None,
-                ),
+                // DeepSeek's `reasoning_effort` session config option is exposed by the ACP
+                // catalog as the canonical `effort` offer (see acp/models.rs).
+                reasoning: enumeration(Some("effort"), "Reasoning effort", DEEPSEEK_EFFORTS, None),
                 service_tier: None,
                 readback: ReadbackSupport::Confirmed,
                 billing: BillingMode::Unknown,

@@ -410,6 +410,7 @@ function CrewProjectSetupForm({
         effectiveProjectId,
         enabledRoles,
         selection,
+        byEngine,
         (roleId) => applied.push(roleId),
       );
     } catch (failure) {

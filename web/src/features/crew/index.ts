@@ -20,12 +20,10 @@ export {
 } from "./home/crewProfileStore";
 export { toWireProvider } from "./home/crewProfileCodec";
 export {
-  getCrewSettings,
   getProjectCrewProfile,
   getThreadBots,
   postThreadChannel,
   probeProjectCrewProfile,
-  putCrewSettings,
   putProjectCrewProfile,
   startCrewGoal,
   stopAllThreadBots,
