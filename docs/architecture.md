@@ -4992,9 +4992,20 @@ Shell messages are `app_update_available`, `app_update_none`, `app_update_unconf
 ignored, and EOF still means shut down.
 
 With no shell, `--update-manifest` names a release manifest `{version, notes}` to
-compare with the running version; with none, the app reports `unconfigured`. A
-server cannot replace itself, so `can_apply` stays false and `blocked_reason` says
-what to do.
+compare with the running version; with none, the app reports `unconfigured` with the
+server's own reason, `No release manifest is configured. Set --update-manifest to check
+for releases.` A server cannot replace itself, so `can_apply` stays false and
+`blocked_reason` says what to do.
+
+A desktop build is configured only when it was compiled with a non-empty
+`ORBYN_UPDATE_PUBKEY` and a parseable `http(s)` `ORBYN_UPDATE_ENDPOINT`; the release
+workflow exports empty repository variables, so empty values count as unset, not as a
+channel. A build without one reports `unconfigured: true` and `blocked_reason: "This
+build has no update channel."` from its first status, before any shell check; the
+shell's `app_update_unconfigured` confirms the same, and later `app_update_available`,
+`app_update_none`, progress, ready or failure events cannot clear it. A configured
+build starts as `Orbyn is up to date.` and stays so after `app_update_none`; only a
+checked release newer than the running version clears the reason.
 
 `POST /api/engines/update-all` updates, one at a time, every engine reporting a newer version
 that an owning installer can update. Instances and engines sharing one binary update once, an

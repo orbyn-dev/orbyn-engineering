@@ -234,11 +234,30 @@ fn settlement(
     })
 }
 
-async fn read_release(app: &AppHandle) -> Result<Option<Update>, String> {
-    let (Some(pubkey), Some(endpoint)) = (
+/// The compiled update channel: a non-empty pubkey and a parseable http(s) endpoint, or none.
+/// The release workflow exports empty repository variables, so empty values mean unset.
+fn update_channel_from(pubkey: Option<&str>, endpoint: Option<&str>) -> Option<(String, url::Url)> {
+    let pubkey = pubkey
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?
+        .to_owned();
+    let endpoint = endpoint.map(str::trim).filter(|value| !value.is_empty())?;
+    let endpoint = url::Url::parse(endpoint).ok()?;
+    if !matches!(endpoint.scheme(), "http" | "https") {
+        return None;
+    }
+    Some((pubkey, endpoint))
+}
+
+fn update_channel() -> Option<(String, url::Url)> {
+    update_channel_from(
         option_env!("ORBYN_UPDATE_PUBKEY"),
-        option_env!("ORBYN_UPDATE_ENDPOINT").and_then(|v| url::Url::parse(v).ok()),
-    ) else {
+        option_env!("ORBYN_UPDATE_ENDPOINT"),
+    )
+}
+
+async fn read_release(app: &AppHandle) -> Result<Option<Update>, String> {
+    let Some((pubkey, endpoint)) = update_channel() else {
         return Err("This build has no update channel.".into());
     };
     let updater = app
@@ -266,9 +285,7 @@ pub fn check(app: &AppHandle, generation: u64) {
             .expect("update check counter exhausted");
         state.check
     };
-    if option_env!("ORBYN_UPDATE_PUBKEY").is_none()
-        || option_env!("ORBYN_UPDATE_ENDPOINT").is_none()
-    {
+    if update_channel().is_none() {
         send(app, generation, json!({"type":"app_update_unconfigured"}));
         return;
     }

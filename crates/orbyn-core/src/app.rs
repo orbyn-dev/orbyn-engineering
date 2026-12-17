@@ -231,6 +231,9 @@ impl Core {
             http.clone(),
             config.update_manifest.clone(),
             !config.engines.lookup_latest,
+            config
+                .update_channel
+                .unwrap_or_else(crate::operations::updates::compiled_channel),
         ));
         let keybinding_writer = Arc::new(Mutex::new(()));
         #[cfg(debug_assertions)]
