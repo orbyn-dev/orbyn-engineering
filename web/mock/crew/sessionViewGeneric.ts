@@ -302,7 +302,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
         stats: { turns: 6, steps_completed: 4, cache_hit_percent: 85.87, cache_read_tokens: big(1000), cache_write_tokens: big(100), tokens_per_second: 65, effective_model: "claude-sonnet-4.5", effective_effort: "medium", measured_zero: false, unknown: false },
       } : {}),
       ...(planEContext ? { context: planEContext } : {}),
-      ...(restoreState ? { context_restore: restoreState } : {}),
+      ...(restoreState ? { context_restore: restoreState as unknown as SessionWorker["context_restore"] } : {}),
     });
   }
   if (completedAttempt && completedTask) {

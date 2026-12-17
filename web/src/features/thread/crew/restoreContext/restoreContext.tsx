@@ -78,6 +78,8 @@ function stateOf(value: unknown): RestoreState | null {
 }
 
 function numberOrNull(value: unknown): number | null {
+  // Generated u64 fields are typed bigint; JSON delivers numbers. Accept both.
+  if (typeof value === "bigint") return value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null;
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
 }
 

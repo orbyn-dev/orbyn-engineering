@@ -52,6 +52,7 @@
 .crew-restore-action:hover { color: var(--color-text); }
 .crew-restore-inline { padding: 0 12px 8px; }
 .crew-sp-restore { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 0 4px 20px; }
+.crew-sp-restore:empty { display: none; }
 .crew-sp-restore-line { color: var(--color-textSoft); }
 .crew-sp-restore-detail { color: var(--color-textSoft); }
 
