@@ -415,6 +415,39 @@ pub async fn assert_process_reaped(pid: i32, how: &str) {
     panic!("a descendant survived {how}");
 }
 
+/// Runs a shell probe whose command line and environment carry `hunter2`, in its own process
+/// group so the shell and its `sleep` child can be killed together. Killing only the shell leaves
+/// the `sleep` orphaned, which nextest reports as a leaked test process.
+#[cfg(unix)]
+pub fn spawn_proof_probe() -> std::process::Child {
+    use std::os::unix::process::CommandExt;
+    std::process::Command::new("/bin/sh")
+        .args(["-c", "sleep 60; true", "orbyn-proof-probe-hunter2"])
+        .env("ORBYN_PROOF_PROBE", "hunter2")
+        .process_group(0)
+        .spawn()
+        .unwrap()
+}
+
+/// Kills the proof probe's whole process group and reaps its shell, waiting until the group is
+/// gone so no `sleep` child outlives the test.
+#[cfg(unix)]
+pub fn stop_proof_probe(mut probe: std::process::Child) {
+    let group = -(probe.id() as i32);
+    // SAFETY: the probe's own process group, created by `spawn_proof_probe`.
+    unsafe {
+        libc::kill(group, libc::SIGKILL);
+    }
+    let _ = probe.wait();
+    for _ in 0..250 {
+        if unsafe { libc::kill(group, 0) } != 0 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("the proof probe's process group survived its kill");
+}
+
 /// Whether `pid` is a live process, from the task list Windows keeps for all users.
 #[cfg(windows)]
 pub fn process_alive(pid: u32) -> bool {
