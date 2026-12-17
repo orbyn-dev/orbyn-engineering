@@ -157,6 +157,6 @@ mod tests {
             "the newer resume row without last_progress does not hide the hold row"
         );
         assert_eq!(latest.detail["last_progress"]["state"], "needs_person");
-        assert!(found.get("task-2").is_none());
+        assert!(!found.contains_key("task-2"));
     }
 }
