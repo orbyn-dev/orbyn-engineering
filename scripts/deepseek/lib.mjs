@@ -95,6 +95,7 @@ export function readPin(pinPath) {
   requirePinFields(active, name);
   const production = pin?.pins?.production;
   if (production !== null && production !== undefined) requirePinFields(production, "production");
+  requireUpstreamCheck(pin);
   return { pin, active, name, pinPath };
 }
 
@@ -119,6 +120,28 @@ function requirePinFields(pin, name) {
     throw new Error(`deepseek pin: ${name}.toolchain is incomplete.`);
   }
   if (pin.productionQualified === true && !pin.qualifiedAt) throw new Error(`deepseek pin: ${name} is marked qualified without qualifiedAt.`);
+}
+
+function requireDate(value, label) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) {
+    throw new Error(`deepseek pin: ${label} must be a YYYY-MM-DD date.`);
+  }
+}
+
+/** Validates the recorded upstream recheck snapshot; it never changes the active pin. */
+function requireUpstreamCheck(pin) {
+  const check = pin?.upstreamCheck;
+  if (check === undefined) return;
+  if (check === null || typeof check !== "object" || Array.isArray(check)) throw new Error("deepseek pin: upstreamCheck must be an object.");
+  requireDate(check.checkedAt, "upstreamCheck.checkedAt");
+  if (typeof check.latestTag !== "string" || !/^dsh-v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(check.latestTag)) {
+    throw new Error("deepseek pin: upstreamCheck.latestTag is not a dsh release tag.");
+  }
+  requireHex(check.latestTagCommit, 40, "upstreamCheck.latestTagCommit");
+  requireHex(check.master, 40, "upstreamCheck.master");
+  for (const field of ["latestTagDate", "masterDate"]) {
+    if (check[field] !== undefined) requireDate(check[field], `upstreamCheck.${field}`);
+  }
 }
 
 /** SHA-256 of the canonical JSON of the local patch list. */

@@ -73,8 +73,12 @@ Each keeps its own login and license.
   `node scripts/deepseek/verify-runtime.mjs --dir <stage> --smoke` against the staged folder, and
   shipped in the app package. Last upstream recheck (17 Dec 2026): the latest upstream tag is
   `dsh-v0.3.0-rc.3` (`181d6850adc0aee018af2e4d66def7f42f23e3be`, 16 Dec 2026) and `master` is
-  `d87fa15ef2c744cab21b4684eb7bd3d882c36a39`; the shipped candidate pin remains
-  `dsh-v0.3.0-rc.2` until a reviewed upgrade changes the pin and its `upstreamCheck` block.
+  `d87fa15ef2c744cab21b4684eb7bd3d882c36a39` (both 16 Dec 2026); the shipped candidate pin
+  remains `dsh-v0.3.0-rc.2`, and `scripts/deepseek-pin.json` records those recheck refs and
+  dates in its `upstreamCheck` block. A reviewed upgrade changes the pin and that block
+  together. The rc.3 diff changes only package versions in the adapted ACP, compaction,
+  attachment and workflow areas; the telemetry, image-default, context-progress and
+  profile-launcher changes are master-only and need their own review before moving past rc.3.
   **Privacy overlay.** Orbyn launches the runtime with `--profile acp --patch <data-dir>/deepseek/privacy.patch.yml`.
   The overlay is Orbyn-owned, written on every resolve/preflight (atomic, read back, and
   rewritten when missing or altered), and Orbyn fails closed rather than launching without it.
