@@ -190,6 +190,14 @@ impl Core {
         if worker {
             tools.push(restore_plan_tool_spec());
         }
+        if self
+            .store
+            .thread(thread_id)
+            .ok()
+            .is_some_and(|t| self.is_solo_thread(&t))
+        {
+            tools.retain(|spec| spec["name"].as_str() != Some(DELEGATE_TOOL));
+        }
         if !include_legacy_route && let Ok(thread) = self.store.thread(thread_id) {
             let goals = self.goal_lead_allowed(&thread);
             let parallel = self.config.crew_writer_worktrees
@@ -381,7 +389,7 @@ impl Core {
     }
 
     /// Server-created chats (for example, an issue draft) have no provider picker.
-    /// Only a saved Chief can replace that launcher's default. Creation revalidates it.
+    /// Only a saved Ready Chief can replace that launcher's default. Creation revalidates it.
     pub(crate) fn configured_chief_provider(
         &self,
         project_id: &str,
@@ -390,10 +398,7 @@ impl Core {
             return Ok(None);
         }
         let saved = ProjectCrewStore::new(self.store.clone()).profile(project_id)?;
-        if !matches!(
-            saved.state,
-            ProjectCrewProfileState::Ready | ProjectCrewProfileState::Stale
-        ) {
+        if saved.state != ProjectCrewProfileState::Ready {
             return Ok(None);
         }
         let Some(bot) = saved
@@ -413,8 +418,8 @@ impl Core {
         Ok(Some(provider))
     }
 
-    /// Reject stale drafts before creating a checkout. Request options apply
-    /// only when the picker selected the same model as the configured Chief.
+    /// Returns the Chief of Staff's default selection when `engine` matches an
+    /// enabled Chief in a Ready profile, honoring any explicit overrides in `request`.
     pub(crate) async fn new_chief_selection(
         &self,
         project_id: &str,
@@ -433,23 +438,27 @@ impl Core {
             .iter()
             .find(|bot| bot.enabled && is_chief_bot(bot));
         let Some(chief) = chief.filter(|_| profile.state == ProjectCrewProfileState::Ready) else {
-            return Err(CoreError::Invalid(
-                "Review the Chief of Staff configuration in Project Crew before starting a thread."
-                    .into(),
-            ));
+            return Ok(None);
         };
-        // The saved project record (or an inherited global default-roster record) is authoritative,
-        // with the same precedence as every Crew bot run; the legacy fields are only the fallback.
+        // The saved project record (or an inherited global default-roster record) supplies the
+        // Chief's default selection; explicit overrides in `request` take precedence.
         let resolved = self
             .resolve_crew_bot_selection(Some(project_id), chief)
             .await?;
         let provider = resolved.record.provider.clone();
         if !provider_wire_id(&provider).eq_ignore_ascii_case(&provider_wire_id(engine)) {
-            return Err(CoreError::Invalid(format!(
-                "The Chief of Staff uses {provider}. Refresh the new thread before sending."
-            )));
+            return Ok(None);
         }
-        if resolved.ambiguous {
+        let (model, same_model) = match request.and_then(|draft| draft.model.as_deref()) {
+            Some(raw) => {
+                let explicit = selection::explicit_model(Some(raw)).map(str::to_owned);
+                let same = explicit == resolved.model;
+                (explicit, same)
+            }
+            None => (resolved.model.clone(), true),
+        };
+        let explicit_effort = request.and_then(|draft| draft.effort.as_deref());
+        if resolved.ambiguous && same_model && explicit_effort.is_none() {
             let saved = resolved
                 .record
                 .legacy_original
@@ -459,17 +468,27 @@ impl Core {
                 "Choose a model for the Chief of Staff before starting a thread: saved Effort '{saved}' has no unique match offered by '{provider}'."
             )));
         }
-        // Saved v2 options reach the first run; a picker choice for the same model overlays them and
-        // a picker choice for another model drops its options, as before.
-        let mut options = resolved.record.options.clone();
-        if let Some(draft) = request.filter(|draft| {
-            selection::explicit_model(draft.model.as_deref()) == resolved.model.as_deref()
-        }) {
+        let effort = match explicit_effort {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                (!trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("default"))
+                    .then(|| trimmed.to_owned())
+            }
+            None => same_model.then(|| resolved.effort.clone()).flatten(),
+        };
+        // Saved v2 options reach the first run only when keeping the Chief's model;
+        // explicit draft options always apply.
+        let mut options = if same_model {
+            resolved.record.options.clone()
+        } else {
+            Default::default()
+        };
+        if let Some(draft) = request {
             options.extend(draft.options.clone());
         }
         let chosen = ModelSelection {
-            model: resolved.model.clone(),
-            effort: resolved.effort.clone(),
+            model,
+            effort,
             options,
         };
         let catalog = self

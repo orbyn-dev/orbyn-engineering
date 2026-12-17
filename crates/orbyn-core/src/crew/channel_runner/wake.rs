@@ -48,6 +48,15 @@ impl Core {
         transition: WakeTransition,
     ) {
         if let Some(ready) = transition.ready {
+            if self
+                .store
+                .thread(parent_thread_id)
+                .ok()
+                .is_some_and(|t| self.is_solo_thread(&t))
+            {
+                self.persist_crew_wake_state();
+                return;
+            }
             // A pause holds the next wave. The durable attempt history already has
             // these results, and a person's Resume will give the lead a fresh turn.
             let mut goal_prompt = None;

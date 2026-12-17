@@ -10,6 +10,7 @@ mod reuse_effort;
 mod reuse_recovery;
 mod review_gate;
 mod session_plan_sync;
+mod solo_mode;
 mod wake_batches;
 mod wake_parent;
 mod wake_settlement;
@@ -36,6 +37,7 @@ pub(super) use crate::store::{NewProject, NewThread};
 pub(super) use crate::testing::TempDir;
 
 struct StubDriver {
+    id: String,
     models: Vec<ModelInfo>,
 }
 
@@ -43,8 +45,8 @@ struct StubDriver {
 impl EngineDriver for StubDriver {
     fn descriptor(&self) -> EngineDescriptor {
         EngineDescriptor {
-            id: "alpha".into(),
-            name: "Alpha".into(),
+            id: self.id.clone(),
+            name: self.id.clone(),
             tier: EngineTier::Acp,
             capabilities: EngineCapabilities {
                 streaming: true,
@@ -87,9 +89,16 @@ pub(super) fn stub_core(dir: &TempDir, models: Vec<ModelInfo>) -> Arc<Core> {
     config.crew_preview = true;
     config.crew_confine_workers = false;
     let core = Arc::new(Core::open(config).unwrap());
-    core.engines.register(Arc::new(StubDriver { models }));
+    register_stub_engine(&core, "alpha", models);
     core.runs.ensure_crew_bound(&core);
     core
+}
+
+pub(super) fn register_stub_engine(core: &Core, id: &str, models: Vec<ModelInfo>) {
+    core.engines.register(Arc::new(StubDriver {
+        id: id.to_owned(),
+        models,
+    }));
 }
 
 pub(super) fn test_bot(effort: BotEffort) -> CrewBotConfig {

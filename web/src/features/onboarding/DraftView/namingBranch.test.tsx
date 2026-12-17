@@ -40,7 +40,7 @@ beforeEach(() => {
   setCheckout("seed-one");
   vi.mocked(useDraftModelDefaults).mockReturnValue({
     installed: [engine], engine, model: "m", effort: null, loading: false, error: null,
-    explicit: false, choose: () => undefined, reload: () => undefined,
+    explicit: false, overridden: false, choose: () => undefined, reload: () => undefined,
   });
   useWorkspace.setState({
     projects: { data: [{ id: "p-app", name: "Fixture", trusted: true, is_git: true, path: "/fixture/a" } as Project], loading: false, error: null },

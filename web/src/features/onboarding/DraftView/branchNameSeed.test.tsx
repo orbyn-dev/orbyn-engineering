@@ -25,6 +25,7 @@ vi.mock("../useDraftModelDefaults", () => {
       loading: false,
       error: null,
       explicit: false,
+      overridden: false,
       choose: () => undefined,
       reload: () => undefined,
     }),

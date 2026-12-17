@@ -46,13 +46,15 @@ test("an open draft rechecks the saved Chief, even with delegation off, without 
     await page.goto(`${service.page}#/new/${projectId}`);
     await expect(page.locator(".composer-chief")).toHaveAttribute("title", "Chief of Staff");
     await expect(page.getByRole("img", { name: "Chief of Staff" })).toBeVisible();
-    await expect(page.locator(".composer-control").filter({ hasText: /default model.*claude.*high/i })).toBeVisible();
+    await expect(page.locator("[data-model-trigger]")).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
     const text = "@Builder check this once";
     await composer(page).fill(text);
     await configure(service, projectId, "solo");
     await send(page).click();
     await expect(page.getByText(/Chief of Staff settings changed/)).toBeVisible();
-    await expect(page.locator(".composer-control").filter({ hasText: /fake-big.*codex.*xhigh/i })).toBeVisible();
+    await expect(page.locator("[data-model-trigger]").filter({ hasText: /Fake Big/i })).toBeVisible();
+    await expect(page.locator("[data-effort-trigger]")).toHaveAttribute("aria-label", /Effort: (?:Extra high|xhigh)/i);
     await expect(composer(page)).toHaveValue(text);
     expect(posts).toEqual([]);
 
@@ -101,7 +103,8 @@ test("delayed and unavailable Chief reads block sending and keep the draft throu
     expect(posts).toEqual([]);
     offline = false;
     await page.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect(page.locator(".composer-control").filter({ hasText: /fake-big.*codex.*xhigh/i })).toBeVisible();
+    await expect(page.locator("[data-model-trigger]").filter({ hasText: /Fake Big/i })).toBeVisible();
+    await expect(page.locator("[data-effort-trigger]")).toHaveAttribute("aria-label", /Effort: (?:Extra high|xhigh)/i);
     offline = true;
     await send(page).click();
     await expect(page.getByText(/Chief of Staff is unavailable/).first()).toBeVisible();

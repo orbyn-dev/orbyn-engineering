@@ -215,11 +215,13 @@ Workers retain their faces, progress and result events. A worker context link op
 its read-only record, with a link back to the parent for follow-up.
 
 For new project conversations, an enabled Chief in a Ready profile supplies the
-engine, model and effort in both Solo and Team mode. The service refuses a stale
-provider before creating a worktree. Options belong to the same model only. Chief
-selection grants no permissions. Existing threads retain their selections. Scratch
-and unconfigured threads use the chosen engine as standalone Chief. Team delegation
-still requires a Ready profile. Ordinary standalone conversation works without one.
+default engine, model and effort when unspecified in both Solo and Team mode, while
+explicit user overrides in the draft composer (`engine`, `model`, `effort`,
+`options`) are honored (matching active threads). Chief's default effort carries
+only when keeping Chief's model. Chief selection grants no permissions. Existing
+threads retain their selections. Scratch, unconfigured and stale-profile threads
+allow Solo thread creation and conversation with the user's chosen engine, while
+Team delegation still requires a Ready profile.
 
 Issue and pull request conversations use the same Chief selection. Scheduled
 tasks, webhook deliveries and review guide generation keep their own engine and

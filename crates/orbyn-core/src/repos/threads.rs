@@ -11,7 +11,7 @@ use orbyn_contracts::{
     AddThreadRepo, CreateThread, StartThreadInput, TaskFolder, Thread, ThreadRepo, UpdateThread,
 };
 use serde_json::json;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// A repository a thread will use, checked: its folder is a trusted, finished Git repository.
@@ -291,8 +291,20 @@ impl Core {
                 n += 1;
             }
         }
-        // Reject a stale draft before creating any of its repository worktrees.
-        self.new_chief_selection(&project.id, &input.engine, None)
+        let request = CreateThread {
+            project_id: Some(project.id.clone()),
+            engine: input.engine.clone(),
+            model: input.model.clone(),
+            title: None,
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: input.effort.clone(),
+            options: input.options.clone(),
+            branch_name_seed: None,
+        };
+        // Validate Chief default/override selection before creating any of its repository worktrees.
+        self.new_chief_selection(&project.id, &input.engine, Some(&request))
             .await?;
         let driver = self.engines.driver(&input.engine)?;
         self.check_engine_enabled(&input.engine, &project.id)?;
@@ -341,18 +353,6 @@ impl Core {
             }
             made.push((repo.path.clone(), worktree));
         }
-        let request = CreateThread {
-            project_id: Some(project.id.clone()),
-            engine: input.engine.clone(),
-            model: input.model.clone(),
-            title: None,
-            worktree: None,
-            skill_profile: None,
-            base_branch: None,
-            effort: None,
-            options: BTreeMap::new(),
-            branch_name_seed: None,
-        };
         let thread = match self
             .create_thread_in(
                 request,

@@ -79,6 +79,8 @@ fn start_input(repos: &[(&str, &str)]) -> orbyn_contracts::StartThreadInput {
         permission_mode: orbyn_contracts::PermissionMode::Supervised,
         message: None,
         branch_name: None,
+        effort: None,
+        options: std::collections::BTreeMap::new(),
     }
 }
 

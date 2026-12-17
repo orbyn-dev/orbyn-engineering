@@ -405,3 +405,52 @@ it("deletes the half-started thread when routing the first message admits it but
     started.mockRestore();
   }
 });
+
+it("forwards selectedEngine to preflightCheck and forwards effort and options to startThread and startRun", async () => {
+  const mock = createReposMock();
+  setReposApi(mock);
+  const preflightCheck = vi.fn(async () => null);
+  const startRun = vi.spyOn(api, "startRun").mockResolvedValue({ id: "run-1" } as Awaited<ReturnType<typeof api.startRun>>);
+  try {
+    render(
+      <NewThreadDialog
+        projectId="p1"
+        projectName="orbyn"
+        start={{ engine: "codex", model: "gpt-5", effort: "off", options: { service_tier: "priority" }, permission_mode: "auto_edits" }}
+        engineControl={<button type="button">Codex · GPT-5</button>}
+        permissionControl={<button type="button">Auto-accept edits</button>}
+        crew={{
+          crewEnabled: true,
+          blockedMessage: "",
+          modeToggle: null,
+          setupBanner: null,
+          isBlockedFor: () => false,
+          preflightCheck,
+          rememberForThread: () => {},
+          routeChannelPost: async () => "admit",
+        }}
+        onClose={() => {}}
+      />,
+    );
+    const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
+    await within(dialog).findAllByRole("checkbox");
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "First message" }), "Fix login");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
+
+    await waitFor(() => expect(startRun).toHaveBeenCalledTimes(1));
+    expect(preflightCheck).toHaveBeenCalledWith("Fix login", false, "codex");
+    expect(mock.starts).toEqual([{
+      engine: "codex",
+      model: "gpt-5",
+      effort: "off",
+      options: { service_tier: "priority" },
+      permission_mode: "auto_edits",
+    }]);
+    expect(startRun).toHaveBeenCalledWith(expect.any(String), "Fix login", [], {
+      effort: "off",
+      options: { service_tier: "priority" },
+    });
+  } finally {
+    startRun.mockRestore();
+  }
+});

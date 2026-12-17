@@ -21,7 +21,7 @@ export interface NewThreadCrewControls {
   modeToggle: ReactNode;
   setupBanner: ReactNode;
   isBlockedFor: (text: string) => boolean;
-  preflightCheck: (text: string, hasAttachments: boolean) => Promise<string | null>;
+  preflightCheck: (text: string, hasAttachments: boolean, selectedEngine?: string) => Promise<string | null>;
   rememberForThread: (threadId: string) => void;
   routeChannelPost: (
     threadId: string,
@@ -84,8 +84,8 @@ const isBranchFailure = (failure: unknown): failure is ApiFailure =>
 export function NewThreadDialog({ projectId, projectName, start, engineControl, permissionControl, crew, note, onClose }: {
   projectId: string;
   projectName: string;
-  /** The engine, model and permission the thread starts with, as the host's pickers hold them right now. */
-  start: Pick<StartThreadInput, "engine" | "model" | "permission_mode">;
+  /** The engine, model, effort, options and permission the thread starts with, as the host's pickers hold them right now. */
+  start: Pick<StartThreadInput, "engine" | "model" | "effort" | "options" | "permission_mode">;
   engineControl: ReactNode;
   permissionControl: ReactNode;
   crew?: NewThreadCrewControls;
@@ -158,7 +158,7 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
         const message = messageText.trim();
         const routeViaCrew = Boolean(crew?.crewEnabled && message !== "");
         if (crew?.crewEnabled) {
-          const preBlock = await crew.preflightCheck(message, false);
+          const preBlock = await crew.preflightCheck(message, false, start.engine);
           if (preBlock) throw new ApiFailure("setup_gate", preBlock, 409);
         }
         const thread = await reposApi().startThread(projectId, {
@@ -182,7 +182,13 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
               throw new ApiFailure("setup_gate", routeError ?? crew.blockedMessage, 409);
             }
             if (outcome === "admit") {
-              const run = await api.startRun(thread.id, message, []);
+              const runTurn = {
+                ...(start.effort ? { effort: start.effort } : {}),
+                ...(start.options && Object.keys(start.options).length > 0 ? { options: start.options } : {}),
+              };
+              const run = Object.keys(runTurn).length > 0
+                ? await api.startRun(thread.id, message, [], runTurn)
+                : await api.startRun(thread.id, message, []);
               useThreadLogs.getState().addPrompt(thread.id, { runId: run.id, text: message });
             }
           } catch (failure) {
