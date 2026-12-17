@@ -9,6 +9,7 @@ use super::session_context::SessionContext;
 use super::session_monitoring::SessionMonitoringRecord;
 use super::session_plan_recovery::SessionPlanRecovery;
 use super::session_skill_inventory::SessionSkillInventory;
+use super::session_stats::{SessionDurableProgress, SessionStats};
 use crate::crew::profile::CrewBotRole;
 
 wire! {
@@ -57,6 +58,12 @@ pub struct ThreadSessionView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub skill_inventory: Option<SessionSkillInventory>,
+    /// The selected thread's own recorded session stats: usage-derived counts/rates and the
+    /// effective model/effort from its latest `engine.selection`. Readings stay absent when
+    /// unknown; this never borrows a worker's or parent's numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub stats: Option<SessionStats>,
 }
 }
 
@@ -358,6 +365,15 @@ pub struct SessionWorker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub plan_recovery: Option<SessionPlanRecovery>,
+    /// The latest persisted durable progress for this worker's linked task (resume/hold audit
+    /// row), when one was recorded; absent otherwise, never synthesized.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub progress: Option<SessionDurableProgress>,
+    /// This worker's own thread's recorded stats; absent when the worker has no thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub stats: Option<SessionStats>,
 }
 }
 
@@ -412,6 +428,11 @@ pub struct SessionTask {
     pub acceptance_checks: Vec<String>,
     #[serde(default)]
     pub attempts: Vec<SessionAttempt>,
+    /// The latest persisted durable progress for this task (resume/hold audit row), when one
+    /// was recorded; absent otherwise, never synthesized.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub progress: Option<SessionDurableProgress>,
 }
 }
 

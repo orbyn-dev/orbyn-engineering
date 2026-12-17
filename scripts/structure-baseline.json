@@ -311,8 +311,9 @@
     "web/tools/pr-preview/catalog.mjs": 1653
   },
   "folders": {
-    "crates/orbyn-contracts/src/crew/channel": 16,
+    "crates/orbyn-contracts/src/crew/channel": 17,
     "crates/orbyn-core/src/agents/usage": 19,
+    "crates/orbyn-core/src/crew/session_view": 17,
     "desktop/src-tauri/src": 21,
     "desktop/src-tauri/src/snapshot": 16,
     "scripts": 62,

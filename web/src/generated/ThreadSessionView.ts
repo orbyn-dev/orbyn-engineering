@@ -7,6 +7,7 @@ import type { SessionMonitoringRecord } from "./SessionMonitoringRecord";
 import type { SessionNotice } from "./SessionNotice";
 import type { SessionQuestion } from "./SessionQuestion";
 import type { SessionSkillInventory } from "./SessionSkillInventory";
+import type { SessionStats } from "./SessionStats";
 import type { SessionTask } from "./SessionTask";
 import type { SessionWorker } from "./SessionWorker";
 
@@ -48,4 +49,10 @@ monitoring?: Array<SessionMonitoringRecord> | null,
  * `origin:name` identities, omitted counts and completeness; never a skill body or description.
  * Workers keep their own pins and normally have no such event.
  */
-skill_inventory?: SessionSkillInventory | null, };
+skill_inventory?: SessionSkillInventory | null, 
+/**
+ * The selected thread's own recorded session stats: usage-derived counts/rates and the
+ * effective model/effort from its latest `engine.selection`. Readings stay absent when
+ * unknown; this never borrows a worker's or parent's numbers.
+ */
+stats?: SessionStats | null, };
