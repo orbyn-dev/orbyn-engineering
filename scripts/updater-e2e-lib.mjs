@@ -121,3 +121,19 @@ export function namesVersion(text, version) {
   if (wanted.some((part, index) => reported[index] !== part)) return false;
   return reported.slice(wanted.length).every((part) => part === 0);
 }
+
+/**
+ * The sandbox ORBYN_* variables an elevated NSIS relaunch must inherit.
+ *
+ * An elevated NSIS installer restarts the app through CreateProcessWithTokenW with a NULL
+ * environment, which Windows builds from the user profile instead of this process. The harness
+ * writes these values to the user profile for the case (and restores them afterwards); every
+ * other variable is left to the real profile.
+ */
+export function relaunchUserEnv(environment) {
+  const set = {};
+  for (const [name, value] of Object.entries(environment ?? {})) {
+    if (name.startsWith("ORBYN_") && typeof value === "string") set[name] = value;
+  }
+  return set;
+}
