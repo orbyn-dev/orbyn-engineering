@@ -46,6 +46,7 @@ import type {
   EngineLimits,
   EngineModels,
   EngineStatus,
+  ModelInfo,
   EngineTools,
   InstanceSecretStatus,
   KeybindingsView,
@@ -161,6 +162,9 @@ export const engineEndpoints = {
     request<EngineStatus[]>("GET", "/api/engines", undefined, signal),
   models: (engine: string, signal?: AbortSignal, refresh = false) =>
     request<EngineModels>("GET", `/api/engines/${q(engine)}/models${refresh ? "?refresh=true" : ""}`, undefined, signal),
+  /** Replaces one account's ordered favourite model IDs (empty clears) and returns the saved readback. */
+  setModelFavorites: (engine: string, favorites: string[]) =>
+    request<{ engine: string; favorites: string[]; models?: ModelInfo[] }>("PUT", `/api/engines/${q(engine)}/models/favorites`, { favorites }),
   /** The engine control matrix: what each engine truthfully supports for model, reasoning and billing. */
   capabilities: (signal?: AbortSignal) =>
     request<EngineControlMatrix>("GET", "/api/engines/capabilities", undefined, signal),

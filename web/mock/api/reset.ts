@@ -288,5 +288,10 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
       if (next === "providers-binding") {
         for (const seed of WORKSPACE_BINDING_SECRETS) for (const key of seed.keys) seedInstanceSecret(ctx, seed.instance, key);
       }
+      // Round-23 favourites: per-account seeds; every other scenario starts with none saved.
+      if (next === "providers-models-favourites") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { codex: ["gpt-6-astra", "atlas-custom-1", "custom:atlas-codex"] } };
+      else if (next === "providers-models-favourites-error") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { codex: ["gpt-6-astra"] } };
+      else if (next === "providers-models-favourites-accounts") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { opencode_work: ["atlas-coder-2"], opencode_personal: ["atlas-mini"] } };
+      else if (next === "providers-models-favourites-empty") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: {} };
     }
 }
