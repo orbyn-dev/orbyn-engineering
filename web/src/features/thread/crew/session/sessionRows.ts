@@ -4,8 +4,8 @@ import type { SessionPlanItem } from "../../../../generated/SessionPlanItem";
 import type { SessionTask } from "../../../../generated/SessionTask";
 import type { SessionWorker } from "../../../../generated/SessionWorker";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
-import { sessionDurableProgressOf, sessionStatsOf } from "./sessionProgress";
-import type { SessionDurableProgress, SessionStatsView } from "./sessionProgressTypes";
+import { sessionDurableProgressOf, sessionStatsOf } from "./progress/sessionProgress";
+import type { SessionDurableProgress, SessionStatsView } from "./progress/sessionProgressTypes";
 import {
   elapsedSince,
   formatElapsedMs,

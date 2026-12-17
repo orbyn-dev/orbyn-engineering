@@ -4,7 +4,7 @@ import { crewRound15Frames } from "./crewRound15Frames.mjs";
 import { crewRound16Frames } from "./crewRound16Frames.mjs";
 import { crewWorkflowFrames } from "./crewWorkflowFrames.mjs";
 import { crewCompactionFrames } from "./crewCompactionFrames.mjs";
-import { crewSessionProgressFrames } from "./crewSessionProgressFrames.mjs";
+import { crewSessionProgressFrames } from "./frames/crewSessionProgressFrames.mjs";
 import { providerFrames } from "./providerFrames.mjs";
 
 export const workspaceFrames = {

@@ -8,7 +8,7 @@ import {
   sessionSpeedLabel,
   sessionStatsOf,
   sessionStatsRows,
-} from "../sessionProgress";
+} from "../progress/sessionProgress";
 
 const progress = (over: Record<string, unknown> = {}) => ({
   at: "2026-12-16T10:58:00Z", source: "crew.task.restart_stopped", state: "needs_person", attempts: 2,

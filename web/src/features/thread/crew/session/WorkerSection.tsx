@@ -8,8 +8,8 @@ import {
   workerGroupLabel,
 } from "./sessionFormat";
 import { planRecoveryDetailLines, planRecoveryRowLine } from "./sessionNotices";
-import { durableProgressCopy } from "./sessionProgress";
-import { SessionStatsGrid } from "./SessionStatsGrid";
+import { durableProgressCopy } from "./progress/sessionProgress";
+import { SessionStatsGrid } from "./progress/SessionStatsGrid";
 import type { WorkerRow } from "./sessionRows";
 
 const GROUP_TONE: Record<string, string> = {

@@ -3,7 +3,7 @@ import type { SessionDeliverable } from "../../../../generated/SessionDeliverabl
 import type { SessionTask } from "../../../../generated/SessionTask";
 import { TaskDeliverables } from "../deliverables/TaskDeliverables";
 import { taskDetailModel } from "./sessionNotices";
-import { durableProgressCopy, sessionDurableProgressOf } from "./sessionProgress";
+import { durableProgressCopy, sessionDurableProgressOf } from "./progress/sessionProgress";
 import type { TaskRow } from "./sessionRows";
 
 const TONE_DOT: Record<string, string> = {

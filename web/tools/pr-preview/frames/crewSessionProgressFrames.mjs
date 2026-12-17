@@ -1,6 +1,6 @@
 // DEVELOPMENT ONLY. Round-21 S10/S4 session progress frames: worker detail durable progress + stats (present),
 // absent/Unknown, crash-loop held progress, and narrow. Uses the existing crew-goals/crew/crew-crash-loop scenarios.
-import { click } from "./crewSessionFrames.mjs";
+import { click } from "../crewSessionFrames.mjs";
 
 const focusWorker = (text) => ({ do: "focus", selector: ".crew-sp-row", text });
 // Focus (not hover) opens the detail, so after scrolling the panel the detail stays open; progress and

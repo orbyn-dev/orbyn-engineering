@@ -37,8 +37,8 @@ import {
 import type { SectionKey } from "./sessionTypes";
 import { sessionMonitoringOf } from "./sessionTypes";
 import { TaskSection } from "./TaskSection";
-import { sessionStatsOf } from "./sessionProgress";
-import { SessionStatsGrid } from "./SessionStatsGrid";
+import { sessionStatsOf } from "./progress/sessionProgress";
+import { SessionStatsGrid } from "./progress/SessionStatsGrid";
 import { useThreadSessionView } from "./useThreadSessionView";
 import { WorkerSection } from "./WorkerSection";
 import "./sessionPanel.css";

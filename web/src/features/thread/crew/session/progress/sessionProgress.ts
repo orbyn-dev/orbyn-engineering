@@ -1,5 +1,5 @@
 /** Round-21 S10/S4: defensive readers and honest display copy for durable progress and session stats. */
-import { shortClock } from "./sessionFormat";
+import { shortClock } from "../sessionFormat";
 import type { SessionDurableProgress, SessionProgressCheckpoint, SessionStatsView } from "./sessionProgressTypes";
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

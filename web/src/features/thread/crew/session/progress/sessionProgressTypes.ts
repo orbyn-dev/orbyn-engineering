@@ -1,9 +1,9 @@
 /** Round-21 S10/S4 wire types (W10 generated) and the UI-normalized stats view. */
-import type { SessionStats } from "../../../../generated/SessionStats";
+import type { SessionStats } from "../../../../../generated/SessionStats";
 
-export type { SessionDurableProgress } from "../../../../generated/SessionDurableProgress";
-export type { SessionProgressCheckpoint } from "../../../../generated/SessionProgressCheckpoint";
-export type { SessionStats } from "../../../../generated/SessionStats";
+export type { SessionDurableProgress } from "../../../../../generated/SessionDurableProgress";
+export type { SessionProgressCheckpoint } from "../../../../../generated/SessionProgressCheckpoint";
+export type { SessionStats } from "../../../../../generated/SessionStats";
 
 /**
  * The subset of `SessionStats` the S10/S4 bars read; cache token sums are not shown here and stay

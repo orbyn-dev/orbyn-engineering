@@ -3,7 +3,7 @@ import type { SessionNotice } from "../../../../generated/SessionNotice";
 import type { SessionTask } from "../../../../generated/SessionTask";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
 import { shortClock, workerNameOf } from "./sessionFormat";
-import { durableProgressSummary, sessionDurableProgressOf } from "./sessionProgress";
+import { durableProgressSummary, sessionDurableProgressOf } from "./progress/sessionProgress";
 import {
   attemptRowsOf,
   blockedByLabels,
