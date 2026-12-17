@@ -77,27 +77,38 @@ Each keeps its own login and license.
   `dsh-v0.3.0-rc.4`, and `scripts/deepseek-pin.json` records those recheck refs and dates in
   its `upstreamCheck` block. The rc.4 diff changes only package versions (450
   `package.json` bumps) and the optional Bash `description` backport (Bash tool/terminal-card
-  model, READMEs, tests and a session snapshot; 12 non-package files); no toolchain, lockfile,
-  telemetry/privacy, persistence-format or native-dependency changes. Master was re-reviewed on
-  18 Dec 2026 at `9e7a0955…` (73 commits, 2,456 files past the round-24-reviewed
-  `d87fa15e…`): its changes are master-only and deferred — the exec-host allowed-hosts policy
-  and remote workspaces (new `@deepseek-ai/dsh-exec-host-policy`, worktree refusal, upgrade
-  guides), connectors MCP import, plugin-manager/client UI and remote refs, a Host/Client
-  TypeScript project refactor, `llm-pi-ai` and lockfile changes (+197/−519), and
-  telemetry/privacy-adjacent paths. The master base `cordis.patch.yml` also drops the
-  `workflow-ptc` and `tool-workflow` rows (base at `d87fa15e…` is `c05381db…`, at `9e7a0955…`
-  `7720af1f…`; rc.3 and rc.4 share `846fdee7…`); because `base` is included in the ACP profile,
-  that is an ACP-visible tool-row change at master, not in rc.4, and must be re-checked before
-  moving past rc.4. None of them changes the adapted ACP bridge code, the `compaction/*` rows or
-  the local session-log format; they need their own reviewed upgrade before moving past rc.4.
+  model, READMEs, tests and a session snapshot whose arguments only changed; v4 format intact;
+  12 non-package files); no toolchain, lockfile, telemetry/privacy, persistence-format or
+  native-dependency changes. Master was re-reviewed on 18 Dec 2026 at `9e7a0955…` (73 commits,
+  58 non-merge; 2,456 files, +30,570/−45,958 past the round-24-reviewed `d87fa15e…`): most of
+  the delta is non-behavioral (module-comment scan, rc.4 sync/package bumps, snapshots/docs/tests).
+  Master-only and deferred: **ACP-visible** — base `cordis.patch.yml` drops the `workflow-ptc`
+  and `tool-workflow` rows and the system prompt loses `workflow`/`ralph`; old logs keep
+  `tool-workflow/*` via `retired-events.ts`, while the ACP bridge and `acp-app/cordis.patch.yml`
+  are unchanged (ACP packages only version bumps; ACP snapshots change prompt/tool rows only).
+  Base SHA-256 is `c05381db…` at `d87fa15e…` and `7720af1f…` at `9e7a0955…` (rc.3 and rc.4
+  share `846fdee7…`; git blob SHA-1 `66231d94…`→`d137ce7a…`), because `base` is included in
+  the ACP profile. **Non-ACP:** exec-host allowed-hosts policy and remote workspaces (new
+  experimental `dsh-exec-host-policy`, not in base/ACP, local-only default; upgrade guides),
+  connectors MCP import (optional UI), plugin-manager/client UI, remote `@` refs, Host/Client
+  TypeScript project refactor, `llm-pi-ai` comment/metadata only, lockfile workspace-link
+  churn (+197/−519; added `exec-host-policy`, removed workflow/Ralph; no external runtime deps
+  observed), and the `session/page`→`session/events` Remote API change (web/SDK/LiveShare; not
+  ACP). No ACP bridge, `compaction/*` row, session format v4, persistence schema,
+  auth/credential/sandbox-policy or telemetry-default change; none blocks rc.4, but moving past
+  rc.4 or stable needs the ACP workflow-removal + retired-workflow/compaction rehearsal,
+  remote-workspace/exec-host policy guard, overlay re-check and clean master builds.
   **Privacy overlay.** Orbyn launches the runtime with `--profile acp --patch <data-dir>/deepseek/privacy.patch.yml`.
   The overlay is Orbyn-owned, written on every resolve/preflight (atomic, read back, and
   rewritten when missing or altered), and Orbyn fails closed rather than launching without it.
   It disables upstream's default-on `session-log-deepseek` upload (`enabled: false`) and
   `session-telemetry-otel` (`disabled: true`); the shipped ACP profile is otherwise intact, and
-  `DSH_TELEMETRY_DISABLED` is not relied on (at rc.4 it covers OTel only). Master adds
-  `DSH_TELEMETRY_MODE` defaults (`FEEDBACK,PRODUCT`) and product-analytics rows outside
-  the ACP profile, which a reviewed upgrade past rc.4 must re-check. The overlay sits
+  `DSH_TELEMETRY_DISABLED` is not relied on (at rc.4 it covers OTel only). Master (already at
+  `d87fa15e…`, not new in the 73-commit delta) moves the base telemetry mode to static
+  `FEEDBACK_ONLY` with launcher-applied `DSH_TELEMETRY_MODE` and adds product analytics outside
+  the ACP profile; the base telemetry rows/ids (`session-log-deepseek`,
+  `session-telemetry-otel`) are unchanged, so the overlay still applies and must be re-checked
+  before moving past rc.4. The overlay sits
   outside the profile snapshot, so rollback and profile cleanup never remove or restore it.
   **Compaction counts.** DSH logs `compaction/summary` and `compaction/prune` only to its
   local session log under `$DSH_HOME/sessions`; the ACP bridge forwards no compaction
