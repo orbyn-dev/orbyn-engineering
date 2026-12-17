@@ -269,6 +269,7 @@ async fn an_approved_local_skill_is_found_and_loaded_through_the_mcp_tools() {
             "original_bytes",
             "original_digest",
             "pinned",
+            "selection_basis",
             "skill_id",
             "source",
             "truncated",
@@ -276,6 +277,11 @@ async fn an_approved_local_skill_is_found_and_loaded_through_the_mcp_tools() {
         .into_iter()
         .collect(),
         "{receipt}"
+    );
+    assert_eq!(receipt["selection_basis"], "optional_discovery");
+    assert!(
+        receipt.get("purpose").is_none(),
+        "no purpose was given for this load"
     );
     let written = std::fs::read(
         dir.path()

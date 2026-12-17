@@ -338,7 +338,7 @@ mod tests {
                 "omitted": ["docs/skip.md"]
             },
             "context_sent": true,
-            "after_compaction": index % 2 == 0,
+            "after_compaction": index.is_multiple_of(2),
             "restore": { "required_restored": ["instructions", "worker_plan"] }
         })
     }
