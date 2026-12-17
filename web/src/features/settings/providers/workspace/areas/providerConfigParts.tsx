@@ -110,3 +110,101 @@ export function ConfigRulesCallouts({ onOpenStates, onOpenShared }: { onOpenStat
     </>
   );
 }
+
+/** Round-22 B2: Codex config ownership copy (W10 `ProviderConfigView` shared/read-only fields) and classification. */
+export const OWNERSHIP_COPY = {
+  SHARED_BASE: "This is the shared Codex config used by Codex connections without their own isolated home. Edits here can change those other connections.",
+  SHARED_FALLBACK: "This connection's own Codex home could not be isolated; this is the shared Codex config, so Orbyn will not edit it here to avoid changing other Codex connections.",
+  ISOLATED: "This connection has its own isolated Codex home; edits here do not change the shared Codex config or other Codex connections.",
+  UNREADABLE: "Codex admin requirements exist but could not be read, so Orbyn cannot tell whether they lock these values. Edits are refused until they can be read.",
+  LOCK_SOURCE: "Codex admin requirements",
+} as const;
+
+export type ConfigOwnershipView = ProviderConfigView & {
+  shared?: boolean;
+  shared_warning?: string | null;
+  read_only?: boolean;
+  read_only_reason?: string | null;
+  locks_unknown?: boolean;
+};
+
+export interface OwnershipLockedKey {
+  key: string;
+  label: string;
+  lockedBy: string;
+  lockedValue: string | null;
+  reason: string;
+}
+
+export interface ConfigOwnershipCopy {
+  /** True only when a Codex view carries B2 fields or ownership notes; legacy Codex views keep the old editor. */
+  relevant: boolean;
+  state: "shared" | "readonly" | "fallback" | "isolated" | null;
+  shared: boolean | undefined;
+  sharedWarning: string | null;
+  sharedFallback: boolean;
+  readOnly: boolean;
+  readOnlyReason: string | null;
+  locksUnknown: boolean;
+  lockedKeys: OwnershipLockedKey[];
+  managedDefaultsNotes: string[];
+  noLocalNotes: string[];
+  cloudNotes: string[];
+  isolatedNote: string | null;
+  otherNotes: string[];
+}
+
+const nonEmpty = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
+/** W10 keeps markdown backticks in backend strings; the UI renders plain text (W10/W6 agreement). */
+export const stripBackticks = (value: string): string => value.replace(/`/g, "");
+const plain = (value: string | null): string | null => (value === null ? null : stripBackticks(value));
+
+/** Honest Codex ownership state from W10 fields; older payloads without B2 fields keep the existing editor unchanged. */
+export function configOwnershipOf(view: ProviderConfigView, isCodex: boolean): ConfigOwnershipCopy {
+  const raw = view as ConfigOwnershipView;
+  const shared = typeof raw.shared === "boolean" ? raw.shared : undefined;
+  const locksUnknown = raw.locks_unknown === true;
+  const readOnly = raw.read_only === true || locksUnknown;
+  const notes = Array.isArray(view.notes) ? view.notes.filter((note): note is string => typeof note === "string" && note.trim() !== "") : [];
+  const unreadable = plain(nonEmpty(raw.read_only_reason));
+  const warningRaw = plain(nonEmpty(raw.shared_warning));
+  const sharedFallback = isCodex && readOnly && shared === true && !locksUnknown
+    && (unreadable === null || unreadable === OWNERSHIP_COPY.SHARED_FALLBACK || warningRaw === OWNERSHIP_COPY.SHARED_FALLBACK);
+  const readOnlyReason = readOnly
+    ? unreadable ?? (locksUnknown ? OWNERSHIP_COPY.UNREADABLE : sharedFallback ? OWNERSHIP_COPY.SHARED_FALLBACK : null)
+    : null;
+  const sharedWarning = isCodex
+    ? warningRaw ?? (shared === true ? (sharedFallback ? OWNERSHIP_COPY.SHARED_FALLBACK : OWNERSHIP_COPY.SHARED_BASE) : null)
+    : null;
+  const lockedByFallback = notes.find((note) => /^Codex admin requirements lock /.test(note)) ? OWNERSHIP_COPY.LOCK_SOURCE : null;
+  const lockedKeys: OwnershipLockedKey[] = readOnly || !isCodex ? [] : view.managed_keys.flatMap((entry) => {
+    const value = view.values.find((candidate) => candidate.key === entry.key);
+    if (entry.editable && value?.locked_value === undefined && value?.locked_by === undefined) return [];
+    const lockedBy = stripBackticks(nonEmpty(value?.locked_by) ?? lockedByFallback ?? OWNERSHIP_COPY.LOCK_SOURCE);
+    return [{
+      key: entry.key,
+      label: entry.label,
+      lockedBy,
+      lockedValue: value?.locked_value ?? null,
+      reason: `${lockedBy} lock ${entry.key}. Orbyn cannot change it here.`,
+    }];
+  });
+  const managedDefaultsNotes: string[] = [];
+  const noLocalNotes: string[] = [];
+  const cloudNotes: string[] = [];
+  const otherNotes: string[] = [];
+  let isolatedNote: string | null = null;
+  for (const rawNote of notes) {
+    const note = stripBackticks(rawNote);
+    if (/new-thread defaults:|managed defaults:/.test(note)) managedDefaultsNotes.push(note);
+    else if (/No local Codex admin requirements/.test(note)) noLocalNotes.push(note);
+    else if (/Cloud-managed or macOS MDM/.test(note)) cloudNotes.push(note);
+    else if (/own isolated Codex home/.test(note)) isolatedNote = note;
+    else if (note === readOnlyReason || (locksUnknown && /could not be read/.test(note))) continue;
+    else otherNotes.push(note);
+  }
+  const relevant = isCodex && (shared === true || raw.read_only === true || locksUnknown || warningRaw !== null || unreadable !== null
+    || lockedKeys.length > 0 || managedDefaultsNotes.length > 0 || noLocalNotes.length > 0 || cloudNotes.length > 0 || isolatedNote !== null);
+  const state = !relevant ? null : sharedFallback ? "fallback" : readOnly ? "readonly" : shared === true ? "shared" : shared === false ? "isolated" : null;
+  return { relevant, state, shared, sharedWarning, sharedFallback, readOnly, readOnlyReason, locksUnknown, lockedKeys, managedDefaultsNotes, noLocalNotes, cloudNotes, isolatedNote, otherNotes };
+}

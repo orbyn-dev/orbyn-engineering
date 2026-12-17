@@ -14,7 +14,8 @@ import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { familyOf, shortenHome } from "../providerWorkspaceData";
 import { useDraftValue } from "../state/providerDrafts";
 import type { MatrixEntry } from "../providerWorkspaceData";
-import { ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, editsFor, initialFor, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
+import { ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, configOwnershipOf, editsFor, sourceSummary, type ConfigConflict, type ConfigNotice, type ConfigOwnershipView } from "./providerConfigParts";
+import { ConfigOwnershipCallouts, ConfigOwnershipEditBox, ConfigOwnershipNotes, ownershipFacts } from "./providerConfigOwnershipUi";
 import {
   PreviousVersionBox, RestoreConfirmDialog, priorVersionFact, restoreFact, useConfigRestore,
 } from "./providerConfigRestore";
@@ -27,9 +28,11 @@ export interface ConfigAreaProps {
   onOpenShared(): void;
 }
 
-const ANTIGRAVITY_CONFIG: ProviderConfigView = {
+const ANTIGRAVITY_CONFIG: ConfigOwnershipView = {
   engine: "antigravity",
   supported: false,
+  shared: false,
+  read_only: false,
   exists: true,
   managed_keys: [],
   values: [],
@@ -44,6 +47,7 @@ const ANTIGRAVITY_CONFIG: ProviderConfigView = {
 
 export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: ConfigAreaProps) {
   const family = familyOf(engine);
+  const isCodex = family === "codex";
   // Antigravity's `/config` path is its own setup route (auth method, project, location); profile ownership is not served there.
   const isAntigravity = family === "antigravity";
   const connections = engines.filter((entry) => entry.instance_of === family);
@@ -73,8 +77,10 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
     setConfigNotice(null);
   }, [target]);
 
+  const configOwnership = view ? configOwnershipOf(view, isCodex) : null;
+  const readOnlyConfig = configOwnership?.readOnly === true;
   const supported = view?.supported === true;
-  const editing = supported && ownership === "edit";
+  const editing = supported && ownership === "edit" && !readOnlyConfig;
   const pendingEdits = view ? editsFor(view, drafts) : [];
   const pendingCount = pendingEdits.length;
   const fileLabel = view?.path ? shortenHome(view.path) : view?.format ?? "profile";
@@ -107,6 +113,18 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   const reportFailure = (failure: unknown, fallbackTitle: string) => {
     const apiFailure = describeFailure(failure);
     if (apiFailure.code === "config_conflict") return null;
+    // Round-22 B2: a stale editable view may still reach the service; it refuses with 409 and writes nothing.
+    // Surface the service's reason, re-read so the editor becomes read-only, and keep the failed action unpinned.
+    if (apiFailure.code === "config_read_only" || apiFailure.code === "config_locks_unknown") {
+      setConfigNotice({ tone: "alert", title: "Read-only · nothing was written", text: apiFailure.message });
+      void config.reload();
+      return apiFailure;
+    }
+    if (apiFailure.code === "config_locked") {
+      setConfigNotice({ tone: "alert", title: "Locked key · nothing was written", text: apiFailure.message });
+      void config.reload();
+      return apiFailure;
+    }
     setConfigNotice({ tone: "alert", title: fallbackTitle, text: apiFailure.message });
     return apiFailure;
   };
@@ -261,6 +279,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   };
 
   const changeOwnership = (next: "orbyn" | "edit") => {
+    if (next === "edit" && readOnlyConfig) return;
     setOwnership(next);
     if (next === "orbyn") clearDrafts();
     setConfigNotice(null);
@@ -287,9 +306,15 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   const openNote = "Opening a file in an editor isn't available from this service yet; the profile path is shown above.";
   const unsupported = view.unsupported;
   const changedKeys = conflict ? (conflict.reset ? view.managed_keys.map((entry) => entry.key) : conflict.pending.map((edit) => edit.key)) : [];
-
+  const own = configOwnership ?? configOwnershipOf(view, isCodex);
+  const readOnly = own.readOnly;
+  const lockedList = own.lockedKeys.map((entry) => entry.key).join(", ");
+  const facts = ownershipFacts(view, own, editing, lockedList, [
+    ["Effective source", sourceSummary(view)],
+    ["Profile path", view.path ? shortenHome(view.path) : unsupported?.reopen_hint ?? "Not reported by the service"],
+  ]);
   return (
-    <div className="pw-config">
+    <div className="pw-config" data-config-ownership={own.state ?? undefined}>
       {targets.length > 1 ? (
         <div className="pw-inline-form">
           <label className="pw-field" htmlFor="pw-config-target">
@@ -305,12 +330,15 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         <span>Profile path <b>{view.path ? shortenHome(view.path) : unsupported?.reopen_hint ?? "Not reported by the service"}</b></span>
         <span>Config editing <b>{view.supported ? "Supported profile · preview and validate available" : "Unsupported · provider's own configuration"}</b></span>
       </SummaryStrip>
-      {config.error ? <p className="pw-error" role="alert">{config.error.message}</p> : null}
+      {config.error ? <p className="pw-error" role="alert" data-config-error="load">{config.error.message}</p> : null}
       {notice ? (
-        <Callout title={notice.title} tone={notice.tone}>
-          <p>{notice.text}</p>
-        </Callout>
+        <div data-config-error={notice.tone}>
+          <Callout title={notice.title} tone={notice.tone}>
+            <p>{notice.text}</p>
+          </Callout>
+        </div>
       ) : null}
+      {own.relevant ? <ConfigOwnershipCallouts own={own} /> : null}
       {!supported ? (
         <>
           <Callout title="Orbyn-only defaults are in effect; this provider's profile is not edited" tone="warn">
@@ -331,7 +359,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
             <span className="pw-muted" id="pw-config-open-note">{openNote}</span>
           </div>
         </>
-      ) : (
+      ) : readOnly ? null : (
         <>
           <Callout title="Ownership is an explicit choice">
             <p>
@@ -363,15 +391,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
       )}
 
       <h3 className="pw-h">Effective configuration</h3>
-      <Facts items={[
-        ["Effective source", sourceSummary(view)],
-        ["Profile path", view.path ? shortenHome(view.path) : unsupported?.reopen_hint ?? "Not reported by the service"],
-        ["Locks", view.locks_unknown ? "Managed policy settings exist but could not be read; edits are refused" : view.values.some((value) => value.locked_value !== undefined) ? view.values.filter((value) => value.locked_value !== undefined).map((value) => value.key).join(", ") + " · managed policy" : "None reported"],
-        ["Overrides", view.active_profile ? `Active profile ${view.active_profile} overrides base values` : "None reported"],
-        ["Compatibility", view.supported ? `Supported ${view.format?.toUpperCase() ?? "profile"} · preview and validate available` : "Unsupported profile · provider's own configuration"],
-        ["Prior version", priorVersionFact(view.previous, { supported: view.supported })],
-        ["Restore", restoreFact(view.previous, view.supported, editing)],
-      ]} />
+      <Facts items={facts} />
       {view.values.length > 0 ? (
         <div className="pw-table-wrap">
           <table className="pw-table" aria-label="Effective configuration">
@@ -381,8 +401,9 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
             <tbody>
               {view.values.map((value) => {
                 const managed = view.managed_keys.find((entry) => entry.key === value.key);
+                const editable = !readOnly && managed?.editable !== false;
                 return (
-                  <tr key={value.key}>
+                  <tr key={value.key} data-config-key={value.key} data-editable={editable ? "true" : "false"} data-locked-by={value.locked_by ?? undefined} data-locked-value={value.locked_value ?? undefined}>
                     <th scope="row"><b>{managed?.label ?? value.key}</b><small>{value.key}</small></th>
                     <td><b>{value.effective ?? "Provider default"}</b></td>
                     <td>{SOURCE_LABEL[value.effective_source] ?? value.effective_source}</td>
@@ -398,60 +419,24 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
           </table>
         </div>
       ) : null}
-      {view.notes && view.notes.length > 0 ? <ul className="pw-key-list">{view.notes.map((note) => <li key={note}>{note}</li>)}</ul> : null}
+      <ConfigOwnershipNotes own={own} viewNotes={view.notes} />
 
-      {editing ? (
-        <>
-          <h3 className="pw-h">Edit managed keys</h3>
-          <div className="pw-box">
-            <b>{fileLabel}</b>
-            <p>Only Orbyn-managed keys are shown; every other key, table and comment stays untouched and is never echoed here. Clear a value to remove that key from the profile.</p>
-            <div className="pw-config-fields">
-              {view.managed_keys.map((entry) => {
-                const value = view.values.find((candidate) => candidate.key === entry.key);
-                const locked = !entry.editable || value?.locked_value !== undefined;
-                const id = `pw-config-${entry.key.replace(/[^a-z0-9]/gi, "-")}`;
-                const current = value ? initialFor(value) : "";
-                const inputValue = drafts[entry.key] ?? current;
-                return (
-                  <div className="pw-field" key={entry.key}>
-                    <label htmlFor={id}>{entry.label} <span className="pw-muted">({entry.key})</span></label>
-                    <input
-                      id={id}
-                      aria-label={`${entry.label} value`}
-                      value={inputValue}
-                      spellCheck={false}
-                      disabled={locked || busy !== null}
-                      placeholder={value?.orbyn_default ?? "Not set in profile"}
-                      aria-describedby={`${id}-note`}
-                      onChange={(event) => {
-                        setDrafts({ ...drafts, [entry.key]: event.target.value });
-                        if (preview) clearPreview();
-                      }}
-                    />
-                    <small id={`${id}-note`} className="pw-muted">
-                      {locked
-                        ? `Locked by ${value?.locked_by ?? "the service"}; it cannot be edited here.`
-                        : entry.allowed && entry.allowed.length > 0
-                          ? `Allowed values: ${entry.allowed.join(", ")}. Empty removes the key.`
-                          : `Effective now: ${value?.effective ?? "provider default"}. Empty removes the key from the profile.`}
-                    </small>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-          <div className="pw-controls">
-            <NativeButton size="sm" variant="primary" busy={busy === "preview"} disabled={busy !== null || pendingCount === 0} onClick={() => void runPreview()}>Preview changes</NativeButton>
-            <NativeButton size="sm" disabled={busy !== null || !view.generation} onClick={() => setConfirmReset(true)}>Reset to Orbyn defaults</NativeButton>
-            <NativeButton size="sm" disabled aria-describedby="pw-config-open-note">Open profile file</NativeButton>
-            <span className="pw-muted" id="pw-config-open-note">{openNote}</span>
-          </div>
-          {pendingCount > 0 ? <p className="pw-muted" role="status">{pendingCount} managed key{pendingCount === 1 ? "" : "s"} changed in the draft; nothing is written until the preview is applied.</p> : null}
-        </>
+      {editing || readOnly ? (
+        <ConfigOwnershipEditBox
+          view={view}
+          own={own}
+          readOnly={readOnly}
+          fileLabel={fileLabel}
+          drafts={drafts}
+          busy={busy}
+          pendingCount={pendingCount}
+          openNote={openNote}
+          onDraft={(key, value) => { setDrafts({ ...drafts, [key]: value }); if (preview) clearPreview(); }}
+          onPreview={() => void runPreview()}
+          onReset={() => setConfirmReset(true)}
+        />
       ) : null}
-
-      {conflict ? (
+      {conflict && !readOnly ? (
         <>
           <Callout title={`${fileLabel} changed on disk`} tone="alert">
             <p>
@@ -500,7 +485,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
             </p>
           </Callout>
         </>
-      ) : preview ? (
+      ) : preview && !readOnly ? (
         <>
           <h3 className="pw-h">Preview changes</h3>
           <div className="pw-box">
@@ -539,16 +524,16 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
             ) : null}
           </div>
           <div className="pw-controls">
-            <NativeButton size="sm" variant="primary" busy={busy === "apply"} disabled={busy !== null || preview.unchanged || !preview.config.generation} onClick={() => void applyPreview(edits ?? pendingEdits, preview)}>Apply changes</NativeButton>
+            <NativeButton size="sm" variant="primary" data-config-save busy={busy === "apply"} disabled={busy !== null || preview.unchanged || !preview.config.generation} onClick={() => void applyPreview(edits ?? pendingEdits, preview)}>Apply changes</NativeButton>
             <NativeButton size="sm" disabled={busy !== null} onClick={discardPreview}>Discard preview</NativeButton>
           </div>
         </>
       ) : null}
 
-      {!editing && supported ? (
+      {!editing && supported && !readOnly ? (
         <div className="pw-controls">
-          <NativeButton size="sm" variant="primary" onClick={() => changeOwnership("edit")}>Edit supported profile</NativeButton>
-          <NativeButton size="sm" disabled={!view.generation || busy !== null} onClick={() => setConfirmReset(true)}>Reset to Orbyn defaults</NativeButton>
+          <NativeButton size="sm" variant="primary" data-config-edit onClick={() => changeOwnership("edit")}>Edit supported profile</NativeButton>
+          <NativeButton size="sm" data-config-reset disabled={!view.generation || busy !== null} onClick={() => setConfirmReset(true)}>Reset to Orbyn defaults</NativeButton>
         </div>
       ) : null}
 
@@ -571,7 +556,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         />
       ) : null}
 
-      {confirmReset ? (
+      {confirmReset && !readOnly ? (
         <ConfirmDialog
           title="Reset managed keys to Orbyn defaults?"
           confirmLabel="Reset managed keys"
