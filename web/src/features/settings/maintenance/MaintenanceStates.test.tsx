@@ -517,7 +517,9 @@ it("s-x-maint-updates-states: each state of the update row says its own words, w
   const none = render(<MaintenanceSection />);
   expect(await screen.findByText("Updates aren't set up for this build.")).toBeVisible();
   expect(screen.getByText("0.42.1 · not checked yet")).toBeVisible();
+  expect(screen.getByText("This build has no update channel.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Check for updates" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Check for updates" })).toBeDisabled();
   await trackWords();
   none.unmount();
   // Couldn't check: the banner with Retry, then Version follows it.
@@ -565,3 +567,4 @@ it("renders one warning banner without Windows Developer Mode advice when native
   expect(screen.queryByText(/Developer Mode/i)).toBeNull();
   expect(screen.queryByText(/fallback route/i)).toBeNull();
 });
+

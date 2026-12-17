@@ -300,6 +300,9 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     if (next === "updates-unconfigured") {
       ctx.updates.app = { ...ctx.updates.app, latest: null, notes: null, can_apply: false, unconfigured: true };
     }
+    if (next === "update-unavailable" || next === "update-unavailable-legacy") {
+      ctx.updates = fixtures.noChannelUpdates({ legacy: next === "update-unavailable-legacy" });
+    }
     ctx.settings = fixtures.serverSettings();
     ctx.failStep = null;
     if (next === "no-skills") ctx.managed = fixtures.workspaceStatus([], false);
