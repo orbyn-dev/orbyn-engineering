@@ -23,6 +23,7 @@ describe("Kernel static view contributions", () => {
     registerView("test.kernel.duplicate.v1", Probe);
     expect(() => registerView("test.kernel.duplicate.v1", Legacy)).toThrow(/already registered/);
     expect(() => registerView("Bad View", Probe)).toThrow(/Invalid Kernel view id/);
+    expect(() => registerView("a".repeat(97), Probe)).toThrow(/Invalid Kernel view id/);
     expect(viewRegistered("test.kernel.never.v1")).toBe(false);
   });
 

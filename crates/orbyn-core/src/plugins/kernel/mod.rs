@@ -12,9 +12,17 @@
 //! plugins, feature modules own their typed queries and narrow readers, and routes keep calling the
 //! existing `Core` methods.
 //!
-//! The host consumers that import these contracts (the registered Return Briefing and thread-plan
-//! plugins) land in the stacked slices; until then the foundation keeps its own target
-//! warning-free.
+//! Compiled first-party plugins are trusted in-process Rust code: they share the daemon's privileges
+//! (filesystem, SQLite, credentials, process) and there is no sandbox. The trait boundary limits what
+//! the host hands in and prevents accidental coupling, not malicious code; load no untrusted plugins.
+//!
+//! Panic containment is best-effort for unwinding builds: `Cargo.toml` sets `panic = "abort"` for the
+//! shipped release profile, so a plugin panic in release terminates the process. Tests verify the
+//! `Failed`/`Unavailable` mapping in debug/test builds; handlers and factories must stay panic-free.
+//!
+//! The host consumers (Return Briefing and thread session plan) register into the same API; adding a
+//! further first-party read should not modify the generic dispatch, validation or lifecycle code.
+//! See `docs/kernel-plugins.md` for the developer guide.
 #![allow(dead_code, unused_imports)]
 
 mod access;
@@ -30,7 +38,7 @@ pub(crate) use access::ServiceAccess;
 pub(crate) use builder::RegistryBuilder;
 pub(crate) use contract::{
     Availability, AvailabilityState, BuildResult, Call, CancelToken, HOST_API, KernelError,
-    Observation, Outcome, PluginDescriptor, PluginReport, QueryHandler, ReadQuery, RequestScope,
-    ScopeKind, ServiceKey,
+    KernelPluginDescriptor, KernelPluginReport, Observation, Outcome, QueryHandler, ReadQuery,
+    RequestScope, ScopeKind, ServiceKey,
 };
 pub(crate) use registry::Registry;

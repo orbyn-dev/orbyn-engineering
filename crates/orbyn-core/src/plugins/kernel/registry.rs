@@ -13,9 +13,9 @@ use crate::error::CoreError;
 
 use super::access::{InFlight, ServiceAccess, failure_class, refusal_class};
 use super::contract::{
-    Availability, AvailabilityState, BuildResult, Call, CancelToken, KernelError, Observation,
-    Outcome, PluginDescriptor, PluginKind, PluginReport, QueryHandler, ReadQuery, RequestScope,
-    ScopeKind,
+    Availability, AvailabilityState, BuildResult, Call, CancelToken, KernelError,
+    KernelPluginDescriptor, KernelPluginKind, KernelPluginReport, Observation, Outcome,
+    QueryHandler, ReadQuery, RequestScope, ScopeKind,
 };
 
 const OBSERVATION_CAPACITY: usize = 64;
@@ -35,9 +35,9 @@ pub(super) enum Lifecycle {
 }
 
 pub(super) struct PluginRecord {
-    pub(super) descriptor: PluginDescriptor,
+    pub(super) descriptor: KernelPluginDescriptor,
     pub(super) build: Factory,
-    pub(super) kind: PluginKind,
+    pub(super) kind: KernelPluginKind,
     pub(super) dependencies: Vec<usize>,
     pub(super) state: Mutex<Lifecycle>,
 }
@@ -105,7 +105,7 @@ impl Registry {
     /// or by nothing is `Unavailable`: services never satisfy a read query.
     pub(crate) fn read_availability<Q: ReadQuery>(&self) -> Availability {
         match self.capabilities.get(Q::KEY) {
-            Some(&index) if self.records[index].kind == PluginKind::Query => {
+            Some(&index) if self.records[index].kind == KernelPluginKind::Query => {
                 self.availability_of(index)
             }
             _ => Availability::unavailable("no plugin provides this read query"),
@@ -113,11 +113,11 @@ impl Registry {
     }
 
     /// Every registration with its effective availability, in registration order.
-    pub(crate) fn plugins(&self) -> Vec<PluginReport> {
+    pub(crate) fn plugins(&self) -> Vec<KernelPluginReport> {
         self.records
             .iter()
             .enumerate()
-            .map(|(index, record)| PluginReport {
+            .map(|(index, record)| KernelPluginReport {
                 descriptor: record.descriptor,
                 availability: self.availability_of(index),
             })
@@ -161,7 +161,7 @@ impl Registry {
             });
         };
         let record = &self.records[index];
-        if record.kind != PluginKind::Query {
+        if record.kind != KernelPluginKind::Query {
             return Err(KernelError::Unavailable {
                 plugin: Q::KEY,
                 reason: "no plugin provides this read query".into(),

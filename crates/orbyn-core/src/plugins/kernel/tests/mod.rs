@@ -111,8 +111,8 @@ pub(super) fn desc(
     id: &'static str,
     provides: &'static str,
     requires: &'static [&'static str],
-) -> PluginDescriptor {
-    PluginDescriptor {
+) -> KernelPluginDescriptor {
+    KernelPluginDescriptor {
         id,
         version: "1.0.0",
         host_api: HOST_API,
@@ -173,7 +173,7 @@ pub(super) fn register_thread(
     + Sync
     + 'static,
 ) -> BuildResult<()> {
-    let descriptor = PluginDescriptor {
+    let descriptor = KernelPluginDescriptor {
         id: "test.thread",
         version: "1.0.0",
         host_api: HOST_API,

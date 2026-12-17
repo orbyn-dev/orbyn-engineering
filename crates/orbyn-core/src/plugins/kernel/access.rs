@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::error::CoreError;
 
-use super::contract::{BuildResult, KernelError, PluginKind, ServiceKey};
+use super::contract::{BuildResult, KernelError, KernelPluginKind, ServiceKey};
 use super::registry::Registry;
 
 /// Removes one in-flight call from the registry on every return path.
@@ -50,7 +50,7 @@ impl ServiceAccess<'_> {
             ));
         };
         let provider = &self.registry.records[index];
-        if provider.kind != PluginKind::Service {
+        if provider.kind != KernelPluginKind::Service {
             return Err(format!(
                 "required capability `{}` is provided by a query plugin, not a service",
                 key.capability

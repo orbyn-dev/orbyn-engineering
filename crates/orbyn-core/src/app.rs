@@ -280,6 +280,7 @@ impl Core {
             credentials.clone(),
             http.clone(),
         ));
+        let kernel = kernel::build(&config.kernel_reads);
         let core = Self {
             config,
             timings,
@@ -351,7 +352,7 @@ impl Core {
             cleanup_policy_gate: tokio::sync::RwLock::new(()),
             workspace_restores: tokio::sync::Mutex::new(()),
             crew,
-            kernel: kernel::build(),
+            kernel,
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
             issues: crate::issues::IssueDesk::new(Self::issue_credentials()),
             repos: crate::repos::RepoDesk::default(),

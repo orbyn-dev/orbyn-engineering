@@ -9,7 +9,7 @@ use super::*;
 
 #[test]
 fn registration_refuses_invalid_identities_and_contract_versions() {
-    let api = PluginDescriptor {
+    let api = KernelPluginDescriptor {
         host_api: 2,
         ..desc("test.api", "test.probe.v1", &[])
     };
@@ -18,7 +18,7 @@ fn registration_refuses_invalid_identities_and_contract_versions() {
         .unwrap_err();
     assert!(error.contains("host API 2"), "{error}");
 
-    let version = PluginDescriptor {
+    let version = KernelPluginDescriptor {
         version: "1.0",
         ..desc("test.version", "test.probe.v1", &[])
     };
@@ -27,7 +27,7 @@ fn registration_refuses_invalid_identities_and_contract_versions() {
         .unwrap_err();
     assert!(error.contains("major.minor.patch"), "{error}");
 
-    let id = PluginDescriptor {
+    let id = KernelPluginDescriptor {
         id: "Bad Id",
         ..desc("test.id", "test.probe.v1", &[])
     };
@@ -45,7 +45,7 @@ fn registration_refuses_invalid_identities_and_contract_versions() {
         "{error}"
     );
 
-    let wrong_scope = PluginDescriptor {
+    let wrong_scope = KernelPluginDescriptor {
         scope: ScopeKind::Thread,
         ..desc("test.scope", "test.probe.v1", &[])
     };
@@ -122,7 +122,7 @@ fn registration_resolves_dependencies_and_refuses_missing_cross_scope_or_cyclic_
     // Cross-scope dependency: a thread query requiring a project service.
     let mut builder = RegistryBuilder::new();
     register_service(&mut builder, "test.svc", "test.service.v1", "svc").unwrap();
-    let thread_descriptor = PluginDescriptor {
+    let thread_descriptor = KernelPluginDescriptor {
         id: "test.thread",
         version: "1.0.0",
         host_api: HOST_API,
@@ -250,7 +250,7 @@ fn registration_refuses_kind_mismatches_and_bad_shapes() {
         "{error}"
     );
 
-    let bad_view = PluginDescriptor {
+    let bad_view = KernelPluginDescriptor {
         client_view: Some("Bad View"),
         ..desc("test.view", "test.probe.v1", &[])
     };
@@ -263,7 +263,7 @@ fn registration_refuses_kind_mismatches_and_bad_shapes() {
         ("01.0.0", "major.minor.patch"),
         ("1.0.0.0", "major.minor.patch"),
     ] {
-        let descriptor = PluginDescriptor {
+        let descriptor = KernelPluginDescriptor {
             version,
             ..desc("test.version", "test.probe.v1", &[])
         };

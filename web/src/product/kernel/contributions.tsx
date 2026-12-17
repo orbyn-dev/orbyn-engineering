@@ -13,11 +13,12 @@ import { createElement, type ComponentType, type JSX } from "react";
 // Mirrors the Rust descriptor identity rule: starts and ends alphanumeric, lowercase letters,
 // digits, ".", "-" or "_" inside. Keeps a Rust-valid client_view id from failing at startup.
 const VIEW_ID = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/;
+const MAX_VIEW_ID = 96;
 const views = new Map<string, ComponentType<Record<string, unknown>>>();
 
 /** Registers a compiled view for a stable Kernel view id. Duplicate ids are refused. */
 export function registerView<P extends object>(id: string, component: ComponentType<P>): void {
-  if (!VIEW_ID.test(id)) {
+  if (!VIEW_ID.test(id) || id.length > MAX_VIEW_ID) {
     throw new Error(`Invalid Kernel view id: ${id}`);
   }
   if (views.has(id)) {

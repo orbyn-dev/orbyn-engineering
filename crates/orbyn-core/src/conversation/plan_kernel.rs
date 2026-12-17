@@ -11,7 +11,7 @@ use orbyn_contracts::SessionPlanState;
 
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
-    BuildResult, Call, HOST_API, PluginDescriptor, QueryHandler, ReadQuery, RegistryBuilder,
+    BuildResult, Call, HOST_API, KernelPluginDescriptor, QueryHandler, ReadQuery, RegistryBuilder,
     ScopeKind,
 };
 use crate::store::Store;
@@ -53,7 +53,7 @@ impl ReadQuery for PlanQuery {
     type Reader = PlanReader;
 }
 
-pub(crate) const PLAN_PLUGIN: PluginDescriptor = PluginDescriptor {
+pub(crate) const PLAN_PLUGIN: KernelPluginDescriptor = KernelPluginDescriptor {
     id: "orbyn.thread.session-plan",
     version: "1.0.0",
     host_api: HOST_API,

@@ -15,11 +15,13 @@ use orbyn_contracts::{
     CrewRoutineReceipt, CrewWorkerCheckpoint, DecisionLifecycleState, FeatureHealthState,
 };
 
-/// Every record group the Return Briefing reads, frozen at one moment with one host timestamp.
+/// Every record group the Return Briefing reads in one pass, with one host timestamp.
 ///
 /// The groups carry the records exactly as their owning store reads return them. Their order is
 /// the store's order and the aggregation preserves it; `generated_at` is the single wall-clock
-/// read for the response.
+/// read for the response. Each group uses the store's own scoped read and connection, exactly as
+/// the original method does: this is one read order and one timestamp, not a transactional
+/// SQLite snapshot.
 pub(crate) struct BriefingSnapshot {
     pub(crate) project_id: String,
     pub(crate) decisions: Vec<CrewDecision>,
