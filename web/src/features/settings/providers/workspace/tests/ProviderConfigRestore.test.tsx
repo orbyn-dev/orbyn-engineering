@@ -87,7 +87,7 @@ describe("Restore previous version", () => {
     expect(restoreRequests()[0]?.body).toEqual({ expected_generation: "sha256:codex-7f3a" });
     expect(await screen.findByText(`Restored the version from ${SEED_TIME}`)).toBeVisible();
     expect(screen.getByText(/Prior generation: sha256:codex-7f3a\. Restored generation: sha256:codex-9e4b\./)).toBeVisible();
-    expect(screen.getByText(/2 managed keys changed back to the snapshot\./)).toBeVisible();
+    expect(screen.getByText(/4 managed keys changed back to the snapshot\./)).toBeVisible();
     expect(screen.getByText(/snapshot was removed after the restore; comments and unknown fields were restored exactly/)).toBeVisible();
     await waitFor(() => expect(configReads()).toBeGreaterThan(readsBefore));
     const effective = await screen.findByRole("table", { name: "Effective configuration" });

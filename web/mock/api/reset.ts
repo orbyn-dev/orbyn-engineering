@@ -24,6 +24,20 @@ export const MCP_PERMISSIONS_SCENARIOS = [
   "providers-mcp-permissions-omitted",
   "providers-mcp-permissions-claude-no-project",
 ] as const;
+/** Round-27 scenarios: Codex approval_policy/sandbox_mode editing through config ownership (W6 Pass 636 frames). */
+export const CODEX_POLICY_SCENARIOS = [
+  "providers-codex-policy",
+  "providers-codex-policy-previous",
+  "providers-codex-policy-validation",
+  "providers-codex-policy-invalid",
+  "providers-codex-policy-empty",
+  "providers-codex-policy-missing",
+  "providers-codex-policy-locked",
+  "providers-codex-policy-unknown",
+  "providers-codex-policy-fallback",
+  "providers-codex-policy-isolated",
+  "providers-codex-policy-structured",
+] as const;
 
 export function resetMockContext(ctx: MockContext, next: Scenario = "default"): void {
     ctx.sessionPlans.clear();

@@ -127,7 +127,7 @@ export function ConfigOwnershipNotes({ own, viewNotes }: { own: ConfigOwnershipC
 
 /** Edit/read-only managed-key box: disabled inputs and no save controls when read-only. */
 export function ConfigOwnershipEditBox({
-  view, own, readOnly, fileLabel, drafts, busy, pendingCount, openNote, onDraft, onPreview, onReset,
+  view, own, readOnly, fileLabel, drafts, busy, pendingCount, openNote, errors, onDraft, onPreview, onReset,
 }: {
   view: ProviderConfigView;
   own: ConfigOwnershipCopy;
@@ -137,10 +137,12 @@ export function ConfigOwnershipEditBox({
   busy: string | null;
   pendingCount: number;
   openNote: string;
+  errors: Record<string, string>;
   onDraft(key: string, value: string): void;
   onPreview(): void;
   onReset(): void;
 }) {
+  const invalid = Object.keys(errors).length > 0;
   return (
     <>
       <h3 className="pw-h">{readOnly ? "Managed keys" : "Edit managed keys"}</h3>
@@ -159,28 +161,50 @@ export function ConfigOwnershipEditBox({
             const id = `pw-config-${entry.key.replace(/[^a-z0-9]/gi, "-")}`;
             const current = value ? initialFor(value) : "";
             const inputValue = drafts[entry.key] ?? current;
+            const allowed = entry.allowed ?? [];
+            const isClosed = allowed.length > 0;
+            const error = errors[entry.key];
+            const displayValue = locked ? (value?.locked_value ?? inputValue) : inputValue;
+            const options = isClosed ? Array.from(new Set(["", ...allowed, ...(displayValue !== "" && !allowed.includes(displayValue) ? [displayValue] : [])])) : [];
             return (
-              <div className="pw-field" key={entry.key} data-config-key={entry.key} data-editable={!readOnly && entry.editable && !locked ? "true" : "false"} data-locked-by={value?.locked_by ?? undefined} data-locked-value={value?.locked_value ?? undefined}>
+              <div className="pw-field" key={entry.key} data-config-key={entry.key} data-config-control={isClosed ? "select" : "input"} data-editable={!readOnly && entry.editable && !locked ? "true" : "false"} data-locked-by={value?.locked_by ?? undefined} data-locked-value={value?.locked_value ?? undefined} data-config-allowed={isClosed ? allowed.join(",") : undefined} data-config-validation={error ? "codex-policy" : undefined}>
                 <label htmlFor={id}>{entry.label} <span className="pw-muted">({entry.key})</span></label>
-                <input
-                  id={id}
-                  aria-label={`${entry.label} value`}
-                  value={inputValue}
-                  spellCheck={false}
-                  disabled={readOnly || locked || busy !== null}
-                  placeholder={value?.orbyn_default ?? "Not set in profile"}
-                  aria-describedby={`${id}-note`}
-                  onChange={(event) => onDraft(entry.key, event.target.value)}
-                />
+                {isClosed ? (
+                  <select
+                    id={id}
+                    aria-label={`${entry.label} value`}
+                    value={displayValue}
+                    disabled={readOnly || locked || busy !== null}
+                    aria-invalid={error ? true : undefined}
+                    aria-describedby={`${id}-note${error ? ` ${id}-error` : ""}`}
+                    onChange={(event) => onDraft(entry.key, event.target.value)}
+                  >
+                    {options.map((option) => (
+                      <option key={option} value={option}>{option === "" ? "Not set" : option}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id={id}
+                    aria-label={`${entry.label} value`}
+                    value={inputValue}
+                    spellCheck={false}
+                    disabled={readOnly || locked || busy !== null}
+                    placeholder={value?.orbyn_default ?? "Not set in profile"}
+                    aria-describedby={`${id}-note`}
+                    onChange={(event) => onDraft(entry.key, event.target.value)}
+                  />
+                )}
                 <small id={`${id}-note`} className="pw-muted">
                   {readOnly
                     ? lockedKey ? `Locked by ${lockedKey.lockedBy} · ${lockedKey.reason}` : locked && value?.locked_by ? `Locked by ${value.locked_by}` : "Managed key is non-editable in this view"
                     : locked
                       ? lockedKey ? `Locked by ${lockedKey.lockedBy} · ${lockedKey.reason}` : `Locked by ${value?.locked_by ?? "the service"}; it cannot be edited here.`
-                      : entry.allowed && entry.allowed.length > 0
-                        ? `Allowed values: ${entry.allowed.join(", ")}. Empty removes the key.`
+                      : isClosed
+                        ? `Allowed values: ${allowed.join(", ")}. Choose Not set to remove the key.`
                         : `Effective now: ${value?.effective ?? "provider default"}. Empty removes the key from the profile.`}
                 </small>
+                {error ? <p id={`${id}-error`} className="pw-error" role="alert" data-config-validation="codex-policy">{error}</p> : null}
               </div>
             );
           })}
@@ -188,7 +212,7 @@ export function ConfigOwnershipEditBox({
       </div>
       {!readOnly ? (
         <div className="pw-controls">
-          <NativeButton size="sm" variant="primary" data-config-preview busy={busy === "preview"} disabled={busy !== null || pendingCount === 0} onClick={onPreview}>Preview changes</NativeButton>
+          <NativeButton size="sm" variant="primary" data-config-preview busy={busy === "preview"} disabled={busy !== null || pendingCount === 0 || invalid} onClick={onPreview}>Preview changes</NativeButton>
           <NativeButton size="sm" data-config-reset disabled={busy !== null || !view.generation} onClick={onReset}>Reset to Orbyn defaults</NativeButton>
           <NativeButton size="sm" disabled aria-describedby="pw-config-open-note">Open profile file</NativeButton>
           <span className="pw-muted" id="pw-config-open-note">{openNote}</span>
@@ -198,6 +222,8 @@ export function ConfigOwnershipEditBox({
         <p className="pw-muted" role="status" data-ownership-readonly-note>
           Every managed key is non-editable. Preview and Reset are unavailable; nothing is written in this view. A direct write is refused with 409 {own.locksUnknown ? "config_read_only / config_locks_unknown" : "config_read_only"}.
         </p>
+      ) : invalid ? (
+        <p className="pw-muted" role="alert" data-config-validation="codex-policy">Fix the highlighted value{Object.keys(errors).length === 1 ? "" : "s"} before previewing. Nothing is written.</p>
       ) : pendingCount > 0 ? (
         <p className="pw-muted" role="status">{pendingCount} managed key{pendingCount === 1 ? "" : "s"} changed in the draft; nothing is written until the preview is applied.</p>
       ) : own.lockedKeys.length > 0 ? (
