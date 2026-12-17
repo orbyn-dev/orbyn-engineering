@@ -40,6 +40,7 @@ mod writes;
 
 use crate::crew::deliverables::deliverable_rows;
 use context::latest_context;
+#[cfg(test)]
 pub(crate) use delegated::DELEGATED_WORK_EVENT;
 use fields::{annotate_workers, environment, goal_acceptance};
 use jobs::session_jobs;

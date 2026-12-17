@@ -94,18 +94,26 @@ pub(super) fn complete_lane(w: &World) {
     }
 }
 
-fn one_work_step() -> CrewGoalPlan {
+/// Two independent work lanes: w1 has no required check/review, so its checklist alone cannot
+/// verify it; w2 carries the check/review lane.
+fn checklist_only_plan() -> CrewGoalPlan {
+    let step = |id: &str, title: &str, kind: &str, deps: &[&str]| CrewGoalStep {
+        id: id.into(),
+        title: title.into(),
+        kind: kind.into(),
+        depends_on: deps.iter().map(|dep| (*dep).into()).collect(),
+        ..Default::default()
+    };
     CrewGoalPlan {
         objective: "A checklist is not proof".into(),
         acceptance: "Evidence matters.".into(),
         delivery: "patch".into(),
-        steps: vec![CrewGoalStep {
-            id: "w1".into(),
-            title: "Do the thing".into(),
-            kind: "work".into(),
-            depends_on: Vec::new(),
-            ..Default::default()
-        }],
+        steps: vec![
+            step("w1", "Do the thing", "work", &[]),
+            step("w2", "Carry the checked lane", "work", &[]),
+            step("c1", "Check the checked lane", "check", &["w2"]),
+            step("r1", "Review the checked lane", "review", &["c1"]),
+        ],
     }
 }
 
@@ -219,7 +227,7 @@ async fn checklist_alone_without_evidence_is_unknown_verification_and_not_comple
     let goal = w
         .core
         .store
-        .create_crew_goal(&w.lead, one_work_step(), None)
+        .create_crew_goal(&w.lead, checklist_only_plan(), None)
         .unwrap();
     claim_step(&w, &goal.id, "w1", "task-w1").unwrap();
     start_attempt(&w, "task-w1");
@@ -228,11 +236,17 @@ async fn checklist_alone_without_evidence_is_unknown_verification_and_not_comple
         .mark_crew_goal_attempt(&w.lead, "task-w1", "succeeded", None)
         .unwrap();
     let view = w.core.crew_thread_session(&w.lead).await.unwrap();
-    assert_eq!(view.shared_tasks[0].state, "completed");
-    assert_eq!(view.shared_tasks[0].verification, "unknown");
+    let w1 = view
+        .shared_tasks
+        .iter()
+        .find(|task| task.id == "w1")
+        .unwrap();
+    assert_eq!(w1.state, "completed");
+    assert_eq!(w1.verification, "unknown");
     let s = view.delegated_work.expect("delegated work");
     assert_eq!(s.state, "work_remaining");
-    assert_counts(&s, (0, 0, 0, 1, 0, 0, 0, 0));
+    // w1 awaiting verification; w2 ready; c1/r1 blocked behind w2.
+    assert_counts(&s, (0, 0, 0, 1, 2, 1, 0, 0));
 }
 
 #[tokio::test]
