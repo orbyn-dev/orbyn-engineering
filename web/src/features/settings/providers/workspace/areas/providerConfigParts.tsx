@@ -4,6 +4,7 @@ import type { ConfigValue } from "../../../../../generated/ConfigValue";
 import type { ProviderConfigView } from "../../../../../generated/ProviderConfigView";
 import { NativeButton } from "../../../../../ui/native";
 import { Callout } from "../providerReadinessUi";
+import type { ConfigMcpEdit } from "./mcp/providerConfigMcpUi";
 
 export const SOURCE_LABEL: Record<ConfigValue["effective_source"], string> = {
   managed_policy: "Managed policy",
@@ -29,6 +30,20 @@ export const editsFor = (view: ProviderConfigView, drafts: Record<string, string
   return edits;
 };
 
+/** Round-27: closed managed keys (`allowed` non-empty) must hold one of their allowed values; a non-empty unknown value blocks preview. */
+export function closedKeyErrors(view: ProviderConfigView, drafts: Record<string, string>, isCodex: boolean): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const entry of view.managed_keys) {
+    if (!entry.allowed || entry.allowed.length === 0 || entry.editable === false) continue;
+    const value = view.values.find((candidate) => candidate.key === entry.key);
+    const raw = drafts[entry.key] ?? (value ? initialFor(value) : "");
+    if (raw.trim() !== "" && !entry.allowed.includes(raw.trim())) {
+      errors[entry.key] = `${isCodex ? "Codex " : ""}${entry.key} must be one of: ${entry.allowed.join(", ")}.`;
+    }
+  }
+  return errors;
+}
+
 export const sourceSummary = (view: ProviderConfigView): string => {
   if (!view.supported) return "Native configuration (not edited by Orbyn)";
   const hasProfile = view.values.some((value) => value.profile !== undefined || value.profile_base !== undefined);
@@ -44,7 +59,25 @@ export interface ConfigConflict {
   disk: ProviderConfigView | null;
   pending: ConfigEdit[];
   reset: boolean;
+  mcpEdits?: ConfigMcpEdit[];
 }
+
+export const ANTIGRAVITY_CONFIG: ConfigOwnershipView = {
+  engine: "antigravity",
+  supported: false,
+  shared: false,
+  read_only: false,
+  exists: true,
+  managed_keys: [],
+  values: [],
+  preserved_fields: 0,
+  unsupported: {
+    reason: "Antigravity keeps its own configuration and sign-in settings in Antigravity. Orbyn does not edit an Antigravity profile; its setup stays with the provider.",
+    reopen_native: true,
+    reopen_hint: "Antigravity's own settings or configuration",
+  },
+  applies: "restart",
+};
 
 export interface ConfigNotice {
   tone: "ok" | "warn" | "alert";
@@ -75,6 +108,7 @@ export function ComparePanels({ conflict, view }: { conflict: ConfigConflict; vi
         <b>Your preview · not written</b>
         <small>{conflict.reset ? "Every managed key removed" : "Kept beside the disk version"}</small>
         <pre>{keys.map((key) => profileLine(key, afterFor(key))).join("\n")}</pre>
+        {conflict.mcpEdits && conflict.mcpEdits.length > 0 ? <p className="pw-muted" data-mcp-conflict-pending>MCP servers pending: {conflict.mcpEdits.map((edit) => `${edit.action} ${edit.name}${edit.rename_to ? ` → ${edit.rename_to}` : ""}`).join(", ")}</p> : null}
       </div>
     </div>
   );

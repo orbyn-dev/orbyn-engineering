@@ -54,7 +54,7 @@
     "crates/orbyn-core/src/project/workspace/tests/updates.rs": 2,
     "crates/orbyn-core/src/repos/tests/lifecycle.rs": 1,
     "crates/orbyn-core/src/tools/mcp/tools/tests/device_support.rs": 1,
-    "crates/orbyn-devices/src/tests/android_start.rs": 1,
+    "crates/orbyn-devices/src/tests/android_start.rs": 2,
     "crates/orbyn-devices/src/tests/frames.rs": 1,
     "crates/orbyn-devices/src/tests/support.rs": 2,
     "crates/orbyn-devices/src/tests/tool_settings/errors.rs": 1,

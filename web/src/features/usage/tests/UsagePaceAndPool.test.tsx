@@ -322,7 +322,9 @@ describe("Multi-account pooling and credential deduplication", () => {
   });
 
   it("suppresses session availability to 100% used when weekly limit is exhausted on Claude/Codex and renders pooled UI", () => {
-    const now = Date.parse("2026-12-15T12:00:00Z");
+    // LimitsView and the pooled restore filter compare reset times with Date.now(), so anchor
+    // the fixture to the real clock instead of a fixed date that the clock eventually passes.
+    const now = Date.now();
     const sessionReset = new Date(now + 45 * 60_000).toISOString();
     const weeklyReset = new Date(now + 2 * 86_400_000).toISOString();
     const engines = [

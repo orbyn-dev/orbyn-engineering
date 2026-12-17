@@ -479,8 +479,16 @@ that outlived a model; that run fails with the same message.
 `fallback_model` covers a model that went away. It may be set per project, and a turn
 reads it in its thread's project. When the engine's own list, not a stand-in,
 no longer has the thread's model, the model is not a custom one and the list has the
-fallback, that turn runs on it with no effort or options and logs `engine.warning`. The
-thread keeps its choice, so the model is used again when it returns.
+fallback, that turn runs on it with no effort or options and logs `engine.warning`
+("X is not available, so this turn runs on Y."). The web projects each `engine.warning`
+as a timeline notice (code `engine_warning`) that stays visible after the turn, so the
+person sees the fallback; a malformed warning still shows "The engine reported a
+warning.". No fallback runs when
+`fallback_model` is unset, and the thread keeps its choice so the model is used again
+when it returns. This is the accepted ordinary-chat boundary (G13): the fallback is
+explicit, recorded and visible, not a silent swap. It does not hold the turn for a
+replacement; Crew workers never use `fallback_model`, and Crew/account defaults refuse
+an unavailable model before sending.
 
 `effort` reaches Claude as `--effort`; native levels the model reports, including
 `ultracode` (xhigh plus the ultracode toggle on current builds), are sent as reported and
@@ -617,7 +625,9 @@ Orbyn edits a supported harness profile's own file only where it can do so safel
 `$CODEX_HOME/config.toml` (or `~/.codex/config.toml`, TOML, with comments preserved through
 `toml_edit`) and Claude Code's `$CLAUDE_CONFIG_DIR/settings.json` (or
 `~/.claude/settings.json`, strict JSON). Orbyn manages only `model` and
-`model_reasoning_effort` for Codex and `model` for Claude. Every other key, table and
+`model_reasoning_effort` for Codex, plus the structured permission keys `approval_policy`
+(`untrusted`, `on-request` or `never`) and `sandbox_mode` (`read-only`, `workspace-write` or
+`danger-full-access`), and `model` for Claude. Every other key, table and
 comment is preserved and never returned by a read, so a secret in the profile cannot leak
 through a view or a preview. `GET /api/engines/{id}/config` reports each managed value's
 effective source (managed policy, Orbyn-only default, active named profile, base profile or
@@ -646,8 +656,13 @@ file that directly sets `model` or `model_reasoning_effort` is refused conservat
 lock (`editable: false`, `locked_value`, `locked_by: "Codex admin requirements"`, `409
 config_locked`); documented `[models.new_thread]` model/effort values and legacy
 `managed_config.toml` values are managed defaults, not locks, because explicit profile
-values override them, and are surfaced as notes. `model_provider`/`model_catalog_json`
-admin constraints are noted, not treated as locks on Orbyn's two keys. An admin file present
+values override them, and are surfaced as notes. A readable local admin file also owns MCP
+and permission policy: `approval_policy` and `sandbox_mode` stay read-only with the same lock
+shape (`locked_value` is a direct admin value when set, else `Managed by admin policy`;
+`409 config_locked` names `Codex admin requirements`), MCP edits lock the same way naming
+`mcp_servers`, and a structured admin permission value makes locks unknown rather than
+guessed. `model_provider`/`model_catalog_json`
+admin constraints are noted, not treated as locks on Orbyn's keys. An admin file present
 but unreadable or invalid sets `locks_unknown: true`, `read_only: true` with
 `read_only_reason`, disables every managed key and refuses edits and restores with `409
 config_locks_unknown` (and `409 config_read_only` when the shared fallback is read-only).
@@ -697,6 +712,44 @@ write/verify/rollback and symlink/limit refusals as an edit. On success the snap
 consumed and the answer is a `ProviderConfigApplyResult` with `changes`, `prior_generation`
 and the restored generation (a content hash, so it changes back with the content). The
 snapshot lives only on this computer and never crosses devices.
+
+**Codex permission editing.** `approval_policy` and `sandbox_mode` are ordinary closed
+managed keys in the same view, preview, write, reset and restore flow: unknown keys/values
+are `400 invalid_input` with the allowed list, an empty value is rejected (send `null` to
+remove), duplicate keys are rejected, a valid edit writes to the active profile when it sets
+the key else the base, and a removal clears both layers. Reset removes every editable managed
+key — model, effort, approval policy and sandbox mode — while MCP servers, every other key,
+table and comment stay untouched; reset never removes a structured permission value. A
+structured (for example granular) existing permission value reads as `locked_by: "Codex
+config.toml"`, `locked_value: "Structured value"`, keeps unrelated keys editable, and an
+edit to it is `409 config_structured_value` with the provider-configuration pointer; other
+keys remain editable. MCP server editing follows below; the read-only `mcp` names/count/transport view stays in
+Behavior and Config ownership never returns MCP values.
+
+**Codex MCP server editing.** `ProviderConfigView.mcp` lists Codex MCP server names, count and
+transport kind only (`stdio`, `http` or `unknown` for an unsupported shape), with `editable`,
+`locked_by` and `structured`; Claude and unsupported providers omit it. The same preview and
+write routes take optional `mcp_edits` operations (`add`, `update` with optional `rename_to`,
+`remove`) that may be combined with scalar `edits` in one generation-checked, atomic,
+comment-preserving write; previews and results report `mcp_changes` as names, transports,
+action and a `connection_changed` boolean only. `command`, `args` and `url` are write-only —
+they are never returned by a view, preview, result, error or log; `env`, headers and every
+other server field are preserved untouched and cannot be edited. Bounds: 64 servers, names
+1–120 printable characters and unique, `command` 1–1024 printable characters, at most 32 args
+of at most 512 printable characters, URLs 1–2048 characters starting `http://` or `https://`;
+`stdio` requires a command and forbids a URL; `http` requires a URL and forbids command/args;
+adding an existing name, a duplicate operation, a missing server and a rename collision are
+refused as `400 invalid_input` without echoing values. A readable local Codex admin layer
+owns MCP policy too (`mcp.editable: false`, `locked_by: "Codex admin requirements"`, `409
+config_locked` naming `mcp_servers`); an unreadable admin file is `409 config_locks_unknown`
+and a shared fallback is `409 config_read_only`. Existing `mcp_servers` shapes Orbyn cannot
+edit safely (not a standard table, a non-table entry, or a server with both/neither command
+and URL) read as `structured: true`, are preserved untouched, keep scalar edits available and
+refuse MCP edits with `409 config_mcp_structured`. Reset removes only scalar managed keys and
+never touches MCP; restore is the whole-file snapshot, so it brings MCP back too, and refuses
+with `409 config_locked` when a readable admin layer locks `mcp_servers` and the restored MCP
+content differs. Shared base and isolated instance MCP edits are allowed; a shared fallback
+is read-only. Missing or empty profiles expose an empty editable MCP view.
 
 ### Connections and credential binding
 
@@ -865,9 +918,11 @@ admin`, `admin_managed: true`, `permissions`/`mcp` absent and a read-only reason
 unreadable/invalid admin file gives `owner: unknown`, `locks_unknown: true` and a reason;
 an unreadable user config gives `owner: unknown` with no values. Cloud-managed and macOS
 MDM policy layers are not read here. `config_pointer` is navigation only: true for a
-user-owned profile that Config ownership also tracks; Config edits model/effort there and
-preserves MCP/permission keys without editing them, so the UI labels the pointer `Open
-Config` and says so; a project `.mcp.json` is never a Config pointer. The existing tool/
+user-owned profile that Config ownership also tracks; Config edits model and effort there,
+plus (Codex only) `approval_policy`, `sandbox_mode` and MCP servers; saved MCP commands,
+arguments, URLs and env/headers are write-only and never shown, and Claude permission counts
+stay read-only, so the UI labels the pointer `Open Config` and says so; a project `.mcp.json`
+is never a Config pointer. The existing tool/
 context capability matrix and Models tab remain the source for per-model tool/context
 declarations.
 
@@ -3004,6 +3059,21 @@ from the clock, not a manual or webhook one, wait for the next time when the tas
 engine reports a limit window at 90% or more; an engine that reports nothing never
 holds a task back.
 
+**Schedule anchors and the duplicate guard.** An interval task keeps the grid its first
+`next_run_at` set: when a tick arrives late or several slots were missed, it catches up
+once and moves to the next aligned slot on that grid, rather than scheduling from the
+late firing time. A fixed-time task moves to the next future HH:MM in its fixed offset;
+missed days are skipped, and a DST change is the person's offset edit (the schedule
+stores a fixed offset and does not auto-observe DST). Before a clock firing enqueues, the
+due slot is claimed in the database (`claim_task_slot`: compare-and-set on `next_run_at`,
+updating both the index and the stored task); a second tick, replay or restart after an
+enqueue sees the moved slot and cannot fire it again, so one due slot queues at most once.
+A crash after the claim but before the enqueue skips that slot; the next aligned slot
+still fires. Editing a task without changing its schedule keeps its next slot; changing
+the schedule, re-enabling, or creating re-anchors from now; a manual run before the next
+slot leaves it in place. Background schedule/watch crews already fire once per epoch
+window with a durable claim (`crew/background`), unchanged.
+
 `POST /hooks/:id/:token` is public, because a sender cannot hold a session, though the
 `Host` and `Origin` checks still apply. The token is shown once and kept as a digest,
 and a wrong token is the same `404` as an unknown task and is not logged. Past the
@@ -4450,6 +4520,8 @@ optional `acknowledged_at`, `acknowledged_by` and `note`) for running attempts; 
 state but no dedicated notice. Notes are single-line, at most 500 characters, secret-scanned and
 escaped; worker output is never copied into the note or the request row.
 
+**Goal-round safety boundary (G3).** Orbyn keeps no separate persisted goal-round reservation between a checkpoint and an engine start, so there is no reservation/start gap in which a failed checkpoint could leak a next round. A round starts only from durable queue admission or a task claim: wake readiness and admission are checked under the channel lock; a failed wake enqueue rolls back the wake budget and pauses the goal with a resume note (`enqueue_cos_wake_if_ready`, `wake.rs`), a failed dispatch unregisters its pre-registered wake delegation, claims are once-only, and persisted wake batches prune interrupted parent runs on restart (`wake_batches_persist_across_core_restart_and_prune_interrupted_parent_runs`). A failed, cancelled or could-not-start attempt ends at its terminal/needs-person state and starts no next round automatically; a person's Resume or a claim is required. Repeat-call reminders are Chief-facing notices, not text injected into the running engine (accepted difference), and checkpoint asks are lead-triggered and never cancel or restart work. This is accepted parity (G3): the DeepSeek goal-round reservation/start-failure guard has no direct equivalent because that split does not exist; the queue, wake-batch, claim and interrupted-run tests above are the equivalent safety net.
+
 **Chief monitoring notice routing.** The session view's notice collection is shared (one collector
 and one shared-task builder) with the Chief's run/wake context, so both reads always agree. For a
 Chief/coordinator run, active notices not already delivered are appended as a bounded
@@ -4513,6 +4585,8 @@ Candidate sources are recorded only: live `thread_messages` user/assistant text 
 State lives as service-attested `crew.context_restore` events on the worker thread (`requested`/`applied`/`cancelled`/`unavailable`/`superseded`; metadata only, never recorded text) and `SessionWorker.context_restore`; a new compaction supersedes a pending selection and a bare `/compact` does not consume it. On the next non-bare sent run, each selected `(id, kind, ref, source_digest, bytes)` is re-verified against re-read recorded sources and either rendered once as an escaped, bounded `<crew_restored_context trust="data">` block (with an honest recorded-data/not-instructions/not-replayed note) or recorded `unavailable` (`source_changed`, `source_missing`, `secret`, `too_large`, `already_applied`), never substituted. Plan items are not rendered in that block: they write or reuse the F5 `crew.plan_restore` request, dedupe with pending/restored state, and render through `<crew_restored_plan>` after the selection block. The applied event's `block_digest` authenticates `context.injection` `restore.selected_restored` (non-plan items), `required_restored` `recorded_context`, and per-item `restored_item` sources; a spoofed block adds nothing. No provider history is rewritten and no tool call is replayed.
 
 Chief and worker initiated restore (K9-a Phase 2) uses the same core selection, apply and audit path through two model-visible tools, never automatically and never through a provider event. The lead/Chief-only Crew tool `crew_restore_context` (actions `candidates`, `select`, `cancel`) lists bounded candidates, selects explicit recorded item ids and `source_digest` values, or cancels a pending selection for a worker of the caller's parent conversation and trusted project; the recorded `actor` is `chief`. Workers (channel bots and formal workers) see allowlisted `crew_context_candidates` and `crew_restore_context` MCP tools that act only on the caller's own active thread and latest completed compaction episode; the recorded `actor` is `worker`. Both reuse the 40-candidate, 1..=8 item, 4 KiB item and 12 KiB block caps, secret omission, apply-time digest re-verification, one-pending rule, F5 plan routing and one-shot next non-bare run semantics; cross-worker, other-thread, untrusted-project and forged-field calls are refused, no run is started or queued, and the restored block intro names the selecting actor (`the Chief`/`the worker`) rather than claiming the person. `crew.context_restore` stays service-attested in the pump, so an engine copy is dropped and the applied block digest still authenticates `context.injection` rows.
+
+**Restore confirmation boundary (S11/G10).** Recorded-context restore (K9-a) and own-plan restore (F5) are data/plan-only and never write code, claim work, start a run or replay a tool call. K9-a requires an explicit person selection or an explicit Chief/worker tool call naming worker, episode and item ids; F5 is requested only by the worker's own `crew_restore_plan` call and restores its own plan once. No separate confirm-before-dependent-writes prompt is added: after a restore, every dependent write remains gated by existing permissions, leases, approvals and verification, and a restored block is trusted data, not instructions. Provider-held history stays opaque and is never read.
 
 **Plan E context and skill history (K5-a, K7-a).** The selected (Chief) thread's latest valid `skill.inventory` event becomes `ThreadSessionView.skill_inventory`: metadata only (`at`, `origin:name` identities in `added`/`removed`/`changed` capped at 20 each, the matching `*_omitted` counts, `inventory_complete` and an honest note that an incomplete scan can report a missing skill as removed). Malformed events are ignored (the previous valid event still reads), identities are redacted/bounded, and skill bodies, descriptions and paths are never read; workers keep their own pins and normally have no such event. `SessionContext` (selected thread and each worker context, never merged across threads) gains `attempts` (the newest five earlier `context.injection` records for that same thread, oldest first; the last entry mirrors the current record), `attempts_omitted` (older valid records beyond the five, a lower bound when history is truncated) and `history_complete` (true only when the 5,000-event tail reaches the thread's first event). Each `SessionContextAttempt` is the same metadata summary: attempt id, time, engine, context sent, after-compaction, instructions state/complete and recorded added/changed/removed instruction counts, omitted paths, required-restored names, source count, brief digest and skills-inventory digest; malformed earlier records are skipped, while a malformed latest record leaves `SessionContext` absent as before. No migration, route or new notice; reading writes nothing.
 
@@ -5582,7 +5656,9 @@ proxy and its unchanged HTTPS, public-destination, credential, redirect, format,
 size and cache limits. Unsupported icons keep a neutral globe. The viewer remembers
 at most 50 validated page/icon address pairs after successful loading, separate
 from the launch token. Private tabs neither restore nor save remembered icons.
-Navigation clears the preceding page's icon until discovery catches up.
+Navigation clears the preceding page's icon until discovery catches up. A delayed icon
+load from a page the tab has left, from a superseded icon for the same page, or after
+the tab unmounts is ignored; only the current page and icon may write a remembered pair.
 
 A preview tab is a headless Chrome with its own profile, apart from the governed
 browser agents use, and needs a trusted folder and an `http` or `https` URL. Up to

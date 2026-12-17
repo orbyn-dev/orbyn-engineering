@@ -18,7 +18,10 @@ import type { MockContext } from "../api/state.ts";
 import { err, type MockResponse, type Scenario } from "../api/types.ts";
 import { scopedPreferences, writePreferences } from "../api/workspaceHelpers.ts";
 import { WORKSPACE_BINDING_SECRETS } from "./providerWorkspace.ts";
-import { OWNERSHIP_FALLBACK, OWNERSHIP_NO_LOCAL, OWNERSHIP_SHARED, lockedCodexConfig, lockedEdit, ownershipFallbackConfig, ownershipIsolatedConfig, ownershipReadonlyConfig, type OwnershipConfigView, type Wanted } from "./workspaceConfigOwnership.ts";
+import { OWNERSHIP_FALLBACK, lockedCodexConfig, lockedEdit, ownershipFallbackConfig, ownershipIsolatedConfig, ownershipReadonlyConfig, policyEmptyCodexConfig, policyInvalidCodexConfig, policyLockedCodexConfig, policyMissingCodexConfig, mcpStructuredCodexConfig, policyStructuredCodexConfig, type OwnershipConfigView, type Wanted } from "./workspaceConfigOwnership.ts";
+import { policyValidationRefusal, wantedFor } from "./workspaceConfigPolicy.ts";
+import { codexConfig, priorCodexConfig } from "./workspaceConfigCodex.ts";
+import { mcpEditResult, mcpRestoreChanges, type ConfigMcpEdit, type McpCapableView } from "./workspaceConfigMcp.ts";
 import {
   restoreResult, seedSnapshot, SNAPSHOT_SHA, snapshotAfterWrite, withPrevious,
   type RestoreMode, type StoredSnapshot,
@@ -94,75 +97,32 @@ const unsupported = (id: string, reason: string, reopen: boolean, hint?: string)
   applies: "restart",
 });
 
-const codexKeys: ConfigManagedKey[] = [
-  { key: "model", label: "Model", allowed: [], editable: true },
-  { key: "model_reasoning_effort", label: "Reasoning effort", allowed: [], editable: true },
-];
 const claudeKeys: ConfigManagedKey[] = [{ key: "model", label: "Model", allowed: [], editable: true }];
-
-function codexConfig(id: string): OwnershipConfigView {
-  return {
-    engine: id,
-    supported: true,
-    // W10: the base Codex engine reads the shared Codex config; a fallback is also shared.
-    shared: true,
-    shared_warning: OWNERSHIP_SHARED,
-    read_only: false,
-    format: "toml",
-    path: "~/.codex/config.toml",
-    exists: true,
-    generation: "sha256:codex-7f3a",
-    active_profile: "work",
-    managed_keys: codexKeys,
-    values: [
-      {
-        key: "model",
-        effective: "gpt-6-mini",
-        effective_source: "harness_profile_named",
-        orbyn_default: "gpt-6-astra",
-        profile: "gpt-6-mini",
-        profile_base: "gpt-6-astra",
-        overridden: [{ value: "gpt-6-astra", source: "harness_profile" }],
-      },
-      {
-        key: "model_reasoning_effort",
-        effective: "medium",
-        effective_source: "harness_profile",
-        orbyn_default: "medium",
-        profile: "medium",
-        profile_base: "medium",
-      },
-    ],
-    preserved_fields: 2,
-    applies: "restart",
-    notes: [
-      "The active profile `work` overrides base values; an edit goes to whichever sets the key.",
-      "Comments and unknown fields are preserved. Other Codex configuration, including environment variables, is not shown.",
-      OWNERSHIP_NO_LOCAL,
-    ],
-  };
-}
-
-/** The profile bytes the seeded snapshot holds: model gpt-6-astra and effort high, restored over generation sha256:codex-9e4b. */
-function priorCodexConfig(id: string): OwnershipConfigView {
-  const view = codexConfig(id);
-  return {
-    ...view,
-    generation: "sha256:codex-9e4b",
-    values: [
-      { key: "model", effective: "gpt-6-astra", effective_source: "harness_profile_named", orbyn_default: "gpt-6-astra", profile: "gpt-6-astra", profile_base: "gpt-6-astra" },
-      { key: "model_reasoning_effort", effective: "high", effective_source: "harness_profile", orbyn_default: "medium", profile: "high", profile_base: "high" },
-    ],
-  };
-}
 
 /** Round-22 B2 Codex config-ownership fixtures (copy mirrors W10 codex_admin.rs; UI renders W10 fields verbatim). */
 /** Scenarios that start with a restorable previous version (or an expired/absent one). */
 function seedConfigScenario(state: ProviderStateMock, scenario: Scenario): void {
+  if (scenario === "providers-codex-policy-locked") { state.configs.set("codex", policyLockedCodexConfig()); return; }
+  if (scenario === "providers-codex-policy-unknown") { state.configs.set("codex", ownershipReadonlyConfig()); return; }
+  if (scenario === "providers-codex-policy-fallback") { state.configs.set("codex", ownershipFallbackConfig()); return; }
+  if (scenario === "providers-codex-policy-isolated") { state.configs.set("codex", ownershipIsolatedConfig()); return; }
+  if (scenario === "providers-codex-policy-structured") { state.configs.set("codex", policyStructuredCodexConfig()); return; }
+  if (scenario === "providers-codex-policy-empty") { state.configs.set("codex", policyEmptyCodexConfig()); return; }
+  if (scenario === "providers-codex-policy-missing") { state.configs.set("codex", policyMissingCodexConfig()); return; }
+  if (scenario === "providers-codex-policy-invalid") { state.configs.set("codex", policyInvalidCodexConfig()); return; }
+  if (scenario === "providers-codex-policy" || scenario === "providers-codex-policy-validation" || scenario === "providers-codex-policy-previous") { state.configs.set("codex", codexConfig("codex")); if (scenario === "providers-codex-policy-previous") { const seeded = seedSnapshot(codexConfig("codex"), priorCodexConfig("codex"), "sha256:codex-9e4b", SEEDED_SNAPSHOT_TIME, SNAPSHOT_SHA); state.snapshots.set("codex", seeded.snapshot); state.configs.set("codex", seeded.view); } return; }
   if (scenario === "providers-codex-ownership" || scenario === "providers-codex-ownership-stale") { state.configs.set("codex", lockedCodexConfig()); return; }
   if (scenario === "providers-codex-ownership-readonly") { state.configs.set("codex", ownershipReadonlyConfig()); return; }
   if (scenario === "providers-codex-ownership-fallback") { state.configs.set("codex", ownershipFallbackConfig()); return; }
   if (scenario === "providers-codex-ownership-isolated") { state.configs.set("codex", ownershipIsolatedConfig()); return; }
+  if (scenario === "providers-codex-mcp" || scenario === "providers-codex-mcp-add" || scenario === "providers-codex-mcp-preview" || scenario === "providers-codex-mcp-applied" || scenario === "providers-codex-mcp-validation" || scenario === "providers-codex-mcp-narrow") { state.configs.set("codex", codexConfig("codex")); return; }
+  if (scenario === "providers-codex-mcp-previous") { const seeded = seedSnapshot(codexConfig("codex"), priorCodexConfig("codex"), "sha256:codex-9e4b", SEEDED_SNAPSHOT_TIME, SNAPSHOT_SHA); state.snapshots.set("codex", seeded.snapshot); state.configs.set("codex", seeded.view); return; }
+  if (scenario === "providers-codex-mcp-locked") { state.configs.set("codex", policyLockedCodexConfig()); return; }
+  if (scenario === "providers-codex-mcp-unknown") { state.configs.set("codex", ownershipReadonlyConfig()); return; }
+  if (scenario === "providers-codex-mcp-fallback") { state.configs.set("codex", ownershipFallbackConfig()); return; }
+  if (scenario === "providers-codex-mcp-structured") { state.configs.set("codex", mcpStructuredCodexConfig()); return; }
+  if (scenario === "providers-codex-mcp-empty") { state.configs.set("codex", policyEmptyCodexConfig()); return; }
+  if (scenario === "providers-codex-mcp-missing") { state.configs.set("codex", policyMissingCodexConfig()); return; }
   const withSnapshot = scenario === "providers-config-previous"
     || scenario === "providers-config-restore-conflict"
     || scenario === "providers-config-restore-missing"
@@ -240,20 +200,6 @@ function nextGeneration(state: ProviderStateMock, id: string): string {
   return `sha256:${id.replace(/[^a-z0-9]/gi, "")}-${state.serial + 1}b`;
 }
 
-function wantedFor(view: ProviderConfigView, edits: ConfigEdit[], reset: boolean): Wanted | string {
-  const wanted: Wanted = reset
-    ? view.managed_keys.map((entry) => ({ key: entry.key, value: null }))
-    : edits.map((edit) => ({ key: edit.key, value: edit.value === null ? null : edit.value.trim() }));
-  const keys = new Set(view.managed_keys.map((entry) => entry.key));
-  const seen = new Set<string>();
-  for (const edit of wanted) {
-    if (!keys.has(edit.key)) return `${edit.key} is not a managed key for this profile.`;
-    if (seen.has(edit.key)) return `${edit.key} is listed twice.`;
-    seen.add(edit.key);
-    if (edit.value === "") return `The value for ${edit.key} is empty. Clear the key instead.`;
-  }
-  return wanted;
-}
 
 /** The changes and next effective values an edit would make; pure, so a preview never writes. */
 function computeChanges(view: ProviderConfigView, wanted: Wanted): { changes: ConfigChange[]; nextValues: ConfigValue[] } {
@@ -295,6 +241,7 @@ function conflictError(current: string | undefined, expected: string): MockRespo
   });
 }
 
+
 function handleConfig(ctx: MockContext, method: string, seg: string[], data: Record<string, unknown>): MockResponse | null {
   const id = seg[2];
   if (!id || seg[1] !== "engines") return null;
@@ -307,17 +254,25 @@ function handleConfig(ctx: MockContext, method: string, seg: string[], data: Rec
     const view = configFor(ctx, state, id);
     if (!view.supported) return err(422, "unsupported", "This provider's configuration is not editable.");
     const edits = Array.isArray(data.edits) ? (data.edits as ConfigEdit[]) : [];
+    const mcpEdits = Array.isArray(data.mcp_edits) ? (data.mcp_edits as ConfigMcpEdit[]) : [];
     const reset = data.reset === true;
     if (reset && edits.length > 0) return err(400, "invalid_input", "Send either edits or reset, not both.");
+    if (reset && mcpEdits.length > 0) return err(400, "invalid_input", "Send either reset or MCP edits, not both.");
+    const validationRefusal = policyValidationRefusal(ctx.scenario, edits);
+    if (validationRefusal) return validationRefusal;
     const wanted = wantedFor(view, edits, reset);
     if (typeof wanted === "string") return err(400, "invalid_input", wanted);
     const locked = lockedEdit(view, wanted);
     if (locked) return locked;
+    const mcpResult = mcpEditResult(view as McpCapableView, mcpEdits, ctx.scenario);
+    if (mcpResult.error) return mcpResult.error;
+    const mcpChanges = mcpResult.changes ?? [];
     const { changes } = computeChanges(view, wanted);
     const preview: ProviderConfigPreview = {
       config: view,
       changes,
-      unchanged: changes.length === 0,
+      mcp_changes: mcpChanges,
+      unchanged: changes.length === 0 && mcpChanges.length === 0,
       preserves_comments: view.format === "toml",
       preserves_unknown_fields: true,
     };
@@ -346,19 +301,27 @@ function handleConfig(ctx: MockContext, method: string, seg: string[], data: Rec
       return err(409, "config_read_only", OWNERSHIP_FALLBACK, null);
     }
     const edits = Array.isArray(data.edits) ? (data.edits as ConfigEdit[]) : [];
+    const mcpEdits = Array.isArray(data.mcp_edits) ? (data.mcp_edits as ConfigMcpEdit[]) : [];
     const expected = typeof data.expected_generation === "string" ? data.expected_generation : "";
     if (expected !== view.generation) return conflictError(view.generation, expected);
+    const validationRefusal = policyValidationRefusal(ctx.scenario, edits);
+    if (validationRefusal) return validationRefusal;
     const wanted = wantedFor(view, edits, false);
     if (typeof wanted === "string") return err(400, "invalid_input", wanted);
     const locked = lockedEdit(view, wanted);
     if (locked) return locked;
+    const mcpResult = mcpEditResult(view as McpCapableView, mcpEdits, ctx.scenario);
+    if (mcpResult.error) return mcpResult.error;
+    const mcpChanges = mcpResult.changes ?? [];
     const { changes, nextValues } = computeChanges(view, wanted);
-    if (changes.length === 0) return { status: 200, body: { config: view, changes: [], unchanged: true } };
-    const baseNext: ProviderConfigView = { ...view, generation: nextGeneration(state, id), values: nextValues };
+    if (changes.length === 0 && mcpChanges.length === 0) return { status: 200, body: { config: view, changes: [], mcp_changes: [], unchanged: true } };
+    const createdNote = view.exists === false;
+    const nextMcp = (mcpResult.next ?? (view as McpCapableView).mcp);
+    const baseNext: ProviderConfigView = { ...view, ...(nextMcp ? { mcp: nextMcp } : {}), exists: true, generation: nextGeneration(state, id), values: nextValues, ...(createdNote ? { notes: (view.notes ?? []).filter((note) => !/does not exist yet/.test(note)) } : {}) } as ProviderConfigView;
     const { snapshot, next } = snapshotAfterWrite(view, baseNext, ctx.now());
     state.snapshots.set(id, snapshot);
     state.configs.set(id, next);
-    return { status: 200, body: { config: next, changes, unchanged: false, prior_generation: view.generation } };
+    return { status: 200, body: { config: next, changes, mcp_changes: mcpChanges, unchanged: false, prior_generation: view.generation } };
   }
   if (method === "POST" && tail.length === 2 && tail[0] === "config" && tail[1] === "restore") {
     const view = configFor(ctx, state, id);
@@ -402,14 +365,22 @@ function handleConfig(ctx: MockContext, method: string, seg: string[], data: Rec
       state.configs.set(id, plain);
       return err(404, "no_previous_version", "No previous version is kept for this profile. It may have expired, been consumed, or the profile changed outside Orbyn.");
     }
+    const currentMcp = (view as McpCapableView).mcp;
+    const priorMcp = (snapshot.prior as McpCapableView).mcp;
+    const mcpChanges = mcpRestoreChanges(currentMcp, priorMcp);
+    if (currentMcp?.locked_by && mcpChanges.length > 0) {
+      return err(409, "config_locked", "Codex admin requirements lock `mcp_servers`. Orbyn cannot restore a different value for it here.");
+    }
     const result = restoreResult(view, snapshot);
     state.snapshots.delete(id);
     state.configs.set(id, result.config);
-    return { status: 200, body: result };
+    return { status: 200, body: { ...result, mcp_changes: mcpChanges } };
   }
   if (method === "POST" && tail.length === 2 && tail[0] === "config" && tail[1] === "reset") {
     const view = configFor(ctx, state, id);
     if (!view.supported) return err(422, "unsupported", "This provider's configuration is not editable.");
+    const resetMcpEdits = Array.isArray(data.mcp_edits) ? (data.mcp_edits as ConfigMcpEdit[]) : [];
+    if (resetMcpEdits.length > 0) return err(400, "invalid_input", "Send either reset or MCP edits, not both.");
     const expected = typeof data.expected_generation === "string" ? data.expected_generation : "";
     if (expected !== view.generation) return conflictError(view.generation, expected);
     const wanted = wantedFor(view, [], true);

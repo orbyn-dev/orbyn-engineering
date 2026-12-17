@@ -9,9 +9,22 @@ use std::collections::BTreeSet;
 use toml_edit::{DocumentMut, Item, Table, Value};
 
 use super::ConfigManagedKey;
+use super::mcp;
 
 /// Keys Orbyn edits in the Codex profile. Every other key and table is preserved.
-pub(crate) const MANAGED: &[&str] = &["model", "model_reasoning_effort"];
+pub(crate) const MANAGED: &[&str] = &[
+    "model",
+    "model_reasoning_effort",
+    "approval_policy",
+    "sandbox_mode",
+];
+/// Closed Codex values for the two structured permission keys.
+const APPROVAL_POLICIES: &[&str] = &["untrusted", "on-request", "never"];
+const SANDBOX_MODES: &[&str] = &["read-only", "workspace-write", "danger-full-access"];
+
+fn is_policy_key(key: &str) -> bool {
+    matches!(key, "approval_policy" | "sandbox_mode")
+}
 /// Longest managed value Orbyn accepts.
 const MAX_VALUE: usize = 256;
 
@@ -29,6 +42,24 @@ pub(crate) fn managed_keys() -> Vec<ConfigManagedKey> {
             allowed: Vec::new(),
             editable: true,
         },
+        ConfigManagedKey {
+            key: "approval_policy".to_owned(),
+            label: "Approval policy".to_owned(),
+            allowed: APPROVAL_POLICIES
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect(),
+            editable: true,
+        },
+        ConfigManagedKey {
+            key: "sandbox_mode".to_owned(),
+            label: "Sandbox mode".to_owned(),
+            allowed: SANDBOX_MODES
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect(),
+            editable: true,
+        },
     ]
 }
 
@@ -43,6 +74,11 @@ pub(crate) struct Snapshot {
     /// Keys the active named profile sets, so an edit writes to that layer.
     pub profile_overrides: BTreeSet<String>,
     pub preserved_fields: usize,
+    /// Permission keys that carry a non-string (for example granular) Codex value. They are
+    /// preserved untouched and never edited; an edit to one is refused with its own reason.
+    pub structured: BTreeMap<String, String>,
+    /// Current `mcp_servers` names/transports (never values) and whether its shape is editable.
+    pub mcp: mcp::McpState,
 }
 
 /// Decodes the file bytes as UTF-8. Invalid bytes are reported without echoing their text.
@@ -73,20 +109,46 @@ fn string_at(table: &Table, key: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// Reads one layer's managed string values and records any structured permission values.
+fn read_layer(
+    table: &Table,
+    structured: &mut BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut values = BTreeMap::new();
+    for key in MANAGED {
+        match table.get(key) {
+            None => {}
+            Some(item) => match item.as_str() {
+                Some(value) => {
+                    values.insert((*key).to_owned(), value.to_owned());
+                }
+                // A granular/structured permission value is Codex's own shape; Orbyn preserves
+                // it untouched instead of guessing or failing the whole profile read.
+                None if is_policy_key(key) => {
+                    structured.insert((*key).to_owned(), "Structured value".to_owned());
+                }
+                None => {
+                    return Err(format!(
+                        "The Codex profile has a non-string `{key}`, so Orbyn will not edit it."
+                    ));
+                }
+            },
+        }
+    }
+    Ok(values)
+}
+
 /// Reads the managed values from the current bytes.
 pub(crate) fn snapshot(raw: &[u8]) -> Result<Snapshot, String> {
     let text = decode(raw)?;
     let doc = parse(&text)?;
     let root = doc.as_table();
     let active_profile = string_at(root, "profile")?;
-    let mut base = BTreeMap::new();
-    for key in MANAGED {
-        if let Some(value) = string_at(root, key)? {
-            base.insert((*key).to_owned(), value);
-        }
-    }
+    let mut base_structured = BTreeMap::new();
+    let base = read_layer(root, &mut base_structured)?;
     let mut profile = base.clone();
     let mut profile_overrides = BTreeSet::new();
+    let mut structured = base_structured;
     if let Some(name) = &active_profile
         && let Some(profiles) = root.get("profiles")
     {
@@ -97,17 +159,26 @@ pub(crate) fn snapshot(raw: &[u8]) -> Result<Snapshot, String> {
             let entry = entry.as_table().ok_or_else(|| {
                 format!("The Codex profile's `profiles.{name}` is not a table, so Orbyn will not edit it.")
             })?;
-            for key in MANAGED {
-                if let Some(value) = string_at(entry, key)? {
-                    profile_overrides.insert((*key).to_owned());
-                    profile.insert((*key).to_owned(), value);
-                }
+            let mut layer_structured = BTreeMap::new();
+            let layer = read_layer(entry, &mut layer_structured)?;
+            for (key, value) in layer {
+                structured.remove(&key);
+                profile_overrides.insert(key.clone());
+                profile.insert(key, value);
             }
+            for key in layer_structured.keys() {
+                // A structured profile value overrides any base string for that key.
+                profile.remove(key);
+                profile_overrides.remove(key);
+            }
+            structured.extend(layer_structured);
         }
     }
     let preserved_fields = root
         .iter()
-        .filter(|(key, _)| !MANAGED.contains(key) && *key != "profile")
+        .filter(|(key, _)| {
+            (!MANAGED.contains(key) || structured.contains_key(*key)) && *key != "profile"
+        })
         .count();
     Ok(Snapshot {
         active_profile,
@@ -115,6 +186,8 @@ pub(crate) fn snapshot(raw: &[u8]) -> Result<Snapshot, String> {
         profile,
         profile_overrides,
         preserved_fields,
+        structured,
+        mcp: mcp::state(root),
     })
 }
 
@@ -142,6 +215,18 @@ pub(crate) fn check_edit(key: &str, value: Option<&str>) -> Result<(), String> {
                 .to_owned(),
         );
     }
+    if key == "approval_policy" && !APPROVAL_POLICIES.contains(&value) {
+        return Err(format!(
+            "Codex approval_policy must be one of: {}.",
+            APPROVAL_POLICIES.join(", ")
+        ));
+    }
+    if key == "sandbox_mode" && !SANDBOX_MODES.contains(&value) {
+        return Err(format!(
+            "Codex sandbox_mode must be one of: {}.",
+            SANDBOX_MODES.join(", ")
+        ));
+    }
     Ok(())
 }
 
@@ -152,6 +237,7 @@ pub(crate) fn apply(
     raw: &[u8],
     active_profile: Option<&str>,
     edits: &BTreeMap<String, Option<String>>,
+    mcp_ops: &[mcp::McpOp],
 ) -> Result<Vec<u8>, String> {
     let text = decode(raw)?;
     let mut doc = if text.trim().is_empty() {
@@ -199,6 +285,7 @@ pub(crate) fn apply(
             }
         }
     }
+    mcp::apply(&mut doc, mcp_ops)?;
     Ok(doc.to_string().into_bytes())
 }
 

@@ -103,9 +103,14 @@ export function restoreSuccessNotice(previous: ConfigPreviousVersion, result: Pr
   const prior = result.prior_generation ?? expectedGeneration;
   const restored = result.config.generation ?? "not reported";
   const changes = result.changes.length;
+  const mcp = result.mcp_changes ?? [];
+  const added = mcp.filter((entry) => entry.action === "add").length;
+  const removed = mcp.filter((entry) => entry.action === "remove").length;
+  const transportChanged = mcp.filter((entry) => entry.action === "update").length;
+  const mcpLine = mcp.length > 0 ? ` MCP servers changed: +${added} / −${removed} / transport changed ${transportChanged}.` : "";
   const changeLine = changes === 0
-    ? "The restored profile matched the current managed values."
-    : `${changes} managed key${changes === 1 ? "" : "s"} changed back to the snapshot.`;
+    ? `The restored profile matched the current managed values.${mcpLine}`
+    : `${changes} managed key${changes === 1 ? "" : "s"} changed back to the snapshot.${mcpLine}`;
   return {
     tone: "ok",
     title: `Restored the version from ${time}`,

@@ -287,7 +287,12 @@ impl Core {
         request: &ProviderConfigWriteRequest,
     ) -> Result<ProviderConfigApplyResult> {
         let plan = self.supported_plan(engine_id)?;
-        let result = plan.write(&request.edits, false, &request.expected_generation)?;
+        let result = plan.write_with_mcp(
+            &request.edits,
+            &request.mcp_edits,
+            false,
+            &request.expected_generation,
+        )?;
         if !result.unchanged {
             self.engines.invalidate().await;
         }
@@ -338,6 +343,174 @@ impl Core {
             }
         }
     }
+}
+
+pub(super) fn layer_of(
+    snapshot: &Snapshot,
+    key: &str,
+    orbyn_default: Option<&String>,
+) -> Vec<(ConfigValueSource, Option<String>, String)> {
+    let mut layers = Vec::new();
+    if let Some(locked) = snapshot.locks.get(key) {
+        layers.push((
+            ConfigValueSource::ManagedPolicy,
+            snapshot.lock_source.clone(),
+            locked.clone(),
+        ));
+    }
+    if let Some(value) = orbyn_default {
+        layers.push((ConfigValueSource::OrbynDefault, None, value.clone()));
+    }
+    let base = snapshot.base.get(key);
+    if snapshot.profile_overrides.contains(key) {
+        if let Some(value) = snapshot.profile.get(key) {
+            layers.push((
+                ConfigValueSource::HarnessProfileNamed,
+                snapshot.active_profile.clone(),
+                value.clone(),
+            ));
+        }
+        if let Some(value) = base {
+            layers.push((ConfigValueSource::HarnessProfile, None, value.clone()));
+        }
+    } else if let Some(value) = snapshot.profile.get(key) {
+        layers.push((ConfigValueSource::HarnessProfile, None, value.clone()));
+    }
+    layers
+}
+
+pub(super) fn normalize_edits(
+    kind: AdapterKind,
+    edits: &[ConfigEdit],
+    reset: bool,
+) -> Result<BTreeMap<String, Option<String>>> {
+    if reset && !edits.is_empty() {
+        return Err(invalid("Send either edits or reset, not both.".to_owned()));
+    }
+    if reset {
+        return Ok(kind
+            .managed_keys()
+            .into_iter()
+            .map(|key| (key.key, None))
+            .collect());
+    }
+    let mut out = BTreeMap::new();
+    for edit in edits {
+        if out.contains_key(&edit.key) {
+            return Err(invalid(format!("`{}` is listed twice.", edit.key)));
+        }
+        let value = edit.value.as_deref().map(str::trim);
+        if value == Some("") {
+            return Err(invalid(format!(
+                "The value for `{}` is empty. Clear the key instead.",
+                edit.key
+            )));
+        }
+        kind.check_edit(&edit.key, value).map_err(invalid)?;
+        out.insert(edit.key.clone(), value.map(str::to_owned));
+    }
+    Ok(out)
+}
+
+pub(super) fn effective_value(
+    snapshot: &Snapshot,
+    key: &str,
+    orbyn: &BTreeMap<String, String>,
+) -> Option<String> {
+    snapshot
+        .locks
+        .get(key)
+        .cloned()
+        .or_else(|| orbyn.get(key).cloned())
+        .or_else(|| snapshot.profile.get(key).cloned())
+}
+
+pub(super) fn invalid(reason: String) -> CoreError {
+    CoreError::Invalid(reason)
+}
+
+pub(super) fn refused(
+    status: u16,
+    code: &'static str,
+    message: String,
+    detail: Value,
+) -> CoreError {
+    CoreError::Refused {
+        status,
+        code,
+        message,
+        detail,
+    }
+}
+
+pub(super) fn conflict(current: &str, expected: &str) -> CoreError {
+    refused(
+        409,
+        "config_conflict",
+        "The profile file changed since it was read. Nothing was written; re-read it and try again."
+            .to_owned(),
+        serde_json::json!({
+            "current_generation": current,
+            "expected_generation": expected,
+        }),
+    )
+}
+
+pub(super) fn unreadable_edit(reason: String) -> CoreError {
+    CoreError::Unsupported(reason)
+}
+
+pub(super) fn changes_for(
+    plan: &ProfilePlan,
+    snapshot: &Snapshot,
+    edits: &BTreeMap<String, Option<String>>,
+) -> Vec<ConfigChange> {
+    let mut after_base = snapshot.base.clone();
+    let mut after_profile = snapshot.profile.clone();
+    let mut after_overrides = snapshot.profile_overrides.clone();
+    for (key, value) in edits {
+        match value {
+            Some(value) => {
+                if after_overrides.contains(key) {
+                    after_profile.insert(key.clone(), value.clone());
+                } else {
+                    after_base.insert(key.clone(), value.clone());
+                    after_profile.insert(key.clone(), value.clone());
+                }
+            }
+            None => {
+                after_base.remove(key);
+                after_profile.remove(key);
+                after_overrides.remove(key);
+            }
+        }
+    }
+    let mut changes = Vec::new();
+    for managed in plan.kind.managed_keys() {
+        let key = managed.key;
+        let Some(after) = edits.get(&key) else {
+            continue;
+        };
+        let before = snapshot.profile.get(&key).cloned();
+        if before == *after {
+            continue;
+        }
+        let effective_before = effective_value(snapshot, &key, &plan.orbyn_defaults);
+        let effective_after = snapshot
+            .locks
+            .get(&key)
+            .cloned()
+            .or_else(|| plan.orbyn_defaults.get(&key).cloned())
+            .or_else(|| after_profile.get(&key).cloned());
+        changes.push(ConfigChange {
+            key,
+            before,
+            after: after.clone(),
+            effective_before,
+            effective_after,
+        });
+    }
+    changes
 }
 
 fn read_failure_view(plan: &ProfilePlan, reason: &str, exists: bool) -> ProviderConfigView {

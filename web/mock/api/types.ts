@@ -10,6 +10,9 @@ export type Scenario =
   | "default"
   /** W3 Round-17 crash-loop held state: t-interrupted is held needs_person after repeated restarts (no automatic resume). */
   | "crew-crash-loop"
+  /** Round-27 G13 fallback warning: valid `engine.warning` notice in the invoice turn, or a malformed one. */
+  | "crew-fallback"
+  | "crew-fallback-malformed"
   /** Round-20 Plan E UI fixtures: K5-a skill inventory, K7-a context attempts, K3-a selection basis, provider compaction rows. */
   | "crew-plan-e"
   /** Round-24 G11 delegated-work completion fixtures: open mix, complete, none, unknown, queued/jobs. */
@@ -114,6 +117,8 @@ export type Scenario =
   | "plugins-overview-error"
   /** Round-26 G11 dedicated Explain row: Builder w-build context.injection with a delegated_work source. */
   | "crew-explain-delegated-work"
+  /** Round-28 synthetic-exact source fixture: two-pane usage counts, 10 plan / 8 shared tasks / 12 jobs, exact worker log. */
+  | "crew-exact-source"
   /** Round-26 R16 code adoption: real W10 reason_code rows plus a legacy prefix row and free-form/removed rows. */
   | "crew-direct-failed-start-code"
   | "limits-providers"

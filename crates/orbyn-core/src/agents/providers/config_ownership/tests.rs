@@ -52,6 +52,7 @@ fn generation(plan: &ProfilePlan) -> String {
         .preview(&ProviderConfigPreviewRequest {
             edits: Vec::new(),
             reset: false,
+            mcp_edits: Vec::new(),
         })
         .unwrap();
     preview.config.generation.expect("supported generation")
@@ -83,6 +84,7 @@ fn codex_view_resolves_policy_profile_base_and_orbyn_defaults_with_overrides() {
         .preview(&ProviderConfigPreviewRequest {
             edits: Vec::new(),
             reset: false,
+            mcp_edits: Vec::new(),
         })
         .unwrap()
         .config;
@@ -144,6 +146,7 @@ fn codex_preview_writes_nothing_and_write_preserves_comments_and_unknown_fields(
                 edit("model_reasoning_effort", Some("high")),
             ],
             reset: false,
+            mcp_edits: Vec::new(),
         })
         .unwrap();
     assert_eq!(
@@ -285,6 +288,7 @@ fn a_missing_profile_can_be_created_from_a_new_generation() {
         .preview(&ProviderConfigPreviewRequest {
             edits: Vec::new(),
             reset: false,
+            mcp_edits: Vec::new(),
         })
         .unwrap();
     assert!(!preview.config.exists);
@@ -326,6 +330,7 @@ fn edits_are_validated_before_anything_is_written() {
             .preview(&ProviderConfigPreviewRequest {
                 edits: edits.clone(),
                 reset: false,
+                mcp_edits: Vec::new(),
             })
             .unwrap_err();
         assert_eq!(error.code(), "invalid_input", "{error}");
@@ -337,6 +342,7 @@ fn edits_are_validated_before_anything_is_written() {
         .preview(&ProviderConfigPreviewRequest {
             edits: vec![edit("model", None)],
             reset: true,
+            mcp_edits: Vec::new(),
         })
         .unwrap_err();
     assert_eq!(error.code(), "invalid_input");
@@ -359,6 +365,7 @@ fn claude_view_and_write_preserve_unknown_fields_and_never_echo_secret_values() 
         .preview(&ProviderConfigPreviewRequest {
             edits: Vec::new(),
             reset: false,
+            mcp_edits: Vec::new(),
         })
         .unwrap();
     assert_eq!(preview.config.preserved_fields, 3);
@@ -404,6 +411,7 @@ fn claude_managed_policy_locks_values_and_an_unreadable_policy_refuses_edits() {
         .preview(&ProviderConfigPreviewRequest {
             edits: Vec::new(),
             reset: false,
+            mcp_edits: Vec::new(),
         })
         .unwrap();
     let model = value(&preview.config, "model");
@@ -437,6 +445,7 @@ fn claude_managed_policy_locks_values_and_an_unreadable_policy_refuses_edits() {
         .preview(&ProviderConfigPreviewRequest {
             edits: Vec::new(),
             reset: false,
+            mcp_edits: Vec::new(),
         })
         .unwrap()
         .config;
@@ -462,6 +471,7 @@ fn an_unreadable_profile_is_reported_as_not_editable_rather_than_guessed() {
         .preview(&ProviderConfigPreviewRequest {
             edits: Vec::new(),
             reset: false,
+            mcp_edits: Vec::new(),
         })
         .unwrap_err();
     assert_eq!(error.code(), "unsupported");

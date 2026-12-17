@@ -24,6 +24,36 @@ export const MCP_PERMISSIONS_SCENARIOS = [
   "providers-mcp-permissions-omitted",
   "providers-mcp-permissions-claude-no-project",
 ] as const;
+/** Round-27 scenarios: Codex approval_policy/sandbox_mode editing through config ownership (W6 Pass 636 frames). */
+export const CODEX_POLICY_SCENARIOS = [
+  "providers-codex-policy",
+  "providers-codex-policy-previous",
+  "providers-codex-policy-validation",
+  "providers-codex-policy-invalid",
+  "providers-codex-policy-empty",
+  "providers-codex-policy-missing",
+  "providers-codex-policy-locked",
+  "providers-codex-policy-unknown",
+  "providers-codex-policy-fallback",
+  "providers-codex-policy-isolated",
+  "providers-codex-policy-structured",
+] as const;
+/** Round-28 scenarios: Codex MCP server editing through config ownership (W6 Pass 637 frames). */
+export const CODEX_MCP_SCENARIOS = [
+  "providers-codex-mcp",
+  "providers-codex-mcp-add",
+  "providers-codex-mcp-preview",
+  "providers-codex-mcp-applied",
+  "providers-codex-mcp-validation",
+  "providers-codex-mcp-locked",
+  "providers-codex-mcp-unknown",
+  "providers-codex-mcp-fallback",
+  "providers-codex-mcp-structured",
+  "providers-codex-mcp-empty",
+  "providers-codex-mcp-missing",
+  "providers-codex-mcp-previous",
+  "providers-codex-mcp-narrow",
+] as const;
 
 export function resetMockContext(ctx: MockContext, next: Scenario = "default"): void {
     ctx.sessionPlans.clear();
@@ -164,6 +194,11 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
           code: "unavailable", message: "Could not load this session.", method: "GET" });
       }
     }
+    if (next === "crew-fallback" || next === "crew-fallback-malformed") {
+      ctx.logs["t-done"] = fixtures.fallbackWarningLog(next === "crew-fallback-malformed");
+      ctx.threads = ctx.threads.map((thread) => thread.id === "t-done"
+        ? { ...thread, title: "Check invoice dates", created_at: fixtures.iso(-16400), updated_at: fixtures.iso(-90) } : thread);
+    }
     if (next === "transcript-imported") ctx.logs["t-imported"] = fixtures.importedLog();
     if (next === "reference") {
       const state = fixtures.referenceState(Date.now());
@@ -214,6 +249,16 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
           ...parent, id: "w-trace-replay-1", title: "Crew @build", updated_at: ctx.now(), active_run: null, last_run_state: "running",
           lifecycle: { ...parent.lifecycle, parent_thread_id: "t-done", relation: "crew" },
         } as (typeof ctx.threads)[number]];
+      }
+    }
+    if (next === "crew-exact-source") {
+      // Synthetic-exact source-session fixture (not a live recording): 10-step plan, 8 shared tasks,
+      // 12 jobs, exact two-pane usage counts and a 1-turn Builder worker log.
+      seedThreadPlan(ctx.sessionPlans, "t-done", "event-log");
+      ctx.logs["w-trace-replay-1"] = planRestoreWorkerLog("w-trace-replay-1");
+      const parent = ctx.threads.find((thread) => thread.id === "t-done");
+      if (parent && !ctx.threads.some((thread) => thread.id === "w-trace-replay-1")) {
+        ctx.threads = [...ctx.threads, { ...parent, id: "w-trace-replay-1", title: "Crew @build", updated_at: ctx.now(), active_run: null, last_run_state: "running", lifecycle: { ...parent.lifecycle, parent_thread_id: "t-done", relation: "crew" } } as (typeof ctx.threads)[number]];
       }
     }
     if (next === "crew-explain-delegated-work") {

@@ -65,7 +65,15 @@ async function open() {
   fireEvent.click(screen.getByRole("button", { name: /Atlas/ }));
   fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
   await screen.findByRole("textbox", { name: "a.ts" });
+  // Workbench binds its window keydown listener in a passive effect; let that effect run before a test fires a shortcut.
+  await act(async () => {});
   return view;
+}
+
+/** Flush passive effects before a window shortcut, so the capture listener is attached even on a loaded worker. */
+async function pressSaveShortcut() {
+  await act(async () => {});
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
 }
 
 describe("Code", () => {
@@ -123,7 +131,7 @@ describe("Code", () => {
     view.unmount();
     render(<IdeWorkspace />);
     expect(await screen.findByRole("textbox", { name: "a.ts" })).toHaveValue("keep this");
-    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await pressSaveShortcut();
     await waitFor(() => expect(api.save).toHaveBeenCalledWith({ path: "a.ts", content: "keep this", base_revision: "one" }));
     expect(api.read).toHaveBeenCalledTimes(1);
   });
@@ -242,7 +250,7 @@ it("refreshes checkout ownership and restores editing after a run without droppi
   await waitFor(() => expect(editor).not.toHaveAttribute("readonly"));
   expect(editor).toHaveValue("local edit");
   expect(sessionFor(root).find("a.ts")?.file.revision).toBe("one");
-  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  await pressSaveShortcut();
   await waitFor(() => expect(api.save).toHaveBeenCalledWith({ path: "a.ts", content: "local edit", base_revision: "one" }));
 });
 
@@ -263,6 +271,7 @@ it("does not save the previous editor behind a diff on either platform", async (
   fireEvent.change(screen.getByRole("textbox", { name: "a.ts" }), { target: { value: "hidden edit" } });
   act(() => sessionFor(root).store.setState({ diff: { path: "b.ts", patch: "+diff", additions: 1, deletions: 0, status: "modified" } }));
   expect(screen.queryByRole("button", { name: "Save file" })).toBeNull();
+  await act(async () => {});
   fireEvent.keyDown(window, { key: "s", ctrlKey: true });
   fireEvent.keyDown(window, { key: "s", metaKey: true });
   expect(api.save).not.toHaveBeenCalled();

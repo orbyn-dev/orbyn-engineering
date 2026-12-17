@@ -56,9 +56,48 @@ impl Store {
     pub fn due_tasks(&self, now: i64) -> Result<Vec<ScheduledTask>> {
         let conn = self.reader();
         let mut statement =
-            conn.prepare("SELECT task FROM scheduled_tasks WHERE next_run_at <= ?1")?;
-        let rows = statement.query_map([now], |row| row.get::<_, String>(0))?;
-        rows.map(|text| Ok(serde_json::from_str(&text?)?)).collect()
+            conn.prepare("SELECT task, next_run_at FROM scheduled_tasks WHERE next_run_at <= ?1")?;
+        let rows = statement.query_map([now], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
+        })?;
+        rows.map(|row| {
+            let (text, next) = row?;
+            let mut task: ScheduledTask = serde_json::from_str(&text)?;
+            // The indexed column is the due slot's authority; a writer (or a test seed) may
+            // have moved it without editing the task copy. Keep the claim and anchor on it.
+            task.next_run_at = next.map(crate::util::format_unix);
+            Ok(task)
+        })
+        .collect()
+    }
+
+    /// Claims a due clock slot by moving `next_run_at` from `expected` to `next` in one write.
+    /// A second pass, a replayed tick or a restart after an enqueue sees the moved value and
+    /// returns `false`, so one due slot can enqueue at most once. `None` marks an event task whose
+    /// stale clock value is being cleared.
+    pub fn claim_task_slot(&self, id: &str, expected: i64, next: Option<i64>) -> Result<bool> {
+        self.commit(|tx, _| {
+            let text: Option<String> = tx
+                .query_row(
+                    "SELECT task FROM scheduled_tasks WHERE id = ?1 AND next_run_at = ?2",
+                    params![id, expected],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(text) = text else {
+                return Ok(false);
+            };
+            // Keep the JSON copy and the indexed column in step: a crash after the claim but
+            // before the firing's save must leave the next slot readable and never the old one.
+            let mut task: ScheduledTask = serde_json::from_str(&text)?;
+            task.next_run_at = next.map(crate::util::format_unix);
+            let claimed = tx.execute(
+                "UPDATE scheduled_tasks SET task = ?3, next_run_at = ?4
+                 WHERE id = ?1 AND next_run_at = ?2",
+                params![id, expected, serde_json::to_string(&task)?, next],
+            )?;
+            Ok(claimed == 1)
+        })
     }
 
     /// A thread's newest run, active or ended.

@@ -9,6 +9,7 @@ mod claude;
 mod codex;
 mod codex_admin;
 mod locks;
+mod mcp;
 mod native_policy;
 mod paths;
 mod service;
@@ -20,15 +21,19 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use orbyn_contracts::{
-    AppliesTiming, ConfigChange, ConfigEdit, ConfigManagedKey, ConfigShadow, ConfigUnsupported,
-    ConfigValue, ConfigValueSource, ProviderConfigApplyResult, ProviderConfigPreview,
-    ProviderConfigPreviewRequest, ProviderConfigView,
+    AppliesTiming, ConfigChange, ConfigEdit, ConfigManagedKey, ConfigMcpEdit, ConfigMcpView,
+    ConfigShadow, ConfigUnsupported, ConfigValue, ConfigValueSource, ProviderConfigApplyResult,
+    ProviderConfigPreview, ProviderConfigPreviewRequest, ProviderConfigView,
 };
 use serde_json::Value;
 
 use crate::error::{CoreError, Result};
 
 use atomic::RawProfile;
+use service::{
+    changes_for, conflict, effective_value, invalid, layer_of, normalize_edits, refused,
+    unreadable_edit,
+};
 
 /// The profile format Orbyn can safely read and edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +112,12 @@ struct Snapshot {
     lock_source: Option<String>,
     read_only_reason: Option<String>,
     notes: Vec<String>,
+    /// Managed keys carrying a structured Codex value Orbyn preserves but never edits.
+    structured: BTreeMap<String, String>,
+    /// Current Codex `mcp_servers` names/transports (never values) and whether its shape is editable.
+    mcp: mcp::McpState,
+    /// True when a readable local Codex admin layer owns MCP/permission policy.
+    mcp_locked: bool,
 }
 
 enum Resolution {
@@ -148,6 +159,7 @@ fn unsupported_view(
         applies: AppliesTiming::Restart,
         notes,
         previous: None,
+        mcp: None,
     }
 }
 
@@ -193,6 +205,9 @@ fn read_snapshot(plan: &ProfilePlan, raw: &RawProfile) -> std::result::Result<Sn
                 lock_source: Some(codex_admin::LOCK_SOURCE.to_owned()),
                 read_only_reason,
                 notes,
+                structured: codex.structured,
+                mcp: codex.mcp,
+                mcp_locked: admin.present && !admin.unknown,
             })
         }
         AdapterKind::ClaudeJson => {
@@ -232,43 +247,12 @@ fn read_snapshot(plan: &ProfilePlan, raw: &RawProfile) -> std::result::Result<Sn
                         .to_owned()
                 }),
                 notes,
+                structured: BTreeMap::new(),
+                mcp: mcp::McpState::default(),
+                mcp_locked: false,
             })
         }
     }
-}
-
-fn layer_of(
-    snapshot: &Snapshot,
-    key: &str,
-    orbyn_default: Option<&String>,
-) -> Vec<(ConfigValueSource, Option<String>, String)> {
-    let mut layers = Vec::new();
-    if let Some(locked) = snapshot.locks.get(key) {
-        layers.push((
-            ConfigValueSource::ManagedPolicy,
-            snapshot.lock_source.clone(),
-            locked.clone(),
-        ));
-    }
-    if let Some(value) = orbyn_default {
-        layers.push((ConfigValueSource::OrbynDefault, None, value.clone()));
-    }
-    let base = snapshot.base.get(key);
-    if snapshot.profile_overrides.contains(key) {
-        if let Some(value) = snapshot.profile.get(key) {
-            layers.push((
-                ConfigValueSource::HarnessProfileNamed,
-                snapshot.active_profile.clone(),
-                value.clone(),
-            ));
-        }
-        if let Some(value) = base {
-            layers.push((ConfigValueSource::HarnessProfile, None, value.clone()));
-        }
-    } else if let Some(value) = snapshot.profile.get(key) {
-        layers.push((ConfigValueSource::HarnessProfile, None, value.clone()));
-    }
-    layers
 }
 
 fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> ProviderConfigView {
@@ -279,7 +263,10 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
         .iter()
         .cloned()
         .map(|mut key| {
-            if read_only || snapshot.locks.contains_key(&key.key) {
+            if read_only
+                || snapshot.locks.contains_key(&key.key)
+                || snapshot.structured.contains_key(&key.key)
+            {
                 key.editable = false;
             }
             key
@@ -305,6 +292,7 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
                 })
                 .collect();
             let lock = snapshot.locks.get(&managed.key);
+            let structured = snapshot.structured.get(&managed.key);
             ConfigValue {
                 key: managed.key.clone(),
                 effective,
@@ -312,17 +300,31 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
                 orbyn_default: orbyn_default.cloned(),
                 profile: snapshot.profile.get(&managed.key).cloned(),
                 profile_base: snapshot.base.get(&managed.key).cloned(),
-                locked_value: lock.cloned(),
-                locked_by: lock.map(|_| {
-                    snapshot
-                        .lock_source
-                        .clone()
-                        .unwrap_or_else(|| "Managed policy".to_owned())
-                }),
+                locked_value: lock.cloned().or_else(|| structured.cloned()),
+                locked_by: lock
+                    .map(|_| {
+                        snapshot
+                            .lock_source
+                            .clone()
+                            .unwrap_or_else(|| "Managed policy".to_owned())
+                    })
+                    .or_else(|| structured.map(|_| "Codex config.toml".to_owned())),
                 overridden,
             }
         })
         .collect();
+    let mcp = (plan.kind == AdapterKind::CodexToml).then(|| ConfigMcpView {
+        servers: snapshot.mcp.servers.clone(),
+        server_count: snapshot.mcp.servers.len() as u32,
+        editable: !read_only && !snapshot.mcp_locked && !snapshot.mcp.structured,
+        locked_by: snapshot.mcp_locked.then(|| {
+            snapshot
+                .lock_source
+                .clone()
+                .unwrap_or_else(|| "Codex admin requirements".to_owned())
+        }),
+        structured: snapshot.mcp.structured,
+    });
     ProviderConfigView {
         engine: plan.engine.clone(),
         connection: plan.connection.clone(),
@@ -344,136 +346,8 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
         applies: AppliesTiming::Restart,
         notes: snapshot.notes.clone(),
         previous: snapshot::previous_metadata(plan, &raw.generation),
+        mcp,
     }
-}
-
-fn effective_value(
-    snapshot: &Snapshot,
-    key: &str,
-    orbyn: &BTreeMap<String, String>,
-) -> Option<String> {
-    snapshot
-        .locks
-        .get(key)
-        .cloned()
-        .or_else(|| orbyn.get(key).cloned())
-        .or_else(|| snapshot.profile.get(key).cloned())
-}
-
-fn invalid(reason: String) -> CoreError {
-    CoreError::Invalid(reason)
-}
-
-fn refused(status: u16, code: &'static str, message: String, detail: Value) -> CoreError {
-    CoreError::Refused {
-        status,
-        code,
-        message,
-        detail,
-    }
-}
-
-fn conflict(current: &str, expected: &str) -> CoreError {
-    refused(
-        409,
-        "config_conflict",
-        "The profile file changed since it was read. Nothing was written; re-read it and try again."
-            .to_owned(),
-        serde_json::json!({
-            "current_generation": current,
-            "expected_generation": expected,
-        }),
-    )
-}
-
-fn unreadable_edit(reason: String) -> CoreError {
-    CoreError::Unsupported(reason)
-}
-
-fn normalize_edits(
-    kind: AdapterKind,
-    edits: &[ConfigEdit],
-    reset: bool,
-) -> Result<BTreeMap<String, Option<String>>> {
-    if reset && !edits.is_empty() {
-        return Err(invalid("Send either edits or reset, not both.".to_owned()));
-    }
-    if reset {
-        return Ok(kind
-            .managed_keys()
-            .into_iter()
-            .map(|key| (key.key, None))
-            .collect());
-    }
-    let mut out = BTreeMap::new();
-    for edit in edits {
-        if out.contains_key(&edit.key) {
-            return Err(invalid(format!("`{}` is listed twice.", edit.key)));
-        }
-        let value = edit.value.as_deref().map(str::trim);
-        if value == Some("") {
-            return Err(invalid(format!(
-                "The value for `{}` is empty. Clear the key instead.",
-                edit.key
-            )));
-        }
-        kind.check_edit(&edit.key, value).map_err(invalid)?;
-        out.insert(edit.key.clone(), value.map(str::to_owned));
-    }
-    Ok(out)
-}
-
-fn changes_for(
-    plan: &ProfilePlan,
-    snapshot: &Snapshot,
-    edits: &BTreeMap<String, Option<String>>,
-) -> Vec<ConfigChange> {
-    let mut after_base = snapshot.base.clone();
-    let mut after_profile = snapshot.profile.clone();
-    let mut after_overrides = snapshot.profile_overrides.clone();
-    for (key, value) in edits {
-        match value {
-            Some(value) => {
-                if after_overrides.contains(key) {
-                    after_profile.insert(key.clone(), value.clone());
-                } else {
-                    after_base.insert(key.clone(), value.clone());
-                    after_profile.insert(key.clone(), value.clone());
-                }
-            }
-            None => {
-                after_base.remove(key);
-                after_profile.remove(key);
-                after_overrides.remove(key);
-            }
-        }
-    }
-    let mut changes = Vec::new();
-    for managed in plan.kind.managed_keys() {
-        let key = managed.key;
-        let Some(after) = edits.get(&key) else {
-            continue;
-        };
-        let before = snapshot.profile.get(&key).cloned();
-        if before == *after {
-            continue;
-        }
-        let effective_before = effective_value(snapshot, &key, &plan.orbyn_defaults);
-        let effective_after = snapshot
-            .locks
-            .get(&key)
-            .cloned()
-            .or_else(|| plan.orbyn_defaults.get(&key).cloned())
-            .or_else(|| after_profile.get(&key).cloned());
-        changes.push(ConfigChange {
-            key,
-            before,
-            after: after.clone(),
-            effective_before,
-            effective_after,
-        });
-    }
-    changes
 }
 
 impl ProfilePlan {
@@ -490,20 +364,62 @@ impl ProfilePlan {
         let _guard = atomic::lock_writes();
         let (raw, snapshot) = self.state()?;
         let edits = normalize_edits(self.kind, &request.edits, request.reset)?;
+        if request.reset && !request.mcp_edits.is_empty() {
+            return Err(invalid(
+                "Send either reset or MCP edits, not both.".to_owned(),
+            ));
+        }
+        let edits = if request.reset {
+            // Reset clears only editable managed keys; a structured permission value is
+            // preserved untouched because Orbyn cannot represent or rewrite it safely.
+            edits
+                .into_iter()
+                .filter(|(key, _)| !snapshot.structured.contains_key(key))
+                .collect()
+        } else {
+            locks::check_structured(&snapshot, &edits)?;
+            edits
+        };
         locks::check_locks(&snapshot, &edits)?;
+        let mcp_plan = if request.mcp_edits.is_empty() {
+            mcp::McpPlan {
+                ops: Vec::new(),
+                changes: Vec::new(),
+            }
+        } else {
+            locks::check_mcp(&snapshot)?;
+            if snapshot.mcp.structured {
+                return Err(locks::mcp_structured());
+            }
+            mcp::plan(&snapshot.mcp, &request.mcp_edits).map_err(invalid)?
+        };
         let changes = changes_for(self, &snapshot, &edits);
+        let unchanged = changes.is_empty() && mcp_plan.changes.is_empty();
         Ok(ProviderConfigPreview {
             config: build_view(self, &raw, &snapshot),
-            unchanged: changes.is_empty(),
+            unchanged,
             changes,
             preserves_comments: self.kind == AdapterKind::CodexToml,
             preserves_unknown_fields: true,
+            mcp_changes: mcp_plan.changes,
         })
     }
 
     pub(crate) fn write(
         &self,
         edits: &[ConfigEdit],
+        reset: bool,
+        expected_generation: &str,
+    ) -> Result<ProviderConfigApplyResult> {
+        self.write_with_mcp(edits, &[], reset, expected_generation)
+    }
+
+    /// Writes scalar managed-key edits and/or write-only MCP server operations in one atomic,
+    /// generation-checked, comment-preserving write.
+    pub(crate) fn write_with_mcp(
+        &self,
+        edits: &[ConfigEdit],
+        mcp_edits: &[ConfigMcpEdit],
         reset: bool,
         expected_generation: &str,
     ) -> Result<ProviderConfigApplyResult> {
@@ -514,21 +430,60 @@ impl ProfilePlan {
             return Err(conflict(&raw.generation, expected_generation));
         }
         let edits = normalize_edits(self.kind, edits, reset)?;
+        if reset && !mcp_edits.is_empty() {
+            return Err(invalid(
+                "Send either reset or MCP edits, not both.".to_owned(),
+            ));
+        }
+        let edits = if reset {
+            edits
+                .into_iter()
+                .filter(|(key, _)| !snapshot.structured.contains_key(key))
+                .collect()
+        } else {
+            locks::check_structured(&snapshot, &edits)?;
+            edits
+        };
         locks::check_locks(&snapshot, &edits)?;
+        let mcp_plan = if mcp_edits.is_empty() {
+            mcp::McpPlan {
+                ops: Vec::new(),
+                changes: Vec::new(),
+            }
+        } else {
+            locks::check_mcp(&snapshot)?;
+            if snapshot.mcp.structured {
+                return Err(locks::mcp_structured());
+            }
+            mcp::plan(&snapshot.mcp, mcp_edits).map_err(invalid)?
+        };
         let changes = changes_for(self, &snapshot, &edits);
-        if changes.is_empty() {
+        let mcp_changes = mcp_plan.changes;
+        if changes.is_empty() && mcp_changes.is_empty() {
             return Ok(ProviderConfigApplyResult {
                 config: build_view(self, &raw, &snapshot),
                 changes,
                 unchanged: true,
                 prior_generation: None,
+                mcp_changes,
             });
         }
         let new_bytes = match self.kind {
-            AdapterKind::CodexToml => {
-                codex::apply(&raw.bytes, snapshot.active_profile.as_deref(), &edits)
+            AdapterKind::CodexToml => codex::apply(
+                &raw.bytes,
+                snapshot.active_profile.as_deref(),
+                &edits,
+                &mcp_plan.ops,
+            ),
+            AdapterKind::ClaudeJson => {
+                if !mcp_edits.is_empty() {
+                    return Err(invalid(
+                        "Orbyn does not edit MCP servers in this provider's configuration."
+                            .to_owned(),
+                    ));
+                }
+                claude::apply(&raw.bytes, &edits)
             }
-            AdapterKind::ClaudeJson => claude::apply(&raw.bytes, &edits),
         }
         .map_err(|message| refused(500, "config_write_failed", message, Value::Null))?;
         let prior = raw.exists.then_some(raw.bytes.as_slice());
@@ -554,6 +509,7 @@ impl ProfilePlan {
             changes,
             unchanged: false,
             prior_generation: Some(raw.generation),
+            mcp_changes,
         })
     }
 
@@ -573,6 +529,9 @@ mod admin_tests;
 #[cfg(test)]
 #[path = "native_policy_tests.rs"]
 mod native_policy_tests;
+
+#[cfg(test)]
+mod policy_tests;
 
 #[cfg(test)]
 #[path = "restore_tests.rs"]

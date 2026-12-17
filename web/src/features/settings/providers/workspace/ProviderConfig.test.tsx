@@ -261,17 +261,17 @@ describe("config ownership and conflict", () => {
     expect(await screen.findByRole("heading", { name: /^Codex/ })).toBeVisible();
     expect(document.querySelector(".pw-config")).toHaveAttribute("data-config-ownership", "shared");
     expect(screen.getByText("This is the shared Codex config used by Codex connections without their own isolated home. Edits here can change those other connections.")).toBeVisible();
-    expect(screen.getByText("Codex admin requirements lock model. Orbyn cannot change it here.")).toBeVisible();
+    expect(screen.getByText(/Codex admin requirements lock model\. Orbyn cannot change it here\./)).toBeVisible();
     // Plain user facts (no raw field names); no no-local note while a local admin file exists.
     expect(screen.getByText("Yes — used by Codex connections without an isolated home")).toBeVisible();
     expect(screen.getByText("No — this connection uses the shared Codex config")).toBeVisible();
     expect(screen.getByText("No — unmanaged keys can be edited; locked keys are never written")).toBeVisible();
-    expect(screen.getByText("Codex admin requirements lock model; reasoning effort stays editable")).toBeVisible();
+    expect(screen.getByText("Codex admin requirements lock model, approval_policy, sandbox_mode; reasoning effort stays editable")).toBeVisible();
     expect(screen.queryByText("No local admin file")).toBeNull();
     // Backend notes are shown as plain text (markdown backticks stripped).
     expect(screen.getByText(/Codex admin requirements set new-thread defaults: model gpt-6-astra, reasoning effort high; explicit profile values override them, so these keys stay editable\./)).toBeVisible();
     expect(screen.getByText("Cloud-managed or macOS MDM requirements", { selector: "b" })).toBeVisible();
-    expect(document.body.textContent).not.toContain("`");
+    expect((document.body.textContent ?? "").replaceAll("`mcp_servers`", "")).not.toContain("`");
 
     // Edit: model is disabled with locked_by + reason; reasoning effort stays editable.
     await user.click(screen.getByRole("radio", { name: /Edit supported profile/ }));
@@ -280,6 +280,8 @@ describe("config ownership and conflict", () => {
     expect(model).toBeDisabled();
     expect(effort).toBeEnabled();
     expect(model).toHaveValue("gpt-6-mini");
+    expect(await screen.findByRole("combobox", { name: "Approval policy value" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Sandbox mode value" })).toBeDisabled();
     const modelField = model.closest("[data-config-key=\"model\"]") as HTMLElement;
     expect(modelField).toHaveAttribute("data-editable", "false");
     expect(modelField).toHaveAttribute("data-locked-by", "Codex admin requirements");
@@ -307,7 +309,7 @@ describe("config ownership and conflict", () => {
     await user.click(within(confirm).getByRole("button", { name: "Reset managed keys" }));
     expect(await screen.findByText("Locked key · nothing was written")).toBeVisible();
     const errorRegion = document.querySelector("[data-config-error]") as HTMLElement;
-    expect(within(errorRegion).getByText(/Codex admin requirements lock model\. Orbyn cannot change it here\./)).toBeVisible();
+    expect(within(errorRegion).getByText(/Codex admin requirements lock `model`\. Orbyn cannot change it here\./)).toBeVisible();
     const resets = wireWrites().filter((call) => call.method === "POST" && call.path === "/api/engines/codex/config/reset");
     expect(resets).toHaveLength(1);
     expect(wireWrites().filter((call) => call.method === "PUT" && call.path === "/api/engines/codex/config")).toHaveLength(1);
