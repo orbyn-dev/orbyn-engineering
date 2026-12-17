@@ -44,6 +44,20 @@ the pin, smoke, SBOM and workflow-guard tests (`scripts/deepseek/*.test.mjs`).
   `scripts/deepseek-pin.json`, so a drift fails pull-request CI. The production pin is
   still a candidate; release checks run without `--require-production` until a production
   pin is qualified.
+- **Release-acceptance rehearsal (remote-verified, Linux x64, rc.3):** on a remote Linux
+  x64 host against the real rc.3 stage and a current-`main` `orbynd`: offline runtime
+  init and ACP session create/list/resume passed with a stripped `PATH` (no `dsh`,
+  `node`, `npm`, `pnpm` or `git` available to the runtime; the bundled runtime and ACP
+  invoked no external tool, and the service's optional git-backed workspace/library
+  provisioning failed harmlessly when git was absent); a conflicting `dsh` on `PATH` and
+  a stored `program` override for a DeepSeek instance were ignored while
+  `PUT /api/engines/{id}/executable` was refused `409 bundled_runtime`; and an altered
+  (`NOTICE.md`) or missing (`node/LICENSE`) runtime file reported `runtime_installed`
+  failed with `repair`/`recheck`, other providers stayed listed and responsive,
+  `installs` was empty and `POST install` answered `422 update_unavailable`, with no
+  external runtime or installer invoked. Still unverified: a live authenticated turn,
+  Windows, macOS x64, a signed/notarized bundle, clean-machine packaged-app
+  install/update, and production-pin qualification.
 
 ## What is signed
 
