@@ -2,9 +2,8 @@
 //! additive contract roundtrip. Synthetic Lighthouse state only; never real text.
 
 use orbyn_contracts::{
-    AgUiEvent, CrewGoalPlan, CrewGoalStep, CrewThreadMode, CrewWorkMode, DirectBotAction,
-    DirectBotMessageStatus, ProjectCrewProfile, ProjectCrewProfileState, SessionDelegatedWork,
-    ThreadSessionView,
+    AgUiEvent, CrewThreadMode, CrewWorkMode, DirectBotAction, DirectBotMessageStatus,
+    ProjectCrewProfile, ProjectCrewProfileState, SessionDelegatedWork, ThreadSessionView,
 };
 use serde_json::json;
 
@@ -94,30 +93,7 @@ pub(super) fn complete_lane(w: &World) {
     }
 }
 
-/// Two independent work lanes: w1 has no required check/review, so its checklist alone cannot
-/// verify it; w2 carries the check/review lane.
-fn checklist_only_plan() -> CrewGoalPlan {
-    let step = |id: &str, title: &str, kind: &str, deps: &[&str]| CrewGoalStep {
-        id: id.into(),
-        title: title.into(),
-        kind: kind.into(),
-        depends_on: deps.iter().map(|dep| (*dep).into()).collect(),
-        ..Default::default()
-    };
-    CrewGoalPlan {
-        objective: "A checklist is not proof".into(),
-        acceptance: "Evidence matters.".into(),
-        delivery: "patch".into(),
-        steps: vec![
-            step("w1", "Do the thing", "work", &[]),
-            step("w2", "Carry the checked lane", "work", &[]),
-            step("c1", "Check the checked lane", "check", &["w2"]),
-            step("r1", "Review the checked lane", "review", &["c1"]),
-        ],
-    }
-}
-
-pub(super) fn pending_work(w: &World) {
+fn pending_work(w: &World) {
     let goal = w
         .core
         .store
@@ -227,26 +203,28 @@ async fn checklist_alone_without_evidence_is_unknown_verification_and_not_comple
     let goal = w
         .core
         .store
-        .create_crew_goal(&w.lead, checklist_only_plan(), None)
+        .create_crew_goal(&w.lead, board(), None)
         .unwrap();
-    claim_step(&w, &goal.id, "w1", "task-w1").unwrap();
-    start_attempt(&w, "task-w1");
+    claim_step(&w, &goal.id, "T-controls", "task-controls").unwrap();
+    start_attempt(&w, "task-controls");
+    // Succeeded without evidence: a checklist-complete step whose required review/check have not
+    // passed is unknown verification, never complete.
     w.core
         .store
-        .mark_crew_goal_attempt(&w.lead, "task-w1", "succeeded", None)
+        .mark_crew_goal_attempt(&w.lead, "task-controls", "succeeded", None)
         .unwrap();
     let view = w.core.crew_thread_session(&w.lead).await.unwrap();
-    let w1 = view
+    let controls = view
         .shared_tasks
         .iter()
-        .find(|task| task.id == "w1")
+        .find(|task| task.id == "T-controls")
         .unwrap();
-    assert_eq!(w1.state, "completed");
-    assert_eq!(w1.verification, "unknown");
+    assert_eq!(controls.state, "completed");
+    assert_eq!(controls.verification, "unknown");
     let s = view.delegated_work.expect("delegated work");
     assert_eq!(s.state, "work_remaining");
-    // w1 awaiting verification; w2 ready; c1/r1 blocked behind w2.
-    assert_counts(&s, (0, 0, 0, 1, 2, 1, 0, 0));
+    // T-controls awaiting verification; four downstream steps blocked and four ready.
+    assert_counts(&s, (0, 0, 0, 1, 3, 4, 0, 0));
 }
 
 #[tokio::test]
