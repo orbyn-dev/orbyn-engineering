@@ -3,9 +3,9 @@ import type { BotSelectionView } from "../../../../generated/BotSelectionView";
 import type { EngineModels } from "../../../../api/types";
 import {
   buildSelectionRecord,
-  crewEffortFromId,
   crewEffortToId,
   effectiveEffortId,
+  effortLabelForId,
   offeredEfforts,
   resolvedModelUnavailable,
   selectionNeedsChoice,
@@ -119,9 +119,10 @@ describe("crew selection helpers", () => {
     expect(effectiveEffortId(role(), ambiguous, { chief: "high" })).toBe("high");
     expect(effectiveEffortId(role(), ambiguous, { chief: null })).toBeUndefined();
     expect(effectiveEffortId(role({ effort: "Extra high" }), undefined, {})).toBe("xhigh");
-    expect(crewEffortFromId("ultracode")).toBe("Default");
-    expect(crewEffortFromId("xhigh")).toBe("Extra high");
     expect(crewEffortToId("Max")).toBe("max");
+    expect(effortLabelForId("xhigh")).toBe("Extra high");
+    expect(effortLabelForId("ultracode")).toBe("ultracode");
+    expect(effortLabelForId(undefined, "Extra high")).toBe("Extra high");
   });
 
   it("preflights deterministic v2 refusals before any profile save", () => {

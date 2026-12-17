@@ -15,7 +15,7 @@ const LEGACY_EFFORT_LABEL: Record<string, string> = {
 const MOCK_EFFORTS: Record<string, string[]> = {
   "sonnet-4.6": ["low", "medium", "high", "max", "ultracode"],
   "opus-4.6": ["medium", "high", "max"],
-  "gpt-6-astra": ["low", "medium", "high", "max"],
+  "gpt-6-astra": ["low", "medium", "high", "xhigh", "max"],
   "gpt-6-mini": ["low", "medium", "high"],
   "deepseek-chat": ["off", "low", "medium", "high"],
   "deepseek-reasoner": ["off", "low", "medium", "high", "max"],
