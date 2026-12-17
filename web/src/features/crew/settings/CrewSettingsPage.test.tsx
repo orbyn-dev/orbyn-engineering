@@ -480,7 +480,18 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       loading: {},
       errors: {},
     });
-    useCrewProfiles.getState().updateGlobalRole("research", { effort: "High" });
+    // Seed the service's default roster with the persisted unsupported OpenCode effort, so the v2
+    // selection view and the role edit agree before the screen hydrates.
+    mock.crewChannel.handle(
+      "PUT",
+      "/api/crew/settings",
+      toWireGlobalSettings({
+        ...DEFAULT_CREW_GLOBAL,
+        roles: DEFAULT_CREW_GLOBAL.roles.map((entry) =>
+          entry.id === "research" ? { ...entry, effort: "High" as const } : { ...entry },
+        ),
+      }),
+    );
 
     render(<CrewSettingsPage />);
 
@@ -511,21 +522,21 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
 
     const chiefEffort = screen.getByRole("button", { name: "Effort for Chief of Staff" });
     await user.click(chiefEffort);
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Default", "Low", "Medium", "High", "Max"]);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Provider default", "Low", "Medium", "High", "Max"]);
     await user.click(screen.getByRole("option", { name: "Max" }));
-    expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "chief")?.effort).toBe("Max");
+    await waitFor(() => expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "chief")?.effort).toBe("Max"));
 
     const builderEffort = screen.getByRole("button", { name: "Effort for Builder" });
     await user.click(builderEffort);
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Default", "Low", "Medium", "High", "Extra high"]);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Provider default", "Low", "Medium", "High", "Extra high"]);
     await user.click(screen.getByRole("option", { name: "Extra high" }));
-    expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")?.effort).toBe("Extra high");
+    await waitFor(() => expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")?.effort).toBe("Extra high"));
 
     // Persisted unsupported effort on OpenCode is preserved with "(unsupported)" label until edited
     const researcherEffort = screen.getByRole("button", { name: "Effort for Researcher" });
     expect(researcherEffort).toHaveTextContent("High (unsupported)");
     await user.click(researcherEffort);
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["High (unsupported)", "Default"]);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Provider default", "High (unsupported)"]);
     await user.keyboard("{Escape}");
 
     // Switching Reviewer from Claude High to OpenCode resets effort to Default and updates ProviderLogo

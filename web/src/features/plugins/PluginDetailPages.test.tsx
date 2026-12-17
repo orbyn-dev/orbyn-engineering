@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -423,5 +424,105 @@ describe("Plugin detail pages", () => {
     expect(within(list).getByText("vercel-plugin")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Skills →" })).toHaveAttribute("href", "#/skills");
     providers.unmount();
+  });
+
+
+  it("Streaming Voice: StrictMode first load against the default mock settles Ready, never Check failed", async () => {
+    render(
+      <StrictMode>
+        <PluginsPage plugin="streaming_voice" />
+      </StrictMode>,
+    );
+    expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
+    await waitForOverviewSettled();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    await waitFor(() => expect(usePluginsStore.getState().voiceStatus?.ready).toBe(true));
+    expect(screen.queryByText("Check failed")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(usePluginsStore.getState().voiceStatusError).toBeNull();
+  });
+
+  it("Streaming Voice: StrictMode's superseded first check never leaves Check failed", async () => {
+    type Status = Awaited<ReturnType<typeof api.voiceStatus>>;
+    const ready: Status = {
+      ready: true,
+      engine: "builtin_sherpa",
+      model_installed: true,
+      model_name: "sherpa-onnx-streaming-zipformer-en",
+      listening: false,
+    };
+    let resolveFirst!: (value: Status) => void;
+    let resolveSecond!: (value: Status) => void;
+    const spy = vi
+      .spyOn(api, "voiceStatus")
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+
+    render(
+      <StrictMode>
+        <PluginsPage plugin="streaming_voice" />
+      </StrictMode>,
+    );
+    expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+
+    // StrictMode's first (superseded) check resolves first while the latest is still pending. It must not mark failure.
+    resolveFirst(ready);
+    await waitFor(() => expect(usePluginsStore.getState().voiceStatusError).toBeNull());
+    // The latest success owns the status and clears any earlier failure.
+    resolveSecond(ready);
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    await waitFor(() => expect(usePluginsStore.getState().voiceStatus?.ready).toBe(true));
+    expect(screen.queryByText("Check failed")).toBeNull();
+    expect(screen.queryByText("Failed to load")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(usePluginsStore.getState().voiceStatusError).toBeNull();
+  });
+
+  it("Streaming Voice: a genuine readiness failure still shows Check failed, and a later success clears it", async () => {
+    type Status = Awaited<ReturnType<typeof api.voiceStatus>>;
+    const ready: Status = {
+      ready: true,
+      engine: "builtin_sherpa",
+      model_installed: true,
+      model_name: "sherpa-onnx-streaming-zipformer-en",
+      listening: false,
+    };
+    const user = userEvent.setup();
+    const spy = vi
+      .spyOn(api, "voiceStatus")
+      .mockRejectedValueOnce(new Error("voice offline"))
+      .mockRejectedValueOnce(new Error("voice offline"))
+      .mockResolvedValueOnce(ready);
+
+    render(
+      <StrictMode>
+        <PluginsPage plugin="streaming_voice" />
+      </StrictMode>,
+    );
+    expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
+    expect(await screen.findByText("Check failed")).toBeVisible();
+    expect(screen.getAllByText("Failed to load").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong.");
+    expect(spy).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    await waitFor(() => expect(screen.queryByText("Check failed")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(usePluginsStore.getState().voiceStatusError).toBeNull();
+    expect(spy).toHaveBeenCalledTimes(3);
+  });
+
+  it("default mock: Browser page loads an honest empty profile list without a 404 error", async () => {
+    mock.reset("default");
+    render(<PluginsPage plugin="browser" />);
+    expect(await screen.findByRole("heading", { name: "Browser & Page Checks" })).toBeVisible();
+    await waitForOverviewSettled();
+    expect(await screen.findByText("No profiles yet")).toBeVisible();
+    expect(screen.getByRole("button", { name: "New profile" })).toBeVisible();
+    expect(screen.queryByText(/Couldn’t read the browser profiles/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

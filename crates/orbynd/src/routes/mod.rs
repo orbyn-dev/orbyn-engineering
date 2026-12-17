@@ -46,6 +46,8 @@ mod crew_briefing;
 mod crew_capacity;
 #[path = "crew_ops/crew_channel.rs"]
 mod crew_channel;
+#[path = "crew_ops/context_restore/mod.rs"]
+mod crew_context_restore;
 mod crew_continuity;
 #[path = "crew_ops/crew_counterexamples.rs"]
 mod crew_counterexamples;

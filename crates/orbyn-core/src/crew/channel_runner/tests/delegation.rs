@@ -263,7 +263,7 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
         );
     }
 
-    // #3185: create_thread syncs chief's configured model/effort onto newly created Team-mode parent threads.
+    // #3185: create_thread inherits chief's defaults when unspecified while honoring explicit overrides.
     let root = crate::testing::library(&dir.path().join("library"));
     core.workspace
         .setup(WorkspaceSetup {
@@ -272,6 +272,7 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
         })
         .await
         .unwrap();
+    super::register_stub_engine(&core, "other", Vec::new());
     let mut draft = CreateThread {
         project_id: Some(project.id.clone()),
         engine: "other".into(),
@@ -284,8 +285,15 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
         effort: Some("low".into()),
         options: [("stale-option".into(), "old".into())].into(),
     };
-    let error = core.create_thread(draft.clone()).await.unwrap_err();
-    assert!(error.to_string().contains("Chief of Staff uses alpha"));
+    let other_thread = core.create_thread(draft.clone()).await.unwrap();
+    assert_eq!(other_thread.engine, "other");
+    assert_eq!(other_thread.model.as_deref(), Some("previous"));
+    assert_eq!(other_thread.effort.as_deref(), Some("low"));
+    assert_eq!(
+        other_thread.options.get("stale-option").map(String::as_str),
+        Some("old")
+    );
+
     draft.engine = "alpha".into();
     let mut guide = draft.clone();
     guide.model = Some("guide-model".into());
@@ -293,10 +301,22 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
     let job = core.create_job_thread(guide).await.unwrap();
     assert_eq!(job.model.as_deref(), Some("guide-model"));
     assert_eq!(job.effort.as_deref(), Some("low"));
-    let created = core.create_thread(draft).await.unwrap();
+
+    let mut default_draft = draft.clone();
+    default_draft.model = None;
+    default_draft.effort = None;
+    default_draft.options.clear();
+    let created = core.create_thread(default_draft).await.unwrap();
     assert!(created.options.is_empty());
     assert_eq!(created.model.as_deref(), Some("alpha-chief-v2"));
     assert_eq!(created.effort.as_deref(), Some("high"));
+
+    draft.model = Some("alpha-custom".into());
+    draft.effort = None;
+    draft.options.clear();
+    let custom = core.create_thread(draft).await.unwrap();
+    assert_eq!(custom.model.as_deref(), Some("alpha-custom"));
+    assert_eq!(custom.effort, None);
 
     // #3184: retiring thread clears channel bot sessions and persistent_child entries.
     {

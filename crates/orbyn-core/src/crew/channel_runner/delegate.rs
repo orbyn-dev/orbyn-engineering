@@ -194,6 +194,11 @@ impl Core {
                 "Project Crew profile is not Ready ({detail}); configure it in Project Crew Setup."
             )));
         }
+        if self.is_solo_thread(&thread) {
+            return Err(invalid(
+                "Crew delegation is disabled in Solo mode. Switch this thread to Team mode to delegate.",
+            ));
+        }
 
         if bot_arg.eq_ignore_ascii_case("chief") {
             return Err(invalid(

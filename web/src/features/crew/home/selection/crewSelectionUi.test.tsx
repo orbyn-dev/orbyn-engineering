@@ -282,6 +282,56 @@ describe("Crew setup selection save", () => {
     expect(putSelection).toHaveBeenCalledOnce();
     expect(window.location.hash).toContain("/crew/setup");
   });
+
+  it("persists a safe legacy migration once on load and then edits with the live v2 ids", async () => {
+    const user = userEvent.setup();
+    useModelStore.setState({ byEngine: { claude: claudeModels }, loading: {}, errors: {} });
+    const legacyChief: BotSelectionView = {
+      record: null,
+      resolved: {
+        provider: "claude",
+        model: "sonnet-4.6",
+        effort: "medium",
+        options: {},
+        ambiguous: false,
+        from_record: false,
+      },
+    };
+    vi.spyOn(channel, "getBotSelection").mockImplementation(async (_project, botId) =>
+      botId === "chief" ? legacyChief : plainView("codex"),
+    );
+    const putSelection = vi.spyOn(channel, "putBotSelection").mockImplementation(
+      async (_project, _botId, selection) => ({
+        record: selection,
+        resolved: {
+          provider: selection.provider,
+          model: selection.model,
+          effort: selection.effort?.id,
+          options: selection.options ?? {},
+          ambiguous: false,
+          from_record: true,
+        },
+      }),
+    );
+
+    render(<CrewProjectSetup projectId="p-app" />);
+    await waitFor(() => expect(putSelection).toHaveBeenCalled());
+    const chiefCall = putSelection.mock.calls.find((call) => call[1] === "chief");
+    expect(chiefCall?.[2]).toMatchObject({
+      version: 2,
+      provider: "claude",
+      model: "sonnet-4.6",
+      effort: { id: "medium", label: "Medium" },
+    });
+    expect(chiefCall?.[2].legacy_original).toBeUndefined();
+    expect(chiefCall?.[2].identity).toBeUndefined();
+
+    const effort = screen.getByLabelText("Chief of Staff effort");
+    await waitFor(() => expect(effort).toHaveTextContent("Medium"));
+    await user.click(effort);
+    expect(screen.getByRole("option", { name: "Ultracode" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: "Extra high" })).toBeNull();
+  });
 });
 describe("Crew settings global default-roster selection", () => {
   let mock: ReturnType<typeof installMockFetch>;

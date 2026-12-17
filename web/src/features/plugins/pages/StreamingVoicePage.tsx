@@ -51,9 +51,10 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const refreshStatus = useCallback(async () => {
     setStatusCheckFailed(false);
     const result = await loadVoiceStatus();
-    if (!result) {
-      setStatusCheckFailed(true);
-    }
+    // A superseded check (StrictMode's first effect or a newer Refresh) resolves undefined and owns no
+    // status; only the latest call may mark failure, and a success clears any earlier failure.
+    if (result === undefined) return;
+    setStatusCheckFailed(result === null);
   }, [loadVoiceStatus]);
 
   useEffect(() => {
@@ -80,7 +81,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   };
 
   const statusFailureMessage =
-    voiceStatusError?.message ?? (statusCheckFailed ? "Couldn’t check voice readiness." : null);
+    voiceStatusError?.message ?? (statusCheckFailed && !voiceStatus ? "Couldn’t check voice readiness." : null);
 
   const readinessTone = statusFailureMessage
     ? "failed"

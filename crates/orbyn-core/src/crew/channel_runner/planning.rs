@@ -116,9 +116,7 @@ impl Core {
     ) -> Option<String> {
         let mut context = self.chief_of_staff_context(thread);
         let has_chief_context = context.is_some();
-        self.attach_chief_monitoring(thread, &mut context);
-        self.attach_restored_plan_context(thread, &mut context);
-        self.attach_checkpoint_context(thread, &mut context, prompt);
+        self.attach_turn_restores(thread, &mut context, prompt);
         if !self.crew_enabled() || prompt.trim_start().starts_with("<crew-") {
             return context;
         }

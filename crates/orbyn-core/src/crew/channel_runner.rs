@@ -10,6 +10,7 @@
 
 mod checkout;
 pub(crate) mod checkpoint;
+pub(crate) mod context_restore;
 mod delegate;
 mod drain;
 mod goals;
@@ -330,6 +331,28 @@ impl Core {
             .or_else(|| self.store.crew_thread_mode(thread_id).ok().flatten())
             .or(profile.default_thread_mode)
             .unwrap_or(global.default_thread_mode)
+    }
+
+    pub(crate) fn is_solo_thread(&self, thread: &Thread) -> bool {
+        if !self.crew_enabled() {
+            return false;
+        }
+        let crew_store = ProjectCrewStore::new(self.store.clone());
+        let Ok(profile) = crew_store.profile(&thread.project_id) else {
+            return false;
+        };
+        if profile.state == ProjectCrewProfileState::Unconfigured {
+            return self
+                .crew
+                .channels
+                .thread_mode(&thread.id)
+                .or_else(|| self.store.crew_thread_mode(&thread.id).ok().flatten())
+                == Some(CrewThreadMode::Solo);
+        }
+        let Ok(global) = crew_store.global_settings() else {
+            return false;
+        };
+        self.effective_thread_crew_mode(&thread.id, &profile, &global) == CrewThreadMode::Solo
     }
 
     pub(crate) fn ready_team_profile_for_thread(

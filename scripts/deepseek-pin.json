@@ -58,9 +58,11 @@
     "production": null
   },
   "upstreamCheck": {
-    "checkedAt": "2026-12-16",
-    "latestTag": "dsh-v0.3.0-rc.2",
-    "latestTagCommit": "3c8592f5417a5cb74e52832ac656260f3a3b58ee",
-    "master": "5cbf6b8d614020bb10f4c1343b0f26c61a40767f"
+    "checkedAt": "2026-12-17",
+    "latestTag": "dsh-v0.3.0-rc.3",
+    "latestTagCommit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
+    "latestTagDate": "2026-12-16",
+    "master": "d87fa15ef2c744cab21b4684eb7bd3d882c36a39",
+    "masterDate": "2026-12-16"
   }
 }

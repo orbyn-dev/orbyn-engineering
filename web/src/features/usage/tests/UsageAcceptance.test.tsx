@@ -251,3 +251,66 @@ it("U6: renders 1,050 once with the unreconciled overlap visible and the include
   expect(screen.getByText("1 request is counted under another source (a parent request, local history or account billing) and not added here.")).toBeVisible();
   expect(card("Unpriced")).toHaveTextContent("2");
 });
+
+// Multiple requests counted under another source: one worker included in its parent and one
+// already counted by local history. Neither adds to the total, and the Cost note pluralizes.
+it("cost note counts multiple requests counted under another source and never adds them", async () => {
+  const parentKey = "claude:claude-work:-:parent-included:a0";
+  const workerKey = "claude:claude-work:-:worker-included:a0";
+  const historyKey = "claude:claude-work:-:history-included:a0";
+  const parent = requestRow({
+    id: 3, request_key: parentKey, request_id: "parent-included", harness: "claude", account: "claude-work",
+    model: "claude-sonnet-4-5", input_tokens: 1000, output_tokens: 0, cache_read_tokens: 0,
+    cache_write_tokens: 0, prompt_tokens: 1000, reasoning_tokens: 0, total_tokens: 1000,
+    operation: "billable", billable: true, overlap: "includes_children", parent_key: null,
+    estimated_cost: null, pricing_source: "unpriced",
+  });
+  const worker = requestRow({
+    id: 2, request_key: workerKey, request_id: "worker-included", harness: "claude", account: "claude-work",
+    model: "claude-sonnet-4-5", input_tokens: 300, output_tokens: 0, cache_read_tokens: 0,
+    cache_write_tokens: 0, prompt_tokens: 300, reasoning_tokens: 0, total_tokens: 300,
+    operation: "billable", billable: false, overlap: "included_in_parent", parent_key: parentKey,
+    estimated_cost: null, pricing_source: "unpriced",
+  });
+  const history = requestRow({
+    id: 1, request_key: historyKey, request_id: "history-included", harness: "claude", account: "claude-work",
+    model: "claude-sonnet-4-5", input_tokens: 200, output_tokens: 0, cache_read_tokens: 0,
+    cache_write_tokens: 0, prompt_tokens: 200, reasoning_tokens: 0, total_tokens: 200,
+    evidence: "history_scan", operation: "billable", billable: false, overlap: "included_in_history",
+    parent_key: null, estimated_cost: null, pricing_source: "unpriced",
+  });
+  const notes = [
+    "One worker request is included in its parent and is shown once, not added again.",
+    "One request is already counted by local history and is shown once, not added again.",
+  ];
+  server.setUsage(usageReport([
+    engine({
+      engine: "claude", unpriced_tokens: 1000, coverage: notes,
+      models: [model({ model: "claude-sonnet-4-5", input_tokens: 1000, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, unpriced_tokens: 1000, tiers: [{ tier: "standard", tokens: 1000, estimated_cost: null }] })],
+      days: [],
+      accounts: [account({ account: "claude-work", tokens: 1000, input_tokens: 1000, unpriced_tokens: 1000, models: ["claude-sonnet-4-5"] })],
+      contributions: [
+        { request_key: workerKey, parent_key: parentKey, account: "claude-work", model: "claude-sonnet-4-5", tokens: 300, relation: "included_in_parent" },
+        { request_key: historyKey, parent_key: null, account: "claude-work", model: "claude-sonnet-4-5", tokens: 200, relation: "included_in_history" },
+      ],
+    }),
+  ]));
+  server.setRequests(page([history, worker, parent], { total: 3, coverage: notes }));
+  render(<UsagePage />);
+  await screen.findByRole("heading", { name: "Measured tokens" });
+  await waitFor(() => {
+    expect(card("Total tokens")).toHaveTextContent("1,000");
+    expect(card("Total tokens")).toHaveTextContent("Measured · 1 request · input + output");
+  });
+  expect(card("Total tokens")).not.toHaveTextContent("1,500");
+  const accounts = screen.getByRole("table", { name: "Accounts for Claude" });
+  expect(accounts.querySelector('tr[data-account="claude-work"]')).toHaveTextContent("1,000");
+
+  await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("row", { name: /parent-included/ })).toHaveTextContent("1,000");
+  expect(screen.queryByRole("row", { name: /worker-included/ })).toBeNull();
+  expect(screen.queryByRole("row", { name: /history-included/ })).toBeNull();
+  expect(screen.getByText("2 requests are counted under another source (a parent request, local history or account billing) and not added here.")).toBeVisible();
+  expect(card("Unpriced")).toHaveTextContent("1");
+});

@@ -28,6 +28,18 @@ enum ThreadPurpose {
     Job,
 }
 
+fn normalize_effort(effort: Option<&str>) -> Option<String> {
+    effort
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty() && !raw.eq_ignore_ascii_case("default"))
+        .map(str::to_owned)
+}
+
+fn is_default_effort_sentinel(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default")
+}
+
 /// One account default as a thread selection: the Orbyn-only default for the engine or
 /// connection, with Default effort kept absent and an explicit Off kept explicit.
 fn account_record_selection(record: &SelectionRecord) -> ModelSelection {
@@ -35,11 +47,7 @@ fn account_record_selection(record: &SelectionRecord) -> ModelSelection {
     ModelSelection {
         model: (!model.is_empty() && !crate::agents::selection::is_default_model_sentinel(model))
             .then(|| model.to_owned()),
-        effort: record
-            .effort
-            .as_ref()
-            .map(|effort| effort.id.trim().to_owned())
-            .filter(|effort| !effort.is_empty() && !effort.eq_ignore_ascii_case("default")),
+        effort: normalize_effort(record.effort.as_ref().map(|effort| effort.id.as_str())),
         options: record.options.clone(),
     }
 }
@@ -54,27 +62,48 @@ fn resolve_new_thread_selection(
     account: Option<ModelSelection>,
     remembered: ModelSelection,
 ) -> (Option<String>, Option<String>, BTreeMap<String, String>) {
-    let model = request
-        .model
-        .clone()
-        .or(project_default
-            .as_ref()
-            .and_then(|default| default.model.clone()))
-        .or(account.as_ref().and_then(|account| account.model.clone()))
-        .or(remembered.model.clone());
-    let defaulted = project_default.filter(|default| default.model == model);
-    let accounted = account.filter(|account| account.model == model);
-    let carried = (model == remembered.model).then_some(remembered);
-    let effort = request
+    let explicit_default = request.model.as_deref().is_some_and(|raw| {
+        raw.trim().is_empty() || crate::agents::selection::is_default_model_sentinel(raw)
+    });
+    let request_model =
+        crate::agents::selection::explicit_model(request.model.as_deref()).map(str::to_owned);
+    let model = if explicit_default {
+        None
+    } else {
+        request_model
+            .or(project_default
+                .as_ref()
+                .and_then(|default| default.model.clone()))
+            .or(account.as_ref().and_then(|account| account.model.clone()))
+            .or(remembered.model.clone())
+    };
+    let model = crate::agents::selection::explicit_model(model.as_deref()).map(str::to_owned);
+    let defaulted = project_default.filter(|default| {
+        crate::agents::selection::explicit_model(default.model.as_deref()) == model.as_deref()
+    });
+    let accounted = account.filter(|account| {
+        crate::agents::selection::explicit_model(account.model.as_deref()) == model.as_deref()
+    });
+    let carried = (crate::agents::selection::explicit_model(remembered.model.as_deref())
+        == model.as_deref())
+    .then_some(remembered);
+    let explicit_default_effort = request
         .effort
-        .clone()
-        .or(defaulted
-            .as_ref()
-            .and_then(|default| default.effort.clone()))
-        .or(accounted
-            .as_ref()
-            .and_then(|account| account.effort.clone()))
-        .or(carried.as_ref().and_then(|last| last.effort.clone()));
+        .as_deref()
+        .is_some_and(is_default_effort_sentinel);
+    let effort = if explicit_default_effort {
+        None
+    } else {
+        normalize_effort(request.effort.as_deref())
+            .or(defaulted
+                .as_ref()
+                .and_then(|default| default.effort.clone()))
+            .or(accounted
+                .as_ref()
+                .and_then(|account| account.effort.clone()))
+            .or(carried.as_ref().and_then(|last| last.effort.clone()))
+    };
+    let effort = normalize_effort(effort.as_deref());
     let options = if !request.options.is_empty() {
         request.options.clone()
     } else if let Some(default) = defaulted.filter(|default| !default.options.is_empty()) {

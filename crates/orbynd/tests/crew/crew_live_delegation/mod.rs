@@ -5,6 +5,7 @@
 
 mod builders;
 mod cos_effort;
+mod cos_override;
 mod delegation;
 mod effort_inherit;
 mod goals;

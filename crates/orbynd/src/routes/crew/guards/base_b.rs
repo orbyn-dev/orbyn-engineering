@@ -255,6 +255,16 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/threads/{id}/session/restore/select",
+        "core crew_context_restore_select: Preview, trusted project, parent conversation, known worker of this conversation, latest completed compaction episode only, explicit recorded candidate ids and exact source digests re-verified at apply, 1..=8 items / 4 KiB item / 12 KiB block caps rejected over-cap, secret-bearing items omitted, one pending selection per episode, plan items routed through F5, metadata-only requested event, never starts or queues a run; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/session/restore/cancel",
+        "core crew_context_restore_cancel: Preview, trusted project, parent conversation, known worker of this conversation, latest completed compaction episode only, cancels one pending selection idempotently by selection_id, never cancels an applied restore, audited metadata only, never starts or queues a run; local only",
+    ),
+    (
+        "POST",
         "/api/crew/threads/{id}/session/deliverables/remove",
         "core crew_remove_deliverable: Preview, person transport, parent conversation only, workspace-relative path, idempotent removal of one presented row; local only",
     ),

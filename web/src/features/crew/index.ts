@@ -35,7 +35,7 @@ export {
   type ThreadChannelStreamHandlers,
 } from "./home/crewChannelApi";
 export { CrewNavRow } from "./flow/live/CrewNavRow";
-export { chiefUnavailable, readChief } from "./flow/live/chief";
+export { chiefUnavailable, readChief, readDraftCrewState, type DraftChief, type DraftCrewState } from "./flow/live/chief";
 export { useCrewFlag } from "./flow/live/useCrewFlag";
 export { FuturesAction } from "./futures/Futures";
 export { CounterexamplesAction } from "./counterexamples/CounterexamplesAction";

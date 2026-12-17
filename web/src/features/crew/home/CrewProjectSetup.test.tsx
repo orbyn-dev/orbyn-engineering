@@ -342,10 +342,12 @@ describe("CrewProjectSetup", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
 
     const researcherEffort = screen.getByLabelText("Researcher effort");
+    // The safe migration persisted the role's v2 record; the effort picker now uses the v2 copy.
+    await waitFor(() => expect(researcherEffort).toHaveTextContent("Provider default"));
     await user.click(researcherEffort);
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Default"]);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Provider default"]);
     await user.keyboard("{Escape}");
-    expect(researcherEffort).toHaveTextContent("Default");
+    expect(researcherEffort).toHaveTextContent("Provider default");
 
     const builderTrigger = screen.getByRole("button", { name: "Builder model" });
     expect(builderTrigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "codex");
@@ -566,12 +568,12 @@ describe("CrewProjectSetup", () => {
     const researcherEffort = screen.getByLabelText("Researcher effort");
     expect(researcherEffort).toHaveTextContent("High (unsupported)");
     await user.click(researcherEffort);
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["High (unsupported)", "Default"]);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Provider default", "High (unsupported)"]);
     await user.keyboard("{Escape}");
 
     const builderEffort = screen.getByLabelText("Builder effort");
     await user.click(builderEffort);
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Default", "Low", "Medium", "High", "Extra high"]);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Provider default", "Low", "Medium", "High", "Extra high"]);
     await user.click(screen.getByRole("option", { name: "Extra high" }));
     expect(builderEffort).toHaveTextContent("Extra high");
 
