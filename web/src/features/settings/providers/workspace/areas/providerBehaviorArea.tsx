@@ -12,6 +12,7 @@ import { ApiFailure, api } from "../../../api";
 import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { authText, familyOf, formatProbeTime, relativeFrom, useInstanceSecretKeys, type MatrixEntry, type ReadinessRecord } from "../providerWorkspaceData";
 import { useDraftValue } from "../state/providerDrafts";
+import { NativePolicySection } from "./providerNativePolicy";
 import { RoleDefaults } from "./providerRoleDefaults";
 import {
   buildRows, labelOf, offeredLabels, optionsForModel, otherRowsOf, reasoningRowOf,
@@ -27,6 +28,7 @@ export interface BehaviorAreaProps {
   onRefreshModels(accountId: string): void;
   onOpenShared(): void;
   onOpenStates(): void;
+  onOpenConfig(): void;
 }
 
 type ProviderInstanceRecord = { id: string; name?: string; server_url?: string; base_url?: string; endpoint_origin?: string };
@@ -43,7 +45,7 @@ const LAYER_LABEL: Record<string, string> = {
   harness_default: "Harness default",
 };
 
-export function BehaviorArea({ engine, engines, instances, matrix, record, onOpenModels, onRefreshModels, onOpenShared, onOpenStates }: BehaviorAreaProps) {
+export function BehaviorArea({ engine, engines, instances, matrix, record, onOpenModels, onRefreshModels, onOpenShared, onOpenStates, onOpenConfig }: BehaviorAreaProps) {
   const family = familyOf(engine);
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
   const showBase = instanceEngines.length === 0 || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
@@ -273,6 +275,12 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
               ["Last refresh", models ? `${formatProbeTime(models.checked_at)}${relativeFrom(models.checked_at) ? ` · ${relativeFrom(models.checked_at)}` : ""}` : "Not read yet"],
             ]} />
           ) : null}
+
+          <NativePolicySection
+            policy={view.native_policy ?? null}
+            accountName={view.account ? accountName : undefined}
+            onOpenConfig={onOpenConfig}
+          />
 
           <h3 className="pw-h">Requested, sent and confirmed</h3>
           <div className="pw-table-wrap">

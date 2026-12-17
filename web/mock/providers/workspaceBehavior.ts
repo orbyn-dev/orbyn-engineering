@@ -8,6 +8,7 @@ import type { BehaviorWriteResult } from "../../src/generated/BehaviorWriteResul
 import type { EngineModels, ModelInfo } from "../../src/api/types.ts";
 import type { ModelSelection } from "../../src/generated/ModelSelection.ts";
 import type { ProviderBehaviorView } from "../../src/generated/ProviderBehaviorView.ts";
+import { nativePolicyFor } from "./workspaceNativePolicy.ts";
 import type { ReadbackSupport } from "../../src/generated/ReadbackSupport.ts";
 import type { SelectionLayerState } from "../../src/generated/SelectionLayerState.ts";
 import type { SelectionRecord } from "../../src/generated/SelectionRecord.ts";
@@ -416,7 +417,10 @@ export function handleProviderBehaviorRoutes(ctx: MockContext, method: string, s
     const project = query.get("project_id") ?? undefined;
     const role = query.get("role") ?? undefined;
     if (account && !ctx.engines.some((entry) => entry.id === account)) return err(404, "not_found", `Provider instance ${account} was not found.`);
-    return { status: 200, body: behaviorView(ctx, engineId, account, project, role) };
+    const target = account ?? engineId;
+    const policy = nativePolicyFor(ctx.scenario, familyOf(ctx, target), project);
+    const view = behaviorView(ctx, engineId, account, project, role);
+    return { status: 200, body: policy === undefined ? view : { ...view, native_policy: policy } };
   }
   if (seg.length === 4 && method === "PUT") return handleBehaviorWrite(ctx, engineId, data);
   if (seg.length === 4 && method === "DELETE") {
