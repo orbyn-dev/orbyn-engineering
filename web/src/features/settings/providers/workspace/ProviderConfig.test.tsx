@@ -41,6 +41,9 @@ describe("config ownership and conflict", () => {
     await openProvider(user, "Codex");
     await openTab(user, "Config");
     expect(await screen.findByText("Ownership is an explicit choice")).toBeVisible();
+    // W10 base Codex is shared: the shared warning and no-local note are shown without changing existing editor behaviour.
+    expect(screen.getByText("This is the shared Codex config used by Codex connections without their own isolated home. Edits here can change those other connections.")).toBeVisible();
+    expect(screen.getByText("No local admin file", { selector: "b" })).toBeVisible();
     const orbyn = screen.getByRole("radio", { name: /Orbyn-only defaults/ });
     const edit = screen.getByRole("radio", { name: /Edit supported profile/ });
     expect(orbyn).toBeChecked();
@@ -420,6 +423,22 @@ describe("config ownership and conflict", () => {
     // The refused write changed nothing; the re-read view is the read-only fallback.
     const after = await wire().filter((call) => call.method === "GET" && call.path === "/api/engines/codex/config");
     expect(after.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("provider-config: Claude's existing config editor is unchanged (no Codex ownership callouts)", async () => {
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Claude Code");
+    await openTab(user, "Config");
+    expect(await screen.findByText("Ownership is an explicit choice")).toBeVisible();
+    expect(document.querySelector(".pw-config")).not.toHaveAttribute("data-config-ownership");
+    expect(screen.queryByText("Shared Codex config", { selector: "b" })).toBeNull();
+    expect(screen.queryByText("No local admin file")).toBeNull();
+    expect(screen.queryByText("Codex admin requirements", { exact: false })).toBeNull();
+    await user.click(await screen.findByRole("radio", { name: /Edit supported profile/ }));
+    expect(await screen.findByRole("textbox", { name: "Model value" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Preview changes" })).toBeVisible();
+    expect(writes()).toEqual([]);
   });
 
 });
