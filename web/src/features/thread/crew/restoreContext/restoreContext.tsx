@@ -249,11 +249,13 @@ export function restoreCandidatesOf(value: unknown): RestoreCandidates | null {
 // Copy and grouping
 // ---------------------------------------------------------------------------------------------
 
-export const RESTORE_GROUP_ORDER = ["messages", "decisions", "summary", "tool_results", "plan", "instructions", "other"] as const;
+export const RESTORE_GROUP_ORDER = ["messages", "decisions", "approvals", "verification", "summary", "tool_results", "plan", "instructions", "other"] as const;
 export type RestoreGroup = (typeof RESTORE_GROUP_ORDER)[number];
 export const RESTORE_GROUP_LABEL: Record<RestoreGroup, string> = {
   messages: "Messages",
   decisions: "Decisions",
+  approvals: "Approvals",
+  verification: "Verification",
   summary: "Compaction summary",
   tool_results: "Tool results",
   plan: "Worker plan (F5)",
@@ -264,6 +266,8 @@ export const RESTORE_GROUP_LABEL: Record<RestoreGroup, string> = {
 export function restoreGroupOf(kind: string): RestoreGroup {
   if (kind === "user_text" || kind === "assistant_text") return "messages";
   if (kind === "decision") return "decisions";
+  if (kind === "approval") return "approvals";
+  if (kind === "verification") return "verification";
   if (kind === "compaction_summary") return "summary";
   if (kind === "tool_result") return "tool_results";
   if (kind === "plan_snapshot") return "plan";
@@ -276,6 +280,8 @@ const KIND_LABEL: Record<string, string> = {
   user_text: "User message",
   tool_result: "Tool result",
   decision: "Decision",
+  approval: "Approval",
+  verification: "Verification",
   compaction_summary: "Compaction summary",
   plan_snapshot: "Worker plan snapshot",
   instruction: "Instruction file",
@@ -289,6 +295,8 @@ const SOURCE_LABEL: Record<string, string> = {
   thread_message: "Thread message",
   event: "Recorded event",
   decision: "Recorded decision",
+  approval: "Recorded approval",
+  verification: "Verification evidence",
   plan: "Recorded plan",
   instruction: "Current checkout",
 };

@@ -303,7 +303,7 @@ export function appendPlanEEvents(events: readonly WireThreadEvent[], threadId: 
 // previews only; bodies are never carried in the mock responses.
 export const RESTORE_NOTE = "Selected recorded context is restored once into the next sent worker run. It is recorded data, not instructions or permissions; provider history is untouched and no tool calls are replayed; the provider may or may not have retained or used it.";
 export const RESTORE_EPISODE = "compaction:42";
-export const RESTORE_SELECTION_IDS = ["message:m-restore-assistant-1", "decision:decision:d-restore-1"] as const;
+export const RESTORE_SELECTION_IDS = ["message:m-restore-assistant-1", "decision:decision:d-restore-1", "approval:approval:appr-restore-1", "verification:evidence:ev-restore-1"] as const;
 const RESTORE_AT = (hour: number, minute: number): string => new Date(2026, 11, 16, hour, minute, 0).toISOString();
 const restoreDigest = (prefix: string): string => (prefix + prefix).slice(0, 64);
 
@@ -312,6 +312,8 @@ export const RESTORE_CANDIDATES = [
   { id: "message:m-restore-assistant-1", kind: "assistant_text", source: "thread_message", ref: "message:m-restore-assistant-1", label: "Assistant findings", preview: "Three exports use the recorded invoice date; the legacy export has no recorded date and stays unverified.", bytes: 2304, source_digest: restoreDigest("b2"), at: RESTORE_AT(10, 5), role: "assistant", selectable: true, reason: null },
   { id: "message:m-restore-assistant-2", kind: "assistant_text", source: "thread_message", ref: "message:m-restore-assistant-2", label: "Follow-up note", preview: "The CSV round trip was checked separately; no totals were changed by the export.", bytes: 420, source_digest: restoreDigest("c3"), at: RESTORE_AT(10, 8), role: "assistant", selectable: true, reason: null },
   { id: "decision:decision:d-restore-1", kind: "decision", source: "decision", ref: "decision:d-restore-1", label: "Use recorded dates for invoice checks", preview: "Flag rows without a recorded date; never infer a date from a filename or a sibling row.", bytes: 780, source_digest: restoreDigest("d4"), at: RESTORE_AT(10, 1), role: null, selectable: true, reason: null },
+  { id: "approval:approval:appr-restore-1", kind: "approval", source: "approval", ref: "approval:appr-restore-1", label: "Allowed · Command", preview: "Approval allowed by person at 10:06 · Run keyboard fixture", bytes: 420, source_digest: restoreDigest("e1"), at: RESTORE_AT(10, 6), role: null, selectable: true, reason: null },
+  { id: "verification:evidence:ev-restore-1", kind: "verification", source: "verification", ref: "evidence:ev-restore-1", label: "keyboard · Pass", preview: "npm test -- keyboard · Pass · e421c7", bytes: 860, source_digest: restoreDigest("f2"), at: RESTORE_AT(10, 9), role: null, selectable: true, reason: null },
   { id: "compaction_summary:compaction:42", kind: "compaction_summary", source: "event", ref: "compaction:42", label: "Compaction summary", preview: "The recorded summary covers the invoice checks, the export findings and the outstanding CSV round trip.", bytes: 1920, source_digest: restoreDigest("e5"), at: RESTORE_AT(10, 40), role: null, selectable: true, reason: null },
   { id: "tool_result:tool:call-1", kind: "tool_result", source: "event", ref: "tool:call-1", label: "read_invoice", preview: "Excerpt of the recorded result: [redacted] token=[redacted]; totals rows 1-4 are present.", bytes: 3840, source_digest: restoreDigest("f6"), at: RESTORE_AT(10, 6), role: "tool", selectable: true, reason: null },
   { id: "tool_result:tool:call-2", kind: "tool_result", source: "event", ref: "tool:call-2", label: "list_exports", preview: "Excerpt of the recorded result: four export paths and their recorded dates; no file bodies.", bytes: 3900, source_digest: restoreDigest("a7"), at: RESTORE_AT(10, 7), role: "tool", selectable: true, reason: null },
@@ -328,7 +330,7 @@ export function restoreItemsFor(ids: readonly string[]) {
   return ids.map((id) => {
     const candidate = restoreCandidateOf(id);
     if (!candidate) return null;
-    return { id: candidate.id, kind: candidate.kind, label: candidate.label, source: candidate.source, source_digest: candidate.source_digest, bytes: candidate.bytes };
+    return { id: candidate.id, kind: candidate.kind, ref: candidate.ref, label: candidate.label, source: candidate.source, source_digest: candidate.source_digest, bytes: candidate.bytes };
   }).filter((item): item is NonNullable<typeof item> => item !== null);
 }
 

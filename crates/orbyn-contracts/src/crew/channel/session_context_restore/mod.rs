@@ -10,13 +10,13 @@ wire! {
 pub struct SessionRestoreItem {
     /// The stable candidate id the person selected.
     pub id: String,
-    /// `assistant_text` | `user_text` | `tool_result` | `decision` | `compaction_summary` |
-    /// `plan_snapshot` | `instruction`.
+    /// `assistant_text` | `user_text` | `tool_result` | `decision` | `approval` | `verification` |
+    /// `compaction_summary` | `plan_snapshot` | `instruction`.
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub label: Option<String>,
-    /// `thread_message` | `event` | `decision` | `plan` | `instruction`.
+    /// `thread_message` | `event` | `decision` | `approval` | `verification` | `plan` | `instruction`.
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
@@ -63,8 +63,8 @@ pub struct SessionRestoreCandidate {
     pub id: String,
     pub kind: String,
     pub source: String,
-    /// Recorded reference: `message:<id>`, `tool:<id>`, `decision:<id>`, `compaction:<seq>` or a
-    /// checkout-relative instruction path.
+    /// Recorded reference: `message:<id>`, `tool:<id>`, `decision:<id>`, `approval:<id>`,
+    /// `evidence:<id>`, `compaction:<seq>` or a checkout-relative instruction path.
     #[serde(rename = "ref")]
     pub reference: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
