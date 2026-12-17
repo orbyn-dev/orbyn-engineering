@@ -111,7 +111,7 @@ pub(super) fn escape_data(text: &str) -> String {
 }
 
 pub(super) fn escape_attr(text: &str) -> String {
-    escape_data(text).replace('\n', " ").replace('\t', " ")
+    escape_data(text).replace(['\n', '\t'], " ")
 }
 
 /// A redacted, single-line preview of at most 160 characters; never full content.
@@ -130,6 +130,12 @@ fn reference(kind: &str, reference: String) -> String {
     format!("{kind}:{reference}")
 }
 
+/// Where a recorded candidate came from: its recorded time (when any) and message/tool role.
+struct Origin {
+    at: Option<String>,
+    role: Option<String>,
+}
+
 /// Build one candidate + internal record; secret-bearing items return `Secret`, empty items
 /// `None`. A non-selectable pre-reason (`already_restored`) is kept. Text over the 4 KiB cap is
 /// listed `too_large`, never trimmed.
@@ -139,10 +145,10 @@ fn candidate(
     reference_text: String,
     label: Option<String>,
     text: String,
-    at: Option<String>,
-    role: Option<String>,
+    origin: Origin,
     pre_reason: Option<&str>,
 ) -> Option<Result<CandidateRecord, String>> {
+    let Origin { at, role } = origin;
     if text.trim().is_empty() {
         return None;
     }
@@ -236,8 +242,10 @@ pub(super) fn collect(
             format!("message:{}", message.message_id),
             Some(label.to_owned()),
             message.text,
-            Some(message.ts),
-            Some(message.role),
+            Origin {
+                at: Some(message.ts),
+                role: Some(message.role),
+            },
             None,
         );
         push(item, &mut records);
@@ -262,8 +270,10 @@ pub(super) fn collect(
             format!("tool:{tool_call_id}"),
             Some("Tool result".to_owned()),
             content.clone(),
-            Some(row.ts.clone()),
-            Some("tool".to_owned()),
+            Origin {
+                at: Some(row.ts.clone()),
+                role: Some("tool".to_owned()),
+            },
             None,
         );
         push(item, &mut records);
@@ -284,8 +294,10 @@ pub(super) fn collect(
             format!("decision:{}", decision.id),
             Some(decision.title.clone()),
             text,
-            Some(decision.updated_at.clone()),
-            None,
+            Origin {
+                at: Some(decision.updated_at.clone()),
+                role: None,
+            },
             None,
         );
         push(item, &mut records);
@@ -302,8 +314,10 @@ pub(super) fn collect(
             episode_name(episode_seq),
             Some("Compaction summary".to_owned()),
             summary.to_owned(),
-            Some(row.ts.clone()),
-            None,
+            Origin {
+                at: Some(row.ts.clone()),
+                role: None,
+            },
             None,
         );
         push(item, &mut records);
@@ -354,8 +368,10 @@ pub(super) fn collect(
             file.path.clone(),
             Some(file.path.clone()),
             content,
-            None,
-            None,
+            Origin {
+                at: None,
+                role: None,
+            },
             None,
         );
         push(item, &mut records);
