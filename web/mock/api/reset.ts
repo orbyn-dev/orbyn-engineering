@@ -13,6 +13,18 @@ import { consentDemoApproval } from "./consentDemo.ts";
 import type { MockContext } from "./state.ts";
 import type { Scenario } from "./types.ts";
 
+/** Round-25 scenarios: native policy fixtures live in workspaceNativePolicy.ts; listed here so preview/QA can discover them. */
+export const MCP_PERMISSIONS_SCENARIOS = [
+  "providers-mcp-permissions",
+  "providers-mcp-permissions-locked",
+  "providers-mcp-permissions-unknown",
+  "providers-mcp-permissions-absent",
+  "providers-mcp-permissions-empty",
+  "providers-mcp-permissions-missing",
+  "providers-mcp-permissions-omitted",
+  "providers-mcp-permissions-claude-no-project",
+] as const;
+
 export function resetMockContext(ctx: MockContext, next: Scenario = "default"): void {
     ctx.sessionPlans.clear();
     for (const timer of ctx.timers) clearTimeout(timer);
@@ -298,6 +310,6 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
       else if (next === "providers-models-favourites-accounts") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { opencode_work: ["atlas-coder-2"], opencode_personal: ["atlas-mini"] } };
       else if (next === "providers-models-favourites-empty") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: {} };
       else if (next === "providers-models-capabilities") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { opencode_work: ["atlas-coder-2"], pi: ["example/atlas-coder-2"] } };
-      if (next === "providers-mcp-permissions-claude-no-project") ctx.projects = [];
+      if ((MCP_PERMISSIONS_SCENARIOS as readonly string[]).includes(next) && next === "providers-mcp-permissions-claude-no-project") ctx.projects = [];
     }
 }
