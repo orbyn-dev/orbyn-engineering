@@ -190,7 +190,9 @@ async fn usage_agents(
         .map(String::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    Ok(Json(state.core.usage_agent_page(&settings, days, engine).await?))
+    Ok(Json(
+        state.core.usage_agent_page(&settings, days, engine).await?,
+    ))
 }
 
 async fn limits_overview(

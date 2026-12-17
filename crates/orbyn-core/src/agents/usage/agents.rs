@@ -77,8 +77,10 @@ impl AgentAcc {
         let estimated = entry
             .estimated_cost
             .filter(|cost| cost.is_finite() && *cost >= 0.0);
-        let reported_currency = reported.map(|_| currency_or_default(entry.reported_currency.as_deref()));
-        let estimated_currency = estimated.map(|_| currency_or_default(entry.estimated_currency.as_deref()));
+        let reported_currency =
+            reported.map(|_| currency_or_default(entry.reported_currency.as_deref()));
+        let estimated_currency =
+            estimated.map(|_| currency_or_default(entry.estimated_currency.as_deref()));
         if let (Some(cost), Some(currency)) = (reported, reported_currency.clone()) {
             let slot = self.currencies.entry(currency).or_default();
             slot.reported = Some(slot.reported.unwrap_or(0.0) + cost);
@@ -112,7 +114,9 @@ impl AgentAcc {
             }
             found = Some((currency.clone(), cost));
         }
-        found.map_or((None, None), |(currency, cost)| (Some(cost), Some(currency)))
+        found.map_or((None, None), |(currency, cost)| {
+            (Some(cost), Some(currency))
+        })
     }
 
     fn one_reported(&self) -> (Option<f64>, Option<String>) {
@@ -124,7 +128,9 @@ impl AgentAcc {
             }
             found = Some((currency.clone(), cost));
         }
-        found.map_or((None, None), |(currency, cost)| (Some(cost), Some(currency)))
+        found.map_or((None, None), |(currency, cost)| {
+            (Some(cost), Some(currency))
+        })
     }
 
     fn finish(self, agent: Option<String>) -> AgentUsage {
@@ -313,13 +319,20 @@ impl UsageCenter {
             ));
         }
         if cursor_statement || skipped_cursor_billed > 0 {
-            note("Cursor account billing is a separate statement and is not attributed to an agent.".to_owned());
+            note(
+                "Cursor account billing is a separate statement and is not attributed to an agent."
+                    .to_owned(),
+            );
         }
         if counted_history_uncovered > 0 {
             note(format!(
                 "{} stored request{} on a day local history does not cover are counted.",
                 counted_history_uncovered,
-                if counted_history_uncovered == 1 { "" } else { "s" }
+                if counted_history_uncovered == 1 {
+                    ""
+                } else {
+                    "s"
+                }
             ));
         }
         if unreconciled > 0 {
@@ -334,7 +347,11 @@ impl UsageCenter {
                 "{} request{} {} no bot identity and {} shown as Unattributed, never folded into a bot.",
                 unattributed_steps,
                 if unattributed_steps == 1 { "" } else { "s" },
-                if unattributed_steps == 1 { "has" } else { "have" },
+                if unattributed_steps == 1 {
+                    "has"
+                } else {
+                    "have"
+                },
                 if unattributed_steps == 1 { "is" } else { "are" }
             ));
         }
