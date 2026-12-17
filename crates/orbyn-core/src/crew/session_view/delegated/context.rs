@@ -278,7 +278,7 @@ fn latest_marker(events: &[ThreadEvent]) -> (Option<i64>, Option<String>) {
 }
 
 /// State of the run-end marker at exactly `seq`, when that row is a valid schema-1 marker.
-fn marker_state_at<'a>(events: &'a [ThreadEvent], seq: i64) -> Option<&'a str> {
+fn marker_state_at(events: &[ThreadEvent], seq: i64) -> Option<&str> {
     let row = events.iter().find(|row| row.seq == seq)?;
     let value = custom(&row.event, DELEGATED_WORK_EVENT)?;
     if value.get("schema").and_then(Value::as_u64) != Some(1) {
