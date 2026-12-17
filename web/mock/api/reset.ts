@@ -8,7 +8,7 @@ import { seedInstanceSecret } from "./routesSettings.ts";
 import { seedInvoicePlan, seedThreadPlan } from "../sessionPlans.ts";
 import { appendMonitoringSample } from "../crew/monitoring.ts";
 import { planRestoreWorkerLog } from "../crew/sessionViewGeneric.ts";
-import { appendPlanEEvents, appendRestoreEvents, appendSkillInventorySample } from "../crew/sessionViewShared.ts";
+import { appendPlanEEvents, appendRestoreEvents, appendSkillInventorySample, delegatedWorkExplainLog } from "../crew/sessionViewShared.ts";
 import { consentDemoApproval } from "./consentDemo.ts";
 import type { MockContext } from "./state.ts";
 import type { Scenario } from "./types.ts";
@@ -66,7 +66,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     if (next === "plugins-overview-error") {
       ctx.pluginsMock.setOverviewError("Couldn't load plugins. The plugin service did not answer.");
     }
-    if (next === "crew-direct-failed-start") ctx.crewChannelMock.seedDirectFailedStart();
+    if (next === "crew-direct-failed-start" || next === "crew-direct-failed-start-code") ctx.crewChannelMock.seedFailedStart(next === "crew-direct-failed-start-code");
     ctx.cleanupPreviewOverride = null;
     ctx.cleanupRunEntries = null;
     ctx.signedIn = false;
@@ -215,6 +215,14 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
           lifecycle: { ...parent.lifecycle, parent_thread_id: "t-done", relation: "crew" },
         } as (typeof ctx.threads)[number]];
       }
+    }
+    if (next === "crew-explain-delegated-work") {
+      ctx.crewChannelMock.seedExplainBot();
+      const parent = ctx.threads.find((thread) => thread.id === "t-approval");
+      if (parent && !ctx.threads.some((thread) => thread.id === "w-build")) {
+        ctx.threads = [...ctx.threads, { ...parent, id: "w-build", title: "Crew @build", updated_at: ctx.now(), active_run: null, last_run_state: "completed", lifecycle: { ...parent.lifecycle, parent_thread_id: "t-approval", relation: "crew" } } as (typeof ctx.threads)[number]];
+      }
+      ctx.logs["w-build"] = delegatedWorkExplainLog("w-build");
     }
     if (next === "computer-consent") {
       const computerApproval = consentDemoApproval();

@@ -4,6 +4,7 @@ import {
   botDirectModel,
   directDraftKey,
   directFailureKind,
+  directReasonCodeOf,
   directStatusCopy,
   DISPATCH_FAILED_REASON_PREFIX,
   isEditableQueuedMessage,
@@ -88,6 +89,22 @@ describe("direct bot model", () => {
       label: "Uncertain",
       detail: "Delivery uncertain · The bot session did not confirm the run.",
     });
+  });
+
+  it("prefers W10's reason_code over the reason text and keeps the prefix fallback for old rows", () => {
+    expect(directReasonCodeOf({ reason_code: "not_dispatched" })).toBe("not_dispatched");
+    expect(directReasonCodeOf({ reason_code: null })).toBeNull();
+    expect(directReasonCodeOf({})).toBeNull();
+    // Code wins even when the reason text is not the prefix (a real row carries both).
+    expect(directFailureKind("declined", "free-form reason", "not_dispatched")).toBe("not-started");
+    expect(directFailureKind("declined", "The message was not dispatched: x", "removed_before_start")).toBeNull();
+    expect(directFailureKind("uncertain", "The bot session did not confirm the run.", "run_unconfirmed")).toBeNull();
+    expect(directStatusCopy("declined", "send", "U2", "free-form reason", "not_dispatched")).toMatchObject({ label: "Not started", detail: "Not started · free-form reason" });
+    // Old rows without a code fall back to the literal prefix only.
+    expect(directFailureKind("declined", "The message was not dispatched: x")).toBe("not-started");
+    expect(directFailureKind("declined", "The message was not dispatched: x", null)).toBe("not-started");
+    expect(directFailureKind("declined", "Could not resolve the saved model.", null)).toBeNull();
+    expect(directFailureKind("declined", "Removed before it started.", "removed_before_start")).toBeNull();
   });
 
   it("creates distinct durable client ids", () => {

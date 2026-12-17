@@ -435,7 +435,7 @@ impl Core {
                     &item.task_id,
                     DirectBotMessageStatus::Uncertain,
                     None,
-                    Some("The bot session did not confirm the run."),
+                    Some(orbyn_contracts::DIRECT_RUN_UNCONFIRMED_REASON),
                 );
             }
         }

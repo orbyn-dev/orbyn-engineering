@@ -22,7 +22,6 @@ interface MockResponse {
   status: number;
   body?: unknown;
 }
-
 const DEFAULT_ROSTER: CrewBotConfig[] = [
   {
     id: "chief",
@@ -73,7 +72,6 @@ const DEFAULT_ROSTER: CrewBotConfig[] = [
     enabled: true,
   },
 ];
-
 
 function defaultGlobalSettings(): CrewGlobalSettings {
   return {
@@ -214,7 +212,8 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
     },
   });
   return {
-    seedDirectFailedStart() { directMessages.seedFailedStart(); },
+    seedFailedStart(code = false) { (code ? directMessages.seedFailedStartCode : directMessages.seedFailedStart)(); },
+    seedExplainBot() { const b = getThread("t-approval").bots.find((x) => x.bot_id === "build"); if (b) b.worker_thread_id = "w-build"; },
     reset(withGoal = false, withNeedsChoice = false, withPlanRestore = false) {
       sessionMock.reset();
       settings = defaultGlobalSettings();

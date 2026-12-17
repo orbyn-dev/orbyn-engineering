@@ -289,4 +289,11 @@ export const crewRound16Frames = {
     scenario: "plugins-overview-error",
     wait: 1800,
   },
+  // Round 26: G11 Phase 2 dedicated delegated_work Explain row (W5 context source).
+  "crew-explain-delegated-work": {
+    route: "#/threads/t-approval",
+    scenario: "crew-explain-delegated-work",
+    steps: [click("button", "Session panel"), click("button", "Builder", { prefix: true, within: "Workers" }), click("button", "Explain execution", { prefix: true })],
+    wait: 1800,
+  },
 };

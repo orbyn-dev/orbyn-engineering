@@ -29,14 +29,15 @@ use crate::tools::mcp::McpBinding;
 
 /// Each budget is its measured size plus at least 25% headroom (other targets and compilers lay futures out a little
 /// differently), rounded up to a 4 KiB multiple; no budget may exceed 64 KiB.
-/// Measured on the Linux box: run_check 18,248, run_line 18,184, crew_verify 2,512,
-/// crew_watch_forge_main 5,696, prepare_and_verify_forge_correction 5,064 and crew_start_tool 12,160.
+/// Measured on the Linux box: run_check 18,240, run_line 18,072, crew_verify 2,368,
+/// crew_watch_forge_main 5,664, prepare_and_verify_forge_correction 5,008 and crew_start_tool 1,160
+/// after its two start chains are boxed (it was 16,584 unboxed, above the old 16,384 budget).
 const RUN_CHECK_BUDGET: usize = 24_576;
 const RUN_LINE_BUDGET: usize = 24_576;
 const CREW_VERIFY_BUDGET: usize = 4_096;
 const WATCH_FORGE_BUDGET: usize = 8_192;
 const PREPARE_CORRECTION_BUDGET: usize = 8_192;
-const CREW_START_BUDGET: usize = 16_384;
+const CREW_START_BUDGET: usize = 4_096;
 
 fn assert_budget(name: &str, size: usize, budget: usize) {
     eprintln!("future_sizes: {name} = {size} bytes (budget {budget})");

@@ -1,7 +1,7 @@
 // K9-a worker action: "Restore context…" appears only for a trusted worker whose recorded-item
 // candidates probe succeeds (or that already has a pending/applied/etc. selection). The probe is a
 // Local read; it never starts a run and never reads provider history.
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { getRestoreCandidates, restoreStateLine, restoreSummaryOf } from "./restoreContext";
 import { RestoreContextDialog } from "./RestoreContextDialog";
 
@@ -26,6 +26,7 @@ export function RestoreContextAction({
   const hasContext = Boolean(raw?.context);
   const [available, setAvailable] = useState<"unknown" | "yes" | "no">(restore ? "yes" : "unknown");
   const [open, setOpen] = useState(false);
+  const dialogId = "restore-dialog-" + useId().replace(/[^A-Za-z0-9_-]/g, "");
   const stateKey = restore ? restore.state + ":" + restore.selectionId : "";
 
   useEffect(() => {
@@ -71,12 +72,15 @@ export function RestoreContextAction({
         className="crew-restore-action"
         data-restore-action={workerThreadId}
         aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={dialogId}
         onClick={() => setOpen(true)}
       >
         Restore context…
       </button>
       {open ? (
         <RestoreContextDialog
+          id={dialogId}
           threadId={threadId}
           workerThreadId={workerThreadId}
           restore={restore}

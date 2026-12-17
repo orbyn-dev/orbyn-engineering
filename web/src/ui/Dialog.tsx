@@ -6,6 +6,10 @@ import { tabbables } from "./focusReturn";
 
 interface DialogProps {
   title: ReactNode;
+  /** Explicit dialog element id, for a trigger's aria-controls. */
+  id?: string;
+  /** Ids of the visible explainer rows that describe this dialog. */
+  describedBy?: string;
   onClose(): void;
   /** Blocks Escape and Close while a write is in flight. */
   busy?: boolean;
@@ -33,7 +37,7 @@ const usable = (element: HTMLElement | null): element is HTMLElement => {
  * there is nothing to dismiss it, so the header carries Close and a tap on the
  * backdrop closes it, unless it holds a text field. A dialog with footer actions has neither.
  */
-export function Dialog({ title, onClose, busy, showClose, className, children, footer }: DialogProps) {
+export function Dialog({ title, id, describedBy, onClose, busy, showClose, className, children, footer }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const hasClose = showClose ?? !footer;
@@ -85,8 +89,10 @@ export function Dialog({ title, onClose, busy, showClose, className, children, f
   return (
     <dialog
       ref={ref}
+      id={id}
       className={["dialog", className ?? ""].filter(Boolean).join(" ")}
       aria-labelledby={titleId}
+      aria-describedby={describedBy}
       aria-busy={busy || undefined}
       onKeyDown={keepFocusInside}
       onCancel={(event) => {

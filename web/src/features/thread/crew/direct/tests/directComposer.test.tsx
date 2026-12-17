@@ -257,6 +257,27 @@ describe("DirectComposer", () => {
     expect(await screen.findAllByText("Delivered to U2.")).not.toHaveLength(0);
   });
 
+  it("uses the service reason_code for a declined failure and keeps the same-id Retry", async () => {
+    const user = userEvent.setup();
+    const reason = "The message was not dispatched: The bot session could not be reached.";
+    postHandler = (body) => {
+      const message = { ...messageFor(body, "declined", reason), reason_code: "not_dispatched" };
+      return json({ message, replayed: false, delegated_bots: [] });
+    };
+    setup();
+    await user.type(textbox(), "code says not started");
+    await user.click(screen.getByRole("button", { name: "Send to U2" }));
+    await waitFor(() => expect(screen.getByText("Not started")).toBeInTheDocument());
+    const row = screen.getByText("Send · code says not started").closest("[role='listitem']") as HTMLElement;
+    expect(row).toHaveAttribute("data-status", "declined");
+    expect(row).toHaveAttribute("data-direct-failure", "not-started");
+    expect(within(row).getByText("Not started · " + reason)).toBeInTheDocument();
+    postHandler = (body) => json({ message: messageFor(body, "delivered"), replayed: false, delegated_bots: [] });
+    await user.click(within(row).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]!.body.client_message_id).toBe(posts[0]!.body.client_message_id);
+  });
+
   it("keeps newer text typed while a send fails and retains the failed text for retry", async () => {
     const user = userEvent.setup();
     let release: ((response: Response) => void) | null = null;
