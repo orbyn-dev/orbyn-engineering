@@ -4240,6 +4240,16 @@ queue row vanished is reported as no longer waiting (never as already started) a
 it as removed. `PATCH` bumps `updated_at` without changing the acknowledged state, and the
 direct-message merge drops a stale `queued_text` when the confirmed copy omits it.
 
+**A stopped bot parks its waiting queue.** A per-bot Stop while a turn is executing pauses that
+bot and keeps its waiting FIFO items in place: their direct messages stay `queued` with
+`queued_text`, remain editable and removable, and nothing dispatches while the bot is paused.
+An explicit Continue resumes the same paused item and session at the front of the queue (its
+message becomes that item's prompt); the parked items then drain FIFO, a removed item never
+dispatches, and replaying the Continue id starts nothing again. Stop All and archive clear the
+queue and decline its waiting rows, as above. Parking one queued message separately is still
+not offered: the scheduler has no per-item queue-held pause state, and there is no `parked`
+status or Park action.
+
 **Session view.** `GET /api/crew/threads/{id}/session` (`Local`, read only) returns one
 thread-scoped record in the panel's fixed order: Environment, Workers, Shared tasks, Background
 jobs and monitoring notices. Workers come from channel bot summaries and goal attempts with
