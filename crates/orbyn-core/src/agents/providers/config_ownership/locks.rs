@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::{Snapshot, refused};
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 
 /// Refuses an edit to a managed Codex permission key whose existing value is structured (for
 /// example a granular approval policy): Orbyn preserves that value but cannot rewrite it safely.
@@ -73,4 +73,35 @@ pub(super) fn check_locks(
         ));
     }
     Ok(())
+}
+
+/// Refuses any MCP edit when locks are unknown, the profile is a read-only fallback, or a
+/// readable local admin layer owns MCP policy (admins own MCP/permission policy).
+pub(super) fn check_mcp(snapshot: &Snapshot) -> Result<()> {
+    let probe = BTreeMap::from([("mcp_servers".to_owned(), None)]);
+    check_locks(snapshot, &probe)?;
+    if snapshot.mcp_locked {
+        let source = snapshot
+            .lock_source
+            .as_deref()
+            .unwrap_or("Codex admin requirements");
+        return Err(refused(
+            409,
+            "config_locked",
+            format!("{source} lock `mcp_servers`. Orbyn cannot change it here."),
+            json!({ "key": "mcp_servers", "locked_by": source }),
+        ));
+    }
+    Ok(())
+}
+
+/// An existing `mcp_servers` shape Orbyn cannot edit safely is preserved untouched and refused.
+pub(super) fn mcp_structured() -> CoreError {
+    refused(
+        409,
+        "config_mcp_structured",
+        "The Codex profile's `mcp_servers` has a shape Orbyn cannot edit. Edit MCP servers in the provider's own configuration."
+            .to_owned(),
+        json!({ "key": "mcp_servers" }),
+    )
 }

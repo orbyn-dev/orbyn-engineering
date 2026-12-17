@@ -38,6 +38,7 @@ fn config_view(plan: &ProfilePlan) -> ProviderConfigView {
     plan.preview(&ProviderConfigPreviewRequest {
         edits: Vec::new(),
         reset: false,
+        mcp_edits: Vec::new(),
     })
     .unwrap()
     .config
@@ -95,6 +96,7 @@ fn an_admin_direct_lock_refuses_only_that_key_with_its_source() {
         .preview(&ProviderConfigPreviewRequest {
             edits: vec![edit("model", Some("other-model"))],
             reset: false,
+            mcp_edits: Vec::new(),
         })
         .unwrap_err();
     assert_eq!(error.code(), "config_locked");
@@ -111,6 +113,7 @@ fn an_admin_direct_lock_refuses_only_that_key_with_its_source() {
     plan.preview(&ProviderConfigPreviewRequest {
         edits: vec![edit("model_reasoning_effort", Some("high"))],
         reset: false,
+        mcp_edits: Vec::new(),
     })
     .expect("the unlocked key is editable");
 }
@@ -135,6 +138,7 @@ fn unreadable_admin_requirements_lock_every_edit_until_readable() {
     let request = ProviderConfigPreviewRequest {
         edits: vec![edit("model", Some("other-model"))],
         reset: false,
+        mcp_edits: Vec::new(),
     };
     let error = plan.preview(&request).unwrap_err();
     assert_eq!(error.code(), "config_locks_unknown");
@@ -185,12 +189,14 @@ fn documented_new_thread_defaults_are_notes_not_locks() {
     plan.preview(&ProviderConfigPreviewRequest {
         edits: vec![edit("model", Some("gpt-6-astra"))],
         reset: false,
+        mcp_edits: Vec::new(),
     })
     .expect("explicit profile values override the admin new-thread default");
     let error = plan
         .preview(&ProviderConfigPreviewRequest {
             edits: vec![edit("approval_policy", Some("never"))],
             reset: false,
+            mcp_edits: Vec::new(),
         })
         .unwrap_err();
     assert_eq!(error.code(), "config_locked");
@@ -250,6 +256,7 @@ fn shared_base_isolated_instance_and_shared_fallback_are_reported() {
         .preview(&ProviderConfigPreviewRequest {
             edits: vec![edit("model", Some("other-model"))],
             reset: false,
+            mcp_edits: Vec::new(),
         })
         .unwrap_err();
     assert_eq!(error.code(), "config_read_only");

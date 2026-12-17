@@ -659,8 +659,9 @@ config_locked`); documented `[models.new_thread]` model/effort values and legacy
 values override them, and are surfaced as notes. A readable local admin file also owns MCP
 and permission policy: `approval_policy` and `sandbox_mode` stay read-only with the same lock
 shape (`locked_value` is a direct admin value when set, else `Managed by admin policy`;
-`409 config_locked` names `Codex admin requirements`), and a structured admin permission
-value makes locks unknown rather than guessed. `model_provider`/`model_catalog_json`
+`409 config_locked` names `Codex admin requirements`), MCP edits lock the same way naming
+`mcp_servers`, and a structured admin permission value makes locks unknown rather than
+guessed. `model_provider`/`model_catalog_json`
 admin constraints are noted, not treated as locks on Orbyn's keys. An admin file present
 but unreadable or invalid sets `locks_unknown: true`, `read_only: true` with
 `read_only_reason`, disables every managed key and refuses edits and restores with `409
@@ -722,9 +723,33 @@ table and comment stay untouched; reset never removes a structured permission va
 structured (for example granular) existing permission value reads as `locked_by: "Codex
 config.toml"`, `locked_value: "Structured value"`, keeps unrelated keys editable, and an
 edit to it is `409 config_structured_value` with the provider-configuration pointer; other
-keys remain editable. MCP server editing is not part of this slice: the read-only `mcp`
-names/count/transport view stays in Behavior and MCP entries are preserved untouched by
-Config ownership; structured MCP writes need their own bounded contract.
+keys remain editable. MCP server editing follows below; the read-only `mcp` names/count/transport view stays in
+Behavior and Config ownership never returns MCP values.
+
+**Codex MCP server editing.** `ProviderConfigView.mcp` lists Codex MCP server names, count and
+transport kind only (`stdio`, `http` or `unknown` for an unsupported shape), with `editable`,
+`locked_by` and `structured`; Claude and unsupported providers omit it. The same preview and
+write routes take optional `mcp_edits` operations (`add`, `update` with optional `rename_to`,
+`remove`) that may be combined with scalar `edits` in one generation-checked, atomic,
+comment-preserving write; previews and results report `mcp_changes` as names, transports,
+action and a `connection_changed` boolean only. `command`, `args` and `url` are write-only —
+they are never returned by a view, preview, result, error or log; `env`, headers and every
+other server field are preserved untouched and cannot be edited. Bounds: 64 servers, names
+1–120 printable characters and unique, `command` 1–1024 printable characters, at most 32 args
+of at most 512 printable characters, URLs 1–2048 characters starting `http://` or `https://`;
+`stdio` requires a command and forbids a URL; `http` requires a URL and forbids command/args;
+adding an existing name, a duplicate operation, a missing server and a rename collision are
+refused as `400 invalid_input` without echoing values. A readable local Codex admin layer
+owns MCP policy too (`mcp.editable: false`, `locked_by: "Codex admin requirements"`, `409
+config_locked` naming `mcp_servers`); an unreadable admin file is `409 config_locks_unknown`
+and a shared fallback is `409 config_read_only`. Existing `mcp_servers` shapes Orbyn cannot
+edit safely (not a standard table, a non-table entry, or a server with both/neither command
+and URL) read as `structured: true`, are preserved untouched, keep scalar edits available and
+refuse MCP edits with `409 config_mcp_structured`. Reset removes only scalar managed keys and
+never touches MCP; restore is the whole-file snapshot, so it brings MCP back too, and refuses
+with `409 config_locked` when a readable admin layer locks `mcp_servers` and the restored MCP
+content differs. Shared base and isolated instance MCP edits are allowed; a shared fallback
+is read-only. Missing or empty profiles expose an empty editable MCP view.
 
 ### Connections and credential binding
 
@@ -894,9 +919,10 @@ unreadable/invalid admin file gives `owner: unknown`, `locks_unknown: true` and 
 an unreadable user config gives `owner: unknown` with no values. Cloud-managed and macOS
 MDM policy layers are not read here. `config_pointer` is navigation only: true for a
 user-owned profile that Config ownership also tracks; Config edits model and effort there,
-plus (Codex only) `approval_policy` and `sandbox_mode`; MCP keys are preserved, not edited,
-and Claude permission counts stay read-only, so the UI labels the pointer `Open Config` and
-says so; a project `.mcp.json` is never a Config pointer. The existing tool/
+plus (Codex only) `approval_policy`, `sandbox_mode` and MCP servers; saved MCP commands,
+arguments, URLs and env/headers are write-only and never shown, and Claude permission counts
+stay read-only, so the UI labels the pointer `Open Config` and says so; a project `.mcp.json`
+is never a Config pointer. The existing tool/
 context capability matrix and Models tab remain the source for per-model tool/context
 declarations.
 

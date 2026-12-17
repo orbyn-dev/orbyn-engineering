@@ -186,6 +186,12 @@ pub struct ProviderConfigView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub previous: Option<ConfigPreviousVersion>,
+    /// Codex MCP server names and transport only, when this profile is a readable Codex
+    /// profile. Absent for Claude, unsupported and unreadable profiles. Saved `command`,
+    /// `args`, `url`, `env`, headers and tokens are never returned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub mcp: Option<ConfigMcpView>,
 }
 }
 
@@ -217,6 +223,10 @@ wire! {
 pub struct ProviderConfigPreviewRequest {
     #[serde(default)]
     pub edits: Vec<ConfigEdit>,
+    /// Write-only Codex MCP server operations (add/update/rename/remove); never echoed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ConfigMcpEdit>>")]
+    pub mcp_edits: Vec<ConfigMcpEdit>,
     /// Preview removing every managed key from the profile instead of applying `edits`.
     #[serde(default)]
     pub reset: bool,
@@ -250,6 +260,10 @@ pub struct ProviderConfigPreview {
     pub preserves_comments: bool,
     /// True when every key and table Orbyn does not manage stays untouched.
     pub preserves_unknown_fields: bool,
+    /// MCP changes in names/transports only; never command, args, URL, env or headers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ConfigMcpChange>>")]
+    pub mcp_changes: Vec<ConfigMcpChange>,
 }
 }
 
@@ -259,6 +273,10 @@ wire! {
 pub struct ProviderConfigWriteRequest {
     #[serde(default)]
     pub edits: Vec<ConfigEdit>,
+    /// Write-only Codex MCP server operations; sent only to write, never read back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ConfigMcpEdit>>")]
+    pub mcp_edits: Vec<ConfigMcpEdit>,
     /// The `generation` from the view or preview this edit was prepared against.
     pub expected_generation: String,
 }
@@ -291,6 +309,10 @@ pub struct ProviderConfigApplyResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prior_generation: Option<String>,
+    /// MCP changes applied in names/transports only; never command, args, URL, env or headers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ConfigMcpChange>>")]
+    pub mcp_changes: Vec<ConfigMcpChange>,
 }
 }
 
@@ -310,5 +332,114 @@ pub struct ProviderRoleDefaults {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<String, crate::SelectionRecord>>")]
     pub roles: BTreeMap<String, crate::SelectionRecord>,
+}
+}
+
+wire_enum! {
+/// Transport of a Codex MCP server. Reads report `unknown` for an unsupported existing shape;
+/// edits accept only `stdio` or `http`.
+#[derive(Default)]
+pub enum ConfigMcpTransport {
+    #[default]
+    Stdio,
+    Http,
+    Unknown,
+}
+}
+
+wire! {
+/// One MCP server as a name and transport kind only; never its command, args, URL or env.
+pub struct ConfigMcpServer {
+    /// The server table key as stored (bounded; user data).
+    pub name: String,
+    pub transport: ConfigMcpTransport,
+}
+}
+
+wire! {
+/// Read-only Codex MCP server list for the Config ownership view. Values are never returned.
+pub struct ConfigMcpView {
+    /// Every server found, sorted by name; an unsupported entry reads transport `unknown`.
+    pub servers: Vec<ConfigMcpServer>,
+    /// Total servers found.
+    pub server_count: u32,
+    /// True when MCP edits are allowed here (user-owned, not structured, not admin-locked,
+    /// not a read-only fallback).
+    pub editable: bool,
+    /// The admin/MDM layer that owns MCP policy when admin-locked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub locked_by: Option<String>,
+    /// True when `mcp_servers` or a server entry has a shape Orbyn cannot edit safely
+    /// (non-table, or both/neither command and URL). Such content is preserved untouched.
+    pub structured: bool,
+}
+}
+
+wire_enum! {
+/// What one MCP write operation does.
+#[derive(Default)]
+pub enum ConfigMcpAction {
+    #[default]
+    Add,
+    Update,
+    Remove,
+}
+}
+
+wire! {
+/// One write-only MCP server edit. `command`, `args` and `url` are write-only: they are
+/// never echoed in a view, preview, result, error or log. `env`, headers and any other
+/// server fields are preserved untouched and cannot be edited here.
+#[serde(deny_unknown_fields)]
+pub struct ConfigMcpEdit {
+    pub action: ConfigMcpAction,
+    /// Add: the new name. Update/remove: the existing server name.
+    pub name: String,
+    /// Update only: the new name for a rename; absent keeps `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub rename_to: Option<String>,
+    /// Add: required `stdio` or `http`. Update: absent keeps the current transport; a change
+    /// requires the new transport's connection fields. Remove: forbidden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub transport: Option<ConfigMcpTransport>,
+    /// Write-only stdio command: required on add; absent on update keeps the stored command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub command: Option<String>,
+    /// Write-only stdio args: absent on update keeps the stored args; `[]` clears them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub args: Option<Vec<String>>,
+    /// Write-only http URL: required on add; absent on update keeps the stored URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub url: Option<String>,
+}
+}
+
+wire! {
+/// One previewed/applied MCP change. Names, transports and whether write-only connection
+/// fields were supplied only; command, args, URL, env and headers are never included.
+pub struct ConfigMcpChange {
+    pub action: ConfigMcpAction,
+    /// Add: the new server name. Update/remove: the current server name.
+    pub name: String,
+    /// Update only: the new name when the server is renamed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub rename_to: Option<String>,
+    /// Resulting transport for add/update; absent for remove.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub transport: Option<ConfigMcpTransport>,
+    /// Existing transport for update/remove; absent for add.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub transport_before: Option<ConfigMcpTransport>,
+    /// True when write-only command/args/url were supplied on add/update; never their values.
+    pub connection_changed: bool,
 }
 }

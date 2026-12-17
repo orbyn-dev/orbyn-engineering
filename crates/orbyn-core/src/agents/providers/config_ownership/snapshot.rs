@@ -286,6 +286,20 @@ fn check_restored_locks(current: &Snapshot, restored: &Snapshot) -> Result<()> {
             Value::Null,
         ));
     }
+    if current.mcp_locked && current.mcp != restored.mcp {
+        let source = current
+            .lock_source
+            .as_deref()
+            .unwrap_or("Codex admin requirements");
+        return Err(refused(
+            409,
+            "config_locked",
+            format!(
+                "{source} lock `mcp_servers`. Orbyn cannot restore a different value for it here."
+            ),
+            json!({ "key": "mcp_servers", "locked_by": source }),
+        ));
+    }
     for (key, locked) in &current.locks {
         if file_value(restored, key).is_some_and(|value| value != *locked) {
             let source = current.lock_source.as_deref().unwrap_or("A managed policy");
@@ -348,11 +362,13 @@ impl ProfilePlan {
             ))
         })?;
         forget(self);
+        let mcp_changes = mcp::diff(&current.mcp, &restored.mcp);
         Ok(ProviderConfigApplyResult {
             config: build_view(self, &raw_after, &snapshot_after),
             changes: restored_changes(self, &current, &restored),
             unchanged: false,
             prior_generation: Some(raw.generation),
+            mcp_changes,
         })
     }
 }

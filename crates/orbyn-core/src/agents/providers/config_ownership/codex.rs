@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use toml_edit::{DocumentMut, Item, Table, Value};
 
 use super::ConfigManagedKey;
+use super::mcp;
 
 /// Keys Orbyn edits in the Codex profile. Every other key and table is preserved.
 pub(crate) const MANAGED: &[&str] = &[
@@ -76,6 +77,8 @@ pub(crate) struct Snapshot {
     /// Permission keys that carry a non-string (for example granular) Codex value. They are
     /// preserved untouched and never edited; an edit to one is refused with its own reason.
     pub structured: BTreeMap<String, String>,
+    /// Current `mcp_servers` names/transports (never values) and whether its shape is editable.
+    pub mcp: mcp::McpState,
 }
 
 /// Decodes the file bytes as UTF-8. Invalid bytes are reported without echoing their text.
@@ -184,6 +187,7 @@ pub(crate) fn snapshot(raw: &[u8]) -> Result<Snapshot, String> {
         profile_overrides,
         preserved_fields,
         structured,
+        mcp: mcp::state(root),
     })
 }
 
@@ -233,6 +237,7 @@ pub(crate) fn apply(
     raw: &[u8],
     active_profile: Option<&str>,
     edits: &BTreeMap<String, Option<String>>,
+    mcp_ops: &[mcp::McpOp],
 ) -> Result<Vec<u8>, String> {
     let text = decode(raw)?;
     let mut doc = if text.trim().is_empty() {
@@ -280,6 +285,7 @@ pub(crate) fn apply(
             }
         }
     }
+    mcp::apply(&mut doc, mcp_ops)?;
     Ok(doc.to_string().into_bytes())
 }
 

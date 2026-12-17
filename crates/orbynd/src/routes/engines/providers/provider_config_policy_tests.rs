@@ -208,3 +208,126 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "secret-mcp-arg"]
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
 }
+
+#[tokio::test]
+async fn codex_mcp_edits_preview_apply_restore_and_admin_lock_over_http() {
+    let s = serve("codex-mcp-edit").await;
+    let path = s.shared_config();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let original = r#"# kept comment
+model = "gpt-6-astra"
+approval_policy = "on-request"
+
+[mcp_servers.filesystem]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "secret-http-arg"]
+env = { API_KEY = "secret-http-env" }
+"#;
+    std::fs::write(&path, original).unwrap();
+
+    let (code, view, raw) = s
+        .call("GET", "/api/engines/codex/config", None, false)
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    assert_eq!(view["mcp"]["server_count"], 1);
+    assert_eq!(view["mcp"]["servers"][0]["name"], "filesystem");
+    assert_eq!(view["mcp"]["servers"][0]["transport"], "stdio");
+    assert_eq!(view["mcp"]["editable"], true);
+    assert_eq!(view["mcp"]["structured"], false);
+    assert!(
+        !raw.contains("npx")
+            && !raw.contains("secret-http-arg")
+            && !raw.contains("secret-http-env")
+    );
+    let generation = view["generation"].as_str().unwrap().to_owned();
+
+    // Preview an add: names/transports only; write-only values never come back.
+    let mcp_edits = json!({
+        "mcp_edits": [{
+            "action": "add",
+            "name": "docs",
+            "transport": "stdio",
+            "command": "secret-command",
+            "args": ["secret-arg"]
+        }]
+    });
+    let (code, preview, raw) = s
+        .call(
+            "POST",
+            "/api/engines/codex/config/preview",
+            Some(mcp_edits.clone()),
+            false,
+        )
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    assert_eq!(preview["unchanged"], false);
+    assert_eq!(preview["mcp_changes"][0]["action"], "add");
+    assert_eq!(preview["mcp_changes"][0]["name"], "docs");
+    assert_eq!(preview["mcp_changes"][0]["transport"], "stdio");
+    assert_eq!(preview["mcp_changes"][0]["connection_changed"], true);
+    assert!(!raw.contains("secret-command") && !raw.contains("secret-arg"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+
+    // Apply with the generation; MCP values are written but never echoed.
+    let mut write = mcp_edits.clone();
+    write["expected_generation"] = json!(generation);
+    let (code, applied, raw) = s
+        .call("PUT", "/api/engines/codex/config", Some(write), true)
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    assert_eq!(applied["config"]["mcp"]["server_count"], 2);
+    assert_eq!(applied["mcp_changes"][0]["name"], "docs");
+    assert!(!raw.contains("secret-command") && !raw.contains("secret-arg"));
+    let after = std::fs::read_to_string(&path).unwrap();
+    assert!(after.contains("[mcp_servers.docs]") && after.contains("secret-command"));
+    assert!(after.contains("# kept comment") && after.contains("secret-http-env"));
+    let next = applied["config"]["generation"].as_str().unwrap().to_owned();
+
+    // Restore the prior whole-file version: MCP returns with comments and other servers.
+    let (code, restored, raw) = s
+        .call(
+            "POST",
+            "/api/engines/codex/config/restore",
+            Some(json!({ "expected_generation": next })),
+            true,
+        )
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    assert_eq!(restored["mcp_changes"][0]["action"], "remove");
+    assert_eq!(restored["mcp_changes"][0]["name"], "docs");
+    assert!(!raw.contains("secret-command") && !raw.contains("secret-arg"));
+
+    // A readable admin layer locks MCP edits with the exact reason.
+    std::fs::write(
+        s.provider_home.join("codex-requirements.toml"),
+        r#"allowed_approval_policies = ["never"]"#,
+    )
+    .unwrap();
+    let (code, locked, raw) = s
+        .call("GET", "/api/engines/codex/config", None, false)
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    assert_eq!(locked["mcp"]["editable"], false);
+    assert_eq!(locked["mcp"]["locked_by"], "Codex admin requirements");
+    let locked_generation = locked["generation"].as_str().unwrap().to_owned();
+    let (code, refused, raw) = s
+        .call(
+            "PUT",
+            "/api/engines/codex/config",
+            Some(json!({
+                "mcp_edits": [{ "action": "add", "name": "docs", "transport": "http", "url": "https://secret-url.example" }],
+                "expected_generation": locked_generation
+            })),
+            true,
+        )
+        .await;
+    assert_eq!(code, 409, "{raw}");
+    assert_eq!(refused["code"], "config_locked");
+    assert_eq!(
+        refused["message"],
+        "Codex admin requirements lock `mcp_servers`. Orbyn cannot change it here."
+    );
+    assert!(!raw.contains("secret-url.example"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+}
