@@ -43,6 +43,7 @@ export function UpdateTrack({
   onSettingsSaved,
   onRefreshUpdates,
   onCheckNow,
+  noChannel,
 }: {
   app: AppUpdateStatus | undefined;
   settings: ServerSettings | undefined;
@@ -52,6 +53,8 @@ export function UpdateTrack({
   onSettingsSaved(next: ServerSettings): void;
   onRefreshUpdates(): Promise<void>;
   onCheckNow(): void;
+  /** A build with no update channel cannot switch tracks: both tracks stay dimmed and disabled. */
+  noChannel?: boolean;
 }) {
   const [confirmTrack, setConfirmTrack] = useState<Exclude<UpdateTrackValue, "stable"> | null>(null);
   const [switching, setSwitching] = useState(false);
@@ -59,11 +62,14 @@ export function UpdateTrack({
   const pending = useRef(false);
   const radioRefs = useRef<Partial<Record<UpdateTrackValue, HTMLDivElement | null>>>({});
 
-  const selectedTrack: UpdateTrackValue = settings?.update_track ?? app?.track ?? "stable";
-  const runningTrack: UpdateTrackValue = infoChannel === "nightly" ? "nightly" : "stable";
-  const availableSet = new Set<UpdateTrackValue>(["stable", ...(app?.available_tracks ?? [])]);
-  const showBeta = availableSet.has("beta") || selectedTrack === "beta";
-  const visibleTracks: UpdateTrackValue[] = showBeta ? ["stable", "beta", "nightly"] : ["stable", "nightly"];
+  const unavailable = noChannel === true;
+  // With no channel the only truthful reading is Stable Current; nothing can be switched until a
+  // channel exists, so both tracks are drawn dimmed/disabled and no switch banners appear.
+  const selectedTrack: UpdateTrackValue = unavailable ? "stable" : (settings?.update_track ?? app?.track ?? "stable");
+  const runningTrack: UpdateTrackValue = unavailable ? "stable" : (infoChannel === "nightly" ? "nightly" : "stable");
+  const availableSet = new Set<UpdateTrackValue>(unavailable ? ["stable"] : ["stable", ...(app?.available_tracks ?? [])]);
+  const showBeta = !unavailable && (availableSet.has("beta") || selectedTrack === "beta");
+  const visibleTracks: UpdateTrackValue[] = unavailable ? ["stable", "nightly"] : (showBeta ? ["stable", "beta", "nightly"] : ["stable", "nightly"]);
 
   const saveTrack = async (target: UpdateTrackValue, throwOnError: boolean) => {
     if (pending.current || !settings || offline) return;
@@ -89,6 +95,7 @@ export function UpdateTrack({
   };
 
   const choose = (track: UpdateTrackValue) => {
+    if (unavailable) return;
     const enabled = availableSet.has(track) || track === selectedTrack;
     if (!enabled || switching || offline || !settings || track === selectedTrack) return;
     setSwitchError(null);
@@ -100,6 +107,7 @@ export function UpdateTrack({
   };
 
   const moveFocus = (current: UpdateTrackValue, delta: number) => {
+    if (unavailable) return;
     const enabled = visibleTracks.filter((track) => availableSet.has(track) || track === selectedTrack);
     const index = enabled.indexOf(current);
     if (index < 0 || enabled.length < 2) return;
@@ -110,11 +118,11 @@ export function UpdateTrack({
   return (
     <>
       <p className="set-grp">Update track</p>
-      <div className="set-tracks" role="radiogroup" aria-label="Update track" aria-busy={switching || undefined}>
+      <div className="set-tracks" role="radiogroup" aria-label="Update track" aria-busy={switching || undefined} data-update-track={unavailable ? "unavailable" : "configured"}>
         {visibleTracks.map((track) => {
-          const isEnabled = availableSet.has(track) || track === selectedTrack;
+          const isEnabled = !unavailable && (availableSet.has(track) || track === selectedTrack);
           const isChecked = selectedTrack === track;
-          const isDisabled = !isEnabled || switching || (track !== selectedTrack && (offline || !settings));
+          const isDisabled = unavailable || !isEnabled || switching || (track !== selectedTrack && (offline || !settings));
           const showCurrentPill = isChecked && !(selectedTrack === "stable" && runningTrack !== "stable");
           const showRunningPill = !isChecked && track === runningTrack && selectedTrack !== runningTrack;
           return (
@@ -122,6 +130,7 @@ export function UpdateTrack({
               key={track}
               ref={(node) => { radioRefs.current[track] = node; }}
               role="radio"
+              data-track={track}
               aria-checked={isChecked}
               aria-disabled={isDisabled || undefined}
               tabIndex={isEnabled ? 0 : -1}
@@ -151,8 +160,8 @@ export function UpdateTrack({
           );
         })}
       </div>
-      {switchError ? <SettingsBanner tone="err">{switchError}</SettingsBanner> : null}
-      {selectedTrack !== "stable" ? (
+      {!unavailable && switchError ? <SettingsBanner tone="err">{switchError}</SettingsBanner> : null}
+      {!unavailable && selectedTrack !== "stable" ? (
         <SettingsBanner
           tone="info"
           icon={<Info size={16} aria-hidden />}
@@ -164,7 +173,7 @@ export function UpdateTrack({
         >
           On {TRACK_LABEL[selectedTrack]}. {selectedTrack === "nightly" ? "Checks daily." : "Checks automatically."}
         </SettingsBanner>
-      ) : runningTrack !== "stable" ? (
+      ) : !unavailable && runningTrack !== "stable" ? (
         <SettingsBanner
           tone="info"
           icon={<Info size={16} aria-hidden />}

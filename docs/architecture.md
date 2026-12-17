@@ -1125,20 +1125,19 @@ is kept, otherwise it stays unknown. The report keeps engine rows grouped by dri
 separate `accounts` rows, marks attribution-only requests (workers included in a parent, requests
 also counted by history, requests also counted by account billing) as contributions, and adds
 coverage notes for overlaps, unreconciled parent/worker relations, unknown attribution and
-partial history. Historical run usage keeps unavailable attribution: a thread's current model is
+partial history. A harness-backed route and a direct API route keep separate rows even for the same
+model: their harness, account and backend identity differs, so each engine reports its own tokens and
+cost and the two are never merged or double counted. A live same-model route comparison is not claimed.
+Historical run usage keeps unavailable attribution: a thread's current model is
 never borrowed, a provider instance keeps its account apart from its driver family, and an
 undivided count is never treated as input. `/api/usage/requests` lists effective request rows
 newest first, paginated by `before`; `/api/usage` reports measured tokens and the
 reported/estimated/unpriced split; `/api/limits` stays quota only; account billing
-(`billed_cents`) stays separate and is never added to local estimates. Cursor keeps no local history of its own: its spend is billed to the account, so the core keeps
-`/api/usage/sessions` groups effective request rows by thread for the Session reading: turns are
-distinct runs, steps are effective billable requests (not tool calls), cumulative tokens include
-cache reads and output, cache hit covers the known rows, context occupancy is the thread's latest
-prompt fill (current, not cumulative), and speed is timed output ÷ the decode window between the
-first and last cumulative snapshot of a run, unknown for single-frame calls. A session with runs
-but no reported usage reads Unknown; a selected thread with no runs is a measured zero. The
-session reading is local only and never adds parent and worker rows where overlap is unreconciled.
-the account's billed events in `billed_events`, one row per event, keyed by a digest of the
+(`billed_cents`) stays separate and is never added to local estimates. Organization reporting is
+optional and not implemented: no organization total, unmatched row or delayed row is claimed, and
+an account statement is never an organization total. Cursor keeps no local history of its own: its
+spend is billed to the account, so the core keeps the account's billed events in `billed_events`,
+one row per event, keyed by a digest of the
 conversation, timestamp, model and counters because Cursor sends no event id, and the window of
 that history it has read, with the time it read it, in `billed_reads`. The window is a fact of its
 own because a read that found no spend writes no event: the events alone cannot say whether a day
@@ -1172,7 +1171,7 @@ ignores, and no redirect is followed. A refresh reads at most a week per window,
 (90 days when the report names no period), keeps each window as it lands, and asks Cursor for nothing while the stored
 window is under a minute old and reaches the period. Development and tests use the fake server only. A real account run
 remains owner work.
-Three states stay apart: no store, and a store whose account was never read and which holds no event, are no row at all; a store whose account was read is a scanned engine even with no spend on it; and a period that holds none of the stored events is a scanned engine of nothing. When the host read lands it must hand over one
+The states stay apart: no store, and a store whose account was never read and which holds no event, are no row at all (the UI reads Not connected); a store whose account was read is a scanned engine even with no spend on it, and a complete read with no spend is a measured zero; a partial read with no events is Partial read / Not complete, never a complete zero; and a period that holds none of the stored events is a scanned engine of nothing. An account read hands over one
 complete window, as T3 reconciles against `totalUsageEventsCount`: a report replaces the rows of
 the days it covers whole, so reading a window twice writes the same rows and a window of two events is
 stored as two, while an amount that settles later updates its row instead of adding one. A record
@@ -1181,8 +1180,26 @@ a negative counter — is dropped rather than counted as zero. The account's cou
 not inclusive: `inputTokens` is the uncached input, and cached input and cache writes are their own
 counters; reasoning stays inside `outputTokens`, which is where Cursor bills it, so no separate
 reasoning counter is kept or added. Cost has one source for every engine, the configured
-`model_prices`; the account's own billed cents are stored but not yet shown, because a day row
-costed from them would disagree with the model rows that are priced from the table.
+`model_prices`; the account's own billed cents are stored and shown as a separate account
+statement, never mixed into day or model cost rows: a day row costed from them would disagree with
+the model rows that are priced from the table. Cursor has two billed readings that stay distinct and
+are never cross-merged: the limits reading (`/api/limits` `EngineLimits.billed_cents`, the provider
+limits report's current-period amount) and the account statement (`/api/usage`
+`EngineUsage.billed_cents`, the stored events in the selected report window). The report carries
+`billed_read` beside `billed_cents`: the read window and whether it covers the selected window. A
+read that covers a bounded selected window and is fresh is complete (a zero is a measured zero); a
+read narrower than the selection, stale, or against an all-time selection is partial, its events
+are only known events and never a complete total or a complete zero, and a coverage note says so.
+The account statement is separate from local estimates and from any organization total, and none of
+the three are added together.
+
+`/api/usage/sessions` groups effective request rows by thread for the Session reading: turns are
+distinct runs, steps are effective billable requests (not tool calls), cumulative tokens include
+cache reads and output, cache hit covers the known rows, context occupancy is the thread's latest
+prompt fill (current, not cumulative), and speed is timed output ÷ the decode window between the
+first and last cumulative snapshot of a run, unknown for single-frame calls. A session with runs
+but no reported usage reads Unknown; a selected thread with no runs is a measured zero. The
+session reading is local only and never adds parent and worker rows where overlap is unreconciled.
 
 Subscription
 limits appear only where an engine reports them itself, as Codex does through
@@ -5026,9 +5043,20 @@ Shell messages are `app_update_available`, `app_update_none`, `app_update_unconf
 ignored, and EOF still means shut down.
 
 With no shell, `--update-manifest` names a release manifest `{version, notes}` to
-compare with the running version; with none, the app reports `unconfigured`. A
-server cannot replace itself, so `can_apply` stays false and `blocked_reason` says
-what to do.
+compare with the running version; with none, the app reports `unconfigured` with the
+server's own reason, `No release manifest is configured. Set --update-manifest to check
+for releases.` A server cannot replace itself, so `can_apply` stays false and
+`blocked_reason` says what to do.
+
+A desktop build is configured only when it was compiled with a non-empty
+`ORBYN_UPDATE_PUBKEY` and a parseable `http(s)` `ORBYN_UPDATE_ENDPOINT`; the release
+workflow exports empty repository variables, so empty values count as unset, not as a
+channel. A build without one reports `unconfigured: true` and `blocked_reason: "This
+build has no update channel."` from its first status, before any shell check; the
+shell's `app_update_unconfigured` confirms the same, and later `app_update_available`,
+`app_update_none`, progress, ready or failure events cannot clear it. A configured
+build starts as `Orbyn is up to date.` and stays so after `app_update_none`; only a
+checked release newer than the running version clears the reason.
 
 `POST /api/engines/update-all` updates, one at a time, every engine reporting a newer version
 that an owning installer can update. Instances and engines sharing one binary update once, an

@@ -16,6 +16,19 @@ export function formatWindow(days: UsageDays, now: number): string {
   return `${startText} – ${endText}`;
 }
 
+/** The account read window behind a Cursor statement: `13–18 Dec 2026`, or `28 Dec 2026 – 2 Jan 2027` across a year. */
+export function formatReadWindow(sinceIso: string, untilIso: string): string {
+  const start = new Date(sinceIso);
+  const end = new Date(untilIso);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return `${sinceIso} – ${untilIso}`;
+  const sameYear = start.getUTCFullYear() === end.getUTCFullYear();
+  const sameMonth = sameYear && start.getUTCMonth() === end.getUTCMonth();
+  const endText = `${end.getUTCDate()} ${MONTHS[end.getUTCMonth()]} ${end.getUTCFullYear()}`;
+  if (sameMonth) return `${start.getUTCDate()}–${endText}`;
+  if (sameYear) return `${start.getUTCDate()} ${MONTHS[start.getUTCMonth()]} – ${endText}`;
+  return `${start.getUTCDate()} ${MONTHS[start.getUTCMonth()]} ${start.getUTCFullYear()} – ${endText}`;
+}
+
 /** A scan timestamp as a local clock time, or the raw value when it cannot be read. */
 export function formatClock(iso: string): string {
   const at = new Date(iso);
