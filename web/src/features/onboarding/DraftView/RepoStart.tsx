@@ -37,13 +37,14 @@ export function PermissionControl({ engine, access, onAccess }: { engine: Engine
  * repository dialog. It draws nothing unless the service reports two or more repositories for the project, so every other project
  * keeps today's New thread. The Engine and Permission rows are the composer's own pickers, so a choice made in either shows in both.
  */
-export function RepoStart({ project, engines, engine, model, effort, options = {}, access, crew: providedCrew, onModel, onAccess }: {
+export function RepoStart({ project, engines, engine, model, effort, options = {}, overridden = false, access, crew: providedCrew, onModel, onAccess }: {
   project: { id: string; name: string };
   engines: EngineStatus[];
   engine: EngineStatus;
   model: string | null;
   effort?: string | null;
   options?: Record<string, string>;
+  overridden?: boolean;
   access: PermissionMode;
   crew?: DraftCrewControls;
   onModel(choice: ModelChoice): void;
@@ -60,7 +61,7 @@ export function RepoStart({ project, engines, engine, model, effort, options = {
   const startModel = model ?? (crew.chief?.model && engine.id === crew.chief.engine ? "default" : null);
   const startEffort = effort
     ? effort
-    : effort === null && crew.chief?.effort && engine.id === crew.chief.engine && model !== crew.chief.model
+    : effort === null && crew.chief?.effort && engine.id === crew.chief.engine && (overridden || model !== crew.chief.model)
       ? ""
       : undefined;
   return (

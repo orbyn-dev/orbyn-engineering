@@ -514,7 +514,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                     <DraftCheckoutFields git={project.is_git} checkoutButton={checkoutButton}
                       onChoose={(button) => open("checkout", button)} worktree={worktree} reused={reused}
                       branch={branch} setWorktree={setWorktree} baseBranch={baseBranch} setBaseBranch={setBaseBranch} />
-                    {engine && !modelDefaults.error && !modelDefaults.loading && !draftCrew.setupBlocked ? <RepoStart project={project} engines={installed} engine={engine} model={pickedModel} effort={pickedEffort} options={extras} access={access} crew={draftCrew} onModel={pickModel} onAccess={pickAccess} /> : null}
+                    {engine && !modelDefaults.error && !modelDefaults.loading && !draftCrew.setupBlocked ? <RepoStart project={project} engines={installed} engine={engine} model={pickedModel} effort={pickedEffort} options={extras} overridden={modelDefaults.overridden} access={access} crew={draftCrew} onModel={pickModel} onAccess={pickAccess} /> : null}
                   </dl>
                   ) : (
                     <span />

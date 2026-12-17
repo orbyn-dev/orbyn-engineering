@@ -222,6 +222,28 @@ it("forwards effort, options, and conditional default sentinel only on Chief's e
   await waitFor(() => expect(repos.starts).toHaveLength(1));
   expect(repos.starts[0]).toEqual({ engine: "claude", model: "default", effort: "", permission_mode: "supervised" });
 
+  // Clearing effort while keeping Chief's model still clears Chief's effort when overridden=true.
+  rerender(
+    <RepoStart
+      project={{ id: "p1", name: "orbyn" }}
+      engines={[claude, cursor]}
+      engine={claude}
+      model="opus"
+      effort={null}
+      options={{}}
+      overridden
+      access="supervised"
+      crew={chiefCrew}
+      onModel={vi.fn()}
+      onAccess={vi.fn()}
+    />,
+  );
+  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
+  await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
+  await waitFor(() => expect(repos.starts).toHaveLength(2));
+  expect(repos.starts[1]).toEqual({ engine: "claude", model: "opus", effort: "", permission_mode: "supervised" });
+
   // Switching off Chief's engine with no explicit model must send model: null (never "default").
   rerender(
     <RepoStart
@@ -240,8 +262,8 @@ it("forwards effort, options, and conditional default sentinel only on Chief's e
   await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
   dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
   await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
-  await waitFor(() => expect(repos.starts).toHaveLength(2));
-  expect(repos.starts[1]).toEqual({
+  await waitFor(() => expect(repos.starts).toHaveLength(3));
+  expect(repos.starts[2]).toEqual({
     engine: "cursor",
     model: null,
     effort: "off",
