@@ -3,6 +3,7 @@ import type { SessionDeliverable } from "../../../../generated/SessionDeliverabl
 import type { SessionTask } from "../../../../generated/SessionTask";
 import { TaskDeliverables } from "../deliverables/TaskDeliverables";
 import { taskDetailModel } from "./sessionNotices";
+import { durableProgressCopy, sessionDurableProgressOf } from "./progress/sessionProgress";
 import type { TaskRow } from "./sessionRows";
 
 const TONE_DOT: Record<string, string> = {
@@ -99,6 +100,8 @@ function TaskDetail({
 }) {
   const detail = taskDetailModel(task, tasks, goal, goalAcceptance);
   const reading = detail.verification;
+  const progress = sessionDurableProgressOf(task.progress);
+  const progressCopy = progress ? durableProgressCopy(progress) : null;
   return (
     <div className="crew-sp-task-detail" aria-label={"Shared task " + detail.title}>
       <div className="crew-sp-task-meta">
@@ -108,6 +111,11 @@ function TaskDetail({
       </div>
       {task.verification !== "verified" && task.verification !== "not_required" ? (
         <p className="crew-sp-note" role="note">{reading.detail}</p>
+      ) : null}
+      {progressCopy ? (
+        <p className="crew-sp-note crew-sp-task-progress" data-task-progress={progressCopy.state} data-task-progress-at={progress?.at}>
+          {progressCopy.line}
+        </p>
       ) : null}
       <TaskDeliverables threadId={threadId} task={task} deliverables={deliverables} onRefresh={onRefresh} />
       <dl className="crew-sp-task-grid">

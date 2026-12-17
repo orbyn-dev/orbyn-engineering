@@ -423,6 +423,18 @@
 }
 .crew-sp-log-output { margin: 4px 0; max-height: 180px; }
 
+/* Round-21 S10/S4: durable progress and session stats (Unknown when absent, never zero). */
+.crew-sp-session-stats { margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
+.crew-sp-stats-title { display: block; margin-bottom: 5px; color: var(--color-muted); font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
+.crew-sp-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 10px; }
+.crew-sp-stat { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.crew-sp-stat small { color: var(--color-muted); font-size: 10.5px; }
+.crew-sp-stat b { font-size: 12px; font-weight: 500; color: var(--color-text); overflow-wrap: anywhere; }
+.crew-sp-stat.is-unknown b { color: var(--color-muted); font-weight: 400; }
+.crew-sp-stat-detail { color: var(--color-muted); font-size: 10px; line-height: 1.25; }
+.crew-sp-durable-progress { color: var(--color-text); }
+.crew-sp-durable-detail { color: var(--color-muted); }
+.crew-sp-task-progress { margin: 4px 0; }
 @media (max-width: 560px) {
   .crew-sp-scroll { padding: 8px 8px 12px; }
   .crew-sp-row { grid-template-columns: auto minmax(0, 1fr); }
@@ -437,6 +449,7 @@
   }
   .crew-sp-env > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .crew-sp-task-grid { grid-template-columns: minmax(0, 1fr); }
+  .crew-sp-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .crew-sp-job-output { padding-left: 6px; }
   .crew-sp-job-log { margin-left: 6px; }
 }
