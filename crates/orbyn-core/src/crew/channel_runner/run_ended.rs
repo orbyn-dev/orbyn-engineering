@@ -33,6 +33,10 @@ impl Core {
         let Some(active) = active else {
             if !self.is_channel_bot_thread(child_thread_id) {
                 self.crew_parent_run_ended(child_thread_id, run_id);
+                // G11: a Chief reply that ends while delegated work remains leaves a structural,
+                // service-attested marker; complete/none runs write nothing here.
+                self.record_delegated_work_marker(child_thread_id, run_id)
+                    .await;
             }
             return;
         };

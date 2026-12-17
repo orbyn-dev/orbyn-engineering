@@ -7,6 +7,9 @@ use ts_rs::TS;
 
 use super::session_context::SessionContext;
 use super::session_context_restore::SessionContextRestore;
+
+mod delegated;
+pub use self::delegated::SessionDelegatedWork;
 use super::session_monitoring::SessionMonitoringRecord;
 use super::session_plan_recovery::SessionPlanRecovery;
 use super::session_skill_inventory::SessionSkillInventory;
@@ -26,6 +29,13 @@ pub struct ThreadSessionView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub goal_acceptance: Option<String>,
+    /// Live status of delegated Crew work for this conversation, derived from stored workers,
+    /// tasks, background jobs and queued direct messages. Independent of the conversation's own
+    /// run state; never inferred from model text. Backend returns it on every session view;
+    /// optional in the wire type so older mocks/payloads stay valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub delegated_work: Option<SessionDelegatedWork>,
     /// The selected thread's own latest context-injection record, when it made one. Workers carry
     /// their own attempt's record; the two are never merged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
