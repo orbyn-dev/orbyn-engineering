@@ -2,6 +2,7 @@
 //! Wire-format behavior is covered against the fake engine in `orbynd/tests`.
 
 mod coauthor;
+mod delegated_work_context;
 mod compact;
 mod follow_ups;
 mod session_plan;

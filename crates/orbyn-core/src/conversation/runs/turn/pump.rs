@@ -380,6 +380,7 @@ pub(super) fn service_attested(name: &str) -> bool {
             | "crew.plan_restore"
             | "crew.context_restore"
             | "crew.delegated_work"
+            | "crew.delegated_work.shown"
     )
 }
 
@@ -400,6 +401,7 @@ mod tests {
             "crew.plan_restore",
             "crew.context_restore",
             "crew.delegated_work",
+            "crew.delegated_work.shown",
         ] {
             assert!(service_attested(name), "{name} is service-attested");
         }

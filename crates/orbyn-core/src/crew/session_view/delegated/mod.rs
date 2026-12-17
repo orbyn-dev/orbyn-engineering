@@ -3,16 +3,23 @@
 //! and queued direct messages). It never reads model text, never mutates work, and never counts a
 //! checklist or unverified result as complete.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orbyn_contracts::{
-    CrewGoal, Project, SessionDelegatedWork, SessionJob, SessionTask, SessionWorker, Thread,
+    CrewGoal, CrewGoalAttempt, Project, SessionDelegatedWork, SessionJob, SessionTask,
+    SessionWorker, Thread, ThreadBotsResponse,
 };
 use serde_json::{Value, json};
 
 use super::JOB_ROWS_MAX;
+use super::workers::{attempt_group, channel_group};
 use crate::app::Core;
+use crate::crew::profile::ProjectCrewStore;
+use crate::error::Result;
 use crate::util::now;
+
+pub(crate) mod context;
+pub(crate) use context::source_record;
 
 /// Service-attested marker recorded on a parent thread when a Chief run ends with work remaining
 /// (or unknown): metadata and counts only, never model text.
@@ -38,16 +45,41 @@ fn unknown(reason: &str, at: String) -> SessionDelegatedWork {
     }
 }
 
+/// Running/waiting worker counts from the session view's own worker rows.
+#[derive(Clone, Copy, Default)]
+pub(super) struct WorkerCounts {
+    running: u32,
+    waiting: u32,
+}
+
+impl WorkerCounts {
+    pub(super) fn from_workers(workers: &[SessionWorker]) -> Self {
+        Self {
+            running: count(
+                workers
+                    .iter()
+                    .filter(|worker| worker.group == "running")
+                    .count(),
+            ),
+            waiting: count(
+                workers
+                    .iter()
+                    .filter(|worker| matches!(worker.group.as_str(), "waiting" | "attention"))
+                    .count(),
+            ),
+        }
+    }
+}
+
 /// Derive the status for one thread from the session view's own rows plus the durable task list
-/// and queued direct-message count. `workers`, `shared_tasks` and `jobs` are the exact rows the
-/// session view returns, so counts mirror those lists; non-goal channel tasks are the only task
-/// rows outside `shared_tasks`.
+/// and queued direct-message count. Worker counts and shared tasks come from the session view's
+/// rows; non-goal channel tasks are the only task rows outside `shared_tasks`.
 pub(super) fn derive(
     core: &Core,
     thread: &Thread,
     project: &Project,
     goal: Option<&CrewGoal>,
-    workers: &[SessionWorker],
+    worker_counts: WorkerCounts,
     shared_tasks: &[SessionTask],
     jobs: &[SessionJob],
 ) -> SessionDelegatedWork {
@@ -59,18 +91,8 @@ pub(super) fn derive(
         return unknown("untrusted_project", at);
     }
 
-    let running_workers = count(
-        workers
-            .iter()
-            .filter(|worker| worker.group == "running")
-            .count(),
-    );
-    let waiting_workers = count(
-        workers
-            .iter()
-            .filter(|worker| matches!(worker.group.as_str(), "waiting" | "attention"))
-            .count(),
-    );
+    let running_workers = worker_counts.running;
+    let waiting_workers = worker_counts.waiting;
 
     // Goal shared tasks: four disjoint incomplete buckets.
     let mut open_tasks = 0usize;
@@ -173,6 +195,106 @@ pub(super) fn derive(
         running_jobs,
         queued_direct_messages,
     }
+}
+
+/// Compute worker counts synchronously exactly as the session view builds its worker rows: channel
+/// bots first (their channel state decides the group), then the latest non-superseded goal attempt
+/// for each bot not already represented by a channel bot (held tasks read attention).
+fn sync_worker_counts(
+    core: &Core,
+    channel: &ThreadBotsResponse,
+    goal: Option<&CrewGoal>,
+) -> WorkerCounts {
+    let mut counts = WorkerCounts::default();
+    for bot in &channel.bots {
+        match channel_group(bot.state) {
+            "running" => counts.running = counts.running.saturating_add(1),
+            "waiting" | "attention" => counts.waiting = counts.waiting.saturating_add(1),
+            _ => {}
+        }
+    }
+    let Some(goal) = goal else {
+        return counts;
+    };
+    let mut latest: BTreeMap<String, &CrewGoalAttempt> = BTreeMap::new();
+    for attempt in &goal.attempts {
+        if attempt.superseded_at.is_some() {
+            continue;
+        }
+        let key = attempt.bot_id.to_ascii_lowercase();
+        let replace = latest.get(&key).is_none_or(|current| {
+            (attempt.queued_at.as_str(), attempt.task_id.as_str())
+                > (current.queued_at.as_str(), current.task_id.as_str())
+        });
+        if replace {
+            latest.insert(key, attempt);
+        }
+    }
+    for attempt in latest.values() {
+        if channel
+            .bots
+            .iter()
+            .any(|bot| bot.bot_id.eq_ignore_ascii_case(&attempt.bot_id))
+        {
+            continue;
+        }
+        let held = core
+            .store
+            .crew_task(&attempt.task_id)
+            .ok()
+            .flatten()
+            .is_some_and(|task| task.state == "needs_person");
+        let group = if held {
+            "attention"
+        } else {
+            attempt_group(&attempt.state).0
+        };
+        match group {
+            "running" => counts.running = counts.running.saturating_add(1),
+            "waiting" | "attention" => counts.waiting = counts.waiting.saturating_add(1),
+            _ => {}
+        }
+    }
+    counts
+}
+
+/// The current delegated-work status computed without engine probes. Used at run start to build the
+/// G11 context note; it derives from the same stored rows as the session view's `delegated_work`.
+pub(crate) fn session_status(core: &Core, thread_id: &str) -> Result<SessionDelegatedWork> {
+    let thread = core.store.thread(thread_id)?;
+    let project = core.store.project(&thread.project_id)?;
+    let channel = core.crew_thread_bots(thread_id)?;
+    let goal = channel.goal.clone();
+    let profile = ProjectCrewStore::new(core.store.clone())
+        .profile(&thread.project_id)
+        .ok();
+    let (task_workers, threads_to_read) =
+        core.session_job_threads(thread_id, &channel, goal.as_ref());
+    let mut events_by_thread = BTreeMap::new();
+    for id in &threads_to_read {
+        events_by_thread.insert(
+            id.clone(),
+            core.store.thread_event_tail(id, super::EVENT_TAIL)?,
+        );
+    }
+    let shared_tasks = super::session_shared_tasks(
+        core,
+        goal.as_ref(),
+        profile.as_ref(),
+        &task_workers,
+        &BTreeMap::new(),
+    );
+    let jobs = super::session_jobs(thread_id, &events_by_thread);
+    let worker_counts = sync_worker_counts(core, &channel, goal.as_ref());
+    Ok(derive(
+        core,
+        &thread,
+        &project,
+        goal.as_ref(),
+        worker_counts,
+        &shared_tasks,
+        &jobs,
+    ))
 }
 
 /// The marker payload written at a Chief run end. Counts and state only; no titles, text, paths or
