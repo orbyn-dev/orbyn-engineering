@@ -101,7 +101,11 @@ test("the release workflow pins app binaries and packaging metadata for two same
     read("scripts", "prepare-bundle.mjs").includes('inherited.includes("+crt-static")'),
     "prepare-bundle does not repeat the static C runtime flag from the release job",
   );
-  assert.ok(release.includes('RUSTFLAGS: "-C link-arg=-Wl,-no_uuid"'), "macOS links without an LC_UUID");
+  assert.ok(!release.includes("link-arg=-Wl,-no_uuid"), "macOS binaries keep LC_UUID; dyld aborts arm64 binaries without it");
+  assert.ok(
+    release.includes("dyld aborts arm64 binaries without it"),
+    "the workflow documents why -no_uuid is not used",
+  );
   assert.ok(release.includes("node scripts/release/pin-mtimes.mjs"), "the updater archive pins app mtimes");
   assert.ok(release.includes("gzip -n"), "the updater archive has no gzip timestamp");
   const dmg = read("scripts", "pack-macos-dmg.sh");
