@@ -9,7 +9,7 @@ use super::session_context::SessionContext;
 use super::session_context_restore::SessionContextRestore;
 
 mod delegated;
-use self::delegated::SessionDelegatedWork;
+pub use self::delegated::SessionDelegatedWork;
 use super::session_monitoring::SessionMonitoringRecord;
 use super::session_plan_recovery::SessionPlanRecovery;
 use super::session_skill_inventory::SessionSkillInventory;
