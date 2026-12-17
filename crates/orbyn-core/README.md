@@ -14,6 +14,9 @@ reached through its group, for example `orbyn_core::source_control::git`.
 
 - `orbynd`: the HTTP API, streams, CLI and its integration tests.
 
+Kernel plugin guide: [docs/kernel-plugins.md](../../docs/kernel-plugins.md) explains how to add a
+first-party read capability through the compiled Kernel.
+
 ## Groups
 
 Each folder under `src/` owns one capability. A new module joins an existing
