@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -69,12 +69,15 @@ test("the release workflow keeps the bundled runtime outside build/ so prepare-b
 });
 
 test("the release workflow pins app binaries and packaging metadata for two same-head runs", () => {
-  const nsis = read("desktop", "src-tauri", "tauri.conf.json");
-  assert.ok(nsis.includes('"installerHooks": "nsis-hooks/deterministic.nsh"'), "NSIS uses the deterministic hook");
-  assert.ok(
-    read("desktop", "nsis-hooks", "deterministic.nsh").includes("SetDateSave off"),
-    "NSIS does not embed input mtimes",
-  );
+  const nsis = JSON.parse(read("desktop", "src-tauri", "tauri.conf.json"));
+  const hookRel = nsis.bundle.windows.nsis.installerHooks;
+  assert.equal(typeof hookRel, "string", "NSIS uses the deterministic hook");
+  // Tauri resolves installerHooks relative to the directory holding tauri.conf.json
+  // (reported as "failed to resolve bundle > windows > nsis > installerHooks <path>").
+  // A path that only exists relative to another working directory breaks NSIS bundling.
+  const hookPath = join(root, "desktop", "src-tauri", hookRel);
+  assert.ok(existsSync(hookPath), "installerHooks must resolve under desktop/src-tauri/: " + hookRel);
+  assert.ok(readFileSync(hookPath, "utf8").includes("SetDateSave off"), "NSIS does not embed input mtimes");
   assert.equal(
     (release.match(/ORBYN_SOURCE_REVISION: \$\{\{ github\.sha \}\}/g) ?? []).length,
     2,
