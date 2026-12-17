@@ -376,7 +376,7 @@ export function providerMatrix(engines: EngineStatus[]): EngineControlMatrix {
       missing: ["service_tier", "numeric_budget"],
     }),
     matrixEntry("deepseek", {
-      reasoning: enumControl("config:reasoning_effort", "Reasoning effort", [["off", "Off"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["max", "Max"]]),
+      reasoning: enumControl("effort", "Reasoning effort", [["off", "Off"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["max", "Max"]]),
       readback: "confirmed",
       billing: "unknown",
       missing: ["service_tier", "numeric_budget"],

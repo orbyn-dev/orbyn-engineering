@@ -66,6 +66,32 @@ fn stored_record(
     record
 }
 
+/// DeepSeek's session advertises its effort config at the engine level (`reasoning_effort`),
+/// exposed by the ACP catalog as the canonical `effort` offer rather than a model option.
+fn deepseek_catalog() -> EngineModels {
+    serde_json::from_value(json!({
+        "engine": "deepseek",
+        "source": "engine",
+        "models": [{
+            "id": "deepseek-reasoner", "label": "DeepSeek Reasoner", "description": null,
+            "is_default": true, "custom": false, "options": []
+        }],
+        "options": [{
+            "id": "effort", "label": "Reasoning effort",
+            "values": [
+                { "id": "off", "label": "Off", "default": false },
+                { "id": "low", "label": "Low", "default": false },
+                { "id": "medium", "label": "Medium", "default": true },
+                { "id": "high", "label": "High", "default": false },
+                { "id": "max", "label": "Max", "default": false }
+            ]
+        }],
+        "error": null,
+        "checked_at": "2026-12-16T00:00:00Z"
+    }))
+    .unwrap()
+}
+
 fn catalog_with_options() -> EngineModels {
     serde_json::from_value(json!({
         "engine": "alpha",
@@ -149,6 +175,42 @@ fn validation_normalizes_a_supported_record_and_keeps_identity_model_in_step() {
         record.identity.as_ref().map(|id| id.model.as_str()),
         Some("alpha-big")
     );
+}
+
+#[test]
+fn deepseek_engine_wide_effort_round_trips_through_v2_validation_and_migration() {
+    let catalog = deepseek_catalog();
+    let migrated =
+        migrate_legacy_selection("DeepSeek", "deepseek-reasoner", BotEffort::High, &catalog);
+    assert_eq!(
+        migrated.effort.as_ref().map(|value| value.id.as_str()),
+        Some("high")
+    );
+    assert_eq!(migrated.legacy_original, None);
+
+    // The engine-level effort offer is a real v2 effort for validation (no model-level option).
+    let saved =
+        validate_selection_record(&migrated, &catalog).expect("DeepSeek effort saved as v2");
+    assert_eq!(
+        saved.effort.as_ref().map(|value| value.id.as_str()),
+        Some("high")
+    );
+    assert_eq!(saved.provider, "deepseek");
+
+    // An unoffered value is refused with the engine's offered levels, never remapped.
+    let mut bad = migrated.clone();
+    bad.effort = Some(SelectionValue {
+        id: "xhigh".into(),
+        label: None,
+    });
+    let error = validate_selection_record(&bad, &catalog).expect_err("unoffered DeepSeek effort");
+    assert_eq!(error.code(), "unsupported_option");
+    let message = error.to_string();
+    assert!(
+        message.contains("does not offer effort 'xhigh'"),
+        "{message}"
+    );
+    assert!(message.contains("off, low, medium, high, max"), "{message}");
 }
 
 #[test]
