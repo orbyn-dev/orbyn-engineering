@@ -455,13 +455,7 @@ async fn a_notice_the_core_queues_for_the_lead_is_a_crew_note() {
     let w = world(true, Arc::new(|_, _| Turn::Silent)).await;
     let _task = lead_of_a_task(&w, "notice");
     w.core
-        .enqueue_for_lead(
-            &w.lead,
-            "Task t could not start: no engine.",
-            crate::crew::channel_runner::wake_observation::WakeEdge::PersonRetry {
-                task: "notice".to_owned(),
-            },
-        )
+        .enqueue_for_lead(&w.lead, "Task t could not start: no engine.")
         .unwrap();
     w.until("the notice's run ends", |w| {
         let thread = w.core.store.thread(&w.lead).unwrap();

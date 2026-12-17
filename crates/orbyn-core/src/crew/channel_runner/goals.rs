@@ -72,7 +72,6 @@ enum Action {
         note: Option<String>,
     },
 }
-
 fn default_include_prompts() -> bool {
     true
 }
@@ -776,7 +775,7 @@ impl Core {
             return;
         }
         self.persist_crew_wake_state();
-        if let Err(error) = self.enqueue_for_lead(thread, &format!("<crew-goal-wake id=\"{}\"/>\nThe active Crew goal has no running workers. Read crew_delegate(action=\"status\") and advance the next ready work, verify completion, or use action=ask once if a decision is required.",goal.id), WakeEdge::IdleGoal) {
+        if let Err(error) = self.enqueue_for_lead_wake(thread, &format!("<crew-goal-wake id=\"{}\"/>\nThe active Crew goal has no running workers. Read crew_delegate(action=\"status\") and advance the next ready work, verify completion, or use action=ask once if a decision is required.",goal.id), WakeEdge::IdleGoal) {
             tracing::warn!(%error, %thread, "could not wake the idle goal lead");
             self.pause_current_goal(thread, "The next lead turn could not start. Resume after checking the thread.");
         }

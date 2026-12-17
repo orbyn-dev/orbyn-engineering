@@ -119,7 +119,7 @@ impl Core {
                 return;
             }
             core.persist_crew_wake_state();
-            if core.enqueue_for_lead(&thread,&format!("<crew-goal-wake id=\"{}\"/>\nCheck the pending delivery once. Read goal status and repeat the identical authorized delivery request. If the candidate or authority changed, ask for guidance. Do not poll.",goal.id), WakeEdge::CiRecheck).is_err() {
+            if core.enqueue_for_lead_wake(&thread,&format!("<crew-goal-wake id=\"{}\"/>\nCheck the pending delivery once. Read goal status and repeat the identical authorized delivery request. If the candidate or authority changed, ask for guidance. Do not poll.",goal.id), WakeEdge::CiRecheck).is_err() {
                 core.pause_current_goal(&thread,"The lead could not recheck pending CI. Resume to try again.");
             }
         });

@@ -39,7 +39,7 @@ impl Core {
             subject: task_id.to_owned(),
             notice: notice_key.to_owned(),
         };
-        if let Err(error) = self.enqueue_for_lead(&run.lead_thread_id, &notice, edge) {
+        if let Err(error) = self.enqueue_for_lead_wake(&run.lead_thread_id, &notice, edge) {
             tracing::warn!(%error, "could not tell the lead about a review");
         }
     }

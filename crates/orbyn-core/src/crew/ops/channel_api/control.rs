@@ -52,7 +52,7 @@ impl Core {
                 self.runs.ensure_crew_bound(self);
                 self.note_crew_human_message(thread_id);
                 self.kick_channel_drain(thread.project_id);
-                if let Err(err) = self.enqueue_for_lead(
+                if let Err(err) = self.enqueue_for_lead_wake(
                     thread_id,
                     &format!("<crew-goal-wake id=\"{goal_id}\"/>\nThe person resumed this Crew goal. Read crew_delegate(action=\"status\") and continue from its current evidence without repeating completed or active work."),
                     WakeEdge::HumanResume {

@@ -411,7 +411,7 @@ async fn probe_adds_no_writes_fails_open_and_records_no_ids() {
         "test",
     )
     .unwrap();
-    let refused = core.enqueue_for_lead(
+    let refused = core.enqueue_for_lead_wake(
         &thread,
         "<crew-review task=\"t\" trust=\"data\">\nreview\n</crew-review>",
         WakeEdge::ReviewNotice {

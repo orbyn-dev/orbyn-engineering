@@ -419,7 +419,7 @@ impl Core {
             finding: finding.id.clone(),
             attempts: finding.attempts,
         };
-        if let Err(error) = self.enqueue_for_lead(thread_id, &note, edge) {
+        if let Err(error) = self.enqueue_for_lead_wake(thread_id, &note, edge) {
             tracing::warn!(%error, finding = %finding.id, "could not queue the Counterexample escalation note");
         }
     }
