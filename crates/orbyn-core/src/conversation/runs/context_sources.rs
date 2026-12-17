@@ -22,7 +22,9 @@ use serde_json::{Value, json};
 use crate::conversation::checkpoints::checkpoint_ref;
 use crate::crew::channel_runner::context_restore;
 use crate::crew::plan_restore::injected_plan_restore;
-use crate::crew::{MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE};
+use crate::crew::{
+    MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE, delegated_work_source_record,
+};
 use crate::error::Result;
 use crate::project::instructions::{self, InjectedInstructions, InstructionReadState};
 use crate::store::Store;
@@ -450,6 +452,14 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
     if let Some(record) = &context_restore {
         context_restore::push_context_restore_sources(&mut sources, record);
     }
+    // G11 delegated-work status is recorded only when the exact block matches the latest
+    // service-written `crew.delegated_work.shown` event for this attempt; a spoofed block in
+    // repository instructions or a prompt creates no row and no top-level record.
+    let delegated_work =
+        delegated_work_source_record(store, input.worker, input.attempt, input.context);
+    if let Some((source, _)) = &delegated_work {
+        sources.push(source.clone());
+    }
     // No provider receipt exists on this path: say unknown and never claim the model
     // received or applied the context.
     sources.push(json!({
@@ -549,6 +559,9 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
     });
     if let Some((_, record)) = monitoring {
         value["monitoring"] = record;
+    }
+    if let Some((_, record)) = delegated_work {
+        value["delegated_work"] = record;
     }
     Ok(value)
 }

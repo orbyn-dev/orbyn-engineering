@@ -21,7 +21,7 @@ use crate::error::{CoreError, Result};
 use crate::util::now;
 
 mod context;
-mod delegated;
+pub(crate) mod delegated;
 mod fields;
 mod job_log;
 mod jobs;
@@ -304,7 +304,7 @@ impl Core {
             &thread,
             &project,
             goal.as_ref(),
-            &workers,
+            delegated::WorkerCounts::from_workers(&workers),
             &shared_tasks,
             &with_ids,
         );

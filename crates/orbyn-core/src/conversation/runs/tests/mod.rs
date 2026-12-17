@@ -3,6 +3,7 @@
 
 mod coauthor;
 mod compact;
+mod delegated_work_context;
 mod follow_ups;
 mod session_plan;
 mod snapshot;

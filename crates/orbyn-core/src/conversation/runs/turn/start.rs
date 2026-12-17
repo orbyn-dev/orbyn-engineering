@@ -412,6 +412,20 @@ impl RunManager {
         ) {
             tracing::warn!(%error, "could not attach the skill inventory change");
         }
+        // G11 Phase 2: one bounded delegated-work status note for Chief/person contexts while
+        // work remains or its state is unknown. Service-written shown event authenticates the
+        // matching context.injection source row; bare /compact, complete/none, untrusted/scratch
+        // and worker/subagent/channel-bot runs get none.
+        if let Some(core) = crew.as_ref()
+            && let Err(error) = core.attach_delegated_work_for_run(
+                thread,
+                &mut context,
+                &scope.run_id,
+                sent_kind == RunKind::Compact,
+            )
+        {
+            tracing::warn!(%error, "could not attach the delegated work status");
+        }
         super::super::context_sources::record_for_run(
             &self.store,
             &scope.run_id,

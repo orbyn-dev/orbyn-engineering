@@ -90,6 +90,11 @@ pub(in crate::crew) use workspace::{
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) use session_view::delegated::context::{
+    SHOWN_EVENT as DELEGATED_WORK_SHOWN_EVENT, SOURCE_KIND as DELEGATED_WORK_SOURCE_KIND,
+};
+pub(crate) use session_view::delegated::source_record as delegated_work_source_record;
 pub(crate) use session_view::{MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE};
 pub(crate) mod plan_restore;
 pub(crate) use workers::worker_refusal;
