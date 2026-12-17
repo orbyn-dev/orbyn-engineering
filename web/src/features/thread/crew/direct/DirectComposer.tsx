@@ -21,6 +21,7 @@ import {
   botDirectModel,
   directActionLabel,
   directDraftKey,
+  directFailureKind,
   directStatusCopy,
   isEditableQueuedMessage,
   mergeConfirmedMessage,
@@ -48,7 +49,6 @@ import { useDirectAttachmentCapability } from "./attachments/useDirectAttachment
 import { useDirectAttachments } from "./attachments/useDirectAttachments";
 import { useDirectQuoteFocus } from "./useDirectQuoteFocus";
 import "./direct.css";
-
 export interface DirectComposerProps {
   threadId: string;
   projectId: string;
@@ -431,7 +431,7 @@ export function DirectComposer({
               {failures.map((failure) => {
                 const copy = directStatusCopy(failure.status === "declined" ? "declined" : "uncertain", failure.action, botName, failure.reason);
                 return (
-                  <div key={failure.key} role="listitem" className="crew-delivery-row" data-status={failure.status}>
+                  <div key={failure.key} role="listitem" className="crew-delivery-row" data-status={failure.status} data-direct-failure={directFailureKind(failure.status, failure.reason) ?? undefined}>
                     <span className={"crew-direct-pill " + copy.tone}>{copy.label}</span>
                     <span className="crew-delivery-text">
                       {directActionLabel(failure.action)} · {failure.text}
@@ -455,7 +455,7 @@ export function DirectComposer({
                 const excerpt = (message.queued_text ?? "").slice(0, 48);
                 const rowAttachments = directMessageAttachments(message);
                 return (
-                  <div key={message.id} role="listitem" className="crew-delivery-row" data-status={message.status}>
+                  <div key={message.id} role="listitem" className="crew-delivery-row" data-status={message.status} data-direct-failure={directFailureKind(message.status, message.reason) ?? undefined}>
                     <span className={"crew-direct-pill " + copy.tone}>{copy.label}</span>
                     {editing ? (
                       <div className="crew-delivery-edit">

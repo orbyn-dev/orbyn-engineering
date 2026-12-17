@@ -552,6 +552,14 @@ export const crewSessionFrames = {
     steps: [...openBotPane],
     wait: 1400,
   },
+  // crew-direct-failed-start: Not started dispatch failure (no durable-row actions) + admission-uncertain row.
+  "crew-direct-failed-start": {
+    route: "#/threads/t-approval",
+    scenario: "crew-direct-failed-start",
+    pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
+    steps: [...openBotPane],
+    wait: 1600,
+  },
   // crew-progress-report: the loaded-records "Since previous checkpoint" card in the Explain Timeline tab.
   "crew-progress-report": {
     route: "#/threads/t-approval",

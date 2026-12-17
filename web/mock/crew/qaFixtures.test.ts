@@ -364,3 +364,35 @@ describe("Round-24 G11 delegated-work fixtures", () => {
     expect(plain.delegated_work).toBeUndefined();
   });
 });
+
+describe("Round-25 R16 failed-start and plugins overview error fixtures", () => {
+  it("seeds a dispatch-failure declined row and a run-admission uncertain row, and they exist only in the scenario", () => {
+    api.reset("crew-direct-failed-start");
+    const listed = api.handle("GET", "/api/crew/threads/t-approval/bots/build/messages");
+    expect(listed.status).toBe(200);
+    const rows = (listed.body as { messages: Array<{ id: string; status: string; reason?: string | null; action: string; queued_text?: string | null; attachments: Array<{ name: string }> }> }).messages;
+    expect(rows.map((row) => row.id)).toEqual(["msg-start-uncertain-1", "msg-failed-start-1"]);
+    expect(rows[1]).toMatchObject({ status: "declined", action: "send", reason: "The message was not dispatched: The bot session could not be reached." });
+    expect(rows[1]).not.toHaveProperty("queued_text");
+    expect(rows[1]!.attachments.map((attachment) => attachment.name)).toEqual(["keyboard-focus.png", "focus-trace.log"]);
+    expect(rows[0]).toMatchObject({ status: "uncertain", action: "send", reason: "The bot session did not confirm the run." });
+    expect(rows[0]).not.toHaveProperty("queued_text");
+    expect(rows[0]!.attachments.map((attachment) => attachment.name)).toEqual(["keyboard-spec.png"]);
+
+    api.reset("crew");
+    const after = api.handle("GET", "/api/crew/threads/t-approval/bots/build/messages");
+    expect((after.body as { messages: unknown[] }).messages).toHaveLength(0);
+  });
+
+  it("fails GET /api/plugins with a service message in plugins-overview-error and recovers after reset", () => {
+    api.reset("plugins-overview-error");
+    const failed = api.handle("GET", "/api/plugins");
+    expect(failed.status).toBe(500);
+    expect(failed.body).toEqual({ code: "plugins_unavailable", message: "Couldn't load plugins. The plugin service did not answer." });
+
+    api.reset("default");
+    const ok = api.handle("GET", "/api/plugins");
+    expect(ok.status).toBe(200);
+    expect((ok.body as { plugins: unknown[] }).plugins.length).toBeGreaterThan(0);
+  });
+});

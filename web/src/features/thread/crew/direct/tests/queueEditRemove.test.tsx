@@ -255,6 +255,41 @@ describe("queued message edit and remove", () => {
     expect(screen.getByRole("button", { name: "Queue for U2" })).toBeInTheDocument();
   });
 
+  it("renders a failed start honestly: dispatched-failure declined row is Not started with no actions, and run-admission failure stays Uncertain", async () => {
+    const reason = "The message was not dispatched: The bot session could not be reached.";
+    serverMessages = [
+      queuedMessage({
+        id: "m-failed-start", client_message_id: "cmsg-fs", queued_text: null, status: "declined", reason, action: "send",
+        attachments: [
+          { id: "att-qa-1", name: "keyboard-focus.png", mime: "image/png", size: 18432, kind: "image" },
+          { id: "att-qa-2", name: "focus-trace.log", mime: "text/plain", size: 2048, kind: "file" },
+        ],
+      }),
+      queuedMessage({
+        id: "m-start-uncertain", client_message_id: "cmsg-su", queued_text: null, status: "uncertain",
+        reason: "The bot session did not confirm the run.", action: "send", task_id: "task-su",
+        attachments: [{ id: "att-qa-3", name: "keyboard-spec.png", mime: "image/png", size: 9216, kind: "image" }],
+      }),
+    ];
+    setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
+    const notStarted = (await screen.findByText("Send · " + reason)).closest("[role='listitem']") as HTMLElement;
+    expect(notStarted).toHaveAttribute("data-status", "declined");
+    expect(notStarted).toHaveAttribute("data-direct-failure", "not-started");
+    expect(within(notStarted).getByText("Not started")).toBeInTheDocument();
+    expect(within(notStarted).getByText("Not started · " + reason)).toBeInTheDocument();
+    expect(within(notStarted).getByText("keyboard-focus.png")).toBeInTheDocument();
+    expect(within(notStarted).getByText("focus-trace.log")).toBeInTheDocument();
+    expect(within(notStarted).queryByRole("button")).toBeNull();
+
+    const uncertain = screen.getByText("Delivery uncertain · The bot session did not confirm the run.").closest("[role='listitem']") as HTMLElement;
+    expect(uncertain).toHaveAttribute("data-status", "uncertain");
+    expect(uncertain).not.toHaveAttribute("data-direct-failure");
+    expect(within(uncertain).getByText("Uncertain")).toBeInTheDocument();
+    expect(within(uncertain).getByText("Delivery uncertain · The bot session did not confirm the run.")).toBeInTheDocument();
+    expect(within(uncertain).getByText("keyboard-spec.png")).toBeInTheDocument();
+    expect(within(uncertain).queryByRole("button")).toBeNull();
+  });
+
   it("edits a queued message inline with Save sending PATCH, while the composer draft is untouched", async () => {
     serverMessages = [queuedMessage()];
     const user = userEvent.setup();

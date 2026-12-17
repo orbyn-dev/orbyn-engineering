@@ -239,7 +239,7 @@ export function PluginsHubView() {
       >
         <div className="plugins-stack">
           {error ? (
-            <div className="plugins-banner plugins-banner-err" role="alert">
+            <div className="plugins-banner plugins-banner-err" role="alert" data-plugins-error="overview">
               <span>{error.message}</span>
               <Button small onClick={() => void loadOverview()}>
                 Retry

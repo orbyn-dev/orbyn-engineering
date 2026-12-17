@@ -142,6 +142,22 @@ export function directDraftKey(input: {
 export const REMOVED_BEFORE_START_REASON = "Removed before it started.";
 
 /**
+ * The service's literal reason prefix when a direct message could not be dispatched before any
+ * run started (`crew_send_direct_bot_message` dispatch failure). A failed attempt to acquire a
+ * bot session before launch records `declined` with a free-form failure reason instead, so only
+ * this exact prefix is treated as a not-started row; removed rows keep their own exact reason and
+ * run-admission failures stay `uncertain`.
+ */
+export const DISPATCH_FAILED_REASON_PREFIX = "The message was not dispatched: ";
+
+/** The honest UI failure kind for a durable direct row, derived only from recorded wire fields. */
+export function directFailureKind(status: DirectStatus, reason?: string | null): "not-started" | null {
+  if (status !== "declined") return null;
+  const note = reason?.trim() ?? "";
+  return note.startsWith(DISPATCH_FAILED_REASON_PREFIX) ? "not-started" : null;
+}
+
+/**
  * True only while a queued message is still waiting in the FIFO with its current prompt readable.
  * A queued row without queued_text has been picked up (or its queue item cannot be read), so it
  * offers no Edit/Remove controls.
@@ -194,6 +210,9 @@ export function directStatusCopy(status: DirectStatus, action: DirectBotAction, 
     case "delivered":
       return { label: "Delivered", tone: "good", detail: action === "steer" ? "Delivered to " + name + "'s running turn." : "Delivered to " + name + "." };
     case "declined":
+      if (note?.startsWith(DISPATCH_FAILED_REASON_PREFIX)) {
+        return { label: "Not started", tone: "bad", detail: "Not started · " + note };
+      }
       return { label: "Declined", tone: "bad", detail: note ? "Declined · " + note : "Declined by " + name + " before dispatch." };
     case "uncertain":
       return { label: "Uncertain", tone: "wait", detail: note ? "Delivery uncertain · " + note : "Delivery uncertain · the bot may have received it. Check the conversation before sending again." };
