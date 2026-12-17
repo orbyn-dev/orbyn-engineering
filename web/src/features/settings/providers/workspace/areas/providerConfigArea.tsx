@@ -466,7 +466,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
             <NativeButton size="sm" variant="primary" busy={busy === "keep"} disabled={busy !== null} onClick={() => void reReadAndCompare()}>Re-read and compare</NativeButton>
             <NativeButton size="sm" busy={busy === "keep" || busy === "apply"} disabled={busy !== null} onClick={() => void keepMyVersion()}>Keep my version</NativeButton>
             {view.previous ? (
-              <NativeButton size="sm" busy={busy === "restore"} disabled={busy !== null} onClick={() => setConfirmRestore(view.previous ?? null)}>Restore previous version</NativeButton>
+              <NativeButton size="sm" data-config-restore busy={busy === "restore"} disabled={busy !== null} onClick={() => setConfirmRestore(view.previous ?? null)}>Restore previous version</NativeButton>
             ) : null}
             <NativeButton size="sm" disabled={busy !== null} onClick={discardPreview}>Discard preview</NativeButton>
             <span className="pw-muted">

@@ -62,7 +62,7 @@ export function PreviousVersionBox({ previous, title = "Previous version · snap
       </p>
       {showAction && onRestore ? (
         <div className="pw-controls">
-          <NativeButton size="sm" disabled={busy} onClick={onRestore}>Restore previous version</NativeButton>
+          <NativeButton size="sm" data-config-restore disabled={busy} onClick={onRestore}>Restore previous version</NativeButton>
           <span className="pw-muted">Person-only · local-only · confirm names {time} · one snapshot · 7 days</span>
         </div>
       ) : null}
