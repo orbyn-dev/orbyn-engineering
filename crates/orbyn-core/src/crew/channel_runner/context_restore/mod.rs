@@ -24,8 +24,12 @@ use crate::error::{CoreError, Result};
 use crate::project::instructions::{InstructionReadState, discover};
 use crate::util::sha256_hex;
 
+mod apply;
 mod block;
+mod inject;
 mod select;
+
+pub(crate) use inject::{injected_context_restore, merge_restore, push_context_restore_sources};
 
 /// Service-attested audit/selection event on the worker thread.
 pub(crate) const EVENT: &str = "crew.context_restore";

@@ -1,5 +1,7 @@
 //! K9-a backend: candidate extraction, selection/cancel limits and one-shot application.
 
+mod apply;
+
 use std::path::Path;
 
 use orbyn_contracts::{
