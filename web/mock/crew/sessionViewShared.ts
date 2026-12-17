@@ -441,13 +441,11 @@ export function appendRestoreEvents(events: readonly WireThreadEvent[], threadId
 // Round-24 G11: delegated-work/completion fixtures derived from the same session view the UI reads.
 // open = work remaining counts are consistent with the workers/tasks/jobs in this view; complete and
 // none rewrite those rows so S1 and the G11 status cannot contradict each other.
-type G11View = ThreadSessionView & { delegated_work?: unknown };
-
 export function g11ViewOf(scenario: string, view: ThreadSessionView, now: string): ThreadSessionView {
   if (!scenario.startsWith("crew-g11") || view.thread_id !== "t-done") return view;
   const kind = scenario.slice("crew-g11".length);
-  const base = structuredClone(view) as G11View;
-  const countsOf = (v: G11View, queued: number, jobsOverride?: number) => ({
+  const base = structuredClone(view);
+  const countsOf = (v: ThreadSessionView, queued: number, jobsOverride?: number) => ({
     // W5 buckets are disjoint: open_tasks excludes blocked/ready/awaiting; total incomplete is their sum.
     running_workers: v.workers.filter((worker) => worker.group === "running").length,
     waiting_workers: v.workers.filter((worker) => worker.group === "waiting" || worker.group === "attention").length,
