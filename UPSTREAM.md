@@ -83,10 +83,13 @@ Each keeps its own login and license.
   `d87fa15e…`): its changes are master-only and deferred — the exec-host allowed-hosts policy
   and remote workspaces (new `@deepseek-ai/dsh-exec-host-policy`, worktree refusal, upgrade
   guides), connectors MCP import, plugin-manager/client UI and remote refs, a Host/Client
-  TypeScript project refactor, `llm-pi-ai` and lockfile changes, and telemetry/privacy-adjacent
-  paths; the base `cordis.patch.yml` is unchanged. None of them changes the adapted ACP bridge,
-  the `compaction/*` rows or the local session-log format; they need their own reviewed
-  upgrade before moving past rc.4.
+  TypeScript project refactor, `llm-pi-ai` and lockfile changes (+197/−519), and
+  telemetry/privacy-adjacent paths. The master base `cordis.patch.yml` also drops the
+  `workflow-ptc` and `tool-workflow` rows (base at `d87fa15e…` is `c05381db…`, at `9e7a0955…`
+  `7720af1f…`; rc.3 and rc.4 share `846fdee7…`); because `base` is included in the ACP profile,
+  that is an ACP-visible tool-row change at master, not in rc.4, and must be re-checked before
+  moving past rc.4. None of them changes the adapted ACP bridge code, the `compaction/*` rows or
+  the local session-log format; they need their own reviewed upgrade before moving past rc.4.
   **Privacy overlay.** Orbyn launches the runtime with `--profile acp --patch <data-dir>/deepseek/privacy.patch.yml`.
   The overlay is Orbyn-owned, written on every resolve/preflight (atomic, read back, and
   rewritten when missing or altered), and Orbyn fails closed rather than launching without it.
