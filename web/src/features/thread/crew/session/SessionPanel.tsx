@@ -259,7 +259,7 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
 
             {view.workers.length > 0 ? (
               <SpSection label="Workers" count={String(view.workers.length)}>
-                <WorkerSection rows={fold.workers.rows} onOpenBot={openBot} />
+                <WorkerSection rows={fold.workers.rows} onOpenBot={openBot} threadId={thread.id} trusted={contextTrusted} onRefresh={refresh} />
                 <FoldControl
                   folded={fold.workers.folded}
                   hiddenCount={fold.workers.hiddenCount}

@@ -9,7 +9,7 @@ import type { ThreadSessionView } from "../../src/generated/ThreadSessionView.ts
 import { genericView } from "./sessionViewGeneric.ts";
 import { invoiceView } from "./sessionViewInvoice.ts";
 import {
-  REV, TAIL_BYTES, big, digestFor, safePath,
+  REV, RESTORE_CANDIDATES, RESTORE_EPISODE, RESTORE_NOTE, TAIL_BYTES, big, digestFor, restoreCandidateOf, restoreInitialState, restoreItemsFor, restoreScenarioKind, safePath,
   type CrewSessionMockContext, type MockResponse,
 } from "./sessionViewShared.ts";
 
@@ -64,10 +64,21 @@ function jobLogOf(job: SessionJob, cursor: number | null): CrewJobLog {
 export function createCrewSessionMock() {
   let extraDeliverables = new Map<string, SessionDeliverable[]>();
   let removedPaths = new Map<string, Set<string>>();
+  let restoreOverrides = new Map<string, Record<string, unknown>>();
+  let restoreSelectionSeq = 0;
 
   const reset = () => {
     extraDeliverables = new Map();
     removedPaths = new Map();
+    restoreOverrides = new Map();
+    restoreSelectionSeq = 0;
+  };
+
+  const restoreStateFor = (threadId: string, scenario: string, workerId: string): Record<string, unknown> | null => {
+    const key = threadId + ":" + workerId;
+    const override = restoreOverrides.get(key);
+    if (override) return override;
+    return restoreInitialState(scenario) as Record<string, unknown> | null;
   };
 
   const mergedView = (thread: Thread, ctx: CrewSessionMockContext): ThreadSessionView => {
@@ -76,7 +87,26 @@ export function createCrewSessionMock() {
     const extras = extraDeliverables.get(thread.id) ?? [];
     const byPath = new Map<string, SessionDeliverable>();
     for (const row of [...(base.deliverables ?? []), ...extras]) if (!removed.has(row.path)) byPath.set(row.path, row);
-    return { ...base, deliverables: [...byPath.values()] };
+    const view: ThreadSessionView = { ...base, deliverables: [...byPath.values()] };
+    if (restoreScenarioKind(ctx.scenario) === "untrusted") {
+      view.environment = { ...view.environment, trusted: false };
+    }
+    if (ctx.scenario.startsWith("crew-restore-context") && thread.id === "t-done") {
+      const state = restoreStateFor(thread.id, ctx.scenario, "w-trace-replay-1");
+      if (state) {
+        view.workers = view.workers.map((worker) => worker.worker_thread_id === "w-trace-replay-1"
+          ? ({ ...worker, context_restore: state } as unknown as typeof worker)
+          : worker);
+      }
+    }
+    return view;
+  };
+
+  const restoreError = (status: number, code: string, message: string): MockResponse => ({ status, body: { code, message } });
+  const episodeOf = (value: unknown): string | null => {
+    const text = typeof value === "string" ? value.trim() : "";
+    if (!text) return null;
+    return text === "42" ? RESTORE_EPISODE : text;
   };
 
   const findThread = (threadId: string, ctx: CrewSessionMockContext): Thread | undefined =>
@@ -134,6 +164,86 @@ export function createCrewSessionMock() {
           return { status: 200, body: undefined };
         }
         return { status: 405, body: { code: "method_not_allowed", message: "Method not allowed." } };
+      }
+
+      const restoreMatch = /^\/api\/crew\/threads\/([^/]+)\/session\/restore\/(candidates|select|cancel)$/.exec(path);
+      if (restoreMatch) {
+        const threadId = decodeURIComponent(restoreMatch[1] ?? "");
+        const action = restoreMatch[2] ?? "";
+        const thread = findThread(threadId, ctx);
+        if (!thread) return restoreError(404, "not_found", "Thread not found.");
+        if (restoreScenarioKind(ctx.scenario) === "untrusted") return restoreError(403, "untrusted_project", "Restoring recorded context is unavailable for an untrusted project.");
+        const input = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+        const workerId = action === "candidates"
+          ? (searchParams.get("worker") ?? "")
+          : (typeof input.worker_thread_id === "string" ? input.worker_thread_id : "");
+        if (!workerId) return restoreError(422, "restore_invalid_request", "A worker is required to restore recorded context.");
+        const view = mergedView(thread, ctx);
+        const knownWorker = view.workers.some((worker) => worker.worker_thread_id === workerId);
+        if (!knownWorker) return restoreError(404, "not_found", "That worker is not part of this conversation.");
+        const supported = ctx.scenario.startsWith("crew-restore-context") && thread.id === "t-done" && workerId === "w-trace-replay-1";
+        if (!supported) return restoreError(409, "restore_no_compaction", "No completed compaction episode is available to restore from.");
+        if (action === "candidates") {
+          if (method !== "GET") return restoreError(405, "method_not_allowed", "Method not allowed.");
+          const requested = searchParams.get("episode");
+          if (requested !== null && requested !== "" && episodeOf(requested) !== RESTORE_EPISODE) {
+            return restoreError(409, "restore_episode_superseded", "That compaction episode is no longer the latest one for this worker. Nothing was restored.");
+          }
+          return { status: 200, body: {
+            worker_thread_id: workerId, episode: RESTORE_EPISODE, candidates: RESTORE_CANDIDATES,
+            total: RESTORE_CANDIDATES.length, truncated: false, secret_omitted: 1,
+          } };
+        }
+        if (method !== "POST") return restoreError(405, "method_not_allowed", "Method not allowed.");
+        const current = restoreStateFor(thread.id, ctx.scenario, workerId);
+        const episode = episodeOf(input.episode);
+        if (!episode) return restoreError(422, "restore_invalid_request", "A compaction episode is required.");
+        if (episode !== RESTORE_EPISODE) return restoreError(409, "restore_episode_superseded", "A newer compaction episode replaced this selection. Nothing was restored.");
+        const selectionId = typeof input.selection_id === "string" ? input.selection_id.trim() : "";
+        if (!selectionId) return restoreError(422, "restore_invalid_request", "A selection id is required.");
+        if (action === "cancel") {
+          if (!current) return restoreError(404, "restore_not_found", "That selection was not found.");
+          if (current.selection_id !== selectionId) return restoreError(404, "restore_not_found", "That selection was not found.");
+          if (current.state === "cancelled") return { status: 200, body: structuredClone(current) };
+          if (current.state === "applied") return restoreError(409, "restore_already_applied", "This selection was already applied; it cannot be cancelled.");
+          if (current.state === "superseded") return restoreError(409, "restore_episode_superseded", "A newer compaction episode replaced this selection. Nothing was restored.");
+          if (current.state !== "requested") return restoreError(409, "restore_item_unavailable", "This selection is no longer pending; it cannot be cancelled.");
+          const cancelled = { ...current, state: "cancelled", reason: "cancelled", applied_at: null, note: RESTORE_NOTE };
+          restoreOverrides.set(thread.id + ":" + workerId, cancelled);
+          return { status: 200, body: structuredClone(cancelled) };
+        }
+        // select
+        if (current?.state === "requested") {
+          if (current.selection_id === selectionId) return { status: 200, body: structuredClone(current) };
+          return restoreError(409, "restore_pending", "Another selection is already pending for this episode. Cancel it before choosing a different one.");
+        }
+        if (current?.state === "applied") return restoreError(409, "restore_already_applied", "This selection was already applied. A new compaction episode is needed before restoring again.");
+        if (current?.state === "superseded") return restoreError(409, "restore_episode_superseded", "A newer compaction episode replaced this selection. Nothing was restored.");
+        if (current?.state === "unavailable") return restoreError(409, "restore_item_unavailable", "A selected item is no longer available unchanged (digest mismatch). Nothing was restored.");
+        const rawItems = Array.isArray(input.items) ? input.items : [];
+        if (rawItems.length === 0) return restoreError(422, "restore_invalid_request", "Select at least one recorded item.");
+        if (rawItems.length > 8) return restoreError(422, "restore_invalid_request", "Selection has " + rawItems.length + " items; the limit is 8 items. Nothing was trimmed.");
+        const ids: string[] = [];
+        let totalBytes = 0;
+        for (const raw of rawItems) {
+          const entry = (typeof raw === "object" && raw !== null ? raw : {}) as { id?: unknown; source_digest?: unknown };
+          const id = typeof entry.id === "string" ? entry.id : "";
+          if (!id || ids.includes(id)) return restoreError(422, "restore_invalid_request", "That selection is not valid: items must be distinct recorded candidates.");
+          ids.push(id);
+          const candidate = restoreCandidateOf(id);
+          if (!candidate || !candidate.selectable) return restoreError(422, "restore_item_unavailable", "A selected item is no longer available unchanged. Nothing was restored.");
+          if (entry.source_digest !== candidate.source_digest) return restoreError(422, "restore_item_unavailable", "A selected item is no longer available unchanged (digest mismatch). Nothing was restored.");
+          if (candidate.bytes > 4096) return restoreError(422, "restore_item_unavailable", "A selected item is too large; the limit is 4,096 bytes per item. Nothing was trimmed.");
+          totalBytes += candidate.bytes;
+        }
+        if (totalBytes > 12288) return restoreError(422, "restore_over_cap", "Selection is " + totalBytes.toLocaleString("en-US") + " bytes; the limit is 12,288 bytes. Nothing was trimmed.");
+        const items = restoreItemsFor(ids);
+        const requested = {
+          state: "requested", episode: RESTORE_EPISODE, selection_id: selectionId || "sel-restore-" + (++restoreSelectionSeq), actor: "person",
+          requested_at: ctx.now, applied_at: null, item_count: items.length, bytes: totalBytes, items, reason: null, note: RESTORE_NOTE,
+        };
+        restoreOverrides.set(thread.id + ":" + workerId, requested);
+        return { status: 200, body: structuredClone(requested) };
       }
 
       const jobLogMatch = /^\/api\/crew\/threads\/([^/]+)\/jobs\/([^/]+)\/log$/.exec(path);

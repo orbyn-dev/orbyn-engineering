@@ -12,6 +12,14 @@ export type Scenario =
   | "crew-crash-loop"
   /** Round-20 Plan E UI fixtures: K5-a skill inventory, K7-a context attempts, K3-a selection basis, provider compaction rows. */
   | "crew-plan-e"
+  /** Round-21 K9-a restore-context fixtures: available, pending, applied, cancelled, unavailable, superseded, untrusted. */
+  | "crew-restore-context"
+  | "crew-restore-context-pending"
+  | "crew-restore-context-applied"
+  | "crew-restore-context-cancelled"
+  | "crew-restore-context-unavailable"
+  | "crew-restore-context-superseded"
+  | "crew-restore-context-untrusted"
   | "empty"
   | "first-run"
   | "no-skills"
