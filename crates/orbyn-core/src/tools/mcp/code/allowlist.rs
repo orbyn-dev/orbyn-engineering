@@ -1,5 +1,6 @@
-//! What a Code Mode script may call: the inner Orbyn tools plus a Crew worker's own K9
-//! recorded-context tools. Search, describe and every inner call share this one list.
+//! What a Code Mode script may call: the inner Orbyn tools plus a Crew worker's own restore
+//! tools (F5 `crew_restore_plan` and the K9 recorded-context pair). Search, describe and every
+//! inner call share this one list.
 
 use super::{hidden_names, is_inner_tool, redact_tool_names};
 use crate::app::Core;
@@ -35,8 +36,8 @@ impl Core {
         } else {
             specs.collect()
         };
-        // The worker's own K9 recorded-context tools are inner-callable too; every other Crew tool
-        // stays out of scripts (not inner, or refused by the same allow list).
+        // The worker's own F5/K9 restore tools are inner-callable too; every other Crew tool stays
+        // out of scripts (not inner, or refused by the same allow list).
         callable.extend(
             self.crew_tool_specs_for_thread(own)
                 .into_iter()

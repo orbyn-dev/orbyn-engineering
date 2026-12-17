@@ -572,7 +572,12 @@ and a unique offered effort or Default. A fresh proposal's untouched roles, whic
 selection view before the profile is saved, get the same safe migration when the setup saves.
 An ambiguous or unmatched label is never auto-written; it stays visible for replacement. Those screens use the live v2 effort ids and `Provider default`
 instead of the six legacy labels whenever a selection view or offered v2 effort ids exist; the
-legacy picker remains only as a compatibility fallback where neither does.
+legacy picker remains only as a compatibility fallback where neither does. That fallback and the
+legacy profile wire/localStorage fields (`CrewBotConfig.effort`, `CrewRoleConfig.effort`) are
+accepted compatibility only for: an unavailable/cleared catalog before a view or offered ids exist,
+and an engine whose effort option is engine-level non-`effort` (generic ACP; DeepSeek and OpenCode
+map it to canonical `effort`). Removing them needs a backend/contract change for non-`effort`
+options and a stored-profile migration; fresh proposals and DeepSeek effort are already v2.
 
 A project with no project-scope record for a bot inherits the global default-roster record for
 that bot (`crew_selection` subject `global`), so project > global > legacy: a project record
@@ -4424,6 +4429,9 @@ Chief's run context and what resolved without needing a worker Explain panel or 
 **Worker plan restore-once (F5).** A Crew worker whose own local plan was lost after completion
 compaction can call the allowlisted worker tool `crew_restore_plan` (no arguments; listed for
 channel-bot and formal workers, refused for the Chief, person, non-current worker and non-worker).
+A Crew worker/channel-bot Code Mode script may call it by that exact name too: the inner call runs
+the same F5 handler (own plan, own thread, episode, one-shot/dedupe rules); the Chief and other
+scripts are refused before dispatch, and replay re-checks the allow list.
 State is event-based on the worker thread (no migration): service-attested `crew.plan_restore`
 events with `state` `requested` | `applied` | `unavailable` | `cancelled` and `episode` = the latest
 completed `context.compacted` event seq. The tool restores only that worker's own last recorded
@@ -4449,7 +4457,7 @@ is service-attested in the pump; no new board, page action or migration is added
 
 **Person-selected recorded-context restore (K9-a).** A person can choose at most eight recorded items from one worker's latest completed compaction episode (Local routes, trusted project, parent conversation, known worker; never a person key): `GET /api/crew/threads/{id}/session/restore/candidates?worker=...&episode=...` (metadata and <=160-char redacted previews; 40 listed, `total`/`truncated`, secret-bearing items omitted with a `secret_omitted` count only, over-cap items listed `too_large` non-selectable), `POST .../restore/select` and `POST .../restore/cancel` (one pending per `(worker, episode)`, idempotent `selection_id`, `409 restore_pending`/`restore_already_applied`/`restore_no_compaction`/`restore_episode_superseded`, `422 restore_invalid_request`/`restore_item_unavailable`/`restore_over_cap`, `403 untrusted_project`; 1..=8 items, 4 KiB/item, 12 KiB block rejected over-cap, never trimmed).
 
-Candidate sources are recorded only: live `thread_messages` user/assistant text (rewound hidden text already gone), recorded `ToolCallResult.content` (never arguments/reasoning/raw payloads), active decisions by id, a provider-recorded compaction `summary` only, the worker's own pre-compaction plan snapshot routed through F5, and current instruction files (re-read and digest-checked at apply). Secret-bearing items never enter the list. Selection does not start or queue a run.
+Candidate sources are recorded only: live `thread_messages` user/assistant text (rewound hidden text already gone), recorded `ToolCallResult.content` (never arguments/reasoning/raw payloads), active decisions by id, decided approval rows recorded on the worker's own thread (pending prompts omitted; no raw `detail`/target), verification evidence recorded for the worker's own Crew task (`crew_evidence`; stored redacted excerpt; no task means none), a provider-recorded compaction `summary` only, the worker's own pre-compaction plan snapshot routed through F5, and current instruction files (re-read and digest-checked at apply). Kinds are `assistant_text`, `user_text`, `tool_result`, `decision`, `approval`, `verification`, `compaction_summary`, `plan_snapshot` and `instruction`; approval/verification use the same metadata + bounded preview, digest, secret omission and `too_large` rules as every other kind. Secret-bearing items never enter the list. Selection does not start or queue a run. The two K9 worker tools (`crew_context_candidates`, `crew_restore_context`) are also callable from Crew worker/channel-bot Code Mode scripts through the same Crew handler; the Chief and other scripts are refused even by name, and other Crew tools stay outside scripts.
 
 State lives as service-attested `crew.context_restore` events on the worker thread (`requested`/`applied`/`cancelled`/`unavailable`/`superseded`; metadata only, never recorded text) and `SessionWorker.context_restore`; a new compaction supersedes a pending selection and a bare `/compact` does not consume it. On the next non-bare sent run, each selected `(id, kind, ref, source_digest, bytes)` is re-verified against re-read recorded sources and either rendered once as an escaped, bounded `<crew_restored_context trust="data">` block (with an honest recorded-data/not-instructions/not-replayed note) or recorded `unavailable` (`source_changed`, `source_missing`, `secret`, `too_large`, `already_applied`), never substituted. Plan items are not rendered in that block: they write or reuse the F5 `crew.plan_restore` request, dedupe with pending/restored state, and render through `<crew_restored_plan>` after the selection block. The applied event's `block_digest` authenticates `context.injection` `restore.selected_restored` (non-plan items), `required_restored` `recorded_context`, and per-item `restored_item` sources; a spoofed block adds nothing. No provider history is rewritten and no tool call is replayed.
 
