@@ -12,9 +12,9 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use support::*;
 
-const COMMIT: &str = "181d6850adc0aee018af2e4d66def7f42f23e3be";
-const VERSION: &str = "0.3.0-rc.3";
-const SOURCE_SHA256: &str = "6ec7c4f67bf1e344082c8c7ddd1126c9ccc605c523713530f7a8712f0b12e85d";
+const COMMIT: &str = "22a53e17f6b4c38096bfa655da76c46f2f9887b3";
+const VERSION: &str = "0.3.0-rc.4";
+const SOURCE_SHA256: &str = "4f3ae18dac90c33240c88646e0be4e5e70f92e442d7ba7f29f704c1fb2157b8b";
 const LOCKFILE_SHA256: &str = "e2566702685d96e83685703a4f8e2fc0c28c812199432428169f238a97335f62";
 const ENTRY: &str = "app/node_modules/@deepseek-ai/dsh/lib/bin.js";
 
@@ -96,7 +96,7 @@ fn fixture_runtime(dir: &Path) -> PathBuf {
         "arch": arch(),
         "upstream": {
             "repository": "https://github.com/deepseek-ai/deepseek-harness",
-            "tag": "dsh-v0.3.0-rc.3",
+            "tag": "dsh-v0.3.0-rc.4",
             "commit": COMMIT,
             "version": VERSION,
             "sourceSha256": SOURCE_SHA256,
