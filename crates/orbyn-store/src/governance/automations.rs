@@ -56,9 +56,19 @@ impl Store {
     pub fn due_tasks(&self, now: i64) -> Result<Vec<ScheduledTask>> {
         let conn = self.reader();
         let mut statement =
-            conn.prepare("SELECT task FROM scheduled_tasks WHERE next_run_at <= ?1")?;
-        let rows = statement.query_map([now], |row| row.get::<_, String>(0))?;
-        rows.map(|text| Ok(serde_json::from_str(&text?)?)).collect()
+            conn.prepare("SELECT task, next_run_at FROM scheduled_tasks WHERE next_run_at <= ?1")?;
+        let rows = statement.query_map([now], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
+        })?;
+        rows.map(|row| {
+            let (text, next) = row?;
+            let mut task: ScheduledTask = serde_json::from_str(&text)?;
+            // The indexed column is the due slot's authority; a writer (or a test seed) may
+            // have moved it without editing the task copy. Keep the claim and anchor on it.
+            task.next_run_at = next.map(crate::util::format_unix);
+            Ok(task)
+        })
+        .collect()
     }
 
     /// Claims a due clock slot by moving `next_run_at` from `expected` to `next` in one write.
