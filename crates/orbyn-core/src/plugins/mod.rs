@@ -1,6 +1,7 @@
 //! Plugin catalog, Computer Use settings/grants/history, and Streaming Voice facade on [`Core`].
 
 mod discovery;
+pub(crate) mod kernel;
 pub mod voice;
 
 #[cfg(test)]
