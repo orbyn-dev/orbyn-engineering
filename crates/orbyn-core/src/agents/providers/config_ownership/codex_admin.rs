@@ -36,6 +36,8 @@ pub(crate) struct AdminRead {
     pub notes: Vec<String>,
     /// True when a local admin file exists but cannot be read or parsed; locks are unknown.
     pub unknown: bool,
+    /// True when at least one local Codex admin file exists (readable or not).
+    pub present: bool,
 }
 
 fn load(path: Option<&Path>) -> Result<Option<DocumentMut>, ()> {
@@ -224,6 +226,7 @@ pub(crate) fn read_admin(paths: &CodexAdminPaths) -> AdminRead {
     if read.unknown {
         read.locks.clear();
     }
+    read.present = present;
     if present {
         read.notes.push(
             "Cloud-managed or macOS MDM requirements are not read by this service.".to_owned(),

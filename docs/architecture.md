@@ -840,6 +840,37 @@ role defaults live in `provider_role_defaults` (project preference, service-owne
 are bounded lowercase and a record is validated against its provider's list. Behavior writes
 never edit a provider's own profile files.
 
+**Provider-native MCP and permission readback (read-only).** The same behavior read carries
+`native_policy` for Codex and Claude when their own configuration can be read safely; other
+providers omit it. It is observation only — no edit control, route or write — and it never
+returns commands, args, URLs, env/headers, tokens, rule text or file paths, only names,
+counts and transport kinds. For Codex it reads the effective `config.toml` (the instance's
+own file or the shared one per Config ownership) with the active `profile` applied:
+`permissions` carries `approval_policy`/`sandbox_mode` when plain strings (a structured value
+stays unreported), and `mcp` lists `mcp_servers` names, count and `stdio`/`http` transport
+only (`command` → stdio, `url` → http; the active profile's servers override by name). For
+Claude it reads `settings.json` (`permissions.defaultMode` and counts of `allow`/`deny`/
+`ask`/`additionalDirectories`; never rule strings) and the selected project's `.mcp.json`
+(`mcpServers` names/count/transport; no project or no file leaves `mcp` absent, an empty map
+reports count 0; a symlink, oversize or invalid file is not read). Empty and absent stay
+distinct: a readable Codex config with no keys reports `permissions.configured: false` and
+MCP count 0, a missing Codex config reports both absent, a missing Claude settings file
+leaves `permissions` absent, and a readable settings file with no permissions reports
+`configured: false`. `source`/`admin_source` are human labels (`Codex config.toml`,
+`Claude settings.json`, `Project .mcp.json`, `Codex admin requirements`, `Claude managed
+policy settings`), never paths; `mcp.servers` is sorted by name and capped at 50 with
+`servers_omitted = server_count - servers.len()`. A readable local Codex admin requirements/
+managed config file or Claude managed policy file makes admin/MDM policy the owner: `owner:
+admin`, `admin_managed: true`, `permissions`/`mcp` absent and a read-only reason; an
+unreadable/invalid admin file gives `owner: unknown`, `locks_unknown: true` and a reason;
+an unreadable user config gives `owner: unknown` with no values. Cloud-managed and macOS
+MDM policy layers are not read here. `config_pointer` is navigation only: true for a
+user-owned profile that Config ownership also tracks; Config edits model/effort there and
+preserves MCP/permission keys without editing them, so the UI labels the pointer `Open
+Config` and says so; a project `.mcp.json` is never a Config pointer. The existing tool/
+context capability matrix and Models tab remain the source for per-model tool/context
+declarations.
+
 ### Executable location and override
 
 `GET /api/engines/{id}/executable` (Local) reports the executable resolved for a base engine

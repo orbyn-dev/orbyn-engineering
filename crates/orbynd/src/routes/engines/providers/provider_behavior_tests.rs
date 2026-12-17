@@ -29,6 +29,7 @@ async fn serve(name: &str, remote: bool) -> Served {
         .join("no-codex")
         .to_string_lossy()
         .into_owned();
+    config.provider_home = Some(folder.path().join("provider-home"));
     let memory = Arc::new(MemoryBackend::default());
     let core = Arc::new(
         Core::open(config)
@@ -473,4 +474,76 @@ async fn behavior_writes_are_local_and_person_only() {
         .await;
     assert_eq!(code, 404, "{raw}");
     assert_eq!(body["code"], "not_found");
+}
+
+#[tokio::test]
+async fn behavior_reports_read_only_native_policy_for_codex_and_claude() {
+    let served = serve("native-policy", false).await;
+    let project_id = served.add_project("project");
+    let home = served.inner.dir.join("provider-home");
+    let project = served.inner.dir.join("project");
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(
+        home.join(".codex/config.toml"),
+        r#"approval_policy = "on-request"
+[mcp_servers.alpha]
+command = "server-command-secret"
+args = ["--secret-arg"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        home.join(".claude/settings.json"),
+        r#"{"permissions": {"defaultMode": "acceptEdits", "allow": ["Bash(ls)"], "deny": ["Bash(rm)"], "ask": []}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        project.join(".mcp.json"),
+        r#"{"mcpServers": {"beta": {"type": "http", "url": "https://secret.example"}}}"#,
+    )
+    .unwrap();
+
+    let (code, body, raw) = served
+        .call(
+            "GET",
+            &format!("/api/engines/codex/behavior?project_id={project_id}"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    let policy = &body["native_policy"];
+    assert_eq!(policy["owner"], "user", "{raw}");
+    assert_eq!(policy["read_only"], true);
+    assert_eq!(policy["config_pointer"], true);
+    assert_eq!(policy["source"], "Codex config.toml");
+    assert_eq!(policy["permissions"]["approval_policy"], "on-request");
+    assert_eq!(policy["mcp"]["source"], "Codex config.toml");
+    assert_eq!(policy["mcp"]["servers"][0]["name"], "alpha");
+    assert_eq!(policy["mcp"]["servers"][0]["transport"], "stdio");
+    assert!(!raw.contains("server-command-secret") && !raw.contains("secret-arg"));
+    assert!(!raw.contains("https://") && !raw.contains("/Users/") && !raw.contains("~/"));
+
+    let (code, body, raw) = served
+        .call(
+            "GET",
+            &format!("/api/engines/claude/behavior?project_id={project_id}"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    let policy = &body["native_policy"];
+    assert_eq!(policy["owner"], "user", "{raw}");
+    assert_eq!(policy["source"], "Claude settings.json");
+    assert_eq!(policy["permissions"]["default_mode"], "acceptEdits");
+    assert_eq!(policy["permissions"]["allow_count"], 1);
+    assert_eq!(policy["permissions"]["deny_count"], 1);
+    assert_eq!(policy["permissions"]["ask_count"], 0);
+    assert_eq!(policy["mcp"]["scope"], "project");
+    assert_eq!(policy["mcp"]["source"], "Project .mcp.json");
+    assert_eq!(policy["mcp"]["servers"][0]["name"], "beta");
+    assert_eq!(policy["mcp"]["servers"][0]["transport"], "http");
+    assert!(!raw.contains("Bash") && !raw.contains("https://") && !raw.contains("/Users/"));
 }
