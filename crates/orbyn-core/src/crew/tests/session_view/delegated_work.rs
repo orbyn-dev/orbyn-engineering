@@ -93,7 +93,7 @@ pub(super) fn complete_lane(w: &World) {
     }
 }
 
-fn pending_work(w: &World) {
+pub(super) fn pending_work(w: &World) {
     let goal = w
         .core
         .store
