@@ -155,9 +155,8 @@ impl Core {
             now: stamp_now()?,
         };
         if fields.contains_key("goal_id") || fields.contains_key("head") {
-            return self
-                .start_goal_candidate(binding, &thread, &stamper, args)
-                .await;
+            // Holds the whole goal-candidate start chain; boxed to keep it off this tool's stack.
+            return Box::pin(self.start_goal_candidate(binding, &thread, &stamper, args)).await;
         }
         if let Some(extra) = fields
             .keys()
@@ -184,7 +183,8 @@ impl Core {
         let (brief, key) = self.crew_drafts(&stamper, brief_draft, key_draft)?;
         // H2, after the shape: nothing the lead sent holds a secret.
         refuse_secret(args)?;
-        self.launch_crew_task(Launch {
+        // Holds the whole task-start chain; boxed to keep it off this tool's stack.
+        Box::pin(self.launch_crew_task(Launch {
             lead: &thread,
             now: stamper.now.clone(),
             brief,
@@ -196,7 +196,7 @@ impl Core {
             prefix: "worker",
             prompt: None,
             links: Links::default(),
-        })
+        }))
         .await
     }
 
