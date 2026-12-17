@@ -202,6 +202,7 @@ export const workspaceProviderInstances: JsonValue[] = [
 export const workspaceCustomModels: JsonValue[] = [{ engine: "codex", id: "atlas-custom-1" }];
 
 const codexModels = (): EngineModels => ({
+  favorites: [],
   engine: "codex",
   source: "engine",
   error: null,
@@ -218,6 +219,7 @@ const codexModels = (): EngineModels => ({
 });
 
 const claudeModels = (): EngineModels => ({
+  favorites: [],
   engine: "claude",
   source: "engine",
   error: null,
@@ -231,6 +233,7 @@ const claudeModels = (): EngineModels => ({
 });
 
 const deepseekModels = (): EngineModels => ({
+  favorites: [],
   engine: "deepseek",
   source: "engine",
   error: null,
@@ -244,6 +247,7 @@ const deepseekModels = (): EngineModels => ({
 });
 
 const piModels = (): EngineModels => ({
+  favorites: [],
   engine: "pi",
   source: "engine",
   error: null,
@@ -258,6 +262,7 @@ const piModels = (): EngineModels => ({
 });
 
 const antigravityModels = (): EngineModels => ({
+  favorites: [],
   engine: "antigravity",
   source: "engine",
   error: null,
@@ -271,6 +276,7 @@ const antigravityModels = (): EngineModels => ({
 });
 
 const opencodeModels = (engineId: string, work: boolean, variant: boolean): EngineModels => ({
+  favorites: [],
   engine: engineId,
   source: "engine",
   error: null,
@@ -291,6 +297,7 @@ const opencodeModels = (engineId: string, work: boolean, variant: boolean): Engi
 });
 
 const customAdapterModels = (): EngineModels => ({
+  favorites: [],
   engine: "acme-agent",
   source: "documented",
   error: "This adapter returns no model list; acme-default is used unverified.",

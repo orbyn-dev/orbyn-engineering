@@ -87,6 +87,11 @@ pub struct EngineModels {
     /// `engine`, `documented` (a fixed list from the vendor's docs) or `none`.
     pub source: String,
     pub models: Vec<ModelInfo>,
+    /// Saved per-account favourite model IDs for this engine or connection, in saved order.
+    /// Always present; empty means none. May hold custom or not-currently-listed IDs,
+    /// which are kept rather than silently dropped.
+    #[serde(default)]
+    pub favorites: Vec<String>,
     /// Why the engine could not be asked. Custom models still appear.
     pub error: Option<String>,
     pub checked_at: String,
@@ -114,6 +119,23 @@ pub struct EngineModels {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub remembered: Option<ModelSelection>,
+}
+}
+
+wire! {
+/// One account's (engine or connection) saved favourite model IDs.
+pub struct ModelFavorites {
+    pub engine: String,
+    /// Ordered favourite IDs; empty means none. Custom and not-currently-listed IDs are kept.
+    pub favorites: Vec<String>,
+}
+}
+
+wire! {
+/// Replace one account's ordered favourite model IDs. An empty list clears them.
+#[serde(deny_unknown_fields)]
+pub struct ModelFavoritesRequest {
+    pub favorites: Vec<String>,
 }
 }
 

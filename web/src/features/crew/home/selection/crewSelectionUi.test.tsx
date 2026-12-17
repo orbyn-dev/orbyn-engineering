@@ -44,6 +44,7 @@ const engine = (id: string, name: string): EngineStatus =>
   }) as unknown as EngineStatus;
 
 const claudeModels = {
+  favorites: [],
   engine: "claude",
   source: "engine",
   error: null,

@@ -11,6 +11,8 @@ pub mod engines;
 mod history;
 pub mod provider_list;
 mod providers;
+
+pub(crate) use providers::model_favorites;
 mod runtime;
 pub mod usage;
 #[cfg(test)]

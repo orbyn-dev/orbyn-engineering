@@ -208,6 +208,7 @@ pub(super) fn no_catalog(engine: &str) -> EngineModels {
         agents: Vec::new(),
         output_styles: Vec::new(),
         output_style: None,
+        favorites: Vec::new(),
         remembered: None,
     }
 }

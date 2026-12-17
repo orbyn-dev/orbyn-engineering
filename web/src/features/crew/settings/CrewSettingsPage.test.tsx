@@ -341,6 +341,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
   it("renders Provider default, live engine model IDs, unrecognized options, and picks Claude Sonnet 4.6 via cross-provider picker", async () => {
     const user = userEvent.setup();
     const claudeCatalog: EngineModels = {
+      favorites: [],
       engine: "claude",
       source: "engine",
       fallback: false,
@@ -352,6 +353,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       ],
     };
     const codexCatalog: EngineModels = {
+      favorites: [],
       engine: "codex",
       source: "engine",
       fallback: false,
@@ -407,6 +409,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
   it("renders aligned template headers and model-aware effort options across Claude, Codex, and OpenCode", async () => {
     const user = userEvent.setup();
     const claudeCatalog: EngineModels = {
+      favorites: [],
       engine: "claude",
       source: "engine",
       fallback: false,
@@ -435,6 +438,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       ],
     };
     const codexCatalog: EngineModels = {
+      favorites: [],
       engine: "codex",
       source: "engine",
       fallback: false,
@@ -463,6 +467,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       ],
     };
     const opencodeCatalog: EngineModels = {
+      favorites: [],
       engine: "opencode",
       source: "engine",
       fallback: false,
@@ -707,6 +712,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
   it("supports selecting DeepSeek as a Crew provider with its ProviderLogo and config:reasoning_effort options", async () => {
     const user = userEvent.setup();
     const deepseekCatalog: EngineModels = {
+      favorites: [],
       engine: "deepseek",
       source: "engine",
       fallback: false,

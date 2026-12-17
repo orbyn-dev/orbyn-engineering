@@ -28,6 +28,7 @@ const role = (overrides: Partial<CrewRoleConfig> = {}): CrewRoleConfig => ({
 });
 
 const claudeModels = {
+  favorites: [],
   engine: "claude",
   source: "engine",
   error: null,

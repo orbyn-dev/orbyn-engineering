@@ -221,10 +221,12 @@ describe("DraftCrewControls", () => {
       ],
     };
     const claudeModels: EngineModels = {
+      favorites: [],
       engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false,
       models: [{ id: "sonnet-4-6", label: "Sonnet 4.6", description: null, is_default: true, custom: false, options: [effortOption] }],
     };
     const codexModels: EngineModels = {
+      favorites: [],
       engine: "codex", source: "engine", checked_at: "fixture", error: null, fallback: false,
       models: [{ id: "gpt-5", label: "GPT-5", description: null, is_default: true, custom: false, options: [effortOption] }],
     };
@@ -349,6 +351,7 @@ describe("DraftCrewControls", () => {
       capabilities: { managed: true, permission_modes: ["supervised", "full_access"] },
     } as unknown as EngineStatus;
     const deepseekModels: EngineModels = {
+      favorites: [],
       engine: "deepseek", source: "engine", checked_at: "fixture", error: null, fallback: false,
       models: [{
         id: "deepseek-chat", label: "DeepSeek Chat", description: null, is_default: true, custom: false,
@@ -371,6 +374,7 @@ describe("DraftCrewControls", () => {
       }],
     };
     const codexModels: EngineModels = {
+      favorites: [],
       engine: "codex", source: "engine", checked_at: "fixture", error: null, fallback: false,
       models: [{ id: "gpt-5", label: "GPT-5", description: null, is_default: true, custom: false, options: [] }],
     };

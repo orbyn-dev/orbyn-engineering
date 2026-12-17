@@ -289,6 +289,9 @@ impl Core {
         let remembered = self.store.remembered_selection(id)?;
         models.remembered =
             (!crate::agents::selection::is_empty(&remembered)).then_some(remembered);
+        // Per-account favourites are a UI convenience; they never filter or reorder the list and
+        // custom or not-currently-listed IDs stay in the saved readback.
+        crate::agents::model_favorites::attach_favorites(&self.store, id, &mut models)?;
         Ok(models)
     }
 

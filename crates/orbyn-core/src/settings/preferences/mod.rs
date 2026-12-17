@@ -171,6 +171,7 @@ const DEFINITIONS: &[Definition] = defs![
     "provider_account_defaults" Kind::Object, {}, false;
     "provider_role_defaults" Kind::Object, {}, true;
     "provider_executable_overrides" Kind::Object, {}, false;
+    "provider_model_favorites" Kind::Object, {}, false;
     "crew_digest" Kind::Object, {"time": "17:00"}, false;
     "crew_turn_budget" Kind::Number, 0, false;
     "crew_min_free_gb" Kind::Number, 5, false;
@@ -203,6 +204,7 @@ const SERVICE_OWNED: &[&str] = &[
     "provider_account_defaults",
     "provider_role_defaults",
     "provider_executable_overrides",
+    "provider_model_favorites",
 ];
 
 /// The minutes-apart settings whose field in Settings › General shows a minimum of 1.

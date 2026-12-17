@@ -884,6 +884,7 @@ describe("Interactive BotSessionPanel", () => {
       byEngine: {
         ...prevByEngine,
         codex: {
+          favorites: [],
           engine: "codex",
           models: [
             {

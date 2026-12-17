@@ -410,8 +410,22 @@ transport failure, and shows a retryable discovery error. A later refresh owns
 its result: an older response or failure cannot overwrite it. These caches stay
 in process memory; this does not add a hosted manifest or a cache across restarts.
 
-A selection is a model, an effort and `options` by `ModelOption` id: `service_tier`
-(`default` is Standard), `fast_mode` (`on`, `off`), `mode` and `config:<id>` for ACP.
+**Per-account favourites.** `EngineModels.favorites` lists the saved favourite model IDs for
+the requested engine or connection (base engine or named provider instance), in saved order;
+it is always present and `[]` means none. `GET /api/engines/:id/models/favorites` reads the
+same list without asking the provider for its models, and `PUT` with `{favorites: [ids]}`
+replaces it (Local; an empty list clears that account only). Favourites are a UI convenience
+only: they grant nothing, never filter or reorder `models`, change no default and write no
+provider file. The durable store is the service-owned `provider_model_favorites` preference
+map (connection id -> ordered IDs) in Orbyn's existing preferences; there is no migration and
+the older global `favorite_models`, `hidden_models` and `model_order` entries stay separate.
+IDs are trimmed, deduped in order, capped at 100 per account and 200 characters each with no
+control characters. Custom and not-currently-listed (stale) IDs are accepted and kept as
+given rather than checked against a live catalog, so a stale favourite is never dropped; a
+malformed stored map is reported unreadable rather than guessed at. The browser-local picker
+show/hide choice remains separate from this account favourite.
+
+A selection is a model, an effort and `options` by `ModelOption` id: `service_tier` (`default` is Standard), `fast_mode` (`on`, `off`), `mode` and `config:<id>` for ACP.
 It belongs to the thread, is set by `PATCH`, by a turn, or by a queued message when that
 message starts, and an empty string goes back to the engine's default. A steer leaves
 the running turn alone and applies from the next. A fork keeps the selection. An engine

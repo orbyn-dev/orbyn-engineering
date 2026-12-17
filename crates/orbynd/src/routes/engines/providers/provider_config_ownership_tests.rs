@@ -345,3 +345,120 @@ async fn codex_admin_locks_and_unreadable_requirements_over_http() {
             .all(|key| key["editable"] == true)
     );
 }
+
+#[tokio::test]
+async fn model_favorites_are_per_account_keep_custom_and_stale_ids_and_clear_honestly() {
+    let s = serve("model-favorites").await;
+    let (code, body, raw) = s
+        .call(
+            "PUT",
+            "/api/engines/codex/models/favorites",
+            Some(json!({ "favorites": ["gpt-6-astra", "custom-1", "stale-id"] })),
+            false,
+        )
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    assert_eq!(body["engine"], "codex");
+    assert_eq!(
+        body["favorites"],
+        json!(["gpt-6-astra", "custom-1", "stale-id"])
+    );
+    let (code, body, raw) = s
+        .call("GET", "/api/engines/codex/models/favorites", None, false)
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    assert_eq!(
+        body["favorites"],
+        json!(["gpt-6-astra", "custom-1", "stale-id"])
+    );
+
+    // A named connection keeps its own favourites; neither account borrows the other's.
+    s.add_codex_instance("codex-work").await;
+    let (code, body, raw) = s
+        .call(
+            "PUT",
+            "/api/engines/codex-work/models/favorites",
+            Some(json!({ "favorites": ["instance-fav"] })),
+            false,
+        )
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    assert_eq!(body["favorites"], json!(["instance-fav"]));
+    let (_, base, _) = s
+        .call("GET", "/api/engines/codex/models/favorites", None, false)
+        .await;
+    assert_eq!(
+        base["favorites"],
+        json!(["gpt-6-astra", "custom-1", "stale-id"])
+    );
+    let (_, instance, _) = s
+        .call(
+            "GET",
+            "/api/engines/codex-work/models/favorites",
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(instance["favorites"], json!(["instance-fav"]));
+
+    // An empty list clears one account only; another account stays.
+    let (code, body, raw) = s
+        .call(
+            "PUT",
+            "/api/engines/codex/models/favorites",
+            Some(json!({ "favorites": [] })),
+            false,
+        )
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    assert_eq!(body["favorites"], json!([]));
+    let (_, base, _) = s
+        .call("GET", "/api/engines/codex/models/favorites", None, false)
+        .await;
+    assert_eq!(base["favorites"], json!([]));
+    let (_, instance, _) = s
+        .call(
+            "GET",
+            "/api/engines/codex-work/models/favorites",
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(instance["favorites"], json!(["instance-fav"]));
+
+    // Limits and unusable IDs are refused without changing the saved list.
+    let many: Vec<String> = (0..=100).map(|n| format!("model-{n}")).collect();
+    let (code, body, raw) = s
+        .call(
+            "PUT",
+            "/api/engines/codex-work/models/favorites",
+            Some(json!({ "favorites": many })),
+            false,
+        )
+        .await;
+    assert_eq!(code, 400, "{raw}");
+    assert!(
+        body["message"].as_str().unwrap().contains("at most 100"),
+        "{raw}"
+    );
+    for bad in [json!(["  "]), json!(["a\u{0007}b"])] {
+        let (code, _, raw) = s
+            .call(
+                "PUT",
+                "/api/engines/codex-work/models/favorites",
+                Some(json!({ "favorites": bad })),
+                false,
+            )
+            .await;
+        assert_eq!(code, 400, "{raw}");
+    }
+    let (_, instance, _) = s
+        .call(
+            "GET",
+            "/api/engines/codex-work/models/favorites",
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(instance["favorites"], json!(["instance-fav"]));
+}

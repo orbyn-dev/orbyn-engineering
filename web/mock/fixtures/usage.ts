@@ -237,6 +237,7 @@ const deepseekEffort = {
 };
 
 export const engineModels = (engine: string) => ({
+  favorites: [],
   engine,
   source: "documented",
   error: null,
