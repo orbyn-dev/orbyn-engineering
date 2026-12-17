@@ -9,7 +9,11 @@ How a release is built today. Nothing here publishes: a person reviews and promo
 - Each job builds the bundle (including updater files when both `ORBYN_UPDATE_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY` secrets are present; see [Updates](#updates)), checks the bundle, packs the CLI, writes checksums and an inventory (`scripts/release-evidence.mjs`), and uploads a 14-day artifact.
 - Each package job first builds the bundled DeepSeek Harness runtime from the pinned upstream source and stages it into the app bundle; the details are under [Bundled DeepSeek runtime](#bundled-deepseek-runtime).
 - Installer contents are not covered by that lockfile inventory. `node scripts/installer-scan.mjs <out-dir> <installer>...` writes `installer-scan.json` with one entry per file: `scanned` (a scanner listed components, and its full BOM is kept beside the report), `incomplete` (the scanner failed or listed nothing), or `skipped` (no scanner was found, so the contents were not inspected). A skipped or incomplete installer makes the summary say `INCOMPLETE` and must not be read as clean. The release job installs syft v1.57.2 (the `anchore/sbom-action` download step, pinned by commit) and scans each updater `.tar.gz` and `-setup.exe`; syft lists nothing inside a `.dmg`, so the macOS app is covered through its `.tar.gz` and a `.dmg` is never scanned directly. Whether syft lists anything inside the NSIS installer is UNVERIFIED until a Windows run; an empty result is recorded as `incomplete`. Locally, set `ORBYN_SBOM_SCANNER` to a syft-compatible program or put `syft` on PATH.
-- `ci.yml` also builds a desktop bundle (`Unsigned desktop build`) on pull requests and pushes to main; on macOS it is ad-hoc signed with the same config and verified.
+- `ci.yml` is manual (`workflow_dispatch`). When run it also builds desktop bundles on macOS and Windows
+  (`Desktop build`, aggregated as `Unsigned desktop build`; on macOS the app is ad-hoc signed with the
+  same config and its seal is verified), runs `scripts/smoke-app.mjs` and keeps a `bundle-<os>` artifact
+  for one day, which `packaged` reuses for a signed-out-Codex smoke. Pull-request and push checks are
+  separate lightweight workflows and do not build a desktop bundle.
 - `release.yml` also has `Updater end to end (windows-2022)`, run by hand with the rest of that workflow: it runs `scripts/updater-e2e-windows.mjs`, takes no secret, publishes nothing and is not required. The
   macOS harness has no CI job and stays local. Neither job is part of `ci.yml`, so no pull request waits for one.
 
@@ -23,7 +27,7 @@ the pin, smoke, SBOM and workflow-guard tests (`scripts/deepseek/*.test.mjs`).
   `aarch64-apple-darwin`, `macos-15-intel` for `x86_64-apple-darwin`, `windows-2022` for
   `x86_64-pc-windows-msvc`, and `windows-11-arm` for `aarch64-pc-windows-msvc`. The Intel
   macOS and ARM Windows runner labels are GitHub-hosted public previews; those legs and
-  the Windows x64 leg have not run yet. Linux has no release job; use
+  the Windows x64 leg have not run yet with the bundled runtime. Linux has no release job; use
   `scripts/deepseek/build-runtime.mjs` on a Linux x64 host when one is added.
 - Each package job checks out `deepseek-harness` at the active pin's tag, downloads the
   pinned Node license, runs `scripts/deepseek/build-runtime.mjs` with Node 26.13.1 and
@@ -176,6 +180,18 @@ no SmartScreen (a loopback download carries no mark-of-the-web), one sandboxed e
 installer and the restarted app, so nothing here measures a real profile's paths, and the Windows leg
 of `release.yml` is manual (`workflow_dispatch`), not a required check.
 
+What these checks need, and what they do not cover: `updater-e2e-macos.mjs` builds its two throwaway
+apps with `npm run build` in `desktop/` (Tauri; a local Rust build, macOS arm64 only) and does not
+accept a prebuilt app; `updater-e2e-windows.mjs` builds its NSIS apps locally on Windows x64.
+`scripts/smoke-app.mjs [bundle-root]` installs and drives an already-built bundle (default
+`desktop/src-tauri/target/<profile>/bundle`, `ORBYN_CARGO_PROFILE`; `ORBYN_SMOKE_CODEX_BIN` names an
+optional signed-out Codex). `smoke-app-install.mjs` resolves the installed executable and the other
+`smoke-app-*.mjs` modules are its helpers. None of this exercises Repair/Recheck, a real update
+channel, Gatekeeper/SmartScreen, Developer ID/notarization, or a clean-machine install: those need a
+signed release or a clean machine and remain open on #3534. A host that allows only remote Rust
+builds and has no prebuilt bundle cannot run these local packaged-app checks; build on macOS arm64
+where a local desktop build is allowed.
+
 Last run: 1 Dec 2026, macOS 27 arm64 (Apple silicon), all four cases passed on real builds: happy path
 (available, downloading, ready, installing; installed 0.1.1 and relaunched), wrong key and version
 binding (both refused before ready, 0.1.0 kept), no update (idle).
@@ -185,3 +201,6 @@ NSIS builds: happy path (available, ready, installing; the executable and the un
 0.1.1, a new service pid answered and the old process exited with code 0), wrong key and version binding
 (both refused before ready, 0.1.0 kept), no update (idle). Both builds, the four cases and the uninstall
 also completed from an empty work directory.
+
+The `Updater end to end (windows-2022)` job in `release.yml` failed in the 15 Dec 2026 run on an older
+main; no successful CI run of that job is recorded.

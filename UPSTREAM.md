@@ -123,7 +123,7 @@ Each keeps its own login and license.
   a matching runner (macOS arm64/x64, Windows x64/arm64), runs the release checks,
   requires the runtime in staging, CLI packing and release evidence, and adds the CycloneDX
   runtime SBOM (`deepseek-runtime.cdx.json` plus the merged `sbom.cdx.json`). No Windows
-  leg has run yet: build it on Windows with the same command, the Node 26.13.1
+  leg has run yet with the bundled runtime: build it on Windows with the same command, the Node 26.13.1
   distribution for that architecture and `pnpm` on PATH (the build resolves pnpm through
   `cmd.exe` on Windows). On macOS,
   the release signer signs the staged `deepseek/node/bin/node` with the engine host's V8
