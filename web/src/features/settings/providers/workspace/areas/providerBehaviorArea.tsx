@@ -12,7 +12,7 @@ import { ApiFailure, api } from "../../../api";
 import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { authText, familyOf, formatProbeTime, relativeFrom, useInstanceSecretKeys, type MatrixEntry, type ReadinessRecord } from "../providerWorkspaceData";
 import { useDraftValue } from "../state/providerDrafts";
-import { NativePolicySection, nativePolicyOf, type NativePolicyView } from "./providerNativePolicy";
+import { NativePolicySection } from "./providerNativePolicy";
 import { RoleDefaults } from "./providerRoleDefaults";
 import {
   buildRows, labelOf, offeredLabels, optionsForModel, otherRowsOf, reasoningRowOf,
@@ -277,7 +277,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
           ) : null}
 
           <NativePolicySection
-            policy={nativePolicyOf(view as unknown as { native_policy?: NativePolicyView | null })}
+            policy={view.native_policy ?? null}
             accountName={view.account ? accountName : undefined}
             onOpenConfig={onOpenConfig}
           />

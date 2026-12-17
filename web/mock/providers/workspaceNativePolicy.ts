@@ -1,39 +1,8 @@
 /** Round-25 mock: provider-owned MCP/permission read model (`ProviderBehaviorView.native_policy`) for Codex/Claude; other providers absent. */
-export type NativePolicyOwner = "user" | "admin" | "unknown";
-export type NativeMcpTransport = "stdio" | "http" | "sse" | "unknown";
-export interface NativeMcpServerView { name: string; transport: NativeMcpTransport }
-export interface NativePermissionsView {
-  source: string;
-  configured: boolean;
-  approval_policy?: string | null;
-  sandbox_mode?: string | null;
-  default_mode?: string | null;
-  allow_count?: number | null;
-  deny_count?: number | null;
-  ask_count?: number | null;
-  additional_directories_count?: number | null;
-}
-export interface NativeMcpView {
-  source: string;
-  scope: "config" | "project";
-  server_count: number;
-  servers: NativeMcpServerView[];
-  servers_omitted: number;
-}
-export interface NativePolicyView {
-  owner: NativePolicyOwner;
-  read_only: true;
-  admin_managed: boolean;
-  locks_unknown: boolean;
-  config_pointer: boolean;
-  read_only_reason?: string | null;
-  source?: string | null;
-  admin_source?: string | null;
-  permissions?: NativePermissionsView | null;
-  mcp?: NativeMcpView | null;
-  notes: string[];
-}
-
+import type { NativeMcp } from "../../src/generated/NativeMcp.ts";
+import type { NativeMcpServer } from "../../src/generated/NativeMcpServer.ts";
+import type { NativePermissions } from "../../src/generated/NativePermissions.ts";
+import type { ProviderNativePolicy } from "../../src/generated/ProviderNativePolicy.ts";
 const ADMIN_READONLY = "Managed by your organization (admin/MDM policy). MCP and permission settings are read-only here and their effective values are not shown.";
 const ADMIN_UNREADABLE = "Admin policy settings exist but could not be read, so MCP and permission settings cannot be reported.";
 const CLAUDE_UNREADABLE = "The Claude settings could not be read safely; MCP and permission settings are not reported.";
@@ -42,31 +11,31 @@ const CLAUDE_SOURCE = "Claude settings.json";
 const PROJECT_MCP = "Project .mcp.json";
 const CODEX_ADMIN = "Codex admin requirements";
 const CLAUDE_ADMIN = "Claude managed policy settings";
-const CODEX_MCP_SERVERS: NativeMcpServerView[] = [
+const CODEX_MCP_SERVERS: NativeMcpServer[] = [
   { name: "filesystem", transport: "stdio" },
   { name: "linear", transport: "sse" },
   { name: "notion", transport: "http" },
 ];
-const CLAUDE_MCP_SERVERS: NativeMcpServerView[] = [
+const CLAUDE_MCP_SERVERS: NativeMcpServer[] = [
   { name: "atlas-docs", transport: "http" },
   { name: "design-files", transport: "stdio" },
 ];
-const mcpOf = (source: string, scope: "config" | "project", servers: NativeMcpServerView[], omitted = 0): NativeMcpView => ({
+const mcpOf = (source: string, scope: "config" | "project", servers: NativeMcpServer[], omitted = 0): NativeMcp => ({
   source, scope, server_count: servers.length + omitted, servers, servers_omitted: omitted,
 });
-const sorted = (servers: NativeMcpServerView[]) => [...servers].sort((a, b) => a.name.localeCompare(b.name));
-const omittedServers = (): NativeMcpServerView[] => Array.from({ length: 53 }, (_, index) => ({
+const sorted = (servers: NativeMcpServer[]) => [...servers].sort((a, b) => a.name.localeCompare(b.name));
+const omittedServers = (): NativeMcpServer[] => Array.from({ length: 53 }, (_, index) => ({
   name: `server-${String(index + 1).padStart(2, "0")}`,
   transport: (["stdio", "http", "sse"] as const)[index % 3]!,
 })).sort((a, b) => a.name.localeCompare(b.name));
-const userPolicy = (source: string, permissions: NativePermissionsView, mcp: NativeMcpView | undefined, notes: string[], configPointer = true): NativePolicyView => ({
+const userPolicy = (source: string, permissions: NativePermissions, mcp: NativeMcp | undefined, notes: string[], configPointer = true): ProviderNativePolicy => ({
   owner: "user", read_only: true, admin_managed: false, locks_unknown: false, config_pointer: configPointer, source, permissions, ...(mcp ? { mcp } : {}), notes,
 });
-const adminPolicy = (adminSource: string, notes: string[]): NativePolicyView => ({
+const adminPolicy = (adminSource: string, notes: string[]): ProviderNativePolicy => ({
   owner: "admin", read_only: true, admin_managed: true, locks_unknown: false, config_pointer: false, admin_source: adminSource, read_only_reason: ADMIN_READONLY, notes,
 });
 
-function codexPolicy(scenario: string): NativePolicyView | undefined {
+function codexPolicy(scenario: string): ProviderNativePolicy | undefined {
   switch (scenario) {
     case "providers-mcp-permissions-locked":
       return adminPolicy(CODEX_ADMIN, ["Admin/MDM policy values are not shown here; this device reports only that a readable admin policy exists."]);
@@ -85,7 +54,7 @@ function codexPolicy(scenario: string): NativePolicyView | undefined {
   }
 }
 
-function claudePolicy(scenario: string, projectId: string | undefined): NativePolicyView | undefined {
+function claudePolicy(scenario: string, projectId: string | undefined): ProviderNativePolicy | undefined {
   const hasProject = Boolean(projectId);
   switch (scenario) {
     case "providers-mcp-permissions-locked":
@@ -105,7 +74,7 @@ function claudePolicy(scenario: string, projectId: string | undefined): NativePo
 }
 
 /** Only Codex and Claude report provider-owned MCP/permission policy; every other provider is honestly absent. */
-export function nativePolicyFor(scenario: string, family: string, projectId: string | undefined): NativePolicyView | undefined {
+export function nativePolicyFor(scenario: string, family: string, projectId: string | undefined): ProviderNativePolicy | undefined {
   if (family === "codex") return codexPolicy(scenario);
   if (family === "claude") return claudePolicy(scenario, projectId);
   return undefined;

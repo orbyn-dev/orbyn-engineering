@@ -1,48 +1,15 @@
 /** Round-25: read-only Permissions & MCP section in Behavior. Values come only from W10's native_policy read model; this section never edits. */
 import { useId } from "react";
 import { Callout, Facts, TonePill } from "../providerReadinessUi";
+import type { NativeMcp } from "../../../../../generated/NativeMcp";
+import type { ProviderNativePolicy } from "../../../../../generated/ProviderNativePolicy";
 
-export type NativePolicyOwner = "user" | "admin" | "unknown";
-export type NativeMcpTransport = "stdio" | "http" | "sse" | "unknown";
-export interface NativeMcpServerView { name: string; transport: NativeMcpTransport }
-export interface NativePermissionsView {
-  source: string;
-  configured: boolean;
-  approval_policy?: string | null;
-  sandbox_mode?: string | null;
-  default_mode?: string | null;
-  allow_count?: number | null;
-  deny_count?: number | null;
-  ask_count?: number | null;
-  additional_directories_count?: number | null;
-}
-export interface NativeMcpView {
-  source: string;
-  scope: "config" | "project";
-  server_count: number;
-  servers: readonly NativeMcpServerView[];
-  servers_omitted: number;
-}
-export interface NativePolicyView {
-  owner: NativePolicyOwner;
-  read_only?: boolean;
-  admin_managed?: boolean;
-  locks_unknown: boolean;
-  config_pointer: boolean;
-  read_only_reason?: string | null;
-  source?: string | null;
-  admin_source?: string | null;
-  permissions?: NativePermissionsView | null;
-  mcp?: NativeMcpView | null;
-  notes?: readonly string[] | null;
-}
-
-const OWNER_LABEL: Record<NativePolicyOwner, string> = {
+const OWNER_LABEL: Record<ProviderNativePolicy["owner"], string> = {
   user: "You (user-owned profile)",
   admin: "Your organization (admin/MDM policy)",
   unknown: "Not determined",
 };
-const SCOPE_LABEL: Record<NativeMcpView["scope"], string> = { config: "Config file", project: "Project .mcp.json" };
+const SCOPE_LABEL: Record<NativeMcp["scope"], string> = { config: "Config file", project: "Project .mcp.json" };
 const countText = (count: number | null | undefined, configured: boolean, singular: string, plural: string) => {
   if (count === undefined) return configured ? "Not reported" : "Not configured";
   return `${count} ${count === 1 ? singular : plural}`;
@@ -50,7 +17,7 @@ const countText = (count: number | null | undefined, configured: boolean, singul
 const sourceLabel = (label: string, accountName?: string) => (accountName && label.startsWith("Codex config.toml") ? `${label} (${accountName} account)` : label);
 
 export function NativePolicySection({ policy, accountName, onOpenConfig }: {
-  policy: NativePolicyView | null | undefined;
+  policy: ProviderNativePolicy | null | undefined;
   accountName?: string;
   onOpenConfig(): void;
 }) {
@@ -164,6 +131,3 @@ export function NativePolicySection({ policy, accountName, onOpenConfig }: {
   );
 }
 
-export function nativePolicyOf(view: { native_policy?: NativePolicyView | null } | null | undefined): NativePolicyView | null {
-  return view?.native_policy ?? null;
-}
