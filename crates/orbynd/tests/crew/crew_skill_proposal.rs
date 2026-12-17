@@ -278,7 +278,7 @@ async fn an_approved_local_skill_is_found_and_loaded_through_the_mcp_tools() {
         .collect(),
         "{receipt}"
     );
-    assert_eq!(receipt["selection_basis"], "optional_discovery");
+    assert_eq!(receipt["selection_basis"], "device_approved");
     assert!(
         receipt.get("purpose").is_none(),
         "no purpose was given for this load"
