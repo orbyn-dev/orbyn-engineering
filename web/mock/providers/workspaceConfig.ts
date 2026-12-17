@@ -18,6 +18,7 @@ import type { MockContext } from "../api/state.ts";
 import { err, type MockResponse, type Scenario } from "../api/types.ts";
 import { scopedPreferences, writePreferences } from "../api/workspaceHelpers.ts";
 import { WORKSPACE_BINDING_SECRETS } from "./providerWorkspace.ts";
+import { OWNERSHIP_FALLBACK, OWNERSHIP_NO_LOCAL, OWNERSHIP_SHARED, lockedCodexConfig, lockedEdit, ownershipFallbackConfig, ownershipIsolatedConfig, ownershipReadonlyConfig, type OwnershipConfigView, type Wanted } from "./workspaceConfigOwnership.ts";
 import {
   restoreResult, seedSnapshot, SNAPSHOT_SHA, snapshotAfterWrite, withPrevious,
   type RestoreMode, type StoredSnapshot,
@@ -41,6 +42,8 @@ interface ProviderStateMock {
   snapshots: Map<string, StoredSnapshot>;
   /** Restore refusal scenario for the next POST config/restore. */
   restoreMode: RestoreMode;
+  /** providers-codex-ownership-stale: the first PUT is refused as read-only and the view becomes read-only. */
+  staleReadOnly: boolean;
 }
 
 const SEEDED_SNAPSHOT_TIME = "2026-12-16T11:31:00Z";
@@ -59,14 +62,14 @@ const states = new WeakMap<MockContext, ProviderStateMock>();
 function stateFor(ctx: MockContext): ProviderStateMock {
   let state = states.get(ctx);
   if (!state) {
-    state = { scenario: ctx.scenario, configs: new Map(), serial: 0, conflictArmed: false, bindings: new Map(), snapshots: new Map(), restoreMode: "ok" };
+    state = { scenario: ctx.scenario, configs: new Map(), serial: 0, conflictArmed: false, bindings: new Map(), snapshots: new Map(), restoreMode: "ok", staleReadOnly: false };
     states.set(ctx, state);
   }
   return state;
 }
 
 export function resetProviderWorkspaceState(ctx: MockContext, scenario: Scenario): void {
-  const state: ProviderStateMock = { scenario, configs: new Map(), serial: 0, conflictArmed: scenario === "providers-config-conflict", bindings: new Map(), snapshots: new Map(), restoreMode: restoreModeFor(scenario) };
+  const state: ProviderStateMock = { scenario, configs: new Map(), serial: 0, conflictArmed: scenario === "providers-config-conflict", bindings: new Map(), snapshots: new Map(), restoreMode: restoreModeFor(scenario), staleReadOnly: scenario === "providers-codex-ownership-stale" };
   if (scenario === "providers-binding") {
     for (const seed of WORKSPACE_BINDING_SECRETS) {
       state.bindings.set(seed.instance, { endpoint: "https://api.example.com/v1", host: "api.example.com", aliases: [...seed.keys].sort(), boundAt: ctx.now() });
@@ -78,9 +81,11 @@ export function resetProviderWorkspaceState(ctx: MockContext, scenario: Scenario
 
 // ---------------------------------------------------------------- config ownership
 
-const unsupported = (id: string, reason: string, reopen: boolean, hint?: string): ProviderConfigView => ({
+const unsupported = (id: string, reason: string, reopen: boolean, hint?: string): OwnershipConfigView => ({
   engine: id,
   supported: false,
+  shared: false,
+  read_only: false,
   exists: true,
   managed_keys: [],
   values: [],
@@ -95,10 +100,14 @@ const codexKeys: ConfigManagedKey[] = [
 ];
 const claudeKeys: ConfigManagedKey[] = [{ key: "model", label: "Model", allowed: [], editable: true }];
 
-function codexConfig(id: string): ProviderConfigView {
+function codexConfig(id: string): OwnershipConfigView {
   return {
     engine: id,
     supported: true,
+    // W10: the base Codex engine reads the shared Codex config; a fallback is also shared.
+    shared: true,
+    shared_warning: OWNERSHIP_SHARED,
+    read_only: false,
     format: "toml",
     path: "~/.codex/config.toml",
     exists: true,
@@ -126,12 +135,16 @@ function codexConfig(id: string): ProviderConfigView {
     ],
     preserved_fields: 2,
     applies: "restart",
-    notes: ["The active profile `work` overrides base values; an edit goes to whichever sets the key."],
+    notes: [
+      "The active profile `work` overrides base values; an edit goes to whichever sets the key.",
+      "Comments and unknown fields are preserved. Other Codex configuration, including environment variables, is not shown.",
+      OWNERSHIP_NO_LOCAL,
+    ],
   };
 }
 
 /** The profile bytes the seeded snapshot holds: model gpt-6-astra and effort high, restored over generation sha256:codex-9e4b. */
-function priorCodexConfig(id: string): ProviderConfigView {
+function priorCodexConfig(id: string): OwnershipConfigView {
   const view = codexConfig(id);
   return {
     ...view,
@@ -143,8 +156,13 @@ function priorCodexConfig(id: string): ProviderConfigView {
   };
 }
 
+/** Round-22 B2 Codex config-ownership fixtures (copy mirrors W10 codex_admin.rs; UI renders W10 fields verbatim). */
 /** Scenarios that start with a restorable previous version (or an expired/absent one). */
 function seedConfigScenario(state: ProviderStateMock, scenario: Scenario): void {
+  if (scenario === "providers-codex-ownership" || scenario === "providers-codex-ownership-stale") { state.configs.set("codex", lockedCodexConfig()); return; }
+  if (scenario === "providers-codex-ownership-readonly") { state.configs.set("codex", ownershipReadonlyConfig()); return; }
+  if (scenario === "providers-codex-ownership-fallback") { state.configs.set("codex", ownershipFallbackConfig()); return; }
+  if (scenario === "providers-codex-ownership-isolated") { state.configs.set("codex", ownershipIsolatedConfig()); return; }
   const withSnapshot = scenario === "providers-config-previous"
     || scenario === "providers-config-restore-conflict"
     || scenario === "providers-config-restore-missing"
@@ -162,10 +180,12 @@ function seedConfigScenario(state: ProviderStateMock, scenario: Scenario): void 
   state.configs.set("codex", seeded.view);
 }
 
-function claudeConfig(id: string): ProviderConfigView {
+function claudeConfig(id: string): OwnershipConfigView {
   return {
     engine: id,
     supported: true,
+    shared: false,
+    read_only: false,
     format: "json",
     path: "~/.claude/settings.json",
     exists: true,
@@ -220,8 +240,6 @@ function nextGeneration(state: ProviderStateMock, id: string): string {
   return `sha256:${id.replace(/[^a-z0-9]/gi, "")}-${state.serial + 1}b`;
 }
 
-type Wanted = { key: string; value: string | null }[];
-
 function wantedFor(view: ProviderConfigView, edits: ConfigEdit[], reset: boolean): Wanted | string {
   const wanted: Wanted = reset
     ? view.managed_keys.map((entry) => ({ key: entry.key, value: null }))
@@ -235,20 +253,6 @@ function wantedFor(view: ProviderConfigView, edits: ConfigEdit[], reset: boolean
     if (edit.value === "") return `The value for ${edit.key} is empty. Clear the key instead.`;
   }
   return wanted;
-}
-
-function lockedEdit(view: ProviderConfigView, wanted: Wanted): MockResponse | null {
-  if (view.locks_unknown && wanted.length > 0) {
-    return err(409, "config_locks_unknown", "Claude managed policy settings exist but could not be read, so Orbyn cannot tell whether they lock these values. Nothing was changed.");
-  }
-  for (const edit of wanted) {
-    const managed = view.managed_keys.find((entry) => entry.key === edit.key && !entry.editable);
-    const locked = view.values.find((value) => value.key === edit.key && value.locked_value !== undefined);
-    if (managed || locked) {
-      return err(409, "config_locked", `Claude managed policy settings lock ${edit.key}. Orbyn cannot change it here.`, { key: edit.key, locked_by: "Claude managed policy settings" });
-    }
-  }
-  return null;
 }
 
 /** The changes and next effective values an edit would make; pure, so a preview never writes. */
@@ -307,6 +311,8 @@ function handleConfig(ctx: MockContext, method: string, seg: string[], data: Rec
     if (reset && edits.length > 0) return err(400, "invalid_input", "Send either edits or reset, not both.");
     const wanted = wantedFor(view, edits, reset);
     if (typeof wanted === "string") return err(400, "invalid_input", wanted);
+    const locked = lockedEdit(view, wanted);
+    if (locked) return locked;
     const { changes } = computeChanges(view, wanted);
     const preview: ProviderConfigPreview = {
       config: view,
@@ -333,6 +339,12 @@ function handleConfig(ctx: MockContext, method: string, seg: string[], data: Rec
   if (method === "PUT" && tail.length === 1 && tail[0] === "config") {
     const view = configFor(ctx, state, id);
     if (!view.supported) return err(422, "unsupported", "This provider's configuration is not editable.");
+    if (state.staleReadOnly) {
+      // A stale editable view reaches the service after the file became read-only: refuse, write nothing, and re-read as fallback.
+      state.staleReadOnly = false;
+      state.configs.set(id, ownershipFallbackConfig());
+      return err(409, "config_read_only", OWNERSHIP_FALLBACK, null);
+    }
     const edits = Array.isArray(data.edits) ? (data.edits as ConfigEdit[]) : [];
     const expected = typeof data.expected_generation === "string" ? data.expected_generation : "";
     if (expected !== view.generation) return conflictError(view.generation, expected);

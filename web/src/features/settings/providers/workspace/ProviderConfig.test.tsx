@@ -41,6 +41,9 @@ describe("config ownership and conflict", () => {
     await openProvider(user, "Codex");
     await openTab(user, "Config");
     expect(await screen.findByText("Ownership is an explicit choice")).toBeVisible();
+    // W10 base Codex is shared: the shared warning and no-local note are shown without changing existing editor behaviour.
+    expect(screen.getByText("This is the shared Codex config used by Codex connections without their own isolated home. Edits here can change those other connections.")).toBeVisible();
+    expect(screen.getByText("No local admin file", { selector: "b" })).toBeVisible();
     const orbyn = screen.getByRole("radio", { name: /Orbyn-only defaults/ });
     const edit = screen.getByRole("radio", { name: /Edit supported profile/ });
     expect(orbyn).toBeChecked();
@@ -246,6 +249,196 @@ describe("config ownership and conflict", () => {
     expect(screen.queryByText("Written · 1 change")).toBeNull();
     expect(screen.queryByText(/Prior generation:/)).toBeNull();
     expect(screen.queryByRole("table", { name: "Preview changes" })).toBeNull();
+  });
+
+  it("provider-config-ownership: shared warning + per-key admin lock; preview/reset never bypass the lock", async () => {
+    mock.reset("providers-codex-ownership");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    expect(await screen.findByRole("heading", { name: /^Codex/ })).toBeVisible();
+    expect(document.querySelector(".pw-config")).toHaveAttribute("data-config-ownership", "shared");
+    expect(screen.getByText("This is the shared Codex config used by Codex connections without their own isolated home. Edits here can change those other connections.")).toBeVisible();
+    expect(screen.getByText("Codex admin requirements lock model. Orbyn cannot change it here.")).toBeVisible();
+    // Plain user facts (no raw field names); no no-local note while a local admin file exists.
+    expect(screen.getByText("Yes — used by Codex connections without an isolated home")).toBeVisible();
+    expect(screen.getByText("No — this connection uses the shared Codex config")).toBeVisible();
+    expect(screen.getByText("No — unmanaged keys can be edited; locked keys are never written")).toBeVisible();
+    expect(screen.getByText("Codex admin requirements lock model; reasoning effort stays editable")).toBeVisible();
+    expect(screen.queryByText("No local admin file")).toBeNull();
+    // Backend notes are shown as plain text (markdown backticks stripped).
+    expect(screen.getByText(/Codex admin requirements set new-thread defaults: model gpt-6-astra, reasoning effort high; explicit profile values override them, so these keys stay editable\./)).toBeVisible();
+    expect(screen.getByText("Cloud-managed or macOS MDM requirements", { selector: "b" })).toBeVisible();
+    expect(document.body.textContent).not.toContain("`");
+
+    // Edit: model is disabled with locked_by + reason; reasoning effort stays editable.
+    await user.click(screen.getByRole("radio", { name: /Edit supported profile/ }));
+    const model = await screen.findByRole("textbox", { name: "Model value" });
+    const effort = screen.getByRole("textbox", { name: "Reasoning effort value" });
+    expect(model).toBeDisabled();
+    expect(effort).toBeEnabled();
+    expect(model).toHaveValue("gpt-6-mini");
+    const modelField = model.closest("[data-config-key=\"model\"]") as HTMLElement;
+    expect(modelField).toHaveAttribute("data-editable", "false");
+    expect(modelField).toHaveAttribute("data-locked-by", "Codex admin requirements");
+    expect(modelField).toHaveAttribute("data-locked-value", "gpt-6-mini");
+    expect(screen.getByText(/Locked by Codex admin requirements · Codex admin requirements lock model/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Preview changes" })).toHaveAttribute("data-config-preview", "true");
+    expect(writes()).toEqual([]);
+
+    // Preview + apply only the editable key; the locked model is never written.
+    await user.clear(effort);
+    await user.type(effort, "high");
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    const preview = await screen.findByRole("table", { name: "Preview changes" });
+    expect(within(preview).getAllByText("Reasoning effort", { selector: "b" }).length).toBe(1);
+    expect(within(preview).queryByText("Model", { selector: "b" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Apply changes" }));
+    expect(await screen.findByText("Written · 1 change")).toBeVisible();
+    const put = wireWrites().filter((call) => call.method === "PUT" && call.path === "/api/engines/codex/config");
+    expect(put).toHaveLength(1);
+    expect(put[0]?.body).toEqual({ edits: [{ key: "model_reasoning_effort", value: "high" }], expected_generation: "sha256:codex-7f3a" });
+
+    // Reset cannot bypass the locked model: the service refuses with 409 config_locked and nothing is written.
+    await user.click(screen.getByRole("button", { name: "Reset to Orbyn defaults" }));
+    const confirm = await screen.findByRole("dialog", { name: "Reset managed keys to Orbyn defaults?" });
+    await user.click(within(confirm).getByRole("button", { name: "Reset managed keys" }));
+    expect(await screen.findByText("Locked key · nothing was written")).toBeVisible();
+    const errorRegion = document.querySelector("[data-config-error]") as HTMLElement;
+    expect(within(errorRegion).getByText(/Codex admin requirements lock model\. Orbyn cannot change it here\./)).toBeVisible();
+    const resets = wireWrites().filter((call) => call.method === "POST" && call.path === "/api/engines/codex/config/reset");
+    expect(resets).toHaveLength(1);
+    expect(wireWrites().filter((call) => call.method === "PUT" && call.path === "/api/engines/codex/config")).toHaveLength(1);
+  });
+
+  it("provider-config-ownership-readonly: unreadable admin requirements are read-only with no edit or save affordance", async () => {
+    mock.reset("providers-codex-ownership-readonly");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    expect(await screen.findByText("Codex admin requirements exist but could not be read, so Orbyn cannot tell whether they lock these values. Edits are refused until they can be read.")).toBeVisible();
+    expect(document.querySelector(".pw-config")).toHaveAttribute("data-config-ownership", "readonly");
+    expect(screen.getByText("This is the shared Codex config used by Codex connections without their own isolated home. Edits here can change those other connections.")).toBeVisible();
+    expect(screen.getByText("Yes — edits are refused; all managed keys are non-editable")).toBeVisible();
+    expect(screen.getByText("Unknown — admin requirements exist but could not be read")).toBeVisible();
+    expect(screen.getByText("409 config_read_only / config_locks_unknown — nothing is written")).toBeVisible();
+    expect(screen.getByText("Not applied while admin requirements are unreadable")).toBeVisible();
+    expect(screen.getByText("Cloud-managed or macOS MDM requirements", { selector: "b" })).toBeVisible();
+    expect(screen.queryByText("No local admin file")).toBeNull();
+    // No ownership radio, Edit, Apply, Preview or Reset in this view; both managed inputs are disabled.
+    expect(screen.queryByRole("radio", { name: /Orbyn-only defaults/ })).toBeNull();
+    expect(screen.queryByRole("radio", { name: /Edit supported profile/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit supported profile" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Preview changes" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset to Orbyn defaults" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Apply changes" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Model value" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Reasoning effort value" })).toBeDisabled();
+    expect(document.querySelector("[data-config-key=\"model\"]")).toHaveAttribute("data-editable", "false");
+    expect(document.querySelector("[data-config-key=\"model_reasoning_effort\"]")).toHaveAttribute("data-editable", "false");
+    expect(screen.getByText(/Read-only here: every managed key is non-editable/)).toBeVisible();
+    expect(writes()).toEqual([]);
+  });
+
+  it("provider-config-ownership-fallback: shared fallback is read-only with no isolation claim and no controls", async () => {
+    mock.reset("providers-codex-ownership-fallback");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    expect(await screen.findByText("This connection's own Codex home could not be isolated; this is the shared Codex config, so Orbyn will not edit it here to avoid changing other Codex connections.")).toBeVisible();
+    expect(document.querySelector(".pw-config")).toHaveAttribute("data-config-ownership", "fallback");
+    expect(screen.getByText("Shared fallback · read-only", { selector: "b" })).toBeVisible();
+    expect(screen.getByText("Yes — this is the shared Codex config")).toBeVisible();
+    expect(screen.getByText("No — this connection's own Codex home could not be isolated")).toBeVisible();
+    expect(screen.getByText("None reported")).toBeVisible();
+    expect(screen.getByText("Yes — edits are refused; all managed keys are non-editable")).toBeVisible();
+    expect(screen.getByText("409 config_read_only — nothing is written")).toBeVisible();
+    expect(screen.queryByText("Isolated Codex home", { selector: "b" })).toBeNull();
+    expect(screen.queryByText("No local admin file")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Preview changes" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset to Orbyn defaults" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit supported profile" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Model value" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Reasoning effort value" })).toBeDisabled();
+    expect(writes()).toEqual([]);
+  });
+
+  it("provider-config-ownership-isolated: isolated home shows the note, no shared warning, and edits normally", async () => {
+    mock.reset("providers-codex-ownership-isolated");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    expect(await screen.findByText("This connection has its own isolated Codex home; edits here do not change the shared Codex config or other Codex connections.")).toBeVisible();
+    expect(document.querySelector(".pw-config")).toHaveAttribute("data-config-ownership", "isolated");
+    expect(screen.queryByText("Shared Codex config", { selector: "b" })).toBeNull();
+    expect(screen.queryByText("Shared fallback · read-only")).toBeNull();
+    expect(screen.getByText("No local admin file", { selector: "b" })).toBeVisible();
+    expect(screen.getByText("No — this connection has its own isolated Codex home")).toBeVisible();
+    expect(screen.getByText("Yes — edits here do not change the shared Codex config")).toBeVisible();
+    expect(screen.getByText("No — unmanaged keys can be edited; locked keys are never written")).toBeVisible();
+    expect(screen.getByRole("radio", { name: /Edit supported profile/ })).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: /Edit supported profile/ }));
+    const model = await screen.findByRole("textbox", { name: "Model value" });
+    expect(model).toBeEnabled();
+    await user.clear(model);
+    await user.type(model, "gpt-6-max");
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    await screen.findByRole("table", { name: "Preview changes" });
+    await user.click(screen.getByRole("button", { name: "Apply changes" }));
+    expect(await screen.findByText("Written · 1 change")).toBeVisible();
+    const put = wireWrites().find((call) => call.method === "PUT" && call.path === "/api/engines/codex/config");
+    expect(put?.body).toEqual({ edits: [{ key: "model", value: "gpt-6-max" }], expected_generation: "sha256:codex-work-7f3a" });
+    expect(await screen.findByRole("textbox", { name: "Model value" })).toHaveValue("gpt-6-max");
+  });
+
+  it("provider-config-ownership-stale: a stale save gets 409 config_read_only, surfaces the reason, reloads as read-only and writes nothing", async () => {
+    mock.reset("providers-codex-ownership-stale");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    await user.click(await screen.findByRole("radio", { name: /Edit supported profile/ }));
+    const effort = await screen.findByRole("textbox", { name: "Reasoning effort value" });
+    await user.clear(effort);
+    await user.type(effort, "high");
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    await screen.findByRole("table", { name: "Preview changes" });
+    await user.click(screen.getByRole("button", { name: "Apply changes" }));
+    expect(await screen.findByText("Read-only · nothing was written")).toBeVisible();
+    expect(screen.getAllByText(/This connection's own Codex home could not be isolated/).length).toBeGreaterThan(0);
+    await waitFor(() => expect(document.querySelector(".pw-config")).toHaveAttribute("data-config-ownership", "fallback"));
+    expect(screen.getByRole("textbox", { name: "Reasoning effort value" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Apply changes" })).toBeNull();
+    expect(wireWrites().filter((call) => call.method === "PUT" && call.path === "/api/engines/codex/config")).toHaveLength(1);
+    // The refused write changed nothing; the re-read view is the read-only fallback.
+    const after = await wire().filter((call) => call.method === "GET" && call.path === "/api/engines/codex/config");
+    expect(after.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("provider-config: Claude's existing config editor is unchanged (no Codex ownership callouts)", async () => {
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Claude Code");
+    await openTab(user, "Config");
+    expect(await screen.findByText("Ownership is an explicit choice")).toBeVisible();
+    expect(document.querySelector(".pw-config")).not.toHaveAttribute("data-config-ownership");
+    expect(screen.queryByText("Shared Codex config", { selector: "b" })).toBeNull();
+    expect(screen.queryByText("No local admin file")).toBeNull();
+    expect(screen.queryByText("Codex admin requirements", { exact: false })).toBeNull();
+    await user.click(await screen.findByRole("radio", { name: /Edit supported profile/ }));
+    expect(await screen.findByRole("textbox", { name: "Model value" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Preview changes" })).toBeVisible();
+    expect(writes()).toEqual([]);
   });
 
 });
