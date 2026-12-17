@@ -14,9 +14,9 @@ function ReadingCard({ label, value, note }: { label: string; value: string; not
 }
 
 /**
- * Account billing reading (usage-billing): the provider's own reported charges over its own
- * window, kept separate from local estimates. Organization reconciliation is optional and
- * separately authorized; when it is not connected this page says so and claims no statement.
+ * Account statement reading (usage-billing): the provider's reported charges for the selected
+ * window, kept separate from local estimates. Organization reporting is optional, separately
+ * authorized and not connected; no organization total, unmatched row or delayed row is claimed.
  */
 export function UsageBilling({
   report,
@@ -47,11 +47,11 @@ export function UsageBilling({
   return (
     <div className="usage-reading">
       <div className="usage-summary-strip">
-        <span>Provider window <b>{billed.length > 0 ? "Provider’s own window" : "Not connected"}</b></span>
+        <span>Account statement <b>{billed.length > 0 ? "Reported events" : "Not connected"}</b></span>
         <span>Local window <b>{formatWindow(days, now)}</b></span>
         <span>Last refresh <b>{formatClock(report.scanned_at)}</b></span>
       </div>
-      <p className="usage-reading-sub">Account billing is the provider’s own reported charges over its own window. It is separate from local estimates and is never added to them.</p>
+      <p className="usage-reading-sub">Account billing is the provider’s own reported charges for the selected window. It is separate from local estimates and is never added to them. Organization reporting is not connected.</p>
       <div className="usage-reading-grid">
         <ReadingCard
           label="Local measured"
@@ -61,7 +61,7 @@ export function UsageBilling({
         <ReadingCard
           label="Account billing"
           value={billed.length > 0 ? formatCost(billedCents / 100, "USD") : "Not connected"}
-          note={billed.length > 0 ? "Provider-reported charges; never added to local estimates" : "Organization reporting is optional and separately authorized"}
+          note={billed.length > 0 ? "Provider-reported charges in this window; never added to local estimates" : "No account statement in this window; organization reporting is not connected"}
         />
       </div>
       <table className="usage-table usage-data-table">
@@ -79,16 +79,21 @@ export function UsageBilling({
               <tr key={engine.engine}>
                 <td><b>{nameOf(engine.engine)} account statement</b></td>
                 <td><b>{formatCost((engine.billed_cents ?? 0) / 100, "USD")}</b></td>
-                <td><ReadingTag tone="reported">Reported</ReadingTag> Provider-reported charges over its own window; shown separately and never added to local estimates.</td>
+                <td><ReadingTag tone="reported">Reported</ReadingTag> Provider-reported charges in this window; shown separately and never added to local estimates.</td>
               </tr>
             ))
           ) : (
             <tr>
-              <td><b>Provider statement</b></td>
+              <td><b>Account statement</b></td>
               <td>Not reported</td>
-              <td><ReadingTag tone="unavailable">Not connected</ReadingTag> Organization reporting is optional and separately authorized. Ordinary chat never needs admin credentials, and local token and cost readings continue without it.</td>
+              <td><ReadingTag tone="unavailable">Not connected</ReadingTag> No provider account statement in this window.</td>
             </tr>
           )}
+          <tr>
+            <td><b>Organization reporting</b></td>
+            <td>Not connected</td>
+            <td><ReadingTag tone="unavailable">Not connected</ReadingTag> Organization reporting is optional and separately authorized; not implemented. No organization total is claimed; unmatched external use and delayed data would stay in their own rows only after it is connected.</td>
+          </tr>
         </tbody>
       </table>
       <div className="usage-callout usage-callout-warn">

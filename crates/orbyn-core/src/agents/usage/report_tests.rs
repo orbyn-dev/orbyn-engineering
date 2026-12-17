@@ -104,6 +104,9 @@ async fn an_account_that_was_read_and_reported_no_spend_is_a_scanned_engine_of_n
     assert_eq!(row.status, "scanned");
     assert!(row.models.is_empty(), "no spend on it");
     assert!(row.days.is_empty(), "and no day holds any");
+    // A read that came back with no spend is a measured $0.00 account statement, not
+    // "Not connected": the read window is kept, so the zero is evidence, not missing data.
+    assert_eq!(row.billed_cents, Some(0));
 }
 
 fn seed_run_usage(
