@@ -257,7 +257,7 @@ fn mcp_add_update_rename_transport_remove_preview_apply_restore_and_reset() {
     let applied = plan
         .write_with_mcp(
             &[],
-            &[rename.clone()],
+            std::slice::from_ref(&rename),
             false,
             &applied.config.generation.unwrap(),
         )
