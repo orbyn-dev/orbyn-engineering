@@ -4353,6 +4353,23 @@ is service-attested in the pump; no new board, page action or migration is added
 
 **Plan E context and skill history (K5-a, K7-a).** The selected (Chief) thread's latest valid `skill.inventory` event becomes `ThreadSessionView.skill_inventory`: metadata only (`at`, `origin:name` identities in `added`/`removed`/`changed` capped at 20 each, the matching `*_omitted` counts, `inventory_complete` and an honest note that an incomplete scan can report a missing skill as removed). Malformed events are ignored (the previous valid event still reads), identities are redacted/bounded, and skill bodies, descriptions and paths are never read; workers keep their own pins and normally have no such event. `SessionContext` (selected thread and each worker context, never merged across threads) gains `attempts` (the newest five earlier `context.injection` records for that same thread, oldest first; the last entry mirrors the current record), `attempts_omitted` (older valid records beyond the five, a lower bound when history is truncated) and `history_complete` (true only when the 5,000-event tail reaches the thread's first event). Each `SessionContextAttempt` is the same metadata summary: attempt id, time, engine, context sent, after-compaction, instructions state/complete and recorded added/changed/removed instruction counts, omitted paths, required-restored names, source count, brief digest and skills-inventory digest; malformed earlier records are skipped, while a malformed latest record leaves `SessionContext` absent as before. No migration, route or new notice; reading writes nothing.
 
+**Durable progress and session stats (S10, S4).** `SessionWorker.progress` and
+`SessionTask.progress` expose the latest persisted `last_progress` recorded by a task's newest
+`crew.task.resumed` or `crew.task.restart_stopped` audit row (`SessionDurableProgress`: `at`
+audit-row time, `source`, `state`, `attempts`, `last_event_at`, the stored redacted one-line
+`summary` (at most 160 chars), an optional `checkpoint`, and hold-only `reason`/`unknown_writes`).
+When no row persisted such progress the field is absent; nothing is inferred and reading writes
+nothing. `SessionWorker.stats` (that worker's own thread) and `ThreadSessionView.stats` (the
+selected thread) are `SessionStats`: `turns`, `steps_completed`, `cache_hit_percent` (0..100),
+`cache_read_tokens`/`cache_write_tokens` and `tokens_per_second` reuse the `/api/usage/sessions`
+aggregation (`steps_completed` is one per effective billable request row, not a plan item; cache
+hit is cache reads / (uncached input + cache reads + cache writes); speed is timed output /
+decode seconds), and `effective_model`/`effective_effort` come from the thread's latest recorded
+`engine.selection`. No `steps_total` denominator is invented. `measured_zero` marks a known
+thread with no runs (`turns`/`steps_completed` are 0 only there); `unknown` marks runs without
+billable rows (all counts/rates absent, never 0); a worker without a thread has no stats, and a
+parent and child never borrow each other's readings. No route or migration is added.
+
 **Compaction restore limits.** Compaction itself is provider-owned. Orbyn can
 restore its own run context, brief and instructions on the next attempt, and a
 worker can restore its own last recorded pre-compaction plan once; it does not

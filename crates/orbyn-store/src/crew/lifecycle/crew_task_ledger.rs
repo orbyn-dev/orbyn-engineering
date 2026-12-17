@@ -85,3 +85,78 @@ impl Store {
         Ok(latest)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TempDir;
+
+    fn audit(store: &Store, ts: &str, action: &str, target: &str, detail: &str) {
+        store
+            .writer()
+            .execute(
+                "INSERT INTO audit_events (ts, actor, action, target, decision, source, thread_id, run_id, detail)
+                 VALUES (?1, 'service', ?2, ?3, NULL, 'test', 'lead', NULL, ?4)",
+                rusqlite::params![ts, action, target, detail],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn durable_progress_keeps_the_latest_last_progress_row_per_task_and_skips_others() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.path().join("orbyn.db"), "a").unwrap();
+        audit(
+            &store,
+            "t1",
+            "crew.task.resumed",
+            "task-1",
+            r#"{"round":1,"last_progress":{"state":"running","attempts":1}}"#,
+        );
+        audit(
+            &store,
+            "t2",
+            "crew.task.resumed",
+            "task-1",
+            r#"{"round":2}"#,
+        );
+        audit(
+            &store,
+            "t3",
+            "crew.task.restart_stopped",
+            "task-1",
+            r#"{"why":"already_resumed","unknown_writes":true,"last_progress":{"state":"needs_person","attempts":2}}"#,
+        );
+        audit(
+            &store,
+            "t4",
+            "crew.task.cancelled",
+            "task-1",
+            r#"{"last_progress":{"state":"stopped"}}"#,
+        );
+        audit(
+            &store,
+            "t5",
+            "crew.task.resumed",
+            "task-2",
+            r#"{"round":1}"#,
+        );
+
+        let found = store
+            .crew_task_durable_progress(&["task-1".into(), "task-2".into()])
+            .unwrap();
+        assert_eq!(
+            found.len(),
+            1,
+            "a task with no last_progress and a non-resume action stay absent"
+        );
+        let latest = &found["task-1"];
+        assert_eq!(latest.action, "crew.task.restart_stopped");
+        assert_eq!(
+            latest.ts, "t3",
+            "the newer resume row without last_progress does not hide the hold row"
+        );
+        assert_eq!(latest.detail["last_progress"]["state"], "needs_person");
+        assert!(found.get("task-2").is_none());
+    }
+}
