@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::session_context::SessionContext;
+use super::session_context_restore::SessionContextRestore;
 use super::session_monitoring::SessionMonitoringRecord;
 use super::session_plan_recovery::SessionPlanRecovery;
 use super::session_skill_inventory::SessionSkillInventory;
@@ -374,6 +375,11 @@ pub struct SessionWorker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub stats: Option<SessionStats>,
+    /// K9-a: the worker's latest person-selected context restore for its current compaction episode;
+    /// absent until a selection exists. Metadata only (never restored text).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub context_restore: Option<SessionContextRestore>,
 }
 }
 
