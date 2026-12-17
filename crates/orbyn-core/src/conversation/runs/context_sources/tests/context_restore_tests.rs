@@ -1,7 +1,6 @@
 //! K9-a restored context is recorded in `context.injection` only when an applied
 //! `crew.context_restore` event authenticates the exact `<crew_restored_context>` block.
 
-use super::super::*;
 use super::Fixture;
 use crate::util::sha256_hex;
 
