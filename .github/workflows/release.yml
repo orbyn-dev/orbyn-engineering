@@ -89,6 +89,7 @@ jobs:
           npm install -g pnpm@11.28.5
           tag=$(node -p "require('./scripts/deepseek-pin.json').pins[require('./scripts/deepseek-pin.json').active].tag")
           git clone --quiet --depth 1 --branch "$tag" https://github.com/deepseek-ai/deepseek-harness.git "$DEEPSEEK_SOURCE"
+          mkdir -p build/deepseek-runtime
           curl -fsSL https://raw.githubusercontent.com/nodejs/node/v26.13.1/LICENSE -o "$DEEPSEEK_NODE_LICENSE"
           node scripts/deepseek/build-runtime.mjs \
             --source-repo "$DEEPSEEK_SOURCE" \
@@ -347,6 +348,7 @@ jobs:
           npm install -g pnpm@11.28.5
           tag=$(node -p "require('./scripts/deepseek-pin.json').pins[require('./scripts/deepseek-pin.json').active].tag")
           git clone --quiet --depth 1 --branch "$tag" https://github.com/deepseek-ai/deepseek-harness.git "$DEEPSEEK_SOURCE"
+          mkdir -p build/deepseek-runtime
           curl -fsSL https://raw.githubusercontent.com/nodejs/node/v26.13.1/LICENSE -o "$DEEPSEEK_NODE_LICENSE"
           node scripts/deepseek/build-runtime.mjs \
             --source-repo "$DEEPSEEK_SOURCE" \
