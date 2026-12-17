@@ -126,6 +126,8 @@ pub(super) fn annotate_workers(
                     plan_digest: recovery.plan_digest,
                     note: PLAN_RECOVERY_NOTE.to_owned(),
                 });
+            worker.context_restore =
+                crate::crew::channel_runner::context_restore::read_state(thread_events);
             worker.last_known_at = worker.last_activity_at.clone();
             worker.approval_id = core
                 .store

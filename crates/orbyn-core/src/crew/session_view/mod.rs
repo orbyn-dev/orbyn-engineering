@@ -167,6 +167,7 @@ impl Core {
                 plan_recovery: None,
                 progress: None,
                 stats: None,
+                context_restore: None,
             });
         }
         if let Some(goal) = &goal {
@@ -260,6 +261,7 @@ impl Core {
                     plan_recovery: None,
                     progress: None,
                     stats: None,
+                    context_restore: None,
                 });
             }
         }

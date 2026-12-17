@@ -2,6 +2,7 @@
 import type { CrewBotRole } from "./CrewBotRole";
 import type { SessionCheckpoint } from "./SessionCheckpoint";
 import type { SessionContext } from "./SessionContext";
+import type { SessionContextRestore } from "./SessionContextRestore";
 import type { SessionDurableProgress } from "./SessionDurableProgress";
 import type { SessionPlanItem } from "./SessionPlanItem";
 import type { SessionPlanRecovery } from "./SessionPlanRecovery";
@@ -93,4 +94,9 @@ progress?: SessionDurableProgress | null,
 /**
  * This worker's own thread's recorded stats; absent when the worker has no thread.
  */
-stats?: SessionStats | null, };
+stats?: SessionStats | null, 
+/**
+ * K9-a: the worker's latest person-selected context restore for its current compaction episode;
+ * absent until a selection exists. Metadata only (never restored text).
+ */
+context_restore?: SessionContextRestore | null, };
