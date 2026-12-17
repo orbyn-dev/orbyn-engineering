@@ -312,9 +312,7 @@ pub(crate) fn plan(state: &McpState, edits: &[ConfigMcpEdit]) -> Result<McpPlan,
                     ConfigMcpTransport::Unknown => unreachable!("choose_transport rejects unknown"),
                 };
                 if rename_to.is_none() && !transport_changed && !connection_changed {
-                    return Err(format!(
-                        "An MCP server update must change the name, transport, command, arguments or URL."
-                    ));
+                    return Err("An MCP server update must change the name, transport, command, arguments or URL.".to_owned());
                 }
                 if let Some(renamed) = rename_to.clone() {
                     names.remove(&name);
@@ -465,10 +463,10 @@ pub(crate) fn apply(doc: &mut DocumentMut, ops: &[McpOp]) -> Result<(), String> 
                     }
                     ConfigMcpTransport::Unknown => {}
                 }
-                if let Some(renamed) = rename_to {
-                    if let Some((_, item)) = servers.remove_entry(name) {
-                        servers.insert(renamed, item);
-                    }
+                if let Some(renamed) = rename_to
+                    && let Some((_, item)) = servers.remove_entry(name)
+                {
+                    servers.insert(renamed, item);
                 }
             }
             McpOp::Remove { name } => {
