@@ -11,6 +11,7 @@ pub mod renders;
 pub mod runs;
 pub mod scratch;
 pub use crate::store::search;
+pub(crate) mod plan_kernel;
 mod session_plan;
 pub mod threads;
 pub mod transcripts;

@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import type { SessionPlan } from "../../../../generated/SessionPlan";
+import { registerView } from "../../../../product/kernel/contributions";
 import { AWAKE, topics } from "../../../../lib/dataRefresh";
 import { useAsync } from "../../../../lib/useAsync";
 import { routeHref } from "../../../../product/state/route";
@@ -9,6 +10,8 @@ import { onSessionPlanChanged, readSessionPlan } from "../../api";
 import { WorkflowPlanActions } from "../../../crew";
 import { ToDoDock, type TodoStep } from "./ToDoDock";
 import "./todos.css";
+
+export const CHIEF_PLAN_VIEW_ID = "thread.chief-plan.v1";
 
 /** Converts the attached SessionPlan's steps into the dock's to-do list, keeping source order. */
 export function planTodoSteps(plan: SessionPlan | null | undefined): TodoStep[] {
@@ -65,3 +68,6 @@ export function ChiefStats({ threadId }: { threadId: string }) {
     </div>
   );
 }
+
+// The existing dock is the compiled contribution for the stable Kernel view id.
+registerView(CHIEF_PLAN_VIEW_ID, ChiefPlanDock);
