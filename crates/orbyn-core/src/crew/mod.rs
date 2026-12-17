@@ -40,6 +40,7 @@ pub mod routines;
 mod routing;
 pub(crate) mod scope_hints;
 mod session_view;
+pub(crate) mod skill_inventory;
 pub mod skills;
 mod start;
 mod task_lifecycle;
