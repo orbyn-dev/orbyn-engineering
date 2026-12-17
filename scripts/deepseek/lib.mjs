@@ -2,7 +2,7 @@
 // runtime directory manifest and its verification. Pure Node, no dependencies, so
 // release checks and the build run anywhere Node runs.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 
 /** Schema version of a staged runtime's `runtime.json`. */
@@ -168,6 +168,13 @@ export function walkFiles(root, { ignore = IGNORED_NAMES } = {}) {
   };
   visit(root, "");
   return { files, irregular };
+}
+
+/** Removes pnpm's install bookkeeping from a staged consumer tree: it records install times and paths, and the runtime never reads it. */
+export function stripPnpmMetadata(appDir) {
+  for (const name of [".modules.yaml", ".pnpm-workspace-state-v1.json"]) {
+    rmSync(join(appDir, "node_modules", name), { force: true });
+  }
 }
 
 /** Parses a `sha256sum`-format manifest: `<hex>  <path>` lines. */
