@@ -21,7 +21,7 @@ use crate::error::{CoreError, Result};
 use crate::util::now;
 
 mod context;
-mod delegated_work;
+mod delegated;
 mod fields;
 mod job_log;
 mod jobs;
@@ -40,7 +40,7 @@ mod writes;
 
 use crate::crew::deliverables::deliverable_rows;
 use context::latest_context;
-pub(crate) use delegated_work::DELEGATED_WORK_EVENT;
+pub(crate) use delegated::DELEGATED_WORK_EVENT;
 use fields::{annotate_workers, environment, goal_acceptance};
 use jobs::session_jobs;
 #[allow(unused_imports)]
@@ -298,7 +298,7 @@ impl Core {
         let with_ids = session_jobs(thread_id, &events_by_thread);
         // 3b. Honest delegated-work status: derived from the workers, task rows, jobs and queued
         //     direct messages above; independent of the conversation's own run state.
-        let delegated_work = delegated_work::derive(
+        let delegated_work = delegated::derive(
             self,
             &thread,
             &project,

@@ -7,7 +7,9 @@ use ts_rs::TS;
 
 use super::session_context::SessionContext;
 use super::session_context_restore::SessionContextRestore;
-use super::session_delegated_work::SessionDelegatedWork;
+
+mod delegated;
+use self::delegated::SessionDelegatedWork;
 use super::session_monitoring::SessionMonitoringRecord;
 use super::session_plan_recovery::SessionPlanRecovery;
 use super::session_skill_inventory::SessionSkillInventory;

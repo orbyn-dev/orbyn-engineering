@@ -1,5 +1,7 @@
 //! Session view read model tests.
 
+mod delegated_work;
+mod delegated_work_marker;
 mod job_log;
 mod monitor;
 mod monitoring;

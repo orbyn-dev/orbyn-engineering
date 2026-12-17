@@ -90,9 +90,7 @@ pub(in crate::crew) use workspace::{
 #[cfg(test)]
 mod tests;
 
-pub(crate) use session_view::{
-    DELEGATED_WORK_EVENT, MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE,
-};
+pub(crate) use session_view::{MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE};
 pub(crate) mod plan_restore;
 pub(crate) use workers::worker_refusal;
 
