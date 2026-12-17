@@ -3,8 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    CREW_MAX_DEPTH, CrewGlobalSettings, EngineModels, EngineStatus, ProjectCrewProfile,
-    ProjectCrewProfileState, SetupProbeProposal,
+    CREW_MAX_DEPTH, CrewGlobalSettings, EXECUTION_POLICY_VERSION, EngineModels, EngineStatus,
+    ProjectCrewProfile, ProjectCrewProfileState, SetupProbeProposal,
 };
 
 use super::models::{ResolvedBotModel, is_authoritative_catalog, resolve_bot_model};
@@ -158,6 +158,9 @@ impl ProjectCrewStore {
                 proposal.profile.default_thread_mode = current.default_thread_mode;
                 // Re-probing keeps the pinned or migrated consecutive Chief wake ceiling.
                 proposal.profile.chief_wake_ceiling = current.chief_wake_ceiling;
+                // Re-probing keeps the effective execution policy: continuous stays continuous,
+                // an explicit finite policy stays finite, and a legacy record is pinned finite.
+                proposal.profile.execution_policy = Some(current.effective_execution_policy());
                 let next = proposal.profile.clone();
                 proposal_out = Some(proposal);
                 Ok((next, true))
@@ -257,6 +260,26 @@ impl ProjectCrewStore {
                     }
                     Some(value) => Some(value),
                 };
+                // A supplied execution policy must be this build's version; an unknown version
+                // is refused on save rather than silently treated as continuous. A legacy client
+                // that omits the field keeps the stored policy (legacy reads are finite; explicit
+                // finite or continuous stay), and a new profile that omits it pins finite v1.
+                if let Some(policy) = &profile.execution_policy
+                    && policy.version != EXECUTION_POLICY_VERSION
+                {
+                    return Err(CoreError::Invalid(format!(
+                        "execution_policy version {} is not supported (expected {EXECUTION_POLICY_VERSION})",
+                        policy.version
+                    )));
+                }
+                if profile.execution_policy.is_none() {
+                    profile.execution_policy = Some(
+                        current
+                            .execution_policy
+                            .clone()
+                            .unwrap_or_else(|| current.effective_execution_policy()),
+                    );
+                }
                 // Reject forbidden transitions like Unconfigured -> Stale or Proposed -> Stale.
                 if profile.state != current.state
                     && !matches!(

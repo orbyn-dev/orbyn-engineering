@@ -4241,6 +4241,29 @@ Human `@mention` and drawer replies (`DelegationOrigin::Human`) never auto-wake 
 parent, and parent `cancel`, `force_stop`, and `ThreadChannelService::stop_all` clear
 pending wake batches (including nested helper batches).
 
+**Execution policy.** Channel bot tasks run under the project profile's versioned
+`execution_policy` (`CrewExecutionPolicy`, `EXECUTION_POLICY_VERSION = 1`): `finite`
+(the default and the policy every new profile pins) pauses a task at its saved `turn_budget`
+step window (`Stopped · turn budget`; `"continue"` grants a fresh window), while
+`continuous` explicitly keeps running past the saved window. A missing policy on a legacy
+stored record reads as finite version 1, including an ambiguous saved 20-turn window; a
+version this build does not understand is rejected on save and fails safe to finite when
+read (it never runs continuous). A save that omits `execution_policy` preserves the stored
+policy, and a new profile saved that way pins finite, so old clients never turn finite work
+continuous or silently drop a saved continuous choice. Each launch snapshots the effective
+policy on `ActiveChannelBotRun`, so editing the profile mid-run does not change the active
+run; the next launch uses the current policy. Continuous launches skip the admission window
+pause and the per-step `turn_budget_hit` cancel, but still count `step_count` and mirror
+context usage. `turn_budget` keeps its saved value (0 is still rejected; there is no zero
+or unlimited sentinel), so switching back to finite restores the saved window. Human
+stop/stop-all, verification and goal proof, leases, approvals, goal attempts, the consecutive
+Chief wake ceiling, provider availability and monitoring remain authoritative under
+continuous. Two independent limits that do not gate channel bot launches today are unchanged
+and are not replaced by this policy: the device-local crew-wide `crew_turn_budget` (it sums
+formal `crew_tasks`/`crew_runs` only) and the background crews' per-engine daily budget.
+Rollback restores finite policy interpretation while keeping stored policies; deleting the
+field never makes an old record continuous.
+
 For `crew_delegate` channel bots, `StrictDepthOne` is enforced across every
 delegation surface: `Core::crew_caller` treats channel bots as workers (never
 `Caller::Lead`) so they cannot call legacy `crew_start`, `crew_review`, `crew_route`,

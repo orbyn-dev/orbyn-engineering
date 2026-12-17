@@ -319,6 +319,7 @@ async fn ready_team_thread_hides_legacy_crew_route_and_directs_crew_delegate() {
         max_parallel_bots: 4,
         turn_budget: 20,
         chief_wake_ceiling: None,
+        execution_policy: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),

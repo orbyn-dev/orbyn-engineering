@@ -11,6 +11,8 @@ pub const DEFAULT_MAX_PARALLEL_BOTS: u32 = 4;
 pub const DEFAULT_TURN_BUDGET: u32 = 20;
 /// Default consecutive automatic Chief-of-Staff wake ceiling.
 pub const DEFAULT_CHIEF_WAKE_CEILING: u32 = 20;
+/// Current version of the per-project execution policy schema understood by this build.
+pub const EXECUTION_POLICY_VERSION: u32 = 1;
 
 wire_enum! {
 /// How a thread runs by default: Chief of Staff with Crew bots (`team`) or direct single-agent (`solo`).
@@ -29,6 +31,16 @@ pub enum CrewWorkMode {
     #[default]
     Isolated,
     Parallel,
+}
+}
+
+wire_enum! {
+/// Whether channel bot tasks pause at the saved `turn_budget` window (`finite`) or keep running past it (`continuous`).
+#[derive(Default)]
+pub enum CrewExecutionMode {
+    #[default]
+    Finite,
+    Continuous,
 }
 }
 
@@ -203,6 +215,10 @@ fn default_max_depth() -> u8 {
     CREW_MAX_DEPTH
 }
 
+fn default_execution_policy_version() -> u32 {
+    EXECUTION_POLICY_VERSION
+}
+
 impl Default for CrewGlobalSettings {
     fn default() -> Self {
         Self {
@@ -214,6 +230,26 @@ impl Default for CrewGlobalSettings {
             max_parallel_bots: DEFAULT_MAX_PARALLEL_BOTS,
             turn_budget: DEFAULT_TURN_BUDGET,
             cleanup_worktrees: true,
+        }
+    }
+}
+
+wire! {
+/// Versioned execution policy for a project's channel bot tasks.
+pub struct CrewExecutionPolicy {
+    /// Policy schema version; this build understands [`EXECUTION_POLICY_VERSION`].
+    #[serde(default = "default_execution_policy_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub mode: CrewExecutionMode,
+}
+}
+
+impl Default for CrewExecutionPolicy {
+    fn default() -> Self {
+        Self {
+            version: EXECUTION_POLICY_VERSION,
+            mode: CrewExecutionMode::Finite,
         }
     }
 }
@@ -247,6 +283,13 @@ pub struct ProjectCrewProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub chief_wake_ceiling: Option<u32>,
+    /// Versioned execution policy for channel bot tasks: `finite` pauses at the saved
+    /// `turn_budget` window; `continuous` keeps running past it. `None` appears only on
+    /// legacy records or old-client requests: a legacy record resolves once to finite version 1
+    /// on decode, a save that omits it preserves the stored policy, and new profiles pin finite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub execution_policy: Option<CrewExecutionPolicy>,
     #[serde(default = "default_true")]
     pub cleanup_worktrees: bool,
     /// Enforced to `1` (`StrictDepthOne`).
@@ -275,6 +318,7 @@ impl ProjectCrewProfile {
             max_parallel_bots: DEFAULT_MAX_PARALLEL_BOTS,
             turn_budget: DEFAULT_TURN_BUDGET,
             chief_wake_ceiling: Some(DEFAULT_CHIEF_WAKE_CEILING),
+            execution_policy: Some(CrewExecutionPolicy::default()),
             cleanup_worktrees: true,
             max_depth: CREW_MAX_DEPTH,
             checks: Vec::new(),
@@ -293,6 +337,18 @@ impl ProjectCrewProfile {
             Some(value) if value > 0 => value,
             _ if self.turn_budget > 0 => self.turn_budget,
             _ => DEFAULT_CHIEF_WAKE_CEILING,
+        }
+    }
+
+    /// Effective execution policy for this profile.
+    ///
+    /// A stored version [`EXECUTION_POLICY_VERSION`] policy wins. A missing or unknown-version
+    /// policy fails safe to finite version [`EXECUTION_POLICY_VERSION`]; an unknown version is
+    /// never run as continuous. `turn_budget` is not a sentinel: it keeps its saved window.
+    pub fn effective_execution_policy(&self) -> CrewExecutionPolicy {
+        match &self.execution_policy {
+            Some(policy) if policy.version == EXECUTION_POLICY_VERSION => policy.clone(),
+            _ => CrewExecutionPolicy::default(),
         }
     }
 }
@@ -385,6 +441,113 @@ mod tests {
         })
         .unwrap();
         assert!(!legacy_wire.contains("chief_wake_ceiling"), "{legacy_wire}");
+    }
+
+    #[test]
+    fn execution_policy_is_versioned_and_legacy_or_unknown_records_read_as_finite() {
+        // New/unconfigured profiles pin explicit finite version 1.
+        let unconfigured = ProjectCrewProfile::unconfigured("proj-1");
+        assert_eq!(
+            unconfigured.execution_policy,
+            Some(CrewExecutionPolicy {
+                version: EXECUTION_POLICY_VERSION,
+                mode: CrewExecutionMode::Finite,
+            })
+        );
+        assert_eq!(
+            unconfigured.effective_execution_policy().mode,
+            CrewExecutionMode::Finite
+        );
+
+        // Missing field on a stored legacy profile reads as finite; an ambiguous saved 20
+        // turn window is still finite.
+        let legacy: ProjectCrewProfile =
+            serde_json::from_str(r#"{"project_id":"proj-1","turn_budget":20}"#).unwrap();
+        assert_eq!(legacy.execution_policy, None);
+        assert_eq!(
+            legacy.effective_execution_policy(),
+            CrewExecutionPolicy {
+                version: EXECUTION_POLICY_VERSION,
+                mode: CrewExecutionMode::Finite,
+            }
+        );
+
+        // Explicit finite and continuous policies round-trip on the wire.
+        let finite = ProjectCrewProfile {
+            execution_policy: Some(CrewExecutionPolicy::default()),
+            ..ProjectCrewProfile::unconfigured("proj-1")
+        };
+        let finite_json = serde_json::to_string(&finite).unwrap();
+        assert!(
+            finite_json.contains(r#""execution_policy":{"version":1,"mode":"finite"}"#),
+            "{finite_json}"
+        );
+        let finite_round: ProjectCrewProfile = serde_json::from_str(&finite_json).unwrap();
+        assert_eq!(finite_round, finite);
+
+        let continuous = ProjectCrewProfile {
+            execution_policy: Some(CrewExecutionPolicy {
+                version: EXECUTION_POLICY_VERSION,
+                mode: CrewExecutionMode::Continuous,
+            }),
+            ..ProjectCrewProfile::unconfigured("proj-1")
+        };
+        let continuous_json = serde_json::to_string(&continuous).unwrap();
+        assert!(
+            continuous_json.contains(r#""execution_policy":{"version":1,"mode":"continuous"}"#),
+            "{continuous_json}"
+        );
+        let continuous_round: ProjectCrewProfile = serde_json::from_str(&continuous_json).unwrap();
+        assert_eq!(continuous_round, continuous);
+        assert_eq!(
+            continuous_round.effective_execution_policy().mode,
+            CrewExecutionMode::Continuous
+        );
+
+        // An unknown version is preserved for the wire but never runs as continuous.
+        let unknown = ProjectCrewProfile {
+            execution_policy: Some(CrewExecutionPolicy {
+                version: EXECUTION_POLICY_VERSION + 1,
+                mode: CrewExecutionMode::Continuous,
+            }),
+            ..ProjectCrewProfile::unconfigured("proj-1")
+        };
+        let unknown_round: ProjectCrewProfile =
+            serde_json::from_str(&serde_json::to_string(&unknown).unwrap()).unwrap();
+        assert_eq!(unknown_round.execution_policy, unknown.execution_policy);
+        assert_eq!(
+            unknown_round.effective_execution_policy().mode,
+            CrewExecutionMode::Finite
+        );
+        assert_eq!(
+            unknown_round.effective_execution_policy().version,
+            EXECUTION_POLICY_VERSION
+        );
+
+        // A policy without an explicit version/mode defaults to finite version 1.
+        let defaulted: CrewExecutionPolicy = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaulted, CrewExecutionPolicy::default());
+        let missing_fields: ProjectCrewProfile =
+            serde_json::from_str(r#"{"project_id":"proj-1","execution_policy":{}}"#).unwrap();
+        assert_eq!(
+            missing_fields.effective_execution_policy(),
+            CrewExecutionPolicy::default()
+        );
+        let unversioned: ProjectCrewProfile = serde_json::from_str(
+            r#"{"project_id":"proj-1","execution_policy":{"mode":"continuous"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            unversioned
+                .execution_policy
+                .as_ref()
+                .map(|policy| policy.version),
+            Some(EXECUTION_POLICY_VERSION)
+        );
+        assert_eq!(
+            unversioned.effective_execution_policy().mode,
+            CrewExecutionMode::Continuous
+        );
     }
 
     #[test]

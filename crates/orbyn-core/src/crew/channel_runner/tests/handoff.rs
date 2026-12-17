@@ -132,6 +132,7 @@ async fn channel_handoff_requires_the_current_bound_task_lead_and_one_recipient(
                 native_subagents: Default::default(),
                 waiting_approval: false,
                 turn_budget: 20,
+                execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
                 turn_budget_hit: false,
