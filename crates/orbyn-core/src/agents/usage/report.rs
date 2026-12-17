@@ -17,11 +17,7 @@ use crate::error::{CoreError, Result};
 use crate::store::{RunUsageTotal, Store, StoredUsageRequest};
 use crate::util::now;
 
-pub(super) fn scan_covers(
-    scan_days: &BTreeMap<String, BTreeSet<String>>,
-    engine: &str,
-    day: &str,
-) -> bool {
+fn scan_covers(scan_days: &BTreeMap<String, BTreeSet<String>>, engine: &str, day: &str) -> bool {
     scan_days.get(engine).is_some_and(|days| days.contains(day))
 }
 

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AgentUsagePage } from "../../api/types";
-import { toFailure } from "../../lib/useAsync";
-import { api, type ApiFailure } from "./api";
-import type { UsageDays } from "./usageModel";
+import type { AgentUsagePage } from "../../../api/types";
+import { toFailure } from "../../../lib/useAsync";
+import { api, type ApiFailure } from "../api";
+import type { UsageDays } from "../usageModel";
 
 interface AgentsState {
   days: UsageDays | null;

@@ -4,12 +4,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use orbyn_contracts::{AgentUsage, AgentUsagePage, CurrencyUsage, ServerSettings};
 
-use super::report::scan_covers;
 use super::requests::ledger_entry;
 use super::summarize::period_start;
 use super::{CURSOR, UsageCenter};
 use crate::error::Result;
 use crate::store::{Store, StoredUsageRequest};
+
+fn scan_covers(scan_days: &BTreeMap<String, BTreeSet<String>>, engine: &str, day: &str) -> bool {
+    scan_days.get(engine).is_some_and(|days| days.contains(day))
+}
 
 fn nonempty(value: Option<&str>) -> Option<String> {
     value

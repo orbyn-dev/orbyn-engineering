@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { AgentUsage, AgentUsagePage } from "../../../api/types";
 import type { ApiFailure } from "../api";
-import { UsageAgents } from "../UsageAgents";
+import { UsageAgents } from "../agents/UsageAgents";
 import { UsagePage } from "../UsagePage";
 import { createFakeUsageServer, type FakeUsageServer } from "../support/fakeUsageServer";
 import { day, engine, model, usageReport } from "../support/usageTestData";
