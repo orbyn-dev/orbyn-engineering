@@ -309,8 +309,8 @@ mod tests {
         assert!(!read.unknown);
         // New-thread defaults do not lock model/effort, but a local admin file still owns MCP
         // and permission policy, so the two permission keys stay locked.
-        assert!(read.locks.get("model").is_none());
-        assert!(read.locks.get("model_reasoning_effort").is_none());
+        assert!(!read.locks.contains_key("model"));
+        assert!(!read.locks.contains_key("model_reasoning_effort"));
         assert_eq!(
             read.locks.get("approval_policy").map(String::as_str),
             Some("Managed by admin policy")
@@ -382,8 +382,8 @@ mod tests {
         assert!(!read.unknown);
         // Legacy model/effort values are managed defaults, not locks; the legacy admin layer
         // still owns MCP and permission policy, so the two permission keys are locked.
-        assert!(read.locks.get("model").is_none());
-        assert!(read.locks.get("model_reasoning_effort").is_none());
+        assert!(!read.locks.contains_key("model"));
+        assert!(!read.locks.contains_key("model_reasoning_effort"));
         assert_eq!(
             read.locks.get("approval_policy").map(String::as_str),
             Some("Managed by admin policy")

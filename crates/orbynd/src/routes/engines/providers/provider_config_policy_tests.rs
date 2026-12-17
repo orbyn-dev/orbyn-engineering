@@ -62,15 +62,6 @@ impl Served {
     fn shared_config(&self) -> PathBuf {
         self.provider_home.join(".codex").join("config.toml")
     }
-
-    fn instance_config(&self, id: &str) -> PathBuf {
-        self.provider_home
-            .parent()
-            .unwrap()
-            .join("codex-homes")
-            .join(id)
-            .join("config.toml")
-    }
 }
 
 #[tokio::test]
