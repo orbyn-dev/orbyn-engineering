@@ -34,6 +34,10 @@ export type Scenario =
   | "first-run"
   | "no-skills"
   | "updates-unconfigured"
+  /** Round-32 no-channel packaged build: app `unconfigured:true` + exact blocked/error copy; engines/library current. */
+  | "update-unavailable"
+  /** R31 packaged shape replayed honestly: `unconfigured:false`, error `This build has no update channel.`, blocked `Orbyn is up to date.`. */
+  | "update-unavailable-legacy"
   | "remote"
   | "offline"
   | "reference"
