@@ -40,8 +40,9 @@ admin_source?: string | null,
 /**
  * Navigation pointer only: true when Config ownership tracks this user-owned profile
  * file (Codex `config.toml` / Claude `settings.json`). Config edits model and effort
- * there; MCP and permission keys are preserved, not edited, so this is never an edit
- * offer for them. False for admin/unknown/unreadable profiles and project `.mcp.json`.
+ * there, plus (Codex only) `approval_policy` and `sandbox_mode`; MCP keys are preserved,
+ * not edited, and Claude permissions stay read-only. False for admin/unknown/unreadable
+ * profiles and project `.mcp.json`.
  */
 config_pointer: boolean, 
 /**

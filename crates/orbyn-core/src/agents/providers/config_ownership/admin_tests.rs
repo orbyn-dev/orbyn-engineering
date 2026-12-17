@@ -171,7 +171,10 @@ fn documented_new_thread_defaults_are_notes_not_locks() {
     let view = config_view(&plan);
     assert!(!view.read_only && !view.locks_unknown);
     assert!(value(&view, "model").locked_value.is_none());
-    assert!(view.managed_keys.iter().all(|key| key.editable));
+    // Admin new-thread defaults do not lock model/effort, but a local admin file still owns
+    // MCP/permission policy, so the two permission keys stay read-only.
+    assert!(view.managed_keys[0].editable && view.managed_keys[1].editable);
+    assert!(!view.managed_keys[2].editable && !view.managed_keys[3].editable);
     assert!(
         view.notes
             .iter()
@@ -184,6 +187,18 @@ fn documented_new_thread_defaults_are_notes_not_locks() {
         reset: false,
     })
     .expect("explicit profile values override the admin new-thread default");
+    let error = plan
+        .preview(&ProviderConfigPreviewRequest {
+            edits: vec![edit("approval_policy", Some("never"))],
+            reset: false,
+        })
+        .unwrap_err();
+    assert_eq!(error.code(), "config_locked");
+    assert!(
+        error
+            .to_string()
+            .contains("Codex admin requirements lock `approval_policy`")
+    );
 }
 
 #[test]

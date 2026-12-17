@@ -617,7 +617,9 @@ Orbyn edits a supported harness profile's own file only where it can do so safel
 `$CODEX_HOME/config.toml` (or `~/.codex/config.toml`, TOML, with comments preserved through
 `toml_edit`) and Claude Code's `$CLAUDE_CONFIG_DIR/settings.json` (or
 `~/.claude/settings.json`, strict JSON). Orbyn manages only `model` and
-`model_reasoning_effort` for Codex and `model` for Claude. Every other key, table and
+`model_reasoning_effort` for Codex, plus the structured permission keys `approval_policy`
+(`untrusted`, `on-request` or `never`) and `sandbox_mode` (`read-only`, `workspace-write` or
+`danger-full-access`), and `model` for Claude. Every other key, table and
 comment is preserved and never returned by a read, so a secret in the profile cannot leak
 through a view or a preview. `GET /api/engines/{id}/config` reports each managed value's
 effective source (managed policy, Orbyn-only default, active named profile, base profile or
@@ -646,8 +648,12 @@ file that directly sets `model` or `model_reasoning_effort` is refused conservat
 lock (`editable: false`, `locked_value`, `locked_by: "Codex admin requirements"`, `409
 config_locked`); documented `[models.new_thread]` model/effort values and legacy
 `managed_config.toml` values are managed defaults, not locks, because explicit profile
-values override them, and are surfaced as notes. `model_provider`/`model_catalog_json`
-admin constraints are noted, not treated as locks on Orbyn's two keys. An admin file present
+values override them, and are surfaced as notes. A readable local admin file also owns MCP
+and permission policy: `approval_policy` and `sandbox_mode` stay read-only with the same lock
+shape (`locked_value` is a direct admin value when set, else `Managed by admin policy`;
+`409 config_locked` names `Codex admin requirements`), and a structured admin permission
+value makes locks unknown rather than guessed. `model_provider`/`model_catalog_json`
+admin constraints are noted, not treated as locks on Orbyn's keys. An admin file present
 but unreadable or invalid sets `locks_unknown: true`, `read_only: true` with
 `read_only_reason`, disables every managed key and refuses edits and restores with `409
 config_locks_unknown` (and `409 config_read_only` when the shared fallback is read-only).
@@ -697,6 +703,20 @@ write/verify/rollback and symlink/limit refusals as an edit. On success the snap
 consumed and the answer is a `ProviderConfigApplyResult` with `changes`, `prior_generation`
 and the restored generation (a content hash, so it changes back with the content). The
 snapshot lives only on this computer and never crosses devices.
+
+**Codex permission editing.** `approval_policy` and `sandbox_mode` are ordinary closed
+managed keys in the same view, preview, write, reset and restore flow: unknown keys/values
+are `400 invalid_input` with the allowed list, an empty value is rejected (send `null` to
+remove), duplicate keys are rejected, a valid edit writes to the active profile when it sets
+the key else the base, and a removal clears both layers. Reset removes every editable managed
+key — model, effort, approval policy and sandbox mode — while MCP servers, every other key,
+table and comment stay untouched; reset never removes a structured permission value. A
+structured (for example granular) existing permission value reads as `locked_by: "Codex
+config.toml"`, `locked_value: "Structured value"`, keeps unrelated keys editable, and an
+edit to it is `409 config_structured_value` with the provider-configuration pointer; other
+keys remain editable. MCP server editing is not part of this slice: the read-only `mcp`
+names/count/transport view stays in Behavior and MCP entries are preserved untouched by
+Config ownership; structured MCP writes need their own bounded contract.
 
 ### Connections and credential binding
 
@@ -865,9 +885,10 @@ admin`, `admin_managed: true`, `permissions`/`mcp` absent and a read-only reason
 unreadable/invalid admin file gives `owner: unknown`, `locks_unknown: true` and a reason;
 an unreadable user config gives `owner: unknown` with no values. Cloud-managed and macOS
 MDM policy layers are not read here. `config_pointer` is navigation only: true for a
-user-owned profile that Config ownership also tracks; Config edits model/effort there and
-preserves MCP/permission keys without editing them, so the UI labels the pointer `Open
-Config` and says so; a project `.mcp.json` is never a Config pointer. The existing tool/
+user-owned profile that Config ownership also tracks; Config edits model and effort there,
+plus (Codex only) `approval_policy` and `sandbox_mode`; MCP keys are preserved, not edited,
+and Claude permission counts stay read-only, so the UI labels the pointer `Open Config` and
+says so; a project `.mcp.json` is never a Config pointer. The existing tool/
 context capability matrix and Models tab remain the source for per-model tool/context
 declarations.
 

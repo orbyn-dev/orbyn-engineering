@@ -79,3 +79,7 @@ mod tests;
 #[cfg(test)]
 #[path = "provider_config_ownership_tests.rs"]
 mod ownership_tests;
+
+#[cfg(test)]
+#[path = "provider_config_policy_tests.rs"]
+mod policy_tests;
