@@ -480,7 +480,7 @@ export function g11ViewOf(scenario: string, view: ThreadSessionView, now: string
     return base;
   }
   if (kind === "-unknown") {
-    base.delegated_work = { state: "unknown", reason: "data_incomplete", at: now };
+    base.delegated_work = { state: "unknown", reason: "data_incomplete", at: now, running_workers: 0, waiting_workers: 0, open_tasks: 0, awaiting_verification: 0, blocked_tasks: 0, ready_tasks: 0, running_jobs: 0, queued_direct_messages: 0 };
     return base;
   }
   if (kind === "" || kind === "-queued-jobs" || kind === "-work-remaining") {
