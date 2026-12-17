@@ -35,6 +35,9 @@ export function ThreadModeToggle({
     onChange(next);
   };
 
+  const teamTabIndex = !teamOff && mode === "team" ? 0 : -1;
+  const soloTabIndex = !disabled && (teamDisabled || mode === "solo") ? 0 : -1;
+
   return (
     <div className="crew-tseg" role="tablist" aria-label="Reply scope">
       <button
@@ -43,7 +46,7 @@ export function ThreadModeToggle({
         role="tab"
         className={mode === "team" ? "crew-tseg-btn is-active" : "crew-tseg-btn"}
         aria-selected={mode === "team"}
-        tabIndex={mode === "team" ? 0 : -1}
+        tabIndex={teamTabIndex}
         disabled={teamOff}
         title={resolvedTeamTitle}
         onClick={() => {
@@ -59,7 +62,7 @@ export function ThreadModeToggle({
         role="tab"
         className={mode === "solo" ? "crew-tseg-btn is-active" : "crew-tseg-btn"}
         aria-selected={mode === "solo"}
-        tabIndex={mode === "solo" ? 0 : -1}
+        tabIndex={soloTabIndex}
         disabled={disabled}
         title="Direct chat with Chief of Staff only"
         onClick={() => {

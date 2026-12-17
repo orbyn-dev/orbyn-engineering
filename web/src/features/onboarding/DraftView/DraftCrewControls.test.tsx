@@ -10,6 +10,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { DEFAULT_CREW_GLOBAL, useCrewProfiles } from "../../crew/home/crewProfileStore";
 import { toWireProjectProfile } from "../../crew/home/crewProfileCodec";
+import { readDraftCrewState } from "../../crew";
 import { clearInitialThreadModes, getRememberedThreadMode } from "../../thread";
 import { api } from "../api";
 import { useDraftCrewControls } from "./DraftCrewControls";
@@ -329,5 +330,156 @@ describe("DraftCrewControls", () => {
     const unconfTeam = await screen.findByRole("tab", { name: "Team" });
     expect(unconfTeam).toBeDisabled();
     expect(unconfTeam).toHaveAttribute("title", "Set up Crew for this project to use Team mode");
+  });
+
+  it("reads v2 Chief selection (opaque effort + options) in readDraftCrewState and seeds/sends them in DraftView without leaking across providers", async () => {
+    vi.restoreAllMocks();
+    clearInitialThreadModes();
+    const mock = installMockFetch();
+    const project: Project = {
+      id: "p-app", name: "orbyn-app", path: "/repo", trusted: true,
+      is_git: false, created_at: "2026-12-08T00:00:00Z", managed: false, scratch: false,
+    };
+    const deepseek = {
+      id: "deepseek", name: "DeepSeek", installed: true, auth: "logged_in",
+      capabilities: { managed: true, permission_modes: ["supervised", "full_access"] },
+    } as unknown as EngineStatus;
+    const codex = {
+      id: "codex", name: "Codex", installed: true, auth: "logged_in",
+      capabilities: { managed: true, permission_modes: ["supervised", "full_access"] },
+    } as unknown as EngineStatus;
+    const deepseekModels: EngineModels = {
+      engine: "deepseek", source: "engine", checked_at: "fixture", error: null, fallback: false,
+      models: [{
+        id: "deepseek-chat", label: "DeepSeek Chat", description: null, is_default: true, custom: false,
+        options: [
+          {
+            id: "effort", label: "Effort",
+            values: [
+              { id: "off", label: "Off", default: false },
+              { id: "medium", label: "Medium", default: true },
+            ],
+          },
+          {
+            id: "service_tier", label: "Service tier",
+            values: [
+              { id: "auto", label: "Auto", default: true },
+              { id: "priority", label: "Priority", default: false },
+            ],
+          },
+        ],
+      }],
+    };
+    const codexModels: EngineModels = {
+      engine: "codex", source: "engine", checked_at: "fixture", error: null, fallback: false,
+      models: [{ id: "gpt-5", label: "GPT-5", description: null, is_default: true, custom: false, options: [] }],
+    };
+    mock.setEngineModels("deepseek", deepseekModels);
+    mock.setEngineModels("codex", codexModels);
+    useModelStore.setState({ byEngine: { deepseek: deepseekModels, codex: codexModels }, loading: {}, errors: {} });
+
+    const readyProfile = {
+      ...useCrewProfiles.getState().getProjectProfile(project.id),
+      status: "ready" as const,
+      defaultThreadMode: "team" as const,
+    };
+    mock.crewChannel.handle("PUT", `/api/crew/projects/${project.id}/profile`, {
+      ...toWireProjectProfile(readyProfile, DEFAULT_CREW_GLOBAL),
+      default_thread_mode: "team",
+      roster: [{ id: "chief", enabled: true, provider: "deepseek", model: "deepseek-chat", effort: "default" }],
+    });
+    const savedSelection = mock.crewChannel.handle("PUT", `/api/crew/projects/${project.id}/bots/chief/selection`, {
+      selection: {
+        version: 2,
+        provider: "deepseek",
+        model: "deepseek-chat",
+        effort: { id: "off", label: "Off" },
+        options: { service_tier: "priority" },
+      },
+    });
+    expect(savedSelection?.status).toBe(200);
+
+    const resolvedState = await readDraftCrewState(project.id);
+    expect(resolvedState).toEqual({
+      status: "ready",
+      chief: {
+        mode: "team",
+        engine: "deepseek",
+        model: "deepseek-chat",
+        effort: "off",
+        options: { service_tier: "priority" },
+      },
+    });
+
+    useConnection.setState({ crewPreview: true });
+    useWorkspace.setState({
+      projects: { data: [project], error: null, loading: false },
+      engines: { data: [deepseek, codex], error: null, loading: false },
+      threads: {},
+    });
+    useCrewProfiles.setState({
+      global: structuredClone(DEFAULT_CREW_GLOBAL),
+      projects: { [project.id]: readyProfile },
+    });
+    useDraftStore.setState({ files: [], snapShots: [] });
+    useUi.getState().setDraft(DRAFT_KEY, "Use Chief v2 options");
+
+    const madeThread: Thread = {
+      id: "th-v2-1", project_id: project.id, title: "New thread", engine: "deepseek",
+      model: "deepseek-chat", effort: "off", options: { service_tier: "priority" }, cwd: "/repo",
+      worktree: null, skill_profile: null, active_run: null, last_run_state: null,
+      created_at: "2026-12-08T00:00:00Z", updated_at: "2026-12-08T00:00:00Z", scratch: false,
+    };
+    const createSpy = vi.spyOn(api, "createThread").mockResolvedValue(madeThread);
+    const startRunSpy = vi.spyOn(api, "startRun").mockResolvedValue({ id: "run-v2-1" } as Awaited<ReturnType<typeof api.startRun>>);
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/channel/post")) {
+        return Response.json({ target: { kind: "cos_direct" }, stale_reasons: [] });
+      }
+      return baseFetch(input, init);
+    });
+
+    const user = userEvent.setup();
+    const { unmount } = render(<DraftView projectId={project.id} />);
+    const sendBtn = await screen.findByRole("button", { name: "Send" });
+    await waitFor(() => expect(sendBtn).toBeEnabled());
+    await user.click(sendBtn);
+
+    await waitFor(() => expect(startRunSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
+      engine: "deepseek",
+      model: "deepseek-chat",
+      effort: "off",
+      options: { service_tier: "priority" },
+    }));
+    expect(startRunSpy).toHaveBeenCalledWith(madeThread.id, "Use Chief v2 options", [], expect.objectContaining({
+      effort: "off",
+      options: { service_tier: "priority" },
+    }));
+    unmount();
+
+    // Switching off Chief's provider drops Chief's options and never sends effort: "" or model: "default".
+    createSpy.mockClear();
+    startRunSpy.mockClear();
+    useDraftStore.setState({ files: [], snapShots: [] });
+    useUi.getState().setDraft(DRAFT_KEY, "Switch to Codex");
+    render(<DraftView projectId={project.id} />);
+    const sendBtn2 = await screen.findByRole("button", { name: "Send" });
+    await waitFor(() => expect(sendBtn2).toBeEnabled());
+    await user.click(document.querySelector("[data-model-trigger]") as HTMLElement);
+    const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+    await user.click(within(picker).getByRole("button", { name: "Codex" }));
+    await user.click(within(picker).getByRole("option", { name: /GPT-5/ }));
+    await waitFor(() => expect(sendBtn2).toBeEnabled());
+    await user.click(sendBtn2);
+
+    await waitFor(() => expect(startRunSpy).toHaveBeenCalledTimes(1));
+    const createCall = createSpy.mock.calls[0]![0]!;
+    expect(createCall.engine).toBe("codex");
+    expect(createCall.model).toBe("gpt-5");
+    expect(createCall.effort).toBeUndefined();
+    expect(createCall.options).toBeUndefined();
   });
 });

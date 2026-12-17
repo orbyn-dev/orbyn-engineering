@@ -75,7 +75,9 @@ export function useDraftModelDefaults(
   remembered: Choice | null,
   chief?: Choice | null,
 ): DraftModelDefaultsResult {
-  const chiefKey = chief ? `${chief.engine}\0${chief.model ?? ""}\0${chief.effort ?? ""}` : null;
+  const chiefKey = chief
+    ? JSON.stringify([chief.engine, chief.model ?? null, chief.effort ?? null, chief.options ?? {}])
+    : null;
   const [loaded, setLoaded] = useState<{ revision: number; scope: string | null; defaults: Defaults | null; error: string | null } | null>(null);
   const [picked, setPicked] = useState<{ scope: string | null; chiefKey: string | null; choice: Choice } | null>(null);
   const [attempt, setAttempt] = useState(0);

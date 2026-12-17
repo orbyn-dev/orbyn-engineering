@@ -116,7 +116,9 @@ it("takes the project's default effort with its default model over the remembere
 
 it("pre-selects the configured Chief, lets user picks override it, blocks signed-out providers, and resets override when Chief changes", async () => {
   save("p-app", "codex", "general");
-  const initialChief = { engine: "other", model: "chief-model", effort: "high" };
+  const initialChief: { engine: string; model: string; effort: string; options?: Record<string, string> } = {
+    engine: "other", model: "chief-model", effort: "high",
+  };
   const { result, rerender } = renderHook(
     ({ available, chief }: { available: EngineStatus[]; chief: typeof initialChief }) =>
       useDraftModelDefaults("p-app", available, remembered, chief),
@@ -144,6 +146,17 @@ it("pre-selects the configured Chief, lets user picks override it, blocks signed
   expect(result.current.error).toBeNull();
 
   rerender({ available: engines, chief: { engine: "other", model: "chief-v2", effort: "medium" } });
+  expect(result.current.overridden).toBe(false);
+  expect(result.current.engine?.id).toBe("other");
+  expect(result.current.model).toBe("chief-v2");
+  expect(result.current.effort).toBe("medium");
+
+  act(() => result.current.choose(remembered));
+  expect(result.current.overridden).toBe(true);
+  rerender({
+    available: engines,
+    chief: { engine: "other", model: "chief-v2", effort: "medium", options: { service_tier: "priority" } },
+  });
   expect(result.current.overridden).toBe(false);
   expect(result.current.engine?.id).toBe("other");
   expect(result.current.model).toBe("chief-v2");

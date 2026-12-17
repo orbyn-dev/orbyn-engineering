@@ -171,3 +171,56 @@ fn an_account_record_keeps_default_absent_and_off_explicit() {
     record.model = "  default  ".into();
     assert_eq!(account_record_selection(&record).model, None);
 }
+
+#[test]
+fn explicit_default_model_and_empty_or_default_effort_clear_to_none() {
+    let account = account_record_selection(&account());
+    let project_default = Some(selection(
+        "project-model",
+        Some("high"),
+        &[("service_tier", "priority")],
+    ));
+    let remembered = selection("remembered-model", Some("low"), &[("service_tier", "fast")]);
+
+    for (raw_model, raw_effort) in [
+        (Some("default"), Some("")),
+        (Some("antigravity-default"), Some("default")),
+        (Some("   "), Some("  Default  ")),
+    ] {
+        let (model, effort, options) = resolve_new_thread_selection(
+            &request(raw_model, raw_effort, &[]),
+            project_default.clone(),
+            Some(account.clone()),
+            remembered.clone(),
+        );
+        assert_eq!(
+            model, None,
+            "model={raw_model:?} must normalize to None without inheriting fallback"
+        );
+        assert_eq!(
+            effort, None,
+            "effort={raw_effort:?} must clear to None without leaking sentinel or empty string"
+        );
+        assert!(options.is_empty(), "{options:?}");
+    }
+
+    // Keeping the project default model while sending an empty/default effort still clears effort to None.
+    let (model, effort, _) = resolve_new_thread_selection(
+        &request(None, Some(""), &[]),
+        project_default.clone(),
+        Some(account.clone()),
+        remembered.clone(),
+    );
+    assert_eq!(model.as_deref(), Some("project-model"));
+    assert_eq!(effort, None);
+
+    // Even if a remembered selection contains legacy sentinels, they are never leaked.
+    let (model, effort, _) = resolve_new_thread_selection(
+        &request(None, None, &[]),
+        None,
+        None,
+        selection("default", Some("default"), &[]),
+    );
+    assert_eq!(model, None);
+    assert_eq!(effort, None);
+}

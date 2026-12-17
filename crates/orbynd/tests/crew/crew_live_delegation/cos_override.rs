@@ -133,5 +133,29 @@ async fn chief_honors_explicit_overrides_and_stale_profile_allows_solo_while_tea
     assert_eq!(status, 200, "{team_decision}");
     assert_eq!(team_decision["state"], "setup_gate", "{team_decision}");
 
+    // 4. Explicit "default" model and empty/"default" effort sentinels never persist literally.
+    for (engine, model_val, effort_val) in [
+        ("claude", "default", ""),
+        ("claude", "antigravity-default", "default"),
+        ("codex", "default", ""),
+    ] {
+        let (status, body) = service
+            .send(
+                "/api/threads",
+                json!({
+                    "project_id": project,
+                    "engine": engine,
+                    "model": model_val,
+                    "effort": effort_val,
+                }),
+            )
+            .await;
+        assert_eq!(status, 201, "{body}");
+        assert_ne!(body["model"], model_val, "{body}");
+        assert_ne!(body["model"], "default", "{body}");
+        assert!(body["model"].is_null(), "{body}");
+        assert!(body["effort"].is_null(), "{body}");
+    }
+
     service.stop().await;
 }

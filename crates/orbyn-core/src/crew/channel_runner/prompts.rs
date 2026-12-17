@@ -190,6 +190,14 @@ impl Core {
         if worker {
             tools.push(restore_plan_tool_spec());
         }
+        if self
+            .store
+            .thread(thread_id)
+            .ok()
+            .is_some_and(|t| self.is_solo_thread(&t))
+        {
+            tools.retain(|spec| spec["name"].as_str() != Some(DELEGATE_TOOL));
+        }
         if !include_legacy_route && let Ok(thread) = self.store.thread(thread_id) {
             let goals = self.goal_lead_allowed(&thread);
             let parallel = self.config.crew_writer_worktrees
@@ -463,7 +471,8 @@ impl Core {
         let effort = match explicit_effort {
             Some(raw) => {
                 let trimmed = raw.trim();
-                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+                (!trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("default"))
+                    .then(|| trimmed.to_owned())
             }
             None => same_model.then(|| resolved.effort.clone()).flatten(),
         };

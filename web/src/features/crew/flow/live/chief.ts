@@ -1,4 +1,4 @@
-import { getCrewSettings, getProjectCrewProfile } from "../../home/crewChannelApi";
+import { getBotSelection, getCrewSettings, getProjectCrewProfile } from "../../home/crewChannelApi";
 import type { CrewThreadMode, ProjectSetupStatus } from "../../home/crewProfileTypes";
 
 export const chiefUnavailable = "Chief of Staff is unavailable. Check your project’s Crew settings.";
@@ -8,6 +8,7 @@ export type DraftChief = {
   engine: string;
   model: string | null;
   effort: string | null;
+  options: Record<string, string>;
 };
 
 export type DraftCrewState = {
@@ -20,9 +21,27 @@ export async function readDraftCrewState(projectId: string, signal?: AbortSignal
   const profile = await getProjectCrewProfile(projectId, signal);
   if (profile.project_id !== projectId) throw new Error(chiefUnavailable);
   if (profile.state !== "ready") return { status: profile.state, chief: null };
-  const mode = profile.default_thread_mode ?? (await getCrewSettings(signal)).default_thread_mode;
   const bot = profile.roster.find((entry) => entry.id.toLowerCase() === "chief" && entry.enabled);
   if (!bot?.provider.trim()) throw new Error(chiefUnavailable);
+  const [mode, selectionView] = await Promise.all([
+    profile.default_thread_mode
+      ? Promise.resolve(profile.default_thread_mode)
+      : getCrewSettings(signal).then((settings) => settings.default_thread_mode),
+    getBotSelection(projectId, bot.id, signal).catch(() => null),
+  ]);
+  const resolved = selectionView?.resolved;
+  if (resolved?.provider?.trim()) {
+    return {
+      status: "ready",
+      chief: {
+        mode,
+        engine: resolved.provider.trim(),
+        model: resolved.model?.trim() ? resolved.model.trim() : null,
+        effort: !resolved.ambiguous && resolved.effort?.trim() ? resolved.effort.trim() : null,
+        options: { ...(resolved.options ?? {}) },
+      },
+    };
+  }
   return {
     status: "ready",
     chief: {
@@ -30,6 +49,7 @@ export async function readDraftCrewState(projectId: string, signal?: AbortSignal
       engine: bot.provider,
       model: /^(default|antigravity-default)?$/i.test(bot.model.trim()) ? null : bot.model.trim(),
       effort: bot.effort === "default" ? null : bot.effort,
+      options: {},
     },
   };
 }

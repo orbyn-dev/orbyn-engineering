@@ -180,3 +180,73 @@ it("uses Chief as the only multi-repository contact and keeps mentions literal",
     fetchSpy.mock.calls.some(([url]) => String(url).includes("/channel/post")),
   ).toBe(true);
 });
+
+it("forwards effort, options, and conditional default sentinel only on Chief's engine in RepoStart", async () => {
+  const repos = createReposMock();
+  setReposApi(repos);
+  const chiefCrew = {
+    crewEnabled: true,
+    chief: { mode: "team" as const, engine: "claude", model: "opus", effort: "high", options: { service_tier: "priority" } },
+    status: "ready" as const,
+    mode: "team" as const,
+    loading: false,
+    setupBlocked: false,
+    blockedMessage: "",
+    modeToggle: <span />,
+    setupBanner: null,
+    isBlockedFor: () => false,
+    preLaunchBlockReason: () => null,
+    preflightCheck: async () => null,
+    rememberForThread: () => {},
+    routeChannelPost: async () => "admit" as const,
+  };
+
+  const user = userEvent.setup();
+  const { rerender, unmount } = render(
+    <RepoStart
+      project={{ id: "p1", name: "orbyn" }}
+      engines={[claude, cursor]}
+      engine={claude}
+      model={null}
+      effort={null}
+      options={{}}
+      access="supervised"
+      crew={chiefCrew}
+      onModel={vi.fn()}
+      onAccess={vi.fn()}
+    />,
+  );
+  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  let dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
+  await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
+  await waitFor(() => expect(repos.starts).toHaveLength(1));
+  expect(repos.starts[0]).toEqual({ engine: "claude", model: "default", effort: "", permission_mode: "supervised" });
+
+  // Switching off Chief's engine with no explicit model must send model: null (never "default").
+  rerender(
+    <RepoStart
+      project={{ id: "p1", name: "orbyn" }}
+      engines={[claude, cursor]}
+      engine={cursor}
+      model={null}
+      effort="off"
+      options={{ service_tier: "priority" }}
+      access="full_access"
+      crew={chiefCrew}
+      onModel={vi.fn()}
+      onAccess={vi.fn()}
+    />,
+  );
+  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
+  await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
+  await waitFor(() => expect(repos.starts).toHaveLength(2));
+  expect(repos.starts[1]).toEqual({
+    engine: "cursor",
+    model: null,
+    effort: "off",
+    options: { service_tier: "priority" },
+    permission_mode: "full_access",
+  });
+  unmount();
+});

@@ -98,6 +98,32 @@ describe("ThreadModeToggle", () => {
     await user.click(solo);
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it("keeps Solo tabbable (tabIndex=0) when mode is team and teamDisabled is true so keyboard users can switch out", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <>
+        <button type="button">Before</button>
+        <ThreadModeToggle mode="team" teamDisabled teamTitle="Finish Crew setup" onChange={onChange} />
+      </>,
+    );
+
+    const before = screen.getByRole("button", { name: "Before" });
+    const team = screen.getByRole("tab", { name: "Team" });
+    const solo = screen.getByRole("tab", { name: "Solo" });
+
+    expect(team).toBeDisabled();
+    expect(team).toHaveAttribute("tabindex", "-1");
+    expect(solo).toBeEnabled();
+    expect(solo).toHaveAttribute("tabindex", "0");
+
+    before.focus();
+    await user.tab();
+    expect(solo).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onChange).toHaveBeenCalledWith("solo");
+  });
 });
 
 describe("useComposerCrew thread mode", () => {

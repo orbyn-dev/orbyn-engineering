@@ -104,8 +104,9 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     ? `${project?.id ?? ""}:${fallback.defaultSelection.engine}:${fallback.defaultSelection.model ?? ""}`
     : null;
   const activeFallback = fallback && fallbackKey !== dismissedFallback ? fallback : null;
-  const optionOwner = JSON.stringify([project?.id ?? null, engine?.id, pickedModel]);
-  const extras = optionDraft?.owner === optionOwner ? optionDraft.values : {};
+  const chiefMatchesDraft = Boolean(engine && engine.id === draftCrew.chief?.engine && pickedModel === (draftCrew.chief.model ?? null));
+  const optionOwner = JSON.stringify([project?.id ?? null, engine?.id, pickedModel, draftCrew.chief?.options ?? null]);
+  const extras = optionDraft?.owner === optionOwner ? optionDraft.values : (chiefMatchesDraft ? (draftCrew.chief?.options ?? {}) : {});
   const setExtras = (values: Record<string, string>) => setOptionDraft({ owner: optionOwner, values });
   const { worktree, setWorktree, loading: checkoutLoading, error: checkoutError, reload: reloadCheckout } = useDraftCheckout(project, reused, currentCheckout);
   useDraftPreviewScope(checkoutLoading || checkoutError ? null : project?.id ?? null, worktree, reused);
@@ -220,11 +221,12 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     const newWorktree = purpose !== null && purpose !== reused;
     const hasAttachments = files.length > 0 || snapShots.length > 0;
     useDraftStore.setState({ launch: { phase: "sending", threadId: null } });
+    const sameChiefEngine = choice.engine === draftCrew.chief?.engine;
     const thread = await api.createThread({
       ...(project ? { project_id: project.id } : {}),
       engine: choice.engine,
-      model: choice.model ?? (modelDefaults.overridden && draftCrew.chief?.model ? "default" : null),
-      ...(pickedEffort ? { effort: pickedEffort } : modelDefaults.overridden && draftCrew.chief?.effort ? { effort: "" } : {}),
+      model: choice.model ?? (modelDefaults.overridden && draftCrew.chief?.model && sameChiefEngine ? "default" : null),
+      ...(pickedEffort ? { effort: pickedEffort } : modelDefaults.overridden && draftCrew.chief?.effort && sameChiefEngine ? { effort: "" } : {}),
       ...(Object.keys(extras).length ? { options: extras } : {}),
       title: null,
       worktree: purpose,
@@ -260,8 +262,9 @@ export function DraftView({ projectId }: { projectId: string | null }) {
 
   /** A model picked in the composer or in the repository dialog: the same choice, so both show it. */
   const pickModel = (next: ModelChoice) => {
-    const picked = { ...next, effort: engine && next.engine === engine.id && next.model === pickedModel ? pickedEffort : null };
-    setExtras({});
+    const same = Boolean(engine && next.engine === engine.id && next.model === pickedModel);
+    const picked = { ...next, effort: same ? pickedEffort : null };
+    if (!same) setOptionDraft(null);
     setChoice(picked);
     setPrefs({ lastModel: picked });
   };
@@ -511,7 +514,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                     <DraftCheckoutFields git={project.is_git} checkoutButton={checkoutButton}
                       onChoose={(button) => open("checkout", button)} worktree={worktree} reused={reused}
                       branch={branch} setWorktree={setWorktree} baseBranch={baseBranch} setBaseBranch={setBaseBranch} />
-                    {engine && !modelDefaults.error && !modelDefaults.loading && !draftCrew.setupBlocked ? <RepoStart project={project} engines={installed} engine={engine} model={pickedModel} access={access} crew={draftCrew} onModel={pickModel} onAccess={pickAccess} /> : null}
+                    {engine && !modelDefaults.error && !modelDefaults.loading && !draftCrew.setupBlocked ? <RepoStart project={project} engines={installed} engine={engine} model={pickedModel} effort={pickedEffort} options={extras} access={access} crew={draftCrew} onModel={pickModel} onAccess={pickAccess} /> : null}
                   </dl>
                   ) : (
                     <span />
