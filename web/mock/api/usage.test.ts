@@ -67,13 +67,15 @@ it("serves /api/usage/sessions with measured zero and unknown sessions kept apar
   expect(page.coverage.length).toBeGreaterThan(0);
   expect((page as unknown as { engines?: unknown }).engines).toBeUndefined();
   const chief = page.sessions.find((row) => row.thread_id === "mock-session-chief");
-  expect(chief).toMatchObject({ title: "Chief thread", bot: "Chief of Staff", turns: 6, steps: 12, measured_zero: false, unknown: false });
-  expect(chief?.cumulative_tokens).toBeGreaterThan(0);
-  expect(chief?.cache_hit).toBeGreaterThan(0);
+  // Synthetic-exact source counts: Chief 6 turns / 141 steps, 8,049,685 tokens, 85.87% cache hit, ~65 tok/s, 34% context.
+  expect(chief).toMatchObject({ title: "Chief thread", bot: "Chief of Staff", turns: 6, steps: 141, cumulative_tokens: 8_049_685, cache_hit: 0.8587, measured_zero: false, unknown: false });
+  expect(chief?.uncached_input_tokens).toBe(500_000);
+  expect(chief?.cache_read_tokens).toBe(6_000_000);
+  expect(chief?.output_tokens).toBe(1_500_000);
   expect(chief?.speed_tokens_per_second).toBe(65);
   expect(chief?.context_percent).toBe(34);
   const builder = page.sessions.find((row) => row.thread_id === "mock-session-builder");
-  expect(builder).toMatchObject({ title: "Worker attempt 1", turns: 1, account: "codex, linux-ws" });
+  expect(builder).toMatchObject({ title: "Worker attempt 1", turns: 1, steps: 97, account: "codex, linux-ws" });
   expect(builder?.speed_tokens_per_second).toBe(74);
   const zero = page.sessions.find((row) => row.measured_zero);
   expect(zero).toMatchObject({ turns: 0, steps: 0, cumulative_tokens: 0, cache_hit: null, speed_tokens_per_second: null, unknown: false });

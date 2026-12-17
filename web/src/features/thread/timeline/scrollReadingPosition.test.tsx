@@ -9,6 +9,17 @@ import type { MessageItem, ThreadItem } from "../../../product/timeline/types";
 
 const VIEW = 600;
 const HEIGHT = 100;
+// The layout stand-in replaces prototype accessors; keep the originals so no test file inherits them.
+const proto = HTMLElement.prototype;
+const original = {
+  scrollTop: Object.getOwnPropertyDescriptor(proto, "scrollTop"),
+  clientHeight: Object.getOwnPropertyDescriptor(proto, "clientHeight"),
+  clientWidth: Object.getOwnPropertyDescriptor(proto, "clientWidth"),
+  scrollHeight: Object.getOwnPropertyDescriptor(proto, "scrollHeight"),
+  getBoundingClientRect: proto.getBoundingClientRect,
+  scrollIntoView: Element.prototype.scrollIntoView,
+};
+let frameTimers = new Set<ReturnType<typeof setTimeout>>();
 const heights = new Map<string, number>();
 let width = 800;
 let deferScroll = false;
@@ -115,11 +126,34 @@ beforeEach(() => {
   width = 800;
   callbacks = [];
   layout();
-  // The windowed rows need an animation frame for find; run it at once.
-  vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => setTimeout(() => run(0), 0));
-  vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
+  // The windowed rows need an animation frame for find; schedule it on a tracked timer so a test
+  // that ends early cannot leak a callback into the next test under load.
+  frameTimers = new Set();
+  vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => {
+    const id = setTimeout(() => { frameTimers.delete(id); run(0); }, 0);
+    frameTimers.add(id);
+    return id as unknown as number;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    const timer = id as unknown as ReturnType<typeof setTimeout>;
+    frameTimers.delete(timer);
+    clearTimeout(timer);
+  });
 });
 afterEach(() => {
+  for (const timer of frameTimers) clearTimeout(timer);
+  frameTimers.clear();
+  callbacks = [];
+  heights.clear();
+  deferScroll = false;
+  width = 800;
+  // Restore the real DOM measurement prototypes before any other file in this worker runs.
+  for (const key of ["scrollTop", "clientHeight", "clientWidth", "scrollHeight"] as const) {
+    if (original[key]) Object.defineProperty(proto, key, original[key]!);
+    else delete (proto as unknown as Record<string, unknown>)[key];
+  }
+  proto.getBoundingClientRect = original.getBoundingClientRect;
+  Element.prototype.scrollIntoView = original.scrollIntoView;
   forgetOpenState();
   vi.unstubAllGlobals();
   useThreadLogs.setState({ logs: {}, streams: {}, prompts: {} });

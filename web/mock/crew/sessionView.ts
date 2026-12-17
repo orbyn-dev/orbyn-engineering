@@ -20,10 +20,28 @@ const isInvoiceThread = (thread: Thread, scenario: string): boolean =>
     scenario.startsWith("crew-step-watch-") || thread.title === "Check invoice dates"
   );
 
+/** Synthetic-exact 12-job source fixture (3 running, 6 finished, 2 failed, 1 stopped), not a live capture. */
+function exactSourceJobs(): SessionJob[] {
+  const job = (over: Partial<SessionJob> & Pick<SessionJob, "task_id" | "title">): SessionJob => ({
+    kind: "shell", state: "finished", started_at: "2026-12-17T10:00:00.000Z", ended_at: "2026-12-17T10:00:38.000Z",
+    elapsed_secs: 38 as unknown as bigint, stoppable: false, ...over,
+  });
+  return [
+    job({ task_id: "job-k2", title: "npm test -- keyboard", state: "running", ended_at: null, elapsed_secs: 120 as unknown as bigint, stoppable: true, worker_thread_id: "w-trace-replay-1" }),
+    job({ task_id: "job-k5", title: "vitest run settings", state: "running", ended_at: null, elapsed_secs: 240 as unknown as bigint, stoppable: true }),
+    job({ task_id: "job-k6", title: "docs link check", state: "running", ended_at: null, elapsed_secs: 360 as unknown as bigint }),
+    ...Array.from({ length: 6 }, (_, index) => job({ task_id: "job-c" + index, title: "job " + (index + 1), elapsed_secs: (38 + index) as unknown as bigint })),
+    ...Array.from({ length: 2 }, (_, index) => job({ task_id: "job-f" + index, title: "lint workspace " + (index + 1), state: "failed", elapsed_secs: 12 as unknown as bigint, exit_code: (index === 0 ? 1 : 2) as unknown as bigint, failure_reason: index === 0 ? "vitest: settings.spec.ts expected Escape to return focus" : "eslint: 2 errors in settings.ts", output_available: index === 0, output_tail: index === 0 ? "FAIL src/settings.spec.ts\n  Escape returns focus to the trigger\n  expected: trigger, received: dialog" : null })),
+    job({ task_id: "job-s0", title: "fixture upload", state: "stopped", elapsed_secs: 180 as unknown as bigint }),
+  ];
+}
+
 function viewOf(thread: Thread, ctx: CrewSessionMockContext): ThreadSessionView {
   const base = isInvoiceThread(thread, ctx.scenario) ? invoiceView(thread, ctx) : genericView(thread, ctx);
   const withG11 = g11ViewOf(ctx.scenario, base, ctx.now);
-  return ctx.scenario === "crew-explain-delegated-work" ? delegatedWorkExplainView(withG11) : withG11;
+  const withExplain = ctx.scenario === "crew-explain-delegated-work" ? delegatedWorkExplainView(withG11) : withG11;
+  // Synthetic-exact source fixture: t-done carries 10 plan steps + 8 shared tasks + these 12 jobs.
+  return ctx.scenario === "crew-exact-source" && thread.id === "t-done" ? { ...withExplain, background_jobs: exactSourceJobs() } : withExplain;
 }
 
 // ---------------------------------------------------------------------------------------------

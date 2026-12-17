@@ -235,6 +235,16 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
         } as (typeof ctx.threads)[number]];
       }
     }
+    if (next === "crew-exact-source") {
+      // Synthetic-exact source-session fixture (not a live recording): 10-step plan, 8 shared tasks,
+      // 12 jobs, exact two-pane usage counts and a 1-turn Builder worker log.
+      seedThreadPlan(ctx.sessionPlans, "t-done", "event-log");
+      ctx.logs["w-trace-replay-1"] = planRestoreWorkerLog("w-trace-replay-1");
+      const parent = ctx.threads.find((thread) => thread.id === "t-done");
+      if (parent && !ctx.threads.some((thread) => thread.id === "w-trace-replay-1")) {
+        ctx.threads = [...ctx.threads, { ...parent, id: "w-trace-replay-1", title: "Crew @build", updated_at: ctx.now(), active_run: null, last_run_state: "running", lifecycle: { ...parent.lifecycle, parent_thread_id: "t-done", relation: "crew" } } as (typeof ctx.threads)[number]];
+      }
+    }
     if (next === "crew-explain-delegated-work") {
       ctx.crewChannelMock.seedExplainBot();
       const parent = ctx.threads.find((thread) => thread.id === "t-approval");

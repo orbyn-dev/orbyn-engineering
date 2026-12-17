@@ -91,6 +91,48 @@ describe("the window's single event stream", () => {
     stopB();
   });
 
+  // QA streams.mjs invariants (its browser/proxy totals are timing bands, not fixed totals): 0 console/page
+  // errors; 0 leaks (no scoped stream open after leaving the thread + warm window, none open at end); no
+  // duplicate open path per step; stable allowed stream paths; SSE total 46-48, browser records 114-116.
+  // This unit test pins the hub-side contract: one window stream, no duplicate open path, a shared topic
+  // stays subscribed while another follow holds it, every stopped follow is unsubscribed, and the last
+  // close leaves no stream or topic open.
+  it("keeps stream invariants across mixed follows: one window stream, no duplicate open path, no leaked topic (QA streams.mjs invariants; 46-48 SSE / 114-116 browser are timing bands, not fixed totals)", async () => {
+    const service = standIn();
+    const a = sink({ lastSeq: () => 7 });
+    const b = sink();
+    const c = sink();
+    const stopA = followTopic("thread:t1", a.value, noopFallback);
+    const stopB = followTopic("shell", b.value, noopFallback);
+    await settle();
+    expect(service.gets()).toBe(1);
+    expect(openHubStreams()).toBe(1);
+    // A second follow on the same topic joins the window stream; it never opens another url path.
+    const stopC = followTopic("thread:t1", c.value, noopFallback);
+    await settle();
+    expect(service.gets()).toBe(1);
+    expect(openHubStreams()).toBe(1);
+    const subscribes = service.posts.filter((post) => post.path.endsWith("/subscribe"));
+    expect(new Set(subscribes.map((post) => String(post.body.topic)))).toEqual(new Set(["thread:t1", "shell"]));
+    // Stopping one of two follows on a shared topic keeps the stream and the topic open; stopping the
+    // last follow of that topic unsubscribes it while the sibling topic keeps the window stream alive.
+    stopC();
+    stopA();
+    await settle();
+    expect(openHubStreams()).toBe(1);
+    const unsubscribes = service.posts.filter((post) => post.path.endsWith("/unsubscribe"));
+    expect(unsubscribes.map((post) => String(post.body.topic))).toEqual(["thread:t1"]);
+    // The last follow closes the single window stream; nothing is reopened and no topic leaks open.
+    stopB();
+    await settle();
+    expect(openHubStreams()).toBe(0);
+    expect(service.gets()).toBe(1);
+    const before = service.posts.length;
+    await settle();
+    expect(service.posts).toHaveLength(before);
+    expect(openHubStreams()).toBe(0);
+  });
+
   it("hands each follow only its own frames, in one batch per chunk, and goes live", async () => {
     const service = standIn();
     const a = sink();
