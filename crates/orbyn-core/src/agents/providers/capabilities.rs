@@ -4,8 +4,8 @@
 //! unknown adapters get a limited row that claims nothing.
 //!
 //! `tested_version` is an **adapter declaration baseline**, keyed by engine + tested_version from
-//! the versions installed and probed in rounds 22–26 (Claude Code 2.1.351/SDK 0.3.321, Codex
-//! 0.178.0, OpenCode 2.5.1, Antigravity 1.5.31, DeepSeek Harness 0.3.0-rc.3). It is not a
+//! the versions installed and probed in rounds 22–30 (Claude Code 2.1.351/SDK 0.3.321, Codex
+//! 0.178.0, OpenCode 2.5.1, Antigravity 1.5.31, DeepSeek Harness 0.3.0-rc.4). It is not a
 //! per-connection or backend-generation claim, and a different installed binary is not thereby
 //! tested. The signed `TestedManifest` remains the compatibility/support source for Claude and
 //! Codex; compatibility warnings can therefore differ from this adapter baseline.
@@ -116,7 +116,7 @@ const CLINE_THINKING: &[(&str, &str)] = &[
     ("xhigh", "Extra High"),
 ];
 
-/// Adapter-declaration baseline from the versions installed and probed in rounds 22–26, keyed
+/// Adapter-declaration baseline from the versions installed and probed in rounds 22–30, keyed
 /// engine + tested_version. This is not a per-connection or backend-generation claim; no other
 /// engine gets a version claim, and the signed `TestedManifest` still governs compatibility
 /// support for Claude and Codex. Update this baseline only with new probe evidence.
@@ -134,10 +134,10 @@ fn tested_version(engine: &str) -> Option<String> {
         "opencode" => Some("2.5.1".to_owned()),
         // Antigravity 1.5.31: real-install ACP/usage probes (rounds 19 and 24); unchanged.
         "antigravity" => Some("1.5.31".to_owned()),
-        // DeepSeek Harness 0.3.0-rc.3 (dsh-v0.3.0-rc.3): candidate pin plus real rc.2→rc.3 upgrade,
-        // rollback and session rehearsal and offline ACP smoke (rounds 22–26). This is the
+        // DeepSeek Harness 0.3.0-rc.4 (dsh-v0.3.0-rc.4): candidate pin plus real rc.3→rc.4 upgrade,
+        // rollback and session rehearsal and offline ACP smoke (rounds 22–30). This is the
         // shipped candidate baseline (`production: null`), not a production qualification.
-        "deepseek" => Some("0.3.0-rc.3".to_owned()),
+        "deepseek" => Some("0.3.0-rc.4".to_owned()),
         _ => None,
     }
 }
@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(antigravity.tested_version.as_deref(), Some("1.5.31"));
         assert!(!antigravity.unverified);
         let deepseek = entry(&matrix, "deepseek");
-        assert_eq!(deepseek.tested_version.as_deref(), Some("0.3.0-rc.3"));
+        assert_eq!(deepseek.tested_version.as_deref(), Some("0.3.0-rc.4"));
         assert_eq!(
             deepseek.tested_version.as_deref(),
             Some(crate::agents::deepseek::runtime::UPSTREAM_VERSION),

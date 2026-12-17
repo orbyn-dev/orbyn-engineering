@@ -16,17 +16,17 @@
   "pins": {
     "candidate": {
       "channel": "candidate",
-      "tag": "dsh-v0.3.0-rc.3",
-      "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
-      "version": "0.3.0-rc.3",
+      "tag": "dsh-v0.3.0-rc.4",
+      "commit": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "version": "0.3.0-rc.4",
       "productionQualified": false,
       "qualifiedAt": null,
       "source": {
         "format": "git-archive-tar.gz",
-        "archivePrefix": "deepseek-harness-181d6850adc0aee018af2e4d66def7f42f23e3be/",
-        "command": "git archive --format=tar.gz --prefix=deepseek-harness-181d6850adc0aee018af2e4d66def7f42f23e3be/ 181d6850adc0aee018af2e4d66def7f42f23e3be",
-        "bytes": 57080596,
-        "sha256": "6ec7c4f67bf1e344082c8c7ddd1126c9ccc605c523713530f7a8712f0b12e85d"
+        "archivePrefix": "deepseek-harness-22a53e17f6b4c38096bfa655da76c46f2f9887b3/",
+        "command": "git archive --format=tar.gz --prefix=deepseek-harness-22a53e17f6b4c38096bfa655da76c46f2f9887b3/ 22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+        "bytes": 57082482,
+        "sha256": "4f3ae18dac90c33240c88646e0be4e5e70f92e442d7ba7f29f704c1fb2157b8b"
       },
       "lockfile": {
         "path": "pnpm-lock.yaml",
@@ -58,11 +58,11 @@
     "production": null
   },
   "upstreamCheck": {
-    "checkedAt": "2026-12-17",
-    "latestTag": "dsh-v0.3.0-rc.3",
-    "latestTagCommit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
-    "latestTagDate": "2026-12-16",
-    "master": "d87fa15ef2c744cab21b4684eb7bd3d882c36a39",
-    "masterDate": "2026-12-16"
+    "checkedAt": "2026-12-18",
+    "latestTag": "dsh-v0.3.0-rc.4",
+    "latestTagCommit": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+    "latestTagDate": "2026-12-17",
+    "master": "9e7a0955611d0ce6ad198b8b750cbb90ee1d120b",
+    "masterDate": "2026-12-17"
   }
 }

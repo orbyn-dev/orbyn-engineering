@@ -228,5 +228,5 @@ test("the pin verifier accepts a matching clean clone and refuses drift", (t) =>
 test("the repository pin parses with its active candidate", () => {
   const { active, name } = readPin(PIN_PATH);
   assert.equal(name, "candidate");
-  assert.equal(active.tag, "dsh-v0.3.0-rc.3");
+  assert.equal(active.tag, "dsh-v0.3.0-rc.4");
 });

@@ -54,8 +54,8 @@ the pin, smoke, SBOM and workflow-guard tests (`scripts/deepseek/*.test.mjs`).
   enforce it. The remaining release-acceptance items (live authenticated turn, Windows
   x64/arm64, macOS x64, signed/notarized bundle, clean-machine packaged-app
   install/update + Repair/update UI, production qualification) are tracked on #3534.
-- **Release-acceptance rehearsal (remote-verified, Linux x64, rc.3):** on a remote Linux
-  x64 host against the real rc.3 stage and a current-`main` `orbynd`: offline runtime
+- **Release-acceptance rehearsal (remote-verified, Linux x64, rc.4):** on a remote Linux
+  x64 host against the real rc.4 stage and the rc.4-pin `orbynd` from this upgrade: offline runtime
   init and ACP session create/list/resume passed with a stripped `PATH` (no `dsh`,
   `node`, `npm`, `pnpm` or `git` available to the runtime; the bundled runtime and ACP
   invoked no external tool, and the service's optional git-backed workspace/library
@@ -65,7 +65,11 @@ the pin, smoke, SBOM and workflow-guard tests (`scripts/deepseek/*.test.mjs`).
   (`NOTICE.md`) or missing (`node/LICENSE`) runtime file reported `runtime_installed`
   failed with `repair`/`recheck`, other providers stayed listed and responsive,
   `installs` was empty and `POST install` answered `422 update_unavailable`, with no
-  external runtime or installer invoked. Still unverified: a live authenticated turn,
+  external runtime or installer invoked. A swap-and-rollback run on the same host upgraded
+  one data folder from rc.3 to rc.4: rc.4 readiness/state (`active: rc.4`, `previous: rc.3`,
+  profile backup), pre-existing session files unchanged, both sessions listed/resumed
+  under rc.4, post-upgrade overlay preserved, and rollback restored rc.3, the overlay and
+  both sessions. Still unverified: a live authenticated turn,
   Windows, macOS x64, a signed/notarized bundle, clean-machine packaged-app
   install/update, and production-pin qualification.
 
