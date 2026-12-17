@@ -7,11 +7,13 @@
 mod atomic;
 mod claude;
 mod codex;
+mod codex_admin;
+mod locks;
 mod paths;
 mod service;
 mod snapshot;
 
-pub(crate) use paths::ConfigPaths;
+pub(crate) use paths::{CodexAdminPaths, ConfigPaths};
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -77,6 +79,16 @@ pub(crate) struct ProfilePlan {
     pub orbyn_defaults: BTreeMap<String, String>,
     /// Claude's managed policy settings file, when one can exist on this platform.
     pub managed_policy: Option<std::path::PathBuf>,
+    /// Local Codex admin requirement files to read (Codex only).
+    pub admin: Option<CodexAdminPaths>,
+    /// True when this profile is the shared Codex config (base engine or a fallback).
+    pub shared: bool,
+    /// Shared-config warning shown on the view, when one applies.
+    pub shared_warning: Option<String>,
+    /// Whole-file read-only reason not caused by admin locks (for example shared fallback).
+    pub forced_read_only: Option<String>,
+    /// Plain note about the profile scope (for example an isolated instance home).
+    pub scope_note: Option<String>,
     /// Orbyn's private data folder; prior-version snapshots live under it.
     pub data_dir: std::path::PathBuf,
 }
@@ -91,11 +103,13 @@ struct Snapshot {
     preserved_fields: usize,
     locks: BTreeMap<String, String>,
     locks_unknown: bool,
+    lock_source: Option<String>,
+    read_only_reason: Option<String>,
     notes: Vec<String>,
 }
 
 enum Resolution {
-    Supported(ProfilePlan),
+    Supported(Box<ProfilePlan>),
     Unsupported(Box<ProviderConfigView>),
 }
 
@@ -126,6 +140,10 @@ fn unsupported_view(
         preserved_fields: 0,
         unsupported: Some(unsupported),
         locks_unknown: false,
+        shared: false,
+        shared_warning: None,
+        read_only: false,
+        read_only_reason: None,
         applies: AppliesTiming::Restart,
         notes,
         previous: None,
@@ -136,6 +154,11 @@ fn read_snapshot(plan: &ProfilePlan, raw: &RawProfile) -> std::result::Result<Sn
     match plan.kind {
         AdapterKind::CodexToml => {
             let codex = codex::snapshot(&raw.bytes)?;
+            let admin = plan
+                .admin
+                .as_ref()
+                .map(codex_admin::read_admin)
+                .unwrap_or_default();
             let mut notes = Vec::new();
             if let Some(name) = &codex.active_profile {
                 notes.push(format!(
@@ -146,17 +169,28 @@ fn read_snapshot(plan: &ProfilePlan, raw: &RawProfile) -> std::result::Result<Sn
                 notes.push("The profile does not exist yet; saving a value creates it.".to_owned());
             }
             notes.push(
-                "Comments and unknown fields are preserved. Other Codex configuration, including environment variables and managed requirements, is not shown."
+                "Comments and unknown fields are preserved. Other Codex configuration, including environment variables, is not shown."
                     .to_owned(),
             );
+            notes.extend(admin.notes);
+            if let Some(note) = &plan.scope_note {
+                notes.push(note.clone());
+            }
+            let read_only_reason = if admin.unknown {
+                Some(codex_admin::UNREADABLE_REASON.to_owned())
+            } else {
+                plan.forced_read_only.clone()
+            };
             Ok(Snapshot {
                 active_profile: codex.active_profile,
                 base: codex.base,
                 profile: codex.profile,
                 profile_overrides: codex.profile_overrides,
                 preserved_fields: codex.preserved_fields,
-                locks: BTreeMap::new(),
-                locks_unknown: false,
+                locks: admin.locks,
+                locks_unknown: admin.unknown,
+                lock_source: Some(codex_admin::LOCK_SOURCE.to_owned()),
+                read_only_reason,
                 notes,
             })
         }
@@ -191,6 +225,11 @@ fn read_snapshot(plan: &ProfilePlan, raw: &RawProfile) -> std::result::Result<Sn
                 preserved_fields: settings.preserved_fields,
                 locks: managed.values,
                 locks_unknown: managed.unknown,
+                lock_source: Some("Claude managed policy settings".to_owned()),
+                read_only_reason: managed.unknown.then(|| {
+                    "Claude managed policy settings exist but could not be read, so Orbyn cannot tell whether they lock these values. Edits are refused until they can be read."
+                        .to_owned()
+                }),
                 notes,
             })
         }
@@ -206,7 +245,7 @@ fn layer_of(
     if let Some(locked) = snapshot.locks.get(key) {
         layers.push((
             ConfigValueSource::ManagedPolicy,
-            Some("Claude managed policy settings".to_owned()),
+            snapshot.lock_source.clone(),
             locked.clone(),
         ));
     }
@@ -234,11 +273,12 @@ fn layer_of(
 fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> ProviderConfigView {
     let managed = plan.kind.managed_keys();
     let locks_unknown = snapshot.locks_unknown;
+    let read_only = locks_unknown || snapshot.read_only_reason.is_some();
     let managed_keys: Vec<ConfigManagedKey> = managed
         .iter()
         .cloned()
         .map(|mut key| {
-            if locks_unknown || snapshot.locks.contains_key(&key.key) {
+            if read_only || snapshot.locks.contains_key(&key.key) {
                 key.editable = false;
             }
             key
@@ -272,7 +312,12 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
                 profile: snapshot.profile.get(&managed.key).cloned(),
                 profile_base: snapshot.base.get(&managed.key).cloned(),
                 locked_value: lock.cloned(),
-                locked_by: lock.map(|_| "Claude managed policy settings".to_owned()),
+                locked_by: lock.map(|_| {
+                    snapshot
+                        .lock_source
+                        .clone()
+                        .unwrap_or_else(|| "Managed policy".to_owned())
+                }),
                 overridden,
             }
         })
@@ -291,6 +336,10 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
         preserved_fields: snapshot.preserved_fields,
         unsupported: None,
         locks_unknown,
+        shared: plan.shared,
+        shared_warning: plan.shared_warning.clone(),
+        read_only,
+        read_only_reason: snapshot.read_only_reason.clone(),
         applies: AppliesTiming::Restart,
         notes: snapshot.notes.clone(),
         previous: snapshot::previous_metadata(plan, &raw.generation),
@@ -373,27 +422,6 @@ fn normalize_edits(
     Ok(out)
 }
 
-fn check_locks(snapshot: &Snapshot, edits: &BTreeMap<String, Option<String>>) -> Result<()> {
-    if snapshot.locks_unknown && !edits.is_empty() {
-        return Err(refused(
-            409,
-            "config_locks_unknown",
-            "Claude managed policy settings exist but could not be read, so Orbyn cannot tell whether they lock these values. Nothing was changed."
-                .to_owned(),
-            Value::Null,
-        ));
-    }
-    if let Some(key) = edits.keys().find(|key| snapshot.locks.contains_key(*key)) {
-        return Err(refused(
-            409,
-            "config_locked",
-            format!("Claude managed policy settings lock `{key}`. Orbyn cannot change it here."),
-            serde_json::json!({ "key": key, "locked_by": "Claude managed policy settings" }),
-        ));
-    }
-    Ok(())
-}
-
 fn changes_for(
     plan: &ProfilePlan,
     snapshot: &Snapshot,
@@ -461,7 +489,7 @@ impl ProfilePlan {
         let _guard = atomic::lock_writes();
         let (raw, snapshot) = self.state()?;
         let edits = normalize_edits(self.kind, &request.edits, request.reset)?;
-        check_locks(&snapshot, &edits)?;
+        locks::check_locks(&snapshot, &edits)?;
         let changes = changes_for(self, &snapshot, &edits);
         Ok(ProviderConfigPreview {
             config: build_view(self, &raw, &snapshot),
@@ -485,7 +513,7 @@ impl ProfilePlan {
             return Err(conflict(&raw.generation, expected_generation));
         }
         let edits = normalize_edits(self.kind, edits, reset)?;
-        check_locks(&snapshot, &edits)?;
+        locks::check_locks(&snapshot, &edits)?;
         let changes = changes_for(self, &snapshot, &edits);
         if changes.is_empty() {
             return Ok(ProviderConfigApplyResult {
@@ -536,6 +564,10 @@ impl ProfilePlan {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "admin_tests.rs"]
+mod admin_tests;
 
 #[cfg(test)]
 #[path = "restore_tests.rs"]

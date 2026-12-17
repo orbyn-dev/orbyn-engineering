@@ -354,7 +354,7 @@ fn shadow_home_isolates_private_files_links_shared_state_and_keeps_busy_locks() 
         std::fs::symlink_metadata(shadow.join("config.toml"))
             .unwrap()
             .file_type()
-            .is_symlink()
+            .is_file()
     );
     assert!(
         !std::fs::symlink_metadata(&busy_locks)

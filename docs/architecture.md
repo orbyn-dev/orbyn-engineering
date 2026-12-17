@@ -578,6 +578,34 @@ profile's value. Claude's managed policy settings file, when present at its docu
 platform path, locks the values it sets; an unreadable policy makes locks unknown and
 edits are refused rather than guessed at.
 
+**Codex admin requirements and isolated homes.** Named Codex connections already run with
+their own `CODEX_HOME` shadow home (`<data_dir>/codex-homes/<instance>`); its `config.toml`
+is now seeded once from the shared profile and kept private, so an instance's config
+ownership edits only that instance's file while the base `codex` engine still edits the
+shared `$CODEX_HOME/config.toml`. If an instance's shadow home cannot be materialized, Orbyn
+reports the shared file read-only (`shared: true`, `shared_warning`, `read_only: true`,
+`read_only_reason`, and `409 config_read_only` on an edit or restore) and never silently
+edits the shared profile. Local Codex admin files are read for lock state: the system
+`requirements.toml` (`/etc/codex/requirements.toml` on Unix including macOS;
+`%ProgramData%\OpenAI\Codex\requirements.toml` on Windows) and legacy `managed_config.toml`
+(`/etc/codex/managed_config.toml`; Windows ProgramData). `$CODEX_HOME/requirements.toml` is not
+an admin path Codex reads, and cloud-managed Agent Security requirements and macOS MDM
+(`com.openai.codex` `requirements_toml_base64`) are not read by this service. A local admin
+file that directly sets `model` or `model_reasoning_effort` is refused conservatively as a
+lock (`editable: false`, `locked_value`, `locked_by: "Codex admin requirements"`, `409
+config_locked`); documented `[models.new_thread]` model/effort values and legacy
+`managed_config.toml` values are managed defaults, not locks, because explicit profile
+values override them, and are surfaced as notes. `model_provider`/`model_catalog_json`
+admin constraints are noted, not treated as locks on Orbyn's two keys. An admin file present
+but unreadable or invalid sets `locks_unknown: true`, `read_only: true` with
+`read_only_reason`, disables every managed key and refuses edits and restores with `409
+config_locks_unknown` (and `409 config_read_only` when the shared fallback is read-only).
+`ProviderConfigView` carries `shared`, `shared_warning`, `read_only` and `read_only_reason`;
+base Codex reports `shared: true` with a warning that edits affect other Codex connections,
+while an isolated instance reports `shared: false` and a note that edits do not affect the
+shared config or other connections. Reading an instance view may initialize its shadow home
+(copying the shared profile once; the shared file is not modified).
+
 Preview (`POST /api/engines/{id}/config/preview`, Local) validates and diffs without
 writing. A write (`PUT /api/engines/{id}/config`) must present the `generation` it read.
 Orbyn re-reads the file, refuses a changed one with `409 config_conflict` and writes
@@ -611,8 +639,9 @@ version. The body is `{expected_generation}`: the file is re-read and a changed 
 is `409 config_conflict` with nothing written; a missing or expired snapshot is `404
 no_previous_version`; a corrupt, tampered, over-sized or foreign snapshot is `422
 previous_unreadable` and is removed. The restored text is parsed and checked against the
-current managed policy — a locked key restored to a different value is `409 config_locked`,
-an unreadable policy is `409 config_locks_unknown` — then written with the same atomic
+current locks (Claude managed policy or Codex admin requirements) — a locked key restored to
+a different value is `409 config_locked`, an unreadable policy is `409 config_locks_unknown`,
+and a read-only shared fallback is `409 config_read_only` — then written with the same atomic
 write/verify/rollback and symlink/limit refusals as an edit. On success the snapshot is
 consumed and the answer is a `ProviderConfigApplyResult` with `changes`, `prior_generation`
 and the restored generation (a content hash, so it changes back with the content). The

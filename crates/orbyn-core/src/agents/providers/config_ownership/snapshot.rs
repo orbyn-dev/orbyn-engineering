@@ -273,24 +273,29 @@ fn restored_changes(plan: &ProfilePlan, before: &Snapshot, after: &Snapshot) -> 
 /// A restored file may not silently override a managed policy lock that changed since the
 /// snapshot was taken. A locked key absent from the restored file stays governed by the lock.
 fn check_restored_locks(current: &Snapshot, restored: &Snapshot) -> Result<()> {
-    if current.locks_unknown {
+    if let Some(reason) = &current.read_only_reason {
+        let code = if current.locks_unknown {
+            "config_locks_unknown"
+        } else {
+            "config_read_only"
+        };
         return Err(refused(
             409,
-            "config_locks_unknown",
-            "Claude managed policy settings exist but could not be read, so Orbyn cannot tell whether they lock the restored values. Nothing was restored."
-                .to_owned(),
+            code,
+            format!("{reason} Nothing was restored."),
             Value::Null,
         ));
     }
     for (key, locked) in &current.locks {
         if file_value(restored, key).is_some_and(|value| value != *locked) {
+            let source = current.lock_source.as_deref().unwrap_or("A managed policy");
             return Err(refused(
                 409,
                 "config_locked",
                 format!(
-                    "Claude managed policy settings lock `{key}`. Orbyn cannot restore a different value for it here."
+                    "{source} lock `{key}`. Orbyn cannot restore a different value for it here."
                 ),
-                json!({ "key": key, "locked_by": "Claude managed policy settings" }),
+                json!({ "key": key, "locked_by": source }),
             ));
         }
     }

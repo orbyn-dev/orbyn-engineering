@@ -11,6 +11,13 @@ pub(crate) struct ConfigPaths {
     pub provider_home: Option<PathBuf>,
 }
 
+/// Local admin files Codex may read for enforced requirements or legacy managed defaults.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CodexAdminPaths {
+    pub requirements: Option<PathBuf>,
+    pub legacy_managed: Option<PathBuf>,
+}
+
 impl ConfigPaths {
     /// The shared Codex home: `$CODEX_HOME`, else the person's `~/.codex`, matching the Codex driver.
     pub(crate) fn codex_home(&self) -> Option<PathBuf> {
@@ -26,9 +33,37 @@ impl ConfigPaths {
             .map(|home| home.join(".codex"))
     }
 
-    /// The Codex profile file. Codex instances reach it through their shadow home symlink.
-    pub(crate) fn codex_config(&self) -> Option<PathBuf> {
-        self.codex_home().map(|home| home.join("config.toml"))
+    /// The local Codex admin requirements files, when the platform has documented paths.
+    /// Tests set `provider_home` so this reads `<provider_home>/codex-requirements.toml` and
+    /// `<provider_home>/codex-managed-config.toml`. Cloud-managed Agent Security requirements
+    /// and macOS MDM (`com.openai.codex`) are not local files and are not read here.
+    pub(crate) fn codex_admin_paths(&self) -> CodexAdminPaths {
+        if let Some(home) = &self.provider_home {
+            return CodexAdminPaths {
+                requirements: Some(home.join("codex-requirements.toml")),
+                legacy_managed: Some(home.join("codex-managed-config.toml")),
+            };
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let root = std::env::var_os("ProgramData")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
+                .join("OpenAI")
+                .join("Codex");
+            CodexAdminPaths {
+                requirements: Some(root.join("requirements.toml")),
+                legacy_managed: Some(root.join("managed_config.toml")),
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let root = PathBuf::from("/etc/codex");
+            CodexAdminPaths {
+                requirements: Some(root.join("requirements.toml")),
+                legacy_managed: Some(root.join("managed_config.toml")),
+            }
+        }
     }
 
     /// The Claude user settings file: an explicit `config_dir`, else `$CLAUDE_CONFIG_DIR`,
@@ -141,7 +176,10 @@ mod tests {
         let paths = ConfigPaths {
             provider_home: Some(home.clone()),
         };
-        assert_eq!(paths.codex_config(), Some(home.join(".codex/config.toml")));
+        assert_eq!(
+            paths.codex_home().map(|home| home.join("config.toml")),
+            Some(home.join(".codex/config.toml"))
+        );
         assert_eq!(
             paths.claude_settings(None),
             Some(home.join(".claude/settings.json"))

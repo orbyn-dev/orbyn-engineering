@@ -20,7 +20,7 @@ const MAX_ARCHIVE_ENTRIES: usize = 10_000;
 const BUNDLED: &str = "openai-bundled";
 const CODEX_VER: &str = "0.166.0";
 const SHARED_DIRS: &str = "sessions archived_sessions sqlite shell_snapshots worktrees skills plugins cache logs mcp-oauth-locks thread-writer-locks";
-const SHADOW_LOCAL: &[&str] = &["log", "memories", "tmp", ".DS_Store", ".tmp"];
+const SHADOW_LOCAL: &[&str] = &["log", "memories", "tmp", ".DS_Store", ".tmp", "config.toml"];
 const REPLACEABLE: &[&str] = &[
     "mcp-oauth-locks",
     "thread-writer-locks",
@@ -151,6 +151,30 @@ pub fn materialize_shadow_home(shared: &Path, shadow: &Path) -> Result<()> {
         {
             remove_link(&e.path())?;
         }
+    }
+    // An instance's config.toml is its own, never a link to the shared profile: seed it once
+    // from the shared file (or migrate an older symlink into a private copy), then leave it
+    // alone. Changing the shared config later must not change this instance.
+    let shared_config = shared.join("config.toml");
+    let shadow_config = shadow.join("config.toml");
+    match std::fs::symlink_metadata(&shadow_config) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            let bytes = std::fs::read(&shadow_config)
+                .or_else(|_| std::fs::read(&shared_config))
+                .unwrap_or_default();
+            remove_link(&shadow_config)?;
+            if !bytes.is_empty() || shared_config.exists() {
+                crate::util::write_private_atomic(&shadow_config, &bytes)?;
+            }
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if shared_config.exists() {
+                let bytes = std::fs::read(&shared_config)?;
+                crate::util::write_private_atomic(&shadow_config, &bytes)?;
+            }
+        }
+        Err(error) => return Err(error.into()),
     }
     for n in entries {
         ensure_symlink(&shared.join(&n), &shadow.join(&n), &n)?;
@@ -530,6 +554,11 @@ mod tests {
         materialize_shadow_home(&shared, &shadow).unwrap();
         assert!(!shadow.join("models_cache.json").exists() && !shadow.join("log").exists());
         assert!(std::fs::symlink_metadata(shadow.join("sessions")).unwrap().file_type().is_symlink());
+        assert!(std::fs::symlink_metadata(shadow.join("config.toml")).unwrap().file_type().is_file());
+        assert_eq!(std::fs::read_to_string(shadow.join("config.toml")).unwrap(), "daybreak = true\n");
+        std::fs::write(shared.join("config.toml"), "daybreak = false\n").unwrap();
+        materialize_shadow_home(&shared, &shadow).unwrap();
+        assert_eq!(std::fs::read_to_string(shadow.join("config.toml")).unwrap(), "daybreak = true\n");
         assert!(shadow.join(".tmp/bundled-marketplaces/openai-bundled").exists());
         assert!(codex_home_launch_args(&shadow)[1].to_string_lossy().contains("marketplaces.openai-bundled.source="));
         let bin = format!("bin/{}", exe_name());
@@ -540,5 +569,26 @@ mod tests {
         assert!(run("00", &good).is_err() && run(&hex(&Sha256::digest(&evil)), &evil).is_err() && run(&hex(&Sha256::digest(&lnk)), &lnk).is_err());
         assert_eq!(run(&hex(&Sha256::digest(&good)), &good).unwrap().source, "managed");
         assert!(resolve_managed_executable(dir.path()).unwrap().1.ends_with(exe_name()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shadow_home_migrates_an_old_config_symlink_into_a_private_copy() {
+        let dir = crate::testing::TempDir::new();
+        let (shared, shadow) = (dir.path().join("shared"), shadow_home_dir(dir.path(), "work"));
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::write(shared.join("config.toml"), "model = \"shared-model\"\n").unwrap();
+        std::fs::create_dir_all(&shadow).unwrap();
+        std::os::unix::fs::symlink(shared.join("config.toml"), shadow.join("config.toml")).unwrap();
+        materialize_shadow_home(&shared, &shadow).unwrap();
+        assert!(std::fs::symlink_metadata(shadow.join("config.toml")).unwrap().file_type().is_file());
+        assert_eq!(std::fs::read_to_string(shadow.join("config.toml")).unwrap(), "model = \"shared-model\"\n");
+        std::fs::write(shared.join("config.toml"), "model = \"changed\"\n").unwrap();
+        materialize_shadow_home(&shared, &shadow).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(shadow.join("config.toml")).unwrap(),
+            "model = \"shared-model\"\n",
+            "the migrated copy stays isolated from later shared edits"
+        );
     }
 }
