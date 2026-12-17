@@ -70,7 +70,8 @@
         "silent": true
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "nsis-hooks/deterministic.nsh"
       }
     }
   },

@@ -67,3 +67,39 @@ test("the release workflow keeps the bundled runtime outside build/ so prepare-b
   );
   assert.ok(release.includes("mkdir -p deepseek-runtime-build"), "the outside-build runtime directory is created before writing");
 });
+
+test("the release workflow pins app binaries and packaging metadata for two same-head runs", () => {
+  const nsis = read("desktop", "src-tauri", "tauri.conf.json");
+  assert.ok(nsis.includes('"installerHooks": "nsis-hooks/deterministic.nsh"'), "NSIS uses the deterministic hook");
+  assert.ok(
+    read("desktop", "nsis-hooks", "deterministic.nsh").includes("SetDateSave off"),
+    "NSIS does not embed input mtimes",
+  );
+  assert.equal(
+    (release.match(/ORBYN_SOURCE_REVISION: \$\{\{ github\.sha \}\}/g) ?? []).length,
+    2,
+    "both package jobs embed github.sha",
+  );
+  assert.equal(
+    (release.match(/SOURCE_DATE_EPOCH: "315532800"/g) ?? []).length,
+    2,
+    "both package jobs fix the build epoch",
+  );
+  assert.ok(
+    release.includes('RUSTFLAGS: "-C link-arg=/Brepro -C target-feature=+crt-static"'),
+    "Windows links with deterministic PE timestamps and PDB GUIDs and keeps its static C runtime",
+  );
+  assert.ok(
+    read("scripts", "prepare-bundle.mjs").includes('inherited.includes("+crt-static")'),
+    "prepare-bundle does not repeat the static C runtime flag from the release job",
+  );
+  assert.ok(release.includes('RUSTFLAGS: "-C link-arg=-Wl,-no_uuid"'), "macOS links without an LC_UUID");
+  assert.ok(release.includes("node scripts/release/pin-mtimes.mjs"), "the updater archive pins app mtimes");
+  assert.ok(release.includes("gzip -n"), "the updater archive has no gzip timestamp");
+  const dmg = read("scripts", "pack-macos-dmg.sh");
+  assert.ok(dmg.includes("pin-mtimes.mjs"), "the DMG pins staged mtimes");
+  assert.ok(dmg.includes("-fs HFS+"), "the DMG uses the same filesystem");
+  const cli = read("scripts", "pack-cli.mjs");
+  assert.ok(cli.includes("writeRuntimeArchive"), "the CLI archive uses the deterministic writer");
+  assert.ok(!cli.includes('"-czf"'), "the CLI archive no longer uses tar -czf");
+});
