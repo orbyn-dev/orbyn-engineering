@@ -17,7 +17,7 @@ use crate::error::{CoreError, Result};
 /// The reason a removed queued message is marked declined with. It is also the idempotency key:
 /// deleting that same already-removed message again returns the same declined record without
 /// touching the queue or any worker run.
-pub(crate) const REMOVED_BEFORE_START: &str = "Removed before it started.";
+pub(crate) const REMOVED_BEFORE_START: &str = orbyn_contracts::DIRECT_REMOVED_BEFORE_START_REASON;
 
 impl Core {
     /// Edits the prompt of one queued direct message while its queue item is still waiting.

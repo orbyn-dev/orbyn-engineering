@@ -2,7 +2,10 @@
 //! acknowledgment moved it to. Text is never stored here.
 
 use orbyn_contracts::{
-    DirectBotAction, DirectBotAttachment, DirectBotMessage, DirectBotMessageStatus,
+    DIRECT_NOT_DISPATCHED_PREFIX, DIRECT_REASON_CODE_NOT_DISPATCHED,
+    DIRECT_REASON_CODE_REMOVED_BEFORE_START, DIRECT_REASON_CODE_RUN_UNCONFIRMED,
+    DIRECT_REMOVED_BEFORE_START_REASON, DIRECT_RUN_UNCONFIRMED_REASON, DirectBotAction,
+    DirectBotAttachment, DirectBotMessage, DirectBotMessageStatus,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -80,6 +83,9 @@ fn row(row: &Row<'_>) -> rusqlite::Result<DirectBotMessage> {
     let attachments_raw: String = row.get("attachments")?;
     let attachments: Vec<DirectBotAttachment> =
         serde_json::from_str(&attachments_raw).unwrap_or_default();
+    let status = parse_status(&status)?;
+    let reason: Option<String> = row.get("reason")?;
+    let reason_code = direct_reason_code(&status, reason.as_deref()).map(str::to_owned);
     Ok(DirectBotMessage {
         attachments,
         id: row.get("id")?,
@@ -88,14 +94,41 @@ fn row(row: &Row<'_>) -> rusqlite::Result<DirectBotMessage> {
         bot_id: row.get("bot_id")?,
         client_message_id: row.get("client_message_id")?,
         action: parse_action(&action)?,
-        status: parse_status(&status)?,
+        status,
         queued_text: None,
         task_id: row.get("task_id")?,
         worker_thread_id: row.get("worker_thread_id")?,
-        reason: row.get("reason")?,
+        reason,
+        reason_code,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })
+}
+
+/// The stable code for a direct message, derived from the durable acknowledgement it stored —
+/// never persisted, so no migration is needed. Only the three known terminal failures carry a
+/// code; free-form acquire/setup failures, stop/archive/restart settlements, every other row and
+/// legacy rows whose reason is none of these exact cases stay `None`.
+fn direct_reason_code(
+    status: &DirectBotMessageStatus,
+    reason: Option<&str>,
+) -> Option<&'static str> {
+    match status {
+        DirectBotMessageStatus::Declined => {
+            let reason = reason?;
+            if reason == DIRECT_REMOVED_BEFORE_START_REASON {
+                Some(DIRECT_REASON_CODE_REMOVED_BEFORE_START)
+            } else if reason.starts_with(DIRECT_NOT_DISPATCHED_PREFIX) {
+                Some(DIRECT_REASON_CODE_NOT_DISPATCHED)
+            } else {
+                None
+            }
+        }
+        DirectBotMessageStatus::Uncertain if reason == Some(DIRECT_RUN_UNCONFIRMED_REASON) => {
+            Some(DIRECT_REASON_CODE_RUN_UNCONFIRMED)
+        }
+        _ => None,
+    }
 }
 
 const COLUMNS: &str = "id, parent_thread_id, project_id, bot_id, client_message_id, action, status, task_id, worker_thread_id, reason, created_at, updated_at, attachments";

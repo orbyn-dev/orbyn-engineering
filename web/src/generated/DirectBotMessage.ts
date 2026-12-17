@@ -21,4 +21,13 @@ thread_id: string, project_id: string, bot_id: string, client_message_id: string
  * item is active or the message is accepted, delivered, declined or uncertain. Read from the
  * queue, never stored in this record.
  */
-queued_text?: string | null, task_id?: string | null, worker_thread_id?: string | null, reason?: string | null, created_at: string, updated_at: string, };
+queued_text?: string | null, task_id?: string | null, worker_thread_id?: string | null, reason?: string | null, 
+/**
+ * Stable machine-readable code for the three known terminal failure cases, derived from the
+ * durable `status` and `reason` (never stored, so legacy rows need no migration):
+ * `not_dispatched` (dispatch failed before enqueue), `run_unconfirmed` (run admission was
+ * not confirmed) or `removed_before_start` (removed while waiting). Absent for free-form
+ * acquire/setup failures, stop/stop-all/archive/restart settlements, every other row, and
+ * legacy rows whose reason is not one of the three known cases.
+ */
+reason_code?: string | null, created_at: string, updated_at: string, };

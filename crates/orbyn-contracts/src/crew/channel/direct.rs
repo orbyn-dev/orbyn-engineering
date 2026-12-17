@@ -15,6 +15,23 @@ use ts_rs::TS;
 
 use super::state::DelegatedBotSummary;
 
+/// Stable reason code for a direct message that failed before it was dispatched: `Declined` with
+/// a `reason` starting [`DIRECT_NOT_DISPATCHED_PREFIX`]. Free-form failures before dispatch
+/// (for example an acquire or setup failure) carry no code.
+pub const DIRECT_REASON_CODE_NOT_DISPATCHED: &str = "not_dispatched";
+/// Stable reason code for a run whose admission was not confirmed: `Uncertain` with the exact
+/// reason [`DIRECT_RUN_UNCONFIRMED_REASON`]. Other stop/restart `Uncertain` rows carry no code.
+pub const DIRECT_REASON_CODE_RUN_UNCONFIRMED: &str = "run_unconfirmed";
+/// Stable reason code for a queued message removed before it started: `Declined` with the
+/// exact reason [`DIRECT_REMOVED_BEFORE_START_REASON`].
+pub const DIRECT_REASON_CODE_REMOVED_BEFORE_START: &str = "removed_before_start";
+/// The exact prefix of the reason recorded when a direct message could not be dispatched.
+pub const DIRECT_NOT_DISPATCHED_PREFIX: &str = "The message was not dispatched: ";
+/// The exact reason recorded when the bot session did not confirm the run.
+pub const DIRECT_RUN_UNCONFIRMED_REASON: &str = "The bot session did not confirm the run.";
+/// The exact reason recorded when a queued message is removed before it starts.
+pub const DIRECT_REMOVED_BEFORE_START_REASON: &str = "Removed before it started.";
+
 wire_enum! {
 /// What a direct message to a bot's own conversation was acknowledged as.
 #[derive(Default)]
@@ -136,6 +153,15 @@ pub struct DirectBotMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub reason: Option<String>,
+    /// Stable machine-readable code for the three known terminal failure cases, derived from the
+    /// durable `status` and `reason` (never stored, so legacy rows need no migration):
+    /// `not_dispatched` (dispatch failed before enqueue), `run_unconfirmed` (run admission was
+    /// not confirmed) or `removed_before_start` (removed while waiting). Absent for free-form
+    /// acquire/setup failures, stop/stop-all/archive/restart settlements, every other row, and
+    /// legacy rows whose reason is not one of the three known cases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub reason_code: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
