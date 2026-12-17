@@ -410,6 +410,21 @@ transport failure, and shows a retryable discovery error. A later refresh owns
 its result: an older response or failure cannot overwrite it. These caches stay
 in process memory; this does not add a hosted manifest or a cache across restarts.
 
+**Model context and tool capability (only where reported).** `ModelInfo` carries
+`context_window` (positive tokens) and `supports_tools` (yes/no) only when the provider's
+model catalog reports them; absent is unknown and is never guessed or hard-coded. Pi's
+`get_available_models` inventory reports `contextWindow` and `input`: its host catalog
+forwards them to `context_window` and `input_modalities`, while Pi reports no tools
+capability so `supports_tools` stays absent. OpenCode's native host `models` RPC reports
+per-model `limit.context`, `capabilities.tools` and `capabilities.input`: those fill
+`context_window`, `supports_tools` and `input_modalities` for OpenCode connections that use
+the native host, with `provider/id` ids and variant ids as effort values; when that host
+cannot answer, the existing ACP list is used and the fields stay absent. Codex `model/list`,
+Claude `supportedModels`, Muse, Cursor `/v1/models`, Antigravity/Kiro/ACP lists (efforts
+only) and the base OpenCode ACP path do not report these fields, so they stay absent and
+Settings shows Unknown / Tools not reported. Runtime usage `contextWindow` figures are not
+model-catalog limits and are never copied here.
+
 **Per-account favourites.** `EngineModels.favorites` lists the saved favourite model IDs for
 the requested engine or connection (base engine or named provider instance), in saved order;
 it is always present and `[]` means none. `GET /api/engines/:id/models/favorites` reads the

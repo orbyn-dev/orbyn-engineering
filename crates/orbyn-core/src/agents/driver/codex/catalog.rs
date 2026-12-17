@@ -87,6 +87,8 @@ pub(super) fn parse_model(value: &Value) -> Option<ModelInfo> {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect(),
+        context_window: None,
+        supports_tools: None,
         upgrade: text(value, "upgrade"),
         id,
     })

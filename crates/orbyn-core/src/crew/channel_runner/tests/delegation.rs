@@ -169,6 +169,8 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
         custom: false,
         options: Vec::new(),
         input_modalities: vec!["text".into()],
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
     };
     chief_model

@@ -270,6 +270,8 @@ impl Core {
                     custom: true,
                     options: Vec::new(),
                     input_modalities: Vec::new(),
+                    context_window: None,
+                    supports_tools: None,
                     upgrade: None,
                 });
             }

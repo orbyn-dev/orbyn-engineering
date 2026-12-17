@@ -263,6 +263,8 @@ pub(crate) fn parse_kiro_model_list(stdout: &str) -> Option<Vec<ModelInfo>> {
                 custom: false,
                 options: kiro_effort_option(id).into_iter().collect(),
                 input_modalities: Vec::new(),
+                context_window: None,
+                supports_tools: None,
                 upgrade: None,
             })
         })

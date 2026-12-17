@@ -434,6 +434,8 @@ pub(crate) fn build_fx_model_catalog(probe: &FxFullProbe) -> ModelCatalog {
         custom: false,
         options: fx_effort_option(eff).into_iter().collect(),
         input_modalities: Vec::new(),
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
     };
     let def = probe.default_model_label.as_deref();

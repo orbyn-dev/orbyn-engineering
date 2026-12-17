@@ -92,6 +92,8 @@ async fn start_result_error_refuses_unsupported_effort_and_drains_follow_up_queu
             ],
         }],
         input_modalities: vec!["text".into()],
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
     };
     let core = stub_core(&dir, vec![model]);
@@ -318,6 +320,8 @@ async fn stale_saved_selection_model_is_refused_not_silently_defaulted() {
         custom: false,
         options: vec![],
         input_modalities: vec!["text".into()],
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
     };
     let core = stub_core(&dir, vec![model]);

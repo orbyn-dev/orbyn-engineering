@@ -357,6 +357,13 @@ impl EngineDriver for HostDriver {
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
+        // OpenCode's native host lists real per-model limits and tool capability; an
+        // unsupported, failed or empty host answer falls through to the existing ACP list.
+        if self.pool.family == "opencode" {
+            if let Ok(Some(catalog)) = muse_opencode::opencode_models(self).await {
+                return Ok(Some(catalog));
+            }
+        }
         if self.pool.family == "muse" {
             return muse_opencode::muse_models(self).await;
         }

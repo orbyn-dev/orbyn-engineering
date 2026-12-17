@@ -47,6 +47,16 @@ pub struct ModelInfo {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub input_modalities: Vec<String>,
+    /// Context window in tokens when the provider reports a per-model limit; absent is
+    /// unknown and is never guessed from another model or from runtime usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub context_window: Option<u64>,
+    /// Whether the provider reports that this model supports tools. Absent means not
+    /// reported, not a no.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub supports_tools: Option<bool>,
     /// The model the engine suggests moving to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
