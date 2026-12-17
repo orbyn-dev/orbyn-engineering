@@ -10,6 +10,7 @@
 
 mod checkout;
 pub(crate) mod checkpoint;
+pub(crate) mod context_restore;
 mod delegate;
 mod drain;
 mod goals;

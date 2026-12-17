@@ -163,6 +163,7 @@ impl Core {
                     .as_deref()
                     .and_then(|task| checkpoints.get(task).cloned()),
                 plan_recovery: None,
+                context_restore: None,
             });
         }
         if let Some(goal) = &goal {
@@ -254,6 +255,7 @@ impl Core {
                     context: None,
                     checkpoint: checkpoints.get(&attempt.task_id).cloned(),
                     plan_recovery: None,
+                    context_restore: None,
                 });
             }
         }

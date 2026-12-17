@@ -14,6 +14,7 @@ mod checks;
 mod chief_selection;
 mod classes;
 mod code_mode;
+mod context_restore;
 mod deliverables;
 mod direct;
 mod direct_attachments;
