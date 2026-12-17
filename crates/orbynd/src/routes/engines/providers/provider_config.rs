@@ -75,3 +75,7 @@ async fn restore_config(
 #[cfg(test)]
 #[path = "provider_config_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "provider_config_ownership_tests.rs"]
+mod ownership_tests;

@@ -354,7 +354,12 @@ fn shadow_home_isolates_private_files_links_shared_state_and_keeps_busy_locks() 
         std::fs::symlink_metadata(shadow.join("config.toml"))
             .unwrap()
             .file_type()
-            .is_symlink()
+            .is_file(),
+        "the instance keeps its own config.toml copy"
+    );
+    assert_eq!(
+        std::fs::read_to_string(shadow.join("config.toml")).unwrap(),
+        "model = \"gpt-6.3-astra\"\n"
     );
     assert!(
         !std::fs::symlink_metadata(&busy_locks)

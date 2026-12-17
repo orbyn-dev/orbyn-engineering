@@ -102,12 +102,47 @@ impl Core {
                 Vec::new(),
             )))),
             "codex" => {
-                let Some(path) = paths.codex_config() else {
+                let Some(shared_home) = paths.codex_home() else {
                     return Ok(unsupported_external(
                         "Orbyn could not locate the Codex home folder.".to_owned(),
                         Some("Set CODEX_HOME or edit Codex's own configuration.".to_owned()),
                     ));
                 };
+                let (path, shared, shared_warning, forced_read_only, scope_note) =
+                    match instance.as_ref() {
+                        Some(instance) => {
+                            let shadow = crate::agents::driver::codex::runtime::shadow_home_dir(
+                                &self.config.data_dir,
+                                &instance.id,
+                            );
+                            match crate::agents::driver::codex::runtime::materialize_shadow_home(
+                                &shared_home,
+                                &shadow,
+                            ) {
+                                Ok(()) => (
+                                    shadow.join("config.toml"),
+                                    false,
+                                    None,
+                                    None,
+                                    Some(codex_admin::ISOLATED_NOTE.to_owned()),
+                                ),
+                                Err(_) => (
+                                    shared_home.join("config.toml"),
+                                    true,
+                                    Some(codex_admin::SHARED_FALLBACK_REASON.to_owned()),
+                                    Some(codex_admin::SHARED_FALLBACK_REASON.to_owned()),
+                                    None,
+                                ),
+                            }
+                        }
+                        None => (
+                            shared_home.join("config.toml"),
+                            true,
+                            Some(codex_admin::SHARED_BASE_WARNING.to_owned()),
+                            None,
+                            None,
+                        ),
+                    };
                 let record = defaults::account_default(&self.store, &connection_id)?;
                 let orbyn_defaults =
                     orbyn_defaults_for(AdapterKind::CodexToml, record.as_ref(), engine_id, &family);
@@ -118,6 +153,11 @@ impl Core {
                     path,
                     orbyn_defaults,
                     managed_policy: None,
+                    admin: Some(paths.codex_admin_paths()),
+                    shared,
+                    shared_warning,
+                    forced_read_only,
+                    scope_note,
                     data_dir: self.config.data_dir.clone(),
                 }))
             }
@@ -138,6 +178,11 @@ impl Core {
                     path,
                     orbyn_defaults,
                     managed_policy: paths.claude_managed_settings(),
+                    admin: None,
+                    shared: false,
+                    shared_warning: None,
+                    forced_read_only: None,
+                    scope_note: None,
                     data_dir: self.config.data_dir.clone(),
                 }))
             }

@@ -65,6 +65,26 @@ unsupported?: ConfigUnsupported,
  */
 locks_unknown?: boolean, 
 /**
+ * True when this profile file is the shared Codex config used by every Codex
+ * connection without its own isolated home. False for an isolated Codex instance and
+ * for non-Codex providers.
+ */
+shared: boolean, 
+/**
+ * Plain warning when editing this shared config can affect other connections, or when
+ * an instance could not be isolated and edits are refused to protect the shared file.
+ */
+shared_warning?: string | null, 
+/**
+ * True when Orbyn will not edit any managed key in this profile at all (admin
+ * requirements unreadable/unknown, shared fallback, or another whole-file block).
+ */
+read_only: boolean, 
+/**
+ * Plain reason when `read_only`; absent when edits are available.
+ */
+read_only_reason?: string | null, 
+/**
  * When an edit to the profile takes effect for the engine.
  */
 applies: AppliesTiming, 
