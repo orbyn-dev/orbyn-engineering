@@ -104,6 +104,23 @@ async fn an_account_that_was_read_and_reported_no_spend_is_a_scanned_engine_of_n
     assert_eq!(row.status, "scanned");
     assert!(row.models.is_empty(), "no spend on it");
     assert!(row.days.is_empty(), "and no day holds any");
+    // A read that came back with no spend is not "Not connected": the read window is kept, and
+    // the zero is what the read covered. This selection is all-time, so the read is marked partial
+    // rather than a complete total; a bounded fresh read of zero is tested below.
+    assert_eq!(row.billed_cents, Some(0));
+    let read = row
+        .billed_read
+        .as_ref()
+        .expect("the read window is reported");
+    assert!(
+        !read.complete,
+        "an all-time selection reaches before the read window"
+    );
+    assert!(
+        row.coverage
+            .iter()
+            .any(|note| note.contains("Cursor account statement is partial"))
+    );
 }
 
 fn seed_run_usage(

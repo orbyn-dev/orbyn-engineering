@@ -118,7 +118,7 @@ function SectionHead({
       {billed || lastKnown ? (
         <div className="limit-group-head">
           <h2>{heading}</h2>
-          <span className="limit-group-pills">
+          <span className="limit-group-pills" title="Provider limits report (current billing period); separate from the Account statement reading">
             {lastKnown ? <StatusPill tone="idle" label="Last known" /> : null}
             {billed ? <StatusPill tone="idle" label={billed} /> : null}
           </span>

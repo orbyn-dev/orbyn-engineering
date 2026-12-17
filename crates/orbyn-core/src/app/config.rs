@@ -1,6 +1,6 @@
 //! Process-wide configuration and data-directory defaults for [`crate::app::Core`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::agents::engines::EngineConfig;
@@ -33,6 +33,22 @@ pub fn default_data_dir() -> Option<PathBuf> {
     dir
 }
 
+/// Removes the data folder's `service.json` only while it still names this process.
+///
+/// An app update starts the replacement app (and its service) while the old service is still
+/// shutting down. The old service must not delete the handle the replacement service just wrote:
+/// the CLI and the update harness find a running service only through this file. A handle that
+/// names another process, or that cannot be read as a service handle, is left alone; a handle
+/// left by a crash reads as nothing running.
+pub fn remove_service_handle_if_owned(handle: &Path) -> bool {
+    let ours = std::fs::read_to_string(handle)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| value.get("pid").and_then(serde_json::Value::as_u64))
+        .is_some_and(|pid| pid == u64::from(std::process::id()));
+    ours && std::fs::remove_file(handle).is_ok()
+}
+
 #[derive(Clone, Debug)]
 pub struct CoreConfig {
     pub data_dir: PathBuf,
@@ -44,6 +60,9 @@ pub struct CoreConfig {
     pub library_bundle: Option<PathBuf>,
     /// Release manifest for a server with no desktop shell.
     pub update_manifest: Option<String>,
+    /// Whether the packaged desktop app has an update channel; None uses this build's
+    /// ORBYN_UPDATE_PUBKEY and ORBYN_UPDATE_ENDPOINT. Tests set it explicitly.
+    pub update_channel: Option<bool>,
     pub engines: EngineConfig,
     pub approval_timeout: Duration,
     pub desktop_program: Option<String>,
@@ -135,6 +154,7 @@ impl CoreConfig {
             workspace_url: crate::project::workspace::DEFAULT_LIBRARY_URL.to_owned(),
             library_bundle: None,
             update_manifest: None,
+            update_channel: None,
             engines: EngineConfig::default(),
             approval_timeout: DEFAULT_APPROVAL_TIMEOUT,
             desktop_program: None,
@@ -181,5 +201,43 @@ impl CoreConfig {
             return Some(dev);
         }
         self.crew_background_watch_interval
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remove_service_handle_if_owned;
+    use crate::testing::TempDir;
+
+    fn handle(dir: &TempDir, body: &str) -> std::path::PathBuf {
+        let path = dir.path().join("service.json");
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn removes_only_the_handle_that_names_this_process() {
+        let dir = TempDir::new();
+        let own = handle(
+            &dir,
+            &format!(
+                "{{\"url\":\"http://127.0.0.1:1\",\"pid\":{}}}",
+                std::process::id()
+            ),
+        );
+        assert!(remove_service_handle_if_owned(&own));
+        assert!(!own.exists());
+
+        // The replacement service's handle outlives the old service's shutdown.
+        let other = handle(&dir, "{\"url\":\"http://127.0.0.1:2\",\"pid\":999999}");
+        assert!(!remove_service_handle_if_owned(&other));
+        assert!(other.exists());
+
+        let malformed = handle(&dir, "{not json");
+        assert!(!remove_service_handle_if_owned(&malformed));
+        assert!(malformed.exists());
+
+        let missing = dir.path().join("absent.json");
+        assert!(!remove_service_handle_if_owned(&missing));
     }
 }

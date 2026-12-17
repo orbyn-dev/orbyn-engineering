@@ -634,7 +634,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     let _ = checks.await;
     let _ = library_upgrades.await;
     core.shutdown().await;
-    let _ = std::fs::remove_file(handle);
+    let _ = orbyn_core::app::remove_service_handle_if_owned(&handle);
     // Open streams never finish on their own; they end with the process.
     let _ = tokio::time::timeout(SHUTDOWN_GRACE, server).await;
     Ok(())

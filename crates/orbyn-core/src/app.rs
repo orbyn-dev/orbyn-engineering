@@ -31,7 +31,9 @@ use crate::tools::mcp::McpService;
 use crate::tools::skills::SkillService;
 use crate::util::new_id;
 
-pub use config::{CoreConfig, DEFAULT_APPROVAL_TIMEOUT, default_data_dir};
+pub use config::{
+    CoreConfig, DEFAULT_APPROVAL_TIMEOUT, default_data_dir, remove_service_handle_if_owned,
+};
 
 use crew_runtime::CrewRuntime;
 use owner_lock::{OwnerLock, clean_stale_run_dirs, restrict_data_dir, take_owner_lock};
@@ -233,6 +235,9 @@ impl Core {
             http.clone(),
             config.update_manifest.clone(),
             !config.engines.lookup_latest,
+            config
+                .update_channel
+                .unwrap_or_else(crate::operations::updates::compiled_channel),
         ));
         let keybinding_writer = Arc::new(Mutex::new(()));
         #[cfg(debug_assertions)]

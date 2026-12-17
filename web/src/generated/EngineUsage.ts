@@ -2,6 +2,7 @@
 import type { AccountUsage } from "./AccountUsage";
 import type { CurrencyUsage } from "./CurrencyUsage";
 import type { DailyUsage } from "./DailyUsage";
+import type { EngineBilledRead } from "./EngineBilledRead";
 import type { ModelUsage } from "./ModelUsage";
 import type { UsageContribution } from "./UsageContribution";
 
@@ -61,6 +62,11 @@ contributions?: Array<UsageContribution>,
  */
 coverage?: Array<string>, 
 /**
- * Billed amount in cents reported by the engine's account API for this period, when available.
+ * Billed amount in cents reported by the engine's account API for this period, when
+ * available. When `billed_read.complete` is false this is only what the partial read covered.
  */
-billed_cents?: bigint, };
+billed_cents?: bigint, 
+/**
+ * Cursor's account-billing read window and whether it covers the report's selected window.
+ */
+billed_read?: EngineBilledRead, };
