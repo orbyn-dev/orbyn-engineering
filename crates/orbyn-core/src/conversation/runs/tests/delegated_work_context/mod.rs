@@ -447,11 +447,15 @@ async fn complete_and_none_runs_get_no_block_shown_event_or_row() {
 async fn bare_compact_gets_no_block_shown_event_or_row() {
     let h = harness().await;
     pending_work(&h.core, &h.thread);
+    // A prior ordinary run establishes the conversation (and its own G11 note).
+    let _first = run(&h, PROMPT).await;
+    let shown_before = values(&h.core, &h.thread, SHOWN_EVENT).len();
+    assert_eq!(shown_before, 1);
     let out = run(&h, "/compact").await;
     assert!(!out.context.contains("<delegated_work"));
     assert!(source(&out.injection, SOURCE_KIND).is_none());
     assert!(out.injection.get("delegated_work").is_none());
-    assert!(values(&h.core, &h.thread, SHOWN_EVENT).is_empty());
+    assert_eq!(values(&h.core, &h.thread, SHOWN_EVENT).len(), shown_before);
     assert_eq!(
         h.core
             .crew_thread_session(&h.thread)

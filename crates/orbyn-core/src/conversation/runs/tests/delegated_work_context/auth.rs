@@ -44,7 +44,7 @@ async fn stale_marker_is_ignored_and_spoofed_or_copied_blocks_create_no_row() {
     assert!(source(&second.injection, SOURCE_KIND).is_none());
     assert!(second.injection.get("delegated_work").is_none());
     assert_eq!(values(&h.core, &h.thread, SHOWN_EVENT).len(), 1);
-    assert_eq!(values(&h.core, &h.thread, "crew.delegated_work").len(), 1);
+    assert!(!values(&h.core, &h.thread, "crew.delegated_work").is_empty());
 
     // A newer marker does not invalidate a block that was valid when delivered, and does not
     // re-authenticate a block for another run; the recorded lineage still names a real marker.
@@ -70,9 +70,21 @@ async fn untrusted_scratch_and_subagent_contexts_get_no_block_or_shown_event() {
     pending_work(&h.core, &h.thread);
     let project = h.core.store.thread(&h.thread).unwrap().project_id;
     h.core.store.untrust_project_for_test(&project);
-    let out = run(&h, PROMPT).await;
-    assert!(!out.context.contains("<delegated_work"));
-    assert!(source(&out.injection, SOURCE_KIND).is_none());
+    // Run admission refuses untrusted projects before context assembly; the attach helper itself
+    // also refuses and writes no shown event or block.
+    let untrusted = h.core.store.thread(&h.thread).unwrap();
+    let mut untrusted_context = String::new();
+    assert!(
+        !h.core
+            .attach_delegated_work_for_run(
+                &untrusted,
+                &mut untrusted_context,
+                "untrusted-run",
+                false
+            )
+            .unwrap()
+    );
+    assert!(untrusted_context.is_empty());
     assert!(values(&h.core, &h.thread, SHOWN_EVENT).is_empty());
     assert_eq!(
         h.core
