@@ -72,6 +72,7 @@ const view = (resolved: Partial<BotSelectionView["resolved"]> = {}): BotSelectio
 });
 
 const deepseekModels = {
+  favorites: [],
   engine: "deepseek",
   source: "engine",
   error: null,

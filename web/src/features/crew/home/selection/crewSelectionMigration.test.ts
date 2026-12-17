@@ -206,6 +206,7 @@ describe("safe legacy role migration", () => {
 
   it("migrates DeepSeek's engine-wide effort offer and leaves Extra high unmatched", () => {
     const deepseek: EngineModels = {
+      favorites: [],
       engine: "deepseek",
       source: "engine",
       fallback: false,
