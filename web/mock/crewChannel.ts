@@ -179,6 +179,9 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
     const existing = threads.get(threadId);
     if (existing) return existing;
     const created = defaultThreadBots(threadId);
+    const scenario = options.scenario?.();
+    if (scenario === "crew-g11-complete" || scenario === "crew-g11-none") created.bots = [];
+    if (scenario === "crew-g11-waiting") created.bots = created.bots.filter((bot) => bot.bot_id === "review");
     threads.set(threadId, created);
     return created;
   };

@@ -8,6 +8,7 @@ import type { Thread } from "../../src/generated/Thread.ts";
 import type { ThreadSessionView } from "../../src/generated/ThreadSessionView.ts";
 import { genericView } from "./sessionViewGeneric.ts";
 import { invoiceView } from "./sessionViewInvoice.ts";
+import { g11ViewOf } from "./sessionViewShared.ts";
 import {
   REV, RESTORE_CANDIDATES, RESTORE_EPISODE, RESTORE_NOTE, TAIL_BYTES, big, digestFor, restoreCandidateOf, restoreInitialState, restoreItemsFor, restoreScenarioKind, safePath,
   type CrewSessionMockContext, type MockResponse,
@@ -20,7 +21,8 @@ const isInvoiceThread = (thread: Thread, scenario: string): boolean =>
   );
 
 function viewOf(thread: Thread, ctx: CrewSessionMockContext): ThreadSessionView {
-  return isInvoiceThread(thread, ctx.scenario) ? invoiceView(thread, ctx) : genericView(thread, ctx);
+  const base = isInvoiceThread(thread, ctx.scenario) ? invoiceView(thread, ctx) : genericView(thread, ctx);
+  return g11ViewOf(ctx.scenario, base, ctx.now);
 }
 
 // ---------------------------------------------------------------------------------------------

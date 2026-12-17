@@ -12,6 +12,13 @@ export type Scenario =
   | "crew-crash-loop"
   /** Round-20 Plan E UI fixtures: K5-a skill inventory, K7-a context attempts, K3-a selection basis, provider compaction rows. */
   | "crew-plan-e"
+  /** Round-24 G11 delegated-work completion fixtures: open mix, complete, none, unknown, queued/jobs. */
+  | "crew-g11"
+  | "crew-g11-complete"
+  | "crew-g11-none"
+  | "crew-g11-unknown"
+  | "crew-g11-queued-jobs"
+  | "crew-g11-waiting"
   /** Round-21 K9-a restore-context fixtures: available, pending, applied, cancelled, unavailable, superseded, untrusted. */
   | "crew-restore-context"
   | "crew-restore-context-pending"
