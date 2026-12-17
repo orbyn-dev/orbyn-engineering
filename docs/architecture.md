@@ -1515,6 +1515,19 @@ prevents combining it with the old draft.
 `GET /api/threads/{id}/session-plan/history` reads revisions newest first.
 Attaching a plan never starts a run, grants permissions or writes a project file.
 
+The latest-revision read (`Core::session_plan`) keeps the original store read as its fallback
+and can run through the compiled Kernel query `thread.plan.read.v1` (`orbyn.thread.session-plan`)
+when the trusted local selector (`CoreConfig::kernel_reads` or `ORBYN_KERNEL_READS`) names it.
+The host issues a thread scope from the route's thread id (shape-validated only; malformed ids
+keep the original path) and hands the plugin a narrow `PlanReader`; the store resolves the thread
+and this read has no project-trust gate, matching the original. Internal, unavailable
+or cancelled-by-shutdown failures fall back to the original; a missing-thread `NotFound` surfaces
+unchanged and is never retried. A moved thread returns the store's empty tombstone revision under
+its new project through both paths; the old plan is never exposed and history returns only that
+tombstone revision. The Chief plan dock resolves the stable view
+id `thread.chief-plan.v1` through the same static compiled view map with its existing component
+as the fallback, so no route, wire, schema, query count or visual change is introduced.
+
 **Crew decisions in Activity.** The assignment drawing connects a task to
 the bots that reported it. Those links imply no execution order. For a
 workspace Flow task the decision view reads the existing
