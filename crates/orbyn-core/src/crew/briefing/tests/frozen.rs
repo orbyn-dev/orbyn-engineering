@@ -540,6 +540,29 @@ fn return_briefing_matches_the_frozen_expected_wire_value() {
 }
 
 #[test]
+fn extracted_candidate_matches_the_original_end_to_end_method() {
+    let (core, dir) = open_core();
+    let seeded = seed(&core, &dir);
+
+    // The untouched original method remains the independent fallback.
+    let original = core.crew_return_briefing(&seeded.project_id).unwrap();
+    let mut expected: CrewReturnBriefing = expected_briefing(&core, &seeded.project_id);
+    expected.generated_at.clone_from(&original.generated_at);
+    assert_eq!(original, expected);
+
+    // The extracted candidate reads the same frozen fixture with the same rules.
+    let candidate = crate::crew::briefing::read::aggregate(
+        crate::crew::briefing::read::load_snapshot(&core, &seeded.project_id).unwrap(),
+    );
+    let mut candidate_expected = expected;
+    candidate_expected
+        .generated_at
+        .clone_from(&candidate.generated_at);
+    assert_eq!(candidate, candidate_expected);
+    assert!(is_rfc3339(&candidate.generated_at));
+}
+
+#[test]
 fn return_briefing_is_absent_when_crew_preview_is_off() {
     let dir = crate::testing::TempDir::new();
     let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
