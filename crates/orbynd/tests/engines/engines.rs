@@ -43,7 +43,7 @@ async fn engine_capabilities_and_readiness_are_shared_reads() {
         .expect("codex row");
     assert_eq!(codex["reasoning"]["kind"], "enumeration");
     assert_eq!(codex["service_tier"]["option_id"], "service_tier");
-    assert_eq!(codex["tested_version"], "0.166.0");
+    assert_eq!(codex["tested_version"], "0.178.0");
     assert_eq!(codex["unverified"], false);
     assert!(
         entries
