@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 use super::restore::fixture;
 use crate::crew::tests::support::harness::World;
 use crate::error::CoreError;
-use crate::util::sha256_hex;
 
 pub(super) fn append(w: &World, worker: &str, event: &AgUiEvent) {
     w.core.store.append_thread_event(worker, event).unwrap();
