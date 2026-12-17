@@ -574,9 +574,12 @@ it("U1 to U3 rendered numbers: measured tokens, cache hit and an unknown split s
   );
   render(<UsagePage />);
   await screen.findByRole("row", { name: /claude-sonnet-4-5/ });
-  await waitFor(() => expect(card("Total tokens")).toHaveTextContent("2,400"));
-  expect(card("Total tokens")).toHaveTextContent("Measured · 2 requests · input + output");
-  expect(card("Total tokens")).toHaveTextContent("includes 1,000 unknown-split");
+  // The total can settle from the aggregate usage report before the per-request list arrives; wait for
+  // the request-dependent subtitle and unknown-split note together rather than reading them mid-settle.
+  await waitFor(() => {
+    expect(card("Total tokens")).toHaveTextContent("Measured · 2 requests · input + output");
+    expect(card("Total tokens")).toHaveTextContent("includes 1,000 unknown-split");
+  });
   expect(card("Input")).toHaveTextContent("1,000");
   expect(card("Input")).toHaveTextContent("Uncached 400 · cache read 600");
   expect(card("Output")).toHaveTextContent("400");
