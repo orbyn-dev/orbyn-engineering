@@ -82,24 +82,24 @@ jobs:
         env:
           DEEPSEEK_SOURCE: ${{ runner.temp }}/deepseek-harness
           DEEPSEEK_WORK: ${{ runner.temp }}/deepseek-build
-          DEEPSEEK_NODE_LICENSE: build/deepseek-node-LICENSE
-          DEEPSEEK_ARCHIVE: build/deepseek-runtime/${{ matrix.target }}.tar.gz
+          DEEPSEEK_NODE_LICENSE: deepseek-runtime-build/deepseek-node-LICENSE
+          DEEPSEEK_ARCHIVE: deepseek-runtime-build/${{ matrix.target }}.tar.gz
         run: |
           set -euo pipefail
           npm install -g pnpm@11.28.5
           tag=$(node -p "require('./scripts/deepseek-pin.json').pins[require('./scripts/deepseek-pin.json').active].tag")
           git clone --quiet --depth 1 --branch "$tag" https://github.com/deepseek-ai/deepseek-harness.git "$DEEPSEEK_SOURCE"
-          mkdir -p build/deepseek-runtime
+          mkdir -p deepseek-runtime-build
           curl -fsSL https://raw.githubusercontent.com/nodejs/node/v26.13.1/LICENSE -o "$DEEPSEEK_NODE_LICENSE"
           node scripts/deepseek/build-runtime.mjs \
             --source-repo "$DEEPSEEK_SOURCE" \
-            --out "build/deepseek-runtime/${{ matrix.target }}" \
+            --out "deepseek-runtime-build/${{ matrix.target }}" \
             --work "$DEEPSEEK_WORK" \
             --archive "$DEEPSEEK_ARCHIVE"
           node scripts/deepseek/release-checks.mjs \
-            --runtime "build/deepseek-runtime/${{ matrix.target }}" \
+            --runtime "deepseek-runtime-build/${{ matrix.target }}" \
             --label local-verified \
-            --json > "build/deepseek-release-checks-${{ matrix.target }}.json"
+            --json > "deepseek-runtime-build/deepseek-release-checks-${{ matrix.target }}.json"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -114,7 +114,7 @@ jobs:
         working-directory: desktop
         shell: bash
         env:
-          DEEPSEEK_RUNTIME_DIR: ${{ github.workspace }}/build/deepseek-runtime/${{ matrix.target }}
+          DEEPSEEK_RUNTIME_DIR: ${{ github.workspace }}/deepseek-runtime-build/${{ matrix.target }}
           ORBYN_REQUIRE_DEEPSEEK: "1"
         run: npm run prepare-bundle
       - name: Build the macOS app bundle
@@ -279,8 +279,8 @@ jobs:
           find "$bundle" -maxdepth 2 -type f \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.tar.gz' -o -name '*.sig' -o -name 'orbyn-cli-*.sha256' \) -print0 > assets
           xargs -0 node scripts/release-evidence.mjs release-evidence < assets
           xargs -0 -I{} cp {} release-evidence/ < assets
-          cp "build/deepseek-release-checks-${{ matrix.target }}.json" release-evidence/
-          cp "build/deepseek-runtime/${{ matrix.target }}.tar.gz.sha256" "release-evidence/deepseek-runtime-${{ matrix.target }}.sha256"
+          cp "deepseek-runtime-build/deepseek-release-checks-${{ matrix.target }}.json" release-evidence/
+          cp "deepseek-runtime-build/${{ matrix.target }}.tar.gz.sha256" "release-evidence/deepseek-runtime-${{ matrix.target }}.sha256"
       - name: Install the pinned scanner
         uses: anchore/sbom-action/download-syft@cbc38865ddc58538a945a03d89c790e960422bf2 # v0.24.4
         with:
@@ -341,24 +341,24 @@ jobs:
         env:
           DEEPSEEK_SOURCE: ${{ runner.temp }}/deepseek-harness
           DEEPSEEK_WORK: ${{ runner.temp }}/deepseek-build
-          DEEPSEEK_NODE_LICENSE: build/deepseek-node-LICENSE
-          DEEPSEEK_ARCHIVE: build/deepseek-runtime/${{ matrix.target }}.tar.gz
+          DEEPSEEK_NODE_LICENSE: deepseek-runtime-build/deepseek-node-LICENSE
+          DEEPSEEK_ARCHIVE: deepseek-runtime-build/${{ matrix.target }}.tar.gz
         run: |
           set -euo pipefail
           npm install -g pnpm@11.28.5
           tag=$(node -p "require('./scripts/deepseek-pin.json').pins[require('./scripts/deepseek-pin.json').active].tag")
           git clone --quiet --depth 1 --branch "$tag" https://github.com/deepseek-ai/deepseek-harness.git "$DEEPSEEK_SOURCE"
-          mkdir -p build/deepseek-runtime
+          mkdir -p deepseek-runtime-build
           curl -fsSL https://raw.githubusercontent.com/nodejs/node/v26.13.1/LICENSE -o "$DEEPSEEK_NODE_LICENSE"
           node scripts/deepseek/build-runtime.mjs \
             --source-repo "$DEEPSEEK_SOURCE" \
-            --out "build/deepseek-runtime/${{ matrix.target }}" \
+            --out "deepseek-runtime-build/${{ matrix.target }}" \
             --work "$DEEPSEEK_WORK" \
             --archive "$DEEPSEEK_ARCHIVE"
           node scripts/deepseek/release-checks.mjs \
-            --runtime "build/deepseek-runtime/${{ matrix.target }}" \
+            --runtime "deepseek-runtime-build/${{ matrix.target }}" \
             --label local-verified \
-            --json > "build/deepseek-release-checks-${{ matrix.target }}.json"
+            --json > "deepseek-runtime-build/deepseek-release-checks-${{ matrix.target }}.json"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -373,7 +373,7 @@ jobs:
         working-directory: desktop
         shell: bash
         env:
-          DEEPSEEK_RUNTIME_DIR: ${{ github.workspace }}/build/deepseek-runtime/${{ matrix.target }}
+          DEEPSEEK_RUNTIME_DIR: ${{ github.workspace }}/deepseek-runtime-build/${{ matrix.target }}
           ORBYN_REQUIRE_DEEPSEEK: "1"
         run: npm run prepare-bundle
       - name: Build the Windows bundles
@@ -417,8 +417,8 @@ jobs:
           find "$bundle" -maxdepth 2 -type f \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.tar.gz' -o -name '*.sig' -o -name 'orbyn-cli-*.sha256' \) -print0 > assets
           xargs -0 node scripts/release-evidence.mjs release-evidence < assets
           xargs -0 -I{} cp {} release-evidence/ < assets
-          cp "build/deepseek-release-checks-${{ matrix.target }}.json" release-evidence/
-          cp "build/deepseek-runtime/${{ matrix.target }}.tar.gz.sha256" "release-evidence/deepseek-runtime-${{ matrix.target }}.sha256"
+          cp "deepseek-runtime-build/deepseek-release-checks-${{ matrix.target }}.json" release-evidence/
+          cp "deepseek-runtime-build/${{ matrix.target }}.tar.gz.sha256" "release-evidence/deepseek-runtime-${{ matrix.target }}.sha256"
       - name: Install the pinned scanner
         uses: anchore/sbom-action/download-syft@cbc38865ddc58538a945a03d89c790e960422bf2 # v0.24.4
         with:
