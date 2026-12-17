@@ -19,6 +19,13 @@ fn write_event(core: &Core, worker: &str, value: Value) -> Result<()> {
     Ok(())
 }
 
+/// Optional ending fields of a `crew.context_restore` event, grouped to keep `state_event`
+/// within the argument limit.
+struct Outcome<'a> {
+    reason: Option<&'a str>,
+    block_digest: Option<&'a str>,
+}
+
 fn state_event(
     state: &str,
     selection_id: &str,
@@ -26,9 +33,12 @@ fn state_event(
     at: &str,
     items: &[Value],
     bytes: u64,
-    reason: Option<&str>,
-    block_digest: Option<&str>,
+    outcome: Outcome<'_>,
 ) -> Value {
+    let Outcome {
+        reason,
+        block_digest,
+    } = outcome;
     let mut value = json!({
         "schema": 1,
         "state": state,
@@ -116,8 +126,10 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                 &at,
                 &requested_items,
                 requested_bytes,
-                Some("episode_superseded"),
-                None,
+                Outcome {
+                    reason: Some("episode_superseded"),
+                    block_digest: None,
+                },
             ),
         );
         return true;
@@ -151,8 +163,10 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     &at,
                     &items,
                     requested_bytes,
-                    Some(reason),
-                    None,
+                    Outcome {
+                        reason: Some(reason),
+                        block_digest: None,
+                    },
                 ),
             );
             return true;
@@ -173,8 +187,10 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     &at,
                     &items,
                     requested_bytes,
-                    Some("source_changed"),
-                    None,
+                    Outcome {
+                        reason: Some("source_changed"),
+                        block_digest: None,
+                    },
                 ),
             );
             return true;
@@ -190,8 +206,10 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     &at,
                     &items,
                     requested_bytes,
-                    Some("too_large"),
-                    None,
+                    Outcome {
+                        reason: Some("too_large"),
+                        block_digest: None,
+                    },
                 ),
             );
             return true;
@@ -207,8 +225,10 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     &at,
                     &items,
                     requested_bytes,
-                    Some("already_applied"),
-                    None,
+                    Outcome {
+                        reason: Some("already_applied"),
+                        block_digest: None,
+                    },
                 ),
             );
             return true;
@@ -279,8 +299,10 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     &at,
                     &items,
                     requested_bytes,
-                    Some("too_large"),
-                    None,
+                    Outcome {
+                        reason: Some("too_large"),
+                        block_digest: None,
+                    },
                 ),
             );
             return true;
@@ -350,8 +372,10 @@ fn finish_selected_apply(core: &Core, thread: &Thread, context: &Option<String>)
                 &at,
                 &entries,
                 requested_bytes,
-                Some("source_missing"),
-                None,
+                Outcome {
+                    reason: Some("source_missing"),
+                    block_digest: None,
+                },
             ),
         );
         return;
@@ -385,8 +409,10 @@ fn finish_selected_apply(core: &Core, thread: &Thread, context: &Option<String>)
             &at,
             &entries,
             bytes,
-            None,
-            Some(&block_digest),
+            Outcome {
+                reason: None,
+                block_digest: Some(&block_digest),
+            },
         ),
     );
 }
