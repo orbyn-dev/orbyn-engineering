@@ -532,6 +532,13 @@ instead of being dropped. The same three routes exist for the global default ros
 `default_roster`; the record and mirror are written in one transaction against the whole-settings
 blob). All of them require Crew Preview and answer `404` for an unknown project or bot.
 
+On load, the Crew web setup and Settings screens persist a safe legacy migration as a version 2
+record: an authoritative live catalog, the exact provider and model (or the default sentinel),
+and a unique offered effort or Default. An ambiguous or unmatched label is never auto-written;
+it stays visible for replacement. Those screens use the live v2 effort ids and `Provider default`
+instead of the six legacy labels whenever a selection view or offered v2 effort ids exist; the
+legacy picker remains only as a compatibility fallback where neither does.
+
 A project with no project-scope record for a bot inherits the global default-roster record for
 that bot (`crew_selection` subject `global`), so project > global > legacy: a project record
 (with its legacy-rollback rule) wins over a global record, a global record applies without

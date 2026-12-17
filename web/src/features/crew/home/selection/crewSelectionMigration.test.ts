@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { EngineModels } from "../../../../api/types";
-import { SELECTION_RECORD_VERSION, migrateLegacySelection } from "./crewSelectionMigration";
+import type { CrewRoleConfig } from "../crewProfileTypes";
+import {
+  SELECTION_RECORD_VERSION,
+  migrateLegacyRoleSelection,
+  migrateLegacySelection,
+} from "./crewSelectionMigration";
 
 describe("versioned Crew selection record migration", () => {
   const catalogFor = (engine: string, values: Array<[string, string]>): EngineModels => ({
@@ -93,5 +98,103 @@ describe("versioned Crew selection record migration", () => {
     const medium = migrateLegacySelection("Pi", "model-1", "Medium", pi);
     expect(medium.effort).toBeUndefined();
     expect(medium.legacy_original).toBe("Medium");
+  });
+});
+describe("safe legacy role migration", () => {
+  const catalogFor = (engine: string, values: Array<[string, string]>): EngineModels => ({
+    engine,
+    source: "engine",
+    fallback: false,
+    error: null,
+    checked_at: "2026-12-08T00:00:00Z",
+    models: [
+      {
+        id: "model-1",
+        label: "Model One",
+        description: null,
+        is_default: true,
+        custom: false,
+        options: [
+          {
+            id: "effort",
+            label: "Effort",
+            values: values.map(([id, label]) => ({ id, label, default: false })),
+          },
+        ],
+      },
+    ],
+  });
+  const role = (overrides: Partial<CrewRoleConfig> = {}): CrewRoleConfig => ({
+    id: "build",
+    role: "build",
+    faceStyle: "mochi",
+    name: "Builder",
+    responsibility: "",
+    provider: "Codex",
+    model: "model-1",
+    effort: "Extra high",
+    isolatedWorktree: true,
+    enabled: true,
+    ...overrides,
+  });
+  const codex = catalogFor("codex", [
+    ["low", "Low"],
+    ["medium", "Medium"],
+    ["high", "High"],
+    ["xhigh", "Extra High"],
+  ]);
+
+  it("persists only an exact provider/model match with a unique effort id", () => {
+    const record = migrateLegacyRoleSelection(role(), codex);
+    expect(record).not.toBeNull();
+    expect(record).toMatchObject({
+      version: SELECTION_RECORD_VERSION,
+      provider: "codex",
+      model: "model-1",
+      effort: { id: "xhigh", label: "Extra High" },
+    });
+    // Identity is server-owned and carries a bigint; the wire record must omit it.
+    expect(record?.identity).toBeUndefined();
+    expect(record?.legacy_original).toBeUndefined();
+  });
+
+  it("migrates Default to no explicit effort for the default model sentinel", () => {
+    const record = migrateLegacyRoleSelection(
+      role({ model: "default", effort: "Default" }),
+      codex,
+    );
+    expect(record).toMatchObject({ provider: "codex", model: "default" });
+    expect(record?.effort).toBeUndefined();
+    expect(record?.legacy_original).toBeUndefined();
+  });
+
+  it("refuses unmatched, ambiguous, unknown-model, wrong-provider and non-authoritative catalogs", () => {
+    expect(migrateLegacyRoleSelection(role({ model: "missing" }), codex)).toBeNull();
+    expect(migrateLegacyRoleSelection(role({ provider: "Claude SDK" }), codex)).toBeNull();
+    expect(
+      migrateLegacyRoleSelection(role({ model: "default", effort: "High" }), codex),
+    ).toBeNull();
+    const both = catalogFor("codex", [
+      ["xhigh", "Extra High"],
+      ["extra_high", "Extra high"],
+    ]);
+    expect(migrateLegacyRoleSelection(role(), both)).toBeNull();
+    expect(
+      migrateLegacyRoleSelection(role(), { ...codex, fallback: true }),
+    ).toBeNull();
+    expect(
+      migrateLegacyRoleSelection(role(), { ...codex, error: "unavailable" }),
+    ).toBeNull();
+    expect(
+      migrateLegacyRoleSelection(role(), { ...codex, source: "stand_in" }),
+    ).toBeNull();
+    expect(migrateLegacyRoleSelection(role(), null)).toBeNull();
+    // A custom model absent from the catalog is not an exact-model match even for Default.
+    expect(
+      migrateLegacyRoleSelection(
+        role({ model: "custom-x", effort: "Default" }),
+        codex,
+      ),
+    ).toBeNull();
   });
 });

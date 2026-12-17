@@ -146,6 +146,7 @@ export function CrewTemplateTable({
                 ariaLabel={`Effort for ${roleLabel}`}
                 onUpdateRole={onUpdateRole}
                 onEffortChange={onEffortChange}
+                selectionEnabled={selectionViews !== undefined}
               />
             </div>
 

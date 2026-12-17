@@ -17,6 +17,7 @@ import { buildCustomCrewRole, toWireProvider } from "../home/crewProfileCodec";
 import { loadBotSelection, saveBotSelection } from "../home/selection/crewSelectionActions";
 import { selectionPreflightError } from "../home/selection/crewSelection";
 import { useCrewSelection } from "../home/selection/useCrewSelection";
+import { useLegacySelectionMigration } from "../home/selection/useLegacySelectionMigration";
 import {
   CREW_PROVIDERS,
   defaultEffortForModel,
@@ -111,6 +112,14 @@ export function CrewSettingsPage() {
   const activeRoleIdsKey = useMemo(() => activeRoles.map((role) => role.id).join(","), [activeRoles]);
   const selection = useCrewSelection(selectionScope, activeRoleIdsKey, (id) =>
     loadBotSelection(selectionScope, id),
+  );
+  useLegacySelectionMigration(
+    selectionScope,
+    activeRoles,
+    byEngine,
+    selection.views,
+    selection.updateView,
+    selection.isCurrentScope,
   );
   const maxParallelBots = hasProjectOverride && scopedProfile ? scopedProfile.maxParallelBots : global.maxParallelBots;
   const activeDefaultThreadMode: CrewThreadMode =

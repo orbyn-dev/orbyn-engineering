@@ -35,6 +35,7 @@ import {
   selectionSaveBlock,
 } from "./selection/crewSelectionActions";
 import { useCrewSelection } from "./selection/useCrewSelection";
+import { useLegacySelectionMigration } from "./selection/useLegacySelectionMigration";
 import { CrewSetupReadiness } from "./readiness/CrewSetupReadiness";
 import "./crewHome.css";
 import "../redesign/crewRedesign.css";
@@ -181,6 +182,7 @@ function CrewProjectSetupForm({
   const selection = useCrewSelection(effectiveProjectId, roleIdsKey, (id) =>
     getBotSelection(effectiveProjectId, id),
   );
+  useLegacySelectionMigration(effectiveProjectId, draft.roles, byEngine, selection.views, selection.updateView, selection.isCurrentScope);
   const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
 
   useEffect(() => {
@@ -433,6 +435,9 @@ function CrewProjectSetupForm({
       }
       return;
     }
+    // Selection PUTs mirror the legacy model/effort fields on the service; re-read the profile so
+    // this store reflects that mirror before returning to the team view.
+    await hydrateProject(effectiveProjectId, undefined, "require-fresh").catch(() => undefined);
     if (!mounted.current) return;
     setSaving(false);
     navigate({ name: "crew", tab: "team" });
