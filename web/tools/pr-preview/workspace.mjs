@@ -9,12 +9,14 @@ import { providerFrames } from "./providerFrames.mjs";
 import { providerConfigOwnershipFrames } from "./frames/providerConfigOwnershipFrames.mjs";
 import { providerModelFavouritesFrames } from "./frames/providerModelFavouritesFrames.mjs";
 import { providerModelCapabilitiesFrames } from "./frames/providerModelCapabilitiesFrames.mjs";
+import { providerMcpPermissionsFrames } from "./frames/providerMcpPermissionsFrames.mjs";
 
 export const workspaceFrames = {
   ...providerFrames,
   ...providerConfigOwnershipFrames,
   ...providerModelFavouritesFrames,
   ...providerModelCapabilitiesFrames,
+  ...providerMcpPermissionsFrames,
   ...crewSessionFrames,
   ...crewRound15Frames,
   ...crewRound16Frames,

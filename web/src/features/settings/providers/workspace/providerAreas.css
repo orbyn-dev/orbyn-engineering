@@ -579,3 +579,12 @@
 /* Round-23 favourites wrappers are hooks around existing Callouts; layout-neutral. (R22 pw-ownership-* rules are owned by PR #3546.) */
 .pw-favourites-per-account, .pw-favourites-stale, .pw-favourites-empty { display: contents; }
 .pw-favourite-toggle { white-space: nowrap; }
+
+/* Round-25: read-only Permissions & MCP section in Behavior. */
+.pw-native-policy { display: grid; gap: 0.85rem; margin-top: 1.25rem; }
+.pw-native-policy-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; }
+.pw-native-policy-head .pw-h { margin: 0; }
+.pw-native-policy-list { display: grid; gap: 0.35rem; margin: 0.35rem 0 0; padding-left: 1.1rem; }
+.pw-native-policy-list li { display: flex; align-items: baseline; gap: 0.5rem; }
+.pw-native-policy-list small { color: var(--muted, #6b7280); }
+.pw-native-policy-pointer { display: grid; justify-items: start; gap: 0.35rem; }

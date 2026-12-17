@@ -342,6 +342,7 @@ export function ProviderPage(props: ProviderPageProps) {
             onRefreshModels={(accountId) => void refreshModels(accountId)}
             onOpenShared={() => onOpenShared(engine.id)}
             onOpenStates={onOpenStates}
+            onOpenConfig={() => onTab("Config")}
           />
         ) : null}
         {tab === "Config" ? (

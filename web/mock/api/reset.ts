@@ -298,5 +298,6 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
       else if (next === "providers-models-favourites-accounts") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { opencode_work: ["atlas-coder-2"], opencode_personal: ["atlas-mini"] } };
       else if (next === "providers-models-favourites-empty") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: {} };
       else if (next === "providers-models-capabilities") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { opencode_work: ["atlas-coder-2"], pi: ["example/atlas-coder-2"] } };
+      if (next === "providers-mcp-permissions-claude-no-project") ctx.projects = [];
     }
 }
