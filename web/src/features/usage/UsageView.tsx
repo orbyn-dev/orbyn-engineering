@@ -313,14 +313,19 @@ type AccountUsage = NonNullable<Engine["accounts"]>[number];
 export const ACCOUNT_LIMIT = 4;
 export const MODEL_LIMIT = 3;
 
-interface CostLine {
+export interface CostLine {
   currency: string;
   estimated: number | null;
   reported: number | null;
 }
 
+type CostSource = Pick<
+  AccountUsage,
+  "costs_by_currency" | "cost_currency" | "estimated_cost" | "reported_cost" | "reported_currency"
+>;
+
 /** Cost lines by currency. Currencies are never added together; absent evidence is not zero. */
-function costLines(account: AccountUsage): CostLine[] {
+export function costLines(account: CostSource): CostLine[] {
   const lines: CostLine[] = [];
   const merge = (currency: string, estimated: number | null, reported: number | null) => {
     const code = currency.trim().toUpperCase() || "USD";

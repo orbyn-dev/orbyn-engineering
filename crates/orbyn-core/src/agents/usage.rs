@@ -4,6 +4,7 @@
 //! are served from memory. Claude and Codex write one log per conversation; Muse
 //! writes a `session.jsonl` per session, including its subagents.
 
+mod agents;
 mod antigravity;
 pub(crate) mod fingerprint;
 mod limits;

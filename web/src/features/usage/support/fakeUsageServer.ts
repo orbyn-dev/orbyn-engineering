@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { EngineLimits, EngineStatus, LimitsOverview, UsageReport, UsageRequestPage, UsageScanProgress, UsageSessionPage } from "../../../api/types";
+import type { AgentUsagePage, EngineLimits, EngineStatus, LimitsOverview, UsageReport, UsageRequestPage, UsageScanProgress, UsageSessionPage } from "../../../api/types";
 
 export type MaybePromise<T> = T | Promise<T>;
 export type HandlerResult<T> = MaybePromise<T | Response>;
@@ -8,6 +8,7 @@ export interface UsageRequest { days: number; device?: string; signal?: AbortSig
 export interface LimitsRequest { force: boolean; signal?: AbortSignal }
 export interface UsageRequestsRequest { days: number; before?: number; signal?: AbortSignal }
 export interface UsageSessionsRequest { days?: number; thread?: string; signal?: AbortSignal }
+export interface UsageAgentsRequest { days?: number; engine?: string; signal?: AbortSignal }
 export interface EngineLimitsRequest { engine: string; force: boolean; signal?: AbortSignal }
 export interface DeferredResponse<T> {
   promise: Promise<Response>;
@@ -86,6 +87,7 @@ export class FakeUsageServer {
   readonly limitsCalls: LimitsRequest[] = [];
   readonly requestCalls: UsageRequestsRequest[] = [];
   readonly sessionCalls: UsageSessionsRequest[] = [];
+  readonly agentCalls: UsageAgentsRequest[] = [];
   readonly engineLimitsCalls: EngineLimitsRequest[] = [];
   enginesCalls = 0;
 
@@ -109,6 +111,10 @@ export class FakeUsageServer {
     sessions: [],
     coverage: [],
   });
+  private agentsHandler: (req: UsageAgentsRequest) => HandlerResult<AgentUsagePage> = () => ({
+    agents: [],
+    coverage: [],
+  });
 
   setUsage(data: HandlerResult<UsageReport>): this { this.usageHandler = () => data; return this; }
   onUsage(handler: (req: UsageRequest) => HandlerResult<UsageReport>): this { this.usageHandler = handler; return this; }
@@ -123,6 +129,8 @@ export class FakeUsageServer {
   onRequests(handler: (req: UsageRequestsRequest) => HandlerResult<UsageRequestPage>): this { this.requestsHandler = handler; return this; }
   setSessions(data: HandlerResult<UsageSessionPage>): this { this.sessionsHandler = () => data; return this; }
   onSessions(handler: (req: UsageSessionsRequest) => HandlerResult<UsageSessionPage>): this { this.sessionsHandler = handler; return this; }
+  setAgents(data: HandlerResult<AgentUsagePage>): this { this.agentsHandler = () => data; return this; }
+  onAgents(handler: (req: UsageAgentsRequest) => HandlerResult<AgentUsagePage>): this { this.agentsHandler = handler; return this; }
 
   install(): this {
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => this.handle(input, init));
@@ -182,6 +190,17 @@ export class FakeUsageServer {
       };
       this.sessionCalls.push(req);
       return raceAbort(toResponse(this.sessionsHandler(req)), signal);
+    }
+
+    if (method === "GET" && path === "/api/usage/agents") {
+      const days = url.searchParams.get("days");
+      const req: UsageAgentsRequest = {
+        days: days === null ? undefined : Number(days),
+        engine: url.searchParams.get("engine") ?? undefined,
+        signal,
+      };
+      this.agentCalls.push(req);
+      return raceAbort(toResponse(this.agentsHandler(req)), signal);
     }
 
     if (method === "GET" && path === "/api/limits") {

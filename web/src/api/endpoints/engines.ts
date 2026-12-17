@@ -60,7 +60,7 @@ import type {
   UsageReport,
   UsageRequestPage,
   UsageScanProgress,
-  UsageSessionPage,
+  AgentUsagePage, UsageSessionPage,
 } from "../types";
 
 const q = encodeURIComponent;
@@ -120,6 +120,14 @@ export const engineEndpoints = {
     if (thread) params.set("thread", thread);
     const query = params.toString();
     return request<UsageSessionPage>("GET", `/api/usage/sessions${query ? `?${query}` : ""}`, undefined, signal);
+  },
+  /** Per-agent totals over effective local request rows. Local only; optional engine narrows one family. */
+  usageAgents: (days?: number, engine?: string, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (days !== undefined) params.set("days", String(days));
+    if (engine) params.set("engine", engine);
+    const query = params.toString();
+    return request<AgentUsagePage>("GET", `/api/usage/agents${query ? `?${query}` : ""}`, undefined, signal);
   },
   engineLimits: (engine: string, force: boolean, signal?: AbortSignal) =>
     request<EngineLimits>("GET", `/api/engines/${q(engine)}/limits${force ? "?force=true" : ""}`, undefined, signal),

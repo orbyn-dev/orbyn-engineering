@@ -378,6 +378,10 @@ it("account billing keeps a provider statement separate or says not connected", 
   expect(screen.getByText(/Grok Build \(Cursor\) account statement/)).toBeVisible();
   expect(screen.getByText("Never add a provider statement to local estimates")).toBeVisible();
   expect(screen.getByText("What is authorized")).toBeVisible();
+  // Organization rows do not exist while reporting is not connected: the old present-tense
+  // claim is gone and the sentence is conditional on a connection that is not here.
+  expect(screen.queryByText("Unmatched external use and delayed data stay in their own rows.")).toBeNull();
+  expect(screen.getByText(/When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here\./)).toBeVisible();
   // The local estimate is still its own row and is not added to the provider statement.
   expect(card("Local measured")).toHaveTextContent("$0.0020");
 });
@@ -390,6 +394,9 @@ it("account billing says not connected when no provider statement exists", async
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
   expect(card("Account billing")).toHaveTextContent("Not connected");
   expect(screen.getAllByText(/Organization reporting is optional and separately authorized/).length).toBeGreaterThan(0);
+  // No organization rows exist, so no present-tense claim that unmatched/delayed rows are shown.
+  expect(screen.queryByText("Unmatched external use and delayed data stay in their own rows.")).toBeNull();
+  expect(screen.getByText(/When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here\./)).toBeVisible();
 });
 
 it("limits stays quota only and the four readings change the page title", async () => {
