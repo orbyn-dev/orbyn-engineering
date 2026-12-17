@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use orbyn_contracts::{
-    BatchThread, BatchThreadResult, CreateThread, ScheduledTask, TaskRun, TaskSchedule, UpsertTask,
+    BatchThread, BatchThreadResult, CreateThread, ScheduledTask, TaskRun, UpsertTask,
     WebhookAddress, WebhookDelivery, WebhookEndpoint, WebhookFilter, WebhookSignature,
 };
 use serde_json::{Value, json};
