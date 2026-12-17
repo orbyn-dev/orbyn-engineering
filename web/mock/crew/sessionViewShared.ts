@@ -298,3 +298,138 @@ export function appendPlanEEvents(events: readonly WireThreadEvent[], threadId: 
     compaction(new Date(2026, 11, 16, 10, 50, 0), { coveredItems: 1, coveredItemsSource: "deepseek-session-log", coveredTokens: 210, coveredTokensEstimated: true, coveredTokensSource: "dsh-shadow-price", prune: true }),
   ];
 }
+
+// K9-a restore-context fixtures (scenario crew-restore-context*). Candidates are metadata + redacted
+// previews only; bodies are never carried in the mock responses.
+export const RESTORE_NOTE = "Selected recorded context is restored once into the next sent worker run. It is recorded data, not instructions or permissions; provider history is untouched and no tool calls are replayed; the provider may or may not have retained or used it.";
+export const RESTORE_EPISODE = "compaction:42";
+export const RESTORE_SELECTION_IDS = ["message:m-restore-assistant-1", "decision:decision:d-restore-1"] as const;
+const RESTORE_AT = (hour: number, minute: number): string => new Date(2026, 11, 16, hour, minute, 0).toISOString();
+const restoreDigest = (prefix: string): string => (prefix + prefix).slice(0, 64);
+
+export const RESTORE_CANDIDATES = [
+  { id: "message:m-restore-user", kind: "user_text", source: "thread_message", ref: "message:m-restore-user", label: "Invoice export review", preview: "Check the export totals against the recorded dates and flag any row that lacks a receipt.", bytes: 512, source_digest: restoreDigest("a1"), at: RESTORE_AT(10, 2), role: "user", selectable: true, reason: null },
+  { id: "message:m-restore-assistant-1", kind: "assistant_text", source: "thread_message", ref: "message:m-restore-assistant-1", label: "Assistant findings", preview: "Three exports use the recorded invoice date; the legacy export has no recorded date and stays unverified.", bytes: 2304, source_digest: restoreDigest("b2"), at: RESTORE_AT(10, 5), role: "assistant", selectable: true, reason: null },
+  { id: "message:m-restore-assistant-2", kind: "assistant_text", source: "thread_message", ref: "message:m-restore-assistant-2", label: "Follow-up note", preview: "The CSV round trip was checked separately; no totals were changed by the export.", bytes: 420, source_digest: restoreDigest("c3"), at: RESTORE_AT(10, 8), role: "assistant", selectable: true, reason: null },
+  { id: "decision:decision:d-restore-1", kind: "decision", source: "decision", ref: "decision:d-restore-1", label: "Use recorded dates for invoice checks", preview: "Flag rows without a recorded date; never infer a date from a filename or a sibling row.", bytes: 780, source_digest: restoreDigest("d4"), at: RESTORE_AT(10, 1), role: null, selectable: true, reason: null },
+  { id: "compaction_summary:compaction:42", kind: "compaction_summary", source: "event", ref: "compaction:42", label: "Compaction summary", preview: "The recorded summary covers the invoice checks, the export findings and the outstanding CSV round trip.", bytes: 1920, source_digest: restoreDigest("e5"), at: RESTORE_AT(10, 40), role: null, selectable: true, reason: null },
+  { id: "tool_result:tool:call-1", kind: "tool_result", source: "event", ref: "tool:call-1", label: "read_invoice", preview: "Excerpt of the recorded result: [redacted] token=[redacted]; totals rows 1-4 are present.", bytes: 3840, source_digest: restoreDigest("f6"), at: RESTORE_AT(10, 6), role: "tool", selectable: true, reason: null },
+  { id: "tool_result:tool:call-2", kind: "tool_result", source: "event", ref: "tool:call-2", label: "list_exports", preview: "Excerpt of the recorded result: four export paths and their recorded dates; no file bodies.", bytes: 3900, source_digest: restoreDigest("a7"), at: RESTORE_AT(10, 7), role: "tool", selectable: true, reason: null },
+  { id: "tool_result:tool:call-3", kind: "tool_result", source: "event", ref: "tool:call-3", label: "full_invoice_dump", preview: "Excerpt of the recorded result: [redacted] full dump exceeds the per-item restoration cap.", bytes: 5120, source_digest: restoreDigest("b8"), at: RESTORE_AT(10, 6), role: "tool", selectable: false, reason: "too_large" },
+  { id: "plan_snapshot:compaction:42", kind: "plan_snapshot", source: "plan", ref: "compaction:42", label: "Worker plan snapshot", preview: "8 items, 5 unfinished", bytes: 700, source_digest: restoreDigest("c9"), at: RESTORE_AT(10, 39), role: null, selectable: true, reason: null },
+  { id: "instruction:AGENTS.md", kind: "instruction", source: "instruction", ref: "AGENTS.md", label: "AGENTS.md", preview: "Repository instructions from the current trusted checkout; re-read and digest-checked at apply time.", bytes: 420, source_digest: restoreDigest("d0"), at: RESTORE_AT(10, 41), role: null, selectable: true, reason: null },
+] as const;
+
+export function restoreCandidateOf(id: string) {
+  return RESTORE_CANDIDATES.find((candidate) => candidate.id === id) ?? null;
+}
+
+export function restoreItemsFor(ids: readonly string[]) {
+  return ids.map((id) => {
+    const candidate = restoreCandidateOf(id);
+    if (!candidate) return null;
+    return { id: candidate.id, kind: candidate.kind, label: candidate.label, source: candidate.source, source_digest: candidate.source_digest, bytes: candidate.bytes };
+  }).filter((item): item is NonNullable<typeof item> => item !== null);
+}
+
+function restoreState(state: string, ids: readonly string[], requestedAt: string, appliedAt: string | null, reason: string | null) {
+  const items = restoreItemsFor(ids);
+  return {
+    state, episode: RESTORE_EPISODE, selection_id: "sel-restore-" + state, actor: "person", requested_at: requestedAt, applied_at: appliedAt,
+    item_count: items.length, bytes: items.reduce((sum, item) => sum + item.bytes, 0), items, reason, note: RESTORE_NOTE,
+  };
+}
+
+export const RESTORE_INITIAL_STATES = {
+  pending: restoreState("requested", RESTORE_SELECTION_IDS, RESTORE_AT(10, 52), null, null),
+  applied: restoreState("applied", RESTORE_SELECTION_IDS, RESTORE_AT(10, 52), RESTORE_AT(10, 53), null),
+  cancelled: restoreState("cancelled", RESTORE_SELECTION_IDS, RESTORE_AT(10, 52), null, "cancelled"),
+  unavailable: restoreState("unavailable", RESTORE_SELECTION_IDS, RESTORE_AT(10, 52), null, "source_changed"),
+  superseded: restoreState("superseded", RESTORE_SELECTION_IDS, RESTORE_AT(10, 52), null, "episode_superseded"),
+};
+
+export type RestoreScenarioKind = "none" | "pending" | "applied" | "cancelled" | "unavailable" | "superseded" | "untrusted";
+
+export function restoreScenarioKind(scenario: string): RestoreScenarioKind {
+  if (!scenario.startsWith("crew-restore-context")) return "none";
+  const suffix = scenario.slice("crew-restore-context".length);
+  if (suffix === "-pending") return "pending";
+  if (suffix === "-applied") return "applied";
+  if (suffix === "-cancelled") return "cancelled";
+  if (suffix === "-unavailable") return "unavailable";
+  if (suffix === "-superseded") return "superseded";
+  if (suffix === "-untrusted") return "untrusted";
+  return "none";
+}
+
+export function restoreInitialState(scenario: string) {
+  const kind = restoreScenarioKind(scenario);
+  if (kind === "none" || kind === "untrusted") return null;
+  return RESTORE_INITIAL_STATES[kind];
+}
+
+export function restoreStateItem(id: string, state: string) {
+  const base = restoreInitialState("crew-restore-context-" + state);
+  return base ? { ...base, selection_id: id } : null;
+}
+
+const restoredItemSource = (item: { kind: string; label: string | null; source_digest: string; bytes: number }) => ({
+  kind: "restored_item", name: item.label ?? item.kind, origin: "orbyn", version: item.source_digest, bytes: item.bytes,
+  evidence: "included_by_orbyn", included: true, note: "selected recorded context; included by Orbyn, provider confirmation unknown",
+});
+
+const RESTORE_APPLIED_ITEMS = restoreItemsFor(RESTORE_SELECTION_IDS);
+
+/** Applied worker context: F5 plan restored once + selected recorded context rows (metadata only). */
+export const RESTORE_APPLIED_CONTEXT = (() => {
+  const base = structuredClone(PLAN_E_CONTEXT) as unknown as Record<string, unknown> & { sources?: unknown[]; required_restored?: string[] };
+  base.required_restored = ["worker_plan", "recorded_context"];
+  base.sources = [...(base.sources ?? []), ...RESTORE_APPLIED_ITEMS.map(restoredItemSource)];
+  return base as unknown as SessionContext;
+})();
+
+export function appendRestoreEvents(events: readonly WireThreadEvent[], threadId: string, scenario: string): WireThreadEvent[] {
+  const kind = restoreScenarioKind(scenario);
+  if (kind === "none" || kind === "untrusted") return [...events];
+  const initial = restoreInitialState(scenario);
+  if (!initial) return [...events];
+  let seq = events.reduce((max, event) => Math.max(max, event.seq), 0);
+  const runId = "run-trace-replay-1";
+  const at = initial.applied_at ?? initial.requested_at;
+  const refOf = (item: { id: string; kind: string }) => {
+    if (item.kind === "decision") return "decision:" + item.id.split(":").slice(-1)[0];
+    if (item.kind === "assistant_text" || item.kind === "user_text") return "message:" + item.id.split("message:").slice(-1)[0];
+    return item.id;
+  };
+  const eventItems = initial.items.map((item) => ({ id: item.id, kind: item.kind, source: item.source, ref: refOf(item), source_digest: item.source_digest, bytes: item.bytes }));
+  const event: WireThreadEvent = {
+    seq: ++seq, thread_id: threadId, run_id: runId, ts: at,
+    event: { type: "CUSTOM", name: "crew.context_restore", value: {
+      schema: 1, state: initial.state, selection_id: initial.selection_id, episode: RESTORE_EPISODE, actor: "person", at,
+      items: eventItems, item_count: initial.item_count, bytes: initial.bytes, reason: initial.reason,
+      ...(initial.state === "applied" ? { block_digest: restoreDigest("9f") } : {}),
+    } },
+  };
+  const next = [...events, event];
+  if (initial.state !== "applied") return next;
+  const injection: WireThreadEvent = {
+    seq: seq + 1, thread_id: threadId, run_id: runId, ts: at,
+    event: { type: "CUSTOM", name: "context.injection", value: {
+      schema: 1, at: PLAN_E_AT, attempt: "trace-replay-1", engine: "claude", context_sent: true, after_compaction: true,
+      instructions: { complete: true, added: [], changed: [], removed: [], omitted: [] },
+      sources: [
+        { kind: "restored_plan", name: "worker_plan", origin: "orbyn", version: PLAN_E_INVENTORY_DIGEST, count: 8, bytes: 612, evidence: "included_by_orbyn", included: true, note: PLAN_RESTORE_NOTE },
+        { kind: "brief", name: "attempt_brief", origin: "crew", evidence: "included_by_orbyn", included: true },
+        { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", included: true },
+        ...RESTORE_APPLIED_ITEMS.map(restoredItemSource),
+      ],
+      restore: {
+        plan_restored: true, plan_items: 8, plan_unfinished: 5, plan_digest: PLAN_RESTORE_DIGEST, required_restored: ["worker_plan", "recorded_context"],
+        tool_calls_replayed: 0, skill_bodies_redelivered: 0,
+        selected_restored: RESTORE_APPLIED_ITEMS.map((item) => ({ kind: item.kind, ref: item.id, source_digest: item.source_digest, bytes: item.bytes })),
+        note: "Selected recorded context: 2 items restored once; included by Orbyn, provider confirmation unknown.",
+      },
+    } },
+  };
+  return [...next, injection];
+}
