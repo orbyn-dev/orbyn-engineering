@@ -59,7 +59,15 @@ async fn cancelled_list_releases_the_engine_for_the_next_request() {
         "the blocked list must not complete"
     );
 
-    let (code, page) = w.list("agent", None).await;
+    // The cancelled handler future owns the admission guard; hyper may close the socket before
+    // that future is dropped, so the guard can trail the FIN under parallel load. Wait briefly
+    // for the release; a guard that never releases still fails here.
+    let (code, page) = support::poll_until(Duration::from_secs(10), || async {
+        let (code, page) = w.list("agent", None).await;
+        (code == 200).then_some((code, page))
+    })
+    .await
+    .expect("a cancelled list must release admission");
     assert_eq!(code, 200, "a cancelled list must release admission: {page}");
     assert_eq!(page["sessions"][0]["session_id"], "s1");
     assert!(

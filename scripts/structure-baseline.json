@@ -240,7 +240,7 @@
     "crates/orbynd/tests/threads/composer.rs": 891,
     "crates/orbynd/tests/threads/interactions.rs": 1196,
     "crates/orbynd/tests/threads/preparation_retry.rs": 663,
-    "crates/orbynd/tests/threads/threads.rs": 777,
+    "crates/orbynd/tests/threads/threads.rs": 754,
     "desktop/src-tauri/src/app_update.rs": 677,
     "desktop/src-tauri/src/browser/macos.rs": 1331,
     "desktop/src-tauri/src/browser/mod.rs": 1040,

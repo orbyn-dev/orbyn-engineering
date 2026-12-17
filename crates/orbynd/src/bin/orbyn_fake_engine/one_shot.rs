@@ -1,4 +1,5 @@
 use std::io::Read;
+use std::time::{Duration, Instant};
 
 /// A one-off prompt on stdin, answered on stdout. Each call is recorded,
 /// because in a real engine each one spends the user's usage.
@@ -44,6 +45,22 @@ pub(crate) fn one_shot() {
                 .to_string(),
             )
             .expect("record writing boundary");
+        }
+    }
+
+    // A title request can be held after it is recorded so a test can make a rename commit
+    // before the engine answers; without it, a fixed sleep races the rename under load.
+    if let Ok(path) = std::env::var("ORBYN_FAKE_TITLE_GATE") {
+        let ready = std::path::Path::new(&path).with_extension("ready");
+        let release = std::path::Path::new(&path).with_extension("release");
+        std::fs::write(&ready, "title request admitted").expect("title barrier ready");
+        let started = Instant::now();
+        while !release.exists() {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "title barrier was not released"
+            );
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 

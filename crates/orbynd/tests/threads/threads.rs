@@ -306,7 +306,7 @@ async fn rename_validates_and_audits() {
     );
 }
 
-fn title_options(dir: &TempDir) -> (std::path::PathBuf, Options) {
+pub(super) fn title_options(dir: &TempDir) -> (std::path::PathBuf, Options) {
     let record = dir.path().join("one-shot");
     let env = vec![(
         "ORBYN_FAKE_ONE_SHOT_FILE".into(),
@@ -339,7 +339,7 @@ fn args_file(record: &std::path::Path) -> std::path::PathBuf {
     record.with_extension("args")
 }
 
-async fn wait_for_title(service: &Service, thread: &str, title: &str) {
+pub(super) async fn wait_for_title(service: &Service, thread: &str, title: &str) {
     let path = format!("/api/threads/{thread}");
     let check = || async { (service.json(&path).await["title"] == title).then_some(()) };
     support::poll_until(Duration::from_secs(5), check)
@@ -513,29 +513,6 @@ async fn the_text_generators_read_lists_models_choices_and_project_scope() {
         .await
         .unwrap();
     assert_eq!(response.status().as_u16(), 400);
-}
-
-#[tokio::test]
-async fn rename_during_title_generation_wins() {
-    let dir = TempDir::new();
-    let (record, options) = title_options(&dir);
-    let (service, thread) = setup(&dir, options, "claude").await;
-    service.admit(&thread, "[slow-title]").await;
-    service.finished(&thread).await;
-    wait_for_title(&service, &thread, "A fresh title").await;
-    std::fs::remove_file(&record).unwrap();
-    let path = format!("/api/threads/{thread}/title");
-    let wait_rec = async {
-        support::poll_until(Duration::from_secs(5), || {
-            std::future::ready(record.exists().then_some(()))
-        })
-        .await
-        .unwrap();
-        service.patch(&thread, json!({ "title": "Mine" })).await
-    };
-    let (generated, renamed) = tokio::join!(service.send(&path, json!({})), wait_rec);
-    assert_eq!(renamed.0, 200);
-    assert_eq!(generated.1["title"], "Mine");
 }
 
 #[tokio::test]
