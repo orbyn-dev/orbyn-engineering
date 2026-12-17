@@ -677,14 +677,14 @@ impl Core {
             prompt: Some(prompt),
             links: Links {
                 review: Some(review),
-                fix: None,
-                crew_started: false,
-                trigger: None,
                 correction_subject: self
                     .store
                     .crew_correction_for_task(&subject.id)
                     .map_err(internal)?
                     .map(|_| subject.id.clone()),
+                // A review launch has no protocol selection; the router picks the worker.
+                // `protocol` stays at its default (Router) with the other default links.
+                ..Links::default()
             },
         })
         .await

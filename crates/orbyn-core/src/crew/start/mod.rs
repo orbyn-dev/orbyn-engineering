@@ -7,6 +7,7 @@ mod budget;
 mod candidate;
 mod disk;
 mod launch;
+mod protocol;
 mod repo_checks;
 #[cfg(test)]
 mod tests;
@@ -15,6 +16,7 @@ mod worker;
 pub(super) use disk::low_disk_check;
 #[cfg(test)]
 pub(super) use disk::{free_text, low_disk_reason};
+pub(crate) use protocol::{ProtocolLaunch, reconcile_route};
 #[cfg(test)]
 pub(super) use repo_checks::needs_repo_checks;
 
@@ -45,6 +47,8 @@ pub(super) struct Links {
     pub trigger: Option<PausedTrigger>,
     /// Only a recorded correction review may select its retained candidate checkout.
     pub correction_subject: Option<String>,
+    /// Version 2 selection for a protocol start (scheduled/background or person-started task).
+    pub protocol: ProtocolLaunch,
 }
 
 /// A person-selected plan step and a lead's formal goal candidate are

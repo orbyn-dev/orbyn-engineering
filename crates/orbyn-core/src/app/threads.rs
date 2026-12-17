@@ -6,6 +6,7 @@ use std::path::Path;
 use orbyn_contracts::{ModelSelection, PermissionMode, SelectionRecord, Thread, UpdateThread};
 
 use crate::agents::driver::EngineDriver;
+use crate::crew::profile::protocol_selection::ThreadSelection;
 use crate::error::{CoreError, Result};
 use crate::source_control::branch_names::{Naming, NamingMode};
 use crate::source_control::git;
@@ -117,6 +118,39 @@ fn resolve_new_thread_selection(
 }
 
 impl Core {
+    /// The model, effort and options a new thread on `engine` inherits when the request names
+    /// none: project default > account Orbyn-only default > remembered selection. The Crew
+    /// protocol's own lead threads use the same fallback so they cannot bypass account defaults.
+    pub(crate) fn inherited_thread_selection(
+        &self,
+        engine: &str,
+        project_id: &str,
+    ) -> Result<ThreadSelection> {
+        let driver = self.engines.driver(engine)?;
+        let remembered = self.store.remembered_selection(engine)?;
+        let default = self.project_default_selection(engine, project_id)?;
+        let account = crate::agents::defaults::account_default(&self.store, engine)?
+            .filter(|record| {
+                crate::agents::defaults::provider_matches(record, engine, &driver.family())
+            })
+            .map(|record| account_record_selection(&record));
+        let request = orbyn_contracts::CreateThread {
+            project_id: Some(project_id.to_owned()),
+            engine: engine.to_owned(),
+            model: None,
+            title: None,
+            worktree: None,
+            branch_name_seed: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: BTreeMap::new(),
+        };
+        Ok(resolve_new_thread_selection(
+            &request, default, account, remembered,
+        ))
+    }
+
     /// Creates a thread, with a worktree when asked. `git worktree add` runs repo
     /// hooks, so it needs a trusted folder like an engine does.
     pub async fn create_thread(&self, request: orbyn_contracts::CreateThread) -> Result<Thread> {

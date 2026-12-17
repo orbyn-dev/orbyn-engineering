@@ -549,8 +549,19 @@ reused worker, and resolves direct-bot, retry/continue/resume, goal and delegate
 the same resolver. A new Chief thread resolves its first-run selection through the same
 project > global > legacy precedence and forwards the record's options; an ambiguous record holds
 thread creation with a plain reason. An unoffered effort or a stale model holds the run as
-`fail_acquiring` (or refuses the new thread) and is never silently swapped. Background/scheduled
-Crew starts select through the Crew protocol router, not through a roster bot record.
+`fail_acquiring` (or refuses the new thread) and is never silently swapped. Protocol starts — a scheduled/background crew run and a person-started task — resolve version
+2 selection before routing: the first enabled Builder writer, else any enabled writer, in the
+project roster, then in the global default roster, supplies the bot whose project record >
+global record > legacy fields are resolved against the live catalog. The selected provider is
+pinned in the brief (so the router filters it and refuses one unavailable, turned off or signed
+out), and the selected model, effort and options are forwarded to the lead thread and the worker
+run (a model id that is not a protocol token is reconciled onto the route decision); an
+ambiguous or unmatched effort, a stale model, or an unoffered option holds the task for a person
+(`needs_person`, no worker starts) instead of substituting the router's model or effort. A
+protocol start with no roster writer bot keeps the router for the worker and creates its lead
+thread with the new-thread defaults (project default > account default > remembered). Every
+other Crew start (`crew_start`, review lanes, fixes, merge-comment fixes, escape checks) still
+selects through the Crew protocol router, not through a roster bot record.
 
 After a busy resume, only an explicit choice retries the failed run. The
 local recovery route checks the latest failed run, saved session and event
