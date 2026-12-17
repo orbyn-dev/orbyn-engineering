@@ -3,7 +3,7 @@ const click = (role, name, more = {}) => ({ do: "click", role, name, ...more });
 const openConfig = [click("button", "Codex"), click("tab", "Config")];
 const edit = click("radio", "Edit supported profile");
 const wait = { do: "wait", ms: 700 };
-const hoverForm = { do: "hover", selector: "[data-config-key='approval_policy']" };
+const hoverForm = { do: "hover", selector: "#pw-config-approval_policy" };
 const hoverNotice = { do: "hover", selector: "div[data-config-error='ok']" };
 const hoverAlert = { do: "hover", selector: "div[data-config-error='alert']" };
 const hoverPreview = { do: "hover", selector: "table[aria-label='Preview changes']" };
