@@ -275,10 +275,11 @@ mod tests {
         // Clearing the last account removes the stored map entirely, and reads honestly empty.
         save_favorites(&core, "codex-work", &[]).unwrap();
         assert!(read_favorites(&core.store).unwrap().is_empty());
-        assert!(
+        assert_eq!(
             crate::settings::preferences::stored_preference(&core.store, MODEL_FAVORITES, None)
-                .unwrap()
-                .is_null()
+                .unwrap(),
+            json!({}),
+            "the removed map resolves to the preference's empty object default"
         );
     }
 
