@@ -159,7 +159,8 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "secret-mcp-arg"]
         "danger-full-access"
     );
     let after = std::fs::read_to_string(&path).unwrap();
-    assert!(after.contains("# kept comment") && after.contains("approval_policy = "untrusted""));
+    assert!(after.contains("# kept comment"));
+    assert!(after.contains(r#"approval_policy = "untrusted""#));
     assert!(after.contains("[mcp_servers.filesystem]") && after.contains("secret-mcp-arg"));
     assert!(after.contains("custom_setting = true"));
     let next_generation = applied["config"]["generation"].as_str().unwrap().to_owned();
