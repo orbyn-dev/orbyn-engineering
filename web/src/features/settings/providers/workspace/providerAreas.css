@@ -575,3 +575,7 @@
   }
 }
 
+
+/* Round-23 favourites wrappers are hooks around existing Callouts; layout-neutral. (R22 pw-ownership-* rules are owned by PR #3546.) */
+.pw-favourites-per-account, .pw-favourites-stale, .pw-favourites-empty { display: contents; }
+.pw-favourite-toggle { white-space: nowrap; }
