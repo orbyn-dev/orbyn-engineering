@@ -5,7 +5,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use orbyn_contracts::{
-    BotSessionState, DirectBotAction, DirectBotMessageRequest, DirectBotMessageStatus, RunState,
+    BotSessionState, CrewThreadMode, DirectBotAction, DirectBotMessageRequest,
+    DirectBotMessageStatus, RunState, ThreadPostRequest, ThreadRouteTarget,
 };
 use serde_json::json;
 use tokio::sync::Notify;
@@ -13,7 +14,8 @@ use tokio::sync::Notify;
 use super::super::wait_until;
 use super::support::{
     ReplayPlan, active_snapshot, bot_results, consecutive_wakes, effective_turns,
-    has_pending_batches, lead_binding, ledger_rows, setup, wake_prompts, worker_thread,
+    has_pending_batches, lead_binding, ledger_rows, parent_texts, setup, wake_prompts,
+    worker_thread,
 };
 use crate::store::Admission;
 
@@ -182,8 +184,59 @@ async fn a_productive_long_task_pauses_at_the_twenty_step_window_and_continue_re
         s.core.store.crew_goal(&s.lead_id).unwrap().is_none(),
         "a non-goal channel task records no goal proof or verification receipt"
     );
+    let parent_messages = parent_texts(&s.core, &s.lead_id);
+    assert!(
+        parent_messages.iter().any(|text| {
+            text.contains(&task_id)
+                && text.contains("Stopped")
+                && text.contains("Turn budget (20) reached")
+        }),
+        "the parent transcript carries the outcome assistant message: {parent_messages:?}"
+    );
     println!(
-        "TRACE_A hit_at_step_21 step_count=21 turns_used=1 effective=21 hit=true run_state=Cancelled bot_state=Paused status_label=Stopped · turn budget billable=21 wakes=0 pending_batches=false error={pause_error}"
+        "TRACE_A hit_at_step_21 step_count=21 turns_used=1 effective=21 hit=true run_state=Cancelled bot_state=Paused status_label=Stopped · turn budget billable=21 wakes=0 pending_batches=false parent_assistant_message=true error={pause_error}"
+    );
+
+    // Read-only check of the other composer: a person's `continue` in the main/human composer
+    // routes to the Chief (CoSDirect) before the deterministic continue branches
+    // (channel_router/post.rs:66-90; ops/channel_api/control.rs:217-220), so it does not reset the
+    // paused bot's window. The bot stays Paused and the task still has its one spent turn.
+    let main_composer = s
+        .core
+        .crew_post_thread_channel(
+            &s.lead_id,
+            &ThreadPostRequest {
+                project_id: s.project_id.clone(),
+                text: "continue".into(),
+                mode: Some(CrewThreadMode::Team),
+                reply_to_task_id: None,
+                run_solo_once: false,
+                estimated_files: None,
+                requires_new_test: false,
+                target_bot_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(main_composer.target, ThreadRouteTarget::CoSDirect);
+    assert_eq!(main_composer.llm_routing_calls, 0);
+    let still_paused = s
+        .core
+        .crew_thread_bots(&s.lead_id)
+        .unwrap()
+        .bots
+        .into_iter()
+        .find(|bot| bot.bot_id == "builder")
+        .unwrap();
+    assert_eq!(still_paused.state, BotSessionState::Paused);
+    assert_eq!(
+        s.core.crew.channels.task_turns_used(&s.lead_id, &task_id),
+        1,
+        "the main composer does not reset the paused task's window"
+    );
+    assert!(s.core.store.list_queue(&s.lead_id).unwrap().is_empty());
+    println!(
+        "TRACE_A main_composer_continue target=CoSDirect bot_state=Paused task_turns_used=1 queue=0"
     );
 
     // The direct Continue action (what the bot's own composer sends) resumes the paused task with

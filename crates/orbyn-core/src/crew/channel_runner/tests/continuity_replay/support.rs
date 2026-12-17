@@ -3,6 +3,7 @@
 //! Characterization fixtures for Order 0. No production code is changed; every event goes through
 //! the real RunManager, Crew observer, channel runner, wake coordinator and store.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -233,11 +234,14 @@ async fn send_step(events: &mpsc::Sender<EngineEvent>, prefix: &str, n: u32) {
 }
 
 pub(super) struct TeamSetup {
-    pub(super) dir: TempDir,
+    // Keeps the temporary checkout/data directory alive for the test's lifetime; paths are read
+    // through `repo_path` and `data_dir`.
+    pub(super) _dir: TempDir,
     pub(super) core: Arc<Core>,
     pub(super) project_id: String,
     pub(super) lead_id: String,
     pub(super) repo_path: String,
+    pub(super) data_dir: PathBuf,
     pub(super) turn_budget: u32,
     pub(super) runs: Arc<Mutex<Vec<(String, String, String)>>>,
     pub(super) emitted: Arc<AtomicUsize>,
@@ -253,9 +257,9 @@ pub(super) fn roster_bot(id: &str, role: CrewBotRole, provider: &str) -> CrewBot
 }
 
 /// A real `Core` on one scripted engine (`alpha`), a trusted project, a Team thread and a Ready
-/// profile. Goal fixtures write the planning goal (baseline, checks) directly so they do not need
-/// the installed Codex verifier/testers that `validate_crew_goal_start` requires; the claim,
-/// dispatch, launch, observation, proof and wake code paths are the real ones.
+/// profile. Goal fixtures bypass the `prepare_crew_goal` / `validate_crew_goal_start` preflight and
+/// write the planning goal (baseline, checks) directly (see `start_goal`); the claim, dispatch,
+/// launch, observation, proof and wake code paths are the real ones.
 pub(super) async fn setup(
     plan: Arc<dyn Fn(&str) -> ReplayPlan + Send + Sync>,
     git: bool,
@@ -266,7 +270,8 @@ pub(super) async fn setup(
 ) -> TeamSetup {
     let dir = TempDir::new();
     let library = crate::testing::library(&dir.path().join("library"));
-    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    let data_dir = dir.path().join("data");
+    let mut config = CoreConfig::new(data_dir.clone(), "http://127.0.0.1:1".into());
     config.engines.lookup_latest = false;
     config.engines.claude_program = "orbyn-test-no-such-claude".into();
     config.engines.codex_program = "orbyn-test-no-such-codex".into();
@@ -353,11 +358,12 @@ pub(super) async fn setup(
         .await
         .unwrap();
     TeamSetup {
-        dir,
+        _dir: dir,
         core,
         project_id: project.id,
         lead_id: lead.id,
         repo_path: project_path,
+        data_dir,
         turn_budget,
         runs,
         emitted,
@@ -382,15 +388,19 @@ pub(super) fn lead_binding(s: &TeamSetup, run_id: &str) -> McpBinding {
 
 /// Creates the goal through the real planning action: record a planning goal with this checkout's
 /// baseline and the profile's checks, admit the person's goal run, then let the Chief plan the steps.
+///
+/// Fixture shortcut: this bypasses the `prepare_crew_goal` / `validate_crew_goal_start` preflight
+/// (`user_plan` prompt parsing/validation, `pin_crew_goal_origin`, `integrate::pin_checkout`
+/// baseline/branch capture, checks secret scan and route admission). Those are replaced with fixed
+/// patch delivery, branch `lead`, `checks = ["true"]` and the checkout HEAD, then the real
+/// `action=plan` runs. Plan validation, claim, dispatch, launch, observation, proof and wake are
+/// real; the preflight and PR/merge delivery are not covered.
 /// Returns `(goal_id, chief_run_id)`.
 pub(super) async fn start_goal(s: &TeamSetup, steps: Value) -> (String, String) {
     s.core
         .set_crew_autopilot_mode(&ModeScope::Crew(s.lead_id.clone()), Mode::Full)
         .unwrap();
-    let output = std::process::Command::new("git")
-        .args(["-C", &s.repo_path, "rev-parse", "HEAD"])
-        .output()
-        .expect("git rev-parse HEAD");
+    let output = crate::testing::git(std::path::Path::new(&s.repo_path), &["rev-parse", "HEAD"]);
     assert!(output.status.success(), "git rev-parse HEAD failed");
     let head = String::from_utf8(output.stdout).expect("git rev-parse output");
     let stamp = crate::util::now();
@@ -488,6 +498,19 @@ pub(super) fn bot_results(core: &Arc<Core>, lead: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Assistant message bodies appended to the parent thread (bot outcome posts, not wake notes).
+pub(super) fn parent_texts(core: &Arc<Core>, lead: &str) -> Vec<String> {
+    core.store
+        .events_after(lead, 0, 5000)
+        .unwrap()
+        .into_iter()
+        .filter_map(|row| match row.event {
+            AgUiEvent::TextMessageContent { delta, .. } => Some(delta),
+            _ => None,
+        })
+        .collect()
+}
+
 pub(super) fn wake_prompts(core: &Arc<Core>, lead: &str) -> Vec<String> {
     core.store
         .list_queue(lead)
@@ -496,6 +519,20 @@ pub(super) fn wake_prompts(core: &Arc<Core>, lead: &str) -> Vec<String> {
         .map(|message| message.prompt)
         .filter(|prompt| prompt.contains("<crew-bot-results"))
         .collect()
+}
+
+/// The `<crew-bot-results batch_run_id="...">` value of a wake prompt.
+pub(super) fn wake_batch_run_id(prompt: &str) -> String {
+    prompt
+        .split_once("batch_run_id=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(batch, _)| batch.to_owned())
+        .unwrap_or_default()
+}
+
+/// Every request usage ledger row in this fixture's database (trace (c) expects none).
+pub(super) fn ledger_total(core: &Arc<Core>) -> usize {
+    core.store.usage_requests_since(None).unwrap().len()
 }
 
 pub(super) fn consecutive_wakes(core: &Arc<Core>, lead: &str) -> u32 {
@@ -518,6 +555,8 @@ pub(super) fn has_pending_batches(core: &Arc<Core>, lead: &str) -> bool {
 
 /// Moves a worker's recorded events and its attempt start back so quiet/stall reads as elapsed
 /// without sleeping for the production thresholds (the same fixture method as `checkpoint.rs`).
+/// Fixture shortcut: it writes the store's event timestamps and goal attempt start directly, not
+/// through a production API.
 pub(super) fn backdate_worker(
     s: &TeamSetup,
     worker: &str,
@@ -526,7 +565,7 @@ pub(super) fn backdate_worker(
     seconds: i64,
 ) {
     let old = format_unix(unix_now() - seconds);
-    let db = rusqlite::Connection::open(s.dir.path().join("data/orbyn.sqlite3")).unwrap();
+    let db = rusqlite::Connection::open(s.data_dir.join("orbyn.sqlite3")).unwrap();
     db.busy_timeout(Duration::from_secs(5)).unwrap();
     db.execute(
         "UPDATE thread_events SET ts = ?1 WHERE thread_id = ?2",

@@ -9,8 +9,8 @@ use tokio::sync::Notify;
 
 use super::super::wait_until;
 use super::support::{
-    ReplayPlan, bot_results, consecutive_wakes, has_pending_batches, lead_binding, setup,
-    start_goal, wake_prompts, worker_thread,
+    ReplayPlan, bot_results, consecutive_wakes, has_pending_batches, lead_binding, ledger_total,
+    setup, start_goal, wake_batch_run_id, wake_prompts, worker_thread,
 };
 use crate::store::Admission;
 
@@ -253,6 +253,14 @@ async fn two_workers_with_a_dependency_batch_wakes_release_early_and_never_dupli
 
     // The Chief's turn ends: the `ui` batch flushes as the third wake. The cap equals the profile's
     // turn budget at this base revision (shipped overlap).
+    //
+    // M2 — Order 1 compatibility: at base `max_consecutive_wakes_for_project` derives the Chief
+    // ceiling from `profile.turn_budget` (wake.rs:36-43), so a 20-step bot window and a 20-wake
+    // ceiling share one value. After Order 1 the ceiling comes from `chief_wake_ceiling` (new-
+    // profile default 20) and this fixture's `turn_budget` is 20, so these two numeric assertions
+    // stay green; a non-20 `turn_budget` would need the new field. Whichever Order 1 change lands
+    // first should update this block to assert the new ceiling source (or set a non-20 budget to
+    // show separation). Do not read this as a permanent contract for `cap == turn_budget`.
     let cap = s.core.max_consecutive_wakes_for_project(&s.project_id);
     assert_eq!(cap, s.turn_budget);
     assert_eq!(cap, 20);
@@ -277,6 +285,17 @@ async fn two_workers_with_a_dependency_batch_wakes_release_early_and_never_dupli
         .unwrap_or_else(|| panic!("third wake does not carry the ui task: {three_wakes:?}"));
     assert!(ui_wake.contains(&ui_task), "{ui_wake}");
     assert!(ui_wake.contains("count=\"1\""), "{ui_wake}");
+    // Two Chief batches: the planning run delegated api+docs (two wakes, one early and one
+    // sibling flush), and the held run delegated the dependent ui (one wake).
+    assert_eq!(wake_batch_run_id(early_wake), planning_run);
+    assert_eq!(wake_batch_run_id(docs_wake), planning_run);
+    assert_eq!(wake_batch_run_id(ui_wake), held_run.id);
+    assert_ne!(planning_run, held_run.id);
+    let batches = three_wakes
+        .iter()
+        .filter(|prompt| wake_batch_run_id(prompt) == planning_run)
+        .count();
+    assert_eq!(batches, 2, "planning batch releases two wakes");
     for task in [&api_task, &docs_task, &ui_task] {
         assert_eq!(
             three_wakes
@@ -344,8 +363,12 @@ async fn two_workers_with_a_dependency_batch_wakes_release_early_and_never_dupli
         worker_runs, 3,
         "one run per delegated task, no duplicate dispatch"
     );
+    // These replay turns emit no usage events (`ReplayPlan::HoldText` sends text only), so the
+    // request ledger must be empty for the whole fixture.
+    let ledger_rows = ledger_total(&s.core);
+    assert_eq!(ledger_rows, 0, "no usage events in trace (c)");
     println!(
-        "TRACE_C final wakes=3 cap=20(equals turn_budget) pending_batches=false duplicates=0 attempts=3 all_succeeded verified_head_receipts=0 stop_causes=none"
+        "TRACE_C final wakes=3 cap=20(equals turn_budget at base; Order-1 ceiling is chief_wake_ceiling) batches=2 ledger_rows=0 pending_batches=false duplicates=0 attempts=3 all_succeeded verified_head_receipts=0 stop_causes=none"
     );
     s.core.runs.shutdown().await;
 }

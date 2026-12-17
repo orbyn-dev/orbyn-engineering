@@ -162,6 +162,10 @@ async fn a_stalled_goal_worker_gets_quiet_and_stall_notices_and_one_checkpoint_a
     );
 
     // A new progress step starts a new episode; past the stall point the ask is `possible_stall`.
+    // Fixture shortcut: this progress event is appended straight to the worker thread (as is the
+    // TextMessageEnd report below) so the stall threshold can be crossed without waiting; it does
+    // not pass through RunManager/pump_events. The checkpoint ask itself is the real
+    // `crew_delegate_tool(action="checkpoint")` path.
     for event in [
         AgUiEvent::ToolCallStart {
             tool_call_id: "tool-progress-2".into(),
@@ -221,6 +225,7 @@ async fn a_stalled_goal_worker_gets_quiet_and_stall_notices_and_one_checkpoint_a
     );
 
     // A real worker report after the asks acknowledges them; nothing was fabricated.
+    // Fixture shortcut: the report is a direct thread-event append (see the progress note above).
     s.core
         .store
         .append_thread_event(
