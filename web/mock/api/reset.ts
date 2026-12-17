@@ -51,6 +51,10 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     );
     ctx.deviceToolsMock.reset();
     ctx.pluginsMock.reset();
+    if (next === "plugins-overview-error") {
+      ctx.pluginsMock.setOverviewError("Couldn't load plugins. The plugin service did not answer.");
+    }
+    if (next === "crew-direct-failed-start") ctx.crewChannelMock.seedDirectFailedStart();
     ctx.cleanupPreviewOverride = null;
     ctx.cleanupRunEntries = null;
     ctx.signedIn = false;

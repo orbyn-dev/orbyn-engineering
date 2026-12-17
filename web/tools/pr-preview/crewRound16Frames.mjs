@@ -278,4 +278,15 @@ export const crewRound16Frames = {
     steps: [{ do: "scroll", selector: ".transcript", top: 9999 }],
     wait: 1800,
   },
+  // Round 25: plugins overview request fails (GET /api/plugins 500 with the service message).
+  "plugins-hub-error": {
+    route: "#/plugins",
+    scenario: "plugins-overview-error",
+    wait: 1800,
+  },
+  "plugins-detail-error": {
+    route: "#/plugins/snap_shot",
+    scenario: "plugins-overview-error",
+    wait: 1800,
+  },
 };

@@ -213,8 +213,8 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
       return capabilityForProvider(config?.provider ?? (botId.toLowerCase() === "build" ? "codex" : undefined));
     },
   });
-
   return {
+    seedDirectFailedStart() { directMessages.seedFailedStart(); },
     reset(withGoal = false, withNeedsChoice = false, withPlanRestore = false) {
       sessionMock.reset();
       settings = defaultGlobalSettings();

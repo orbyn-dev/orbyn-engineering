@@ -3,7 +3,9 @@ import type { DirectBotMessage } from "../../../../../generated/DirectBotMessage
 import {
   botDirectModel,
   directDraftKey,
+  directFailureKind,
   directStatusCopy,
+  DISPATCH_FAILED_REASON_PREFIX,
   isEditableQueuedMessage,
   mergeConfirmedMessage,
   newClientMessageId,
@@ -65,6 +67,27 @@ describe("direct bot model", () => {
     expect(directStatusCopy("uncertain", "send", "U2")).toMatchObject({ label: "Uncertain" });
     expect(directStatusCopy("uncertain", "send", "U2").detail).toContain("may have received it");
     expect(directStatusCopy("declined", "send", "U2").detail).toBe("Declined by U2 before dispatch.");
+  });
+
+  it("shows a dispatch failure before any run as Not started, without changing declined/removed/uncertain", () => {
+    const reason = DISPATCH_FAILED_REASON_PREFIX + "The bot session could not be reached.";
+    expect(directStatusCopy("declined", "send", "U2", reason)).toEqual({
+      label: "Not started",
+      tone: "bad",
+      detail: "Not started · " + reason,
+    });
+    expect(directFailureKind("declined", reason)).toBe("not-started");
+    expect(directFailureKind("declined", "Removed before it started.")).toBeNull();
+    expect(directFailureKind("declined", "This bot is paused.")).toBeNull();
+    expect(directFailureKind("uncertain", reason)).toBeNull();
+    expect(directStatusCopy("declined", "queue", "U2", "Removed before it started.")).toMatchObject({
+      label: "Declined",
+      detail: "Declined · Removed before it started.",
+    });
+    expect(directStatusCopy("uncertain", "send", "U2", "The bot session did not confirm the run.")).toMatchObject({
+      label: "Uncertain",
+      detail: "Delivery uncertain · The bot session did not confirm the run.",
+    });
   });
 
   it("creates distinct durable client ids", () => {

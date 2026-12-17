@@ -55,7 +55,7 @@ function OverviewErrorBanner({
 }) {
   if (!message) return null;
   return (
-    <div className="plugins-banner plugins-banner-err" role="alert">
+    <div className="plugins-banner plugins-banner-err" role="alert" data-plugins-error="detail">
       <span>{message}</span>
       <Button small onClick={onRetry}>
         Retry

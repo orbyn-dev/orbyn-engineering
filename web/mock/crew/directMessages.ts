@@ -455,6 +455,36 @@ export function createDirectMessages(host: DirectMessagesHost) {
       if (!threadProjects.has(threadId)) threadProjects.set(threadId, projectId);
     },
 
+    /** Round-25 R16: one dispatch failure before dispatch and one run-admission failure. */
+    seedFailedStart() {
+      const stamp = new Date().toISOString();
+      const rows: StoredMessage[] = [
+        {
+          id: "msg-start-uncertain-1", thread_id: "t-approval", project_id: "p-app", bot_id: "build",
+          client_message_id: "cmsg-start-uncertain-1", action: "send", status: "uncertain", prompt: "",
+          task_id: "task-start-uncertain-1", worker_thread_id: null, reason: "The bot session did not confirm the run.",
+          attachments: [{ id: "att-qa-3", name: "keyboard-spec.png", mime: "image/png", size: 9216, kind: "image" }],
+          created_at: stamp, updated_at: stamp,
+        },
+        {
+          id: "msg-failed-start-1", thread_id: "t-approval", project_id: "p-app", bot_id: "build",
+          client_message_id: "cmsg-failed-start-1", action: "send", status: "declined", prompt: "",
+          task_id: null, worker_thread_id: null, reason: "The message was not dispatched: The bot session could not be reached.",
+          attachments: [
+            { id: "att-qa-1", name: "keyboard-focus.png", mime: "image/png", size: 18432, kind: "image" },
+            { id: "att-qa-2", name: "focus-trace.log", mime: "text/plain", size: 2048, kind: "file" },
+          ],
+          created_at: stamp, updated_at: stamp,
+        },
+      ];
+      threadProjects.set("t-approval", "p-app");
+      for (const row of rows) {
+        byId.set(row.id, row);
+        byClient.set(clientKey(row.thread_id, row.bot_id, row.client_message_id), row);
+        order.push(row.id);
+      }
+    },
+
     handle(method: string, path: string, body?: unknown): MockDirectResponse | null {
       const listMatch = /^\/api\/crew\/threads\/([^/]+)\/bots\/([^/]+)\/messages$/.exec(path);
       if (listMatch) {

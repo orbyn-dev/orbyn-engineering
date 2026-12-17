@@ -213,6 +213,7 @@ export function createPluginsMock() {
     detail: "OS permission status is queried by the desktop shell.",
   };
   let stampCounter = 0;
+  let overviewError: string | null = null;
   const voiceRuntime = createVoicePluginMock(() => voice);
 
   const nextUpdatedAt = () =>
@@ -244,6 +245,7 @@ export function createPluginsMock() {
       detail: "OS permission status is queried by the desktop shell.",
     };
     stampCounter = 0;
+    overviewError = null;
     voiceRuntime.reset();
   }
 
@@ -469,6 +471,7 @@ export function createPluginsMock() {
 
     if (seg[1] === "plugins") {
       if (method === "GET" && seg.length === 2) {
+        if (overviewError) return err(500, "plugins_unavailable", overviewError);
         return { status: 200, body: overviewBody() };
       }
       if (method === "PUT" && seg.length === 3 && seg[2]) {
@@ -543,6 +546,9 @@ export function createPluginsMock() {
 
   return {
     reset,
+    setOverviewError(message: string | null) {
+      overviewError = message;
+    },
     handle,
     subscribeVoice: voiceRuntime.subscribeVoice,
     voiceSnapshot: voiceRuntime.voiceSnapshot,

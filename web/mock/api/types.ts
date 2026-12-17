@@ -108,6 +108,10 @@ export type Scenario =
   | "limits-reached"
   | "limits-signedout"
   | "limits-error"
+  /** Round-25 R16: durable direct rows for a dispatch failure and a run-admission failure. */
+  | "crew-direct-failed-start"
+  /** Round-25: GET /api/plugins fails with a service error so the hub/detail error states reproduce. */
+  | "plugins-overview-error"
   | "limits-providers"
   | "limits-antigravity"
   /** Settings › Browser: named profiles (one in use, one with a very long name); "browser-profiles-empty" has none. */
