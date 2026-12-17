@@ -430,7 +430,8 @@ impl Core {
                 thread_id,
                 message,
                 &format!(
-                    "The message was not dispatched: {}",
+                    "{}{}",
+                    orbyn_contracts::DIRECT_NOT_DISPATCHED_PREFIX,
                     clipped(&err.public_message())
                 ),
             ),

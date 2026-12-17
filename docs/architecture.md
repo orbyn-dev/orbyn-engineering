@@ -4280,6 +4280,22 @@ queue row vanished is reported as no longer waiting (never as already started) a
 it as removed. `PATCH` bumps `updated_at` without changing the acknowledged state, and the
 direct-message merge drops a stale `queued_text` when the confirmed copy omits it.
 
+**Direct failure codes are additive, derived and never replace the reason.** `DirectBotMessage`
+carries an optional stable `reason_code` for the three known terminal failure cases:
+`not_dispatched` when dispatch itself failed (`declined`, reason starting `The message was not
+dispatched: `), `run_unconfirmed` when run admission was not confirmed (`uncertain`, exact
+reason `The bot session did not confirm the run.`) and `removed_before_start` when a waiting
+message was removed (`declined`, exact reason `Removed before it started.`). The code is set
+by the service from the durable `status` and `reason` on every direct-message read — responses
+and history alike — so there is no new column and no migration. The plain `reason` text, the
+`declined`/`uncertain` states and the visible `Not started`/`Uncertain` copy do not change,
+and no request field accepts a code. Free-form acquire/setup failures (for example
+`NoSilentModelSwap`), stop, Stop All, archive and restart settlements, early declines, queued/
+accepted/delivered rows and legacy rows whose reason is not one of the three known cases carry
+no code; an older row that already stores one of the exact known reasons derives the matching
+code because there is no stored marker to tell it apart from a new row. A distinct failed-start
+backend state is not introduced: failures before launch remain `declined` with their reason.
+
 **A stopped bot parks its waiting queue.** A per-bot Stop while a turn is executing pauses that
 bot and keeps its waiting FIFO items in place: their direct messages stay `queued` with
 `queued_text`, remain editable and removable, and nothing dispatches while the bot is paused.
