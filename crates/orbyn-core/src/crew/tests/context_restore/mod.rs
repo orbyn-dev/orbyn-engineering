@@ -1,7 +1,10 @@
 //! K9-a backend: candidate extraction, selection/cancel limits and one-shot application.
 
 mod apply;
+mod facts;
 mod tools;
+
+pub(super) use facts::{record_approval, record_evidence};
 
 use std::path::Path;
 
@@ -11,7 +14,7 @@ use orbyn_contracts::{
 };
 use serde_json::{Value, json};
 
-use super::restore::fixture;
+pub(super) use super::restore::fixture;
 use crate::crew::tests::support::harness::World;
 use crate::error::CoreError;
 

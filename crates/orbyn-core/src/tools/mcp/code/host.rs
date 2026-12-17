@@ -65,8 +65,47 @@ impl RunHost {
 }
 
 /// A tool a script may name: an Orbyn tool, never Code Mode itself.
+/// The two K9 recorded-context tools a Crew worker may call from a script. Exact names only: they
+/// are never prefix-matched, and a non-worker script is refused before dispatch.
+pub(crate) fn is_restore_tool(name: &str) -> bool {
+    matches!(
+        name,
+        crate::crew::CONTEXT_CANDIDATES_TOOL | crate::crew::RESTORE_CONTEXT_TOOL
+    )
+}
+
 pub(crate) fn is_inner_tool(name: &str) -> bool {
-    !name.starts_with("orbyn_code_") && crate::tools::mcp_tools::is_tool(name)
+    !name.starts_with("orbyn_code_")
+        && (crate::tools::mcp_tools::is_tool(name) || is_restore_tool(name))
+}
+
+/// A K9 worker tool returns Crew JSON text (`CrewError` on refusal); an ordinary inner tool returns
+/// a value. Keep the script's `ToolFailure` contract while preserving the tool's own refusal text.
+async fn call_restore_tool(
+    core: &Arc<Core>,
+    binding: &McpBinding,
+    name: &str,
+    args: &Value,
+) -> Result<Value, CoreError> {
+    let (text, failed) = core.crew_tool_text(binding, name, args).await;
+    let value: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+    if !failed {
+        return Ok(value);
+    }
+    let message = value
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("The recorded-context tool refused the call.")
+        .to_owned();
+    let denied = matches!(
+        value.get("code").and_then(Value::as_str),
+        Some("not_authorized" | "invalid_token")
+    );
+    Err(if denied {
+        CoreError::PolicyDenied(message)
+    } else {
+        CoreError::Invalid(message)
+    })
 }
 
 fn failure(code: &str, message: impl Into<String>) -> ToolFailure {
@@ -149,6 +188,17 @@ impl ToolHost for RunHost {
         let Some(core) = self.core.upgrade() else {
             return Err(failure("failed", "Orbyn is shutting down."));
         };
+        // These two tools are Crew worker tools only. A non-worker script cannot reach them even
+        // by naming them; a worker still passes the allow-list check below and each tool's own
+        // caller, trusted-project and episode checks.
+        let restore_caller = core.is_crew_worker(&self.binding).unwrap_or(false)
+            || core.is_channel_bot_thread(&self.binding.scope.thread_id);
+        if is_restore_tool(name) && !restore_caller {
+            return Err(failure(
+                "denied",
+                format!("Only a Crew worker can use {name} from Code Mode."),
+            ));
+        }
         let call = self.next.fetch_add(1, Ordering::SeqCst);
         let index = u32::try_from(call).unwrap_or(u32::MAX);
         if let Some(message) = self
@@ -210,19 +260,21 @@ impl ToolHost for RunHost {
             call: index,
             script_sha256: self.script_sha256.clone(),
         };
-        let outcome = match tokio::time::timeout(
-            budget,
-            crate::governance::approvals::with_via(
-                via,
-                core.call_orbyn_tool(&self.binding, name, &args),
-            ),
-        )
-        .await
-        {
-            Ok(Ok(value)) => Ok(value),
-            Ok(Err(error)) => Err(failure(code_of(&error), error.public_message())),
-            Err(_) => Err(failure("failed", "This tool did not finish in time.")),
+        let live = async {
+            if is_restore_tool(name) {
+                call_restore_tool(&core, &self.binding, name, &args).await
+            } else {
+                core.call_orbyn_tool(&self.binding, name, &args).await
+            }
         };
+        let outcome =
+            match tokio::time::timeout(budget, crate::governance::approvals::with_via(via, live))
+                .await
+            {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(error)) => Err(failure(code_of(&error), error.public_message())),
+                Err(_) => Err(failure("failed", "This tool did not finish in time.")),
+            };
         let (status, text) = match &outcome {
             Ok(value) => ("ok", value.to_string()),
             Err(error) if error.code == "denied" => ("denied", failure_text(error)),

@@ -522,6 +522,18 @@ impl Store {
         rows.map(|row| Ok(row?.0)).collect()
     }
 
+    /// Every approval recorded on one thread, newest first. Used by recorded-context candidates so a
+    /// worker only ever sees decisions from its own thread, bounded to a scan cap.
+    pub fn approvals_for_thread(&self, thread_id: &str) -> Result<Vec<Approval>> {
+        let conn = self.reader();
+        let mut statement = conn.prepare(
+            "SELECT * FROM approvals WHERE thread_id = ?1
+             ORDER BY created_at DESC, rowid DESC LIMIT 200",
+        )?;
+        let rows = statement.query_map([thread_id], approval_row)?;
+        rows.map(|row| Ok(row?.0)).collect()
+    }
+
     pub fn pending_for_thread(&self, thread_id: &str) -> Result<Vec<Approval>> {
         let conn = self.reader();
         let mut statement = conn.prepare(

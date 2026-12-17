@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockApi, type MockApi } from "../../../../../../mock/api.ts";
-import { restoreCandidatesOf, restoreStateDetail, restoreSummaryOf, RestoredContextSection, restoreStateLine } from "../restoreContext";
+import { restoreCandidatesOf, restoreGroupOf, restoreKindLabel, restoreSourceLabel, restoreStateDetail, restoreSummaryOf, RestoredContextSection, restoreStateLine } from "../restoreContext";
 import { RestoreContextAction } from "../RestoreContextAction";
 import { RestoreContextDialog } from "../RestoreContextDialog";
 
@@ -38,9 +38,9 @@ describe("K9-a restore candidates and route guards", () => {
     const result = api.handle("GET", candidatesPath);
     expect(result.status).toBe(200);
     const parsed = restoreCandidatesOf(result.body)!;
-    expect(parsed).toMatchObject({ episode: "compaction:42", total: 10, truncated: false, secretOmitted: 1 });
+    expect(parsed).toMatchObject({ episode: "compaction:42", total: 12, truncated: false, secretOmitted: 1 });
     expect(parsed.candidates.map((candidate) => candidate.kind)).toEqual([
-      "user_text", "assistant_text", "assistant_text", "decision", "compaction_summary", "tool_result", "tool_result", "tool_result", "plan_snapshot", "instruction",
+      "user_text", "assistant_text", "assistant_text", "decision", "approval", "verification", "compaction_summary", "tool_result", "tool_result", "tool_result", "plan_snapshot", "instruction",
     ]);
     const tooLarge = parsed.candidates.find((candidate) => candidate.id === "tool_result:tool:call-3")!;
     expect(tooLarge).toMatchObject({ selectable: false, reason: "too_large", bytes: 5120 });
@@ -99,7 +99,7 @@ describe("K9-a restore candidates and route guards", () => {
     api.reset("crew-restore-context-applied");
     const applied = restoreSummaryOf(targetWorker())!;
     expect(applied.state).toBe("applied");
-    expect(applied.items.map((item) => item.ref)).toEqual(["message:m-restore-assistant-1", "decision:decision:d-restore-1"]);
+    expect(applied.items.map((item) => item.ref)).toEqual(["message:m-restore-assistant-1", "decision:d-restore-1", "approval:appr-restore-1", "evidence:ev-restore-1"]);
     expect(restoreStateLine(applied)).toContain("delivered once to the next run");
     const worker = targetWorker() as unknown as { context?: { sources?: Array<{ kind: string; version?: string; bytes?: unknown }>; required_restored?: string[] } };
     expect(worker.context?.required_restored).toContain("recorded_context");
@@ -121,6 +121,17 @@ describe("K9-a restore candidates and route guards", () => {
   });
 });
 
+describe("K9-a approval and verification candidate labels", () => {
+  it("maps the new recorded-fact kinds to labels, groups and sources", () => {
+    expect(restoreGroupOf("approval")).toBe("approvals");
+    expect(restoreKindLabel("approval")).toBe("Approval");
+    expect(restoreSourceLabel("approval")).toBe("Recorded approval");
+    expect(restoreGroupOf("verification")).toBe("verification");
+    expect(restoreKindLabel("verification")).toBe("Verification");
+    expect(restoreSourceLabel("verification")).toBe("Verification evidence");
+  });
+});
+
 describe("K9-a Restore context dialog", () => {
   it("groups candidates, shows caps/secret/plan/instruction notes, validates over-cap live and never trims", async () => {
     const user = userEvent.setup();
@@ -131,6 +142,14 @@ describe("K9-a Restore context dialog", () => {
     await screen.findByRole("checkbox", { name: "Select Assistant message message:m-restore-assistant-1" });
     expect(screen.getByRole("heading", { name: "Messages" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Decisions" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Approvals" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Verification" })).toBeInTheDocument();
+    expect(screen.getByText("Allowed · Command")).toBeInTheDocument();
+    expect(screen.getByText("keyboard · Pass")).toBeInTheDocument();
+    expect(screen.getByText(/Approval allowed by person at 10:06 · Run keyboard fixture/)).toBeInTheDocument();
+    expect(screen.getByText(/npm test -- keyboard · Pass · e421c7/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Select Approval approval:appr-restore-1" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "Select Verification evidence:ev-restore-1" })).toBeEnabled();
     expect(screen.getByRole("heading", { name: "Compaction summary" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Tool results" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Worker plan (F5)" })).toBeInTheDocument();
@@ -193,7 +212,9 @@ describe("K9-a Restore context dialog", () => {
     const { unmount } = render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={pending} onClose={() => {}} />);
     expect(screen.getByText("Pending · applies once at the next run start. Nothing has been sent yet; no run was started. A bare /compact does not consume it.")).toBeInTheDocument();
     expect(screen.getByText("message:m-restore-assistant-1")).toBeInTheDocument();
-    expect(screen.getByText("decision:decision:d-restore-1")).toBeInTheDocument();
+    expect(screen.getByText("decision:d-restore-1")).toBeInTheDocument();
+    expect(screen.getByText("approval:appr-restore-1")).toBeInTheDocument();
+    expect(screen.getByText("evidence:ev-restore-1")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel selection" })).toBeInTheDocument();
     expect(screen.queryByText(/Check the export totals/)).toBeNull();
     unmount();
@@ -207,7 +228,11 @@ describe("K9-a Restore context dialog", () => {
     expect(section.getByText(/delivered once to the next run/)).toBeInTheDocument();
     expect(section.getByText(/included by Orbyn, provider confirmation unknown/)).toBeInTheDocument();
     expect(section.getByText("message:m-restore-assistant-1")).toBeInTheDocument();
-    expect(section.getByText("decision:decision:d-restore-1")).toBeInTheDocument();
+    expect(section.getByText("decision:d-restore-1")).toBeInTheDocument();
+    expect(section.getByText("approval:appr-restore-1")).toBeInTheDocument();
+    expect(section.getByText("evidence:ev-restore-1")).toBeInTheDocument();
+    expect(container.querySelector('[data-restore-kind="approval"]')).not.toBeNull();
+    expect(container.querySelector('[data-restore-kind="verification"]')).not.toBeNull();
     expect(container.textContent).not.toContain("Check the export totals");
     expect(container.textContent).not.toContain("legacy export has no recorded date");
     expect(container.querySelector('[data-restore-explained="applied"]')).not.toBeNull();

@@ -2,6 +2,7 @@
 //! tools in one model round trip; every call goes back through `Core::call_orbyn_tool`
 //! (`docs/code-mode.md`). Behind `CoreConfig::code_mode`, which ships `false`.
 
+mod allowlist;
 mod declare;
 #[cfg(test)]
 pub(crate) mod fake;
@@ -92,30 +93,6 @@ impl Core {
             DESCRIBE_TOOL => self.code_describe(binding, args),
             _ => self.code_run(binding, args).await,
         }
-    }
-
-    /// The specs a script of this caller may call: never Code Mode, and for a Crew worker only its
-    /// allow list. For a worker every string in a spec is redacted of names it may not use, so search
-    /// and describe never name one; for anything else the specs come back unmodified.
-    fn code_callable(&self, binding: &McpBinding) -> Vec<Value> {
-        let specs = crate::tools::mcp_tools::tool_specs(self.devices.tools_available())
-            .filter(|spec| spec["name"].as_str().is_some_and(is_inner_tool));
-        if !self.is_crew_worker(binding).unwrap_or(true) {
-            return specs.collect();
-        }
-        let own = binding.scope.thread_id.as_str();
-        let args = json!({ "thread_id": own });
-        let hidden = hidden_names(own, self.devices.tools_available());
-        specs
-            .filter(|spec| {
-                let name = spec["name"].as_str().unwrap_or_default();
-                crate::crew::worker_refusal(name, &args, own).is_none()
-            })
-            .map(|mut spec| {
-                redact_tool_names(&mut spec, &hidden);
-                spec
-            })
-            .collect()
     }
 
     fn code_search(&self, binding: &McpBinding, args: &Value) -> (String, bool) {

@@ -290,12 +290,12 @@ describe("Round-21 K9-a restore-context fixtures", () => {
     expect(target.context_restore).toBeUndefined();
     expect(target.context?.required_restored).toEqual(["worker_plan"]);
     const candidates = api.handle("GET", "/api/crew/threads/t-done/session/restore/candidates?worker=w-trace-replay-1").body as { candidates: Array<{ id: string }>; total: number; secret_omitted: number };
-    expect(candidates.candidates).toHaveLength(10);
+    expect(candidates.candidates).toHaveLength(12);
     expect(candidates.secret_omitted).toBe(1);
     expect(JSON.stringify(candidates)).not.toContain("secret text");
 
     api.reset("crew-restore-context-pending");
-    expect(session().workers.find((worker) => worker.worker_thread_id === "w-trace-replay-1")?.context_restore).toMatchObject({ state: "requested", items: [{ id: "message:m-restore-assistant-1" }, { id: "decision:decision:d-restore-1" }] });
+    expect(session().workers.find((worker) => worker.worker_thread_id === "w-trace-replay-1")?.context_restore).toMatchObject({ state: "requested", items: [{ id: "message:m-restore-assistant-1" }, { id: "decision:decision:d-restore-1" }, { id: "approval:approval:appr-restore-1" }, { id: "verification:evidence:ev-restore-1" }] });
     api.reset("crew-restore-context-unavailable");
     expect(session().workers.find((worker) => worker.worker_thread_id === "w-trace-replay-1")?.context_restore).toMatchObject({ state: "unavailable", reason: "source_changed" });
     api.reset("crew-restore-context-superseded");
@@ -306,7 +306,7 @@ describe("Round-21 K9-a restore-context fixtures", () => {
     const applied = appliedView.workers.find((worker) => worker.worker_thread_id === "w-trace-replay-1")!;
     expect(applied.context_restore).toMatchObject({ state: "applied" });
     expect(applied.context?.required_restored).toEqual(["worker_plan", "recorded_context"]);
-    expect(applied.context?.sources?.filter((source) => source.kind === "restored_item")).toHaveLength(2);
+    expect(applied.context?.sources?.filter((source) => source.kind === "restored_item")).toHaveLength(4);
     const events = api.events("w-trace-replay-1", 0);
     expect(events.some((event) => event.event.type === "CUSTOM" && event.event.name === "crew.context_restore")).toBe(true);
     expect(events.some((event) => event.event.type === "CUSTOM" && event.event.name === "context.injection" && JSON.stringify(event.event.value).includes("restored_item"))).toBe(true);
