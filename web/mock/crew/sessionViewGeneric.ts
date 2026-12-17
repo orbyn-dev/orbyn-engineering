@@ -18,7 +18,7 @@ import {
 import {
   DIGEST_A, DIGEST_B, DIGEST_C, DIGEST_D, DIGEST_E, DIGEST_F, REV,
   PLAN_RESTORE_AWAITING, PLAN_RESTORE_RESTORED, PLAN_RESTORE_UNAVAILABLE,
-  PLAN_E_CONTEXT, PLAN_E_EMPTY_CONTEXT, SKILL_INVENTORY_SAMPLE, baseEnvironment, big, deliveryJob, iso, threadContext,
+  PLAN_E_CONTEXT, PLAN_E_EMPTY_CONTEXT, RESTORE_APPLIED_CONTEXT, SKILL_INVENTORY_SAMPLE, baseEnvironment, big, deliveryJob, iso, restoreInitialState, restoreScenarioKind, threadContext,
   type CrewSessionMockContext,
 } from "./sessionViewShared.ts";
 export { PLAN_RESTORE_DIGEST, PLAN_RESTORE_NOTE, planRestoreWorkerLog } from "./sessionViewShared.ts";
@@ -162,6 +162,7 @@ function taskSeeds(thread: Thread, crashLoop = false): TaskSeed[] {
 export function genericView(thread: Thread, ctx: CrewSessionMockContext): ThreadSessionView {
   const now = ctx.now;
   const crashLoop = ctx.scenario === "crew-crash-loop" && thread.id === "t-interrupted";
+  const restoreScenario = ctx.scenario.startsWith("crew-restore-context");
   const seeds = taskSeeds(thread, crashLoop);
   const completed = new Set(seeds.filter((seed) => seed.state === "completed").map((seed) => seed.id));
   const blockedByOf = (seed: TaskSeed) => (seed.depends_on ?? []).filter((dep) => !completed.has(dep));
@@ -264,7 +265,12 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
   const rawWorkers: SessionWorker[] = [];
   if (runningAttempt && runningTask) {
     const checkpoint = thread.id === "t-approval" ? checkpointAcknowledged : thread.id === "t-tools-live" ? checkpointRequested : undefined;
-    const planEContext = ctx.scenario === "crew-plan-e" ? (thread.id === "t-done" ? PLAN_E_CONTEXT : thread.id === "t-approval" ? PLAN_E_EMPTY_CONTEXT : null) : null;
+    const planEContext = ctx.scenario === "crew-plan-e"
+      ? (thread.id === "t-done" ? PLAN_E_CONTEXT : thread.id === "t-approval" ? PLAN_E_EMPTY_CONTEXT : null)
+      : restoreScenario
+        ? (thread.id === "t-done" ? (restoreScenarioKind(ctx.scenario) === "applied" ? RESTORE_APPLIED_CONTEXT : PLAN_E_CONTEXT) : thread.id === "t-approval" ? PLAN_E_EMPTY_CONTEXT : null)
+        : null;
+    const restoreState = restoreScenario && thread.id === "t-done" ? restoreInitialState(ctx.scenario) : null;
     rawWorkers.push({
       worker_thread_id: runningAttempt.worker_thread_id ?? workerThreadOf(runningTask.id),
       task_id: runningAttempt.task_id,
@@ -296,6 +302,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
         stats: { turns: 6, steps_completed: 4, cache_hit_percent: 85.87, cache_read_tokens: big(1000), cache_write_tokens: big(100), tokens_per_second: 65, effective_model: "claude-sonnet-4.5", effective_effort: "medium", measured_zero: false, unknown: false },
       } : {}),
       ...(planEContext ? { context: planEContext } : {}),
+      ...(restoreState ? { context_restore: restoreState } : {}),
     });
   }
   if (completedAttempt && completedTask) {
@@ -553,7 +560,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
       ...(context.sources ?? []),
     ];
   }
-  const skillInventoryOn = thread.id === "t-done" && ctx.scenario === "crew-plan-e";
+  const skillInventoryOn = thread.id === "t-done" && (ctx.scenario === "crew-plan-e" || restoreScenario);
   // Round-21 S4: selected-thread stats on t-done (present) and t-interrupted (unknown usage, recorded selection).
   const threadStats: SessionStats | undefined = thread.id === "t-done"
     ? { turns: 6, steps_completed: 4, cache_hit_percent: 85.87, cache_read_tokens: big(1000), cache_write_tokens: big(100), tokens_per_second: 65, effective_model: "claude-sonnet-4.5", effective_effort: "medium", measured_zero: false, unknown: false }

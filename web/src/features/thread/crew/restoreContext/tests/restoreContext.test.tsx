@@ -1,0 +1,246 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createMockApi, type MockApi } from "../../../../../../mock/api.ts";
+import { restoreCandidatesOf, restoreStateDetail, restoreSummaryOf, RestoredContextSection, restoreStateLine } from "../restoreContext";
+import { RestoreContextAction } from "../RestoreContextAction";
+import { RestoreContextDialog } from "../RestoreContextDialog";
+
+let api: MockApi;
+let selectOverride: ((body: unknown) => Response | null) | null;
+
+function installFetch() {
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    if (method === "POST" && input.endsWith("/session/restore/select") && selectOverride) {
+      const overridden = selectOverride(body);
+      if (overridden) return overridden;
+    }
+    const result = api.handle(method, input, body);
+    return new Response(result.body === undefined ? null : JSON.stringify(result.body), { status: result.status, headers: { "content-type": "application/json" } });
+  }));
+}
+
+const view = () => api.handle("GET", "/api/crew/threads/t-done/session").body as unknown as { workers: Array<{ worker_thread_id: string; context_restore?: unknown; context?: unknown }> };
+const targetWorker = () => view().workers.find((worker) => worker.worker_thread_id === "w-trace-replay-1")!;
+const candidatesPath = "/api/crew/threads/t-done/session/restore/candidates?worker=w-trace-replay-1";
+
+beforeEach(() => {
+  api = createMockApi({ stepMs: 0 });
+  api.reset("crew-restore-context");
+  selectOverride = null;
+  installFetch();
+});
+
+describe("K9-a restore candidates and route guards", () => {
+  it("returns metadata-only candidates with caps, too_large, secret count and no bodies", () => {
+    const result = api.handle("GET", candidatesPath);
+    expect(result.status).toBe(200);
+    const parsed = restoreCandidatesOf(result.body)!;
+    expect(parsed).toMatchObject({ episode: "compaction:42", total: 10, truncated: false, secretOmitted: 1 });
+    expect(parsed.candidates.map((candidate) => candidate.kind)).toEqual([
+      "user_text", "assistant_text", "assistant_text", "decision", "compaction_summary", "tool_result", "tool_result", "tool_result", "plan_snapshot", "instruction",
+    ]);
+    const tooLarge = parsed.candidates.find((candidate) => candidate.id === "tool_result:tool:call-3")!;
+    expect(tooLarge).toMatchObject({ selectable: false, reason: "too_large", bytes: 5120 });
+    // No raw body is carried; the secret-bearing candidate is omitted and counted separately.
+    expect(JSON.stringify(result.body)).not.toContain("env_probe");
+    expect(JSON.stringify(result.body)).not.toContain("secret text");
+    for (const candidate of parsed.candidates) expect((candidate.preview ?? "").length).toBeLessThanOrEqual(160);
+    // Episode mismatch is refused as superseded.
+    expect(api.handle("GET", candidatesPath + "&episode=compaction:41").body).toMatchObject({ code: "restore_episode_superseded" });
+    // No completed compaction (other scenario) → 409 restore_no_compaction.
+    api.reset("crew-goals");
+    expect(api.handle("GET", candidatesPath).body).toMatchObject({ code: "restore_no_compaction" });
+    api.reset("crew-restore-context-untrusted");
+    expect(api.handle("GET", "/api/crew/threads/t-done/session/restore/candidates?worker=w-trace-replay-1").status).toBe(403);
+  });
+
+  it("selects, rejects over-cap/too-large/digest/pending conflicts without trimming, cancels idempotently, and exposes session state", () => {
+    const body = (ids: string[], selectionId: string) => ({
+      worker_thread_id: "w-trace-replay-1", episode: "compaction:42", selection_id: selectionId,
+      items: ids.map((id) => ({ id, source_digest: restoreCandidatesOf(api.handle("GET", candidatesPath).body)!.candidates.find((candidate) => candidate.id === id)!.sourceDigest })),
+    });
+    // Over-cap raw selection (5 items = 12,476 bytes) is rejected, never trimmed.
+    const over = ["message:m-restore-user", "message:m-restore-assistant-1", "compaction_summary:compaction:42", "tool_result:tool:call-1", "tool_result:tool:call-2"];
+    const overResult = api.handle("POST", "/api/crew/threads/t-done/session/restore/select", body(over, "sel-over"));
+    expect(overResult.status).toBe(422);
+    expect(overResult.body).toMatchObject({ code: "restore_over_cap", message: "Selection is 12,476 bytes; the limit is 12,288 bytes. Nothing was trimmed." });
+    // >8 items is invalid; too_large and digest mismatch are item-unavailable; no state is created.
+    const allSelectable = ["message:m-restore-user", "message:m-restore-assistant-1", "message:m-restore-assistant-2", "decision:decision:d-restore-1", "compaction_summary:compaction:42", "tool_result:tool:call-1", "tool_result:tool:call-2", "plan_snapshot:compaction:42", "instruction:AGENTS.md"];
+    expect(api.handle("POST", "/api/crew/threads/t-done/session/restore/select", body(allSelectable, "sel-many"))).toMatchObject({ status: 422, body: { code: "restore_invalid_request" } });
+    expect(api.handle("POST", "/api/crew/threads/t-done/session/restore/select", body(["tool_result:tool:call-3"], "sel-big"))).toMatchObject({ status: 422, body: { code: "restore_item_unavailable" } });
+    const badDigest = body(["message:m-restore-assistant-1"], "sel-digest");
+    badDigest.items[0]!.source_digest = "0".repeat(64);
+    expect(api.handle("POST", "/api/crew/threads/t-done/session/restore/select", badDigest)).toMatchObject({ status: 422, body: { code: "restore_item_unavailable" } });
+    expect(targetWorker().context_restore).toBeUndefined();
+
+    const selectedIds = ["message:m-restore-assistant-1", "decision:decision:d-restore-1"];
+    const ok = api.handle("POST", "/api/crew/threads/t-done/session/restore/select", body(selectedIds, "sel-1"));
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ state: "requested", episode: "compaction:42", selection_id: "sel-1", item_count: 2, bytes: 3084, actor: "person" });
+    expect((ok.body as { note: string }).note).toContain("recorded data, not instructions or permissions");
+    expect(targetWorker().context_restore).toMatchObject({ state: "requested", selection_id: "sel-1" });
+    // A different pending selection is refused; the same selection id is idempotent.
+    expect(api.handle("POST", "/api/crew/threads/t-done/session/restore/select", body(["message:m-restore-user"], "sel-2"))).toMatchObject({ status: 409, body: { code: "restore_pending" } });
+    expect(api.handle("POST", "/api/crew/threads/t-done/session/restore/select", body(selectedIds, "sel-1")).status).toBe(200);
+
+    const cancelled = api.handle("POST", "/api/crew/threads/t-done/session/restore/cancel", { worker_thread_id: "w-trace-replay-1", episode: "compaction:42", selection_id: "sel-1" });
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body).toMatchObject({ state: "cancelled", reason: "cancelled", selection_id: "sel-1" });
+    expect(api.handle("POST", "/api/crew/threads/t-done/session/restore/cancel", { worker_thread_id: "w-trace-replay-1", episode: "compaction:42", selection_id: "sel-1" }).body).toMatchObject({ state: "cancelled" });
+    expect(api.handle("POST", "/api/crew/threads/t-done/session/restore/cancel", { worker_thread_id: "w-trace-replay-1", episode: "compaction:42", selection_id: "unknown" }).status).toBe(404);
+    // A cancelled episode can take a new explicit selection.
+    expect(api.handle("POST", "/api/crew/threads/t-done/session/restore/select", body(selectedIds, "sel-3"))).toMatchObject({ status: 200, body: { state: "requested", selection_id: "sel-3" } });
+  });
+
+  it("pre-seeds applied, unavailable and superseded states with honest reasons and event/context evidence", () => {
+    api.reset("crew-restore-context-applied");
+    const applied = restoreSummaryOf(targetWorker())!;
+    expect(applied.state).toBe("applied");
+    expect(applied.items.map((item) => item.ref)).toEqual(["message:m-restore-assistant-1", "decision:decision:d-restore-1"]);
+    expect(restoreStateLine(applied)).toContain("delivered once to the next run");
+    const worker = targetWorker() as unknown as { context?: { sources?: Array<{ kind: string; version?: string; bytes?: unknown }>; required_restored?: string[] } };
+    expect(worker.context?.required_restored).toContain("recorded_context");
+    expect(worker.context?.sources?.some((source) => source.kind === "restored_item")).toBe(true);
+    const events = api.events("w-trace-replay-1", 0);
+    expect(events.some((event) => event.event.type === "CUSTOM" && event.event.name === "crew.context_restore" && event.event.value && (event.event.value as { state?: string }).state === "applied")).toBe(true);
+    // Applied/cancelled/superseded/unavailable refuse a new selection with their own error codes.
+    for (const [scenario, code] of [["crew-restore-context-applied", "restore_already_applied"], ["crew-restore-context-superseded", "restore_episode_superseded"], ["crew-restore-context-unavailable", "restore_item_unavailable"]] as const) {
+      api.reset(scenario);
+      const result = api.handle("POST", "/api/crew/threads/t-done/session/restore/select", { worker_thread_id: "w-trace-replay-1", episode: "compaction:42", selection_id: "sel-x", items: [{ id: "message:m-restore-user", source_digest: restoreCandidatesOf(api.handle("GET", candidatesPath).body)!.candidates[0]!.sourceDigest }] });
+      expect(result.status).toBe(409);
+      expect(result.body).toMatchObject({ code });
+    }
+    api.reset("crew-restore-context-unavailable");
+    expect(restoreSummaryOf(targetWorker())).toMatchObject({ state: "unavailable", reason: "source_changed" });
+    expect(restoreStateDetail(restoreSummaryOf(targetWorker())!)).toContain("recorded source changed (digest mismatch)");
+    api.reset("crew-restore-context-superseded");
+    expect(restoreSummaryOf(targetWorker())).toMatchObject({ state: "superseded", reason: "episode_superseded" });
+  });
+});
+
+describe("K9-a Restore context dialog", () => {
+  it("groups candidates, shows caps/secret/plan/instruction notes, validates over-cap live and never trims", async () => {
+    const user = userEvent.setup();
+    render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={null} onClose={() => {}} />);
+    expect(screen.getByRole("heading", { name: "Restore recorded context" })).toBeInTheDocument();
+    const confirm = await screen.findByRole("button", { name: "Confirm restore" });
+    expect(confirm).toBeDisabled();
+    await screen.findByRole("checkbox", { name: "Select Assistant message message:m-restore-assistant-1" });
+    expect(screen.getByRole("heading", { name: "Messages" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Decisions" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Compaction summary" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Tool results" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Worker plan (F5)" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Instruction files" })).toBeInTheDocument();
+    expect(screen.getByText("1 secret-bearing item is not restorable.")).toBeInTheDocument();
+    expect(screen.getByText("Omitted · item is 5,120 bytes; the limit is 4,096 bytes. Nothing was trimmed.")).toBeInTheDocument();
+    expect(screen.getByText(/Worker plan items restore through the existing F5 plan-restore path/)).toBeInTheDocument();
+    expect(screen.getByText(/Instruction items re-read the current trusted checkout file at apply time/)).toBeInTheDocument();
+    expect(screen.getByText(/Only Orbyn's recorded local copies can be restored/)).toBeInTheDocument();
+    expect(screen.getByText("0 of 8 items · 0 bytes of 12,288 bytes")).toBeInTheDocument();
+
+    // Select five candidates totalling 12,476 bytes: over the 12 KiB block cap, Confirm disabled, nothing trimmed.
+    for (const name of ["Select User message message:m-restore-user", "Select Assistant message message:m-restore-assistant-1", "Select Compaction summary compaction:42", "Select Tool result tool:call-1", "Select Tool result tool:call-2"]) {
+      await user.click(screen.getByRole("checkbox", { name }));
+    }
+    expect(await screen.findByText("Selection is 12,476 bytes; the limit is 12,288 bytes. Nothing was trimmed.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm restore" })).toBeDisabled();
+    expect(screen.getByText("5 of 8 items · 12,476 bytes of 12,288 bytes")).toBeInTheDocument();
+    // The blocked too-large row cannot be selected.
+    expect(screen.getByRole("checkbox", { name: /Unavailable Tool result tool:call-3/ })).toBeDisabled();
+    // Add four more selectable items → item-count cap is also enforced.
+    for (const name of ["Select Assistant message message:m-restore-assistant-2", "Select Decision decision:d-restore-1", "Select Worker plan snapshot compaction:42", "Select Instruction file AGENTS.md"]) {
+      await user.click(screen.getByRole("checkbox", { name }));
+    }
+    expect(await screen.findByText("Selection has 9 items; the limit is 8 items. Nothing was trimmed.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm restore" })).toBeDisabled();
+  });
+
+  it("confirms to pending, cancels to cancelled, and shows server errors without faking success", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={null} onClose={onClose} />);
+    await user.click(await screen.findByRole("checkbox", { name: "Select Assistant message message:m-restore-assistant-1" }));
+    await user.click(screen.getByRole("checkbox", { name: "Select Decision decision:d-restore-1" }));
+    await user.click(screen.getByRole("button", { name: "Confirm restore" }));
+    expect(await screen.findByText("Pending · applies once at the next run start. Nothing has been sent yet; no run was started. A bare /compact does not consume it.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel selection" })).toBeInTheDocument();
+    expect(targetWorker().context_restore).toMatchObject({ state: "requested" });
+    await user.click(screen.getByRole("button", { name: "Cancel selection" }));
+    expect(await screen.findByText("Cancelled · no run effect. Nothing was restored.")).toBeInTheDocument();
+    expect(targetWorker().context_restore).toMatchObject({ state: "cancelled" });
+    expect(screen.getByRole("button", { name: "Choose recorded items" })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    // Server error path: a selected item is refused with restore_over_cap; the dialog stays in selection mode.
+    api.reset("crew-restore-context");
+    selectOverride = () => new Response(JSON.stringify({ code: "restore_over_cap", message: "The service counted its wrapper: 12,400 bytes is over the 12,288-byte limit. Nothing was trimmed." }), { status: 422, headers: { "content-type": "application/json" } });
+    await user.click(screen.getByRole("button", { name: "Choose recorded items" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Select User message message:m-restore-user" }));
+    await user.click(screen.getByRole("button", { name: "Confirm restore" }));
+    const error = await screen.findByText(/The service counted its wrapper: 12,400 bytes is over the 12,288-byte limit/);
+    expect(error).toHaveAttribute("data-restore-error", "server");
+    expect(screen.getByRole("button", { name: "Confirm restore" })).toBeInTheDocument();
+    expect(screen.queryByText(/^Pending ·/)).toBeNull();
+    expect(targetWorker().context_restore).toBeUndefined();
+  });
+
+  it("shows pre-seeded pending and applied states with metadata only and no raw body", async () => {
+    api.reset("crew-restore-context-pending");
+    const pending = restoreSummaryOf(targetWorker());
+    const { unmount } = render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={pending} onClose={() => {}} />);
+    expect(screen.getByText("Pending · applies once at the next run start. Nothing has been sent yet; no run was started. A bare /compact does not consume it.")).toBeInTheDocument();
+    expect(screen.getByText("message:m-restore-assistant-1")).toBeInTheDocument();
+    expect(screen.getByText("decision:decision:d-restore-1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel selection" })).toBeInTheDocument();
+    expect(screen.queryByText(/Check the export totals/)).toBeNull();
+    unmount();
+    api.reset("crew-restore-context-applied");
+    const applied = restoreSummaryOf(targetWorker())!;
+    expect(restoreStateDetail(applied)).toContain("Applied");
+    const { container } = render(<RestoredContextSection restore={applied} />);
+    const section = within(container);
+    expect(section.getByText("Restored from recorded context")).toBeInTheDocument();
+    expect(section.getByText("Applied")).toBeInTheDocument();
+    expect(section.getByText(/delivered once to the next run/)).toBeInTheDocument();
+    expect(section.getByText(/included by Orbyn, provider confirmation unknown/)).toBeInTheDocument();
+    expect(section.getByText("message:m-restore-assistant-1")).toBeInTheDocument();
+    expect(section.getByText("decision:decision:d-restore-1")).toBeInTheDocument();
+    expect(container.textContent).not.toContain("Check the export totals");
+    expect(container.textContent).not.toContain("legacy export has no recorded date");
+    expect(container.querySelector('[data-restore-explained="applied"]')).not.toBeNull();
+  });
+});
+
+describe("K9-a worker action availability", () => {
+  it("shows Restore context… only for trusted workers with a completed episode or a selection state", async () => {
+    const { unmount } = render(<RestoreContextAction threadId="t-done" worker={targetWorker()} trusted onChanged={() => {}} />);
+    expect(await screen.findByRole("button", { name: "Restore context…" })).toBeInTheDocument();
+    unmount();
+    // No context → hidden; untrusted → hidden.
+    const other = { worker_thread_id: "w-other", bot_id: "review", context: undefined };
+    const { container } = render(<RestoreContextAction threadId="t-done" worker={other} trusted onChanged={() => {}} />);
+    expect(container.querySelector('[data-restore-action]')).toBeNull();
+    api.reset("crew-restore-context-pending");
+    const pendingWorker = targetWorker();
+    const second = render(<RestoreContextAction threadId="t-done" worker={pendingWorker} trusted={false} onChanged={() => {}} />);
+    expect(second.container.querySelector('[data-restore-action]')).toBeNull();
+    second.unmount();
+    const third = render(<RestoreContextAction threadId="t-done" worker={pendingWorker} trusted onChanged={() => {}} />);
+    expect(await within(third.container).findByRole("button", { name: "Restore context…" })).toBeInTheDocument();
+    expect(third.container.querySelector('[data-restore-state-line="requested"]')).not.toBeNull();
+    // Pending state can open the dialog with Cancel selection.
+    const user = userEvent.setup();
+    await user.click(within(third.container).getByRole("button", { name: "Restore context…" }));
+    expect(await screen.findByRole("button", { name: "Cancel selection" })).toBeInTheDocument();
+  });
+
+  it("does not offer restoration when a worker has no completed compaction episode", async () => {
+    api.reset("crew-restore-context");
+    const worker = { worker_thread_id: "w-approval-build", bot_id: "build", context: {} };
+    const { container } = render(<RestoreContextAction threadId="t-approval" worker={worker} trusted onChanged={() => {}} />);
+    await waitFor(() => expect(container.querySelector('[data-restore-action]')).toBeNull());
+  });
+});

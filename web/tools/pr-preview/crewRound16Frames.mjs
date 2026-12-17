@@ -153,4 +153,73 @@ export const crewRound16Frames = {
     ],
     wait: 1800,
   },
+  // Round 21 / Pass 630: K9-a Restore context (scenario crew-restore-context*).
+  "crew-restore-context": {
+    route: "#/threads/t-done",
+    scenario: "crew-restore-context",
+    steps: [click("button", "Session panel"), click("button", "Restore context…")],
+    wait: 1800,
+  },
+  "crew-restore-context-narrow": {
+    route: "#/threads/t-done",
+    scenario: "crew-restore-context",
+    width: 420,
+    steps: [click("button", "Session panel"), click("button", "Restore context…")],
+    wait: 1800,
+  },
+  "crew-restore-context-selected": {
+    route: "#/threads/t-done",
+    scenario: "crew-restore-context",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Restore context…"),
+      click("checkbox", "Select User message message:m-restore-user"),
+      click("checkbox", "Select Assistant message message:m-restore-assistant-1"),
+      click("checkbox", "Select Compaction summary compaction:42"),
+      click("checkbox", "Select Tool result tool:call-1"),
+      click("checkbox", "Select Tool result tool:call-2"),
+      { do: "scroll", selector: ".crew-restore-dialog .dialog-body", top: 0 },
+    ],
+    wait: 1800,
+  },
+  "crew-restore-context-pending": {
+    route: "#/threads/t-done",
+    scenario: "crew-restore-context-pending",
+    steps: [click("button", "Session panel"), click("button", "Restore context…")],
+    wait: 1800,
+  },
+  "crew-restore-context-applied": {
+    route: "#/threads/t-done",
+    scenario: "crew-restore-context-applied",
+    steps: [click("button", "Session panel"), click("button", "Restore context…")],
+    wait: 1800,
+  },
+  "crew-restore-context-cancelled": {
+    route: "#/threads/t-done",
+    scenario: "crew-restore-context-pending",
+    steps: [click("button", "Session panel"), click("button", "Restore context…"), click("button", "Cancel selection")],
+    wait: 1800,
+  },
+  "crew-restore-context-unavailable": {
+    route: "#/threads/t-done",
+    scenario: "crew-restore-context-unavailable",
+    steps: [click("button", "Session panel"), click("button", "Restore context…")],
+    wait: 1800,
+  },
+  "crew-restore-context-superseded": {
+    route: "#/threads/t-done",
+    scenario: "crew-restore-context-superseded",
+    steps: [click("button", "Session panel"), click("button", "Restore context…")],
+    wait: 1800,
+  },
+  "crew-explain-restored": {
+    route: "#/threads/t-done",
+    scenario: "crew-restore-context-applied",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Builder · Working", { prefix: true }),
+      click("button", "Explain execution", { prefix: true }),
+    ],
+    wait: 1800,
+  },
 };

@@ -10,6 +10,8 @@ import {
 import { planRecoveryDetailLines, planRecoveryRowLine } from "./sessionNotices";
 import { durableProgressCopy } from "./progress/sessionProgress";
 import { SessionStatsGrid } from "./progress/SessionStatsGrid";
+import { RestoreContextAction } from "../restoreContext/RestoreContextAction";
+import { digestPrefix, restoreBytesText, restoreStateLine, restoreSummaryOf } from "../restoreContext/restoreContext";
 import type { WorkerRow } from "./sessionRows";
 
 const GROUP_TONE: Record<string, string> = {
@@ -49,23 +51,32 @@ function WorkerProgressStats({ row }: { row: WorkerRow }) {
 export function WorkerSection({
   rows,
   onOpenBot,
+  threadId = null,
+  trusted = false,
+  onRefresh,
 }: {
   rows: readonly WorkerRow[];
   onOpenBot: (botId: string) => void;
+  /** K9-a: the parent conversation id; restored-context action is only shown for trusted threads. */
+  threadId?: string | null;
+  trusted?: boolean;
+  onRefresh?: () => void;
 }) {
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const focused = rows.find((row) => row.worker.bot_id === focusedId) ?? null;
+  const restoreDetail = focused ? restoreSummaryOf(focused.worker) : null;
   return (
     <>
       <div className="crew-sp-rows" role="list" aria-label="Workers">
         {rows.map((row) => {
           const id = row.worker.bot_id;
+          const restore = restoreSummaryOf(row.worker);
           return (
             <div key={id} role="listitem">
               <button
                 type="button"
                 className={"crew-sp-row" + (focusedId === id ? " focus" : "")}
-                aria-label={row.name + " · " + rowDetail(row) + (row.checkpoint ? " · " + checkpointWorkerLine(row.checkpoint) : "") + (row.planRecovery ? " · " + planRecoveryRowLine(row.planRecovery) : "")}
+                aria-label={row.name + " · " + rowDetail(row) + (row.checkpoint ? " · " + checkpointWorkerLine(row.checkpoint) : "") + (row.planRecovery ? " · " + planRecoveryRowLine(row.planRecovery) : "") + (restore ? " · " + restoreStateLine(restore) : "")}
                 onClick={() => onOpenBot(id)}
                 onMouseEnter={() => setFocusedId(id)}
                 onMouseLeave={() => setFocusedId((current) => (current === id ? null : current))}
@@ -91,6 +102,11 @@ export function WorkerSection({
                   <span className={"crew-sp-pill " + (GROUP_TONE[row.group] ?? "muted")}>{workerGroupLabel(row.group)}</span>
                 </span>
               </button>
+              {threadId ? (
+                <div className="crew-sp-restore">
+                  <RestoreContextAction threadId={threadId} worker={row.worker} trusted={trusted} onChanged={onRefresh} />
+                </div>
+              ) : null}
             </div>
           );
         })}
@@ -113,6 +129,16 @@ export function WorkerSection({
           {focused.planRecovery
             ? planRecoveryDetailLines(focused.planRecovery).map((line) => <small key={line} className="crew-sp-plan-recovery-line" data-plan-recovery={focused.planRecovery?.state}>{line}</small>)
             : null}
+          {restoreDetail ? (
+            <>
+              <small className="crew-sp-restore-detail" data-restore-state={restoreDetail.state}>{restoreStateLine(restoreDetail)}</small>
+              {restoreDetail.items.length > 0 ? (
+                <small className="crew-sp-restore-detail" data-restore-detail-items="true">
+                  Restored items: {restoreDetail.items.map((item) => item.ref + " (" + digestPrefix(item.sourceDigest) + ", " + restoreBytesText(item.bytes) + ")").join(" · ")}
+                </small>
+              ) : null}
+            </>
+          ) : null}
           <small>
             Attributable usage: {focused.tokens !== null ? formatCount(focused.tokens) + " tokens" : "Unknown"} · Context: {focused.contextPercent !== null ? focused.contextPercent + "%" : "Unknown"}
             {" · "}

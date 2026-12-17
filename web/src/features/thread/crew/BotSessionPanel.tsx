@@ -11,6 +11,8 @@ import { DirectComposer } from "./direct/DirectComposer";
 import { WorkerStats } from "./direct/WorkerStats";
 import { ExplainPanel } from "./explain/ExplainPanel";
 import { sessionSkillInventoryOf } from "./explain/planE/skillInventory";
+import { RestoreContextAction } from "./restoreContext/RestoreContextAction";
+import { restoreSummaryFor } from "./restoreContext/restoreContext";
 import { useSessionReactions } from "./session/sessionMotion";
 import { useThreadSessionView } from "./session/useThreadSessionView";
 import { questionsForWorker } from "./questions/questionOutline";
@@ -77,6 +79,11 @@ export function BotSessionPanel({
       entry.bot_id === bot.bot_id
       || Boolean(bot.worker_thread_id && entry.worker_thread_id === bot.worker_thread_id)) ?? null;
   }, [session.view, bot.bot_id, bot.worker_thread_id]);
+  const workerThreadId = bot.worker_thread_id ?? worker?.worker_thread_id ?? null;
+  const workerRestore = useMemo(
+    () => restoreSummaryFor(worker, transcript.evidenceEvents, workerThreadId),
+    [worker, transcript.evidenceEvents, workerThreadId],
+  );
   const attemptId = useMemo(() => {
     if (worker?.attempt_id) return worker.attempt_id;
     const tasks = session.view?.shared_tasks ?? [];
@@ -264,6 +271,14 @@ export function BotSessionPanel({
         ) : null}
       </div>
 
+      <RestoreContextAction
+        threadId={parentId}
+        worker={worker}
+        trusted={evidenceAllowed}
+        onChanged={session.refresh}
+        className="crew-restore-inline"
+      />
+
       {detailsOpen ? (
         <div className="crew-ddetails">
           <div className="crew-dmeta">
@@ -331,8 +346,9 @@ export function BotSessionPanel({
         live={transcript.live}
         cancelled={transcript.threadMeta?.last_run_state === "cancelled" || transcript.threadMeta?.last_run_state === "interrupted"}
         trusted={evidenceAllowed}
-        workerThreadId={bot.worker_thread_id ?? worker?.worker_thread_id ?? null}
+        workerThreadId={workerThreadId}
         sessionContext={worker?.context ?? null}
+        contextRestore={workerRestore}
         threadSkillInventory={threadSkillInventory}
         questions={workerQuestions}
       />

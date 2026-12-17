@@ -1,0 +1,357 @@
+// K9-a Restore context dialog: choose recorded items, confirm one-shot selection, cancel pending,
+// or read the current pending/applied/cancelled/unavailable/superseded state. No raw body is shown
+// and no run is started; the selection applies at the next sent worker run.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ApiFailure } from "../../../../api/client";
+import { Button } from "../../../../ui/controls";
+import { Dialog } from "../../../../ui/Dialog";
+import {
+  getRestoreCandidates,
+  cancelRestore,
+  digestPrefix,
+  RESTORE_EXPLAINER,
+  RESTORE_GROUP_LABEL,
+  RESTORE_GROUP_ORDER,
+  RESTORE_INSTRUCTION_NOTE,
+  RESTORE_LIMITS,
+  RESTORE_PLAN_NOTE,
+  RESTORE_RECORDED_ONLY,
+  restoreBytesText,
+  restoreCandidateNote,
+  restoreGroupOf,
+  restoreKindLabel,
+  restoreSelectionErrors,
+  restoreSourceLabel,
+  restoreStateDetail,
+  restoreStateTitle,
+  RestoreItemsList,
+  selectRestore,
+  type RestoreCandidate,
+  type RestoreCandidates,
+  type RestoreGroup,
+  type RestoreSummary,
+} from "./restoreContext";
+import { shortClock } from "../session/sessionFormat";
+
+function selectionIdNow(): string {
+  const random = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+  return "restore-" + random;
+}
+
+function failureCopy(failure: unknown, fallback: string): string {
+  if (!(failure instanceof ApiFailure)) return fallback;
+  if (failure.message?.trim()) return failure.message;
+  switch (failure.code) {
+    case "restore_no_compaction": return "No completed compaction episode is available to restore from.";
+    case "restore_episode_superseded": return "A newer compaction episode replaced this selection. Nothing was restored.";
+    case "restore_pending": return "Another selection is already pending for this episode. Cancel it before choosing a different one.";
+    case "restore_already_applied": return "This selection was already applied. A new compaction episode is needed before restoring again.";
+    case "restore_over_cap": return "The selection is over the 12,288-byte block limit. Nothing was trimmed; reduce the selection and try again.";
+    case "restore_item_unavailable": return "A selected item is no longer available unchanged. Nothing was restored.";
+    case "restore_invalid_request": return "That selection is not valid. Nothing was restored.";
+    case "untrusted_project": return "Restoring recorded context is unavailable for an untrusted project.";
+    default: return fallback;
+  }
+}
+
+export function RestoreContextDialog({
+  threadId,
+  workerThreadId,
+  restore: initialRestore,
+  onClose,
+  onChanged,
+}: {
+  threadId: string;
+  workerThreadId: string;
+  restore: RestoreSummary | null;
+  onClose(): void;
+  onChanged?(): void;
+}) {
+  const [current, setCurrent] = useState<RestoreSummary | null>(initialRestore);
+  const [choosing, setChoosing] = useState<boolean>(!initialRestore || initialRestore.state === "cancelled");
+  const [candidates, setCandidates] = useState<RestoreCandidates | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const loadCandidates = () => {
+    abortRef.current?.abort();
+    const abort = new AbortController();
+    abortRef.current = abort;
+    setLoading(true);
+    setLoadError(null);
+    setCandidates(null);
+    void getRestoreCandidates(threadId, workerThreadId, abort.signal)
+      .then((result) => {
+        if (!mountedRef.current || abort.signal.aborted) return;
+        setCandidates(result);
+        setLoading(false);
+      })
+      .catch((failure: unknown) => {
+        if (!mountedRef.current || abort.signal.aborted) return;
+        if (failure instanceof DOMException && failure.name === "AbortError") return;
+        setLoadError(failureCopy(failure, "Couldn't read the recorded items for this episode."));
+        setLoading(false);
+      });
+  };
+
+  useEffect(() => {
+    if (choosing && !candidates && !loading && !loadError) loadCandidates();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one load per choose attempt; retry is explicit.
+  }, [choosing]);
+
+  const selectedCandidates = useMemo(
+    () => (candidates?.candidates ?? []).filter((candidate) => candidate.selectable && selected.has(candidate.id)),
+    [candidates, selected],
+  );
+  const errors = useMemo(() => restoreSelectionErrors(selectedCandidates), [selectedCandidates]);
+  const selectedBytes = useMemo(() => selectedCandidates.reduce((sum, candidate) => sum + candidate.bytes, 0), [selectedCandidates]);
+
+  const close = () => {
+    if (busy) return;
+    onClose();
+  };
+
+  const toggle = (candidate: RestoreCandidate) => {
+    if (!candidate.selectable || busy) return;
+    setError(null);
+    setErrorCode(null);
+    setSelected((previous) => {
+      const next = new Set(previous);
+      if (next.has(candidate.id)) next.delete(candidate.id);
+      else next.add(candidate.id);
+      return next;
+    });
+  };
+
+  const confirm = async () => {
+    if (!candidates || busy || errors.length > 0 || selectedCandidates.length === 0) return;
+    setBusy(true);
+    setError(null);
+    setErrorCode(null);
+    try {
+      const result = await selectRestore(threadId, {
+        workerThreadId,
+        episode: candidates.episode,
+        selectionId: selectionIdNow(),
+        items: selectedCandidates.map((candidate) => ({ id: candidate.id, sourceDigest: candidate.sourceDigest })),
+      });
+      if (!mountedRef.current) return;
+      setCurrent(result);
+      setChoosing(false);
+      setSelected(new Set());
+      onChanged?.();
+    } catch (failure: unknown) {
+      if (!mountedRef.current) return;
+      setErrorCode(failure instanceof ApiFailure ? failure.code : null);
+      setError(failureCopy(failure, "Couldn't save the selection. Nothing was started; check the state before retrying."));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const cancelPending = async () => {
+    if (!current || busy || current.state !== "requested") return;
+    setBusy(true);
+    setError(null);
+    setErrorCode(null);
+    try {
+      const result = await cancelRestore(threadId, { workerThreadId, episode: current.episode, selectionId: current.selectionId });
+      if (!mountedRef.current) return;
+      setCurrent(result);
+      onChanged?.();
+    } catch (failure: unknown) {
+      if (!mountedRef.current) return;
+      setErrorCode(failure instanceof ApiFailure ? failure.code : null);
+      setError(failureCopy(failure, "Couldn't cancel the pending selection. It may still apply to the next run; check the state before retrying."));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const retry = () => {
+    setLoadError(null);
+    loadCandidates();
+  };
+
+  const groups = useMemo(() => {
+    const grouped = new Map<RestoreGroup, RestoreCandidate[]>();
+    for (const candidate of candidates?.candidates ?? []) {
+      const group = restoreGroupOf(candidate.kind);
+      const list = grouped.get(group) ?? [];
+      list.push(candidate);
+      grouped.set(group, list);
+    }
+    return RESTORE_GROUP_ORDER
+      .map((group) => ({ group, label: RESTORE_GROUP_LABEL[group], candidates: grouped.get(group) ?? [] }))
+      .filter((entry) => entry.candidates.length > 0);
+  }, [candidates]);
+
+  const statePanel = current ? (
+    <div className="crew-restore-state-panel" data-restore-state-panel={current.state} data-restore-state={current.state}>
+      <div className="crew-restore-state-head">
+        <b>{restoreStateTitle(current.state)}</b>
+        <small>Compaction episode <code>{current.episode}</code></small>
+      </div>
+      <p className="crew-restore-state-detail">{restoreStateDetail(current)}</p>
+      {current.reason ? <small className="crew-restore-reason" data-restore-reason={current.reason}>Recorded reason: {current.reason}</small> : null}
+      <small>
+        {current.itemCount} item{current.itemCount === 1 ? "" : "s"} · {restoreBytesText(current.bytes)}
+        {current.requestedAt ? " · selected " + (shortClock(current.requestedAt) ?? "time unknown") : ""}
+        {current.appliedAt ? " · applied " + (shortClock(current.appliedAt) ?? "time unknown") : ""}
+      </small>
+      <RestoreItemsList restore={current} scope="dialog" />
+      <small className="crew-restore-note">{current.note}</small>
+      <small className="crew-restore-note">Recorded data only; included by Orbyn, provider confirmation unknown. No raw body is shown, no tool call is replayed, and provider history is never claimed as restored.</small>
+    </div>
+  ) : null;
+
+  const secretLine = candidates && candidates.secretOmitted > 0
+    ? candidates.secretOmitted === 1
+      ? "1 secret-bearing item is not restorable."
+      : candidates.secretOmitted + " secret-bearing items are not restorable."
+    : null;
+
+  const footer = current && !choosing ? (
+    current.state === "requested" ? (
+      <>
+        <Button disabled={busy} onClick={close}>Close</Button>
+        <Button tone="primary" busy={busy} onClick={() => void cancelPending()}>Cancel selection</Button>
+      </>
+    ) : current.state === "cancelled" ? (
+      <>
+        <Button disabled={busy} onClick={close}>Close</Button>
+        <Button tone="primary" disabled={busy} onClick={() => { setError(null); setErrorCode(null); setChoosing(true); }}>Choose recorded items</Button>
+      </>
+    ) : (
+      <Button disabled={busy} onClick={close}>Close</Button>
+    )
+  ) : (
+    <>
+      <Button disabled={busy} onClick={close}>Cancel</Button>
+      <Button
+        tone="primary"
+        busy={busy}
+        disabled={busy || loading || !candidates || selectedCandidates.length === 0 || errors.length > 0}
+        onClick={() => void confirm()}
+      >
+        Confirm restore
+      </Button>
+    </>
+  );
+
+  return (
+    <Dialog title="Restore recorded context" onClose={close} busy={busy} showClose footer={footer} className="crew-restore-dialog">
+      <div className="crew-restore" data-restore-context="dialog" data-restore-mode={current && !choosing ? "state" : "choose"} data-restore-state={current && !choosing ? current.state : undefined}>
+        {current && !choosing ? statePanel : (
+          <>
+            <p className="crew-restore-explainer">{RESTORE_EXPLAINER}</p>
+            <p className="crew-restore-recorded-only">{RESTORE_RECORDED_ONLY}</p>
+            {current?.state === "cancelled" ? (
+              <p className="crew-restore-note" data-restore-cancelled-note="true">The previous selection was cancelled with no run effect. Choose recorded items to make a new one-shot selection for the next run.</p>
+            ) : null}
+            {loading ? <p className="crew-restore-loading" role="status">Reading recorded items for this episode…</p> : null}
+            {loadError ? (
+              <div className="crew-restore-load-error" data-restore-error="load" role="alert">
+                <p>{loadError}</p>
+                <Button small onClick={retry}>Retry</Button>
+              </div>
+            ) : null}
+            {!loading && !loadError && candidates ? (
+              <>
+                <div className="crew-restore-episode-line">
+                  <small>Compaction episode <code data-restore-episode={candidates.episode}>{candidates.episode}</code></small>
+                  <small>{candidates.candidates.length} recorded item{candidates.candidates.length === 1 ? "" : "s"}{candidates.truncated ? " shown of " + candidates.total : ""}</small>
+                </div>
+                {candidates.truncated ? (
+                  <p className="crew-restore-note" data-restore-truncated="true">Showing {candidates.candidates.length} of {candidates.total} recorded items; the candidate list is capped. Nothing is trimmed from a selected item.</p>
+                ) : null}
+                {secretLine ? (
+                  <p className="crew-restore-secret" data-restore-secret-omitted={candidates.secretOmitted}>{secretLine}</p>
+                ) : null}
+                <div className="crew-restore-selection" data-restore-selection="true" aria-live="polite">
+                  <b>{selectedCandidates.length} of {RESTORE_LIMITS.items} items · {restoreBytesText(selectedBytes)} of 12,288 bytes</b>
+                  <small>Selection is copied once into the next sent run; nothing is trimmed or padded. The service also counts its wrapper and any F5 plan block toward the 12 KiB limit.</small>
+                </div>
+                {error ? (
+                  <p className="crew-restore-error" data-restore-error="server" data-restore-error-code={errorCode ?? undefined} role="alert">{error}</p>
+                ) : null}
+                {errors.map((entry) => (
+                  <p key={entry.kind} className="crew-restore-error" data-restore-error={entry.kind} role="alert">{entry.message}</p>
+                ))}
+                {groups.length === 0 ? (
+                  <p className="crew-restore-empty" data-restore-empty="true">No recorded items are available to restore for this episode. Nothing is invented or reconstructed.</p>
+                ) : (
+                  groups.map((entry) => (
+                    <section key={entry.group} className="crew-restore-group" data-restore-group={entry.group} aria-label={entry.label}>
+                      <h3>{entry.label}</h3>
+                      {entry.group === "plan" ? <p className="crew-restore-group-note">{RESTORE_PLAN_NOTE}</p> : null}
+                      {entry.group === "instructions" ? <p className="crew-restore-group-note">{RESTORE_INSTRUCTION_NOTE}</p> : null}
+                      <ul className="crew-restore-candidates">
+                        {entry.candidates.map((candidate) => {
+                          const checked = selected.has(candidate.id);
+                          const note = candidate.selectable ? null : restoreCandidateNote(candidate);
+                          return (
+                            <li
+                              key={candidate.id}
+                              className={"crew-restore-candidate" + (candidate.selectable ? "" : " unavailable") + (checked ? " selected" : "")}
+                              data-restore-item="true"
+                              data-restore-item-id={candidate.id}
+                              data-restore-kind={candidate.kind}
+                              data-restore-selectable={candidate.selectable ? "true" : "false"}
+                              data-restore-reason={candidate.reason ?? undefined}
+                            >
+                              <label className="crew-restore-check">
+                                <input
+                                  type="checkbox"
+                                  aria-label={(candidate.selectable ? "Select " : "Unavailable ") + restoreKindLabel(candidate.kind) + " " + candidate.ref}
+                                  checked={checked}
+                                  disabled={!candidate.selectable || busy}
+                                  onChange={() => toggle(candidate)}
+                                />
+                              </label>
+                              <div className="crew-restore-candidate-main">
+                                <div className="crew-restore-candidate-head">
+                                  <b>{restoreKindLabel(candidate.kind)}</b>
+                                  <code className="crew-restore-ref">{candidate.ref}</code>
+                                </div>
+                                {candidate.label ? <small className="crew-restore-label">{candidate.label}</small> : null}
+                                {candidate.preview ? <p className="crew-restore-preview">{candidate.preview}</p> : null}
+                                <small className="crew-restore-meta">
+                                  {digestPrefix(candidate.sourceDigest)} · {restoreBytesText(candidate.bytes)} · recorded {shortClock(candidate.at) ?? "time unknown"} · {restoreSourceLabel(candidate.source)}
+                                </small>
+                                {note ? <small className="crew-restore-reason-line" data-restore-reason-line={candidate.reason ?? "unavailable"}>{note}</small> : null}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  ))
+                )}
+              </>
+            ) : null}
+          </>
+        )}
+        {current && !choosing && error ? (
+          <p className="crew-restore-error" data-restore-error="server" data-restore-error-code={errorCode ?? undefined} role="alert">{error}</p>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+}
