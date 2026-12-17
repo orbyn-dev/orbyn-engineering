@@ -550,16 +550,24 @@ fn extracted_candidate_matches_the_original_end_to_end_method() {
     expected.generated_at.clone_from(&original.generated_at);
     assert_eq!(original, expected);
 
-    // The extracted candidate reads the same frozen fixture with the same rules.
+    // The extracted candidate reads the same frozen fixture with the same rules, at a fixed host
+    // timestamp, through the narrow reader and snapshot loader the registered query uses.
+    const CANDIDATE_AT: &str = "2026-12-17T00:00:00Z";
+    let reader = crate::crew::briefing::kernel::BriefingReader::for_project(
+        core.store.clone(),
+        seeded.project_id.clone(),
+    );
     let candidate = crate::crew::briefing::read::aggregate(
-        crate::crew::briefing::read::load_snapshot(&core, &seeded.project_id).unwrap(),
+        crate::crew::briefing::kernel::load_snapshot(
+            &reader,
+            CANDIDATE_AT,
+            &crate::plugins::kernel::CancelToken::new(),
+        )
+        .unwrap(),
     );
     let mut candidate_expected = expected;
-    candidate_expected
-        .generated_at
-        .clone_from(&candidate.generated_at);
+    candidate_expected.generated_at = CANDIDATE_AT.to_owned();
     assert_eq!(candidate, candidate_expected);
-    assert!(is_rfc3339(&candidate.generated_at));
 }
 
 #[test]

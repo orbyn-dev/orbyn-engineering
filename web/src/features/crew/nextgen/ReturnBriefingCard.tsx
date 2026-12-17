@@ -4,7 +4,10 @@ import type { BriefingItem } from "../../../generated/BriefingItem";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
 import { getBriefing } from "./api";
+import { registerView } from "../../../product/kernel/contributions";
 import "./nextgen.css";
+
+export const RETURN_BRIEFING_VIEW_ID = "crew.return-briefing.v1";
 
 export interface ReturnBriefingCardProps {
   briefing: CrewReturnBriefing;
@@ -192,3 +195,6 @@ export function ProjectReturnBriefing({ projectId }: { projectId: string }): JSX
     </RecordSection>
   );
 }
+
+// The existing card is the compiled contribution for the stable Kernel view id.
+registerView(RETURN_BRIEFING_VIEW_ID, ProjectReturnBriefing);

@@ -3,8 +3,9 @@
 //! unresolved blockers, decisions needing attention, discovered regressions,
 //! paused checkpoints, and recommended next actions from durable local state.
 //!
-//! `read` holds the extracted snapshot and pure aggregation for the registered Kernel read; the
-//! original `crew_return_briefing` below stays intact as the independent fallback.
+//! `kernel` registers the snapshot-provider service and the typed `crew.briefing.read.v1` query;
+//! `read` holds the pure snapshot/aggregation; the original end-to-end implementation below stays
+//! intact as the independent fallback selected by `CoreConfig::kernel_reads`.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -15,8 +16,10 @@ use orbyn_contracts::{
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
+use crate::plugins::kernel::{KernelError, RequestScope};
 use crate::util::now;
 
+pub(crate) mod kernel;
 pub(crate) mod read;
 
 #[cfg(test)]
@@ -33,10 +36,50 @@ fn push_unique(
 }
 
 impl Core {
-    /// Builds a deterministic, LLM-free Return Briefing for a trusted project
-    /// by aggregating durable SQLite state across decisions, continuity checkpoints,
-    /// always-on observations, feature health, and routine receipts.
+    /// Returns the deterministic, LLM-free Return Briefing for a trusted project.
+    ///
+    /// When the trusted local pilot selection names `crew.briefing.read.v1`, the read runs through
+    /// the registered Kernel query; otherwise, and whenever that registered path is unavailable or
+    /// fails internally, the untouched original end-to-end method serves it. Authorization and
+    /// domain refusals from the registered path are returned unchanged and never retried through
+    /// the original path.
     pub fn crew_return_briefing(&self, project_id: &str) -> Result<CrewReturnBriefing> {
+        if !self.kernel_read_selected(kernel::QUERY_KEY) {
+            return self.crew_return_briefing_original(project_id);
+        }
+        self.crew_preview_only()?;
+        let owner = self.store.project(project_id)?;
+        if !owner.trusted {
+            return Err(CoreError::FolderUntrusted);
+        }
+        let reader = kernel::BriefingReader::for_project(self.store.clone(), project_id.to_owned());
+        let scope = RequestScope::project(project_id)?;
+        let input = kernel::BriefingInput {
+            generated_at: now(),
+        };
+        match self
+            .kernel
+            .invoke::<kernel::BriefingQuery>(&scope, &reader, input)
+        {
+            Ok(briefing) => Ok(briefing),
+            Err(KernelError::Refused(error)) => Err(error),
+            Err(error) => {
+                debug_assert!(error.may_fall_back());
+                tracing::debug!(
+                    plugin = error.plugin(),
+                    "the registered briefing read is unavailable; using the original implementation"
+                );
+                self.crew_return_briefing_original(project_id)
+            }
+        }
+    }
+
+    /// The original end-to-end Return Briefing implementation, kept as the independent fallback
+    /// during the Kernel migration. It keeps its own gates, store read order and aggregation.
+    pub(crate) fn crew_return_briefing_original(
+        &self,
+        project_id: &str,
+    ) -> Result<CrewReturnBriefing> {
         self.crew_preview_only()?;
         let owner = self.store.project(project_id)?;
         if !owner.trusted {

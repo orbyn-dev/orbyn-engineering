@@ -15,7 +15,8 @@ import { BotFace, useBotSessionFocus, type BotReaction } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
 import { StepWatchHistory } from "../stepWatch/StepWatches";
-import { ProjectReturnBriefing } from "../nextgen";
+import { KernelView } from "../../../product/kernel/contributions";
+import { ProjectReturnBriefing, RETURN_BRIEFING_VIEW_ID } from "../nextgen";
 import { ActivityRecords } from "../nextgen/ActivityRecords";
 import { CrewGoalActivity } from "./CrewGoalActivity";
 import { RunDiagramAction } from "./RunDiagram";
@@ -332,7 +333,14 @@ function CrewActivityContent({
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
       </div>
 
-      {project?.trusted && filter === "all" && !remote && <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} />}
+      {project?.trusted && filter === "all" && !remote && (
+        <KernelView
+          key={`briefing-${project.id}`}
+          id={RETURN_BRIEFING_VIEW_ID}
+          fallback={ProjectReturnBriefing}
+          projectId={project.id}
+        />
+      )}
       {project?.trusted && filter === "all" && !remote && <ActivityRecords key={`activity-${project.id}`} projectId={project.id} />}
       {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={`steps-${project.id}`} project={project.id} />}
       {filter === "all" && project && (

@@ -3,6 +3,7 @@
 mod config;
 mod crew_runtime;
 mod facade;
+mod kernel;
 mod owner_lock;
 mod threads;
 
@@ -109,6 +110,9 @@ pub struct Core {
     pub(crate) workspace_restores: tokio::sync::Mutex<()>,
     /// Crew Preview runtime locks, schedulers, channel state, and test hooks (`app::crew_runtime`).
     pub(crate) crew: CrewRuntime,
+    /// Compiled Kernel registry (pilot): registered read queries activated lazily on first use;
+    /// the original implementations remain the fallback (`app::kernel`).
+    pub(crate) kernel: crate::plugins::kernel::Registry,
     /// Code Mode: the live and finished script runs (`tools::mcp::code`).
     pub(crate) code_runs: crate::tools::mcp::code::CodeRuns,
     /// Issue trackers: the keychain tokens, the sources and a short read cache (`issues`).
@@ -347,6 +351,7 @@ impl Core {
             cleanup_policy_gate: tokio::sync::RwLock::new(()),
             workspace_restores: tokio::sync::Mutex::new(()),
             crew,
+            kernel: kernel::build(),
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
             issues: crate::issues::IssueDesk::new(Self::issue_credentials()),
             repos: crate::repos::RepoDesk::default(),
