@@ -4239,6 +4239,30 @@ Human `@mention` and drawer replies (`DelegationOrigin::Human`) never auto-wake 
 parent, and parent `cancel`, `force_stop`, and `ThreadChannelService::stop_all` clear
 pending wake batches (including nested helper batches).
 
+Order 4 Slice A adds **observation only** of automatic lead wakes; it never suppresses,
+delays or changes one. Immediately before an existing automatic enqueue
+(`enqueue_cos_wake_if_ready`, `enqueue_for_lead`, or the formal-result notice in
+`tell_lead`), the core compares an in-memory, clock-free plan fingerprint — goal revision,
+active work, readiness, dependency evidence, approval rows, lease/write scope,
+permission/authority state, budget context (effective wake cap, profile task window and
+active task windows; wake counts, progress counters, crew-wide and background budgets are
+excluded), the in-memory human-guidance epoch and the delivered-result identity — with the
+baseline from the last successful automatic wake for that project and thread. It records
+only closed reason codes and bounded counts (`changed`, `redundant_candidate`,
+`unchanged_idle`, `baseline_unknown`, `protected`, `unavailable`) as one `tracing`
+info event target `crew::wake_observe` and in a bounded in-memory per-project map
+(`CrewRuntime.wake_observation`: 256 baselines, 64 projects, 512 records, 1024 guidance
+epochs; no persistence, table, migration, scheduler or ledger). Protected human resume and
+person-retry edges are never compared and clear the baseline; human messages, steers and
+resume bump the guidance epoch; stop/cancel/clear paths invalidate baselines. The baseline
+advances only after a successful automatic enqueue; failed enqueues, unreadable or
+oversized state and protected edges fail open, and after restart the first candidate is
+`baseline_unknown`. Observation does not write wake state, goals, queues, audit, thread
+events or settings, does not start a model call, and does not alter prompts, caps, pauses
+or rollbacks; `saved_chief_calls_observed` stays zero and `redundant_candidates` is a
+separate counterfactual count. Any later suppression slice must still re-read
+cancellation, guidance and authority before skipping an edge.
+
 For `crew_delegate` channel bots, `StrictDepthOne` is enforced across every
 delegation surface: `Core::crew_caller` treats channel bots as workers (never
 `Caller::Lead`) so they cannot call legacy `crew_start`, `crew_review`, `crew_route`,

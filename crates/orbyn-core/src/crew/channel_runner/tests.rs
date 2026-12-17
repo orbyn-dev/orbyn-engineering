@@ -12,6 +12,7 @@ mod review_gate;
 mod session_plan_sync;
 mod solo_mode;
 mod wake_batches;
+mod wake_observation_safety;
 mod wake_parent;
 mod wake_settlement;
 mod workflows;

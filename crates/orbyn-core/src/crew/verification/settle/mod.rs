@@ -14,6 +14,7 @@ use orbyn_contracts::{
 mod follow_up;
 
 use crate::app::Core;
+use crate::crew::channel_runner::wake_observation::WakeEdge;
 use crate::store::{CrewRun, CrewTask};
 
 /// The most of failure text one prompt carries.
@@ -213,18 +214,34 @@ impl Core {
             }
         };
         let full = format!("{notice}{}", held.text());
-        match self.runs.enqueue_crew_note(&run.lead_thread_id, &full, &[]) {
-            Ok(_) => self.commit_held(&held),
+        let observation = self.observe_wake_before(
+            &run.lead_thread_id,
+            WakeEdge::FormalResult {
+                task: run.task_id.clone(),
+                result: result.id.to_string(),
+                final_result: result.r#final,
+            },
+        );
+        let enqueued = match self.runs.enqueue_crew_note(&run.lead_thread_id, &full, &[]) {
+            Ok(_) => {
+                self.commit_held(&held);
+                true
+            }
             Err(first) => {
                 tracing::warn!(error = %first, "could not send the lead a crew result with its held messages");
-                if let Err(error) = self
+                match self
                     .runs
                     .enqueue_crew_note(&run.lead_thread_id, &notice, &[])
                 {
-                    tracing::warn!(%error, "could not tell the lead a crew task's result");
+                    Ok(_) => true,
+                    Err(error) => {
+                        tracing::warn!(%error, "could not tell the lead a crew task's result");
+                        false
+                    }
                 }
             }
-        }
+        };
+        self.commit_wake_observation(observation, enqueued);
     }
 
     /// The task ends: its leases are released, the worker's run is stopped, a final result is

@@ -16,6 +16,7 @@ use std::sync::Arc;
 use orbyn_contracts::{BriefEffect, CrewTaskRetried, EngineCrewRole, LeaseMode, ResultState};
 
 use crate::app::Core;
+use crate::crew::channel_runner::wake_observation::WakeEdge;
 use crate::crew::valid_id;
 use crate::error::{CoreError, Result};
 use crate::host::confine::engine_refusal;
@@ -207,7 +208,10 @@ impl Core {
                 "Task {task_id}{on} was reassigned by the person. They cancelled it without losing task history and ask you to {ask}."
             )
         };
-        let lead_told = match self.enqueue_for_lead(lead_thread_id, &note) {
+        let edge = WakeEdge::PersonRetry {
+            task: task_id.to_owned(),
+        };
+        let lead_told = match self.enqueue_for_lead(lead_thread_id, &note, edge) {
             Ok(()) => true,
             Err(error) => {
                 tracing::warn!(%error, "could not ask the lead to start a task again");

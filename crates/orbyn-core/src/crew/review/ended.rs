@@ -8,12 +8,13 @@ use std::sync::Arc;
 use orbyn_contracts::CrewToken;
 
 use crate::app::Core;
+use crate::crew::channel_runner::wake_observation::WakeEdge;
 use crate::crew::guard::refuse_secret;
 use crate::store::CrewReview;
 
 impl Core {
     /// Queues a short notice for the lead of the crew `task_id` belongs to, as data.
-    pub(super) fn tell_lead_text(&self, task_id: &str, text: &str) {
+    pub(super) fn tell_lead_text(&self, task_id: &str, text: &str, notice_key: &str) {
         let Ok(Some(run)) = self.store.crew_run(task_id) else {
             return;
         };
@@ -34,7 +35,11 @@ impl Core {
                 return;
             }
         };
-        if let Err(error) = self.enqueue_for_lead(&run.lead_thread_id, &notice) {
+        let edge = WakeEdge::ReviewNotice {
+            subject: task_id.to_owned(),
+            notice: notice_key.to_owned(),
+        };
+        if let Err(error) = self.enqueue_for_lead(&run.lead_thread_id, &notice, edge) {
             tracing::warn!(%error, "could not tell the lead about a review");
         }
     }
@@ -149,7 +154,11 @@ impl Core {
                 " {again} of them were already sent to a builder once; the same finding after a fix stops the loop, so a person decides."
             ));
         }
-        self.tell_lead_text(&review.subject_id, &text);
+        self.tell_lead_text(
+            &review.subject_id,
+            &text,
+            &format!("review:{}:{}:{}", review.task_id, review.lane, review.round),
+        );
     }
 
     /// A fix passed: every lane that has reviewed the work runs its next round on the fix's commit.

@@ -15,6 +15,7 @@ use orbyn_contracts::{
 
 use super::context::data_text;
 use crate::app::Core;
+use crate::crew::channel_runner::wake_observation::WakeEdge;
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, now, sha256_hex};
 
@@ -414,7 +415,11 @@ impl Core {
             data_text(&finding.id, 64),
             reason,
         );
-        if let Err(error) = self.enqueue_for_lead(thread_id, &note) {
+        let edge = WakeEdge::CounterexampleEscalation {
+            finding: finding.id.clone(),
+            attempts: finding.attempts,
+        };
+        if let Err(error) = self.enqueue_for_lead(thread_id, &note, edge) {
             tracing::warn!(%error, finding = %finding.id, "could not queue the Counterexample escalation note");
         }
     }
