@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 
 use super::{is_chief_bot, parallel};
 use crate::app::Core;
+use crate::crew::channel_runner::context_restore::{
+    context_candidates_tool_spec, restore_context_worker_tool_spec,
+};
 use crate::crew::channel_runner::restore::restore_plan_tool_spec;
 use crate::crew::counterexamples::{COUNTEREXAMPLE_DISPATCH_TOOL, COUNTEREXAMPLE_DRAFT_TOOL};
 use crate::crew::profile::selection::provider_wire_id;
@@ -163,6 +166,8 @@ impl Core {
                 tools.push(delegate_tool_spec());
             }
             tools.push(restore_plan_tool_spec());
+            tools.push(context_candidates_tool_spec());
+            tools.push(restore_context_worker_tool_spec());
             return tools;
         }
         let include_legacy_route = !self.should_hide_legacy_crew_route(thread_id);
@@ -184,11 +189,15 @@ impl Core {
         if worker || subagent {
             tools.retain(|spec| {
                 let name = spec["name"].as_str().unwrap_or_default();
-                name != COUNTEREXAMPLE_DRAFT_TOOL && name != COUNTEREXAMPLE_DISPATCH_TOOL
+                name != COUNTEREXAMPLE_DRAFT_TOOL
+                    && name != COUNTEREXAMPLE_DISPATCH_TOOL
+                    && name != crate::crew::RESTORE_CONTEXT_TOOL
             });
         }
         if worker {
             tools.push(restore_plan_tool_spec());
+            tools.push(context_candidates_tool_spec());
+            tools.push(restore_context_worker_tool_spec());
         }
         if self
             .store

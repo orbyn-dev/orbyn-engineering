@@ -279,7 +279,12 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
         .collect();
     assert_eq!(
         depth0_tools,
-        vec!["crew_delegate".to_owned(), "crew_restore_plan".to_owned()]
+        vec![
+            "crew_delegate".to_owned(),
+            "crew_restore_plan".to_owned(),
+            "crew_context_candidates".to_owned(),
+            "crew_restore_context".to_owned()
+        ]
     );
     let depth1_tools = core.crew_tool_specs_for_thread(&helper_child_fake.id);
     let depth1_names: Vec<String> = depth1_tools
@@ -288,7 +293,11 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
         .collect();
     assert_eq!(
         depth1_names,
-        vec!["crew_restore_plan".to_owned()],
+        vec![
+            "crew_restore_plan".to_owned(),
+            "crew_context_candidates".to_owned(),
+            "crew_restore_context".to_owned()
+        ],
         "depth=1 helper must not see any Crew delegation tools, only its own restore command"
     );
 

@@ -311,10 +311,10 @@ impl RunManager {
         events: Vec<AgUiEvent>,
     ) -> Option<EngineOutcome> {
         for event in events {
-            // Only the service may attest a skill read, context, plan, attachment block or
-            // monitoring notice delivery/clearance record.
-            if matches!(&event, AgUiEvent::Custom { name, .. } if matches!(name.as_str(),
-                "skill.loaded" | "skill.partial" | "skill.unavailable" | "skill.inventory" | "skill.inventory.shown" | "context.injection" | "instructions.read" | "session_plan.prepared" | "session_plan.included" | "crew.monitoring" | "crew_attachments" | "crew.plan_restore" | "crew.context_restore"))
+            // Only the service may attest a skill read, context, plan, attachment block,
+            // monitoring notice delivery/clearance or restored-context record.
+            if let AgUiEvent::Custom { name, .. } = &event
+                && service_attested(name)
             {
                 continue;
             }
@@ -358,5 +358,56 @@ impl RunManager {
                 .await;
             let _ = reply.send(verdict);
         });
+    }
+}
+
+/// Custom event names only the service may write; a provider/engine copy is dropped by
+/// [`RunManager::write_events`] so an engine cannot forge an audit, restore or context record.
+pub(super) fn service_attested(name: &str) -> bool {
+    matches!(
+        name,
+        "skill.loaded"
+            | "skill.partial"
+            | "skill.unavailable"
+            | "skill.inventory"
+            | "skill.inventory.shown"
+            | "context.injection"
+            | "instructions.read"
+            | "session_plan.prepared"
+            | "session_plan.included"
+            | "crew.monitoring"
+            | "crew_attachments"
+            | "crew.plan_restore"
+            | "crew.context_restore"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::service_attested;
+
+    #[test]
+    fn provider_copies_of_service_attested_events_are_dropped() {
+        for name in [
+            "skill.loaded",
+            "skill.inventory",
+            "skill.inventory.shown",
+            "context.injection",
+            "instructions.read",
+            "crew.monitoring",
+            "crew_attachments",
+            "crew.plan_restore",
+            "crew.context_restore",
+        ] {
+            assert!(service_attested(name), "{name} is service-attested");
+        }
+        for name in [
+            "context.compacted",
+            "crew.context_restore.forged",
+            "crew.plan_restore.forged",
+            "tool.call",
+        ] {
+            assert!(!service_attested(name), "{name} is not service-attested");
+        }
     }
 }
