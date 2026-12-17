@@ -293,5 +293,6 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
       else if (next === "providers-models-favourites-error") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { codex: ["gpt-6-astra"] } };
       else if (next === "providers-models-favourites-accounts") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { opencode_work: ["atlas-coder-2"], opencode_personal: ["atlas-mini"] } };
       else if (next === "providers-models-favourites-empty") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: {} };
+      else if (next === "providers-models-capabilities") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { opencode_work: ["atlas-coder-2"], pi: ["example/atlas-coder-2"] } };
     }
 }

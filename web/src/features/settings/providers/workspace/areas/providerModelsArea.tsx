@@ -33,6 +33,27 @@ function effortText(model: ModelInfo | null): { values: string; note: string; ad
   };
 }
 
+
+/** Round-23 PR-B: per-model capabilities are shown only when the provider reports them; absent stays Unknown / not reported. */
+type CapabilityModel = ModelInfo & { context_window?: unknown; supports_tools?: unknown };
+type ToolsState = "supported" | "not-supported" | "not-reported";
+
+function contextWindowOf(model: ModelInfo): number | bigint | null {
+  const raw = (model as CapabilityModel).context_window;
+  if (typeof raw === "bigint") return raw > 0n ? raw : null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw;
+  return null;
+}
+function contextWindowText(value: number | bigint): string {
+  return new Intl.NumberFormat("en-US").format(Number(value));
+}
+function toolsStateOf(model: ModelInfo): ToolsState {
+  const raw = (model as CapabilityModel).supports_tools;
+  return raw === true ? "supported" : raw === false ? "not-supported" : "not-reported";
+}
+function toolsLine(state: ToolsState): string {
+  return state === "supported" ? "Tools: Supported" : state === "not-supported" ? "Tools: Not supported" : "Tools not reported";
+}
 export function ModelsArea({ engine, engines, instances, matrix, onOpenConnections, onOpenBehavior, onOpenShared }: ModelsAreaProps) {
   const family = familyOf(engine);
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
@@ -190,8 +211,10 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                 const isCustom = model.custom;
                 const isDefault = defaultModel !== null && model.id === defaultModel.id;
                 const isFavourite = favouriteIds.includes(model.id);
+                const contextWindow = contextWindowOf(model);
+                const toolsState = toolsStateOf(model);
                 return (
-                  <tr key={model.id} data-model-id={model.id} data-favourite-state={isFavourite ? "favourited" : "not-favourited"}>
+                  <tr key={model.id} data-model-id={model.id} data-favourite-state={isFavourite ? "favourited" : "not-favourited"} data-tools-state={toolsState} data-context-window={contextWindow === null ? undefined : String(contextWindow)}>
                     <th scope="row">
                       <b>{model.label}</b>
                       {isCustom ? <StatusPill tone="idle" label="Custom" className="pw-inline-pill" /> : null}
@@ -205,11 +228,14 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                         {isCustom ? "Unverified" : models?.fallback || models?.error ? "Last known list" : `Refreshed ${formatProbeTime(models?.checked_at)}`}
                       </small>
                     </td>
-                    <td>
+                    <td data-capability="input" data-tools-state={toolsState}>
                       <b>{model.input_modalities?.length ? model.input_modalities.map((item) => item.charAt(0).toUpperCase() + item.slice(1)).join(", ") : "Unknown"}</b>
-                      <small>Tools not reported</small>
+                      <small>{toolsLine(toolsState)}</small>
                     </td>
-                    <td><b>Unknown</b><small>Not reported</small></td>
+                    <td data-capability="context" data-context-window={contextWindow === null ? undefined : String(contextWindow)}>
+                      <b>{contextWindow === null ? "Unknown" : contextWindowText(contextWindow)}</b>
+                      <small>{contextWindow === null ? "Not reported" : "Reported by provider"}</small>
+                    </td>
                     <td>
                       <b>{values.values}</b>
                       <small>{values.note}</small>

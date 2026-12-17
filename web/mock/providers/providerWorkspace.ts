@@ -17,6 +17,7 @@ import type { ReadinessStageStatus } from "../../src/generated/ReadinessStageSta
 import type { ReadinessStep } from "../../src/generated/ReadinessStep.ts";
 import type { ReasoningControl } from "../../src/generated/ReasoningControl.ts";
 import { iso } from "../fixtures/core.ts";
+import { withModelCapabilities } from "./workspaceModelCapabilities.ts";
 
 const caps = (over: Partial<EngineStatus["capabilities"]> = {}): EngineStatus["capabilities"] => ({
   streaming: true,
@@ -309,7 +310,7 @@ const customAdapterModels = (): EngineModels => ({
 /** Model lists per engine for the provider workspace scenarios; `variant` gives OpenCode's Work account a custom variant. */
 export function workspaceModelLists(scenario: string): Record<string, EngineModels> {
   const variant = scenario === "providers-variant";
-  return {
+  const lists: Record<string, EngineModels> = {
     codex: codexModels(),
     claude: claudeModels(),
     deepseek: deepseekModels(),
@@ -323,6 +324,7 @@ export function workspaceModelLists(scenario: string): Record<string, EngineMode
       ? { deepseek: { ...deepseekModels(), remembered: { model: "deepseek-chat", effort: "high" } } }
       : {}),
   };
+  return scenario === "providers-models-capabilities" ? withModelCapabilities(lists) : lists;
 }
 
 export const WORKSPACE_BINDING_SECRETS = [{ instance: "opencode_work", keys: ["OPENAI_API_KEY"] }];

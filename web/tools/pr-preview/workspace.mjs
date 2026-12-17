@@ -8,11 +8,13 @@ import { crewSessionProgressFrames } from "./frames/crewSessionProgressFrames.mj
 import { providerFrames } from "./providerFrames.mjs";
 import { providerConfigOwnershipFrames } from "./frames/providerConfigOwnershipFrames.mjs";
 import { providerModelFavouritesFrames } from "./frames/providerModelFavouritesFrames.mjs";
+import { providerModelCapabilitiesFrames } from "./frames/providerModelCapabilitiesFrames.mjs";
 
 export const workspaceFrames = {
   ...providerFrames,
   ...providerConfigOwnershipFrames,
   ...providerModelFavouritesFrames,
+  ...providerModelCapabilitiesFrames,
   ...crewSessionFrames,
   ...crewRound15Frames,
   ...crewRound16Frames,
