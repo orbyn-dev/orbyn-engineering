@@ -3,9 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use orbyn_contracts::{
-    ConfigEdit, ConfigValueSource, ProviderConfigPreviewRequest, ProviderConfigView,
-};
+use orbyn_contracts::{ConfigEdit, ProviderConfigPreviewRequest, ProviderConfigView};
 
 use super::super::*;
 use crate::testing::TempDir;
