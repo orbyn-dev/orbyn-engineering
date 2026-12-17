@@ -1,8 +1,10 @@
 /** Round-22 B2 Codex config-ownership fixtures and lock refusal, split out to keep workspaceConfig.ts under the cap. */
 import type { ProviderConfigView } from "../../src/generated/ProviderConfigView.ts";
 import { err, type MockResponse } from "../api/types.ts";
+import type { ConfigMcpView } from "./workspaceConfigMcp.ts";
 
 export type OwnershipConfigView = ProviderConfigView & {
+  mcp?: ConfigMcpView;
   shared?: boolean;
   shared_warning?: string | null;
   read_only?: boolean;
@@ -24,7 +26,7 @@ const BASE_NOTES = [
   "Comments and unknown fields are preserved. Other Codex configuration, including environment variables, is not shown.",
 ];
 
-function baseCodex(id = "codex"): ProviderConfigView {
+function baseCodex(id = "codex"): OwnershipConfigView {
   return {
     engine: id, supported: true, shared: false, read_only: false, format: "toml", path: "~/.codex/config.toml",
     exists: true, generation: "sha256:codex-7f3a", active_profile: "work",
@@ -40,8 +42,9 @@ function baseCodex(id = "codex"): ProviderConfigView {
       { key: "approval_policy", effective: "on-request", effective_source: "harness_profile_named", profile: "on-request", profile_base: "untrusted", overridden: [{ value: "untrusted", source: "harness_profile" }] },
       { key: "sandbox_mode", effective: "workspace-write", effective_source: "harness_profile_named", profile: "workspace-write", profile_base: "read-only", overridden: [{ value: "read-only", source: "harness_profile" }] },
     ],
+    mcp: { servers: [{ name: "filesystem", transport: "stdio" }, { name: "linear", transport: "stdio" }, { name: "notion", transport: "http" }], server_count: 3, editable: true, structured: false },
     preserved_fields: 2, applies: "restart",
-  } as ProviderConfigView;
+  };
 }
 
 export function lockedCodexConfig(): OwnershipConfigView {
@@ -57,6 +60,7 @@ export function lockedCodexConfig(): OwnershipConfigView {
         : value.key === "sandbox_mode"
           ? { ...value, effective: "read-only", effective_source: "managed_policy", profile: undefined, profile_base: undefined, overridden: undefined, locked_value: "read-only", locked_by: OWNERSHIP_LOCK }
           : value),
+    mcp: { servers: base.mcp?.servers ?? [], server_count: base.mcp?.server_count ?? 0, editable: false, locked_by: OWNERSHIP_LOCK, structured: false },
     notes: [...BASE_NOTES, OWNERSHIP_MANAGED, OWNERSHIP_CLOUD, "Codex admin requirements lock approval_policy and sandbox_mode; model and reasoning effort keep their own lock rules."],
   };
 }
@@ -67,6 +71,7 @@ export function ownershipReadonlyConfig(): OwnershipConfigView {
     ...base,
     shared: true, shared_warning: OWNERSHIP_SHARED, read_only: true, locks_unknown: true, read_only_reason: OWNERSHIP_UNREADABLE,
     managed_keys: base.managed_keys.map((entry) => ({ ...entry, editable: false })),
+    mcp: { servers: base.mcp?.servers ?? [], server_count: base.mcp?.server_count ?? 0, editable: false, structured: false },
     notes: [...BASE_NOTES, OWNERSHIP_UNREADABLE, OWNERSHIP_CLOUD],
   };
 }
@@ -77,6 +82,7 @@ export function ownershipFallbackConfig(): OwnershipConfigView {
     ...base,
     shared: true, shared_warning: OWNERSHIP_FALLBACK, read_only: true, locks_unknown: false, read_only_reason: OWNERSHIP_FALLBACK,
     managed_keys: base.managed_keys.map((entry) => ({ ...entry, editable: false })),
+    mcp: { servers: base.mcp?.servers ?? [], server_count: base.mcp?.server_count ?? 0, editable: false, structured: false },
     notes: [...BASE_NOTES],
   };
 }
@@ -87,6 +93,7 @@ export function ownershipIsolatedConfig(): OwnershipConfigView {
     ...base,
     connection: "codex-work", path: "~/.codex-work/config.toml", generation: "sha256:codex-work-7f3a",
     shared: false, shared_warning: null, read_only: false, locks_unknown: false, read_only_reason: null,
+    mcp: base.mcp,
     notes: [...BASE_NOTES, OWNERSHIP_NO_LOCAL, OWNERSHIP_ISOLATED],
   };
 }
@@ -103,6 +110,7 @@ export function policyLockedCodexConfig(): OwnershipConfigView {
       : value.key === "sandbox_mode"
         ? { ...value, effective: "read-only", effective_source: "managed_policy", profile: undefined, profile_base: undefined, overridden: undefined, locked_value: "read-only", locked_by: OWNERSHIP_LOCK }
         : value),
+    mcp: { servers: base.mcp?.servers ?? [], server_count: base.mcp?.server_count ?? 0, editable: false, locked_by: OWNERSHIP_LOCK, structured: false },
     notes: [...BASE_NOTES, OWNERSHIP_CLOUD, "Codex admin requirements lock approval_policy and sandbox_mode; model and reasoning effort stay editable."],
   };
 }
@@ -116,6 +124,7 @@ export function policyStructuredCodexConfig(): OwnershipConfigView {
     values: base.values.map((value) => value.key === "approval_policy"
       ? { key: "approval_policy", effective_source: "provider_default", locked_by: "Codex config.toml", locked_value: "Structured value", overridden: [] }
       : value),
+    mcp: base.mcp,
     notes: [...BASE_NOTES, "Codex config.toml sets approval_policy to a structured value; Orbyn preserves it untouched and cannot edit it."],
   };
 }
@@ -133,6 +142,7 @@ export function policyEmptyCodexConfig(): OwnershipConfigView {
   return {
     engine: "codex", supported: true, shared: false, shared_warning: null, read_only: false, locks_unknown: false, format: "toml", path: "~/.codex/config.toml",
     exists: true, generation: "sha256:codex-empty", managed_keys: policyKeys(), values: unsetValues(), preserved_fields: 0, applies: "restart",
+    mcp: { servers: [], server_count: 0, editable: true, structured: false },
     notes: [...BASE_NOTES],
   };
 }
@@ -154,6 +164,16 @@ export function policyInvalidCodexConfig(): OwnershipConfigView {
     values: base.values.map((value) => value.key === "approval_policy"
       ? { ...value, effective: "sometimes", effective_source: "harness_profile_named", profile: "sometimes", profile_base: "sometimes", overridden: [] }
       : value),
+  };
+}
+
+/** Round-28: a structured `mcp_servers` shape is read-only for MCP while scalar keys stay editable; reset preserves it. */
+export function mcpStructuredCodexConfig(): OwnershipConfigView {
+  const base = baseCodex();
+  return {
+    ...base,
+    mcp: { servers: [{ name: "broken", transport: "unknown" }], server_count: 1, editable: false, structured: true },
+    notes: [...BASE_NOTES],
   };
 }
 

@@ -52,7 +52,7 @@ describe("Codex permission editing in Config (Round-27)", () => {
     // Model/effort remain the existing open inputs; no MCP add/edit/remove control exists in this round.
     expect(screen.getByRole("textbox", { name: "Model value" })).toBeEnabled();
     expect(screen.getByRole("textbox", { name: "Reasoning effort value" })).toBeEnabled();
-    expect(screen.queryByText(/Add MCP|Remove MCP|Edit MCP|MCP server name/i)).toBeNull();
+    expect(screen.queryByText(/Write-only; never shown again/i)).toBeNull();
     await user.selectOptions(approval, "never");
     await user.selectOptions(sandbox, "read-only");
     expect(mutations()).toEqual([]);

@@ -6,6 +6,9 @@ import type { ConfigEdit } from "../../../../../generated/ConfigEdit";
 import type { ProviderConfigApplyResult } from "../../../../../generated/ProviderConfigApplyResult";
 import type { ProviderConfigPreview } from "../../../../../generated/ProviderConfigPreview";
 import type { ProviderConfigView } from "../../../../../generated/ProviderConfigView";
+
+type ConfigPreviewWithMcp = ProviderConfigPreview & { mcp_changes?: ConfigMcpChange[] };
+type ConfigApplyWithMcp = ProviderConfigApplyResult & { mcp_changes?: ConfigMcpChange[] };
 import { useAsync, toFailure } from "../../../../../lib/useAsync";
 import { ConfirmDialog } from "../../../../../ui/Dialog";
 import { NativeButton } from "../../../../../ui/native";
@@ -14,7 +17,8 @@ import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { familyOf, shortenHome } from "../providerWorkspaceData";
 import { useDraftValue } from "../state/providerDrafts";
 import type { MatrixEntry } from "../providerWorkspaceData";
-import { ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, closedKeyErrors, configOwnershipOf, editsFor, sourceSummary, type ConfigConflict, type ConfigNotice, type ConfigOwnershipView } from "./providerConfigParts";
+import { ANTIGRAVITY_CONFIG, ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, closedKeyErrors, configOwnershipOf, editsFor, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
+import { ConfigMcpSection, McpPreviewTable, configMcpOf, type ConfigMcpChange, type ConfigMcpEdit } from "./providerConfigMcpUi";
 import { ConfigOwnershipCallouts, ConfigOwnershipEditBox, ConfigOwnershipNotes, ownershipFacts } from "./providerConfigOwnershipUi";
 import {
   PreviousVersionBox, RestoreConfirmDialog, priorVersionFact, restoreFact, useConfigRestore,
@@ -28,22 +32,6 @@ export interface ConfigAreaProps {
   onOpenShared(): void;
 }
 
-const ANTIGRAVITY_CONFIG: ConfigOwnershipView = {
-  engine: "antigravity",
-  supported: false,
-  shared: false,
-  read_only: false,
-  exists: true,
-  managed_keys: [],
-  values: [],
-  preserved_fields: 0,
-  unsupported: {
-    reason: "Antigravity keeps its own configuration and sign-in settings in Antigravity. Orbyn does not edit an Antigravity profile; its setup stays with the provider.",
-    reopen_native: true,
-    reopen_hint: "Antigravity's own settings or configuration",
-  },
-  applies: "restart",
-};
 
 export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: ConfigAreaProps) {
   const family = familyOf(engine);
@@ -64,7 +52,9 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   const slot = `config:${engine.id}:${target}`;
   const [ownership, setOwnership] = useDraftValue<"orbyn" | "edit">(`${slot}:ownership`, "orbyn");
   const [drafts, setDrafts] = useDraftValue<Record<string, string>>(`${slot}:drafts`, {});
-  const [preview, setPreview] = useDraftValue<ProviderConfigPreview | null>(`${slot}:preview`, null);
+  const [preview, setPreview] = useDraftValue<ConfigPreviewWithMcp | null>(`${slot}:preview`, null);
+  const [mcpEdits, setMcpEdits] = useState<ConfigMcpEdit[]>([]);
+  const [mcpError, setMcpError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ConfigConflict | null>(null);
   const [notice, setConfigNotice] = useState<ConfigNotice | null>(null);
   const [edits, setEdits] = useDraftValue<ConfigEdit[] | null>(`${slot}:edits`, null);
@@ -75,6 +65,8 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
     setConfirmReset(false);
     setConflict(null);
     setConfigNotice(null);
+    setMcpEdits([]);
+    setMcpError(null);
   }, [target]);
 
   const configOwnership = view ? configOwnershipOf(view, isCodex) : null;
@@ -85,14 +77,18 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   const pendingCount = pendingEdits.length;
   const validation = view ? closedKeyErrors(view, drafts, isCodex) : {};
   const invalid = Object.keys(validation).length > 0;
+  const totalPending = pendingCount + mcpEdits.length;
+  const blocked = invalid || mcpError !== null;
   const fileLabel = view?.path ? shortenHome(view.path) : view?.format ?? "profile";
 
   const clearPreview = () => { setPreview(null); setEdits(null); setConflict(null); };
-  const clearDrafts = () => { setDrafts({}); clearPreview(); };
+  const clearMcp = () => { setMcpEdits([]); setMcpError(null); };
+  const clearDrafts = () => { setDrafts({}); clearMcp(); clearPreview(); };
+  const configMcp = (extra: ConfigMcpEdit[]) => (extra.length > 0 ? { mcp_edits: extra } : {});
 
   const describeFailure = (failure: unknown): ApiFailure => (failure instanceof ApiFailure ? failure : toFailure(failure));
 
-  const enterConflict = async (failure: ApiFailure, pending: ConfigEdit[], reset: boolean) => {
+  const enterConflict = async (failure: ApiFailure, pending: ConfigEdit[], reset: boolean, pendingMcp: ConfigMcpEdit[] = mcpEdits) => {
     const detail = failure.detail as { current_generation?: string; expected_generation?: string } | null | undefined;
     setPreview(null);
     setConflict({
@@ -102,6 +98,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
       disk: null,
       pending,
       reset,
+      mcpEdits: pendingMcp,
     });
     try {
       const fresh = await api.providerConfig(target);
@@ -135,22 +132,24 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
     setConfigNotice({ tone: "alert", title: fallbackTitle, text: apiFailure.message });
     return apiFailure;
   };
-
   const applyPreview = async (edits: ConfigEdit[], previewed: ProviderConfigPreview) => {
     setBusy("apply");
     try {
-      const result: ProviderConfigApplyResult = await api.writeProviderConfig(target, {
+      const result = (await api.writeProviderConfig(target, {
         edits,
         expected_generation: previewed.config.generation ?? "",
-      });
+        ...configMcp(mcpEdits),
+      } as never)) as ConfigApplyWithMcp;
       config.setData(result.config);
       setDrafts({});
+      clearMcp();
       setPreview(null);
       setEdits(null);
       setConflict(null);
+      const totalChanges = result.changes.length + (result.mcp_changes?.length ?? 0);
       setConfigNotice({
         tone: "ok",
-        title: result.unchanged ? "Nothing changed" : `Written · ${result.changes.length} change${result.changes.length === 1 ? "" : "s"}`,
+        title: result.unchanged ? "Nothing changed" : `Written · ${totalChanges} change${totalChanges === 1 ? "" : "s"}`,
         text: result.prior_generation
           ? `The profile was updated atomically. Prior generation: ${result.prior_generation}. Restoring a prior version isn't available from this service yet.`
           : "The profile was updated atomically. Comments and unknown fields were preserved.",
@@ -166,16 +165,15 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
       setBusy(null);
     }
   };
-
   const runPreview = async () => {
-    if (!view || pendingCount === 0 || invalid) {
-      setConfigNotice({ tone: "warn", title: invalid ? "Fix the highlighted value" : "Nothing to preview", text: invalid ? "A closed permission key must hold one of its allowed values before previewing. Nothing is written." : "Change at least one managed value (or clear one to remove it from the profile)." });
+    if (!view || totalPending === 0 || blocked) {
+      setConfigNotice({ tone: "warn", title: invalid || mcpError ? "Fix the highlighted value" : "Nothing to preview", text: invalid || mcpError ? "Fix the highlighted value before previewing. Nothing is written." : "Change at least one managed value or stage an MCP server change first." });
       return;
     }
     setBusy("preview");
     setConfigNotice(null);
     try {
-      const result = await api.previewProviderConfig(target, { edits: pendingEdits, reset: false });
+      const result = (await api.previewProviderConfig(target, { edits: pendingEdits, reset: false, ...configMcp(mcpEdits) } as never)) as ConfigPreviewWithMcp;
       setPreview(result);
       setEdits(pendingEdits);
       setConflict(null);
@@ -185,30 +183,29 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
       setBusy(null);
     }
   };
-
   const runReset = async (expected: string): Promise<void> => {
     setBusy("reset");
     try {
       const result = await api.resetProviderConfig(target, { expected_generation: expected });
       config.setData(result.config);
       setDrafts({});
+      clearMcp();
       setPreview(null);
       setEdits(null);
       setConflict(null);
       setConfigNotice({
         tone: "ok",
         title: result.unchanged ? "Nothing to reset" : "Managed keys reset to Orbyn defaults",
-        text: "Managed keys were removed from the profile; comments and unknown fields were preserved.",
+        text: configMcpOf(view) ? "Managed keys were removed from the profile; MCP servers, comments and unknown fields were preserved." : "Managed keys were removed from the profile; comments and unknown fields were preserved.",
       });
     } catch (failure) {
       const apiFailure = describeFailure(failure);
-      if (apiFailure.code === "config_conflict") await enterConflict(apiFailure, [], true);
+      if (apiFailure.code === "config_conflict") await enterConflict(apiFailure, [], true, []);
       else reportFailure(apiFailure, "Couldn't reset the profile");
     } finally {
       setBusy(null);
     }
   };
-
   const reReadAndCompare = async () => {
     if (!conflict) return;
     setBusy("keep");
@@ -221,9 +218,10 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         setConfigNotice({ tone: "warn", title: "Re-read the profile", text: "Nothing was written. Review the current values and reset again." });
         return;
       }
-      const nextPreview = await api.previewProviderConfig(target, { edits: conflict.pending, reset: false });
+      const nextPreview = (await api.previewProviderConfig(target, { edits: conflict.pending, reset: false, ...configMcp(conflict.mcpEdits ?? []) } as never)) as ConfigPreviewWithMcp;
       setPreview(nextPreview);
       setEdits(conflict.pending);
+      setMcpEdits(conflict.mcpEdits ?? []);
       setDrafts(Object.fromEntries(conflict.pending.map((edit) => [edit.key, edit.value ?? ""])));
       setConflict(null);
     } catch (failure) {
@@ -232,7 +230,6 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
       setBusy(null);
     }
   };
-
   const keepMyVersion = async () => {
     if (!conflict) return;
     setBusy("keep");
@@ -243,25 +240,29 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         await runReset(fresh.generation ?? "");
         return;
       }
-      const nextPreview = await api.previewProviderConfig(target, { edits: conflict.pending, reset: false });
+      const pendingMcp = conflict.mcpEdits ?? [];
+      const nextPreview = (await api.previewProviderConfig(target, { edits: conflict.pending, reset: false, ...configMcp(pendingMcp) } as never)) as ConfigPreviewWithMcp;
       setPreview(nextPreview);
       setEdits(conflict.pending);
+      setMcpEdits(pendingMcp);
       setConflict(null);
       setBusy("apply");
       try {
-        const result = await api.writeProviderConfig(target, { edits: conflict.pending, expected_generation: nextPreview.config.generation ?? "" });
+        const result = (await api.writeProviderConfig(target, { edits: conflict.pending, expected_generation: nextPreview.config.generation ?? "", ...configMcp(pendingMcp) } as never)) as ConfigApplyWithMcp;
         config.setData(result.config);
         setDrafts({});
+        clearMcp();
         setPreview(null);
         setEdits(null);
+        const totalChanges = result.changes.length + (result.mcp_changes?.length ?? 0);
         setConfigNotice({
           tone: "ok",
-          title: `Your version was written · ${result.changes.length} change${result.changes.length === 1 ? "" : "s"}`,
+          title: `Your version was written · ${totalChanges} change${totalChanges === 1 ? "" : "s"}`,
           text: "The file was re-read before writing; comments and unknown fields were preserved.",
         });
       } catch (failure) {
         const apiFailure = describeFailure(failure);
-        if (apiFailure.code === "config_conflict") await enterConflict(apiFailure, conflict.pending, false);
+        if (apiFailure.code === "config_conflict") await enterConflict(apiFailure, conflict.pending, false, pendingMcp);
         else reportFailure(apiFailure, "Couldn't write the profile");
       }
     } catch (failure) {
@@ -275,7 +276,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
     target,
     view,
     config,
-    clearCommitted: () => { setDrafts({}); setPreview(null); setEdits(null); setConflict(null); },
+    clearCommitted: () => { setDrafts({}); clearMcp(); setPreview(null); setEdits(null); setConflict(null); },
     setNotice: setConfigNotice,
     setBusy: (next) => setBusy(next),
   });
@@ -437,11 +438,23 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
           drafts={drafts}
           busy={busy}
           pendingCount={pendingCount}
+          mcpPendingCount={mcpEdits.length}
+          mcpBlocked={mcpError !== null}
           openNote={openNote}
           errors={validation}
           onDraft={(key, value) => { setDrafts({ ...drafts, [key]: value }); if (preview) clearPreview(); }}
           onPreview={() => void runPreview()}
           onReset={() => setConfirmReset(true)}
+        />
+      ) : null}
+      {supported && configMcpOf(view) ? (
+        <ConfigMcpSection
+          mcp={configMcpOf(view)}
+          editing={editing}
+          readOnly={readOnly}
+          edits={mcpEdits}
+          onEdits={(next) => { setMcpEdits(next); setMcpError(null); if (preview) clearPreview(); }}
+          onError={setMcpError}
         />
       ) : null}
       {conflict && !readOnly ? (
@@ -501,8 +514,9 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
             <p>
               {preview.unchanged
                 ? "No change: the profile already has these values. Nothing would be written."
-                : `${preview.changes.length} managed key${preview.changes.length === 1 ? "" : "s"} would change. Nothing is written yet.`}
+                : `${[preview.changes.length > 0 ? `${preview.changes.length} managed key${preview.changes.length === 1 ? "" : "s"}` : null, (preview.mcp_changes?.length ?? 0) > 0 ? `${preview.mcp_changes?.length} MCP server change${preview.mcp_changes?.length === 1 ? "" : "s"}` : null].filter(Boolean).join(" and ")} would change. Nothing is written yet.`}
             </p>
+            {preview.mcp_changes && preview.mcp_changes.length > 0 ? <McpPreviewTable changes={preview.mcp_changes} /> : null}
             {preview.changes.length > 0 ? (
               <div className="pw-table-wrap">
                 <table className="pw-table" aria-label="Preview changes">
@@ -576,7 +590,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
           }}
         >
           <p>
-            Every Orbyn-managed key is removed from {fileLabel}; other keys, tables and comments stay untouched. Writes happen only if
+            Every Orbyn-managed key is removed from {fileLabel}; {configMcpOf(view) ? "MCP servers, " : ""}other keys, tables and comments stay untouched. Writes happen only if
             the file still matches generation {view.generation ?? "read"}.
           </p>
         </ConfirmDialog>

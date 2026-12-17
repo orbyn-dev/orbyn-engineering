@@ -38,6 +38,22 @@ export const CODEX_POLICY_SCENARIOS = [
   "providers-codex-policy-isolated",
   "providers-codex-policy-structured",
 ] as const;
+/** Round-28 scenarios: Codex MCP server editing through config ownership (W6 Pass 637 frames). */
+export const CODEX_MCP_SCENARIOS = [
+  "providers-codex-mcp",
+  "providers-codex-mcp-add",
+  "providers-codex-mcp-preview",
+  "providers-codex-mcp-applied",
+  "providers-codex-mcp-validation",
+  "providers-codex-mcp-locked",
+  "providers-codex-mcp-unknown",
+  "providers-codex-mcp-fallback",
+  "providers-codex-mcp-structured",
+  "providers-codex-mcp-empty",
+  "providers-codex-mcp-missing",
+  "providers-codex-mcp-previous",
+  "providers-codex-mcp-narrow",
+] as const;
 
 export function resetMockContext(ctx: MockContext, next: Scenario = "default"): void {
     ctx.sessionPlans.clear();
