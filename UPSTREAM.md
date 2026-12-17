@@ -76,21 +76,33 @@ Each keeps its own login and license.
   `d87fa15ef2c744cab21b4684eb7bd3d882c36a39` (both 16 Dec 2026); the shipped candidate pin is
   `dsh-v0.3.0-rc.3`, and `scripts/deepseek-pin.json` records those recheck refs and dates in
   its `upstreamCheck` block. The rc.3 diff changes only package versions in the adapted ACP,
-  compaction, attachment and workflow areas; the telemetry, image-default, context-progress
-  and profile-launcher changes are master-only and need their own review before moving past
-  rc.3.
+  compaction, attachment and workflow areas. Master was re-reviewed on 17 Dec 2026 (still
+  `d87fa15e…`, 189 commits after rc.3, 138 non-merge): its changes are master-only and
+  deferred — shared Web/Desktop product analytics and `DSH_TELEMETRY_MODE` channel
+  selection (the ACP profile has no product rows), pi-ai 1.10 image defaults (2000 px when
+  a model catalog has no resize limits; the DeepSeek ACP route is unaffected), the
+  `progress-updates` prompt (Web/SDK presets only), session forks (stored-parent-prefix
+  JSONL/SQLite, `session.fork` without `origin`; format v4 and existing sessions are
+  unchanged and ACP exposes no fork), and workflow/agent test moves. None of them change
+  the adapted ACP bridge, the `compaction/*` rows or the local session-log format; they
+  need their own reviewed upgrade before moving past rc.3.
   **Privacy overlay.** Orbyn launches the runtime with `--profile acp --patch <data-dir>/deepseek/privacy.patch.yml`.
   The overlay is Orbyn-owned, written on every resolve/preflight (atomic, read back, and
   rewritten when missing or altered), and Orbyn fails closed rather than launching without it.
   It disables upstream's default-on `session-log-deepseek` upload (`enabled: false`) and
   `session-telemetry-otel` (`disabled: true`); the shipped ACP profile is otherwise intact, and
-  `DSH_TELEMETRY_DISABLED` is not relied on because it covers OTel only. The overlay sits
+  `DSH_TELEMETRY_DISABLED` is not relied on (at rc.3 it covers OTel only). Master adds
+  `DSH_TELEMETRY_MODE` defaults (`FEEDBACK,PRODUCT`) and product-analytics rows outside
+  the ACP profile, which a reviewed upgrade past rc.3 must re-check. The overlay sits
   outside the profile snapshot, so rollback and profile cleanup never remove or restore it.
   **Compaction counts.** DSH logs `compaction/summary` and `compaction/prune` only to its
-  local session log under `$DSH_HOME/sessions`; ACP forwards no compaction events.
-  `coveredItems` is the exact `shadowedSeqs.length` and `coveredTokens` is DSH's
+  local session log under `$DSH_HOME/sessions`; the ACP bridge forwards no compaction
+  events or counts (rc.3 and master map only assistant messages, tool calls/results and
+  usage). `coveredItems` is the exact `shadowedSeqs.length` and `coveredTokens` is DSH's
   heuristic `shadowedTokenCount` (estimated, not provider-reported); Orbyn reads those
-  counts/metadata read-only for the run session and never copies summary content.
+  counts/metadata read-only from the local log for the run session, never over ACP and
+  never copying summary content. Explain labels the rows as read from the DSH local
+  session log and not forwarded over ACP.
   The runtime's own data lives in Orbyn's data folder under
   `deepseek/dsh-home`, isolated from any `~/.dsh`. Never pull a moving branch at app
   startup. The source archive and lockfile checksums are re-verified with
