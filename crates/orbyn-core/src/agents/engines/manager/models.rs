@@ -329,6 +329,7 @@ impl EngineManager {
             agents: catalog.agents,
             output_styles: catalog.output_styles,
             output_style: catalog.output_style,
+            favorites: Vec::new(),
             remembered: None,
         };
         if models.error.is_none() {

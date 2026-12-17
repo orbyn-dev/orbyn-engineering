@@ -28,6 +28,7 @@ const thread: Thread = {
   scratch: false, active_run: null, last_run_state: null, created_at: "", updated_at: "", lifecycle: { permission_mode: "auto" },
 } as unknown as Thread;
 const catalog: EngineModels = {
+  favorites: [],
   engine: "cursor", source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [{ id: "auto", label: "Auto", description: null, is_default: true, custom: false, options: [] }],
   options: [], agents: [], output_styles: [],

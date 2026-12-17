@@ -605,6 +605,7 @@ fn pi_keeps_turn_overrides_while_acp_does_not() {
         agents: Vec::new(),
         output_styles: Vec::new(),
         output_style: None,
+        favorites: Vec::new(),
         remembered: None,
     };
 

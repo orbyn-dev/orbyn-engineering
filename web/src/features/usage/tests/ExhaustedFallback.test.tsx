@@ -260,10 +260,12 @@ describe("resolveNewThreadModelSelection and DraftView fallback banner", () => {
 
     const model = (id: string, label: string) => ({ id, label, description: null, is_default: false, custom: false, options: [] });
     mock.setEngineModels("codex", {
+      favorites: [],
       engine: "codex", source: "engine", checked_at: "fixture", error: null, fallback: false, options: [], agents: [], output_styles: [],
       models: [model("gpt-5", "GPT-5")],
     });
     mock.setEngineModels("claude", {
+      favorites: [],
       engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false, options: [], agents: [], output_styles: [],
       models: [model("claude-sonnet-4", "Claude Sonnet 4")],
     });

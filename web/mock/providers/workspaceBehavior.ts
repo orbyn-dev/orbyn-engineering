@@ -115,7 +115,7 @@ function ensureState(ctx: MockContext): BehaviorState {
 function catalogFor(ctx: MockContext, target: string, family: string): EngineModels {
   const listing = ctx.modelLists[target] ?? ctx.modelLists[family];
   if (listing) return listing;
-  return { engine: target, source: "engine", error: null, fallback: false, checked_at: ctx.now(), models: [modelInfo(target, true)], options: [] };
+  return { favorites: [], engine: target, source: "engine", error: null, fallback: false, checked_at: ctx.now(), models: [modelInfo(target, true)], options: [] };
 }
 
 const modelInfo = (id: string, isDefault: boolean): ModelInfo => ({ id, label: id, description: null, is_default: isDefault, custom: false, options: [] });

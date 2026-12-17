@@ -15,10 +15,12 @@ import { RepoStart } from "./RepoStart";
 
 const model = (id: string, label: string, isDefault = false) => ({ id, label, description: null, is_default: isDefault, custom: false, options: [] });
 const claudeModels: EngineModels = {
+  favorites: [],
   engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [model("opus", "Opus 5.5", true), model("sonnet", "Sonnet 5.5")],
 };
 const cursorModels: EngineModels = {
+  favorites: [],
   engine: "cursor", source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [model("composer-2", "Composer 2", true)],
 };

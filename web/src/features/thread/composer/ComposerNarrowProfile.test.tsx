@@ -47,6 +47,7 @@ const makeThread = (patch: Partial<Thread> = {}): Thread =>
   }) as unknown as Thread;
 
 const catalog: EngineModels = {
+  favorites: [],
   engine: "claude",
   source: "engine",
   checked_at: "fixture",

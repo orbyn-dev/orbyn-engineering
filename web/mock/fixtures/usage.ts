@@ -238,6 +238,7 @@ const deepseekEffort = {
 };
 
 export const engineModels = (engine: string) => ({
+  favorites: [],
   engine,
   // DeepSeek's mock mirrors the engine's own authoritative list/offer shape; the other fixtures
   // remain documented examples.

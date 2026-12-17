@@ -14,7 +14,7 @@ import { Composer } from "../Composer";
 const engineOf = (id: string, name: string) => ({ id, name, installed: true, capabilities: { managed: true, permission_modes: ["supervised"], approvals: true, skill_delivery: [] } }) as unknown as EngineStatus;
 const threadOf = (engine: string): Thread => ({ id: "t1", project_id: "p", title: "Thread", engine, model: "m", cwd: "/r", worktree: null, skill_profile: null,
   scratch: false, active_run: null, last_run_state: null, created_at: "", updated_at: "", lifecycle: { permission_mode: "supervised" } }) as unknown as Thread;
-const catalog = (engine: string): EngineModels => ({ engine, source: "engine", checked_at: "fixture", error: null, fallback: false,
+const catalog = (engine: string): EngineModels => ({ favorites: [], engine, source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [{ id: "m", label: "Model", description: null, is_default: true, custom: false, options: [] }], options: [], agents: [], output_styles: [] });
 
 const preference = (value: "sdk" | "cli", revision = `rev-${value}`): ScopedPreferencesResult => ({

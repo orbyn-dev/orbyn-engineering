@@ -13,7 +13,7 @@ const AT = "2026-11-22T10:00:00Z";
 const engine = (id: string, name: string, patch: Partial<EngineStatus> = {}) =>
   ({ id, name, tier: "acp", installed: true, auth: "not_applicable", sign_in_command: null, capabilities: { managed: false }, ...patch }) as EngineStatus;
 const claude = { id: "claude", name: "Claude Code", tier: "native", installed: true, auth: "logged_in", capabilities: { managed: true } } as EngineStatus;
-const models = (id: string): EngineModels => ({ engine: id, source: "engine", checked_at: "fixture", error: null, fallback: false,
+const models = (id: string): EngineModels => ({ favorites: [], engine: id, source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [{ id: `${id}-m`, label: `${id} model`, description: null, is_default: true, custom: false, options: [] }], options: [], agents: [], output_styles: [] });
 const entry = (id: string, name: string, labels: ProviderEntry["labels"]): ProviderEntry => ({ id, name, group: "more", labels, registered: true, openable: false });
 

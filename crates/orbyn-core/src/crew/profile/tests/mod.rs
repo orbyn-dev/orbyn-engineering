@@ -64,6 +64,7 @@ pub(super) fn fake_catalog(engine: &str, models: Vec<ModelInfo>) -> EngineModels
         agents: Vec::new(),
         output_styles: Vec::new(),
         output_style: None,
+        favorites: Vec::new(),
         remembered: None,
     }
 }

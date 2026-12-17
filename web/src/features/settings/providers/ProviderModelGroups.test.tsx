@@ -15,7 +15,7 @@ const key = (id: string) => `claude:${id}`;
 
 let mock: ReturnType<typeof installMockFetch>;
 function show(models: ModelInfo[], hidden: string[] = []) {
-  const listing: EngineModels = { engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false, models };
+  const listing: EngineModels = { favorites: [], engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false, models };
   mock.setEngineModels("claude", listing);
   useModelStore.setState({ byEngine: { claude: listing }, loading: {}, errors: {} });
   useUi.setState({ modelHidden: hidden, modelOrder: [] });

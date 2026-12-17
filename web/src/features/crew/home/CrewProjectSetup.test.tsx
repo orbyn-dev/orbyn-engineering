@@ -315,6 +315,7 @@ describe("CrewProjectSetup", () => {
       ],
     };
     mock.setEngineModels("claude", {
+      favorites: [],
       engine: "claude",
       source: "engine",
       fallback: false,
@@ -326,6 +327,7 @@ describe("CrewProjectSetup", () => {
       ],
     });
     mock.setEngineModels("opencode", {
+      favorites: [],
       engine: "opencode",
       source: "engine",
       fallback: false,
@@ -442,6 +444,7 @@ describe("CrewProjectSetup", () => {
   it("displays Provider default, authoritative live engine IDs, unrecognized options, and reconciles on Re-scan", async () => {
     const user = userEvent.setup();
     const claudeCatalog: EngineModels = {
+      favorites: [],
       engine: "claude",
       source: "engine",
       fallback: false,
@@ -496,6 +499,7 @@ describe("CrewProjectSetup", () => {
   it("resets effort on incompatible provider switch, preserves persisted unsupported effort, and maps Codex xhigh to Extra high", async () => {
     const user = userEvent.setup();
     const codexCatalog: EngineModels = {
+      favorites: [],
       engine: "codex",
       source: "engine",
       fallback: false,
@@ -524,6 +528,7 @@ describe("CrewProjectSetup", () => {
       ],
     };
     const opencodeCatalog: EngineModels = {
+      favorites: [],
       engine: "opencode",
       source: "engine",
       fallback: false,

@@ -24,7 +24,7 @@ const runs = () => wireWrites().filter((call) => /^\/api\/threads\/[^/]+\/runs$/
 beforeEach(() => {
   mock = installMockFetch();
   const model = (id: string, label: string) => ({ id, label, description: null, is_default: false, custom: false, options: [] });
-  mock.setEngineModels("codex", { engine: "codex", source: "engine", checked_at: "fixture", error: null, fallback: false, options: [], agents: [], output_styles: [],
+  mock.setEngineModels("codex", { favorites: [], engine: "codex", source: "engine", checked_at: "fixture", error: null, fallback: false, options: [], agents: [], output_styles: [],
     models: [model("remembered", "Remembered"), model("explicit", "Explicit"), model("late-default", "Late default"), model("project-model", "Project model")] });
   useWorkspace.setState({
     projects: { data: [{ id: "p-app", name: "Fixture", trusted: true, is_git: true, path: "/fixture/a" } as Project], loading: false, error: null },

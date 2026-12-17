@@ -246,6 +246,7 @@ mod tests {
             agents: Vec::new(),
             output_styles: Vec::new(),
             output_style: None,
+            favorites: Vec::new(),
             remembered: None,
         }
     }

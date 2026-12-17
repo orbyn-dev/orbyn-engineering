@@ -13,6 +13,7 @@ import { useLegacySelectionMigration } from "./useLegacySelectionMigration";
 
 describe("versioned Crew selection record migration", () => {
   const catalogFor = (engine: string, values: Array<[string, string]>): EngineModels => ({
+    favorites: [],
     engine,
     source: "engine",
     fallback: false,
@@ -106,6 +107,7 @@ describe("versioned Crew selection record migration", () => {
 });
 describe("safe legacy role migration", () => {
   const catalogFor = (engine: string, values: Array<[string, string]>): EngineModels => ({
+    favorites: [],
     engine,
     source: "engine",
     fallback: false,
@@ -204,6 +206,7 @@ describe("safe legacy role migration", () => {
 
   it("migrates DeepSeek's engine-wide effort offer and leaves Extra high unmatched", () => {
     const deepseek: EngineModels = {
+      favorites: [],
       engine: "deepseek",
       source: "engine",
       fallback: false,
