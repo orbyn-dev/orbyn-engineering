@@ -2,13 +2,20 @@
 //! reasoning and billing. Generated from the known engine catalog and the live registry.
 //! Engines without recorded version evidence are marked unverified and claim no full support;
 //! unknown adapters get a limited row that claims nothing.
+//!
+//! `tested_version` is an **adapter declaration baseline**, keyed by engine + tested_version from
+//! the versions installed and probed in rounds 22–26 (Claude Code 2.1.351/SDK 0.3.321, Codex
+//! 0.178.0, OpenCode 2.5.1, Antigravity 1.5.31, DeepSeek Harness 0.3.0-rc.3). It is not a
+//! per-connection or backend-generation claim, and a different installed binary is not thereby
+//! tested. The signed `TestedManifest` remains the compatibility/support source for Claude and
+//! Codex; compatibility warnings can therefore differ from this adapter baseline.
 
 use orbyn_contracts::{
     BillingMode, EngineControlMatrix, EngineControlMatrixEntry, EngineStatus, EngineTier,
     ModelOptionValue, ReadbackSupport, ReasoningControl, ReasoningControlKind,
 };
 
-use crate::agents::engines::{known::KNOWN_ENGINES, manifest::TestedManifest};
+use crate::agents::engines::known::KNOWN_ENGINES;
 
 const REASONING_MISSING: &[&str] = &["numeric_budget"];
 
@@ -109,14 +116,28 @@ const CLINE_THINKING: &[(&str, &str)] = &[
     ("xhigh", "Extra High"),
 ];
 
-/// The signed tested version when Orbyn has one, or a version recorded as run on a real
-/// install in source. No other engine gets a version claim.
+/// Adapter-declaration baseline from the versions installed and probed in rounds 22–26, keyed
+/// engine + tested_version. This is not a per-connection or backend-generation claim; no other
+/// engine gets a version claim, and the signed `TestedManifest` still governs compatibility
+/// support for Claude and Codex. Update this baseline only with new probe evidence.
 fn tested_version(engine: &str) -> Option<String> {
     match engine {
-        "claude" | "codex" => TestedManifest::embedded().recommended(engine),
-        // Source: provider_list/mod.rs SEEN_ON_REAL_INSTALL (OpenCode 2.2.5, Antigravity 1.5.31).
-        "opencode" => Some("2.2.5".to_owned()),
+        // Claude Code 2.1.351 / bundled Agent SDK 0.3.321: round-24 probes (installed binary and
+        // SDK shape/schema inspection; rounds 19–26 version probes). Historical live evidence ran
+        // on 2.1.150, and the signed TestedManifest still records 2.1.150 for compatibility.
+        "claude" => Some("2.1.351".to_owned()),
+        // codex-cli 0.178.0: round-22 config-ownership probes and round-24 schema generation.
+        // Historical real-turn/schema fixtures are 0.166.0; signed TestedManifest stays 0.166.0.
+        "codex" => Some("0.178.0".to_owned()),
+        // OpenCode 2.5.1: rounds 16–19 real ACP model/effort probes and round-24 compaction schema.
+        // Historical real turns through orbynd ran on 2.2.5.
+        "opencode" => Some("2.5.1".to_owned()),
+        // Antigravity 1.5.31: real-install ACP/usage probes (rounds 19 and 24); unchanged.
         "antigravity" => Some("1.5.31".to_owned()),
+        // DeepSeek Harness 0.3.0-rc.3 (dsh-v0.3.0-rc.3): candidate pin plus real rc.2→rc.3 upgrade,
+        // rollback and session rehearsal and offline ACP smoke (rounds 22–26). This is the
+        // shipped candidate baseline (`production: null`), not a production qualification.
+        "deepseek" => Some("0.3.0-rc.3".to_owned()),
         _ => None,
     }
 }
@@ -426,19 +447,27 @@ mod tests {
             );
         }
         let claude = entry(&matrix, "claude");
-        assert_eq!(claude.tested_version.as_deref(), Some("2.1.150"));
+        assert_eq!(claude.tested_version.as_deref(), Some("2.1.351"));
         assert!(!claude.unverified);
         let codex = entry(&matrix, "codex");
-        assert_eq!(codex.tested_version.as_deref(), Some("0.166.0"));
+        assert_eq!(codex.tested_version.as_deref(), Some("0.178.0"));
         assert!(!codex.unverified);
         let opencode = entry(&matrix, "opencode");
-        assert_eq!(opencode.tested_version.as_deref(), Some("2.2.5"));
+        assert_eq!(opencode.tested_version.as_deref(), Some("2.5.1"));
         assert!(!opencode.unverified);
         let antigravity = entry(&matrix, "antigravity");
         assert_eq!(antigravity.tested_version.as_deref(), Some("1.5.31"));
         assert!(!antigravity.unverified);
+        let deepseek = entry(&matrix, "deepseek");
+        assert_eq!(deepseek.tested_version.as_deref(), Some("0.3.0-rc.3"));
+        assert_eq!(
+            deepseek.tested_version.as_deref(),
+            Some(crate::agents::deepseek::runtime::UPSTREAM_VERSION),
+            "the DeepSeek baseline must track the bundled candidate pin; refresh it with the pin"
+        );
+        assert!(!deepseek.unverified);
         for engine in [
-            "gemini", "copilot", "kiro", "muse", "fx", "cline", "pi", "deepseek",
+            "gemini", "copilot", "cursor", "kiro", "muse", "fx", "cline", "pi",
         ] {
             let row = entry(&matrix, engine);
             assert_eq!(
@@ -474,6 +503,30 @@ mod tests {
             assert!(row.missing.contains(&"service_tier".to_owned()), "{id}");
             assert!(row.missing.contains(&"model_readback".to_owned()), "{id}");
         }
+    }
+
+    #[test]
+    fn tested_version_is_an_adapter_baseline_not_a_connection_or_generation_claim() {
+        // The matrix receives statuses with no installed version and no backend generation; two
+        // connections of the same family inherit the same adapter baseline, and a family without
+        // probe evidence stays unverified no matter how many live connections exist.
+        let matrix = capability_matrix(&[
+            status("work-opencode-a", "acp", Some("opencode")),
+            status("work-opencode-b", "acp", Some("opencode")),
+            status("work-claude-a", "acp", Some("claude")),
+            status("work-pi-a", "acp", Some("pi")),
+        ]);
+        for id in ["work-opencode-a", "work-opencode-b"] {
+            let row = entry(&matrix, id);
+            assert_eq!(row.tested_version.as_deref(), Some("2.5.1"), "{id}");
+            assert!(!row.unverified, "{id}");
+        }
+        let claude = entry(&matrix, "work-claude-a");
+        assert_eq!(claude.tested_version.as_deref(), Some("2.1.351"));
+        assert!(!claude.unverified);
+        let pi = entry(&matrix, "work-pi-a");
+        assert_eq!(pi.tested_version, None);
+        assert!(pi.unverified);
     }
 
     #[test]
@@ -532,7 +585,7 @@ mod tests {
             status("unregistered-instance", "acp", Some("muse")),
         ]);
         let work = entry(&matrix, "work-claude");
-        assert_eq!(work.tested_version.as_deref(), Some("2.1.150"));
+        assert_eq!(work.tested_version.as_deref(), Some("2.1.351"));
         assert_eq!(work.reasoning.kind, ReasoningControlKind::Enumeration);
         assert!(work.reasoning.values.iter().any(|value| value.id == "max"));
         let muse = entry(&matrix, "unregistered-instance");

@@ -541,6 +541,15 @@ engine, with its models, modes and config options read from `session/new`. Engin
 no row of their own are in I62. A CLI that speaks ACP is found and launched by itself, per
 `engines/known.rs`; its login checks are not built in.
 
+**Capability baseline (round 27).** Capability rows served for Settings
+(`GET /api/engines/capabilities`) are adapter declarations keyed by engine and
+`tested_version`, not per-connection or backend-generation claims. The recorded baseline
+from versions installed and probed in rounds 22–26 is Claude Code 2.1.351 (Agent SDK
+0.3.321), Codex 0.178.0, OpenCode 2.5.1, Antigravity 1.5.31 and DeepSeek Harness
+0.3.0-rc.3; Pi, Cursor, Muse, Kiro and the remaining adapters carry no tested-version
+claim and stay unverified. The signed `TestedManifest` remains the compatibility/support
+source for Claude and Codex; a newer or older installed binary is not thereby tested.
+
 - [ ] I1 Codex CLI login: existing install and login | docs/user/providers-codex.md | s | M | [auth-risk] | scope: excluded | reason: engine login
 - [ ] I2 Connect ChatGPT: managed sign-in with sharing | apps/server/src/provider/CodexChatGptAuth.ts | w d s | L | [auth-risk] [hosted] | scope: excluded | reason: managed login and hosted account sharing
 - [ ] I3 Managed token broker: brokers ChatGPT tokens to Codex | apps/server/src/provider/CodexManagedTokenBroker.ts | s | L | [auth-risk] | scope: excluded | reason: engine-token brokering
