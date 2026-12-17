@@ -277,7 +277,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
           ) : null}
 
           <NativePolicySection
-            policy={nativePolicyOf(view as ProviderBehaviorView & { native_policy?: NativePolicyView | null })}
+            policy={nativePolicyOf(view as unknown as { native_policy?: NativePolicyView | null })}
             accountName={view.account ? accountName : undefined}
             onOpenConfig={onOpenConfig}
           />

@@ -8,13 +8,13 @@ export interface NativeMcpServerView { name: string; transport: NativeMcpTranspo
 export interface NativePermissionsView {
   source: string;
   configured: boolean;
-  approval_policy?: string;
-  sandbox_mode?: string;
-  default_mode?: string;
-  allow_count?: number;
-  deny_count?: number;
-  ask_count?: number;
-  additional_directories_count?: number;
+  approval_policy?: string | null;
+  sandbox_mode?: string | null;
+  default_mode?: string | null;
+  allow_count?: number | null;
+  deny_count?: number | null;
+  ask_count?: number | null;
+  additional_directories_count?: number | null;
 }
 export interface NativeMcpView {
   source: string;
@@ -25,16 +25,16 @@ export interface NativeMcpView {
 }
 export interface NativePolicyView {
   owner: NativePolicyOwner;
-  read_only: true;
-  admin_managed: boolean;
+  read_only?: boolean;
+  admin_managed?: boolean;
   locks_unknown: boolean;
   config_pointer: boolean;
-  read_only_reason?: string;
-  source?: string;
-  admin_source?: string;
-  permissions?: NativePermissionsView;
-  mcp?: NativeMcpView;
-  notes: readonly string[];
+  read_only_reason?: string | null;
+  source?: string | null;
+  admin_source?: string | null;
+  permissions?: NativePermissionsView | null;
+  mcp?: NativeMcpView | null;
+  notes?: readonly string[] | null;
 }
 
 const OWNER_LABEL: Record<NativePolicyOwner, string> = {
@@ -43,7 +43,7 @@ const OWNER_LABEL: Record<NativePolicyOwner, string> = {
   unknown: "Not determined",
 };
 const SCOPE_LABEL: Record<NativeMcpView["scope"], string> = { config: "Config file", project: "Project .mcp.json" };
-const countText = (count: number | undefined, configured: boolean, singular: string, plural: string) => {
+const countText = (count: number | null | undefined, configured: boolean, singular: string, plural: string) => {
   if (count === undefined) return configured ? "Not reported" : "Not configured";
   return `${count} ${count === 1 ? singular : plural}`;
 };
@@ -82,8 +82,9 @@ export function NativePolicySection({ policy, accountName, onOpenConfig }: {
     ["Sandbox", policy.permissions.sandbox_mode ?? (policy.permissions.configured ? "Not reported" : "Not configured")],
   ] : [];
   const isClaudeCounts = policy.permissions?.source === "Claude settings.json";
-  const permissions = policy.permissions;
-  const mcp = policy.mcp;
+  const permissions = policy.permissions ?? undefined;
+  const mcp = policy.mcp ?? undefined;
+  const notes = policy.notes ?? [];
   const omitted = mcp?.servers_omitted ?? 0;
   const mcpCountText = mcp ? `${mcp.server_count} server${mcp.server_count === 1 ? "" : "s"}` : "Not reported";
   return (
@@ -148,9 +149,9 @@ export function NativePolicySection({ policy, accountName, onOpenConfig }: {
           )}
         </>
       ) : null}
-      {policy.notes.length > 0 ? (
+      {notes.length > 0 ? (
         <div data-policy-notes="true">
-          {policy.notes.map((note) => <p key={note} className="pw-muted">{note}</p>)}
+          {notes.map((note) => <p key={note} className="pw-muted">{note}</p>)}
         </div>
       ) : null}
       {policy.config_pointer ? (

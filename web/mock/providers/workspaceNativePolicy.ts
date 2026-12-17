@@ -5,13 +5,13 @@ export interface NativeMcpServerView { name: string; transport: NativeMcpTranspo
 export interface NativePermissionsView {
   source: string;
   configured: boolean;
-  approval_policy?: string;
-  sandbox_mode?: string;
-  default_mode?: string;
-  allow_count?: number;
-  deny_count?: number;
-  ask_count?: number;
-  additional_directories_count?: number;
+  approval_policy?: string | null;
+  sandbox_mode?: string | null;
+  default_mode?: string | null;
+  allow_count?: number | null;
+  deny_count?: number | null;
+  ask_count?: number | null;
+  additional_directories_count?: number | null;
 }
 export interface NativeMcpView {
   source: string;
@@ -26,11 +26,11 @@ export interface NativePolicyView {
   admin_managed: boolean;
   locks_unknown: boolean;
   config_pointer: boolean;
-  read_only_reason?: string;
-  source?: string;
-  admin_source?: string;
-  permissions?: NativePermissionsView;
-  mcp?: NativeMcpView;
+  read_only_reason?: string | null;
+  source?: string | null;
+  admin_source?: string | null;
+  permissions?: NativePermissionsView | null;
+  mcp?: NativeMcpView | null;
   notes: string[];
 }
 
