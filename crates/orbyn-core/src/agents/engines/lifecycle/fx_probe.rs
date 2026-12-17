@@ -424,7 +424,6 @@ async fn probe_fx_full_with(cmd: &ResolvedCommand, custom_ids: Vec<String>) -> F
     let (base, probed) = tokio::join!(base_fut, join_all(futs));
     assemble_full_probe(base, probed.into_iter().flatten().collect())
 }
-
 pub(crate) fn build_fx_model_catalog(probe: &FxFullProbe) -> ModelCatalog {
     let mk = |id: String, label, desc, eff: Option<&[String]>| ModelInfo {
         is_default: id == FX_DEFAULT_MODEL_SLUG,
