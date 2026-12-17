@@ -1,14 +1,15 @@
 /** Round-28: Codex MCP server editing in Config ownership. Reads/renders names and transports only; command/args/url are write-only and never prefilled or echoed. */
 import { useEffect, useState } from "react";
-import { Callout, TonePill } from "../providerReadinessUi";
+import { Callout, TonePill } from "../../providerReadinessUi";
+import type { ConfigMcpChange } from "../../../../../../generated/ConfigMcpChange";
+import type { ConfigMcpEdit } from "../../../../../../generated/ConfigMcpEdit";
+import type { ConfigMcpServer } from "../../../../../../generated/ConfigMcpServer";
+import type { ConfigMcpTransport } from "../../../../../../generated/ConfigMcpTransport";
+import type { ConfigMcpView } from "../../../../../../generated/ConfigMcpView";
 
-export type McpTransportView = "stdio" | "http" | "unknown";
+export type { ConfigMcpChange, ConfigMcpEdit, ConfigMcpView };
 export type McpEditTransport = "stdio" | "http";
-export type McpAction = "add" | "update" | "remove";
-export interface ConfigMcpServerView { name: string; transport: McpTransportView }
-export interface ConfigMcpView { servers: ConfigMcpServerView[]; server_count: number; editable: boolean; locked_by?: string | null; structured: boolean }
-export interface ConfigMcpEdit { action: McpAction; name: string; rename_to?: string; transport?: McpEditTransport; command?: string; args?: string[]; url?: string }
-export interface ConfigMcpChange { action: McpAction; name: string; rename_to?: string; transport?: McpEditTransport; transport_before?: McpTransportView; connection_changed: boolean }
+export type ConfigMcpServerView = ConfigMcpServer;
 
 export function configMcpOf(view: unknown): ConfigMcpView | null {
   const raw = (view as { mcp?: ConfigMcpView | null } | null | undefined)?.mcp;
@@ -35,15 +36,15 @@ const validName = (value: string) => { const text = trimName(value); return text
 const validUrl = (value: string) => { const text = value.trim(); return text.length >= 1 && text.length <= 2048 && /^https?:\/\/\S+$/.test(text) && printable(text); };
 
 /** Effective servers after applying queued edits (names/transports only); used for collision and count checks. */
-export function effectiveMcpServers(servers: readonly ConfigMcpServerView[], edits: readonly ConfigMcpEdit[]): Map<string, McpTransportView> {
-  const map = new Map<string, McpTransportView>(servers.map((server) => [server.name, server.transport]));
+export function effectiveMcpServers(servers: readonly ConfigMcpServerView[], edits: readonly ConfigMcpEdit[]): Map<string, ConfigMcpTransport> {
+  const map = new Map<string, ConfigMcpTransport>(servers.map((server) => [server.name, server.transport]));
   for (const edit of edits) {
     if (edit.action === "remove") { map.delete(edit.name); continue; }
-    if (edit.action === "add") { map.set(edit.name, edit.transport ?? "stdio"); continue; }
+    if (edit.action === "add") { map.set(edit.name, edit.transport === "http" ? "http" : "stdio"); continue; }
     const before = map.get(edit.name);
     if (before === undefined) continue;
     map.delete(edit.name);
-    map.set(edit.rename_to ?? edit.name, edit.transport ?? before);
+    map.set(edit.rename_to ?? edit.name, edit.transport === "http" ? "http" : edit.transport === "stdio" ? "stdio" : before);
   }
   return map;
 }
@@ -67,7 +68,7 @@ function validateForm(mcp: ConfigMcpView, edits: readonly ConfigMcpEdit[], form:
     withoutSelf.delete(name);
     if (withoutSelf.has(rename)) return { error: alreadyExists(rename) };
   }
-  const beforeTransport: McpTransportView = isAdd ? "unknown" : (mcp.servers.find((server) => server.name === name)?.transport ?? "unknown");
+  const beforeTransport: ConfigMcpTransport = isAdd ? "unknown" : (mcp.servers.find((server) => server.name === name)?.transport ?? "unknown");
   if (beforeTransport === "unknown" && !isAdd) return { error: "This MCP server shape cannot be edited here." };
   const transport = form.transport;
   if (transport !== "stdio" && transport !== "http") return { error: transportError(name) };

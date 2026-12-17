@@ -103,7 +103,7 @@ export function restoreSuccessNotice(previous: ConfigPreviousVersion, result: Pr
   const prior = result.prior_generation ?? expectedGeneration;
   const restored = result.config.generation ?? "not reported";
   const changes = result.changes.length;
-  const mcp = (result as ProviderConfigApplyResult & { mcp_changes?: Array<{ action: "add" | "update" | "remove" }> }).mcp_changes ?? [];
+  const mcp = result.mcp_changes ?? [];
   const added = mcp.filter((entry) => entry.action === "add").length;
   const removed = mcp.filter((entry) => entry.action === "remove").length;
   const transportChanged = mcp.filter((entry) => entry.action === "update").length;

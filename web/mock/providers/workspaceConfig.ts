@@ -268,14 +268,14 @@ function handleConfig(ctx: MockContext, method: string, seg: string[], data: Rec
     if (mcpResult.error) return mcpResult.error;
     const mcpChanges = mcpResult.changes ?? [];
     const { changes } = computeChanges(view, wanted);
-    const preview = {
+    const preview: ProviderConfigPreview = {
       config: view,
       changes,
       mcp_changes: mcpChanges,
       unchanged: changes.length === 0 && mcpChanges.length === 0,
       preserves_comments: view.format === "toml",
       preserves_unknown_fields: true,
-    } as unknown as ProviderConfigPreview;
+    };
     // providers-config-conflict: another Orbyn window writes after the first preview, capturing a snapshot of the
     // bytes this view read; the disk generation and effort move on, so this preview's generation is stale.
     if (state.conflictArmed) {

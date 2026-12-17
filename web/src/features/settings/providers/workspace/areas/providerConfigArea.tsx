@@ -3,12 +3,8 @@ import { useEffect, useState } from "react";
 import type { EngineStatus } from "../../../../../api/types";
 import type { ConfigChange } from "../../../../../generated/ConfigChange";
 import type { ConfigEdit } from "../../../../../generated/ConfigEdit";
-import type { ProviderConfigApplyResult } from "../../../../../generated/ProviderConfigApplyResult";
 import type { ProviderConfigPreview } from "../../../../../generated/ProviderConfigPreview";
 import type { ProviderConfigView } from "../../../../../generated/ProviderConfigView";
-
-type ConfigPreviewWithMcp = ProviderConfigPreview & { mcp_changes?: ConfigMcpChange[] };
-type ConfigApplyWithMcp = ProviderConfigApplyResult & { mcp_changes?: ConfigMcpChange[] };
 import { useAsync, toFailure } from "../../../../../lib/useAsync";
 import { ConfirmDialog } from "../../../../../ui/Dialog";
 import { NativeButton } from "../../../../../ui/native";
@@ -18,7 +14,7 @@ import { familyOf, shortenHome } from "../providerWorkspaceData";
 import { useDraftValue } from "../state/providerDrafts";
 import type { MatrixEntry } from "../providerWorkspaceData";
 import { ANTIGRAVITY_CONFIG, ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, closedKeyErrors, configOwnershipOf, editsFor, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
-import { ConfigMcpSection, McpPreviewTable, configMcpOf, type ConfigMcpChange, type ConfigMcpEdit } from "./providerConfigMcpUi";
+import { ConfigMcpSection, McpPreviewTable, configMcpOf, type ConfigMcpEdit } from "./mcp/providerConfigMcpUi";
 import { ConfigOwnershipCallouts, ConfigOwnershipEditBox, ConfigOwnershipNotes, ownershipFacts } from "./providerConfigOwnershipUi";
 import {
   PreviousVersionBox, RestoreConfirmDialog, priorVersionFact, restoreFact, useConfigRestore,
@@ -52,7 +48,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   const slot = `config:${engine.id}:${target}`;
   const [ownership, setOwnership] = useDraftValue<"orbyn" | "edit">(`${slot}:ownership`, "orbyn");
   const [drafts, setDrafts] = useDraftValue<Record<string, string>>(`${slot}:drafts`, {});
-  const [preview, setPreview] = useDraftValue<ConfigPreviewWithMcp | null>(`${slot}:preview`, null);
+  const [preview, setPreview] = useDraftValue<ProviderConfigPreview | null>(`${slot}:preview`, null);
   const [mcpEdits, setMcpEdits] = useState<ConfigMcpEdit[]>([]);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ConfigConflict | null>(null);
@@ -135,11 +131,11 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   const applyPreview = async (edits: ConfigEdit[], previewed: ProviderConfigPreview) => {
     setBusy("apply");
     try {
-      const result = (await api.writeProviderConfig(target, {
+      const result = await api.writeProviderConfig(target, {
         edits,
         expected_generation: previewed.config.generation ?? "",
         ...configMcp(mcpEdits),
-      } as never)) as ConfigApplyWithMcp;
+      });
       config.setData(result.config);
       setDrafts({});
       clearMcp();
@@ -173,7 +169,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
     setBusy("preview");
     setConfigNotice(null);
     try {
-      const result = (await api.previewProviderConfig(target, { edits: pendingEdits, reset: false, ...configMcp(mcpEdits) } as never)) as ConfigPreviewWithMcp;
+      const result = await api.previewProviderConfig(target, { edits: pendingEdits, reset: false, ...configMcp(mcpEdits) });
       setPreview(result);
       setEdits(pendingEdits);
       setConflict(null);
@@ -218,7 +214,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         setConfigNotice({ tone: "warn", title: "Re-read the profile", text: "Nothing was written. Review the current values and reset again." });
         return;
       }
-      const nextPreview = (await api.previewProviderConfig(target, { edits: conflict.pending, reset: false, ...configMcp(conflict.mcpEdits ?? []) } as never)) as ConfigPreviewWithMcp;
+      const nextPreview = await api.previewProviderConfig(target, { edits: conflict.pending, reset: false, ...configMcp(conflict.mcpEdits ?? []) });
       setPreview(nextPreview);
       setEdits(conflict.pending);
       setMcpEdits(conflict.mcpEdits ?? []);
@@ -241,14 +237,14 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         return;
       }
       const pendingMcp = conflict.mcpEdits ?? [];
-      const nextPreview = (await api.previewProviderConfig(target, { edits: conflict.pending, reset: false, ...configMcp(pendingMcp) } as never)) as ConfigPreviewWithMcp;
+      const nextPreview = await api.previewProviderConfig(target, { edits: conflict.pending, reset: false, ...configMcp(pendingMcp) });
       setPreview(nextPreview);
       setEdits(conflict.pending);
       setMcpEdits(pendingMcp);
       setConflict(null);
       setBusy("apply");
       try {
-        const result = (await api.writeProviderConfig(target, { edits: conflict.pending, expected_generation: nextPreview.config.generation ?? "", ...configMcp(pendingMcp) } as never)) as ConfigApplyWithMcp;
+        const result = await api.writeProviderConfig(target, { edits: conflict.pending, expected_generation: nextPreview.config.generation ?? "", ...configMcp(pendingMcp) });
         config.setData(result.config);
         setDrafts({});
         clearMcp();

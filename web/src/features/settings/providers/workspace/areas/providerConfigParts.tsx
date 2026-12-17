@@ -4,7 +4,7 @@ import type { ConfigValue } from "../../../../../generated/ConfigValue";
 import type { ProviderConfigView } from "../../../../../generated/ProviderConfigView";
 import { NativeButton } from "../../../../../ui/native";
 import { Callout } from "../providerReadinessUi";
-import type { ConfigMcpEdit } from "./providerConfigMcpUi";
+import type { ConfigMcpEdit } from "./mcp/providerConfigMcpUi";
 
 export const SOURCE_LABEL: Record<ConfigValue["effective_source"], string> = {
   managed_policy: "Managed policy",

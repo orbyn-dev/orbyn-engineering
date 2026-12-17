@@ -1,10 +1,8 @@
 /** Round-22 B2 Codex config-ownership fixtures and lock refusal, split out to keep workspaceConfig.ts under the cap. */
 import type { ProviderConfigView } from "../../src/generated/ProviderConfigView.ts";
 import { err, type MockResponse } from "../api/types.ts";
-import type { ConfigMcpView } from "./workspaceConfigMcp.ts";
 
 export type OwnershipConfigView = ProviderConfigView & {
-  mcp?: ConfigMcpView;
   shared?: boolean;
   shared_warning?: string | null;
   read_only?: boolean;
