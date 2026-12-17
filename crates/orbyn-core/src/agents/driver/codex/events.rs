@@ -343,13 +343,13 @@ impl TurnMapper {
         if kind == "contextCompaction" {
             if !self.compacted_emitted {
                 self.compacted_emitted = true;
-                events.push(custom(
-                    "context.compacted",
-                    json!({
-                        "trigger": "auto",
-                        "summary": text(item, "summary").or_else(|| text(item, "text")),
-                    }),
-                ));
+                // Current ContextCompaction items carry only id/type; omit absent summary, never null.
+                let mut payload = serde_json::Map::new();
+                payload.insert("trigger".into(), json!("auto"));
+                if let Some(summary) = text(item, "summary").or_else(|| text(item, "text")) {
+                    payload.insert("summary".into(), json!(summary));
+                }
+                events.push(custom("context.compacted", Value::Object(payload)));
             }
             return;
         }

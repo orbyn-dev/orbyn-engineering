@@ -181,8 +181,55 @@ describe("Explain Compaction provider states", () => {
     const noToken = noTokenPanel.querySelector(".crew-explain-card[data-engine='deepseek']") as HTMLElement;
     expect(within(noToken).getByText("4 history items")).toBeInTheDocument();
     expect(within(noToken).getByText("Covered tokens")).toBeInTheDocument();
-    expect(within(noToken).getByText("Not reported by this provider")).toBeInTheDocument();
+    expect(within(noToken).getByText("Not forwarded over ACP")).toBeInTheDocument();
+    expect(within(noToken).getByText("no estimate in this DSH local session-log row")).toBeInTheDocument();
+    expect(within(noToken).queryByText("Not reported by this provider")).toBeNull();
+    expect(within(noToken).getByText(/DSH holds covered-history counts in its local session log; they are not forwarded over ACP/)).toBeInTheDocument();
     expect(within(noToken).queryByText(/~\d/)).toBeNull();
+  });
+
+  it("DeepSeek: rows without local-log counts say not forwarded over ACP, never provider-none", async () => {
+    const panel = await openCompaction([
+      custom(1, "context.compacting", { trigger: "auto" }, at(10, 54, 50)),
+      custom(2, "context.compacted", { trigger: "auto", coveredItemsSource: "deepseek-session-log" }, at(10, 55, 5)),
+    ]);
+    const card = panel.querySelector(".crew-explain-card[data-engine='deepseek']") as HTMLElement;
+    expect(within(card).getAllByText("Not forwarded over ACP")).toHaveLength(2);
+    expect(within(card).getByText("counts live in DSH's local session log")).toBeInTheDocument();
+    expect(within(card).getByText("no estimate in this DSH local session-log row")).toBeInTheDocument();
+    expect(within(card).queryByText("Not reported by this provider")).toBeNull();
+    expect(within(card).getByText("Covered tokens")).toBeInTheDocument();
+    expect(within(card).queryByText(/\d+ history items|\d+ tokens/)).toBeNull();
+    expect(within(card).getByText(/DSH holds covered-history counts in its local session log/)).toBeInTheDocument();
+  });
+
+  it("Claude/Codex/ACP provider-none rows keep Not reported by this provider and explain what the live payload carries", async () => {
+    const panel = await openCompaction([
+      custom(1, "context.compacting", { trigger: "manual" }, at(10, 56, 50)),
+      custom(2, "context.compacted", { trigger: "manual", beforeTokens: 120000, afterTokens: 4500 }, at(10, 57, 5)),
+    ]);
+    const claude = panel.querySelector(".crew-explain-card") as HTMLElement;
+    expect(claude).not.toHaveAttribute("data-engine");
+    expect(within(claude).getByText("Conversation compacted · 120,000 → 4,500 tokens")).toBeInTheDocument();
+    expect(within(claude).getByText("Affected history items: Not reported by this provider.")).toBeInTheDocument();
+    expect(within(claude).getByText(/Claude's compact boundary reports before\/after tokens and kept-message UUIDs but no covered count/)).toBeInTheDocument();
+    expect(within(claude).getByText(/Codex's contextCompaction item carries no count or before\/after tokens/)).toBeInTheDocument();
+    expect(within(claude).getByText(/ACP, Antigravity and other agents send no covered count/)).toBeInTheDocument();
+    expect(within(claude).getByText(/Before\/after tokens appear only when the provider sends them; unavailable is never shown as 0/)).toBeInTheDocument();
+    expect(within(claude).getByText(/DSH's counts live in DSH's local session log and are not forwarded over ACP/)).toBeInTheDocument();
+    expect(within(claude).queryByText("Covered tokens")).toBeNull();
+    expect(within(claude).queryByText(/covered tokens/i)).toBeNull();
+    cleanup();
+
+    const codexPanel = await openCompaction([
+      custom(1, "context.compacting", { trigger: "auto" }, at(10, 58, 50)),
+      custom(2, "context.compacted", { trigger: "auto" }, at(10, 59, 5)),
+    ]);
+    const codex = codexPanel.querySelector(".crew-explain-card") as HTMLElement;
+    expect(within(codex).getByText("Conversation compacted")).toBeInTheDocument();
+    expect(within(codex).getByText("Affected history items: Not reported by this provider.")).toBeInTheDocument();
+    expect(within(codex).getAllByText("Unavailable")).toHaveLength(2);
+    expect(within(codex).queryByText(/\d+ tokens/)).toBeNull();
   });
 
   it("replay/no-source rows keep the existing generic card and never present replay tokens as live provider counts", async () => {

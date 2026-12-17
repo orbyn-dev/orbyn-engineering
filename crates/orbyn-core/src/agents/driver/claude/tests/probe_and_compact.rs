@@ -123,6 +123,16 @@ fn compact_boundary_emits_metadata_and_tracks_post_compact_usage() {
             "trigger": "manual",
             "pre_tokens": 120000,
             "post_tokens": 4500,
+            // Captured real shape (Claude Code 2.1.351 / Agent SDK 0.3.321): duration and
+            // kept-message UUIDs only. There is no covered-history count or covered tokens;
+            // kept UUIDs are not covered history and must never be mined into one.
+            "duration_ms": 1234,
+            "preserved_segment": {
+                "head_uuid": "head-uuid",
+                "anchor_uuid": "anchor-uuid",
+                "tail_uuid": "tail-uuid",
+            },
+            "preserved_messages": { "anchor_uuid": "anchor-uuid", "uuids": ["kept-1", "kept-2"] },
         },
     }));
     assert!(matches!(

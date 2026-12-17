@@ -102,7 +102,11 @@ function DeepSeekCard({ entry }: { entry: CompactionEntry }) {
       <div className="crew-explain-grid">
         <div>
           <small>Affected history items</small>
-          {items !== null ? <><b>{itemLabel(items)}</b><small>exact · DSH local session log</small></> : <b>Not reported by this provider</b>}
+          {items !== null ? (
+            <><b>{itemLabel(items)}</b><small>exact · DSH local session log</small></>
+          ) : (
+            <><b>Not forwarded over ACP</b><small>counts live in DSH&apos;s local session log</small></>
+          )}
         </div>
         <div>
           <small>Covered tokens</small>
@@ -111,7 +115,9 @@ function DeepSeekCard({ entry }: { entry: CompactionEntry }) {
               <b>{entry.coveredTokensEstimated ? "~" : ""}{tokenLabel(tokens)}</b>
               <small>{entry.coveredTokensEstimated ? "estimated from DSH shadow price · not provider-reported; not a saving" : "reported by DSH local session log"}</small>
             </>
-          ) : <b>Not reported by this provider</b>}
+          ) : (
+            <><b>Not forwarded over ACP</b><small>no estimate in this DSH local session-log row</small></>
+          )}
         </div>
         <div><small>Before</small><b>{entry.beforeTokens !== null ? tokenLabel(entry.beforeTokens) : "Unavailable"}</b></div>
         <div><small>After</small><b>{entry.afterTokens !== null ? tokenLabel(entry.afterTokens) : "Unavailable"}</b></div>
@@ -122,7 +128,7 @@ function DeepSeekCard({ entry }: { entry: CompactionEntry }) {
       {entry.summaryText ? <p className="crew-explain-preview">{entry.summaryText}</p> : null}
       <p className="crew-explain-note">
         {entry.prune ? "Tool results were pruned; no summary text was copied. " : ""}
-        Counts are read from Orbyn&apos;s DSH local session log (not forwarded over ACP): item count is exact; covered tokens are an estimate from DSH&apos;s shadow-price heuristic, not provider-reported tokens and never a savings claim. No summary or session content is copied.
+        DSH holds covered-history counts in its local session log; they are not forwarded over ACP. Orbyn reads them from DSH&apos;s local session log: the item count is exact; covered tokens are an estimate from DSH&apos;s shadow-price heuristic, not provider-reported tokens and never a savings claim. No summary or session content is copied.
       </p>
     </div>
   );
@@ -148,7 +154,7 @@ function GenericCommittedCard({ entry }: { entry: CompactionEntry }) {
       </div>
       {entry.summaryText ? <p className="crew-explain-preview">{entry.summaryText}</p> : null}
       <p className="crew-explain-note">
-        What the summary replaced is not a savings claim: its token count is not a saving and none is derived from it. When no affected-history count is reported, the row says &quot;Not reported by this provider&quot; — providers do not supply it and replay fixture fields are not live telemetry.
+        What the summary replaced is not a savings claim: its token count is not a saving and none is derived from it. &quot;Not reported by this provider&quot; means the live event carries no covered-history count: Claude&apos;s compact boundary reports before/after tokens and kept-message UUIDs but no covered count; Codex&apos;s contextCompaction item carries no count or before/after tokens; ACP, Antigravity and other agents send no covered count. None is derived from before/after tokens, kept messages or unrelated usage, and replay fixture fields are not live telemetry. Before/after tokens appear only when the provider sends them; unavailable is never shown as 0. DSH&apos;s counts live in DSH&apos;s local session log and are not forwarded over ACP — they appear on the DSH card, never here.
       </p>
     </div>
   );
