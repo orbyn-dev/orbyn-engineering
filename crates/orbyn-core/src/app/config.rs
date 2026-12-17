@@ -60,6 +60,11 @@ pub struct CoreConfig {
     pub account_backend: crate::account::AccountBackendKind,
     /// Whether the Crew tools exist. Ships `true` (`ORBYN_CREW_PREVIEW=0` or `=false` opts out).
     pub crew_preview: bool,
+    /// Pilot only: stable Kernel query keys (for example `crew.briefing.read.v1`) that use the
+    /// registered implementation; `*` selects every registered pilot read. Empty ships the
+    /// original implementations. `ORBYN_KERNEL_READS` at service start is the trusted local
+    /// recovery control, not a user setting.
+    pub kernel_reads: Vec<String>,
     /// Debug builds only: whether the test seam `POST /api/crew/dev/seed-proposal` is registered
     /// (`ORBYN_DEV_SEED_PROPOSALS` at service start). A release build has no field and no route.
     #[cfg(debug_assertions)]
@@ -140,6 +145,7 @@ impl CoreConfig {
             account_gate: crate::account::AccountGate::default(),
             account_backend: crate::account::AccountBackendKind::default(),
             crew_preview: true,
+            kernel_reads: Vec::new(),
             #[cfg(debug_assertions)]
             dev_seed_proposals: false,
             #[cfg(debug_assertions)]

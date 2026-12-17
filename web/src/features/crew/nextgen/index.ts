@@ -31,6 +31,7 @@ export { RealityCompareCard, type RealityCompareCardProps } from "./RealityCompa
 export {
   hasBriefingContent,
   ProjectReturnBriefing,
+  RETURN_BRIEFING_VIEW_ID,
   ReturnBriefingCard,
   type ReturnBriefingCardProps,
 } from "./ReturnBriefingCard";

@@ -1,12 +1,11 @@
 //! The Return Briefing read model: one bounded snapshot of the six durable record groups,
 //! and the pure aggregation that turns it into the wire contract.
 //!
-//! Loading and aggregation are separate on purpose: `load_snapshot` makes the bounded store
-//! reads and takes the single host timestamp; `aggregate` turns the resulting snapshot into the
-//! wire value and takes no clock, database or environment of its own. The original
-//! `Core::crew_return_briefing` stays untouched as the independent fallback; the registered
-//! Kernel query and its host-issued reader consume this module in the stacked slice.
-#![allow(dead_code)]
+//! Loading and aggregation are separate on purpose: the Kernel snapshot plugin (`kernel::load_snapshot`)
+//! makes the bounded store reads and takes the single host timestamp; `aggregate` turns the
+//! resulting snapshot into the wire value and takes no clock, database or environment of its own.
+//! The original `Core::crew_return_briefing_original` keeps its own inline reads and aggregation as
+//! the independent fallback.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -14,12 +13,7 @@ use orbyn_contracts::{
     AlwaysOnObservation, AlwaysOnObservationKind, AlwaysOnObservationStatus, BriefingItem,
     CheckpointStatus, CrewDecision, CrewFeatureHealth, CrewReturnBriefing, CrewRoutineChain,
     CrewRoutineReceipt, CrewWorkerCheckpoint, DecisionLifecycleState, FeatureHealthState,
-    RoutineReceiptStatus,
 };
-
-use crate::app::Core;
-use crate::error::Result;
-use crate::util::now;
 
 /// Every record group the Return Briefing reads, frozen at one moment with one host timestamp.
 ///
@@ -36,37 +30,6 @@ pub(crate) struct BriefingSnapshot {
     pub(crate) paused_receipts: Vec<CrewRoutineReceipt>,
     pub(crate) dispatched_receipts: Vec<CrewRoutineReceipt>,
     pub(crate) generated_at: String,
-}
-
-/// Loads the bounded snapshot in the original store read order with one host timestamp.
-///
-/// The caller must enforce its own authority gates first (Crew Preview, trusted project). This
-/// reads the six durable record groups only: no write, no model call and no process.
-pub(crate) fn load_snapshot(core: &Core, project_id: &str) -> Result<BriefingSnapshot> {
-    let decisions = core.store.list_decisions(project_id)?;
-    let checkpoints = core.store.list_crew_worker_checkpoints(project_id)?;
-    let observations = core.store.list_always_on_observations(project_id)?;
-    let features = core.store.list_crew_feature_health(project_id)?;
-    let routines = core.store.list_crew_routine_chains(project_id)?;
-    let paused_receipts = core.store.list_crew_routine_receipts_by_status(
-        project_id,
-        RoutineReceiptStatus::PausedForApproval,
-    )?;
-    let dispatched_receipts = core
-        .store
-        .list_crew_routine_receipts_by_status(project_id, RoutineReceiptStatus::Dispatched)?;
-    let generated_at = now();
-    Ok(BriefingSnapshot {
-        project_id: project_id.to_owned(),
-        decisions,
-        checkpoints,
-        observations,
-        features,
-        routines,
-        paused_receipts,
-        dispatched_receipts,
-        generated_at,
-    })
 }
 
 fn push_unique(
