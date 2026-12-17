@@ -102,9 +102,45 @@ test("the pin file is structurally validated", () => {
     missing.active = "production";
     writeFileSync(path, JSON.stringify(missing));
     assert.throws(() => readPin(path), /active pin production is missing/);
+    for (const [field, value, expected] of [
+      ["checkedAt", "17 Dec 2026", /upstreamCheck\.checkedAt must be a YYYY-MM-DD date/],
+      ["latestTag", "v0.3.0-rc.3", /upstreamCheck\.latestTag is not a dsh release tag/],
+      ["latestTagCommit", "181d6850", /upstreamCheck\.latestTagCommit must be 40 lowercase hex/],
+      ["master", "d87fa15e", /upstreamCheck\.master must be 40 lowercase hex/],
+      ["masterDate", "2026-13-40", /upstreamCheck\.masterDate must be a YYYY-MM-DD date/],
+    ]) {
+      const badCheck = JSON.parse(JSON.stringify(pin));
+      badCheck.upstreamCheck[field] = value;
+      writeFileSync(path, JSON.stringify(badCheck));
+      assert.throws(() => readPin(path), expected, field);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the recorded upstream check keeps the rc.2 pin and names the reviewed rc.3 and master refs", () => {
+  const check = pin.upstreamCheck;
+  assert.equal(check.checkedAt, "2026-12-17");
+  assert.equal(check.latestTag, "dsh-v0.3.0-rc.3", "the latest upstream tag is recorded, not pinned");
+  assert.equal(check.latestTagCommit, "181d6850adc0aee018af2e4d66def7f42f23e3be");
+  assert.equal(check.latestTagDate, "2026-12-16");
+  assert.equal(check.master, "d87fa15ef2c744cab21b4684eb7bd3d882c36a39");
+  assert.equal(check.masterDate, "2026-12-16");
+  // The check is a snapshot beside the pin; it never moves the shipped pin.
+  assert.equal(active.tag, "dsh-v0.3.0-rc.2");
+  assert.equal(active.commit, "3c8592f5417a5cb74e52832ac656260f3a3b58ee");
+  assert.equal(active.version, "0.3.0-rc.2");
+  assert.equal(active.source.bytes, 57011033);
+  assert.equal(active.source.sha256, "3cc706002266ab6921a97a782bf275862ad4d9892a6ac0fcb39be8b9f48f8c7f");
+  const report = comparePin(active, {
+    latest: { tag: check.latestTag, version: "0.3.0-rc.3", commit: check.latestTagCommit },
+    master: check.master,
+  });
+  assert.equal(report.status.tagMatchesLatest, false);
+  assert.equal(report.status.newerTag, "dsh-v0.3.0-rc.3");
+  assert.equal(report.status.masterAhead, true);
+  assert.equal(report.status.productionReady, false);
 });
 
 test("the node engines range is enforced for candidate and production builds", () => {

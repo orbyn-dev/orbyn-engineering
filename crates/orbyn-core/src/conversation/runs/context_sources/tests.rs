@@ -5,6 +5,7 @@ use serde_json::Value;
 use super::*;
 use crate::conversation::checkpoints::checkpoint_ref;
 
+mod context_restore_tests;
 mod delivery;
 mod monitoring_tests;
 mod restore_tests;

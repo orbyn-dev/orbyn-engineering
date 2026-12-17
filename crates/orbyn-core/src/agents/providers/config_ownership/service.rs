@@ -146,7 +146,7 @@ impl Core {
                 let record = defaults::account_default(&self.store, &connection_id)?;
                 let orbyn_defaults =
                     orbyn_defaults_for(AdapterKind::CodexToml, record.as_ref(), engine_id, &family);
-                Ok(Resolution::Supported(ProfilePlan {
+                Ok(Resolution::Supported(Box::new(ProfilePlan {
                     engine: engine_id.to_owned(),
                     connection,
                     kind: AdapterKind::CodexToml,
@@ -159,7 +159,7 @@ impl Core {
                     forced_read_only,
                     scope_note,
                     data_dir: self.config.data_dir.clone(),
-                }))
+                })))
             }
             "claude" => {
                 let Some(path) = paths.claude_settings(claude_config_dir.as_deref()) else {
@@ -171,7 +171,7 @@ impl Core {
                 let record = defaults::account_default(&self.store, &connection_id)?;
                 let orbyn_defaults =
                     orbyn_defaults_for(AdapterKind::ClaudeJson, record.as_ref(), engine_id, &family);
-                Ok(Resolution::Supported(ProfilePlan {
+                Ok(Resolution::Supported(Box::new(ProfilePlan {
                     engine: engine_id.to_owned(),
                     connection,
                     kind: AdapterKind::ClaudeJson,
@@ -184,7 +184,7 @@ impl Core {
                     forced_read_only: None,
                     scope_note: None,
                     data_dir: self.config.data_dir.clone(),
-                }))
+                })))
             }
             _ => Ok(unsupported_external(
                 format!(
@@ -200,7 +200,7 @@ impl Core {
     /// the reason, rather than guessed at.
     pub async fn provider_config(&self, engine_id: &str) -> Result<ProviderConfigView> {
         let plan = match self.resolve_profile(engine_id)? {
-            Resolution::Supported(plan) => plan,
+            Resolution::Supported(plan) => *plan,
             Resolution::Unsupported(view) => {
                 return Ok(self.with_codex_endpoint_note(engine_id, *view));
             }
@@ -307,7 +307,7 @@ impl Core {
 
     fn supported_plan(&self, engine_id: &str) -> Result<ProfilePlan> {
         match self.resolve_profile(engine_id)? {
-            Resolution::Supported(plan) => Ok(plan),
+            Resolution::Supported(plan) => Ok(*plan),
             Resolution::Unsupported(view) => {
                 let reason = view
                     .unsupported

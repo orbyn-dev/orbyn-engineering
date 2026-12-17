@@ -6,6 +6,7 @@ mod classify;
 pub(crate) mod code;
 mod computer;
 mod flight;
+mod instructions_read;
 mod results;
 pub mod tools;
 
@@ -356,6 +357,7 @@ impl McpService {
                     Err(error) => Ok(text_result(&error.public_message(), true)),
                 }
             }
+            "instructions_read" => instructions_read::call(self, binding, &args).await,
             tool if crate::crew::is_tool(tool) && self.crew_enabled() => {
                 let Some(core) = self.host.get().and_then(Weak::upgrade) else {
                     return Ok(text_result("This service is not ready.", true));
@@ -556,6 +558,7 @@ fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
             ),
         }),
     ]);
+    tools.push(instructions_read::spec());
     if permission_prompt {
         tools.insert(
             0,

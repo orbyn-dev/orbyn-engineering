@@ -358,19 +358,19 @@ impl RunManager {
         // Record what Orbyn assembled for this attempt: resolved instruction files and
         // their scopes/digests, the run context and brief digests, the selected skill
         // inventory and provider confirmation (unknown on this path). Never content.
-        let scope_hints: Vec<String> = crew
-            .as_ref()
-            .map(|core| {
-                core.crew
-                    .channel_runs
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .last_owned_paths_by_child
-                    .get(&thread.id)
-                    .cloned()
-                    .unwrap_or_default()
-            })
-            .unwrap_or_default();
+        // K8-a: scope hints for this attempt come from the Crew task's brief write files,
+        // effective owned paths and live write leases when this is a Crew worker, plus
+        // observed changed paths from the thread's recent (already ended) runs for any run.
+        // The warm path still reaches this start; a prewarmed process carries no context.
+        let crew_task_for_hints = crew_task
+            .as_deref()
+            .and_then(|id| self.store.crew_task(id).ok().flatten());
+        let scope_hints = match crew.as_ref() {
+            Some(core) => core.scope_hints_for_run(thread, crew_task_for_hints.as_ref(), &checkout),
+            None => {
+                crate::crew::scope_hints::scope_hints_without_crew(&self.store, thread, &checkout)
+            }
+        };
         let pin = self.skills.pinned(&scope.run_id);
         let explicit_skills: Option<&[String]> =
             route.limited.then_some(route.selection.as_slice());

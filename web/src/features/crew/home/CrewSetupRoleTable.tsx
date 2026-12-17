@@ -149,6 +149,7 @@ export function CrewSetupRoleTable({
                   ariaLabel={`${roleLabel} effort`}
                   onUpdateRole={onUpdateRole}
                   onEffortChange={onEffortChange}
+                  selectionEnabled={selectionViews !== undefined}
                 />
               </td>
               <td data-align="center" data-field="Isolated">

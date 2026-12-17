@@ -119,6 +119,11 @@ async function run(page, step) {
       await (step.selector ? page.locator(step.selector, step.text ? { hasText: step.text } : {}) : page.getByRole(step.role, { name: nameOf(step), exact: step.exact })).first().hover();
       await page.waitForTimeout(700);
       return;
+    case "focus":
+      // Focus (not hover) opens a focus-only detail, and the state survives scrolling the panel.
+      await (step.selector ? page.locator(step.selector, step.text ? { hasText: step.text } : {}) : page.getByRole(step.role, { name: nameOf(step), exact: step.exact })).first().focus();
+      await page.waitForTimeout(500);
+      return;
     case "select":
       await page.getByRole("combobox", { name: step.label, exact: true }).selectOption(step.value);
       return;

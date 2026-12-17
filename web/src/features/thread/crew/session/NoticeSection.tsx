@@ -53,7 +53,7 @@ export function RecoverySection({
         </p>
       ) : (
         <p className="crew-sp-note">
-          <b>Recovery.</b> Interrupted or failed work keeps its last-known state. Unknown writes should be reconciled before resuming; resuming is explicit and a replacement attempt is never started automatically. The session view does not report durable progress yet, so progress stays Unknown.
+          <b>Recovery.</b> Interrupted or failed work keeps its last-known state. Unknown writes should be reconciled before resuming; resuming is explicit and a replacement attempt is never started automatically. The session view reports durable progress only when a resume or hold audit row recorded it; otherwise it stays Unknown.
         </p>
       )}
       {rows.length > 0 ? (

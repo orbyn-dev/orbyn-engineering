@@ -2,8 +2,8 @@ import type { EngineModels, ModelOption } from "../../../../api/types";
 import type { ModelSelectionIdentity } from "../../../../generated/ModelSelectionIdentity";
 import type { SelectionRecord } from "../../../../generated/SelectionRecord";
 import type { SelectionValue } from "../../../../generated/SelectionValue";
-import { effortFromModelOptionId } from "../crewProfileCodec";
-import type { CrewEffort } from "../crewProfileTypes";
+import { effortFromModelOptionId, isAuthoritativeEngineModels } from "../crewProfileCodec";
+import type { CrewEffort, CrewRoleConfig } from "../crewProfileTypes";
 
 /**
  * Version of the Crew selection record written by Orbyn. Version 2 keeps the engine's own
@@ -95,4 +95,30 @@ export function migrateLegacySelection(
     },
     ...(legacyOriginal ? { legacy_original: legacyOriginal } : {}),
   };
+}
+
+/**
+ * Safely migrates one role's legacy six-label fields to a version 2 record before the client
+ * persists it. It returns null unless the live catalog is authoritative, the provider matches
+ * exactly, the model is the default sentinel or an exact catalog model, and the effort has one
+ * unique match (or is Default). Ambiguous/unmatched labels therefore stay explicit and are never
+ * auto-written; the service keeps the legacy fields and its resolution shows the original label.
+ * The server owns `identity` (and its bigint generation), so the wire record omits it.
+ */
+export function migrateLegacyRoleSelection(
+  role: CrewRoleConfig,
+  catalog: EngineModels | null | undefined,
+): SelectionRecord | null {
+  if (!catalog || !isAuthoritativeEngineModels(catalog)) return null;
+  if (!providerMatchesCatalog(role.provider, catalog.engine)) return null;
+  const modelId = role.model.trim();
+  if (modelId === "") return null;
+  const exactModel =
+    isDefaultModelSentinel(modelId) || catalog.models.some((candidate) => candidate.id === modelId);
+  if (!exactModel) return null;
+  const migrated = migrateLegacySelection(role.provider, role.model, role.effort, catalog);
+  if (migrated.legacy_original !== undefined) return null;
+  // The service replaces identity; sending the bigint generation would also break JSON.
+  const { identity: _identity, ...record } = migrated;
+  return record;
 }

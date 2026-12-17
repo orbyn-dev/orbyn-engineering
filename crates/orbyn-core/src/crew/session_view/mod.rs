@@ -28,9 +28,11 @@ mod monitor;
 mod monitoring;
 mod motion;
 mod notices;
+mod progress;
 mod questions;
 mod redistribute;
 mod skills;
+mod stats;
 mod tasks;
 mod workers;
 mod writes;
@@ -163,6 +165,9 @@ impl Core {
                     .as_deref()
                     .and_then(|task| checkpoints.get(task).cloned()),
                 plan_recovery: None,
+                progress: None,
+                stats: None,
+                context_restore: None,
             });
         }
         if let Some(goal) = &goal {
@@ -254,6 +259,9 @@ impl Core {
                     context: None,
                     checkpoint: checkpoints.get(&attempt.task_id).cloned(),
                     plan_recovery: None,
+                    progress: None,
+                    stats: None,
+                    context_restore: None,
                 });
             }
         }
@@ -274,13 +282,15 @@ impl Core {
                 .then_with(|| a.task_id.cmp(&b.task_id))
         });
 
-        let shared_tasks = session_shared_tasks(
+        let mut shared_tasks = session_shared_tasks(
             self,
             goal.as_ref(),
             profile.as_ref(),
             &task_workers,
             &checkpoints,
         );
+        progress::apply(self, &mut workers, &mut shared_tasks, &task_workers);
+        let stats = stats::apply(self, thread_id, &events_by_thread, &mut workers);
 
         // 3. Background jobs: folded from the selected thread and its known worker threads.
         let with_ids = session_jobs(thread_id, &events_by_thread);
@@ -321,6 +331,7 @@ impl Core {
             notices,
             monitoring: (!monitoring.is_empty()).then_some(monitoring),
             skill_inventory: skills::latest_skill_inventory(selected_events),
+            stats,
         })
     }
 }

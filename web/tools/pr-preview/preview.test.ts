@@ -71,7 +71,7 @@ describe("which frames are drawn", () => {
 
 describe("the catalog", () => {
   it("only names routes the app has, and steps the shooter can run", () => {
-    const verbs = ["click", "hover", "fill", "select", "press", "route", "offline", "wait", "scroll", "contextmenu", "file", "drag", "drop", "resizePanel", "readHistory", "moveFocus"];
+    const verbs = ["click", "hover", "focus", "fill", "select", "press", "route", "offline", "wait", "scroll", "contextmenu", "file", "drag", "drop", "resizePanel", "readHistory", "moveFocus"];
     for (const [id, frame] of Object.entries(catalog)) {
       expect(frame.route, id).toMatch(/^#\/(pulls|threads|settings|new)?/);
       for (const step of frame.steps ?? []) expect(verbs, id).toContain(step.do);

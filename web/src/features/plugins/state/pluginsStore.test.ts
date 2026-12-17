@@ -474,4 +474,35 @@ describe("pluginsStore and plugins mock API", () => {
     expect(usePluginsStore.getState().error?.code).toBe("desktop_bridge");
     expect(usePluginsStore.getState().error?.message).toBe("System Settings unavailable");
   });
+
+
+  it("keeps only the latest voice status check: superseded calls resolve undefined and never set error", async () => {
+    type Status = Awaited<ReturnType<typeof api.voiceStatus>>;
+    const oldStatus: Status = { ready: false, engine: "builtin_sherpa", model_installed: false, model_name: "old", listening: false };
+    const latest: Status = { ready: true, engine: "builtin_sherpa", model_installed: true, model_name: "latest", listening: false };
+    let resolveOld!: (value: Status) => void;
+    let resolveLatest!: (value: Status) => void;
+    vi.spyOn(api, "voiceStatus")
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveLatest = resolve; }));
+
+    const oldCheck = usePluginsStore.getState().loadVoiceStatus();
+    const latestCheck = usePluginsStore.getState().loadVoiceStatus();
+    resolveLatest(latest);
+    expect(await latestCheck).toEqual(latest);
+    expect(usePluginsStore.getState().voiceStatus?.model_name).toBe("latest");
+    // The superseded call resolves after the newer success: it neither reports failure nor overwrites the status.
+    resolveOld(oldStatus);
+    expect(await oldCheck).toBeUndefined();
+    expect(usePluginsStore.getState().voiceStatus?.model_name).toBe("latest");
+    expect(usePluginsStore.getState().voiceStatusError).toBeNull();
+
+    // A genuine failure is still null + voiceStatusError, and a later success clears the error.
+    vi.spyOn(api, "voiceStatus").mockRejectedValueOnce(new Error("voice offline"));
+    expect(await usePluginsStore.getState().loadVoiceStatus()).toBeNull();
+    expect(usePluginsStore.getState().voiceStatusError?.message).toBe("Something went wrong.");
+    vi.spyOn(api, "voiceStatus").mockResolvedValueOnce(latest);
+    expect(await usePluginsStore.getState().loadVoiceStatus()).toEqual(latest);
+    expect(usePluginsStore.getState().voiceStatusError).toBeNull();
+  });
 });

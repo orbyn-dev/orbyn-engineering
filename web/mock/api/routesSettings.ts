@@ -541,7 +541,9 @@ export function handleSettingsRoutes(
         return { status: 200, body: { files_removed: deleteFiles, kept_path: deleteFiles ? null : project.path } };
       }
       case "GET /api/browser-profiles":
-        return ctx.scenario.startsWith("browser-profiles") ? { status: 200, body: ctx.browserProfiles } : err(404, "not_found", "Not found.");
+        // The default mock has no stored profiles yet; `browser-profiles` seeds rows and
+        // `browser-profiles-empty` deliberately empties them. The page must load without a 404.
+        return { status: 200, body: ctx.browserProfiles };
       case "POST /api/browser-profiles": {
         // `/api/browser-profiles/<id>/clear` is answered below.
         if (seg[2]) break;

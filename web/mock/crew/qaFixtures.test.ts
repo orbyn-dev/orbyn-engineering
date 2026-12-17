@@ -278,3 +278,47 @@ describe("Round-20 Plan E fixtures (crew-plan-e)", () => {
     expect(api.events("w-trace-replay-1", 0).some((event) => event.event.type === "CUSTOM" && event.event.name === "skill.loaded")).toBe(false);
   });
 });
+
+describe("Round-21 K9-a restore-context fixtures", () => {
+  it("serves restore states, candidates and applied context evidence only on restore scenarios", () => {
+    const session = (thread = "t-done") => api.handle("GET", `/api/crew/threads/${thread}/session`).body as unknown as {
+      environment: { trusted: boolean };
+      workers: Array<{ worker_thread_id: string; context_restore?: { state: string; reason?: string | null; items?: Array<{ id: string; kind: string }> }; context?: { required_restored?: string[]; sources?: Array<{ kind: string; name?: string; version?: string; bytes?: number }> } }>;
+    };
+    api.reset("crew-restore-context");
+    const target = session().workers.find((worker) => worker.worker_thread_id === "w-trace-replay-1")!;
+    expect(target.context_restore).toBeUndefined();
+    expect(target.context?.required_restored).toEqual(["worker_plan"]);
+    const candidates = api.handle("GET", "/api/crew/threads/t-done/session/restore/candidates?worker=w-trace-replay-1").body as { candidates: Array<{ id: string }>; total: number; secret_omitted: number };
+    expect(candidates.candidates).toHaveLength(10);
+    expect(candidates.secret_omitted).toBe(1);
+    expect(JSON.stringify(candidates)).not.toContain("secret text");
+
+    api.reset("crew-restore-context-pending");
+    expect(session().workers.find((worker) => worker.worker_thread_id === "w-trace-replay-1")?.context_restore).toMatchObject({ state: "requested", items: [{ id: "message:m-restore-assistant-1" }, { id: "decision:decision:d-restore-1" }] });
+    api.reset("crew-restore-context-unavailable");
+    expect(session().workers.find((worker) => worker.worker_thread_id === "w-trace-replay-1")?.context_restore).toMatchObject({ state: "unavailable", reason: "source_changed" });
+    api.reset("crew-restore-context-superseded");
+    expect(session().workers.find((worker) => worker.worker_thread_id === "w-trace-replay-1")?.context_restore).toMatchObject({ state: "superseded", reason: "episode_superseded" });
+
+    api.reset("crew-restore-context-applied");
+    const appliedView = session();
+    const applied = appliedView.workers.find((worker) => worker.worker_thread_id === "w-trace-replay-1")!;
+    expect(applied.context_restore).toMatchObject({ state: "applied" });
+    expect(applied.context?.required_restored).toEqual(["worker_plan", "recorded_context"]);
+    expect(applied.context?.sources?.filter((source) => source.kind === "restored_item")).toHaveLength(2);
+    const events = api.events("w-trace-replay-1", 0);
+    expect(events.some((event) => event.event.type === "CUSTOM" && event.event.name === "crew.context_restore")).toBe(true);
+    expect(events.some((event) => event.event.type === "CUSTOM" && event.event.name === "context.injection" && JSON.stringify(event.event.value).includes("restored_item"))).toBe(true);
+
+    api.reset("crew-restore-context-untrusted");
+    expect(session().environment.trusted).toBe(false);
+    expect(api.handle("GET", "/api/crew/threads/t-done/session/restore/candidates?worker=w-trace-replay-1").status).toBe(403);
+
+    // Existing scenarios carry no restore state and no restore candidates.
+    api.reset("crew-plan-e");
+    const plain = session();
+    expect(plain.workers.find((worker) => worker.worker_thread_id === "w-trace-replay-1")?.context_restore).toBeUndefined();
+    expect(api.handle("GET", "/api/crew/threads/t-done/session/restore/candidates?worker=w-trace-replay-1").body).toMatchObject({ code: "restore_no_compaction" });
+  });
+});

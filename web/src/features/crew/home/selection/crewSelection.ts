@@ -30,30 +30,17 @@ const EFFORT_TO_ID: Record<CrewEffort, string | undefined> = {
   Max: "max",
 };
 
-/** The legacy six-label effort for an offered effort id; opaque ids fall back to Default. */
-export function crewEffortFromId(id: string | undefined): CrewEffort {
-  switch (id?.trim().toLowerCase()) {
-    case "low":
-      return "Low";
-    case "medium":
-      return "Medium";
-    case "high":
-      return "High";
-    case "xhigh":
-    case "extra_high":
-    case "extra high":
-    case "extra-high":
-      return "Extra high";
-    case "max":
-      return "Max";
-    default:
-      return "Default";
-  }
-}
-
 /** The offered effort id for a legacy label; Default sends no effort. */
 export function crewEffortToId(effort: CrewEffort): string | undefined {
   return EFFORT_TO_ID[effort];
+}
+
+/** A readable label for an opaque effort id; an unmatched legacy label keeps its original text. */
+export function effortLabelForId(id: string | undefined, legacyOriginal?: string): string {
+  if (legacyOriginal) return legacyOriginal;
+  if (!id) return "";
+  const trimmed = id.trim();
+  return EFFORT_LABEL[trimmed.toLowerCase()] ?? trimmed;
 }
 
 function effortOption(model: ModelInfo, entry: EngineModels) {

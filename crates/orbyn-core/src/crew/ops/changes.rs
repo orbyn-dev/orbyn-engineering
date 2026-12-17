@@ -230,6 +230,8 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/threads/{id}/bots/{bot_id}/stop"),
     ("POST", "/api/crew/threads/{id}/session/deliverables"),
     ("POST", "/api/crew/threads/{id}/session/deliverables/remove"),
+    ("POST", "/api/crew/threads/{id}/session/restore/cancel"),
+    ("POST", "/api/crew/threads/{id}/session/restore/select"),
     ("POST", "/api/crew/threads/{id}/goal"),
     ("POST", "/api/crew/threads/{id}/goal/start"),
     ("POST", "/api/crew/threads/{id}/stop-all"),
@@ -350,6 +352,7 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/threads/{id}/channel/stream"),
     ("GET", "/api/crew/threads/{id}/jobs/{job_id}/log"),
     ("GET", "/api/crew/threads/{id}/session"),
+    ("GET", "/api/crew/threads/{id}/session/restore/candidates"),
     ("GET", "/api/crew/threads/{id}/tool-groups"),
 ];
 

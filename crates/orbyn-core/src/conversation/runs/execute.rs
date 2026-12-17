@@ -193,6 +193,9 @@ impl RunManager {
     }
 
     async fn try_warm_next(self: &Arc<Self>, thread_id: &str, after_run: String) -> Result<()> {
+        // K8-a: prewarming deliberately assembles no context and records no context.injection.
+        // Scope hints are resolved and recorded at the adopting run's actual start (turn/start.rs),
+        // so a warm process never pins an older instruction scope than the turn that uses it.
         // Off unless asked for: Claude runs SessionStart hooks and starts MCP servers
         // as soon as it launches, so a process never adopted would run them for nothing.
         let wanted =

@@ -246,7 +246,7 @@ export function UsageSessions({
         <b>Definitions</b>
         <ul className="usage-key-list">
           <li>Cache hit: cache reads ÷ (uncached input + cache reads + cache writes).</li>
-          <li>Speed: timed output tokens ÷ matching decode seconds, from a run's cumulative snapshots; single-frame calls show —.</li>
+          <li>Speed: timed output tokens ÷ the time between a run's first and last cumulative snapshot (not provider-reported decode time); single-frame calls show —.</li>
           <li>Turns and steps: distinct turns with billable rows and effective billable requests (one per completed model call), not tool calls or user messages.</li>
           <li>Context: current occupancy, separate from cumulative usage; an absent reading stays Unknown.</li>
           <li>Unknown is not zero: a provider that reported no usage reads Unknown; a session that has not started is a measured zero.</li>

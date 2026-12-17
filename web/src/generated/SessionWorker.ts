@@ -2,8 +2,11 @@
 import type { CrewBotRole } from "./CrewBotRole";
 import type { SessionCheckpoint } from "./SessionCheckpoint";
 import type { SessionContext } from "./SessionContext";
+import type { SessionContextRestore } from "./SessionContextRestore";
+import type { SessionDurableProgress } from "./SessionDurableProgress";
 import type { SessionPlanItem } from "./SessionPlanItem";
 import type { SessionPlanRecovery } from "./SessionPlanRecovery";
+import type { SessionStats } from "./SessionStats";
 
 /**
  * One worker under this thread: a delegated bot session or a goal attempt.
@@ -82,4 +85,18 @@ checkpoint?: SessionCheckpoint | null,
 /**
  * F5 restore-once state for this worker's latest compaction episode, when a restore was requested.
  */
-plan_recovery?: SessionPlanRecovery | null, };
+plan_recovery?: SessionPlanRecovery | null, 
+/**
+ * The latest persisted durable progress for this worker's linked task (resume/hold audit
+ * row), when one was recorded; absent otherwise, never synthesized.
+ */
+progress?: SessionDurableProgress | null, 
+/**
+ * This worker's own thread's recorded stats; absent when the worker has no thread.
+ */
+stats?: SessionStats | null, 
+/**
+ * K9-a: the worker's latest person-selected context restore for its current compaction episode;
+ * absent until a selection exists. Metadata only (never restored text).
+ */
+context_restore?: SessionContextRestore | null, };

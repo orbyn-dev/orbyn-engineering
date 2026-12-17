@@ -14,6 +14,7 @@ mod channel_bot;
 mod isolation_and_masking;
 mod lifecycle;
 mod recovery_and_models;
+mod scope_hints;
 mod silence;
 
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -21,6 +21,7 @@ import { progressReportOf, type ProgressReport } from "./progressReport";
 import { skillEvidenceOf } from "./skillEvidence";
 import { skillInventoryOfEvents, type SkillInventoryChange } from "./planE/skillInventory";
 import { ContextAttemptsCompare, contextAttemptsOf } from "./planE/contextAttempts";
+import { RestoredContextSection, type RestoreSummary } from "../restoreContext/restoreContext";
 import { fallbackSkillEvidence, receiptBasisOfEvents } from "./planE/selectionBasis";
 import {
   trustedChildDuration,
@@ -257,6 +258,7 @@ export function ExplainPanel({
   workerThreadId,
   sessionContext = null,
   threadSkillInventory = null,
+  contextRestore = null,
   questions = null,
 }: {
   botName: string;
@@ -273,6 +275,8 @@ export function ExplainPanel({
   sessionContext?: SessionContext | null;
   /** K5-a: the selected thread's latest skill inventory change (never merged from a worker). */
   threadSkillInventory?: SkillInventoryChange | null;
+  /** K9-a: this worker's latest recorded-context selection/restore state (metadata only). */
+  contextRestore?: RestoreSummary | null;
   /** Recorded question rows attributed to this worker; null means the session view did not report any, [] means none. */
   questions?: readonly SessionQuestion[] | null;
 }) {
@@ -339,6 +343,7 @@ export function ExplainPanel({
           <div role="tabpanel" id={baseId + "-panel"} aria-label={TABS.find((entry) => entry.id === tab)?.label ?? "Execution details"} className="crew-explain-panel">
             {tab === "context" ? (
               <>
+                <RestoredContextSection restore={contextRestore} />
                 <ContextAttemptsCompare model={attemptsModel} />
                 <ContextEvidenceView context={context} trusted={trusted} skills={skills} showSkills inventory={skillInventory} receiptBasis={receiptBasis} />
               </>

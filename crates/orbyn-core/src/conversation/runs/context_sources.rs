@@ -20,6 +20,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::conversation::checkpoints::checkpoint_ref;
+use crate::crew::channel_runner::context_restore;
 use crate::crew::plan_restore::injected_plan_restore;
 use crate::crew::{MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE};
 use crate::error::Result;
@@ -431,6 +432,13 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
             "note": "Restored from the worker's own last recorded pre-compaction plan, once. Recorded data only; no plan is invented and the Chief's checklist is not substituted.",
         }));
     }
+    // Person-selected recorded context is recorded only when an applied `crew.context_restore`
+    // event authenticates the exact block in run context; a spoofed block creates nothing.
+    let context_restore =
+        context_restore::injected_context_restore(store, input.worker, input.context);
+    if let Some(record) = &context_restore {
+        context_restore::push_context_restore_sources(&mut sources, record);
+    }
     // No provider receipt exists on this path: say unknown and never claim the model
     // received or applied the context.
     sources.push(json!({
@@ -462,7 +470,7 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
     }
     omitted_paths.sort();
     let omitted_paths: Vec<&str> = omitted_paths.iter().map(String::as_str).collect();
-    let restore = (after_compaction || plan_restore.is_some()).then(|| {
+    let restore = (after_compaction || plan_restore.is_some() || context_restore.is_some()).then(|| {
         let mut required = vec!["instructions"];
         if !input.brief.is_empty() {
             required.push("brief");
@@ -491,6 +499,9 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
             }
             restore["note"] = json!("Orbyn re-sends its own run context after a compaction and, when the worker asked, its own last recorded pre-compaction plan once. Unchanged provider-held material is not assumed retained; no tool call or skill body is replayed; no plan is invented.");
         }
+        if let Some(record) = &context_restore {
+            context_restore::merge_restore(&mut restore, record);
+        }
         restore
     });
     let last_complete = if discovery.complete {
@@ -512,6 +523,7 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
         "instructions": {
             "state": state,
             "last_complete": last_complete,
+            "scope_hints": input.scope_hints,
             "added": added,
             "changed": changed,
             "removed": removed,

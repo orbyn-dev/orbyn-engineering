@@ -468,6 +468,11 @@ it("session usage separates context occupancy from cumulative usage and never ad
   expect(card("Cumulative usage · session")).toHaveTextContent("8,049,685");
   expect(screen.getByText(/The same session has two readings/)).toBeVisible();
   expect(screen.getByText("Do not add these rows")).toBeVisible();
+  // Tokens/sec is honest about its basis: the first/last cumulative snapshot window, not provider decode telemetry.
+  expect(
+    screen.getByText("Speed: timed output tokens ÷ the time between a run's first and last cumulative snapshot (not provider-reported decode time); single-frame calls show —."),
+  ).toBeVisible();
+  expect(screen.queryByText(/matching decode seconds/)).toBeNull();
   expect(screen.getByText("Definitions")).toBeVisible();
   expect(screen.getByText(/Cumulative usage is per session/)).toBeVisible();
   expect(server.sessionCalls.at(-1)).toMatchObject({ days: 30, thread: undefined });
@@ -581,4 +586,3 @@ it("U1 to U3 rendered numbers: measured tokens, cache hit and an unknown split s
   expect(unknown).toHaveTextContent("Input Unknown");
   expect(unknown).toHaveTextContent("Unpriced");
 });
-

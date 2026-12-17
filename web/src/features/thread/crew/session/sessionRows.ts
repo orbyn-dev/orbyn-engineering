@@ -4,6 +4,8 @@ import type { SessionPlanItem } from "../../../../generated/SessionPlanItem";
 import type { SessionTask } from "../../../../generated/SessionTask";
 import type { SessionWorker } from "../../../../generated/SessionWorker";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
+import { sessionDurableProgressOf, sessionStatsOf } from "./progress/sessionProgress";
+import type { SessionDurableProgress, SessionStatsView } from "./progress/sessionProgressTypes";
 import {
   elapsedSince,
   formatElapsedMs,
@@ -54,6 +56,10 @@ export interface WorkerRow {
   checkpoint: SessionCheckpoint | null;
   /** F5: this worker's own plan restore state, when it asked for one for the current compaction. */
   planRecovery: SessionPlanRecovery | null;
+  /** S10: the last persisted resume/hold audit snapshot; null when none is recorded. */
+  progress: SessionDurableProgress | null;
+  /** S4: worker-scoped usage/selection readings; null when the worker has no thread or none are reported. */
+  stats: SessionStatsView | null;
 }
 
 function attemptForWorker(worker: SessionWorker, tasks: readonly SessionTask[]): { attempt: SessionAttempt; ordinal: number } | null {
@@ -122,6 +128,8 @@ export function buildWorkerRows(
       candidateRevision: worker.candidate_revision?.trim() || null,
       checkpoint: sessionCheckpointOf(worker.checkpoint) ?? sessionCheckpointOf(attempt?.attempt.checkpoint),
       planRecovery: sessionPlanRecoveryOf(worker),
+      progress: sessionDurableProgressOf(worker.progress),
+      stats: sessionStatsOf(worker.stats),
     };
   });
 }

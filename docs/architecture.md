@@ -532,6 +532,13 @@ instead of being dropped. The same three routes exist for the global default ros
 `default_roster`; the record and mirror are written in one transaction against the whole-settings
 blob). All of them require Crew Preview and answer `404` for an unknown project or bot.
 
+On load, the Crew web setup and Settings screens persist a safe legacy migration as a version 2
+record: an authoritative live catalog, the exact provider and model (or the default sentinel),
+and a unique offered effort or Default. An ambiguous or unmatched label is never auto-written;
+it stays visible for replacement. Those screens use the live v2 effort ids and `Provider default`
+instead of the six legacy labels whenever a selection view or offered v2 effort ids exist; the
+legacy picker remains only as a compatibility fallback where neither does.
+
 A project with no project-scope record for a bot inherits the global default-roster record for
 that bot (`crew_selection` subject `global`), so project > global > legacy: a project record
 (with its legacy-rollback rule) wins over a global record, a global record applies without
@@ -4382,7 +4389,30 @@ When a restored block was delivered, the existing `context.injection` event gain
 matching service-written applied event/block digest so a spoofed block creates nothing. `crew.plan_restore`
 is service-attested in the pump; no new board, page action or migration is added.
 
+**Person-selected recorded-context restore (K9-a).** A person can choose at most eight recorded items from one worker's latest completed compaction episode (Local routes, trusted project, parent conversation, known worker; never a person key): `GET /api/crew/threads/{id}/session/restore/candidates?worker=...&episode=...` (metadata and <=160-char redacted previews; 40 listed, `total`/`truncated`, secret-bearing items omitted with a `secret_omitted` count only, over-cap items listed `too_large` non-selectable), `POST .../restore/select` and `POST .../restore/cancel` (one pending per `(worker, episode)`, idempotent `selection_id`, `409 restore_pending`/`restore_already_applied`/`restore_no_compaction`/`restore_episode_superseded`, `422 restore_invalid_request`/`restore_item_unavailable`/`restore_over_cap`, `403 untrusted_project`; 1..=8 items, 4 KiB/item, 12 KiB block rejected over-cap, never trimmed).
+
+Candidate sources are recorded only: live `thread_messages` user/assistant text (rewound hidden text already gone), recorded `ToolCallResult.content` (never arguments/reasoning/raw payloads), active decisions by id, a provider-recorded compaction `summary` only, the worker's own pre-compaction plan snapshot routed through F5, and current instruction files (re-read and digest-checked at apply). Secret-bearing items never enter the list. Selection does not start or queue a run.
+
+State lives as service-attested `crew.context_restore` events on the worker thread (`requested`/`applied`/`cancelled`/`unavailable`/`superseded`; metadata only, never recorded text) and `SessionWorker.context_restore`; a new compaction supersedes a pending selection and a bare `/compact` does not consume it. On the next non-bare sent run, each selected `(id, kind, ref, source_digest, bytes)` is re-verified against re-read recorded sources and either rendered once as an escaped, bounded `<crew_restored_context trust="data">` block (with an honest recorded-data/not-instructions/not-replayed note) or recorded `unavailable` (`source_changed`, `source_missing`, `secret`, `too_large`, `already_applied`), never substituted. Plan items are not rendered in that block: they write or reuse the F5 `crew.plan_restore` request, dedupe with pending/restored state, and render through `<crew_restored_plan>` after the selection block. The applied event's `block_digest` authenticates `context.injection` `restore.selected_restored` (non-plan items), `required_restored` `recorded_context`, and per-item `restored_item` sources; a spoofed block adds nothing. No provider history is rewritten and no tool call is replayed.
+
 **Plan E context and skill history (K5-a, K7-a).** The selected (Chief) thread's latest valid `skill.inventory` event becomes `ThreadSessionView.skill_inventory`: metadata only (`at`, `origin:name` identities in `added`/`removed`/`changed` capped at 20 each, the matching `*_omitted` counts, `inventory_complete` and an honest note that an incomplete scan can report a missing skill as removed). Malformed events are ignored (the previous valid event still reads), identities are redacted/bounded, and skill bodies, descriptions and paths are never read; workers keep their own pins and normally have no such event. `SessionContext` (selected thread and each worker context, never merged across threads) gains `attempts` (the newest five earlier `context.injection` records for that same thread, oldest first; the last entry mirrors the current record), `attempts_omitted` (older valid records beyond the five, a lower bound when history is truncated) and `history_complete` (true only when the 5,000-event tail reaches the thread's first event). Each `SessionContextAttempt` is the same metadata summary: attempt id, time, engine, context sent, after-compaction, instructions state/complete and recorded added/changed/removed instruction counts, omitted paths, required-restored names, source count, brief digest and skills-inventory digest; malformed earlier records are skipped, while a malformed latest record leaves `SessionContext` absent as before. No migration, route or new notice; reading writes nothing.
+
+**Durable progress and session stats (S10, S4).** `SessionWorker.progress` and
+`SessionTask.progress` expose the latest persisted `last_progress` recorded by a task's newest
+`crew.task.resumed` or `crew.task.restart_stopped` audit row (`SessionDurableProgress`: `at`
+audit-row time, `source`, `state`, `attempts`, `last_event_at`, the stored redacted one-line
+`summary` (at most 160 chars), an optional `checkpoint`, and hold-only `reason`/`unknown_writes`).
+When no row persisted such progress the field is absent; nothing is inferred and reading writes
+nothing. `SessionWorker.stats` (that worker's own thread) and `ThreadSessionView.stats` (the
+selected thread) are `SessionStats`: `turns`, `steps_completed`, `cache_hit_percent` (0..100),
+`cache_read_tokens`/`cache_write_tokens` and `tokens_per_second` reuse the `/api/usage/sessions`
+aggregation (`steps_completed` is one per effective billable request row, not a plan item; cache
+hit is cache reads / (uncached input + cache reads + cache writes); speed is timed output /
+decode seconds), and `effective_model`/`effective_effort` come from the thread's latest recorded
+`engine.selection`. No `steps_total` denominator is invented. `measured_zero` marks a known
+thread with no runs (`turns`/`steps_completed` are 0 only there); `unknown` marks runs without
+billable rows (all counts/rates absent, never 0); a worker without a thread has no stats, and a
+parent and child never borrow each other's readings. No route or migration is added.
 
 **Compaction restore limits.** Compaction itself is provider-owned. Orbyn can
 restore its own run context, brief and instructions on the next attempt, and a
