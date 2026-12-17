@@ -17,6 +17,9 @@ approval_policy = "on-request"
 command = "npx"
 args = ["-y", "@modelcontextprotocol/server-filesystem", "secret-mcp-arg"]
 env = { API_KEY = "secret-mcp-env" }
+
+[mcp_servers.notion]
+url = "https://secret-url.example/mcp"
 "#;
 
 fn codex_plan(dir: &TempDir) -> ProfilePlan {
