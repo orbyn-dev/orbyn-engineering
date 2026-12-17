@@ -1,6 +1,7 @@
 //! K9-a backend: candidate extraction, selection/cancel limits and one-shot application.
 
 mod apply;
+mod tools;
 
 use std::path::Path;
 

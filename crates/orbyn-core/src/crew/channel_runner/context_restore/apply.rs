@@ -22,6 +22,7 @@ fn write_event(core: &Core, worker: &str, value: Value) -> Result<()> {
 /// Optional ending fields of a `crew.context_restore` event, grouped to keep `state_event`
 /// within the argument limit.
 struct Outcome<'a> {
+    actor: &'a str,
     reason: Option<&'a str>,
     block_digest: Option<&'a str>,
 }
@@ -36,6 +37,7 @@ fn state_event(
     outcome: Outcome<'_>,
 ) -> Value {
     let Outcome {
+        actor,
         reason,
         block_digest,
     } = outcome;
@@ -44,7 +46,7 @@ fn state_event(
         "state": state,
         "selection_id": selection_id,
         "episode": super::episode_name(episode_seq),
-        "actor": "person",
+        "actor": actor,
         "at": at,
         "items": items,
         "item_count": items.len(),
@@ -102,6 +104,7 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
     else {
         return false;
     };
+    let actor = super::event_actor(request);
     let Some(selection_id) = request.get("selection_id").and_then(Value::as_str) else {
         return false;
     };
@@ -127,6 +130,7 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                 &requested_items,
                 requested_bytes,
                 Outcome {
+                    actor,
                     reason: Some("episode_superseded"),
                     block_digest: None,
                 },
@@ -164,6 +168,7 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     &items,
                     requested_bytes,
                     Outcome {
+                        actor,
                         reason: Some(reason),
                         block_digest: None,
                     },
@@ -188,6 +193,7 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     &items,
                     requested_bytes,
                     Outcome {
+                        actor,
                         reason: Some("source_changed"),
                         block_digest: None,
                     },
@@ -207,6 +213,7 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     &items,
                     requested_bytes,
                     Outcome {
+                        actor,
                         reason: Some("too_large"),
                         block_digest: None,
                     },
@@ -226,6 +233,7 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     &items,
                     requested_bytes,
                     Outcome {
+                        actor,
                         reason: Some("already_applied"),
                         block_digest: None,
                     },
@@ -288,7 +296,7 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
         }
     }
     if !text_items.is_empty() {
-        let Some(block) = render_selected_block(&text_items, &at, latest_seq) else {
+        let Some(block) = render_selected_block(&text_items, &at, latest_seq, actor) else {
             let _ = write_event(
                 core,
                 &thread.id,
@@ -300,6 +308,7 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     &items,
                     requested_bytes,
                     Outcome {
+                        actor,
                         reason: Some("too_large"),
                         block_digest: None,
                     },
@@ -329,6 +338,7 @@ fn finish_selected_apply(core: &Core, thread: &Thread, context: &Option<String>)
     else {
         return;
     };
+    let actor = super::event_actor(request);
     let Some(selection_id) = request.get("selection_id").and_then(Value::as_str) else {
         return;
     };
@@ -373,6 +383,7 @@ fn finish_selected_apply(core: &Core, thread: &Thread, context: &Option<String>)
                 &entries,
                 requested_bytes,
                 Outcome {
+                    actor,
                     reason: Some("source_missing"),
                     block_digest: None,
                 },
@@ -410,6 +421,7 @@ fn finish_selected_apply(core: &Core, thread: &Thread, context: &Option<String>)
             &entries,
             bytes,
             Outcome {
+                actor,
                 reason: None,
                 block_digest: Some(&block_digest),
             },

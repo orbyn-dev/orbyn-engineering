@@ -2,14 +2,15 @@
 
 use orbyn_contracts::{
     AgUiEvent, CancelContextRestoreRequest, ContextRestoreCandidates, SelectContextRestoreRequest,
-    SessionContextRestore, Thread, ThreadEvent,
+    SessionContextRestore, ThreadEvent,
 };
 use serde_json::{Value, json};
 
+use super::target::{Target, resolve_own_target, resolve_target};
 use super::{
-    BLOCK_MAX_BYTES, CANDIDATES_MAX, Collected, ITEM_MAX_BYTES, SELECTION_MAX, block,
-    candidates_response, collect, episode_name, latest_completed_compaction, parse_episode,
-    read_state_for_episode, refuse, valid_selection_id,
+    ACTOR_PERSON, BLOCK_MAX_BYTES, CANDIDATES_MAX, Collected, ITEM_MAX_BYTES, SELECTION_MAX, block,
+    candidates_response, collect, episode_name, event_actor, parse_episode, read_state_for_episode,
+    refuse, valid_selection_id,
 };
 use crate::app::Core;
 use crate::crew::plan_restore;
@@ -17,111 +18,6 @@ use crate::error::{CoreError, Result};
 use crate::util::now;
 
 const EVENT: &str = super::EVENT;
-
-struct Target {
-    worker: Thread,
-    events: Vec<ThreadEvent>,
-    latest_seq: i64,
-}
-
-/// Validate the parent conversation, trusted project, known worker and latest completed
-/// compaction episode. Unknown/other-thread workers are `404`; no compaction and stale episodes
-/// are `409`; untrusted projects are `403`.
-fn resolve_target(
-    core: &Core,
-    thread_id: &str,
-    worker_id: &str,
-    episode: Option<&str>,
-) -> Result<Target> {
-    core.crew_preview_only()?;
-    if thread_id.trim().is_empty() || worker_id.trim().is_empty() {
-        return Err(CoreError::Invalid(
-            "thread_id and worker_thread_id are required".into(),
-        ));
-    }
-    let thread = core.store.thread(thread_id)?;
-    if thread.scratch
-        || thread.lifecycle.as_ref().is_some_and(|lifecycle| {
-            lifecycle.relation.is_some() || lifecycle.archived_at.is_some()
-        })
-    {
-        return Err(CoreError::Invalid(
-            "Open the parent conversation to restore recorded context.".into(),
-        ));
-    }
-    let project = core.store.project(&thread.project_id)?;
-    if !project.trusted {
-        return Err(refuse(
-            403,
-            "untrusted_project",
-            "Trust this project before restoring recorded context.",
-        ));
-    }
-    let worker = core
-        .store
-        .thread(worker_id)
-        .map_err(|_| CoreError::NotFound(format!("worker thread {worker_id}")))?;
-    if worker.project_id != thread.project_id {
-        return Err(CoreError::NotFound(format!(
-            "worker thread {worker_id} in this conversation"
-        )));
-    }
-    let bots = core.crew_thread_bots(thread_id)?.bots;
-    let linked_by_bot = bots
-        .iter()
-        .any(|bot| bot.worker_thread_id.as_deref() == Some(worker_id));
-    let linked_by_parent = worker
-        .lifecycle
-        .as_ref()
-        .and_then(|lifecycle| lifecycle.parent_thread_id.as_deref())
-        == Some(thread_id);
-    let linked_by_run = core
-        .store
-        .crew_task_for_worker(worker_id)
-        .ok()
-        .flatten()
-        .is_some_and(|(task, _)| {
-            core.store
-                .crew_run(&task.id)
-                .ok()
-                .flatten()
-                .is_some_and(|run| run.lead_thread_id == thread_id)
-        });
-    if !(linked_by_bot || linked_by_parent || linked_by_run) {
-        return Err(CoreError::NotFound(format!(
-            "worker thread {worker_id} in this conversation"
-        )));
-    }
-    let events = core.store.thread_event_tail(worker_id, 5_000)?;
-    let Some(latest_seq) = latest_completed_compaction(&events) else {
-        return Err(refuse(
-            409,
-            "restore_no_compaction",
-            "This worker has no completed context compaction to restore from.",
-        ));
-    };
-    if let Some(raw) = episode {
-        let Some(seq) = parse_episode(raw) else {
-            return Err(refuse(
-                422,
-                "restore_invalid_request",
-                "episode must be compaction:<seq> or an event sequence number.",
-            ));
-        };
-        if seq != latest_seq {
-            return Err(refuse(
-                409,
-                "restore_episode_superseded",
-                "A newer compaction episode has replaced this selection episode.",
-            ));
-        }
-    }
-    Ok(Target {
-        worker,
-        events,
-        latest_seq,
-    })
-}
 
 fn restore_value(row: &ThreadEvent) -> Option<&Value> {
     match &row.event {
@@ -184,6 +80,7 @@ pub(super) fn supersede_old_pending(
     let items = value.get("items").cloned().unwrap_or(json!([]));
     let count = items.as_array().map_or(0, Vec::len);
     let bytes = value.get("bytes").and_then(Value::as_u64).unwrap_or(0);
+    let actor = event_actor(value);
     let _ = core.store.note_thread_event(
         worker,
         EVENT,
@@ -192,7 +89,7 @@ pub(super) fn supersede_old_pending(
             "state": "superseded",
             "selection_id": selection_id,
             "episode": episode_name(episode),
-            "actor": "person",
+            "actor": actor,
             "at": now(),
             "items": items,
             "item_count": count,
@@ -218,6 +115,24 @@ impl Core {
         episode: Option<&str>,
     ) -> Result<ContextRestoreCandidates> {
         let target = resolve_target(self, thread_id, worker_id, episode)?;
+        self.candidates_in_target(worker_id, target)
+    }
+
+    /// A worker MCP tool's own candidate list: the caller's thread and latest completed episode.
+    pub(crate) fn context_restore_candidates_own(
+        &self,
+        worker_id: &str,
+        episode: Option<&str>,
+    ) -> Result<ContextRestoreCandidates> {
+        let target = resolve_own_target(self, worker_id, episode)?;
+        self.candidates_in_target(worker_id, target)
+    }
+
+    fn candidates_in_target(
+        &self,
+        worker_id: &str,
+        target: Target,
+    ) -> Result<ContextRestoreCandidates> {
         let collected = collect(
             self,
             &target.worker,
@@ -226,6 +141,20 @@ impl Core {
             &target.events,
         )?;
         Ok(candidates_response(worker_id, target.latest_seq, collected))
+    }
+
+    /// The worker's current episode name (`compaction:<seq>`), for a Chief or worker tool that
+    /// omits an episode and means the latest completed compaction.
+    pub(crate) fn context_restore_episode(
+        &self,
+        parent_thread_id: Option<&str>,
+        worker_id: &str,
+    ) -> Result<String> {
+        let target = match parent_thread_id {
+            Some(parent) => resolve_target(self, parent, worker_id, None)?,
+            None => resolve_own_target(self, worker_id, None)?,
+        };
+        Ok(episode_name(target.latest_seq))
     }
 
     /// `POST .../session/restore/select`: validate the explicit selection against the current
@@ -242,6 +171,49 @@ impl Core {
             &request.worker_thread_id,
             Some(&request.episode),
         )?;
+        self.select_in_target(target, request, ACTOR_PERSON)
+    }
+
+    /// A Chief Crew tool's selection: parent conversation + trusted project verified as for the
+    /// person routes; the event records `actor` (`chief`).
+    pub(crate) fn context_restore_select_as(
+        &self,
+        thread_id: &str,
+        request: &SelectContextRestoreRequest,
+        actor: &str,
+    ) -> Result<SessionContextRestore> {
+        let target = resolve_target(
+            self,
+            thread_id,
+            &request.worker_thread_id,
+            Some(&request.episode),
+        )?;
+        self.select_in_target(target, request, actor)
+    }
+
+    /// A worker MCP tool's own selection: the caller's thread and episode, recording `actor`
+    /// (`worker`); a request naming another thread is refused.
+    pub(crate) fn context_restore_select_own(
+        &self,
+        worker_id: &str,
+        request: &SelectContextRestoreRequest,
+        actor: &str,
+    ) -> Result<SessionContextRestore> {
+        if request.worker_thread_id != worker_id {
+            return Err(CoreError::NotFound(format!(
+                "worker thread {worker_id} in this conversation"
+            )));
+        }
+        let target = resolve_own_target(self, worker_id, Some(&request.episode))?;
+        self.select_in_target(target, request, actor)
+    }
+
+    fn select_in_target(
+        &self,
+        target: Target,
+        request: &SelectContextRestoreRequest,
+        actor: &str,
+    ) -> Result<SessionContextRestore> {
         let selection_id = valid_selection_id(&request.selection_id)?;
         if request.items.is_empty() || request.items.len() > SELECTION_MAX {
             return Err(refuse(
@@ -366,7 +338,8 @@ impl Core {
         let text_block = if text_items.is_empty() {
             None
         } else {
-            let Some(block) = block::render_selected_block(&text_items, &at, target.latest_seq)
+            let Some(block) =
+                block::render_selected_block(&text_items, &at, target.latest_seq, actor)
             else {
                 return Err(CoreError::Refused {
                     status: 422,
@@ -394,7 +367,7 @@ impl Core {
             "state": "requested",
             "selection_id": selection_id,
             "episode": episode_name(target.latest_seq),
-            "actor": "person",
+            "actor": actor,
             "at": at,
             "items": entries,
             "item_count": entries.len(),
@@ -418,6 +391,32 @@ impl Core {
             &request.worker_thread_id,
             Some(&request.episode),
         )?;
+        self.cancel_in_target(target, request, ACTOR_PERSON)
+    }
+
+    /// A Chief Crew tool's cancel: the parent conversation and trusted project are verified; the
+    /// cancellation event records `actor` (`chief`).
+    pub(crate) fn context_restore_cancel_as(
+        &self,
+        thread_id: &str,
+        request: &CancelContextRestoreRequest,
+        actor: &str,
+    ) -> Result<SessionContextRestore> {
+        let target = resolve_target(
+            self,
+            thread_id,
+            &request.worker_thread_id,
+            Some(&request.episode),
+        )?;
+        self.cancel_in_target(target, request, actor)
+    }
+
+    fn cancel_in_target(
+        &self,
+        target: Target,
+        request: &CancelContextRestoreRequest,
+        actor: &str,
+    ) -> Result<SessionContextRestore> {
         let selection_id = valid_selection_id(&request.selection_id)?;
         let events = self.store.thread_event_tail(&target.worker.id, 5_000)?;
         let Some(existing) = latest_for_selection(&events, target.latest_seq, &selection_id) else {
@@ -445,7 +444,7 @@ impl Core {
                         "state": "cancelled",
                         "selection_id": selection_id,
                         "episode": episode_name(target.latest_seq),
-                        "actor": "person",
+                        "actor": actor,
                         "at": now(),
                         "items": items,
                         "item_count": count,

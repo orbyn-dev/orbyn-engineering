@@ -28,11 +28,31 @@ mod apply;
 mod block;
 mod inject;
 mod select;
+mod target;
+mod tools;
+
+pub(crate) use tools::{
+    context_candidates_tool_spec, restore_context_chief_tool_spec, restore_context_worker_tool_spec,
+};
 
 pub(crate) use inject::{injected_context_restore, merge_restore, push_context_restore_sources};
 
 /// Service-attested audit/selection event on the worker thread.
 pub(crate) const EVENT: &str = "crew.context_restore";
+/// The three actors that may initiate a selection: the person (routes), the Chief (Crew tool)
+/// and the worker (own MCP tool).
+pub(crate) const ACTOR_PERSON: &str = "person";
+pub(crate) const ACTOR_CHIEF: &str = "chief";
+pub(crate) const ACTOR_WORKER: &str = "worker";
+
+/// The actor recorded on a `crew.context_restore` event; older events without one read `person`.
+pub(crate) fn event_actor(value: &Value) -> &str {
+    value
+        .get("actor")
+        .and_then(Value::as_str)
+        .filter(|actor| matches!(*actor, ACTOR_PERSON | ACTOR_CHIEF | ACTOR_WORKER))
+        .unwrap_or(ACTOR_PERSON)
+}
 /// Candidate list cap.
 pub(crate) const CANDIDATES_MAX: usize = 40;
 /// Selection item cap.
@@ -533,11 +553,7 @@ pub(super) fn read_state_for_episode(
         state: effective.to_owned(),
         episode,
         selection_id,
-        actor: value
-            .get("actor")
-            .and_then(Value::as_str)
-            .unwrap_or("person")
-            .to_owned(),
+        actor: event_actor(value).to_owned(),
         requested_at,
         applied_at: (effective == "applied")
             .then(|| value.get("at").and_then(Value::as_str).map(str::to_owned))

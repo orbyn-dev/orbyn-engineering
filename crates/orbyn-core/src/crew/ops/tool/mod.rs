@@ -19,6 +19,8 @@ pub const REPORT_TOOL: &str = "crew_report";
 pub const RESUME_TOOL: &str = "crew_resume";
 pub const STOP_TOOL: &str = "crew_stop";
 pub const RESTORE_PLAN_TOOL: &str = "crew_restore_plan";
+pub const RESTORE_CONTEXT_TOOL: &str = "crew_restore_context";
+pub const CONTEXT_CANDIDATES_TOOL: &str = "crew_context_candidates";
 
 /// Whether `name` is a Crew tool.
 pub fn is_tool(name: &str) -> bool {
@@ -31,6 +33,8 @@ pub fn is_tool(name: &str) -> bool {
         RESUME_TOOL,
         STOP_TOOL,
         RESTORE_PLAN_TOOL,
+        RESTORE_CONTEXT_TOOL,
+        CONTEXT_CANDIDATES_TOOL,
     ]
     .contains(&name)
         || crate::crew::LEASE_TOOLS.contains(&name)
@@ -201,6 +205,7 @@ pub(crate) fn tool_specs_for_thread(include_legacy_route: bool) -> Vec<Value> {
             },
         }),
     ]);
+    tools.push(crate::crew::channel_runner::context_restore::restore_context_chief_tool_spec());
     tools.extend(crate::crew::leases::specs());
     tools.extend(crate::crew::bus::specs());
     tools.extend(crate::crew::review::specs());
@@ -286,6 +291,8 @@ impl Core {
             RESUME_TOOL => self.crew_resume_tool(binding, args).await,
             STOP_TOOL => self.crew_stop_tool(binding, args).await,
             RESTORE_PLAN_TOOL => self.crew_restore_plan_tool(binding, args).await,
+            RESTORE_CONTEXT_TOOL => self.crew_restore_context_tool(binding, args).await,
+            CONTEXT_CANDIDATES_TOOL => self.crew_context_candidates_tool(binding, args).await,
             merge if crate::crew::MERGE_TOOLS.contains(&merge) => {
                 self.crew_merge_tool(binding, merge, args).await
             }
