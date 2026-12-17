@@ -419,6 +419,7 @@ impl Core {
         request: Option<&orbyn_contracts::CreateThread>,
     ) -> crate::error::Result<Option<ModelSelection>> {
         use crate::agents::selection;
+        use crate::error::CoreError;
 
         if self.configured_chief_provider(project_id)?.is_none() {
             return Ok(None);
