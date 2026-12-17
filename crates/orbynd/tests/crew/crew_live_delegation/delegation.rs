@@ -87,6 +87,7 @@ async fn crew_delegate_mcp_tool_dispatches_real_worker_and_enforces_depth_one() 
         }],
         max_parallel_bots: 4,
         turn_budget: 20,
+        chief_wake_ceiling: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),

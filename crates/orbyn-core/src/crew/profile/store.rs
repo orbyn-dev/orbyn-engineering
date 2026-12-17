@@ -156,6 +156,8 @@ impl ProjectCrewStore {
                 // including an explicit thread mode that happens to match today's default.
                 proposal.profile.work_mode = current.work_mode;
                 proposal.profile.default_thread_mode = current.default_thread_mode;
+                // Re-probing keeps the pinned or migrated consecutive Chief wake ceiling.
+                proposal.profile.chief_wake_ceiling = current.chief_wake_ceiling;
                 let next = proposal.profile.clone();
                 proposal_out = Some(proposal);
                 Ok((next, true))
@@ -243,6 +245,18 @@ impl ProjectCrewStore {
 
         self.store
             .update_project_crew_profile(project_id, actor, |current| {
+                // A legacy client that omits `chief_wake_ceiling` keeps the ceiling already
+                // pinned on the stored profile; supplying one replaces it and must be positive.
+                // Zero is never a sentinel.
+                profile.chief_wake_ceiling = match profile.chief_wake_ceiling {
+                    None => current.chief_wake_ceiling,
+                    Some(0) => {
+                        return Err(CoreError::Invalid(
+                            "chief_wake_ceiling must be at least 1".into(),
+                        ));
+                    }
+                    Some(value) => Some(value),
+                };
                 // Reject forbidden transitions like Unconfigured -> Stale or Proposed -> Stale.
                 if profile.state != current.state
                     && !matches!(

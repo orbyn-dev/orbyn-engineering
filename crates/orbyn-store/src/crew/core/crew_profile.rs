@@ -33,11 +33,15 @@ pub(super) fn parse_global_settings(raw: &str) -> Result<CrewGlobalSettings> {
 }
 
 pub(super) fn parse_project_profile(project_id: &str, raw: &str) -> Result<ProjectCrewProfile> {
-    serde_json::from_str::<ProjectCrewProfile>(raw).map_err(|err| {
+    let mut profile = serde_json::from_str::<ProjectCrewProfile>(raw).map_err(|err| {
         CoreError::StoredDataDamaged(format!(
             "corrupted crew_profile JSON for project '{project_id}': {err}"
         ))
-    })
+    })?;
+    // Resolve a legacy record once on decode: reads return the old effective cap
+    // (`turn_budget` when above zero, else 20) without rewriting the stored JSON.
+    profile.chief_wake_ceiling = Some(profile.effective_chief_wake_ceiling());
+    Ok(profile)
 }
 
 impl Store {
@@ -193,6 +197,7 @@ impl Store {
                         "stale_reasons_count": profile.stale_reasons.len(),
                         "max_parallel_bots": profile.max_parallel_bots,
                         "turn_budget": profile.turn_budget,
+                        "chief_wake_ceiling": profile.chief_wake_ceiling,
                         "max_depth": profile.max_depth,
                         "selections_pruned": selections_pruned,
                     }),
@@ -254,6 +259,7 @@ impl Store {
                             "stale_reasons_count": next.stale_reasons.len(),
                             "max_parallel_bots": next.max_parallel_bots,
                             "turn_budget": next.turn_budget,
+                            "chief_wake_ceiling": next.chief_wake_ceiling,
                             "max_depth": next.max_depth,
                             "selections_pruned": selections_pruned,
                         }),

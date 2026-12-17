@@ -39,6 +39,7 @@ fn save_roster(w: &World, project: &str, max_parallel_bots: u32) {
         work_mode: CrewWorkMode::Isolated,
         max_parallel_bots,
         turn_budget: 20,
+        chief_wake_ceiling: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),

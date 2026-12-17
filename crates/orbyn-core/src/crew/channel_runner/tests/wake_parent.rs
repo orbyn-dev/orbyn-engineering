@@ -4,8 +4,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use orbyn_contracts::{
     AuthState, BotEffort, CrewBotRole, DelegationOrigin, EngineCapabilities, EngineTier,
-    PermissionMode, RunState, UpdateThread,
+    PermissionMode, ProjectCrewProfile, ProjectCrewProfileState, RunState, UpdateThread,
 };
+use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -360,6 +361,138 @@ async fn team_channel_parent_crew_note_is_judged_by_work_while_human_turn_still_
             .is_some_and(|m| m.starts_with("No reply")),
         "{ended:?}"
     );
+
+    core.runs.shutdown().await;
+}
+
+fn project_for(core: &Arc<Core>) -> String {
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: "/project",
+            name: "project",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "test").unwrap();
+    project.id
+}
+
+async fn save_wake_profile(
+    core: &Arc<Core>,
+    project_id: &str,
+    turn_budget: u32,
+    chief_wake_ceiling: Option<u32>,
+) -> ProjectCrewProfile {
+    let mut profile = test_profile(project_id, test_bot(BotEffort::Default));
+    profile.turn_budget = turn_budget;
+    profile.chief_wake_ceiling = chief_wake_ceiling;
+    core.crew_save_project_profile(project_id, profile)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn project_wake_cap_reads_chief_ceiling_independently_of_turn_budget() {
+    let dir = TempDir::new();
+    let core = stub_core(&dir, Vec::new());
+    let project_id = project_for(&core);
+
+    // A ceiling below the turn window caps wakes.
+    let low_ceiling = save_wake_profile(&core, &project_id, 20, Some(1)).await;
+    assert_eq!(low_ceiling.turn_budget, 20);
+    assert_eq!(low_ceiling.chief_wake_ceiling, Some(1));
+    assert_eq!(core.max_consecutive_wakes_for_project(&project_id), 1);
+
+    // A turn window below the ceiling never lowers the wake cap.
+    let low_window = save_wake_profile(&core, &project_id, 1, Some(20)).await;
+    assert_eq!(low_window.turn_budget, 1);
+    assert_eq!(low_window.chief_wake_ceiling, Some(20));
+    assert_eq!(core.max_consecutive_wakes_for_project(&project_id), 20);
+
+    // Changing the bot turn window with the field omitted leaves the cap unchanged.
+    let edited = save_wake_profile(&core, &project_id, 50, None).await;
+    assert_eq!(edited.turn_budget, 50);
+    assert_eq!(edited.chief_wake_ceiling, Some(20));
+    assert_eq!(core.max_consecutive_wakes_for_project(&project_id), 20);
+
+    // Zero is rejected and does not disturb the pinned ceiling.
+    let mut zero = test_profile(&project_id, test_bot(BotEffort::Default));
+    zero.chief_wake_ceiling = Some(0);
+    let error = core
+        .crew_save_project_profile(&project_id, zero)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("chief_wake_ceiling must be at least 1"),
+        "{error}"
+    );
+    assert_eq!(core.max_consecutive_wakes_for_project(&project_id), 20);
+
+    core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn legacy_profile_get_and_wake_cap_use_migrated_ceiling_and_save_pins_it() {
+    let dir = TempDir::new();
+    let core = stub_core(&dir, Vec::new());
+    let project_id = project_for(&core);
+    let legacy: ProjectCrewProfile = serde_json::from_value(json!({
+        "project_id": project_id.clone(),
+        "state": "ready",
+        "roster": [{
+            "id": "builder",
+            "name": "Builder",
+            "role": "builder",
+            "face_shape": "squircle",
+            "face_color": "#4F8EF7",
+            "provider": "alpha",
+            "model": "default",
+            "effort": "medium",
+            "enabled": true
+        }],
+        "max_parallel_bots": 4,
+        "turn_budget": 40,
+        "cleanup_worktrees": true,
+        "max_depth": 1
+    }))
+    .unwrap();
+    assert_eq!(legacy.chief_wake_ceiling, None);
+    core.store
+        .save_project_crew_profile(&legacy, "test")
+        .unwrap();
+
+    let profile = core.crew_project_profile(&project_id).await.unwrap();
+    assert_eq!(profile.state, ProjectCrewProfileState::Ready);
+    assert_eq!(profile.turn_budget, 40);
+    assert_eq!(profile.chief_wake_ceiling, Some(40));
+    assert_eq!(core.max_consecutive_wakes_for_project(&project_id), 40);
+
+    // Saving a changed bot window with the field omitted keeps the pinned ceiling of 40.
+    let saved = save_wake_profile(&core, &project_id, 10, None).await;
+    assert_eq!(saved.turn_budget, 10);
+    assert_eq!(saved.chief_wake_ceiling, Some(40));
+    assert_eq!(core.max_consecutive_wakes_for_project(&project_id), 40);
+
+    core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn new_profile_saved_without_ceiling_pins_independent_default_twenty() {
+    let dir = TempDir::new();
+    let core = stub_core(&dir, Vec::new());
+    let project_id = project_for(&core);
+
+    let saved = save_wake_profile(&core, &project_id, 10, None).await;
+    assert_eq!(saved.turn_budget, 10);
+    assert_eq!(saved.chief_wake_ceiling, Some(20));
+    let profile = core.crew_project_profile(&project_id).await.unwrap();
+    assert_eq!(profile.chief_wake_ceiling, Some(20));
+    assert_eq!(core.max_consecutive_wakes_for_project(&project_id), 20);
 
     core.runs.shutdown().await;
 }

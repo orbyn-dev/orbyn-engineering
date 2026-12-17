@@ -3,8 +3,8 @@ use std::path::Path;
 
 use orbyn_contracts::{
     BotEffort, BotFaceShape, CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewGlobalSettings,
-    CrewWorkMode, EngineModels, EngineStatus, ProjectCrewProfile, ProjectCrewProfileState,
-    SetupProbeProposal,
+    CrewWorkMode, DEFAULT_CHIEF_WAKE_CEILING, EngineModels, EngineStatus, ProjectCrewProfile,
+    ProjectCrewProfileState, SetupProbeProposal,
 };
 use serde_json::Value;
 
@@ -263,6 +263,7 @@ impl SetupProber {
             roster,
             max_parallel_bots: defaults.max_parallel_bots.max(1),
             turn_budget: defaults.turn_budget.max(1),
+            chief_wake_ceiling: Some(DEFAULT_CHIEF_WAKE_CEILING),
             cleanup_worktrees: defaults.cleanup_worktrees,
             max_depth: CREW_MAX_DEPTH,
             checks: detected_checks.clone(),

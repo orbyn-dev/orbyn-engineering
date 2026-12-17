@@ -64,6 +64,7 @@ async fn channel_bot_autopilot_approves_in_lease_writes_and_checks_and_denies_ou
         work_mode: CrewWorkMode::Isolated,
         max_parallel_bots: 2,
         turn_budget: 20,
+        chief_wake_ceiling: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: vec!["cargo test -p orbyn-core".into()],

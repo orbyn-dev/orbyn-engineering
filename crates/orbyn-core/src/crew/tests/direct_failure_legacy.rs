@@ -38,6 +38,7 @@ fn save_profile(w: &World, project: &str) {
         work_mode: CrewWorkMode::Isolated,
         max_parallel_bots: 1,
         turn_budget: 20,
+        chief_wake_ceiling: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),
