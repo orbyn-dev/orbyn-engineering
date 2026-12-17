@@ -592,4 +592,9 @@ async fn agents_aggregate_effective_local_request_rows_by_bot() {
             .join("\n"),
         "Per-agent totals cover effective local request rows only; aggregated local history, stored run usage without request rows, and account statements are not attributed to an agent.\n2 request rows already counted under a parent, local history, or account billing are not added to any agent."
     );
+    let report = service.json("/api/usage").await;
+    let engines = report["engines"].as_array().unwrap();
+    let report_tokens: u64 = engines.iter().map(engine_tokens).sum();
+    let agent_tokens: u64 = rows.iter().map(|r| r["tokens"].as_u64().unwrap()).sum();
+    assert_eq!((agent_tokens, report_tokens), (4760, 5960));
 }

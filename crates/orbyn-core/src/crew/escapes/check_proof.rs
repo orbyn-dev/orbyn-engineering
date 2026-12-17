@@ -557,11 +557,7 @@ mod tests {
         assert_eq!(go(read.clone(), false).await, Some(true));
         assert_eq!(go(read, true).await, Some(false));
         // Another process's command line and environment are unreadable.
-        let other = std::process::Command::new("/bin/sh")
-            .args(["-c", "sleep 60; true", "orbyn-proof-probe-hunter2"])
-            .env("ORBYN_PROOF_PROBE", "hunter2")
-            .spawn()
-            .unwrap();
+        let other = crate::testing::spawn_proof_probe();
         #[cfg(target_os = "macos")]
         let spy = format!(
             "/bin/ps -o command= -p {} | /usr/bin/grep -q hunter2",
@@ -583,9 +579,7 @@ mod tests {
             let spy_env = format!("/bin/ps eww -p {} | /usr/bin/grep -q hunter2", other.id());
             assert_eq!(go(spy_env, true).await, Some(false));
         }
-        let mut other = other;
-        let _ = other.kill();
-        let _ = other.wait();
+        crate::testing::stop_proof_probe(other);
         // Writes: not the shared temporary folder, not the data folder, not the person's home; yes its own folders and /dev/null.
         #[cfg(target_os = "macos")]
         let shared = std::path::PathBuf::from(format!(
