@@ -36,6 +36,22 @@ pub use text_generators::*;
 pub use usage::*;
 
 wire! {
+/// The account-billing read behind an engine's `billed_cents` (Cursor: the account dashboard's
+/// event read). The window is the read's own coverage, not the report's selected window.
+pub struct EngineBilledRead {
+    /// First instant the read covered, inclusive (RFC 3339, UTC).
+    pub since: String,
+    /// Last instant the read covered, inclusive (RFC 3339, UTC).
+    pub until: String,
+    /// When the core made the read (RFC 3339, UTC).
+    pub fetched_at: String,
+    /// True only when the read covers the report's selected window; false means the account
+    /// statement is partial, so its events (including a zero) are not a complete total.
+    pub complete: bool,
+}
+}
+
+wire! {
 /// One agent's (Crew bot's) totals across effective local request rows. `agent` is the Crew
 /// bot label/id from request rows or the worker's Crew run; `None` is the unattributed bucket
 /// (no bot identity), which is never folded into a bot.
@@ -93,5 +109,24 @@ pub struct AgentUsagePage {
     pub agents: Vec<AgentUsage>,
     #[serde(default)]
     pub coverage: Vec<String>,
+}
+}
+wire! {
+/// How far one engine's history scan has got.
+pub struct EngineScanProgress {
+    pub engine: String,
+    /// Files counted so far, read or skipped.
+    pub files_done: u32,
+    /// Files found. 0 until the engine's files are listed, and for an engine with no history.
+    pub files_total: u32,
+}
+}
+
+wire! {
+/// `GET /api/usage/scan`: the scan behind the usage read, while it runs.
+pub struct UsageScanProgress {
+    pub running: bool,
+    /// Every scanned engine, in the report's order. After a scan, done equals total.
+    pub engines: Vec<EngineScanProgress>,
 }
 }

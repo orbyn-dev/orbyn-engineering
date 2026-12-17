@@ -1,6 +1,6 @@
 import type { UsageReport } from "../../api/types";
 import { usageTotals, type UsageDays, type UsageMetric } from "./usageModel";
-import { costByCurrency, formatClock, formatCost, formatWindow, formatCount } from "./usageReadings";
+import { costByCurrency, formatClock, formatCost, formatWindow, formatCount, formatReadWindow } from "./usageReadings";
 import { ReadingTag } from "./UsageParts";
 
 function ReadingCard({ label, value, note }: { label: string; value: string; note: string }) {
@@ -15,7 +15,9 @@ function ReadingCard({ label, value, note }: { label: string; value: string; not
 
 /**
  * Account statement reading (usage-billing): the provider's reported charges for the selected
- * window, kept separate from local estimates. Organization reporting is optional, separately
+ * window, kept separate from local estimates. Cursor's account read has its own window
+ * (`billed_read`); a read that does not cover the selected window is partial and never shown
+ * as a complete total or a complete zero. Organization reporting is optional, separately
  * authorized and not connected; no organization total, unmatched row or delayed row is claimed.
  */
 export function UsageBilling({
@@ -39,19 +41,38 @@ export function UsageBilling({
   const currencies = costByCurrency(models);
   const primary = currencies.find((entry) => entry.estimated !== null || entry.reported !== null) ?? currencies[0];
   const currency = primary?.currency ?? "USD";
-  const billed = engines.filter((engine) => typeof engine.billed_cents === "number" && engine.billed_cents >= 0);
+  const billed = engines.filter((engine) => typeof engine.billed_cents === "number" || engine.billed_read != null);
   const billedCents = billed.reduce((sum, engine) => sum + (engine.billed_cents ?? 0), 0);
+  const read = billed.map((engine) => engine.billed_read).find((entry) => entry != null) ?? null;
+  const readWindow = read ? formatReadWindow(read.since, read.until) : null;
+  const partial = billed.some((engine) => engine.billed_read?.complete === false);
+  const selectedWindow = formatWindow(days, now);
+  const statementValue =
+    billed.length === 0 ? "Not connected" : partial && billedCents === 0 ? "Partial read" : formatCost(billedCents / 100, "USD");
+  const statementNote =
+    billed.length === 0
+      ? "No account statement in this window; organization reporting is not connected"
+      : partial
+        ? billedCents === 0
+          ? `No reported events in the account read window (${readWindow}); a complete zero is not claimed`
+          : `Partial read (${readWindow}); reported events known so far; never added to local estimates`
+        : "Provider-reported charges in this window; never added to local estimates";
+  const readSentence = read
+    ? partial
+      ? ` Account read covers ${readWindow} and does not cover the full selected window, so reported events are partial.`
+      : ` Account read covers ${readWindow}.`
+    : "";
   const localCost = primary?.reported ?? primary?.estimated ?? null;
   const localKind = primary?.reported !== null && primary?.reported !== undefined ? "reported" : "estimated";
 
   return (
     <div className="usage-reading">
       <div className="usage-summary-strip">
-        <span>Account statement <b>{billed.length > 0 ? "Reported events" : "Not connected"}</b></span>
-        <span>Local window <b>{formatWindow(days, now)}</b></span>
+        <span>Account statement <b>{billed.length === 0 ? "Not connected" : partial ? "Partial read" : "Reported events"}</b></span>
+        <span>Local window <b>{selectedWindow}</b></span>
         <span>Last refresh <b>{formatClock(report.scanned_at)}</b></span>
       </div>
-      <p className="usage-reading-sub">Account billing is the provider’s own reported charges for the selected window. It is separate from local estimates and is never added to them. Organization reporting is not connected.</p>
+      <p className="usage-reading-sub">Account billing is the provider’s own reported charges for the selected window. It is separate from local estimates and is never added to them.{readSentence} Organization reporting is not connected.</p>
       <div className="usage-reading-grid">
         <ReadingCard
           label="Local measured"
@@ -60,8 +81,8 @@ export function UsageBilling({
         />
         <ReadingCard
           label="Account billing"
-          value={billed.length > 0 ? formatCost(billedCents / 100, "USD") : "Not connected"}
-          note={billed.length > 0 ? "Provider-reported charges in this window; never added to local estimates" : "No account statement in this window; organization reporting is not connected"}
+          value={statementValue}
+          note={statementNote}
         />
       </div>
       <table className="usage-table usage-data-table">
@@ -75,13 +96,28 @@ export function UsageBilling({
             <td>From this device, local history and imported devices. {localKind === "reported" ? "Provider-reported charges replace the estimate for those requests." : "Estimated from the rate card; no reported charge in this window."}</td>
           </tr>
           {billed.length > 0 ? (
-            billed.map((engine) => (
-              <tr key={engine.engine}>
-                <td><b>{nameOf(engine.engine)} account statement</b></td>
-                <td><b>{formatCost((engine.billed_cents ?? 0) / 100, "USD")}</b></td>
-                <td><ReadingTag tone="reported">Reported</ReadingTag> Provider-reported charges in this window; shown separately and never added to local estimates.</td>
-              </tr>
-            ))
+            billed.map((engine) => {
+              const engineRead = engine.billed_read;
+              const enginePartial = engineRead?.complete === false;
+              const engineCents = engine.billed_cents ?? 0;
+              if (enginePartial) {
+                const engineWindow = engineRead ? formatReadWindow(engineRead.since, engineRead.until) : selectedWindow;
+                return (
+                  <tr key={engine.engine}>
+                    <td><b>{nameOf(engine.engine)} account statement (partial)</b></td>
+                    <td><b>{engineCents > 0 ? formatCost(engineCents / 100, "USD") : "Not complete"}</b></td>
+                    <td><ReadingTag tone="unknown">Partial</ReadingTag> Read {engineWindow}; selected window {selectedWindow}. Reported events are partial and never added to local estimates.</td>
+                  </tr>
+                );
+              }
+              return (
+                <tr key={engine.engine}>
+                  <td><b>{nameOf(engine.engine)} account statement</b></td>
+                  <td><b>{formatCost(engineCents / 100, "USD")}</b></td>
+                  <td><ReadingTag tone="reported">Reported</ReadingTag> Provider-reported charges in this window; shown separately and never added to local estimates.</td>
+                </tr>
+              );
+            })
           ) : (
             <tr>
               <td><b>Account statement</b></td>
