@@ -423,6 +423,12 @@
 .pw-connections,
 .pw-models,
 .pw-usage,
+.pw-ownership-shared,
+.pw-ownership-readonly,
+.pw-ownership-fallback,
+.pw-ownership-isolated,
+.pw-ownership-lock,
+.pw-ownership-note,
 .providers-view {
   min-width: 0;
 }
