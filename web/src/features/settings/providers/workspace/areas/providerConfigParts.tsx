@@ -164,7 +164,8 @@ export function configOwnershipOf(view: ProviderConfigView, isCodex: boolean): C
   const raw = view as ConfigOwnershipView;
   const shared = typeof raw.shared === "boolean" ? raw.shared : undefined;
   const locksUnknown = raw.locks_unknown === true;
-  const readOnly = raw.read_only === true || locksUnknown;
+  // Only Codex B2 fields make the view read-only; Claude's existing locks_unknown editor behaviour stays unchanged.
+  const readOnly = isCodex && (raw.read_only === true || locksUnknown);
   const notes = Array.isArray(view.notes) ? view.notes.filter((note): note is string => typeof note === "string" && note.trim() !== "") : [];
   const unreadable = plain(nonEmpty(raw.read_only_reason));
   const warningRaw = plain(nonEmpty(raw.shared_warning));
