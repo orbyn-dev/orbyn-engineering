@@ -20,6 +20,7 @@
 mod access;
 mod builder;
 mod contract;
+mod lifecycle;
 mod registry;
 
 #[cfg(test)]
