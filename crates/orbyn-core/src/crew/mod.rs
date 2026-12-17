@@ -38,6 +38,7 @@ pub mod rerun;
 mod review;
 pub mod routines;
 mod routing;
+pub(crate) mod scope_hints;
 mod session_view;
 pub mod skills;
 mod start;

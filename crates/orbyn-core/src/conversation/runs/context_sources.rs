@@ -512,6 +512,7 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
         "instructions": {
             "state": state,
             "last_complete": last_complete,
+            "scope_hints": input.scope_hints,
             "added": added,
             "changed": changed,
             "removed": removed,

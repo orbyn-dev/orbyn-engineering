@@ -34,6 +34,7 @@ mod restore;
 mod restore_bounds;
 mod review;
 mod routing;
+mod scope_hints;
 mod selection_wiring;
 mod session_view;
 mod support;

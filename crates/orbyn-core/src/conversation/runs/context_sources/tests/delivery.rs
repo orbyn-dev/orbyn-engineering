@@ -50,6 +50,11 @@ fn injected_instruction_evidence_is_included_by_orbyn_and_budget_omissions_are_l
         names(&event["instructions"]["added"]),
         ["AGENTS.md", "src/AGENTS.md"]
     );
+    assert_eq!(
+        event["instructions"]["scope_hints"],
+        serde_json::json!(["src/file.rs"]),
+        "the exact hint list used for discovery is recorded"
+    );
     assert!(!event.to_string().contains("root rule"));
     assert!(!event.to_string().contains("nested rule"));
 
