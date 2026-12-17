@@ -327,9 +327,11 @@ jobs:
             runner: windows-11-arm
     env:
       ORBYN_TARGET: ${{ matrix.target }}
-      # Reproducible app binaries and packages: a fixed revision and timestamp; /Brepro makes
-      # PE timestamps and PDB GUIDs content hashes. NSIS reads SOURCE_DATE_EPOCH. The job
-      # RUSTFLAGS replace desktop/src-tauri/.cargo/config.toml, so keep +crt-static here.
+      # Reproducible app binaries and archives: a fixed revision and timestamp; /Brepro makes
+      # PE timestamps and PDB GUIDs content hashes. The job RUSTFLAGS replace
+      # desktop/src-tauri/.cargo/config.toml, so keep +crt-static here. NSIS does not read
+      # SOURCE_DATE_EPOCH when compiling installers (see the hook comment); installer bytes
+      # remain a known residual.
       ORBYN_SOURCE_REVISION: ${{ github.sha }}
       SOURCE_DATE_EPOCH: "315532800"
       RUSTFLAGS: "-C link-arg=/Brepro -C target-feature=+crt-static"

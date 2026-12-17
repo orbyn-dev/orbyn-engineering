@@ -78,6 +78,11 @@ test("the release workflow pins app binaries and packaging metadata for two same
   const hookPath = join(root, "desktop", "src-tauri", hookRel);
   assert.ok(existsSync(hookPath), "installerHooks must resolve under desktop/src-tauri/: " + hookRel);
   assert.ok(readFileSync(hookPath, "utf8").includes("SetDateSave off"), "NSIS does not embed input mtimes");
+  assert.ok(
+    readFileSync(hookPath, "utf8").includes("SOURCE_DATE_EPOCH is only used when building NSIS itself"),
+    "the hook documents that NSIS does not read SOURCE_DATE_EPOCH when compiling installers",
+  );
+  assert.ok(release.includes("NSIS does not read"), "the workflow does not claim SOURCE_DATE_EPOCH pins NSIS installers");
   assert.equal(
     (release.match(/ORBYN_SOURCE_REVISION: \$\{\{ github\.sha \}\}/g) ?? []).length,
     2,
