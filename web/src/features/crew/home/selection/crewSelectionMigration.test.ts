@@ -1,11 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { EngineModels } from "../../../../api/types";
+import type { BotSelectionView } from "../../../../generated/BotSelectionView";
 import type { CrewRoleConfig } from "../crewProfileTypes";
+import * as channel from "../crewChannelApi";
 import {
   SELECTION_RECORD_VERSION,
   migrateLegacyRoleSelection,
   migrateLegacySelection,
 } from "./crewSelectionMigration";
+import { useLegacySelectionMigration } from "./useLegacySelectionMigration";
 
 describe("versioned Crew selection record migration", () => {
   const catalogFor = (engine: string, values: Array<[string, string]>): EngineModels => ({
@@ -196,5 +200,54 @@ describe("safe legacy role migration", () => {
         codex,
       ),
     ).toBeNull();
+  });
+
+  it("waits until enabled and writes a migrated role once per catalog", async () => {
+    const legacy: BotSelectionView = {
+      record: null,
+      resolved: {
+        provider: "codex",
+        model: "model-1",
+        effort: "xhigh",
+        options: {},
+        ambiguous: false,
+        from_record: false,
+      },
+    };
+    const put = vi.spyOn(channel, "putBotSelection").mockImplementation(
+      async (_project, _botId, selection) => ({
+        record: selection,
+        resolved: {
+          provider: selection.provider,
+          model: selection.model,
+          effort: selection.effort?.id,
+          options: selection.options ?? {},
+          ambiguous: false,
+          from_record: true,
+        },
+      }),
+    );
+    const update = vi.fn();
+    const { rerender } = renderHook(
+      ({ enabled }) =>
+        useLegacySelectionMigration(
+          "p-app",
+          [role()],
+          { codex },
+          { build: legacy },
+          update,
+          () => true,
+          enabled,
+        ),
+      { initialProps: { enabled: false } },
+    );
+    await Promise.resolve();
+    expect(put).not.toHaveBeenCalled();
+    rerender({ enabled: true });
+    await waitFor(() => expect(put).toHaveBeenCalledOnce());
+    expect(update).toHaveBeenCalledOnce();
+    rerender({ enabled: true });
+    await Promise.resolve();
+    expect(put).toHaveBeenCalledOnce();
   });
 });

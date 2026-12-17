@@ -182,7 +182,7 @@ function CrewProjectSetupForm({
   const selection = useCrewSelection(effectiveProjectId, roleIdsKey, (id) =>
     getBotSelection(effectiveProjectId, id),
   );
-  useLegacySelectionMigration(effectiveProjectId, draft.roles, byEngine, selection.views, selection.updateView, selection.isCurrentScope);
+  useLegacySelectionMigration(effectiveProjectId, draft.roles, byEngine, selection.views, selection.updateView, selection.isCurrentScope, loading === "ready" && !probing && !userEditedRef.current);
   const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
 
   useEffect(() => {

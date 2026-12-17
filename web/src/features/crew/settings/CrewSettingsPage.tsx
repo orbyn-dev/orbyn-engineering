@@ -78,6 +78,7 @@ export function CrewSettingsPage() {
   const projectsList = useMemo(() => (rawProjects ?? []).filter((project) => !project.library && !project.scratch), [rawProjects]);
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
+  const [loaded, setLoaded] = useState(false);
   const selectedProject = useMemo(() => projectsList.find((project) => project.id === selectedProjectId) ?? null, [projectsList, selectedProjectId]);
   const isProjectScope = selectedProject !== null;
   const projectIdsKey = useMemo(() => projectsList.map((project) => project.id).join(","), [projectsList]);
@@ -85,11 +86,13 @@ export function CrewSettingsPage() {
   useEffect(() => {
     const ids = projectIdsKey ? projectIdsKey.split(",") : [];
     const abort = new AbortController();
+    setLoaded(false);
     void (async () => {
       // Project roles fall back to the global defaults. Load those before starting the queue.
       await hydrateGlobal(abort.signal);
       if (abort.signal.aborted) return;
       await readProjects(ids, (id) => hydrateProject(id, abort.signal), abort.signal);
+      if (!abort.signal.aborted) setLoaded(true);
     })();
     return () => abort.abort();
   }, [projectIdsKey, hydrateGlobal, hydrateProject]);
@@ -120,6 +123,7 @@ export function CrewSettingsPage() {
     selection.views,
     selection.updateView,
     selection.isCurrentScope,
+    loaded,
   );
   const maxParallelBots = hasProjectOverride && scopedProfile ? scopedProfile.maxParallelBots : global.maxParallelBots;
   const activeDefaultThreadMode: CrewThreadMode =

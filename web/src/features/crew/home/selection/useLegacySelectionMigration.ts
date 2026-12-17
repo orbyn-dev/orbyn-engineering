@@ -21,12 +21,14 @@ export function useLegacySelectionMigration(
   views: Readonly<Record<string, BotSelectionView>>,
   updateView: (expectedScope: string, id: string, view: BotSelectionView) => void,
   isCurrentScope: (expectedScope: string) => boolean,
+  enabled = true,
 ): void {
   const attempted = useRef(new Set<string>());
   const updateRef = useRef(updateView);
   updateRef.current = updateView;
 
   useEffect(() => {
+    if (!enabled) return;
     for (const role of roles) {
       const view = views[role.id];
       if (!view || view.record !== null || view.resolved.from_record || view.resolved.ambiguous) continue;
@@ -51,5 +53,5 @@ export function useLegacySelectionMigration(
           // Leave the legacy view in place; normal selection validation still guards every save.
         });
     }
-  }, [scope, roles, byEngine, views, isCurrentScope]);
+  }, [scope, roles, byEngine, views, isCurrentScope, enabled]);
 }
