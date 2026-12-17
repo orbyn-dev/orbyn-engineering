@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockApi, type MockApi } from "../../../../../../mock/api.ts";
@@ -8,11 +8,16 @@ import { RestoreContextDialog } from "../RestoreContextDialog";
 
 let api: MockApi;
 let selectOverride: ((body: unknown) => Response | null) | null;
+let candidatesOverride: (() => Response | null) | null;
 
 function installFetch() {
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    if (method === "GET" && input.includes("/session/restore/candidates") && candidatesOverride) {
+      const overridden = candidatesOverride();
+      if (overridden) return overridden;
+    }
     if (method === "POST" && input.endsWith("/session/restore/select") && selectOverride) {
       const overridden = selectOverride(body);
       if (overridden) return overridden;
@@ -30,6 +35,7 @@ beforeEach(() => {
   api = createMockApi({ stepMs: 0 });
   api.reset("crew-restore-context");
   selectOverride = null;
+  candidatesOverride = null;
   installFetch();
 });
 
@@ -204,6 +210,90 @@ describe("K9-a Restore context dialog", () => {
     expect(screen.getByRole("button", { name: "Confirm restore" })).toBeInTheDocument();
     expect(screen.queryByText(/^Pending ·/)).toBeNull();
     expect(targetWorker().context_restore).toBeUndefined();
+  });
+
+  it("links the trigger, dialog description, and disabled too_large reason for assistive tech", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<RestoreContextAction threadId="t-done" worker={targetWorker()} trusted onChanged={() => {}} />);
+    const trigger = await screen.findByRole("button", { name: "Restore context…" });
+    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    const controls = trigger.getAttribute("aria-controls");
+    expect(controls).toBeTruthy();
+    await user.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Restore recorded context" });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(dialog).toHaveAttribute("id", controls);
+    // Initial deterministic focus stays on the header Close.
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
+
+    await screen.findByRole("checkbox", { name: "Select Assistant message message:m-restore-assistant-1" });
+    const describedBy = dialog.getAttribute("aria-describedby") ?? "";
+    const description = describedBy.split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+    expect(description).toContain("Only Orbyn's recorded local copies can be restored");
+    expect(description).toContain("Recorded-only: nothing here is read from provider history");
+    expect(description).toContain("1 secret-bearing item is not restorable.");
+
+    const too = screen.getByRole("checkbox", { name: /Unavailable Tool result tool:call-3/ });
+    expect(too).toBeDisabled();
+    const reasonId = too.getAttribute("aria-describedby");
+    expect(reasonId).toBeTruthy();
+    expect(document.getElementById(reasonId ?? "")?.textContent).toContain("Omitted · item is 5,120 bytes; the limit is 4,096 bytes. Nothing was trimmed.");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("focuses the state heading and announces Pending, Cancelled and Applied without using alerts", async () => {
+    const user = userEvent.setup();
+    render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={null} onClose={() => {}} />);
+    await user.click(await screen.findByRole("checkbox", { name: "Select Assistant message message:m-restore-assistant-1" }));
+    await user.click(screen.getByRole("checkbox", { name: "Select Decision decision:d-restore-1" }));
+    await user.click(screen.getByRole("button", { name: "Confirm restore" }));
+    const pendingHeading = await screen.findByRole("heading", { name: "Pending" });
+    expect(pendingHeading).toHaveAttribute("tabindex", "-1");
+    expect(document.activeElement).toBe(pendingHeading);
+    const pendingStatus = screen.getByRole("status");
+    expect(pendingStatus).toHaveAttribute("aria-live", "polite");
+    expect(pendingStatus).toHaveTextContent(/Pending/);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Cancel selection" }));
+    const cancelledHeading = await screen.findByRole("heading", { name: "Cancelled" });
+    expect(document.activeElement).toBe(cancelledHeading);
+    expect(screen.getByRole("status")).toHaveTextContent(/Cancelled/);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    cleanup();
+    api.reset("crew-restore-context-applied");
+    render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={restoreSummaryOf(targetWorker())} onClose={() => {}} />);
+    expect(screen.getByRole("heading", { name: "Applied" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/Applied/);
+    expect(document.activeElement).toBe(screen.getAllByRole("button", { name: "Close" })[0]);
+  });
+
+  it("keeps alert semantics and restores focus inside the dialog after Retry while an error persists and after it recovers", async () => {
+    const user = userEvent.setup();
+    const failure = () => new Response(JSON.stringify({ code: "restore_candidates_unavailable", message: "Couldn’t read recorded items. Try again." }), { status: 500, headers: { "content-type": "application/json" } });
+    candidatesOverride = failure;
+    render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={null} onClose={() => {}} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveAttribute("data-restore-error", "load");
+    expect(alert).toHaveTextContent("Couldn’t read recorded items. Try again.");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }));
+
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    const failedAgain = await screen.findByRole("alert");
+    expect(failedAgain).toHaveAttribute("data-restore-error", "load");
+    await waitFor(() => expect(document.activeElement).toBe(failedAgain));
+    expect(failedAgain.contains(document.activeElement) || document.activeElement === failedAgain).toBe(true);
+
+    candidatesOverride = null;
+    await user.click(within(failedAgain).getByRole("button", { name: "Retry" }));
+    await screen.findByRole("checkbox", { name: "Select Assistant message message:m-restore-assistant-1" });
+    await waitFor(() => expect(document.activeElement?.className).toContain("crew-restore-episode-line"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Restore recorded context" }).contains(document.activeElement)).toBe(true);
   });
 
   it("shows pre-seeded pending and applied states with metadata only and no raw body", async () => {

@@ -1,7 +1,7 @@
 // K9-a Restore context dialog: choose recorded items, confirm one-shot selection, cancel pending,
 // or read the current pending/applied/cancelled/unavailable/superseded state. No raw body is shown
 // and no run is started; the selection applies at the next sent worker run.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ApiFailure } from "../../../../api/client";
 import { Button } from "../../../../ui/controls";
 import { Dialog } from "../../../../ui/Dialog";
@@ -57,12 +57,14 @@ function failureCopy(failure: unknown, fallback: string): string {
 }
 
 export function RestoreContextDialog({
+  id,
   threadId,
   workerThreadId,
   restore: initialRestore,
   onClose,
   onChanged,
 }: {
+  id?: string;
   threadId: string;
   workerThreadId: string;
   restore: RestoreSummary | null;
@@ -80,6 +82,16 @@ export function RestoreContextDialog({
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
+  const stateHeadingRef = useRef<HTMLHeadingElement>(null);
+  const loadErrorRef = useRef<HTMLDivElement>(null);
+  const candidatesRef = useRef<HTMLDivElement>(null);
+  const pendingStateFocusRef = useRef(false);
+  const retryFocusRef = useRef(false);
+  const baseId = useId().replace(/[^A-Za-z0-9_-]/g, "");
+  const explainerId = "restore-explainer-" + baseId;
+  const recordedOnlyId = "restore-recorded-only-" + baseId;
+  const secretId = "restore-secret-" + baseId;
+  const stateDetailId = "restore-state-detail-" + baseId;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -114,6 +126,26 @@ export function RestoreContextDialog({
     if (choosing && !candidates && !loading && !loadError) loadCandidates();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one load per choose attempt; retry is explicit.
   }, [choosing]);
+
+  // Focus the state heading when Confirm or Cancel selection replaces the choose controls.
+  useEffect(() => {
+    if (pendingStateFocusRef.current && current && !choosing) {
+      pendingStateFocusRef.current = false;
+      stateHeadingRef.current?.focus();
+    }
+  }, [current, choosing]);
+
+  // Retry unmounts its button: put focus back in the dialog on the error alert or the loaded list.
+  useEffect(() => {
+    if (!retryFocusRef.current || loading) return;
+    if (loadError) {
+      retryFocusRef.current = false;
+      loadErrorRef.current?.focus();
+    } else if (candidates) {
+      retryFocusRef.current = false;
+      candidatesRef.current?.focus();
+    }
+  }, [loading, loadError, candidates]);
 
   const selectedCandidates = useMemo(
     () => (candidates?.candidates ?? []).filter((candidate) => candidate.selectable && selected.has(candidate.id)),
@@ -152,6 +184,7 @@ export function RestoreContextDialog({
         items: selectedCandidates.map((candidate) => ({ id: candidate.id, sourceDigest: candidate.sourceDigest })),
       });
       if (!mountedRef.current) return;
+      pendingStateFocusRef.current = true;
       setCurrent(result);
       setChoosing(false);
       setSelected(new Set());
@@ -173,6 +206,7 @@ export function RestoreContextDialog({
     try {
       const result = await cancelRestore(threadId, { workerThreadId, episode: current.episode, selectionId: current.selectionId });
       if (!mountedRef.current) return;
+      pendingStateFocusRef.current = true;
       setCurrent(result);
       onChanged?.();
     } catch (failure: unknown) {
@@ -185,6 +219,7 @@ export function RestoreContextDialog({
   };
 
   const retry = () => {
+    retryFocusRef.current = true;
     setLoadError(null);
     loadCandidates();
   };
@@ -205,10 +240,10 @@ export function RestoreContextDialog({
   const statePanel = current ? (
     <div className="crew-restore-state-panel" data-restore-state-panel={current.state} data-restore-state={current.state}>
       <div className="crew-restore-state-head">
-        <b>{restoreStateTitle(current.state)}</b>
+        <h3 ref={stateHeadingRef} tabIndex={-1} className="crew-restore-state-title">{restoreStateTitle(current.state)}</h3>
         <small>Compaction episode <code>{current.episode}</code></small>
       </div>
-      <p className="crew-restore-state-detail">{restoreStateDetail(current)}</p>
+      <p id={stateDetailId} className="crew-restore-state-detail">{restoreStateDetail(current)}</p>
       {current.reason ? <small className="crew-restore-reason" data-restore-reason={current.reason}>Recorded reason: {current.reason}</small> : null}
       <small>
         {current.itemCount} item{current.itemCount === 1 ? "" : "s"} · {restoreBytesText(current.bytes)}
@@ -226,6 +261,12 @@ export function RestoreContextDialog({
       ? "1 secret-bearing item is not restorable."
       : candidates.secretOmitted + " secret-bearing items are not restorable."
     : null;
+  const announcement = current && !choosing
+    ? restoreStateTitle(current.state) + ". " + restoreStateDetail(current)
+    : "";
+  const describedBy = current && !choosing
+    ? stateDetailId
+    : [explainerId, recordedOnlyId, secretLine ? secretId : null].filter(Boolean).join(" ");
 
   const footer = current && !choosing ? (
     current.state === "requested" ? (
@@ -256,25 +297,26 @@ export function RestoreContextDialog({
   );
 
   return (
-    <Dialog title="Restore recorded context" onClose={close} busy={busy} showClose footer={footer} className="crew-restore-dialog">
+    <Dialog id={id} describedBy={describedBy} title="Restore recorded context" onClose={close} busy={busy} showClose footer={footer} className="crew-restore-dialog">
+      <p className="crew-restore-announcement" role="status" aria-live="polite" data-restore-announcement={current && !choosing ? current.state : undefined}>{announcement}</p>
       <div className="crew-restore" data-restore-context="dialog" data-restore-mode={current && !choosing ? "state" : "choose"} data-restore-state={current && !choosing ? current.state : undefined}>
         {current && !choosing ? statePanel : (
           <>
-            <p className="crew-restore-explainer">{RESTORE_EXPLAINER}</p>
-            <p className="crew-restore-recorded-only">{RESTORE_RECORDED_ONLY}</p>
+            <p id={explainerId} className="crew-restore-explainer">{RESTORE_EXPLAINER}</p>
+            <p id={recordedOnlyId} className="crew-restore-recorded-only">{RESTORE_RECORDED_ONLY}</p>
             {current?.state === "cancelled" ? (
               <p className="crew-restore-note" data-restore-cancelled-note="true">The previous selection was cancelled with no run effect. Choose recorded items to make a new one-shot selection for the next run.</p>
             ) : null}
             {loading ? <p className="crew-restore-loading" role="status">Reading recorded items for this episode…</p> : null}
             {loadError ? (
-              <div className="crew-restore-load-error" data-restore-error="load" role="alert">
+              <div ref={loadErrorRef} tabIndex={-1} className="crew-restore-load-error" data-restore-error="load" role="alert">
                 <p>{loadError}</p>
                 <Button small onClick={retry}>Retry</Button>
               </div>
             ) : null}
             {!loading && !loadError && candidates ? (
               <>
-                <div className="crew-restore-episode-line">
+                <div ref={candidatesRef} tabIndex={-1} className="crew-restore-episode-line">
                   <small>Compaction episode <code data-restore-episode={candidates.episode}>{candidates.episode}</code></small>
                   <small>{candidates.candidates.length} recorded item{candidates.candidates.length === 1 ? "" : "s"}{candidates.truncated ? " shown of " + candidates.total : ""}</small>
                 </div>
@@ -282,7 +324,7 @@ export function RestoreContextDialog({
                   <p className="crew-restore-note" data-restore-truncated="true">Showing {candidates.candidates.length} of {candidates.total} recorded items; the candidate list is capped. Nothing is trimmed from a selected item.</p>
                 ) : null}
                 {secretLine ? (
-                  <p className="crew-restore-secret" data-restore-secret-omitted={candidates.secretOmitted}>{secretLine}</p>
+                  <p id={secretId} className="crew-restore-secret" data-restore-secret-omitted={candidates.secretOmitted}>{secretLine}</p>
                 ) : null}
                 <div className="crew-restore-selection" data-restore-selection="true" aria-live="polite">
                   <b>{selectedCandidates.length} of {RESTORE_LIMITS.items} items · {restoreBytesText(selectedBytes)} of 12,288 bytes</b>
@@ -306,6 +348,7 @@ export function RestoreContextDialog({
                         {entry.candidates.map((candidate) => {
                           const checked = selected.has(candidate.id);
                           const note = candidate.selectable ? null : restoreCandidateNote(candidate);
+                          const reasonId = note ? "restore-reason-" + candidate.id.replace(/[^A-Za-z0-9_-]/g, "-") : undefined;
                           return (
                             <li
                               key={candidate.id}
@@ -320,6 +363,7 @@ export function RestoreContextDialog({
                                 <input
                                   type="checkbox"
                                   aria-label={(candidate.selectable ? "Select " : "Unavailable ") + restoreKindLabel(candidate.kind) + " " + candidate.ref}
+                                  aria-describedby={reasonId}
                                   checked={checked}
                                   disabled={!candidate.selectable || busy}
                                   onChange={() => toggle(candidate)}
@@ -335,7 +379,7 @@ export function RestoreContextDialog({
                                 <small className="crew-restore-meta">
                                   {digestPrefix(candidate.sourceDigest)} · {restoreBytesText(candidate.bytes)} · recorded {shortClock(candidate.at) ?? "time unknown"} · {restoreSourceLabel(candidate.source)}
                                 </small>
-                                {note ? <small className="crew-restore-reason-line" data-restore-reason-line={candidate.reason ?? "unavailable"}>{note}</small> : null}
+                                {note ? <small id={reasonId} className="crew-restore-reason-line" data-restore-reason-line={candidate.reason ?? "unavailable"}>{note}</small> : null}
                               </div>
                             </li>
                           );
