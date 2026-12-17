@@ -138,7 +138,11 @@ fn latest_for_episode(events: &[ThreadEvent], seq: i64) -> Option<&Value> {
     })
 }
 
-fn latest_for_selection(events: &[ThreadEvent], seq: i64, selection_id: &str) -> Option<&Value> {
+fn latest_for_selection<'a>(
+    events: &'a [ThreadEvent],
+    seq: i64,
+    selection_id: &str,
+) -> Option<&'a Value> {
     let episode = episode_name(seq);
     events.iter().rev().find_map(|row| {
         let value = restore_value(row)?;
