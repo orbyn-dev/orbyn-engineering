@@ -446,6 +446,8 @@ fn return_briefing_matches_the_frozen_expected_wire_value() {
     let (core, dir) = open_core();
     let seeded = seed(&core, &dir);
 
+    // The compiled default routes this read through the registered Kernel query, so the frozen
+    // pre-extraction expectation is checked against the shipped default path.
     let actual = core.crew_return_briefing(&seeded.project_id).unwrap();
     assert!(
         is_rfc3339(&actual.generated_at),
@@ -544,8 +546,10 @@ fn extracted_candidate_matches_the_original_end_to_end_method() {
     let (core, dir) = open_core();
     let seeded = seed(&core, &dir);
 
-    // The untouched original method remains the independent fallback.
-    let original = core.crew_return_briefing(&seeded.project_id).unwrap();
+    // The untouched original method (explicit legacy path) remains the independent fallback.
+    let original = core
+        .crew_return_briefing_original(&seeded.project_id)
+        .unwrap();
     let mut expected: CrewReturnBriefing = expected_briefing(&core, &seeded.project_id);
     expected.generated_at.clone_from(&original.generated_at);
     assert_eq!(original, expected);
@@ -572,15 +576,24 @@ fn extracted_candidate_matches_the_original_end_to_end_method() {
 
 #[test]
 fn return_briefing_is_absent_when_crew_preview_is_off() {
-    let dir = crate::testing::TempDir::new();
-    let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
-    cfg.crew_preview = false;
-    cfg.crew_confine_workers = false;
-    let core = Core::open(cfg).unwrap();
-    let project = fixtures::project(&core, &dir.path().to_string_lossy(), "NoCrew", false);
-    core.store.trust_project(&project.id, "test").unwrap();
-    assert!(matches!(
-        core.crew_return_briefing(&project.id),
-        Err(CoreError::NotFound(_))
-    ));
+    // Both the registered default path and the explicit legacy path must enforce the gate.
+    for legacy in [false, true] {
+        let dir = crate::testing::TempDir::new();
+        let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        cfg.crew_preview = false;
+        cfg.crew_confine_workers = false;
+        if legacy {
+            cfg.kernel_reads.clear();
+        }
+        let core = Core::open(cfg).unwrap();
+        let project = fixtures::project(&core, &dir.path().to_string_lossy(), "NoCrew", false);
+        core.store.trust_project(&project.id, "test").unwrap();
+        assert!(
+            matches!(
+                core.crew_return_briefing(&project.id),
+                Err(CoreError::NotFound(_))
+            ),
+            "legacy={legacy}"
+        );
+    }
 }
