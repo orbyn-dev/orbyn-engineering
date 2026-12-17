@@ -438,7 +438,7 @@ fn launch_at(home: &Path) -> Launch {
         runtime_dir: home.to_path_buf(),
         node: home.join("node"),
         entry: home.join("entry.js"),
-        version: "0.3.0-rc.3".to_owned(),
+        version: "0.3.0-rc.4".to_owned(),
         profile: "acp".to_owned(),
         dsh_home: home.to_path_buf(),
         profile_dir: home.join("profiles/acp"),
