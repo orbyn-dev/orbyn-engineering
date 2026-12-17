@@ -19,10 +19,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runAcpSmoke } from "./acp-smoke.mjs";
-import { patchesDigest, readPin, satisfiesRange, sha256Bytes, sha256File, verifyRuntimeDir, writeRuntimeManifest } from "./lib.mjs";
+import { archiveMtime, normalizeStageTimes, writeRuntimeArchive } from "./archive.mjs";
+import { patchesDigest, readPin, satisfiesRange, sha256Bytes, sha256File, stripPnpmMetadata, verifyRuntimeDir, writeRuntimeManifest } from "./lib.mjs";
 import { PACKAGES_FILE, installedPackages, runtimePackagesDoc } from "./sbom.mjs";
 import { checkStagedNode } from "./verify-runtime.mjs";
 
@@ -214,7 +215,9 @@ function packAndInstall(options, pnpm, active, work, sourceDir) {
   rmSync(consumer, { recursive: true, force: true });
   mkdirSync(consumer, { recursive: true });
   const dependencies = {};
-  for (const entry of closure) dependencies[entry.name] = "file:" + entry.path;
+  // Relative file: specifiers keep the generated package.json and pnpm lockfile free of the
+  // build machine's work path, so the staged tree does not depend on where the build ran.
+  for (const entry of closure) dependencies[entry.name] = "file:" + relative(consumer, entry.path).split(sep).join("/");
   writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "orbyn-dsh-runtime", private: true, version: "0.0.0", dependencies }, null, 2) + "\n");
   const storeArgs = options.storeDir ? ["--store-dir", options.storeDir] : [];
   const install = pnpmInvocation(pnpm, [
@@ -320,6 +323,7 @@ function stage(options, active, pin, sourceDir, node, nodeVersion, nodeLicense, 
   const appDir = join(stageDir, "app");
   cpSync(install.consumer, appDir, { recursive: true, verbatimSymlinks: true });
   rmSync(join(appDir, "pnpm-lock.yaml"), { force: true });
+  stripPnpmMetadata(appDir);
   const counts = pruneApp(appDir);
   const packages = installedPackages(join(appDir, "node_modules"));
   const sbom = runtimePackagesDoc({
@@ -400,16 +404,17 @@ function stage(options, active, pin, sourceDir, node, nodeVersion, nodeLicense, 
     build: { source: "git-checkout", tools: { node: nodeVersion, pnpm: pnpmVersion }, env: recordedEnv(buildEnv), commands: source.build.commands },
   };
   writeRuntimeManifest(stageDir, manifest);
+  // The archive and the package payload should not depend on when this build ran.
+  normalizeStageTimes(stageDir, archiveMtime());
   return { manifest, entry: join(stageDir, ...ENTRY.split("/")), node: join(stageDir, "node", "bin", nodeName), files: counts.files, bytes: counts.bytes, packages: sbom.count, localPackages: sbom.localCount };
 }
 
-function archiveStage(stageDir, archivePath) {
+async function archiveStage(stageDir, archivePath) {
   mkdirSync(dirname(archivePath), { recursive: true });
-  rmSync(archivePath, { force: true });
-  runStep("archive runtime", tarPath(), ["-czf", archivePath, "-C", stageDir, "."], { timeoutMs: 30 * 60_000 });
-  const digest = sha256File(archivePath);
-  writeFileSync(archivePath + ".sha256", digest + "  " + archivePath.split(/[\\/]/).at(-1) + "\n");
-  return { archive: archivePath, sha256: digest, bytes: statSync(archivePath).size };
+  console.log("== archive runtime: deterministic ustar/gzip -> " + archivePath);
+  const archived = await writeRuntimeArchive(stageDir, archivePath);
+  writeFileSync(archivePath + ".sha256", archived.sha256 + "  " + archivePath.split(/[\\/]/).at(-1) + "\n");
+  return archived;
 }
 
 async function main() {
@@ -480,7 +485,7 @@ async function main() {
       timeoutMs: 120_000,
     });
   }
-  if (options.archive) summary.artifact = archiveStage(options.out, options.archive);
+  if (options.archive) summary.artifact = await archiveStage(options.out, options.archive);
   summary.elapsedMs = Date.now() - startedAt;
   if (options.json) console.log(JSON.stringify(summary, null, 2));
   else {
