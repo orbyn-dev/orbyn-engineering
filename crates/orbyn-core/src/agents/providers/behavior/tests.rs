@@ -41,7 +41,7 @@ fn catalog() -> EngineModels {
 fn capability(readback: ReadbackSupport) -> EngineControlMatrixEntry {
     serde_json::from_value(json!({
         "engine": "codex",
-        "tested_version": "0.166.0",
+        "tested_version": "0.178.0",
         "reasoning": {
             "kind": "enumeration", "option_id": "effort", "label": "Effort",
             "values": [
