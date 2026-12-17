@@ -509,3 +509,6 @@ pub fn observe_terminal(
     append(store, &thread.id, Some(run_id), value)?;
     Ok(TerminalOutcome::Recorded(episode))
 }
+
+#[cfg(test)]
+mod tests;
