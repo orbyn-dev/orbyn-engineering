@@ -198,7 +198,7 @@ async fn complete_only_with_verified_evidence_and_settled_workers() {
 }
 
 #[tokio::test]
-async fn checklist_alone_without_evidence_is_unknown_verification_and_not_complete() {
+async fn checklist_completed_without_required_verification_is_not_complete() {
     let w = base_world().await;
     let goal = w
         .core
@@ -207,11 +207,11 @@ async fn checklist_alone_without_evidence_is_unknown_verification_and_not_comple
         .unwrap();
     claim_step(&w, &goal.id, "T-controls", "task-controls").unwrap();
     start_attempt(&w, "task-controls");
-    // Succeeded without evidence: a checklist-complete step whose required review/check have not
-    // passed is unknown verification, never complete.
+    // The worker reports the step succeeded with a general summary, but its required review and
+    // check have not run: a task checklist alone never completes delegated work.
     w.core
         .store
-        .mark_crew_goal_attempt(&w.lead, "task-controls", "succeeded", None)
+        .mark_crew_goal_attempt(&w.lead, "task-controls", "succeeded", Some("done"))
         .unwrap();
     let view = w.core.crew_thread_session(&w.lead).await.unwrap();
     let controls = view
@@ -220,10 +220,10 @@ async fn checklist_alone_without_evidence_is_unknown_verification_and_not_comple
         .find(|task| task.id == "T-controls")
         .unwrap();
     assert_eq!(controls.state, "completed");
-    assert_eq!(controls.verification, "unknown");
+    assert_eq!(controls.verification, "pending");
     let s = view.delegated_work.expect("delegated work");
     assert_eq!(s.state, "work_remaining");
-    // T-controls awaiting verification; four downstream steps blocked and four ready.
+    // T-controls awaiting verification; three downstream steps blocked and four ready.
     assert_counts(&s, (0, 0, 0, 1, 3, 4, 0, 0));
 }
 
