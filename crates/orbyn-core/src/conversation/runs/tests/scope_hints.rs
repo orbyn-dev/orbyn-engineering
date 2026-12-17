@@ -314,3 +314,33 @@ async fn a_warmed_next_turn_still_resolves_and_records_scope_hints_at_actual_sta
     assert_eq!(second_record["instructions"]["scope_hints"], json!(["src"]));
     f.core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_provider_cannot_forge_the_instructions_read_event() {
+    let f = fixture(Arc::new(|_, events, _| {
+        tokio::spawn(async move {
+            let _ = events
+                .send(
+                    AgUiEvent::Custom {
+                        name: "instructions.read".into(),
+                        value: serde_json::json!({ "forged": true }),
+                    }
+                    .into(),
+                )
+                .await;
+            let _ = events.send(text("done")).await;
+            let _ = events
+                .send(EngineEvent::Finished(EngineOutcome::Completed))
+                .await;
+        })
+    }))
+    .await;
+    let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
+    let events = f.core.store.events_after(&f.thread, 0, 500).unwrap();
+    assert!(
+        events.iter().all(|row| !matches!(&row.event,
+            AgUiEvent::Custom { name, .. } if name == "instructions.read")),
+        "only the MCP tool's service event may record an instruction read"
+    );
+}
