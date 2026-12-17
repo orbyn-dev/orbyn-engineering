@@ -11,6 +11,7 @@ import { providerModelFavouritesFrames } from "./frames/providerModelFavouritesF
 import { providerModelCapabilitiesFrames } from "./frames/providerModelCapabilitiesFrames.mjs";
 import { providerMcpPermissionsFrames } from "./frames/providerMcpPermissionsFrames.mjs";
 import { providerCodexPolicyFrames } from "./frames/providerCodexPolicyFrames.mjs";
+import { providerCodexMcpFrames } from "./frames/providerCodexMcpFrames.mjs";
 
 export const workspaceFrames = {
   ...providerFrames,
@@ -19,6 +20,7 @@ export const workspaceFrames = {
   ...providerModelCapabilitiesFrames,
   ...providerMcpPermissionsFrames,
   ...providerCodexPolicyFrames,
+  ...providerCodexMcpFrames,
   ...crewSessionFrames,
   ...crewRound15Frames,
   ...crewRound16Frames,

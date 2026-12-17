@@ -127,7 +127,7 @@ export function ConfigOwnershipNotes({ own, viewNotes }: { own: ConfigOwnershipC
 
 /** Edit/read-only managed-key box: disabled inputs and no save controls when read-only. */
 export function ConfigOwnershipEditBox({
-  view, own, readOnly, fileLabel, drafts, busy, pendingCount, openNote, errors, onDraft, onPreview, onReset,
+  view, own, readOnly, fileLabel, drafts, busy, pendingCount, mcpPendingCount, mcpBlocked, openNote, errors, onDraft, onPreview, onReset,
 }: {
   view: ProviderConfigView;
   own: ConfigOwnershipCopy;
@@ -136,6 +136,8 @@ export function ConfigOwnershipEditBox({
   drafts: Record<string, string>;
   busy: string | null;
   pendingCount: number;
+  mcpPendingCount?: number;
+  mcpBlocked?: boolean;
   openNote: string;
   errors: Record<string, string>;
   onDraft(key: string, value: string): void;
@@ -143,6 +145,8 @@ export function ConfigOwnershipEditBox({
   onReset(): void;
 }) {
   const invalid = Object.keys(errors).length > 0;
+  const mcpPending = mcpPendingCount ?? 0;
+  const noPending = pendingCount === 0 && mcpPending === 0;
   return (
     <>
       <h3 className="pw-h">{readOnly ? "Managed keys" : "Edit managed keys"}</h3>
@@ -212,7 +216,7 @@ export function ConfigOwnershipEditBox({
       </div>
       {!readOnly ? (
         <div className="pw-controls">
-          <NativeButton size="sm" variant="primary" data-config-preview busy={busy === "preview"} disabled={busy !== null || pendingCount === 0 || invalid} onClick={onPreview}>Preview changes</NativeButton>
+          <NativeButton size="sm" variant="primary" data-config-preview busy={busy === "preview"} disabled={busy !== null || noPending || invalid || mcpBlocked === true} onClick={onPreview}>Preview changes</NativeButton>
           <NativeButton size="sm" data-config-reset disabled={busy !== null || !view.generation} onClick={onReset}>Reset to Orbyn defaults</NativeButton>
           <NativeButton size="sm" disabled aria-describedby="pw-config-open-note">Open profile file</NativeButton>
           <span className="pw-muted" id="pw-config-open-note">{openNote}</span>
@@ -224,8 +228,10 @@ export function ConfigOwnershipEditBox({
         </p>
       ) : invalid ? (
         <p className="pw-muted" role="alert" data-config-validation="codex-policy">Fix the highlighted value{Object.keys(errors).length === 1 ? "" : "s"} before previewing. Nothing is written.</p>
-      ) : pendingCount > 0 ? (
-        <p className="pw-muted" role="status">{pendingCount} managed key{pendingCount === 1 ? "" : "s"} changed in the draft; nothing is written until the preview is applied.</p>
+      ) : mcpBlocked ? (
+        <p className="pw-muted" role="alert" data-mcp-validation="true">Fix the highlighted MCP server value before previewing. Nothing is written.</p>
+      ) : pendingCount > 0 || mcpPending > 0 ? (
+        <p className="pw-muted" role="status">{pendingCount > 0 ? `${pendingCount} managed key${pendingCount === 1 ? "" : "s"} changed in the draft` : ""}{pendingCount > 0 && mcpPending > 0 ? " and " : ""}{mcpPending > 0 ? `${mcpPending} MCP server change${mcpPending === 1 ? "" : "s"} staged` : ""}; nothing is written until the preview is applied.</p>
       ) : own.lockedKeys.length > 0 ? (
         <p className="pw-muted">Locked keys are never written; preview and reset cannot bypass a lock. Only editable keys are written.</p>
       ) : null}

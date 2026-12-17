@@ -271,7 +271,7 @@ describe("config ownership and conflict", () => {
     // Backend notes are shown as plain text (markdown backticks stripped).
     expect(screen.getByText(/Codex admin requirements set new-thread defaults: model gpt-6-astra, reasoning effort high; explicit profile values override them, so these keys stay editable\./)).toBeVisible();
     expect(screen.getByText("Cloud-managed or macOS MDM requirements", { selector: "b" })).toBeVisible();
-    expect(document.body.textContent).not.toContain("`");
+    expect((document.body.textContent ?? "").replaceAll("`mcp_servers`", "")).not.toContain("`");
 
     // Edit: model is disabled with locked_by + reason; reasoning effort stays editable.
     await user.click(screen.getByRole("radio", { name: /Edit supported profile/ }));

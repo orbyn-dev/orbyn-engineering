@@ -56,7 +56,7 @@ export function NativePolicySection({ policy, accountName, provider, onOpenConfi
   const omitted = mcp?.servers_omitted ?? 0;
   const mcpCountText = mcp ? `${mcp.server_count} server${mcp.server_count === 1 ? "" : "s"}` : "Not reported";
   const pointerNote = provider === "codex"
-    ? "Config edits model, effort and Codex approval and sandbox permissions; MCP settings are preserved there, not edited."
+    ? "Config edits model, effort, Codex approval and sandbox permissions, and MCP servers; saved commands, arguments and URLs are never shown."
     : "Config edits model and effort only; MCP and permission settings are preserved there, not edited.";
   return (
     <section className="pw-native-policy" aria-labelledby={headingId} data-policy-section="mcp-permissions" data-owner={policy.owner} data-read-only="true" data-locks-unknown={policy.locks_unknown ? "true" : "false"} data-config-pointer={policy.config_pointer ? "true" : "false"} data-admin-managed={policy.admin_managed ? "true" : "false"}>
