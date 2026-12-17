@@ -31,11 +31,12 @@ jobs:
             runner: macos-15-intel
     env:
       ORBYN_TARGET: ${{ matrix.target }}
-      # Reproducible app binaries and packages: a fixed revision and timestamp, and no
-      # linker UUID. The release runner path and toolchain stay fixed within a target.
+      # Reproducible app binaries and archives: a fixed revision and timestamp. macOS keeps
+      # LC_UUID: dyld aborts arm64 binaries without it (R33b regression from -Wl,-no_uuid);
+      # the UUID changes per link and remains a residual, so macOS app/CLI bytes are not
+      # byte-reproducible. The release runner path and toolchain stay fixed within a target.
       ORBYN_SOURCE_REVISION: ${{ github.sha }}
       SOURCE_DATE_EPOCH: "315532800"
-      RUSTFLAGS: "-C link-arg=-Wl,-no_uuid"
       ORBYN_UPDATE_PUBKEY: ${{ vars.ORBYN_UPDATE_PUBKEY }}
       ORBYN_UPDATE_ENDPOINT: ${{ vars.ORBYN_UPDATE_ENDPOINT }}
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
