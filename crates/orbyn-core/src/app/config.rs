@@ -60,6 +60,9 @@ pub struct CoreConfig {
     pub library_bundle: Option<PathBuf>,
     /// Release manifest for a server with no desktop shell.
     pub update_manifest: Option<String>,
+    /// Whether the packaged desktop app has an update channel; None uses this build's
+    /// ORBYN_UPDATE_PUBKEY and ORBYN_UPDATE_ENDPOINT. Tests set it explicitly.
+    pub update_channel: Option<bool>,
     pub engines: EngineConfig,
     pub approval_timeout: Duration,
     pub desktop_program: Option<String>,
@@ -146,6 +149,7 @@ impl CoreConfig {
             workspace_url: crate::project::workspace::DEFAULT_LIBRARY_URL.to_owned(),
             library_bundle: None,
             update_manifest: None,
+            update_channel: None,
             engines: EngineConfig::default(),
             approval_timeout: DEFAULT_APPROVAL_TIMEOUT,
             desktop_program: None,

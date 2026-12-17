@@ -106,7 +106,7 @@ Binary `.onnx` weights are never committed to Git. Packaging is split between re
 
 ## Updates
 
-The updater reads `ORBYN_UPDATE_PUBKEY` and `ORBYN_UPDATE_ENDPOINT` at compile time. No endpoint or key is configured, so an unsigned build has no update channel ("Updates aren't set up for this build."). The release build turns on updater files only when both `ORBYN_UPDATE_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY` exist; otherwise it builds without them. UNVERIFIED: a run of that path.
+The updater reads `ORBYN_UPDATE_PUBKEY` and `ORBYN_UPDATE_ENDPOINT` at compile time. No endpoint or key is configured, so an unsigned build has no update channel ("Updates aren't set up for this build."): the API reports `app.unconfigured: true` with `blocked_reason: "This build has no update channel."` from the first status, and `error` stays empty. Empty repository variables count as unset; the shell asks the updater only when both a non-empty key and a parseable http(s) endpoint exist. The release build turns on updater files only when both `ORBYN_UPDATE_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY` exist; otherwise it builds without them. UNVERIFIED: a run of that path.
 
 `tauri.conf.json` sets `plugins.updater.requireSignedVersion`, so the app only accepts a release
 whose artifact signature names the version the endpoint announced. The endpoint response is not
