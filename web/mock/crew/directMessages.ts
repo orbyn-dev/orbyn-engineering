@@ -46,6 +46,7 @@ interface StoredMessage {
   task_id: string | null;
   worker_thread_id: string | null;
   reason: string | null;
+  reason_code?: string | null;
   attachments: DirectBotAttachment[];
   created_at: string;
   updated_at: string;
@@ -171,6 +172,7 @@ export function createDirectMessages(host: DirectMessagesHost) {
       ...(stored.task_id !== null ? { task_id: stored.task_id } : {}),
       ...(stored.worker_thread_id !== null ? { worker_thread_id: stored.worker_thread_id } : {}),
       ...(stored.reason !== null ? { reason: stored.reason } : {}),
+      ...(stored.reason_code ? { reason_code: stored.reason_code } : {}),
       attachments: structuredClone(stored.attachments),
       created_at: stored.created_at,
       updated_at: stored.updated_at,
@@ -453,6 +455,24 @@ export function createDirectMessages(host: DirectMessagesHost) {
 
     rememberThreadProject(threadId: string, projectId: string) {
       if (!threadProjects.has(threadId)) threadProjects.set(threadId, projectId);
+    },
+
+    /** Round-26 R16: W10 reason_code rows plus legacy-prefix, free-form and removed rows. */
+    seedFailedStartCode() {
+      const stamp = new Date().toISOString();
+      const base = { thread_id: "t-approval", project_id: "p-app", bot_id: "build", action: "send" as const, prompt: "", worker_thread_id: null, attachments: [], created_at: stamp, updated_at: stamp };
+      const rows: StoredMessage[] = [
+        { ...base, id: "msg-removed-code", client_message_id: "cmsg-removed-code", status: "declined", task_id: null, reason: "Removed before it started.", reason_code: "removed_before_start" },
+        { ...base, id: "msg-freeform", client_message_id: "cmsg-freeform", status: "declined", task_id: null, reason: "Could not resolve the saved model for 'Builder': no unique match." },
+        { ...base, id: "msg-legacy-prefix", client_message_id: "cmsg-legacy-prefix", status: "declined", task_id: null, reason: "The message was not dispatched: The bot session could not be reached." },
+        { ...base, id: "msg-code-not-dispatched", client_message_id: "cmsg-code-not-dispatched", status: "declined", task_id: null, reason: "The message was not dispatched: The bot session could not be reached.", reason_code: "not_dispatched" },
+      ];
+      threadProjects.set("t-approval", "p-app");
+      for (const row of rows) {
+        byId.set(row.id, row);
+        byClient.set(clientKey(row.thread_id, row.bot_id, row.client_message_id), row);
+        order.push(row.id);
+      }
     },
 
     /** Round-25 R16: one dispatch failure before dispatch and one run-admission failure. */

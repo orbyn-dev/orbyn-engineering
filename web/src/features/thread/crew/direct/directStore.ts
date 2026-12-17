@@ -10,6 +10,8 @@ export interface DirectFailure {
   action: DirectBotAction;
   status: "declined" | "uncertain" | "error";
   reason: string | null;
+  /** W10's record-derived failure code, when the service sent one; absent on old rows. */
+  reasonCode?: string | null;
   /** same-id retries the durable record (declined or an unanswered request); new-id sends a fresh message. */
   retry: "same-id" | "new-id";
   /** The typed draft of a quoted send, so a failed/retried quote restores text without duplicating the quote block. */
@@ -127,6 +129,8 @@ function readFailure(raw: unknown): DirectFailure | null {
   if (!isAction(entry.action) || !isStatus(entry.status) || !isRetry(entry.retry)) return null;
   const reason = entry.reason;
   if (!(reason === null || (typeof reason === "string" && reason.length <= MAX_REASON))) return null;
+  const reasonCode = entry.reasonCode;
+  if (!(reasonCode === undefined || reasonCode === null || (typeof reasonCode === "string" && reasonCode.length <= 64))) return null;
   const typed = entry.typed;
   if (!(typed === undefined || textFits(typed))) return null;
   const attachmentIds = entry.attachmentIds;
@@ -140,6 +144,7 @@ function readFailure(raw: unknown): DirectFailure | null {
     action: entry.action,
     status: entry.status,
     reason,
+    ...(reasonCode === undefined || reasonCode === null ? {} : { reasonCode }),
     retry: entry.retry,
     ...(typed === undefined ? {} : { typed }),
     ...(attachmentIds === undefined ? {} : { attachmentIds }),

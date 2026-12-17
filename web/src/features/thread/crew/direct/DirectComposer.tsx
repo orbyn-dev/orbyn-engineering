@@ -22,6 +22,7 @@ import {
   directActionLabel,
   directDraftKey,
   directFailureKind,
+  directReasonCodeOf,
   directStatusCopy,
   isEditableQueuedMessage,
   mergeConfirmedMessage,
@@ -65,7 +66,6 @@ export interface DirectComposerProps {
   /** Test/preview override for W2's capability; undefined fetches the route, null means unknown. */
   attachmentCapability?: DirectAttachmentCapabilities | null;
 }
-
 /**
  * Direct bot composer: the recipient is chosen before typing and shown on Send. Drafts are kept
  * independently per project, parent thread, recipient, bot, worker session and attempt; the Chief
@@ -106,7 +106,6 @@ export function DirectComposer({
   const capability = useDirectAttachmentCapability(threadId, botId, attachmentCapability);
   const attach = useDirectAttachments({ threadId, projectId, botId, botName, recipient, capability });
   const clearSentAttachments = attach.clearSent;
-
   // Queue edit/remove state. Nothing is applied to a row until the service answers; confirmed
   // copies from the PATCH/DELETE response are merged over the polled row by timestamp.
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -114,7 +113,6 @@ export function DirectComposer({
   const [queueBusy, setQueueBusy] = useState<{ op: "edit" | "remove"; id: string } | null>(null);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [queueOverrides, setQueueOverrides] = useState<Record<string, DirectBotMessage>>({});
-
   useEffect(() => {
     setRecipient("direct");
     setNotice(null);
@@ -125,7 +123,6 @@ export function DirectComposer({
     setQueueError(null);
     setQueueOverrides({});
   }, [botId, threadId]);
-
   useDirectQuoteFocus(focusRequest, fieldRef, setRecipient);
 
   const effectiveMessages = useMemo(
@@ -239,6 +236,7 @@ export function DirectComposer({
         action,
         status: status === "declined" ? "declined" : "uncertain",
         reason: response.message.reason ?? null,
+        reasonCode: directReasonCodeOf(response.message),
         retry: status === "declined" ? "same-id" : "new-id",
         ...(typedAtSend === text ? {} : { typed: typedAtSend }),
         ...(attachmentIdsAtSend.length > 0 ? { attachmentIds: attachmentIdsAtSend, attachments: attachmentMetasAtSend } : {}),
@@ -429,9 +427,9 @@ export function DirectComposer({
           {failures.length > 0 || serverRows.length > 0 ? (
             <div className="crew-delivery" role="list" aria-label="Delivery status" aria-live="polite">
               {failures.map((failure) => {
-                const copy = directStatusCopy(failure.status === "declined" ? "declined" : "uncertain", failure.action, botName, failure.reason);
+                const copy = directStatusCopy(failure.status === "declined" ? "declined" : "uncertain", failure.action, botName, failure.reason, failure.reasonCode);
                 return (
-                  <div key={failure.key} role="listitem" className="crew-delivery-row" data-status={failure.status} data-direct-failure={directFailureKind(failure.status, failure.reason) ?? undefined}>
+                  <div key={failure.key} role="listitem" className="crew-delivery-row" data-status={failure.status} data-direct-failure={directFailureKind(failure.status, failure.reason, failure.reasonCode) ?? undefined}>
                     <span className={"crew-direct-pill " + copy.tone}>{copy.label}</span>
                     <span className="crew-delivery-text">
                       {directActionLabel(failure.action)} · {failure.text}
@@ -447,7 +445,8 @@ export function DirectComposer({
                 );
               })}
               {serverRows.map((message) => {
-                const copy = directStatusCopy(message.status, message.action, botName, message.reason);
+                const reasonCode = directReasonCodeOf(message);
+                const copy = directStatusCopy(message.status, message.action, botName, message.reason, reasonCode);
                 const editable = isEditableQueuedMessage(message);
                 const editing = editable && editingId === message.id;
                 const busyRemove = queueBusy?.op === "remove" && queueBusy.id === message.id;
@@ -455,7 +454,7 @@ export function DirectComposer({
                 const excerpt = (message.queued_text ?? "").slice(0, 48);
                 const rowAttachments = directMessageAttachments(message);
                 return (
-                  <div key={message.id} role="listitem" className="crew-delivery-row" data-status={message.status} data-direct-failure={directFailureKind(message.status, message.reason) ?? undefined}>
+                  <div key={message.id} role="listitem" className="crew-delivery-row" data-status={message.status} data-direct-failure={directFailureKind(message.status, message.reason, reasonCode) ?? undefined}>
                     <span className={"crew-direct-pill " + copy.tone}>{copy.label}</span>
                     {editing ? (
                       <div className="crew-delivery-edit">

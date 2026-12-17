@@ -396,3 +396,33 @@ describe("Round-25 R16 failed-start and plugins overview error fixtures", () => 
     expect((ok.body as { plugins: unknown[] }).plugins.length).toBeGreaterThan(0);
   });
 });
+
+describe("Round-26 R16 reason_code fixtures", () => {
+  it("seeds coded rows plus legacy-prefix, free-form and removed rows", () => {
+    api.reset("crew-direct-failed-start-code");
+    const listed = api.handle("GET", "/api/crew/threads/t-approval/bots/build/messages");
+    expect(listed.status).toBe(200);
+    const rows = (listed.body as { messages: Array<{ id: string; status: string; reason_code?: string | null; reason?: string | null }> }).messages;
+    expect(rows.map((row) => row.id)).toEqual(["msg-removed-code", "msg-freeform", "msg-legacy-prefix", "msg-code-not-dispatched"]);
+    expect(rows[3]).toMatchObject({ status: "declined", reason_code: "not_dispatched", reason: "The message was not dispatched: The bot session could not be reached." });
+    expect(rows[2]).toMatchObject({ status: "declined", reason: "The message was not dispatched: The bot session could not be reached." });
+    expect(rows[2]).not.toHaveProperty("reason_code");
+    expect(rows[1]).toMatchObject({ status: "declined", reason: "Could not resolve the saved model for 'Builder': no unique match." });
+    expect(rows[1]).not.toHaveProperty("reason_code");
+    expect(rows[0]).toMatchObject({ status: "declined", reason_code: "removed_before_start", reason: "Removed before it started." });
+  });
+});
+
+describe("Round-26 G11 dedicated Explain row fixture", () => {
+  it("seeds the Builder worker log with the authenticated delegated_work source and a matching session worker", () => {
+    api.reset("crew-explain-delegated-work");
+    const list = api.events("w-build", 0);
+    const injection = list.find((wire) => wire.event.type === "CUSTOM" && wire.event.name === "context.injection")! as unknown as { event: { value: { sources: Array<{ kind: string; name: string; origin: string; state?: string; note?: string; running_workers?: number; blocked_tasks?: number }> } } };
+    const injectionValue = injection.event.value;
+    const row = injectionValue.sources.find((entry) => entry.kind === "delegated_work")!;
+    expect(row).toMatchObject({ name: "Delegated work status", origin: "Crew board", state: "work_remaining", running_workers: 1, blocked_tasks: 4 });
+    expect(row.note).toContain("Counts may change while work runs; does not prove the model used it. Data only; starts no work.");
+    const session = api.handle("GET", "/api/crew/threads/t-approval/session").body as unknown as { workers: Array<{ worker_thread_id: string; bot_id: string }> };
+    expect(session.workers.some((worker) => worker.worker_thread_id === "w-build" && worker.bot_id === "build")).toBe(true);
+  });
+});

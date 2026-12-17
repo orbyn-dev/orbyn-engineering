@@ -162,7 +162,14 @@ export function ContextEvidenceView({
       ) : (
         <ul className="crew-explain-rows">
           {rows.map((row) => (
-            <li key={row.key} className="crew-explain-row" data-kind={row.kind}>
+            <li
+              key={row.key}
+              className="crew-explain-row"
+              data-kind={row.kind}
+              data-delegated-work-state={row.delegatedState}
+              data-delegated-work-reason={row.delegatedReason ?? undefined}
+              data-delegated-work-counts={row.delegatedCounts}
+            >
               <div className="crew-explain-row-main">
                 <div className="crew-explain-row-head">
                   <b>{row.name}</b>
