@@ -256,7 +256,14 @@ export function handleWorkspaceRoutes(
         if (seg[2] === "sessions" && seg.length === 3) {
           const rawDays = query.get("days");
           if (rawDays !== null && (!Number.isInteger(Number(rawDays)) || Number(rawDays) < 1)) return err(400, "invalid_input", "`days` must be a positive number.");
-          return { status: 200, body: fixtures.usageSessionPage(query.get("thread"), ctx.now()) };
+          const threadParam = query.get("thread");
+          // Synthetic-exact source fixture: the Chief composer on t-done reads the recorded Chief row.
+          if (ctx.scenario === "crew-exact-source" && threadParam) {
+            const full = fixtures.usageSessionPage(null, ctx.now());
+            const chief = full.sessions.find((row) => row.thread_id === "mock-session-chief");
+            if (chief) return { status: 200, body: { ...full, sessions: [{ ...chief, thread_id: threadParam }] } };
+          }
+          return { status: 200, body: fixtures.usageSessionPage(threadParam, ctx.now()) };
         }
         if (seg[2] === "agents" && seg.length === 3) {
           const rawDays = query.get("days");
