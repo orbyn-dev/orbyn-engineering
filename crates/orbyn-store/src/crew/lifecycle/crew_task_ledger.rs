@@ -2,6 +2,8 @@
 //! target, read back oldest first. Only the actions in `TASK_LEDGER_ACTIONS` are read, so a row that holds anything
 //! else about the task never leaves the store through this read.
 
+use std::collections::BTreeMap;
+
 use orbyn_contracts::AuditEvent;
 use rusqlite::params_from_iter;
 
@@ -46,5 +48,40 @@ impl Store {
         ))?;
         let rows = statement.query_map(params_from_iter(args.iter()), audit_row)?;
         Ok((rows.collect::<std::result::Result<_, _>>()?, total))
+    }
+
+    /// The latest persisted durable progress row for each task: the newest
+    /// `crew.task.resumed` / `crew.task.restart_stopped` audit row whose detail carries a
+    /// `last_progress` object. Read-only; tasks with no such row are absent, and a row without
+    /// `last_progress` never hides an earlier one.
+    pub fn crew_task_durable_progress(
+        &self,
+        task_ids: &[String],
+    ) -> Result<BTreeMap<String, AuditEvent>> {
+        let mut latest = BTreeMap::new();
+        if task_ids.is_empty() {
+            return Ok(latest);
+        }
+        let marks = vec!["?"; task_ids.len()].join(", ");
+        let conn = self.reader();
+        let mut statement = conn.prepare(&format!(
+            "SELECT id, ts, actor, action, target, decision, source, thread_id, run_id, detail
+             FROM audit_events
+             WHERE target IN ({marks})
+               AND action IN ('crew.task.resumed', 'crew.task.restart_stopped')
+             ORDER BY id ASC"
+        ))?;
+        let rows = statement.query_map(params_from_iter(task_ids.iter()), audit_row)?;
+        for row in rows {
+            let event = row?;
+            if event
+                .detail
+                .get("last_progress")
+                .is_some_and(serde_json::Value::is_object)
+            {
+                latest.insert(event.target.clone(), event);
+            }
+        }
+        Ok(latest)
     }
 }

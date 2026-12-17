@@ -209,6 +209,7 @@ pub(super) fn session_shared_tasks(
                     candidate_revision: facts.candidate_revision,
                     acceptance_checks: facts.acceptance_checks,
                     attempts,
+                    progress: None,
                 }
             })
             .collect(),
