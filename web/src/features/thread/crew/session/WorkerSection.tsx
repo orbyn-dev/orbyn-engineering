@@ -8,6 +8,8 @@ import {
   workerGroupLabel,
 } from "./sessionFormat";
 import { planRecoveryDetailLines, planRecoveryRowLine } from "./sessionNotices";
+import { durableProgressCopy } from "./sessionProgress";
+import { SessionStatsGrid } from "./SessionStatsGrid";
 import type { WorkerRow } from "./sessionRows";
 
 const GROUP_TONE: Record<string, string> = {
@@ -25,7 +27,25 @@ function rowDetail(row: WorkerRow): string {
   return parts.join(" · ");
 }
 
-/** Worker rows: attention, then running, waiting and settled; hover or focus shows mode, elapsed and attributable usage. */
+/** S10 durable progress + S4 stats in the expanded worker detail; every missing value reads Unknown. */
+function WorkerProgressStats({ row }: { row: WorkerRow }) {
+  const progress = durableProgressCopy(row.progress);
+  return (
+    <>
+      <small
+        className="crew-sp-durable-progress"
+        data-durable-progress={progress.state}
+        data-durable-progress-at={row.progress?.at ?? undefined}
+        data-durable-progress-source={row.progress?.source ?? undefined}
+      >
+        {progress.line}
+      </small>
+      {progress.detail ? <small className="crew-sp-durable-detail">{progress.detail}</small> : null}
+      <SessionStatsGrid stats={row.stats} ariaLabel="Worker statistics" progressState={row.progress ? "present" : "absent"} />
+    </>
+  );
+}
+/** Worker rows: attention, then running, waiting and settled; hover or focus shows mode, elapsed, usage, durable progress and stats. */
 export function WorkerSection({
   rows,
   onOpenBot,
@@ -76,7 +96,7 @@ export function WorkerSection({
         })}
       </div>
       {focused ? (
-        <div className="crew-sp-detail-card" role="note" aria-label={"Details for " + focused.name}>
+        <div className="crew-sp-detail-card" role="note" aria-label={"Details for " + focused.name} data-session-progress={focused.progress ? "present" : "absent"}>
           <b>{focused.name}</b>
           <small>
             {focused.attemptNumber !== null ? "Attempt " + focused.attemptNumber : "Attempt Unknown"}
@@ -102,6 +122,7 @@ export function WorkerSection({
                 ? "Not verified for the current candidate"
                 : "Verification unknown for this worker"}
           </small>
+          <WorkerProgressStats row={focused} />
           <small>
             {focused.lastKnownAt
               ? "Last known " + (shortClock(focused.lastKnownAt) ?? "Unknown")

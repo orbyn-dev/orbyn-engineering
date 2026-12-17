@@ -1,8 +1,10 @@
 import type { CrewGoal } from "../../../../generated/CrewGoal";
 import type { SessionNotice } from "../../../../generated/SessionNotice";
 import type { SessionTask } from "../../../../generated/SessionTask";
+import type { SessionWorker } from "../../../../generated/SessionWorker";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
 import { shortClock, workerNameOf } from "./sessionFormat";
+import { durableProgressSummary, sessionDurableProgressOf } from "./sessionProgress";
 import {
   attemptRowsOf,
   blockedByLabels,
@@ -223,7 +225,10 @@ export function recoveryRowsOf(view: Pick<ThreadSessionView, "workers" | "shared
     const attempt = [...(task?.attempts ?? [])].reverse().find((entry) => !entry.superseded && (entry.task_id === worker.task_id || entry.task_id === worker.attempt_id))
       ?? [...(task?.attempts ?? [])].reverse().find((entry) => !entry.superseded)
       ?? null;
-    const progress = attempt?.evidence?.trim() ? attempt.evidence.trim() : null;
+    // S10: prefer the persisted resume/hold snapshot; keep attempt evidence as the legacy fallback.
+    const progress = durableProgressSummary(sessionDurableProgressOf((worker as SessionWorker & { progress?: unknown }).progress))
+      ?? durableProgressSummary(sessionDurableProgressOf((task as SessionTask & { progress?: unknown } | undefined)?.progress))
+      ?? (attempt?.evidence?.trim() ? attempt.evidence.trim() : null);
     rows.push({
       name: workerNameOf(worker),
       status: crashLoop ? "Needs person · automatic resume paused" : worker.status_label || "Needs attention",

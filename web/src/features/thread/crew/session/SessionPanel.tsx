@@ -37,6 +37,8 @@ import {
 import type { SectionKey } from "./sessionTypes";
 import { sessionMonitoringOf } from "./sessionTypes";
 import { TaskSection } from "./TaskSection";
+import { sessionStatsOf } from "./sessionProgress";
+import { SessionStatsGrid } from "./SessionStatsGrid";
 import { useThreadSessionView } from "./useThreadSessionView";
 import { WorkerSection } from "./WorkerSection";
 import "./sessionPanel.css";
@@ -162,6 +164,8 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
     });
   }, []);
   const contextRecord = view?.context ?? null;
+  const sessionStats = sessionStatsOf((view as ({ stats?: unknown } & Record<string, unknown>) | null)?.stats);
+  const sessionStatsState = sessionStats === null ? "absent" : sessionStats.unknown ? "unknown" : sessionStats.measured_zero ? "measured_zero" : "recorded";
   const threadContext = useMemo(() => (contextRecord ? contextEvidenceFromSession(contextRecord) : null), [contextRecord]);
   // Context rows are evidence: never shown for an untrusted, imported, scratch or removed-project thread.
   const contextTrusted = Boolean(view?.environment.trusted) && !thread.imported_at && !thread.scratch && !thread.project_removed;
@@ -234,6 +238,12 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
         ) : null}
         {!view && (status === "offline" || status === "disconnected") ? (
           <p className="crew-sp-state" role="status">No last-known session is available on this device yet.</p>
+        ) : null}
+        {view ? (
+          <div className="crew-sp-session-stats" data-session-stats-state={sessionStatsState}>
+            <small className="crew-sp-stats-title">Session stats</small>
+            <SessionStatsGrid stats={sessionStats} ariaLabel="Session statistics" />
+          </div>
         ) : null}
         {view && env ? (
           <>
