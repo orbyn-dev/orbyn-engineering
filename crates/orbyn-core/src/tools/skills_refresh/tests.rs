@@ -268,21 +268,47 @@ async fn a_bad_reference_or_traversal_or_symlink_is_refused_before_publication()
 }
 
 #[test]
-fn reference_count_and_size_caps_are_enforced() {
+fn a_large_skill_keeps_all_nested_references_in_its_digest() {
     let dir = TempDir::new();
-
-    let root = source(&dir, "too-many");
-    let refs = root.join("skills/how/references");
+    let root = source(&dir, "large");
+    let refs = root.join("skills/how/references/nested");
     std::fs::create_dir_all(&refs).unwrap();
-    for index in 0..=validate::MAX_REFERENCED_FILES {
-        std::fs::write(refs.join(format!("r{index}.md")), "x").unwrap();
+    for index in 0..300 {
+        std::fs::write(refs.join(format!("r{index:03}.md")), "x").unwrap();
     }
-    let message = refusal(&root);
-    assert!(
-        message.contains("more than 128 reference files"),
-        "{message}"
+    // Only the library root reserves this name. Inside a skill it is a normal asset.
+    let asset = format!("skills/how/{MANIFEST_NAME}");
+    std::fs::write(root.join(&asset), "{}").unwrap();
+    let first = validate_library_tree(&root).unwrap();
+    assert!(first.files.iter().any(|file| file.path == asset));
+    assert_eq!(
+        first
+            .files
+            .iter()
+            .filter(|file| file.path.starts_with("skills/how/references/nested/"))
+            .count(),
+        300
     );
+    std::fs::write(refs.join("r299.md"), "changed").unwrap();
+    assert_ne!(first.tree_digest, skill_library_digest(&root).unwrap());
+}
 
+#[test]
+fn a_manifest_too_large_to_reopen_is_refused_before_publication() {
+    let manifest = validate::Manifest {
+        schema_version: validate::MANIFEST_SCHEMA,
+        revision: "large".into(),
+        tree_digest: String::new(),
+        skills: vec!["x".repeat(validate::MAX_MANIFEST_BYTES as usize)],
+        files: Vec::new(),
+    };
+    let error = manifest.encode().unwrap_err();
+    assert!(error.to_string().contains("manifest exceeds"));
+}
+
+#[test]
+fn the_reference_size_cap_is_enforced() {
+    let dir = TempDir::new();
     let root = source(&dir, "too-big");
     let refs = root.join("skills/how/references");
     std::fs::create_dir_all(&refs).unwrap();

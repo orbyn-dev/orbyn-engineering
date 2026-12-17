@@ -91,3 +91,27 @@ fn simultaneous_workers_share_cold_indexing_and_warm_lookups_scale() {
         );
     }
 }
+
+#[test]
+fn a_large_skill_keeps_late_nested_references_and_the_next_skill() {
+    let dir = TempDir::new();
+    let root = library_with(dir.path(), 2, 60);
+    let refs = root.join("skills/skill-0000/references");
+    std::fs::create_dir_all(refs.join("z")).unwrap();
+    for i in 0..300 {
+        std::fs::write(refs.join(format!("{i}.md")), "example").unwrap();
+    }
+    std::fs::write(refs.join("z/verify.md"), "verify").unwrap();
+    std::fs::write(root.join("skills/skill-0001/notes.md"), "notes").unwrap();
+
+    let local = local_area(dir.path());
+    let store = SkillIndexStore::new();
+    let index = store.snapshot(Some(&root), &local).unwrap();
+    assert!(index.complete, "{:?}", index.omitted);
+    let files = &find(&index, "skill-0000").referenced_files;
+    assert_eq!(files.len(), 301);
+    assert_eq!(files[300].relative_path, "references/z/verify.md");
+    assert_eq!(files[300].digest, sha256_hex(b"verify"));
+    assert_eq!(find(&index, "skill-0001").referenced_files.len(), 1);
+    assert_eq!(index.referenced_reads, 302);
+}

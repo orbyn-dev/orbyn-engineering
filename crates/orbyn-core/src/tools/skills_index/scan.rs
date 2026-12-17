@@ -2,6 +2,7 @@
 //! failed/partial scan rules.
 
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -10,13 +11,50 @@ use serde::Deserialize;
 use crate::error::Result;
 use crate::tools::local_skills::{LocalSkills, MAX_SKILL_BYTES};
 use crate::tools::skills::parse_frontmatter;
+use crate::tools::skills_refresh::{MAX_LIBRARY_BYTES, MAX_LIBRARY_FILES, MAX_REFERENCED_BYTES};
 use crate::util::sha256_hex;
 
 use super::types::{IndexedSkill, SkillFileDigest, SkillIndex, SkillOmission, SkillOrigin};
-/// Files beside SKILL.md hashed for a versioned identity.
-const MAX_REFERENCED_FILES: usize = 128;
-/// Largest referenced file whose digest is tracked.
-const MAX_REFERENCED_BYTES: u64 = 4 * 1024 * 1024;
+
+/// One budget per origin per scan. A large skill can use the spare capacity of
+/// its own library without crowding out separately installed device skills.
+struct ReferenceBudget {
+    files: usize,
+    bytes: u64,
+    reads: u64,
+}
+
+impl ReferenceBudget {
+    fn new() -> Self {
+        Self {
+            files: MAX_LIBRARY_FILES,
+            bytes: MAX_LIBRARY_BYTES,
+            reads: 0,
+        }
+    }
+
+    fn read(&mut self, path: &Path) -> Option<Vec<u8>> {
+        self.files = self.files.checked_sub(1)?;
+        let limit = self.bytes.min(MAX_REFERENCED_BYTES);
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        if !meta.is_file() || meta.len() > limit {
+            return None;
+        }
+        // A concurrent writer can grow the file after the metadata check.
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(path).ok()?;
+        let result = file.take(limit + 1).read_to_end(&mut bytes);
+        let size = bytes.len() as u64;
+        self.bytes = self.bytes.saturating_sub(size);
+        result.ok()?;
+        if size > limit {
+            return None;
+        }
+        self.reads += 1;
+        Some(bytes)
+    }
+}
+
 /// Longest skill name the index records as a path component.
 const MAX_NAME_BYTES: usize = 255;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +189,7 @@ fn scan_skill(
     category: Option<String>,
     fingerprint_files: &mut Vec<(PathBuf, Option<FileStamp>)>,
     body_reads: &mut u64,
-    referenced_reads: &mut u64,
+    budget: &mut ReferenceBudget,
 ) -> std::result::Result<ScannedSkill, &'static str> {
     fingerprint_files.push((skill_file.to_path_buf(), stamp(skill_file)));
     let bytes = std::fs::read(skill_file).map_err(|_| "unreadable")?;
@@ -172,7 +210,7 @@ fn scan_skill(
         &mut referenced_files,
         &mut referenced_omitted,
         fingerprint_files,
-        referenced_reads,
+        budget,
     );
     let path = match origin {
         SkillOrigin::Library => format!("skills/{name}/SKILL.md"),
@@ -205,7 +243,7 @@ fn walk_referenced(
     out: &mut Vec<SkillFileDigest>,
     omitted: &mut usize,
     fingerprint_files: &mut Vec<(PathBuf, Option<FileStamp>)>,
-    referenced_reads: &mut u64,
+    budget: &mut ReferenceBudget,
 ) {
     let Ok(entries) = std::fs::read_dir(at) else {
         *omitted += 1;
@@ -222,14 +260,7 @@ fn walk_referenced(
         }
         let path = entry.path();
         if kind.is_dir() {
-            walk_referenced(
-                folder,
-                &path,
-                out,
-                omitted,
-                fingerprint_files,
-                referenced_reads,
-            );
+            walk_referenced(folder, &path, out, omitted, fingerprint_files, budget);
             continue;
         }
         if !kind.is_file() {
@@ -242,26 +273,20 @@ fn walk_referenced(
         if relative == "SKILL.md" {
             continue;
         }
-        if out.len() >= MAX_REFERENCED_FILES {
+        if budget.files == 0 {
             *omitted += 1;
-            continue;
+            return;
         }
         fingerprint_files.push((path.clone(), stamp(&path)));
-        let metadata = std::fs::metadata(&path);
-        if !metadata.is_ok_and(|metadata| metadata.len() <= MAX_REFERENCED_BYTES) {
-            *omitted += 1;
-            continue;
-        }
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                *referenced_reads += 1;
+        match budget.read(&path) {
+            Some(bytes) => {
                 out.push(SkillFileDigest {
                     relative_path: relative,
                     digest: sha256_hex(&bytes),
                     bytes: bytes.len() as u64,
                 });
             }
-            Err(_) => *omitted += 1,
+            None => *omitted += 1,
         }
     }
 }
@@ -287,6 +312,7 @@ pub(super) fn build(
     };
 
     if let Some(root) = library_root {
+        let mut budget = ReferenceBudget::new();
         let skills_dir = root.join("skills");
         let catalog_path = skills_dir.join("catalog.json");
         let catalog_bytes = std::fs::read(&catalog_path)?;
@@ -321,7 +347,7 @@ pub(super) fn build(
                 Some(catalog_entry.category.clone()),
                 &mut fingerprint.library_files,
                 &mut body_reads,
-                &mut referenced_reads,
+                &mut budget,
             ) {
                 Ok(scanned) => {
                     if scanned.referenced_omitted > 0 {
@@ -358,6 +384,7 @@ pub(super) fn build(
                 }
             }
         }
+        referenced_reads += budget.reads;
     }
 
     let library_names: HashSet<&str> = listed_library.iter().map(String::as_str).collect();
@@ -366,6 +393,7 @@ pub(super) fn build(
     fingerprint.local_names = raw_names.clone();
     let mut device_entries = Vec::new();
     if local_readable {
+        let mut budget = ReferenceBudget::new();
         for raw_name in raw_names {
             if !valid_skill_name(&raw_name) || library_names.contains(raw_name.as_str()) {
                 continue;
@@ -380,7 +408,7 @@ pub(super) fn build(
                 None,
                 &mut fingerprint.local_files,
                 &mut body_reads,
-                &mut referenced_reads,
+                &mut budget,
             ) {
                 Ok(scanned) => {
                     if scanned.referenced_omitted > 0 {
@@ -414,6 +442,7 @@ pub(super) fn build(
                 }
             }
         }
+        referenced_reads += budget.reads;
     } else {
         complete = false;
         if let Some(previous) = previous {
@@ -438,4 +467,41 @@ pub(super) fn build(
         body_reads,
         referenced_reads,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reference_limits_span_folders_and_report_omitted_files() {
+        let dir = crate::testing::TempDir::new();
+        let mut budget = ReferenceBudget {
+            files: 3,
+            bytes: 5,
+            reads: 0,
+        };
+        let mut omitted = 0;
+        let mut out = Vec::new();
+        let mut stamps = Vec::new();
+        for name in ["first", "second"] {
+            let folder = dir.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join("a.md"), "abc").unwrap();
+            std::fs::write(folder.join("b.md"), "de").unwrap();
+            walk_referenced(
+                &folder,
+                &folder,
+                &mut out,
+                &mut omitted,
+                &mut stamps,
+                &mut budget,
+            );
+        }
+        assert_eq!(budget.reads, 2);
+        assert_eq!(budget.bytes, 0);
+        assert_eq!(budget.files, 0);
+        assert_eq!(out.len(), 2);
+        assert_eq!(omitted, 2);
+    }
 }
