@@ -117,7 +117,7 @@ export function sanitizeGlobal(
   };
 }
 
-export function sanitizeProjectProfile(
+function sanitizeProjectProfile(
   projectId: string,
   raw: unknown,
   global: CrewGlobalDefaults,

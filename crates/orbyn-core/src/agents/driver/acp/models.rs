@@ -159,6 +159,16 @@ pub(super) async fn enforce_kiro_autopilot(
     Ok(())
 }
 
+/// The session config option that carries reasoning effort: `reasoning_effort`, or a
+/// reasoning/thinking category (the same option `acp/efforts.rs` selects on a turn).
+fn is_effort_config(option: &Value, id: &str) -> bool {
+    id == "reasoning_effort"
+        || matches!(
+            option.get("category").and_then(Value::as_str),
+            Some("thought_level" | "reasoning" | "reasoning_effort" | "thinking")
+        )
+}
+
 /// What a session offers beyond the model: its modes and its other config options.
 pub(super) fn parse_session_options(session: &Value, family: &str) -> Vec<ModelOption> {
     let mut options = Vec::new();
@@ -207,7 +217,14 @@ pub(super) fn parse_session_options(session: &Value, family: &str) -> Vec<ModelO
         // reasoning control (the same `effort` selection other engines use), not as an opaque
         // `config:` option, so the behavior picker and selection checks can choose it. Its
         // per-model executable values are probed separately.
-        let id = if family == "opencode" && id == EFFORT {
+        //
+        // DeepSeek's session advertises `reasoning_effort` as an engine-wide config option. Express
+        // that shape as the same canonical `effort` offer so a v2 selection/behavior value is
+        // validated and resolved here, while `acp/efforts.rs` still sends it to the agent's own
+        // `reasoning_effort` config id on the turn.
+        let id = if (family == "opencode" && id == EFFORT)
+            || (family == "deepseek" && is_effort_config(option, id))
+        {
             EFFORT.to_owned()
         } else {
             format!("{CONFIG_PREFIX}{id}")
@@ -472,5 +489,19 @@ mod tests {
         let options = parse_session_options(&session, "");
         assert!(options.iter().all(|o| o.id != "config:model"));
         assert!(options.iter().any(|o| o.id == "config:reasoning_effort"));
+
+        // DeepSeek exposes the same session option as the canonical v2 `effort` offer.
+        let deepseek = parse_session_options(&session, "deepseek");
+        assert_eq!(deepseek.len(), 1, "{deepseek:?}");
+        assert_eq!(deepseek[0].id, EFFORT);
+        assert_eq!(deepseek[0].label, "Reasoning Effort");
+        assert_eq!(deepseek[0].values.len(), 3);
+        assert!(
+            deepseek[0]
+                .values
+                .iter()
+                .any(|value| value.id == "medium" && value.default)
+        );
+        assert!(deepseek.iter().all(|o| o.id != "config:reasoning_effort"));
     }
 }

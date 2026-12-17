@@ -400,6 +400,18 @@ impl RunManager {
             }
             injected_instructions = Some(injected);
         }
+        // K5-a Phase 2: one bounded skill-library change note for the next Chief/person
+        // context. Workers, subagents, bare /compact runs and untrusted/scratch projects get
+        // none and record no shown state, so an unrelated run never consumes the change.
+        if let Err(error) = crate::crew::skill_inventory::attach_for_run(
+            &self.store,
+            thread,
+            &mut context,
+            &scope.run_id,
+            sent_kind == RunKind::Compact,
+        ) {
+            tracing::warn!(%error, "could not attach the skill inventory change");
+        }
         super::super::context_sources::record_for_run(
             &self.store,
             &scope.run_id,

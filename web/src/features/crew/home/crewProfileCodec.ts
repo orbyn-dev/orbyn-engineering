@@ -133,19 +133,19 @@ export function fromWireEffort(effort: BotEffort): CrewEffort {
   }
 }
 
-export function toWireAnim(mode: BotAnimMode): BotAnimationMode {
+function toWireAnim(mode: BotAnimMode): BotAnimationMode {
   if (mode === "expressive") return "full";
   if (mode === "off") return "off";
   return "reduced";
 }
 
-export function fromWireAnim(mode: BotAnimationMode): BotAnimMode {
+function fromWireAnim(mode: BotAnimationMode): BotAnimMode {
   if (mode === "full") return "expressive";
   if (mode === "off") return "off";
   return "subtle";
 }
 
-export function fromWireCleanup(cleanup: boolean, current?: WorktreeCleanup): WorktreeCleanup {
+function fromWireCleanup(cleanup: boolean, current?: WorktreeCleanup): WorktreeCleanup {
   if (!cleanup) return "manual";
   return current === "on_complete" ? "on_complete" : "on_archive";
 }
@@ -213,7 +213,7 @@ export function toWireBot(role: CrewRoleConfig): CrewBotConfig {
   };
 }
 
-export function fromWireBot(
+function fromWireBot(
   bot: CrewBotConfig,
   existing?: CrewRoleConfig,
   fallbackStyle: BotFaceStyle = DEFAULT_BOT_FACE_STYLE,

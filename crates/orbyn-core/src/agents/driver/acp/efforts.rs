@@ -317,6 +317,35 @@ mod tests {
     }
 
     #[test]
+    fn a_deepseek_effort_config_is_exposed_as_the_canonical_effort_offer() {
+        let session = json!({
+            "configOptions": [{
+                "id": "reasoning_effort", "name": "Reasoning Effort", "type": "select",
+                "currentValue": "medium",
+                "options": [
+                    { "value": "off", "name": "Off" },
+                    { "value": "medium", "name": "Medium" },
+                    { "value": "max", "name": "Max" }
+                ]
+            }]
+        });
+        let deepseek = parse_session_options(&session, "deepseek");
+        assert_eq!(deepseek.len(), 1, "{deepseek:?}");
+        assert_eq!(deepseek[0].id, EFFORT);
+        assert_eq!(deepseek[0].label, "Reasoning Effort");
+        assert_eq!(deepseek[0].values.len(), 3);
+        assert!(
+            deepseek[0]
+                .values
+                .iter()
+                .any(|value| value.id == "medium" && value.default)
+        );
+        // Other ACP families keep the opaque config id for their general options list.
+        let generic = parse_session_options(&session, "");
+        assert_eq!(generic[0].id, "config:reasoning_effort");
+    }
+
+    #[test]
     fn an_open_code_effort_config_is_canonical_only_for_the_opencode_family() {
         let session = json!({
             "configOptions": [{

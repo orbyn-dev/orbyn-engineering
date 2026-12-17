@@ -71,6 +71,37 @@ const view = (resolved: Partial<BotSelectionView["resolved"]> = {}): BotSelectio
   },
 });
 
+const deepseekModels = {
+  engine: "deepseek",
+  source: "engine",
+  error: null,
+  fallback: false,
+  checked_at: "",
+  models: [
+    {
+      id: "deepseek-reasoner",
+      label: "DeepSeek Reasoner",
+      description: null,
+      is_default: true,
+      custom: false,
+      options: [],
+    },
+  ],
+  options: [
+    {
+      id: "effort",
+      label: "Reasoning effort",
+      values: [
+        { id: "off", label: "Off", default: false },
+        { id: "low", label: "Low", default: false },
+        { id: "medium", label: "Medium", default: true },
+        { id: "high", label: "High", default: false },
+        { id: "max", label: "Max", default: false },
+      ],
+    },
+  ],
+} as unknown as EngineModels;
+
 describe("crew selection helpers", () => {
   it("offers only the live model's effort ids and defers when the list is not authoritative", () => {
     const offered = offeredEfforts("Claude SDK", "sonnet-4.6", { claude: claudeModels });
@@ -112,6 +143,24 @@ describe("crew selection helpers", () => {
     expect(resolvedModelUnavailable(gone, claudeModels.models)).toBe(true);
     expect(selectionNeedsChoice(gone, false, claudeModels.models)).toBe(true);
     expect(resolvedModelUnavailable(view({ model: "sonnet-4.6" }), claudeModels.models)).toBe(false);
+  });
+
+  it("offers and preflights DeepSeek's engine-wide effort as a real v2 effort", () => {
+    const offered = offeredEfforts("DeepSeek", "deepseek-reasoner", { deepseek: deepseekModels });
+    expect(offered?.map((choice) => choice.id)).toEqual(["off", "low", "medium", "high", "max"]);
+    const deepseekRole = role({ provider: "DeepSeek", model: "deepseek-reasoner", effort: "High" });
+    const deepseekView = view({ provider: "deepseek", model: "deepseek-reasoner", effort: "high" });
+    expect(
+      selectionPreflightError(deepseekRole, deepseekView, {}, { deepseek: deepseekModels }),
+    ).toBeNull();
+    expect(
+      selectionPreflightError(
+        deepseekRole,
+        deepseekView,
+        { chief: "xhigh" },
+        { deepseek: deepseekModels },
+      ),
+    ).toContain("does not offer effort 'xhigh'");
   });
 
   it("uses an explicit picker effort before the stored resolution and keeps legacy mapping exact", () => {

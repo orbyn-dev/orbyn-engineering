@@ -333,6 +333,50 @@ describe("Crew setup selection save", () => {
     expect(screen.getByRole("option", { name: "Ultracode" })).toBeVisible();
     expect(screen.queryByRole("option", { name: "Extra high" })).toBeNull();
   });
+
+  it("migrates untouched legacy roles when a fresh proposal is saved", async () => {
+    const user = userEvent.setup();
+    useModelStore.setState({ byEngine: { claude: claudeModels }, loading: {}, errors: {} });
+    // A fresh proposal has no selection views yet: the bots did not exist when the screen loaded.
+    vi.spyOn(channel, "getBotSelection").mockRejectedValue(new Error("not found"));
+    const putSelection = vi.spyOn(channel, "putBotSelection").mockImplementation(
+      async (_project, _botId, selection) => ({
+        record: selection,
+        resolved: {
+          provider: selection.provider,
+          model: selection.model,
+          effort: selection.effort?.id,
+          options: selection.options ?? {},
+          ambiguous: false,
+          from_record: true,
+        },
+      }),
+    );
+
+    render(<CrewProjectSetup projectId="p-app" />);
+    const save = screen.getByRole("button", { name: "Save team setup" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    await waitFor(() => expect(window.location.hash).toBe("#/crew/team"));
+    await waitFor(() => expect(putSelection).toHaveBeenCalled());
+    const byBot = new Map(putSelection.mock.calls.map(([, botId, record]) => [botId, record]));
+    expect(byBot.get("chief")).toMatchObject({
+      version: 2,
+      provider: "claude",
+      model: "sonnet-4.6",
+      effort: { id: "medium", label: "Medium" },
+    });
+    expect(byBot.get("review")).toMatchObject({
+      version: 2,
+      provider: "claude",
+      model: "sonnet-4.6",
+      effort: { id: "high", label: "High" },
+    });
+    for (const [, , record] of putSelection.mock.calls) {
+      expect(record.identity).toBeUndefined();
+      expect(record.legacy_original).toBeUndefined();
+    }
+  });
 });
 describe("Crew settings global default-roster selection", () => {
   let mock: ReturnType<typeof installMockFetch>;

@@ -16,6 +16,7 @@ mod lifecycle;
 mod recovery_and_models;
 mod scope_hints;
 mod silence;
+mod skill_inventory;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

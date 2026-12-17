@@ -57,16 +57,16 @@ const ENTRY_RELATIVE: &str = "app/node_modules/@deepseek-ai/dsh/lib/bin.js";
 
 /// The upstream revision this Orbyn build is pinned to; scripts/deepseek-pin.json
 /// owns the same facts and a test keeps the two in agreement.
-pub const UPSTREAM_TAG: &str = "dsh-v0.3.0-rc.2";
-pub const UPSTREAM_COMMIT: &str = "3c8592f5417a5cb74e52832ac656260f3a3b58ee";
-pub const UPSTREAM_VERSION: &str = "0.3.0-rc.2";
+pub const UPSTREAM_TAG: &str = "dsh-v0.3.0-rc.3";
+pub const UPSTREAM_COMMIT: &str = "181d6850adc0aee018af2e4d66def7f42f23e3be";
+pub const UPSTREAM_VERSION: &str = "0.3.0-rc.3";
 /// Node engines range declared by the pinned upstream package.
 pub const NODE_ENGINES: &str = "^24.22.3 || >=26.13.1";
 /// SHA-256 of the pinned source archive (git archive --format=tar.gz --prefix=...).
-pub const SOURCE_SHA256: &str = "3cc706002266ab6921a97a782bf275862ad4d9892a6ac0fcb39be8b9f48f8c7f";
+pub const SOURCE_SHA256: &str = "6ec7c4f67bf1e344082c8c7ddd1126c9ccc605c523713530f7a8712f0b12e85d";
 /// SHA-256 of the pinned pnpm-lock.yaml.
 pub const LOCKFILE_SHA256: &str =
-    "cdd22db56ec40d5f140c48276e0d5a5f5cc9cf9253bd8b6b79c08c4dea4a94cd";
+    "e2566702685d96e83685703a4f8e2fc0c28c812199432428169f238a97335f62";
 /// SHA-256 of the canonical JSON of the pinned local patch list (none).
 pub const PATCHES_DIGEST: &str = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945";
 

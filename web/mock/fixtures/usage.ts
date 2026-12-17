@@ -225,13 +225,14 @@ const effort = {
   ],
 };
 
+// Mirrors the backend ACP catalog for DeepSeek: the session `reasoning_effort` config is an
+// engine-wide canonical `effort` offer, not a model-level control.
 const deepseekEffort = {
-  id: "config:reasoning_effort",
-  label: "Reasoning",
+  id: "effort",
+  label: "Reasoning effort",
   values: [
-    { id: "low", label: "Low", default: false },
-    { id: "medium", label: "Medium", default: true },
-    { id: "high", label: "High", default: false },
+    { id: "off", label: "Off", default: false }, { id: "low", label: "Low", default: false },
+    { id: "medium", label: "Medium", default: true }, { id: "high", label: "High", default: false },
     { id: "max", label: "Max", default: false },
   ],
 };
@@ -239,29 +240,20 @@ const deepseekEffort = {
 export const engineModels = (engine: string) => ({
   favorites: [],
   engine,
-  source: "documented",
+  // DeepSeek's mock mirrors the engine's own authoritative list/offer shape; the other fixtures
+  // remain documented examples.
+  source: engine === "deepseek" ? "engine" : "documented",
   error: null,
   fallback: false,
   checked_at: iso(0),
+  ...(engine === "deepseek" ? { options: [deepseekEffort] } : {}),
   models:
     engine === "deepseek"
       ? [
-          {
-            id: "deepseek-reasoner",
-            label: "DeepSeek Reasoner",
-            description: null,
-            is_default: true,
-            custom: false,
-            options: [deepseekEffort],
-          },
-          {
-            id: "deepseek-chat",
-            label: "DeepSeek Chat",
-            description: null,
-            is_default: false,
-            custom: false,
-            options: [deepseekEffort],
-          },
+          { id: "deepseek-reasoner", label: "DeepSeek Reasoner", description: null,
+            is_default: true, custom: false, options: [] },
+          { id: "deepseek-chat", label: "DeepSeek Chat", description: null,
+            is_default: false, custom: false, options: [] },
         ]
       : [
           { id: "sonnet", label: "Claude Sonnet", description: null, is_default: true, custom: false, options: [effort] },

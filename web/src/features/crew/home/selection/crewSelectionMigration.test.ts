@@ -204,6 +204,55 @@ describe("safe legacy role migration", () => {
     ).toBeNull();
   });
 
+  it("migrates DeepSeek's engine-wide effort offer and leaves Extra high unmatched", () => {
+    const deepseek: EngineModels = {
+      engine: "deepseek",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-16T00:00:00Z",
+      models: [
+        {
+          id: "deepseek-reasoner",
+          label: "DeepSeek Reasoner",
+          description: null,
+          is_default: true,
+          custom: false,
+          options: [],
+        },
+      ],
+      options: [
+        {
+          id: "effort",
+          label: "Reasoning effort",
+          values: [
+            { id: "off", label: "Off", default: false },
+            { id: "low", label: "Low", default: false },
+            { id: "medium", label: "Medium", default: true },
+            { id: "high", label: "High", default: false },
+            { id: "max", label: "Max", default: false },
+          ],
+        },
+      ],
+    };
+    const deepseekRole = role({
+      provider: "DeepSeek",
+      model: "deepseek-reasoner",
+      effort: "High",
+    });
+    const record = migrateLegacyRoleSelection(deepseekRole, deepseek);
+    expect(record).toMatchObject({
+      version: SELECTION_RECORD_VERSION,
+      provider: "deepseek",
+      model: "deepseek-reasoner",
+      effort: { id: "high", label: "High" },
+    });
+    expect(record?.legacy_original).toBeUndefined();
+    expect(
+      migrateLegacyRoleSelection({ ...deepseekRole, effort: "Extra high" }, deepseek),
+    ).toBeNull();
+  });
+
   it("waits until enabled and writes a migrated role once per catalog", async () => {
     const legacy: BotSelectionView = {
       record: null,

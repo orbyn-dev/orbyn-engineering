@@ -410,6 +410,17 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
     {
         sources.push(source);
     }
+    // One bounded skill-library change note, recorded only when the service-written shown
+    // event for this attempt matches the block digest/time and the latest skill.inventory
+    // change; a spoofed block in repository instructions or a prompt creates no source row.
+    if let Some(source) = crate::crew::skill_inventory::source_record(
+        store,
+        input.worker,
+        input.attempt,
+        input.context,
+    ) {
+        sources.push(source);
+    }
     // A delivered Chief monitoring block is recorded as an Orbyn context source in the existing
     // event, authenticated by the matching service-written `crew.monitoring` record.
     let monitoring = monitoring_record(store, input.worker, input.context);

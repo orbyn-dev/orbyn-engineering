@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CrewBotConfig } from "../../src/generated/CrewBotConfig.ts";
 import type { SelectionRecord } from "../../src/generated/SelectionRecord.ts";
+import { engineModels } from "../fixtures/usage.ts";
 import { isDefaultModel, mirroredLegacyFields, mockSelectionError, resolveMockSelection } from "./selection.ts";
 
 const bot = (overrides: Partial<CrewBotConfig> = {}): CrewBotConfig => ({
@@ -27,6 +28,24 @@ const record = (overrides: Partial<SelectionRecord> = {}): SelectionRecord => ({
 });
 
 describe("mock selection parity", () => {
+  it("mirrors DeepSeek's engine-wide effort catalog for Crew pickers", () => {
+    const deepseek = engineModels("deepseek") as {
+      source: string;
+      models: Array<{ options: unknown[] }>;
+      options?: Array<{ id: string; values: Array<{ id: string }> }>;
+    };
+    expect(deepseek.source).toBe("engine");
+    expect(deepseek.models.every((model) => model.options.length === 0)).toBe(true);
+    expect(deepseek.options?.[0]?.id).toBe("effort");
+    expect(deepseek.options?.[0]?.values.map((value) => value.id)).toEqual([
+      "off",
+      "low",
+      "medium",
+      "high",
+      "max",
+    ]);
+  });
+
   it("refuses client-owned legacy_original, unknown providers, provider switches and unoffered effort", () => {
     expect(mockSelectionError(record({ legacy_original: "High" }), bot())?.status).toBe(400);
     expect(mockSelectionError(record({ provider: "not-a-provider" }), bot())?.status).toBe(422);

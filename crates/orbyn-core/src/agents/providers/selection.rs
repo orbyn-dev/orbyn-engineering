@@ -288,6 +288,32 @@ mod tests {
     }
 
     #[test]
+    fn a_deepseek_engine_wide_effort_offer_is_checked_like_a_model_effort() {
+        let mut deepseek = catalog();
+        deepseek.models[0].options.clear();
+        deepseek.options = vec![
+            option(
+                EFFORT,
+                &[
+                    ("off", false),
+                    ("low", false),
+                    ("medium", true),
+                    ("high", false),
+                    ("max", false),
+                ],
+            ),
+            option(MODE, &[("plan", false)]),
+        ];
+        check(&deepseek, &pick(Some("big"), Some("high"), &[])).unwrap();
+        let refused = check(&deepseek, &pick(Some("big"), Some("xhigh"), &[])).unwrap_err();
+        assert_eq!(refused.code(), "unsupported_option");
+        assert!(
+            refused.to_string().contains("off, low, medium, high, max"),
+            "{refused}"
+        );
+    }
+
+    #[test]
     fn a_custom_model_passes_but_an_engine_wide_option_still_counts() {
         let catalog = catalog();
         check(&catalog, &pick(Some("mine"), Some("anything"), &[])).unwrap();

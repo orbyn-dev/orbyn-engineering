@@ -7,6 +7,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { toWireGlobalSettings, toWireProjectProfile } from "../home/crewProfileCodec";
+import * as channel from "../home/crewChannelApi";
 import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles, useCrewProfileWrites } from "../home/crewProfileStore";
 import { auditA11y } from "../shared/a11yAudit.test-support";
 import { CrewSettingsPage } from "./CrewSettingsPage";
@@ -709,7 +710,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(table).not.toHaveAttribute("data-has-removable");
   });
 
-  it("supports selecting DeepSeek as a Crew provider with its ProviderLogo and config:reasoning_effort options", async () => {
+  it("supports selecting DeepSeek as a Crew provider with its ProviderLogo and live v2 effort options", async () => {
     const user = userEvent.setup();
     const deepseekCatalog: EngineModels = {
       favorites: [],
@@ -730,7 +731,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       ],
       options: [
         {
-          id: "config:reasoning_effort",
+          id: "effort",
           label: "Reasoning effort",
           values: [
             { id: "low", label: "Low", default: false },
@@ -759,9 +760,20 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const logos = Array.from(table.querySelectorAll<SVGSVGElement>(".crew-model-combo svg.provider-logo"));
     expect(logos[3]).toHaveAttribute("data-provider", "deepseek");
 
+    const putGlobal = vi.spyOn(channel, "putGlobalBotSelection");
     const researcherEffort = screen.getByRole("button", { name: "Effort for Researcher" });
     await user.click(researcherEffort);
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Default", "Low", "Medium", "High"]);
-    await user.keyboard("{Escape}");
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Provider default", "Low", "Medium", "High"]);
+    await user.click(screen.getByRole("option", { name: "High" }));
+    await waitFor(() => expect(putGlobal).toHaveBeenCalled());
+    const researchCall = putGlobal.mock.calls.find(([botId]) => botId === "research");
+    expect(researchCall?.[1]).toMatchObject({
+      version: 2,
+      provider: "deepseek",
+      model: "deepseek-reasoner",
+      effort: { id: "high", label: "High" },
+    });
+    expect(researchCall?.[1].identity).toBeUndefined();
+    expect(researchCall?.[1].legacy_original).toBeUndefined();
   });
 });
