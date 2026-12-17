@@ -174,7 +174,7 @@ describe("model favourites", () => {
 describe("model favourites helpers", () => {
   it("caps at 100, rejects empty/over-long/control IDs and parses readbacks without inventing zero", () => {
     expect(favouritesOf(null)).toBeNull();
-    expect(favouritesOf({ engine: "codex", source: "engine", models: [], error: null, checked_at: "x" } as never)).toBeNull();
+    expect(favouritesOf({ engine: "codex", source: "engine", models: [], error: null, checked_at: "x" } as never)).toEqual([]);
     expect(favouritesOf({ engine: "codex", source: "engine", models: [], error: null, checked_at: "x", favorites: [] } as never)).toEqual([]);
     expect(nextModelFavourites(["a"], "b", true)).toEqual(["a", "b"]);
     expect(nextModelFavourites(["a", "b"], "a", false)).toEqual(["b"]);

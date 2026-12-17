@@ -179,11 +179,11 @@ export function searchRows(rows: readonly PickerRow[], query: string): PickerRow
 export const MAX_MODEL_FAVORITES = 100;
 export const MAX_MODEL_FAVORITE_CHARS = 200;
 
-/** Reads `EngineModels.favorites`; null means the payload did not report favourites (honest Unknown, never None yet). */
+/** Reads `EngineModels.favorites`; W10's wire always sends it and TS makes it optional only for legacy fixtures, so absent means none. Null only before a model read exists. */
 export function favouritesOf(models: EngineModels | null | undefined): string[] | null {
   if (!models) return null;
   const raw = (models as EngineModels & { favorites?: unknown }).favorites;
-  if (!Array.isArray(raw)) return null;
+  if (!Array.isArray(raw)) return [];
   return raw.filter((entry): entry is string => typeof entry === "string");
 }
 
