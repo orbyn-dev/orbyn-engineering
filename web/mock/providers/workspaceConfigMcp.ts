@@ -10,8 +10,7 @@ export type McpEditTransport = "stdio" | "http";
 export type McpCapableView = ProviderConfigView & { read_only?: boolean; locks_unknown?: boolean; read_only_reason?: string | null };
 const present = <T>(value: T | null | undefined): value is T => value !== undefined && value !== null;
 
-const CONTROL = /[\u0000-\u001f\u007f]/;
-const printable = (value: string) => !CONTROL.test(value);
+const printable = (value: string) => [...value].every((char) => { const code = char.charCodeAt(0); return code >= 32 && code !== 127; });
 const validName = (value: string) => { const text = value.trim(); return text.length >= 1 && text.length <= 120 && printable(text); };
 const validCommand = (value: string) => value.length >= 1 && value.length <= 1024 && printable(value);
 const validUrl = (value: string) => value.length >= 1 && value.length <= 2048 && /^https?:\/\/\S+$/.test(value) && printable(value);

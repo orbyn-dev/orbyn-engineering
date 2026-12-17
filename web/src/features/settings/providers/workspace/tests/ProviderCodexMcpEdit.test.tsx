@@ -183,7 +183,7 @@ describe("Codex MCP server editing in Config (Round-28)", () => {
 
   it("validates duplicate names and URLs client-side (inline alert, Preview blocked) and surfaces the server 400 exact message", async () => {
     const user = await openMcp("providers-codex-mcp");
-    let form = await fillAdd(user, { name: "notion", transport: "stdio", command: "cmd" });
+    const form = await fillAdd(user, { name: "notion", transport: "stdio", command: "cmd" });
     await waitFor(() => expect(document.querySelector("[data-mcp-error]")).toHaveTextContent("MCP server `notion` already exists."));
     expect(screen.getByRole("button", { name: "Preview changes" })).toBeDisabled();
     await user.clear(within(form).getByLabelText("MCP server name"));

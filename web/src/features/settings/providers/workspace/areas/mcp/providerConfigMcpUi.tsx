@@ -17,8 +17,7 @@ export function configMcpOf(view: unknown): ConfigMcpView | null {
 }
 
 export const MCP_STRUCTURED_COPY = "The Codex profile's `mcp_servers` has a shape Orbyn cannot edit. Edit MCP servers in the provider's own configuration.";
-const CONTROL = /[\u0000-\u001f\u007f]/;
-const printable = (value: string) => !CONTROL.test(value);
+const printable = (value: string) => [...value].every((char) => { const code = char.charCodeAt(0); return code >= 32 && code !== 127; });
 const trimName = (value: string) => value.trim();
 const nameError = () => "An MCP server name must be 1 to 120 printable characters.";
 const transportError = (name: string) => `Choose a transport for MCP server \`${name}\`: stdio or http.`;
