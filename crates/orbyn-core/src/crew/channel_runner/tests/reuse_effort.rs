@@ -260,6 +260,8 @@ async fn reusing_worker_thread_with_bot_effort_default_clears_stale_persisted_ef
             ],
         }],
         input_modalities: vec!["text".into()],
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
     };
 

@@ -34,6 +34,8 @@ pub fn model(id: &str, label: &str, default: bool) -> ModelInfo {
         custom: false,
         options: Vec::new(),
         input_modalities: vec!["text".into()],
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
     }
 }

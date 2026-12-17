@@ -200,6 +200,26 @@ pub fn catalog(value: &Value) -> ModelCatalog {
         .filter_map(|model| {
             let id = model.get("id").and_then(Value::as_str)?.to_owned();
             let options = efforts_option(model);
+            let input_modalities = model
+                .get("inputModalities")
+                .or_else(|| model.get("input_modalities"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .collect();
+            let context_window = model
+                .get("contextWindow")
+                .or_else(|| model.get("context_window"))
+                .and_then(Value::as_u64)
+                .filter(|window| *window > 0);
+            let supports_tools = model
+                .get("supportsTools")
+                .or_else(|| model.get("supports_tools"))
+                .and_then(Value::as_bool);
             Some(ModelInfo {
                 label: model
                     .get("name")
@@ -213,7 +233,9 @@ pub fn catalog(value: &Value) -> ModelCatalog {
                 is_default: model.get("isDefault").and_then(Value::as_bool) == Some(true),
                 custom: false,
                 options,
-                input_modalities: Vec::new(),
+                input_modalities,
+                context_window,
+                supports_tools,
                 upgrade: None,
                 id,
             })

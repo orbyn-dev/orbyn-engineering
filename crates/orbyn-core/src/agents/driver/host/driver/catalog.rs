@@ -125,6 +125,8 @@ pub(super) fn cursor_catalog(value: &Value) -> ModelCatalog {
                 custom: false,
                 options,
                 input_modalities: Vec::new(),
+                context_window: None,
+                supports_tools: None,
                 upgrade: None,
                 id,
             })

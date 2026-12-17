@@ -120,6 +120,8 @@ fn parse_claude_model(model: &Value) -> Option<ModelInfo> {
         custom: false,
         options,
         input_modalities: Vec::new(),
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
         id,
     })
@@ -154,6 +156,8 @@ pub(super) fn documented_catalog(reason: String) -> ModelCatalog {
         custom: false,
         options: vec![effort_option(DOCUMENTED_EFFORTS.iter().copied(), None)],
         input_modalities: Vec::new(),
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
     };
     let current = |id: &str, label: &str, description: &str, supports_fast: bool| {
@@ -169,6 +173,8 @@ pub(super) fn documented_catalog(reason: String) -> ModelCatalog {
             custom: false,
             options,
             input_modalities: Vec::new(),
+            context_window: None,
+            supports_tools: None,
             upgrade: None,
         }
     };

@@ -98,7 +98,6 @@ impl EngineDriver for HostDriver {
         }
         self.inner.delete_native_session(cwd, session_id).await
     }
-
     async fn probe(&self) -> EngineProbe {
         self.probe_with_cursor_key(self.has_cursor_key()).await
     }
@@ -145,7 +144,6 @@ impl EngineDriver for HostDriver {
     fn start_dir(&self, root: &Path, checkout: &Path, session: Option<&str>) -> Option<PathBuf> {
         self.inner.start_dir(root, checkout, session)
     }
-
     async fn update_plan(&self, probe: &EngineProbe) -> Option<UpdatePlan> {
         self.inner.update_plan(probe).await
     }
@@ -357,14 +355,16 @@ impl EngineDriver for HostDriver {
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
-        if self.pool.family == "muse" {
-            return muse_opencode::muse_models(self).await;
+        match self.pool.family.as_str() {
+            "muse" => return muse_opencode::muse_models(self).await,
+            "pi" => return self.pi_models().await,
+            "cursor" => return self.cursor_models().await,
+            _ => {}
         }
-        if self.pool.family == "pi" {
-            return self.pi_models().await;
-        }
-        if self.pool.family == "cursor" {
-            return self.cursor_models().await;
+        if self.pool.family == "opencode"
+            && let Some(catalog) = muse_opencode::opencode_models(self).await.ok().flatten()
+        {
+            return Ok(Some(catalog));
         }
         let Some(agent) = &self.acp else {
             return self.inner.models().await;

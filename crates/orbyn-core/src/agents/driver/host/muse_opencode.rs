@@ -3,13 +3,14 @@
 //! Kept outside `driver/engine_driver.rs` so family-specific RPC shapes (`models`, `usage`,
 //! `limits`, `oneShot`, and attachment support) stay modular and easy to test.
 
-use orbyn_contracts::LimitWindow;
+use orbyn_contracts::{LimitWindow, ModelInfo, ModelOption, ModelOptionValue};
 use serde_json::{Map, Value, json};
 
 use super::acp;
 use super::connection::RequestError;
 use super::driver::{HostDriver, refused};
 use crate::agents::driver::{ModelCatalog, ProbeDir};
+use crate::agents::selection::EFFORT;
 use crate::error::{CoreError, Result};
 
 fn non_empty_str<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
@@ -271,9 +272,188 @@ pub(super) async fn host_one_shot(
     }
 }
 
+/// OpenCode's native host catalog: per-model real `limit.context`, `capabilities.tools` and
+/// `capabilities.input`, with `provider/id` ids and the model's variant ids as effort values.
+/// Only fields the host actually reported are set; the rest stay absent.
+pub(crate) fn opencode_catalog(reply: &Value) -> Vec<ModelInfo> {
+    let entries = reply
+        .as_array()
+        .or_else(|| reply.get("models").and_then(Value::as_array))
+        .into_iter()
+        .flatten();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for model in entries {
+        let Some(id) = non_empty_str(model, &["id"]) else {
+            continue;
+        };
+        let provider = non_empty_str(model, &["providerID", "providerId"]);
+        let full = provider.map_or_else(|| id.to_owned(), |provider| format!("{provider}/{id}"));
+        if !seen.insert(full.clone()) {
+            continue;
+        }
+        let efforts: Vec<ModelOptionValue> = model
+            .get("efforts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|effort| {
+                let id = effort
+                    .as_str()
+                    .or_else(|| effort.get("id").and_then(Value::as_str))?
+                    .trim();
+                if id.is_empty() {
+                    return None;
+                }
+                Some(ModelOptionValue {
+                    id: id.to_owned(),
+                    label: effort
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .unwrap_or(id)
+                        .to_owned(),
+                    default: effort.get("isDefault").and_then(Value::as_bool) == Some(true),
+                    description: None,
+                })
+            })
+            .collect();
+        let options = if efforts.is_empty() {
+            Vec::new()
+        } else {
+            vec![ModelOption {
+                id: EFFORT.to_owned(),
+                label: "Effort".to_owned(),
+                values: efforts,
+            }]
+        };
+        let capabilities = model.get("capabilities");
+        let input_modalities = capabilities
+            .and_then(|capabilities| capabilities.get("input"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let context_window = model
+            .get("limit")
+            .and_then(|limit| limit.get("context"))
+            .and_then(Value::as_u64)
+            .filter(|window| *window > 0);
+        let supports_tools = capabilities
+            .and_then(|capabilities| capabilities.get("tools"))
+            .and_then(Value::as_bool);
+        let label = non_empty_str(model, &["name"]).map_or_else(|| full.clone(), str::to_owned);
+        let is_default = model
+            .get("default")
+            .or_else(|| model.get("isDefault"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        out.push(ModelInfo {
+            id: full,
+            label,
+            description: None,
+            is_default,
+            custom: false,
+            options,
+            input_modalities,
+            context_window,
+            supports_tools,
+            upgrade: None,
+        });
+    }
+    out
+}
+
+/// Lists OpenCode's native host models with their reported limits and capabilities. A host
+/// that does not offer `models` returns `None` so the caller keeps the existing ACP list.
+pub(super) async fn opencode_models(driver: &HostDriver) -> Result<Option<ModelCatalog>> {
+    let connection = driver
+        .pool
+        .acquire()
+        .await
+        .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
+    let probe = ProbeDir::new()?;
+    let mut fields = json!({ "cwd": probe.path() });
+    if !driver.program.is_empty() {
+        fields["opencodePath"] = json!(&driver.program);
+    }
+    match connection.request("models", fields).await {
+        Ok(reply) => {
+            let models = opencode_catalog(&reply);
+            Ok((!models.is_empty()).then(|| ModelCatalog::engine(models)))
+        }
+        Err(RequestError::Unsupported(_)) => Ok(None),
+        Err(error) => Err(refused(error)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencode_native_models_map_reported_context_tools_input_and_efforts_only() {
+        let models = opencode_catalog(&json!([{
+            "id": "big-pickle",
+            "providerID": "opencode",
+            "name": "Big Pickle",
+            "efforts": ["low", "high"],
+            "capabilities": { "tools": true, "input": ["text", "image"] },
+            "limit": { "context": 1048576, "output": 524288 },
+            "default": true,
+        }, {
+            "id": "bare",
+            "providerID": "p",
+            "name": "Bare",
+            "efforts": [],
+        }]));
+        assert_eq!(models.len(), 2);
+        let first = &models[0];
+        assert_eq!(first.id, "opencode/big-pickle");
+        assert_eq!(first.label, "Big Pickle");
+        assert!(first.is_default);
+        assert_eq!(first.context_window, Some(1_048_576));
+        assert_eq!(first.supports_tools, Some(true));
+        assert_eq!(first.input_modalities, ["text", "image"]);
+        assert_eq!(first.options[0].id, EFFORT);
+        assert_eq!(
+            first.options[0]
+                .values
+                .iter()
+                .map(|value| value.id.as_str())
+                .collect::<Vec<_>>(),
+            ["low", "high"]
+        );
+        let bare = &models[1];
+        assert_eq!(bare.id, "p/bare");
+        assert_eq!(
+            bare.context_window, None,
+            "unreported context stays absent, never guessed"
+        );
+        assert_eq!(
+            bare.supports_tools, None,
+            "unreported tool capability stays absent"
+        );
+        assert!(bare.input_modalities.is_empty());
+        assert!(!bare.is_default);
+    }
+
+    #[test]
+    fn host_models_map_reported_context_tools_and_input_and_leave_absent_elsewhere() {
+        let catalog = acp::catalog(&json!({ "models": [
+            { "id": "reported", "name": "Reported", "contextWindow": 200000, "supportsTools": true, "inputModalities": ["text"] },
+            { "id": "bare", "name": "Bare" }
+        ] }));
+        assert_eq!(catalog.models[0].context_window, Some(200_000));
+        assert_eq!(catalog.models[0].supports_tools, Some(true));
+        assert_eq!(catalog.models[0].input_modalities, ["text"]);
+        assert_eq!(catalog.models[1].context_window, None);
+        assert_eq!(
+            catalog.models[1].supports_tools, None,
+            "absence is not a no"
+        );
+    }
 
     #[test]
     fn normalize_host_limits_handles_opencode_and_muse_shapes() {

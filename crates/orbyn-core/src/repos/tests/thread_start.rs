@@ -450,6 +450,8 @@ impl crate::agents::driver::EngineDriver for AlphaChiefDriver {
             custom: false,
             options: options.clone(),
             input_modalities: Vec::new(),
+            context_window: None,
+            supports_tools: None,
             upgrade: None,
         };
         Ok(Some(crate::agents::driver::ModelCatalog::engine(vec![

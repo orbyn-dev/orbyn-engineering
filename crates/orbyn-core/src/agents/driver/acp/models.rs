@@ -332,6 +332,8 @@ pub(super) fn parse_models(session: &Value) -> Vec<ModelInfo> {
                     custom: false,
                     options: parse_meta_efforts(meta),
                     input_modalities: Vec::new(),
+                    context_window: None,
+                    supports_tools: None,
                     upgrade: None,
                 })
             })
@@ -359,6 +361,8 @@ pub(super) fn parse_models(session: &Value) -> Vec<ModelInfo> {
                 custom: false,
                 options: parse_meta_efforts(model.get("_meta")),
                 input_modalities: Vec::new(),
+                context_window: None,
+                supports_tools: None,
                 upgrade: None,
                 id,
             })
