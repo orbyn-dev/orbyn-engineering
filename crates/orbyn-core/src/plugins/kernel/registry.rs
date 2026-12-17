@@ -1,28 +1,37 @@
-//! The compiled Kernel registry: validated registrations and effective availability.
-//!
-//! Registration and dependency resolution happen in [`super::builder::RegistryBuilder::build`].
-//! Nothing here activates a plugin or runs a factory; activation, invocation, cancellation and
-//! disposal arrive in the stacked runtime slice.
+//! The compiled Kernel runtime: registrations, typed invocation, availability and observations.
+//! Registrations are immutable after build; only lifecycle state and observations change.
+//! Activation, cancellation and disposal live in [`super::lifecycle`].
 
 use std::any::Any;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
 
-use super::access::ServiceAccess;
+use crate::error::CoreError;
+
+use super::access::{InFlight, ServiceAccess, failure_class, refusal_class};
 use super::contract::{
-    Availability, AvailabilityState, BuildResult, PluginDescriptor, PluginKind, PluginReport,
-    QueryHandler, ReadQuery,
+    Availability, AvailabilityState, BuildResult, Call, CancelToken, KernelError, Observation,
+    Outcome, PluginDescriptor, PluginKind, PluginReport, QueryHandler, ReadQuery, RequestScope,
+    ScopeKind,
 };
+
+const OBSERVATION_CAPACITY: usize = 64;
 
 pub(super) type Factory =
     Box<dyn Fn(&ServiceAccess<'_>) -> BuildResult<Arc<dyn Any + Send + Sync>> + Send + Sync>;
 
-/// Wrapper that lets a typed query handler live in an `Arc<dyn Any>` instance slot.
 pub(super) struct QueryHandlerBox<Q: ReadQuery>(pub(super) Box<dyn QueryHandler<Q>>);
 
 pub(super) enum Lifecycle {
     Disabled,
     Registered,
+    Starting,
+    Ready(Arc<dyn Any + Send + Sync>),
+    Failed { cause: String },
+    Stopped,
 }
 
 pub(super) struct PluginRecord {
@@ -33,11 +42,18 @@ pub(super) struct PluginRecord {
     pub(super) state: Mutex<Lifecycle>,
 }
 
-/// The compiled registry. Cheap to hold inside `Core`; registrations are immutable after build.
+/// The compiled registry: immutable registrations plus per-plugin lifecycle state.
 pub(crate) struct Registry {
     pub(super) records: Vec<PluginRecord>,
     pub(super) capabilities: HashMap<&'static str, usize>,
-    disposal_order: Vec<usize>,
+    pub(super) disposal_order: Vec<usize>,
+    observations: Mutex<VecDeque<Observation>>,
+    pub(super) active_calls: Mutex<HashMap<u64, CancelToken>>,
+    pub(super) next_call: AtomicU64,
+    pub(super) closed: AtomicBool,
+    pub(super) condvar: Condvar,
+    /// Queued waiters per plugin index, test-visible so tests observe real queuing.
+    pub(super) waiters: Vec<AtomicUsize>,
 }
 
 impl Registry {
@@ -46,10 +62,34 @@ impl Registry {
         capabilities: HashMap<&'static str, usize>,
         disposal_order: Vec<usize>,
     ) -> Self {
+        let waiters = (0..records.len()).map(|_| AtomicUsize::new(0)).collect();
         Self {
             records,
             capabilities,
             disposal_order,
+            observations: Mutex::new(VecDeque::with_capacity(OBSERVATION_CAPACITY)),
+            active_calls: Mutex::new(HashMap::new()),
+            next_call: AtomicU64::new(0),
+            closed: AtomicBool::new(false),
+            condvar: Condvar::new(),
+            waiters,
+        }
+    }
+
+    /// A registry with no plugins: every registered read is unavailable and the original paths
+    /// serve. Used only when the compiled registrations fail their own build checks, which a test
+    /// proves never happens for the shipped set.
+    pub(crate) fn empty() -> Self {
+        Self {
+            records: Vec::new(),
+            capabilities: HashMap::new(),
+            disposal_order: Vec::new(),
+            observations: Mutex::new(VecDeque::new()),
+            active_calls: Mutex::new(HashMap::new()),
+            next_call: AtomicU64::new(0),
+            closed: AtomicBool::new(false),
+            condvar: Condvar::new(),
+            waiters: Vec::new(),
         }
     }
 
@@ -84,32 +124,202 @@ impl Registry {
             .collect()
     }
 
+    /// The most recent observations, oldest first, capped at 64.
+    pub(crate) fn observations(&self) -> Vec<Observation> {
+        self.observations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Number of callers currently waiting on this plugin's shared activation. Test-only.
+    #[cfg(test)]
+    pub(crate) fn waiters_for_test(&self, plugin_id: &str) -> usize {
+        self.records
+            .iter()
+            .position(|record| record.descriptor.id == plugin_id)
+            .map(|index| self.waiters[index].load(Ordering::SeqCst))
+            .unwrap_or(0)
+    }
+
+    /// Runs a typed read through its registered handler. A handler refusal is returned unchanged
+    /// even when shutdown/cancellation races the call; `Unavailable`, `Failed` and `Cancelled` may
+    /// fall back to the host's original implementation, which re-checks authority.
+    pub(crate) fn invoke<Q: ReadQuery>(
+        &self,
+        scope: &RequestScope,
+        reader: &Q::Reader,
+        input: Q::Input,
+    ) -> std::result::Result<Q::Output, KernelError> {
+        let started = Instant::now();
+        let Some(&index) = self.capabilities.get(Q::KEY) else {
+            return Err(KernelError::Unavailable {
+                plugin: Q::KEY,
+                reason: "no plugin provides this read query".into(),
+            });
+        };
+        let record = &self.records[index];
+        if record.kind != PluginKind::Query {
+            return Err(KernelError::Unavailable {
+                plugin: Q::KEY,
+                reason: "no plugin provides this read query".into(),
+            });
+        }
+        if record.descriptor.scope != Q::SCOPE || scope.kind() != Q::SCOPE {
+            let error = KernelError::Failed {
+                plugin: record.descriptor.id,
+                cause: "scope mismatch".into(),
+            };
+            self.observe(record, scope.kind(), started, &error);
+            return Err(error);
+        }
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(KernelError::Unavailable {
+                plugin: record.descriptor.id,
+                reason: "the Kernel is shut down".into(),
+            });
+        }
+        let call_id = self
+            .next_call
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        let token = CancelToken::new();
+        self.active_calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(call_id, token.clone());
+        let _in_flight = InFlight {
+            registry: self,
+            id: call_id,
+        };
+        let instance = match self.activate(index) {
+            Ok(instance) => instance,
+            Err(error) => {
+                self.observe(record, scope.kind(), started, &error);
+                return Err(error);
+            }
+        };
+        let handler = match instance.downcast::<QueryHandlerBox<Q>>() {
+            Ok(handler) => handler,
+            Err(_) => {
+                let cause = "the registered handler has an unexpected type".to_owned();
+                self.fail_ready(record, &cause);
+                let error = KernelError::Failed {
+                    plugin: record.descriptor.id,
+                    cause,
+                };
+                self.observe(record, scope.kind(), started, &error);
+                return Err(error);
+            }
+        };
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            handler.0.read(Call {
+                scope,
+                reader,
+                cancel: &token,
+                input,
+            })
+        }));
+        let cancelled = token.is_cancelled() || self.closed.load(Ordering::SeqCst);
+        let failure = match outcome {
+            // A refusal is never converted into cancellation: the host must see a denial as a
+            // denial and must never retry it through the original implementation.
+            Ok(Err(error)) if failure_class(&error).is_none() => {
+                let refusal = KernelError::Refused(error);
+                self.observe(record, scope.kind(), started, &refusal);
+                return Err(refusal);
+            }
+            _ if cancelled => {
+                let error = KernelError::Cancelled {
+                    plugin: record.descriptor.id,
+                };
+                self.observe(record, scope.kind(), started, &error);
+                return Err(error);
+            }
+            Err(_) => KernelError::Failed {
+                plugin: record.descriptor.id,
+                cause: "the handler panicked".into(),
+            },
+            Ok(Ok(value)) => {
+                self.record(record, scope.kind(), started, Outcome::Ok, None);
+                return Ok(value);
+            }
+            Ok(Err(error)) => KernelError::Failed {
+                plugin: record.descriptor.id,
+                cause: failure_class(&error).unwrap_or("internal").to_owned(),
+            },
+        };
+        self.observe(record, scope.kind(), started, &failure);
+        Err(failure)
+    }
+
+    fn fail_ready(&self, record: &PluginRecord, cause: &str) {
+        let mut state = record
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if matches!(*state, Lifecycle::Ready(_)) {
+            *state = Lifecycle::Failed {
+                cause: cause.to_owned(),
+            };
+        }
+        drop(state);
+        self.condvar.notify_all();
+    }
+
     fn availability_of(&self, index: usize) -> Availability {
         let record = &self.records[index];
         let state = record
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let disabled = matches!(*state, Lifecycle::Disabled);
-        drop(state);
-        if disabled {
-            return Availability::new(
-                AvailabilityState::Disabled,
-                Some("the plugin is disabled".into()),
-            );
+        match &*state {
+            Lifecycle::Disabled => {
+                return Availability::new(
+                    AvailabilityState::Disabled,
+                    Some("the plugin is disabled".into()),
+                );
+            }
+            Lifecycle::Failed { cause } => {
+                return Availability::new(AvailabilityState::Failed, Some(cause.clone()));
+            }
+            Lifecycle::Ready(_) => return Availability::new(AvailabilityState::Ready, None),
+            Lifecycle::Stopped => {
+                return Availability::new(
+                    AvailabilityState::Stopped,
+                    Some("the Kernel is shut down".into()),
+                );
+            }
+            Lifecycle::Starting => return Availability::new(AvailabilityState::Starting, None),
+            Lifecycle::Registered => {}
         }
+        drop(state);
         for &dep in &record.dependencies {
             let dependency = self.availability_of(dep);
-            if !dependency.may_serve() {
-                let reason = match dependency.state {
-                    AvailabilityState::Disabled => "disabled",
-                    AvailabilityState::Blocked => "blocked",
-                    _ => "unavailable",
-                };
+            let blocked = match dependency.state {
+                AvailabilityState::Disabled => Some("disabled".to_owned()),
+                AvailabilityState::Failed => Some(format!(
+                    "failed ({})",
+                    dependency.reason.unwrap_or_default()
+                )),
+                AvailabilityState::Blocked => Some(format!(
+                    "blocked ({})",
+                    dependency.reason.unwrap_or_default()
+                )),
+                AvailabilityState::Stopped | AvailabilityState::Unavailable => {
+                    Some("unavailable".to_owned())
+                }
+                AvailabilityState::Eligible
+                | AvailabilityState::Starting
+                | AvailabilityState::Ready => None,
+            };
+            if let Some(reason) = blocked {
                 return Availability::new(
                     AvailabilityState::Blocked,
                     Some(format!(
-                        "required plugin `{}` is {reason}",
+                        "required plugin `{}`: {reason}",
                         self.records[dep].descriptor.id
                     )),
                 );
@@ -117,12 +327,71 @@ impl Registry {
         }
         Availability::new(AvailabilityState::Eligible, None)
     }
+
+    fn observe(
+        &self,
+        record: &PluginRecord,
+        scope: ScopeKind,
+        started: Instant,
+        error: &KernelError,
+    ) {
+        let (outcome, cause) = match error {
+            KernelError::Unavailable { reason, .. } => (Outcome::Unavailable, Some(reason.clone())),
+            KernelError::Failed { cause, .. } => (Outcome::Failed, Some(cause.clone())),
+            KernelError::Cancelled { .. } => (Outcome::Cancelled, None),
+            KernelError::Refused(error) => {
+                (Outcome::Refused, Some(refusal_class(error).to_owned()))
+            }
+        };
+        self.record(record, scope, started, outcome, cause);
+    }
+
+    fn record(
+        &self,
+        record: &PluginRecord,
+        scope: ScopeKind,
+        started: Instant,
+        outcome: Outcome,
+        cause: Option<String>,
+    ) {
+        let duration_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        let observation = Observation {
+            plugin_id: record.descriptor.id,
+            plugin_version: record.descriptor.version,
+            query_key: record.descriptor.provides,
+            scope,
+            duration_micros,
+            outcome,
+            cause,
+        };
+        {
+            let mut queue = self
+                .observations
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if queue.len() == OBSERVATION_CAPACITY {
+                queue.pop_front();
+            }
+            queue.push_back(observation.clone());
+        }
+        tracing::debug!(
+            plugin = observation.plugin_id,
+            version = observation.plugin_version,
+            query = observation.query_key,
+            scope = observation.scope.as_str(),
+            duration_micros = observation.duration_micros,
+            outcome = observation.outcome.as_str(),
+            cause = observation.cause.as_deref().unwrap_or(""),
+            "kernel read query"
+        );
+    }
 }
 
 impl std::fmt::Debug for Registry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Registry")
             .field("plugins", &self.records.len())
+            .field("closed", &self.closed.load(Ordering::SeqCst))
             .finish()
     }
 }

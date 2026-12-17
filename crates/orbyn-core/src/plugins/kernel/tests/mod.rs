@@ -1,13 +1,29 @@
-//! Shared helpers and synthetic query/service plugins for the Kernel registry build and
-//! availability tests. No test touches a database, clock, network or model call.
+//! Tests for the compiled Kernel registry. Synthetic plugins exercise registration, dependency
+//! resolution, lazy activation, failure isolation, availability, cancellation and disposal; no
+//! test touches a database, clock, network or model call.
 
 mod availability;
 mod build;
+mod lifecycle;
+mod regressions;
+mod runtime;
 
 use std::marker::PhantomData;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::*;
+
+pub(super) type Log = Arc<Mutex<Vec<&'static str>>>;
+
+pub(super) fn log() -> Log {
+    Arc::new(Mutex::new(Vec::new()))
+}
+
+pub(super) fn entries(log: &Log) -> Vec<&'static str> {
+    log.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
 
 /// A service the probe query can require in these tests.
 #[derive(Clone)]
