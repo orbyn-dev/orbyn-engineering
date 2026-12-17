@@ -295,12 +295,16 @@ async fn a_warmed_next_turn_still_resolves_and_records_scope_hints_at_actual_sta
         until_terminal(&f.core, &second.id).await,
         RunState::Completed
     );
-    let specs = seen.lock().unwrap();
-    assert_eq!(specs.len(), 2);
+    // Copy what the assertions need and drop the guard before the async shutdown.
+    let warmed_context = {
+        let specs = seen.lock().unwrap();
+        assert_eq!(specs.len(), 2);
+        specs[1].context.clone()
+    };
     assert!(
-        specs[1].context.contains("path=\"src/AGENTS.md\""),
+        warmed_context.contains("path=\"src/AGENTS.md\""),
         "the warmed turn's actual start should include the nested file: {}",
-        specs[1].context
+        warmed_context
     );
     let injections = thread_custom_events(&f.core, &f.thread, "context.injection");
     let second_record = injections
