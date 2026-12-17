@@ -293,6 +293,18 @@ impl Store {
         Ok(rows)
     }
 
+    /// Exact number of direct messages for one parent thread still waiting to be delivered
+    /// (`queued` or `accepted`). Used by the delegated-work status; returns no message text.
+    pub fn pending_direct_bot_messages_count(&self, thread_id: &str) -> Result<u32> {
+        let count: i64 = self.reader().query_row(
+            "SELECT COUNT(*) FROM crew_direct_messages
+             WHERE parent_thread_id = ?1 AND status IN ('queued', 'accepted')",
+            params![thread_id],
+            |row| row.get(0),
+        )?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
     /// Acknowledges every direct message still waiting on `task_id`, in the forward direction only:
     /// a later stale acknowledgment never overwrites a delivered or declined record.
     pub fn ack_direct_bot_messages_for_task(

@@ -21,6 +21,7 @@ use crate::error::{CoreError, Result};
 use crate::util::now;
 
 mod context;
+mod delegated_work;
 mod fields;
 mod job_log;
 mod jobs;
@@ -39,6 +40,7 @@ mod writes;
 
 use crate::crew::deliverables::deliverable_rows;
 use context::latest_context;
+pub(crate) use delegated_work::DELEGATED_WORK_EVENT;
 use fields::{annotate_workers, environment, goal_acceptance};
 use jobs::session_jobs;
 #[allow(unused_imports)]
@@ -61,7 +63,7 @@ pub(crate) use writes::{WriteConflict, WriteScope, overlapping_writes};
 /// How many events of each thread the read folds. A longer history keeps its newest page.
 const EVENT_TAIL: u32 = 5_000;
 /// How many background job rows the view returns.
-const JOB_ROWS_MAX: usize = 200;
+pub(super) const JOB_ROWS_MAX: usize = 200;
 /// A job title is a command or tool name, shortened and redacted.
 const JOB_TITLE_CHARS: usize = 200;
 
@@ -294,6 +296,17 @@ impl Core {
 
         // 3. Background jobs: folded from the selected thread and its known worker threads.
         let with_ids = session_jobs(thread_id, &events_by_thread);
+        // 3b. Honest delegated-work status: derived from the workers, task rows, jobs and queued
+        //     direct messages above; independent of the conversation's own run state.
+        let delegated_work = delegated_work::derive(
+            self,
+            &thread,
+            &project,
+            goal.as_ref(),
+            &workers,
+            &shared_tasks,
+            &with_ids,
+        );
 
         let notices = collect_notices(NoticeInputs {
             core: self,
@@ -321,6 +334,7 @@ impl Core {
             project_id: thread.project_id.clone(),
             generated_at: now(),
             goal_acceptance: goal_acceptance(goal.as_ref()),
+            delegated_work: Some(delegated_work),
             context: latest_context(selected_events),
             questions: question_outline(self, thread_id, &threads_to_read, &task_workers),
             deliverables: deliverable_rows(self, &thread, goal.as_ref()),
