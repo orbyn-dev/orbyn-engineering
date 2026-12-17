@@ -170,6 +170,22 @@ export function invoiceLog(withReceipt = false): WireThreadEvent[] {
   ]);
 }
 
+/** Round-27 G13 fallback sample: a valid engine.warning in the invoice turn, or a malformed one. */
+export function fallbackWarningLog(malformed = false): WireThreadEvent[] {
+  const base = invoiceLog();
+  const last = base.pop();
+  if (!last) return base;
+  const message = malformed ? "" : "retired-model is not available, so this turn runs on fallback-model.";
+  return sequence([
+    ...base,
+    {
+      seq: 0, thread_id: "t-done", run_id: "r-done", ts: iso(-90),
+      event: { type: "CUSTOM", name: "engine.warning", value: { message } },
+    },
+    last,
+  ]);
+}
+
 /** One mention, one repeated Library receipt, then distinct Device loads in a later turn. */
 export function invoiceSkillsLog(): WireThreadEvent[] {
   const receipt = (skill_id: string, source: "library" | "device"): AgUiEvent => ({

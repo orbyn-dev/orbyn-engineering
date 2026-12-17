@@ -8,18 +8,17 @@ import * as crew from "../../crew";
 import { resetBotReactionHistory } from "../../crew/bot-faces/reactions";
 import { ThreadDelegationCard } from "./ThreadDelegationCard";
 import { useThreadCrewChannel } from "./useThreadCrewChannel";
-import { handoffWindow } from "./liveHandoff";
-import { handoffAttempt } from "./useStripHandoff";
+import { handoffAttempt, handoffWindow } from "./liveHandoff";
 
 const bots: DelegatedBotSummary[] = ["a", "b", "c"].map((id) => ({
   thread_id: "t", bot_id: id, bot_name: id, role: "builder", face_shape: "hex",
   face_color: "blue", state: id === "b" ? "queued" : "executing", status_label: "", queue_depth: 0,
 }));
 
-function event(second: number, task?: string): ThreadChannelEvent {
+function event(second: number, task?: string, attempt?: string): ThreadChannelEvent {
   return {
     thread_id: "t", state: "dispatched", bots, timestamp: new Date(second * 1000).toISOString(),
-    handoff: task ? { task_id: task, sender_bot_id: "a", recipient_bot_id: "b" } : undefined,
+    handoff: task ? { task_id: task, sender_bot_id: "a", recipient_bot_id: "b", ...(attempt ? { attempt_id: attempt } : {}) } : undefined,
   };
 }
 
@@ -162,6 +161,18 @@ it("rejects missing, ambiguous, identical, foreign, waiting, retired and failed 
   const same = event(3, "same");
   same.handoff!.recipient_bot_id = "a";
   expect(live.update(same)).toBeUndefined();
+});
+
+it("keys handoff dedupe by explicit attempt id so a new attempt on the same task can react once", () => {
+  const live = handoffWindow("t");
+  live.snapshot(event(1));
+  expect(live.update(event(2, "task", "attempt-1"))?.attempt_id).toBe("attempt-1");
+  expect(live.update(event(3, "task", "attempt-1"))).toBeUndefined();
+  expect(live.update(event(4, "task", "attempt-2"))?.attempt_id).toBe("attempt-2");
+  expect(live.update(event(5, "task", "attempt-2"))).toBeUndefined();
+  // Older payloads without an explicit attempt still dedupe by task id.
+  expect(live.update(event(6, "legacy"))?.task_id).toBe("legacy");
+  expect(live.update(event(7, "legacy"))).toBeUndefined();
 });
 
 it("requires a named legacy update and treats the shared stream's last event as a snapshot", async () => {

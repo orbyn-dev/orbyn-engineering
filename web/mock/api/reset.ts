@@ -164,6 +164,11 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
           code: "unavailable", message: "Could not load this session.", method: "GET" });
       }
     }
+    if (next === "crew-fallback" || next === "crew-fallback-malformed") {
+      ctx.logs["t-done"] = fixtures.fallbackWarningLog(next === "crew-fallback-malformed");
+      ctx.threads = ctx.threads.map((thread) => thread.id === "t-done"
+        ? { ...thread, title: "Check invoice dates", created_at: fixtures.iso(-16400), updated_at: fixtures.iso(-90) } : thread);
+    }
     if (next === "transcript-imported") ctx.logs["t-imported"] = fixtures.importedLog();
     if (next === "reference") {
       const state = fixtures.referenceState(Date.now());

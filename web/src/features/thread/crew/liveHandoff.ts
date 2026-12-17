@@ -7,6 +7,11 @@ export type LiveHandoff = NonNullable<ThreadChannelEvent["handoff"]> & {
   received: number;
 };
 
+/** The handoff's stable event identity: W5's explicit attempt id, or the task id for older payloads. */
+export function handoffAttempt(pair: Pick<LiveHandoff, "attempt_id" | "task_id">): string {
+  return pair.attempt_id?.trim() || pair.task_id;
+}
+
 export function eligiblePair(bots: readonly DelegatedBotSummary[], pair: LiveHandoff) {
   const { sender_bot_id: sender, recipient_bot_id: recipient } = pair;
   if (sender === recipient) return false;
@@ -27,13 +32,15 @@ export function handoffWindow(threadId: string) {
     reset() { baseline = Infinity; },
     snapshot(event: ThreadChannelEvent) {
       baseline = Date.parse(event.timestamp);
-      if (event.handoff?.task_id) seen.add(event.handoff.task_id);
+      if (event.handoff?.task_id) seen.add(handoffAttempt(event.handoff));
     },
     update(event: ThreadChannelEvent): LiveHandoff | undefined {
       const handoff = event.handoff;
       if (!handoff || event.thread_id !== threadId || typeof handoff.task_id !== "string"
-        || !handoff.task_id.trim() || seen.has(handoff.task_id)) return;
-      seen.add(handoff.task_id);
+        || !handoff.task_id.trim()) return;
+      const identity = handoffAttempt(handoff);
+      if (seen.has(identity)) return;
+      seen.add(identity);
       if (seen.size > 256) seen.delete(seen.values().next().value!);
       if (!(Date.parse(event.timestamp) > baseline) || document.visibilityState !== "visible") return;
       const pair = { ...handoff, threadId, received: performance.now() };
