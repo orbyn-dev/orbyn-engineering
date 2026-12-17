@@ -60,7 +60,9 @@ pub(super) struct CandidateRecord {
 
 pub(super) struct Collected {
     pub records: Vec<CandidateRecord>,
-    /// Ids of secret-bearing recorded items omitted from `records` (never their text).
+    /// Ids of secret-bearing recorded items omitted from `records` (never their text); read by
+    /// the apply layer in the stacked apply PR to report `secret` unavailability.
+    #[allow(dead_code)]
     pub secret_ids: HashSet<String>,
     pub secret_omitted: u32,
 }
