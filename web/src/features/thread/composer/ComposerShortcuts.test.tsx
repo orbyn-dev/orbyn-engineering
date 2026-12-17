@@ -119,14 +119,17 @@ describe("composer menu shortcuts (K41)", () => {
   it("steps config:reasoning_effort via thread.options without mutating thread.effort", async () => {
     const user = userEvent.setup();
     const target = mock.threads.find((t) => t.id === "t-done")!;
-    target.engine = "deepseek";
-    target.model = "deepseek-reasoner";
+    // A generic engine with no engine-level `effort` offer so this exercises the legacy
+    // per-model `config:reasoning_effort` path (DeepSeek's dev fixture now carries an
+    // engine-wide canonical `effort` option, which takes precedence over a model option).
+    target.engine = "antigravity";
+    target.model = "antigravity-model";
     target.effort = undefined;
     target.options = {};
-    mock.setEngineModels("deepseek", [
+    mock.setEngineModels("antigravity", [
       {
-        id: "deepseek-reasoner",
-        label: "DeepSeek Reasoner",
+        id: "antigravity-model",
+        label: "Antigravity Model",
         description: null,
         is_default: true,
         custom: false,
