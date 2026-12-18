@@ -6,6 +6,7 @@ mod execution_policy;
 mod goal_outcome;
 mod goals;
 mod handoff;
+mod owner_recovery;
 mod parallel;
 mod prompts;
 mod recursion;
@@ -46,6 +47,7 @@ pub(super) use crate::testing::TempDir;
 
 struct StubDriver {
     id: String,
+    family: Option<String>,
     models: Vec<ModelInfo>,
 }
 
@@ -68,6 +70,10 @@ impl EngineDriver for StubDriver {
                 ..Default::default()
             },
         }
+    }
+
+    fn family(&self) -> String {
+        self.family.clone().unwrap_or_else(|| self.id.clone())
     }
 
     async fn probe(&self) -> EngineProbe {
@@ -103,8 +109,18 @@ pub(super) fn stub_core(dir: &TempDir, models: Vec<ModelInfo>) -> Arc<Core> {
 }
 
 pub(super) fn register_stub_engine(core: &Core, id: &str, models: Vec<ModelInfo>) {
+    register_stub_family(core, id, None, models);
+}
+
+pub(super) fn register_stub_family(
+    core: &Core,
+    id: &str,
+    family: Option<&str>,
+    models: Vec<ModelInfo>,
+) {
     core.engines.register(Arc::new(StubDriver {
         id: id.to_owned(),
+        family: family.map(str::to_owned),
         models,
     }));
 }

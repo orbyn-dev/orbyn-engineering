@@ -6,6 +6,7 @@ mod compact;
 mod context_recovery;
 mod delegated_work_context;
 mod follow_ups;
+mod owner_recovery;
 mod session_plan;
 mod snapshot;
 #[cfg(unix)]
