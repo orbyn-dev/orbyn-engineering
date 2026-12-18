@@ -86,7 +86,6 @@
 .crew-pane-stats a { color: var(--color-blue); text-decoration: none; }
 .crew-pane-stats a:hover { text-decoration: underline; }
 .crew-pane-stats .crew-stat-note { color: var(--color-muted); flex-basis: 100%; }
-.crew-chief-stats { margin: 0 0 6px; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
 
 @media (max-width: 560px) {
   .crew-todo-list li { grid-template-columns: minmax(0, 1fr); gap: 1px; }
