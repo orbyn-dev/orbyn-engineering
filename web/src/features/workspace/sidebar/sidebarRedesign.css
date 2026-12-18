@@ -59,13 +59,13 @@ li[data-thread-item] { position: relative; }
 }
 .sidebar .thread-row[data-nested] { padding-inline-start: 22px; }
 .sidebar-ws-disclosure .native-disclosure-head {
-  min-height: 28px;
+  min-height: 32px;
 }
 .sidebar-ws-disclosure .native-disclosure-trigger {
-  min-height: 28px;
-  gap: 8px;
-  padding: 0 8px;
-  color: var(--color-muted);
+  min-height: 32px;
+  gap: 9px;
+  padding: 0 9px;
+  color: var(--color-textSoft);
   font-size: var(--text-nav);
   font-weight: 400;
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
@@ -88,13 +88,15 @@ li[data-thread-item] { position: relative; }
 }
 .side-label.sidebar-proj-hd {
   container: projects-heading / inline-size;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-content: space-between;
   margin: 10px 0 4px;
   padding: 0 8px;
   gap: 4px 2px;
 }
 .side-label-tools.sidebar-proj-ctrls {
+  flex: none;
   gap: 2px;
   margin: 0;
 }
@@ -156,6 +158,8 @@ li[data-thread-item] { position: relative; }
   color: var(--color-muted);
 }
 .project-scope-name {
+  flex: 1;
+  min-width: 0;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -176,8 +180,8 @@ li[data-thread-item] { position: relative; }
 .thread-row:has(.row-woke, .row-pin) .row-trailing {
   position: relative;
   justify-content: flex-end;
-  min-width: 42px;
-  min-height: 20px;
+  min-width: 50px;
+  min-height: 24px;
   margin-left: auto;
 }
 @container thread-row (max-width: 240px) {

@@ -137,4 +137,21 @@ describe("the Crew row of the left bar", () => {
     expect(css).not.toMatch(/\.sidebar-slim\s+:is\([^)]*\.fv-nav-count/);
     expect(css).toMatch(/\.sidebar-slim\s+\.fv-nav-count\s*\{[^}]*position:\s*absolute;/s);
   });
+
+  it("marks SlimSidebar Settings current on settings routes and keeps closed Work disclosure inert", () => {
+    const { rerender } = render(<SlimSidebar route={{ name: "home" }} />);
+    expect(screen.getByRole("link", { name: "Settings" })).not.toHaveAttribute("aria-current");
+
+    rerender(<SlimSidebar route={{ name: "settings", section: null }} />);
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+
+    rerender(<SidebarNav route={{ name: "home" }} />);
+    const work = screen.getByRole("button", { name: "Work" });
+    const panel = document.getElementById(work.getAttribute("aria-controls")!)!;
+    expect(work).toHaveAttribute("aria-expanded", "false");
+    expect(panel).toHaveAttribute("data-open", "false");
+    expect(panel).toHaveAttribute("aria-hidden", "true");
+    expect(panel).toHaveAttribute("inert");
+    expect(panel.querySelector(".sidebar-ws-list")).not.toBeNull();
+  });
 });
