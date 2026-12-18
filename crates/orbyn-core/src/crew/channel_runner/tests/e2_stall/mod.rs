@@ -19,6 +19,7 @@ use crate::store::CrewCheckpointRequest;
 use crate::util::unix_now;
 
 mod more;
+mod timer;
 
 pub(super) struct ChannelFixture {
     core: Arc<Core>,
