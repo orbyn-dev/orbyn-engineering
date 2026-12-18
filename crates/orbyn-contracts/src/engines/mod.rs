@@ -47,6 +47,16 @@ pub struct ModelInfo {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub input_modalities: Vec<String>,
+    /// Context window in tokens when the provider reports a per-model limit; absent is
+    /// unknown and is never guessed from another model or from runtime usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub context_window: Option<u64>,
+    /// Whether the provider reports that this model supports tools. Absent means not
+    /// reported, not a no.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub supports_tools: Option<bool>,
     /// The model the engine suggests moving to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -87,6 +97,11 @@ pub struct EngineModels {
     /// `engine`, `documented` (a fixed list from the vendor's docs) or `none`.
     pub source: String,
     pub models: Vec<ModelInfo>,
+    /// Saved per-account favourite model IDs for this engine or connection, in saved order.
+    /// Always present; empty means none. May hold custom or not-currently-listed IDs,
+    /// which are kept rather than silently dropped.
+    #[serde(default)]
+    pub favorites: Vec<String>,
     /// Why the engine could not be asked. Custom models still appear.
     pub error: Option<String>,
     pub checked_at: String,
@@ -114,6 +129,23 @@ pub struct EngineModels {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub remembered: Option<ModelSelection>,
+}
+}
+
+wire! {
+/// One account's (engine or connection) saved favourite model IDs.
+pub struct ModelFavorites {
+    pub engine: String,
+    /// Ordered favourite IDs; empty means none. Custom and not-currently-listed IDs are kept.
+    pub favorites: Vec<String>,
+}
+}
+
+wire! {
+/// Replace one account's ordered favourite model IDs. An empty list clears them.
+#[serde(deny_unknown_fields)]
+pub struct ModelFavoritesRequest {
+    pub favorites: Vec<String>,
 }
 }
 
@@ -392,6 +424,20 @@ pub struct EngineStatus {
 }
 }
 
+mod behavior;
+mod capabilities;
+mod config_ownership;
+mod connections;
+mod executable;
+mod native_policy;
 mod providers;
+mod readiness;
 
+pub use behavior::*;
+pub use capabilities::*;
+pub use config_ownership::*;
+pub use connections::*;
+pub use executable::*;
+pub use native_policy::*;
 pub use providers::*;
+pub use readiness::*;

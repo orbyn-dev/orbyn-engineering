@@ -104,6 +104,23 @@ async fn an_account_that_was_read_and_reported_no_spend_is_a_scanned_engine_of_n
     assert_eq!(row.status, "scanned");
     assert!(row.models.is_empty(), "no spend on it");
     assert!(row.days.is_empty(), "and no day holds any");
+    // A read that came back with no spend is not "Not connected": the read window is kept, and
+    // the zero is what the read covered. This selection is all-time, so the read is marked partial
+    // rather than a complete total; a bounded fresh read of zero is tested below.
+    assert_eq!(row.billed_cents, Some(0));
+    let read = row
+        .billed_read
+        .as_ref()
+        .expect("the read window is reported");
+    assert!(
+        !read.complete,
+        "an all-time selection reaches before the read window"
+    );
+    assert!(
+        row.coverage
+            .iter()
+            .any(|note| note.contains("Cursor account statement is partial"))
+    );
 }
 
 fn seed_run_usage(
@@ -244,6 +261,7 @@ async fn local_snapshot_fits_record_limit_and_contains_no_paths() {
         cache_read: 0.0,
         cache_write: 0.0,
         tier: None,
+        ..ModelPrice::default()
     });
     let store = crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();
     let project = store
@@ -300,6 +318,7 @@ async fn report_for_device_merges_and_filters_peers_and_errors_on_unknown() {
         cache_read: 0.0,
         cache_write: 0.0,
         tier: None,
+        ..ModelPrice::default()
     });
     let store = crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();
     let project = store
@@ -334,11 +353,15 @@ async fn report_for_device_merges_and_filters_peers_and_errors_on_unknown() {
                     day: "2026-12-05".into(),
                     model: "m1".into(),
                     tier: "standard".into(),
+                    account: None,
                     input: 20,
                     output: 0,
                     cache_read: 0,
                     cache_write: 0,
+                    unknown: 0,
                     estimated_cost: Some(20.0),
+                    reported_cost: None,
+                    reported_currency: None,
                 }],
             },
             SyncedEngineUsage {
@@ -348,11 +371,15 @@ async fn report_for_device_merges_and_filters_peers_and_errors_on_unknown() {
                     day: "2026-12-05".into(),
                     model: "m1".into(),
                     tier: "standard".into(),
+                    account: None,
                     input: 3,
                     output: 0,
                     cache_read: 0,
                     cache_write: 0,
+                    unknown: 0,
                     estimated_cost: None,
+                    reported_cost: None,
+                    reported_currency: None,
                 }],
             },
         ],

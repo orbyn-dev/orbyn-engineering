@@ -255,6 +255,56 @@ test("antigravity: per-model thought_level preserved across model switches and c
   ]);
 });
 
+test("antigravity: switching model refreshes its effort choices and refuses an effort the new model does not offer", async () => {
+  let currentModel = "gemini-3-pro";
+  const optionsFor = (model) => [
+    { id: "model", category: "model", type: "select", currentValue: model, options: [{ value: "gemini-3-pro", name: "Gemini 3 Pro" }, { value: "gemini-2.5-flash", name: "Flash" }] },
+    ...(model === "gemini-3-pro"
+      ? [{ id: "thought", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] }]
+      : [{ id: "thought", category: "thought_level", type: "select", currentValue: "minimal", options: [{ value: "minimal", name: "Minimal" }] }]),
+  ];
+  const { host, state } = bootAgy({
+    onRequest(frame, api) {
+      if (frame.method === "initialize") api.respond(frame.id, INIT_FIXTURE);
+      if (frame.method === "session/new") api.respond(frame.id, { sessionId: "agy-effort", configOptions: optionsFor(currentModel) });
+      if (frame.method === "session/set_config_option") {
+        if (frame.params.configId === "model") currentModel = frame.params.value;
+        api.respond(frame.id, { configOptions: optionsFor(currentModel) });
+      }
+      if (frame.method === "session/prompt") api.respond(frame.id, { stopReason: "end_turn" });
+    },
+  });
+  await handshake(host);
+  // Open on the first model with an effort that model advertises.
+  host.send({ id: 2, type: "open", operation: "create", sessionId: "s-effort", cwd: WORKSPACE, options: { agent: { command: "agy", args: [], env: {}, id: "antigravity" }, model: "gemini-3-pro", effort: "high" } });
+  const opened = await host.next((f) => f.id === 2);
+  assert.equal(opened.ok, true, JSON.stringify(opened));
+  assert.deepEqual(
+    state.written.filter((f) => f.method === "session/set_config_option").map((f) => [f.params.configId, f.params.value]),
+    [["model", "gemini-3-pro"], ["thought", "high"]],
+  );
+
+  // Switch to Flash and ask for Pro's "high": Flash only offers "minimal", so nothing is sent
+  // and no silent substitution reaches the wire.
+  const before = state.written.filter((f) => f.method === "session/set_config_option").length;
+  host.send({ id: 3, type: "send", sessionId: "s-effort", message: "hi", options: { model: "gemini-2.5-flash", effort: "high" } });
+  const refused = await host.next((f) => f.id === 3);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error.cause.kind, "invalid_request");
+  const writes = state.written.filter((f) => f.method === "session/set_config_option");
+  assert.deepEqual(writes.slice(before).map((f) => [f.params.configId, f.params.value]), [["model", "gemini-2.5-flash"]], "the model switch happened first; the unoffered effort was never written");
+
+  // Flash + its own offered effort succeeds.
+  host.send({ id: 4, type: "send", sessionId: "s-effort", message: "hi", options: { model: "gemini-2.5-flash", effort: "minimal" } });
+  const accepted = await host.next((f) => f.id === 4);
+  assert.equal(accepted.ok, true, JSON.stringify(accepted));
+  await host.next((f) => f.type === "runDone" && f.sendId === 4);
+  assert.deepEqual(
+    state.written.filter((f) => f.method === "session/set_config_option").slice(-1).map((f) => [f.params.configId, f.params.value]),
+    [["thought", "minimal"]],
+  );
+});
+
 test("antigravity: strips all 18 ambient env vars case-insensitively and classifies -32603/SUBSCRIPTION_REQUIRED as auth", async () => {
   assert.equal(ANTIGRAVITY_STRIPPED_ENV.length, 18);
   const ambient = Object.fromEntries(ANTIGRAVITY_STRIPPED_ENV.map((k, i) => [i % 2 === 0 ? k.toLowerCase() : k, `val-${i}`]));

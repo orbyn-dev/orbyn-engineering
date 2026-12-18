@@ -1,19 +1,23 @@
 import { useEffect, useMemo, useState } from "react";
 import { readPreferences } from "../api";
 import { useUi } from "../../../product/state/ui";
-import { BotFace, chiefUnavailable as unavailable, readChief, resolveConfiguredFaceStyle, postThreadChannel, useCrewFlag, useCrewProfiles } from "../../crew";
-import { rememberInitialThreadMode, toolbarEffort, toolbarModel, type ChannelRouteOutcome } from "../../thread";
+import { Button } from "../../../ui/controls";
+import {
+  BotFace,
+  chiefUnavailable as unavailable,
+  postThreadChannel,
+  readDraftCrewState,
+  resolveConfiguredFaceStyle,
+  useCrewFlag,
+  useCrewProfiles,
+  type CrewThreadMode,
+  type DraftCrewState,
+} from "../../crew";
+import { rememberInitialThreadMode, ThreadModeToggle, type ChannelRouteOutcome } from "../../thread";
 
 const changed = "Chief of Staff settings changed. Review the updated draft and send again.";
 
-type Chief = Awaited<ReturnType<typeof readChief>>;
 export type DraftCrewControls = ReturnType<typeof useDraftCrewControls>;
-
-export function chiefSelectionLabel(provider: string, model?: string | null, effort?: string | null) {
-  const name = toolbarModel(model || "Default");
-  const qualified = name.toLowerCase().endsWith(` · ${provider.toLowerCase()}`);
-  return [name, qualified ? null : provider, toolbarEffort(effort || "Default")].filter(Boolean).join(" · ");
-}
 
 export function useDraftCrewControls(projectId: string | null, busy: boolean) {
   const enabled = useCrewFlag();
@@ -25,45 +29,59 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
   // A settings edit invalidates both the displayed choice and any in-flight preflight.
   const scope = useMemo(() => ({ projectId, crewEnabled, revision, profile, global, attempt }),
     [projectId, crewEnabled, revision, profile, global, attempt]);
-  const [result, setResult] = useState<{ scope: typeof scope; signal: AbortSignal; chief: Chief; error?: string }>();
+  const [result, setResult] = useState<{ scope: typeof scope; signal: AbortSignal; state: DraftCrewState; error?: string }>();
+  const [modeOverride, setModeOverride] = useState<{ scope: typeof scope; mode: CrewThreadMode } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     if (crewEnabled) {
-      void readChief(projectId, signal).then((chief) => {
-        if (!signal.aborted) setResult({ scope, signal, chief });
+      void readDraftCrewState(projectId, signal).then((state) => {
+        if (!signal.aborted) setResult({ scope, signal, state });
       }).catch(() => {
-        if (!signal.aborted) setResult({ scope, signal, chief: null, error: unavailable });
+        if (!signal.aborted) setResult({ scope, signal, state: { status: "unconfigured", chief: null }, error: unavailable });
       });
     } else {
-      setResult({ scope, signal, chief: null });
+      setResult({ scope, signal, state: { status: "unconfigured", chief: null } });
     }
     return () => controller.abort();
   }, [scope, projectId, crewEnabled]);
 
   const current = result?.scope === scope ? result : null;
-  const chief = current?.chief ?? null;
-  const mode = chief?.mode ?? "solo";
+  const crewState = current?.state ?? null;
+  const chief = crewState?.chief ?? null;
+  const status = crewState?.status ?? "unconfigured";
+  const teamAvailable = Boolean(chief);
+  const mode: CrewThreadMode = teamAvailable
+    ? ((modeOverride?.scope === scope ? modeOverride.mode : null) ?? chief!.mode)
+    : "solo";
   const loading = crewEnabled && !current;
   const reason = loading ? "Checking Chief of Staff…" : current?.error ?? null;
-  const preflightCheck = async (_text: string, _attachments: boolean) => {
+  const preflightCheck = async (_text: string, _attachments: boolean, selectedEngine?: string) => {
     if (reason || !crewEnabled) return reason;
     if (!current || current.signal.aborted) return changed;
     try {
       const [fresh, preferences] = await Promise.all([
-        readChief(projectId, current.signal),
+        readDraftCrewState(projectId, current.signal),
         chief ? readPreferences(projectId, current.signal) : null,
       ]);
       if (current.signal.aborted) return changed;
+      const activeEngine = selectedEngine ?? fresh.chief?.engine ?? chief?.engine;
       const disabled = preferences?.find(({ key }) => key === "disabled_engines")?.value;
-      if (chief && (!Array.isArray(disabled) || disabled.includes(chief.engine))) throw new Error(unavailable);
-      if (JSON.stringify(fresh) !== JSON.stringify(chief)) {
-        setResult({ ...current, chief: fresh });
+      if (preferences && activeEngine && (!Array.isArray(disabled) || disabled.includes(activeEngine))) {
+        throw new Error(unavailable);
+      }
+      if (JSON.stringify(fresh.chief) !== JSON.stringify(chief)) {
+        setResult({ ...current, state: fresh });
         return changed;
+      }
+      if (fresh.status !== status) {
+        setResult({ ...current, state: fresh });
       }
       return null;
     } catch {
-      if (!current.signal.aborted) setResult({ ...current, chief: null, error: unavailable });
+      if (!current.signal.aborted) {
+        setResult({ ...current, state: { status: "unconfigured", chief: null }, error: unavailable });
+      }
       return unavailable;
     }
   };
@@ -89,14 +107,34 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
   const chiefFaceStyle = resolveConfiguredFaceStyle(global, profile, "chief_of_staff");
 
   return {
-    crewEnabled, chief, mode, loading,
+    crewEnabled, chief, status, mode, loading,
     setupBlocked: !!reason, blockedMessage: reason ?? unavailable,
-    modeToggle: (
-      <span title="Chief of Staff" className="composer-chief">
-        <BotFace role="chief_of_staff" faceStyle={chiefFaceStyle} size={28} label="Chief of Staff" state={busy ? "working" : loading ? "thinking" : current?.error ? "failed" : "idle"} />
-      </span>
-    ),
-    setupBanner: reason ? <div role="status">{reason} {current?.error ? <button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry</button> : null}</div> : null,
+    modeToggle: crewEnabled ? (
+      <>
+        <span title="Chief of Staff" className="composer-chief">
+          <BotFace role="chief_of_staff" faceStyle={chiefFaceStyle} size={28} label="Chief of Staff" state={busy ? "working" : loading ? "thinking" : current?.error ? "failed" : "idle"} />
+        </span>
+        {!loading && !current?.error ? (
+          <ThreadModeToggle
+            mode={mode}
+            disabled={busy}
+            teamDisabled={!teamAvailable}
+            teamTitle={
+              status === "stale" || status === "proposed" || status === "probing"
+                ? "Finish Crew setup for this project to use Team mode"
+                : "Set up Crew for this project to use Team mode"
+            }
+            onChange={(next) => setModeOverride({ scope, mode: next })}
+          />
+        ) : null}
+      </>
+    ) : null,
+    setupBanner: reason ? (
+      <div className={current?.error ? "draft-crew-banner draft-crew-banner-error" : "draft-crew-banner"} role="status">
+        <span>{reason}</span>
+        {current?.error ? <Button small onClick={() => setAttempt((value) => value + 1)}>Retry</Button> : null}
+      </div>
+    ) : null,
     isBlockedFor: (_text: string) => !!reason,
     preLaunchBlockReason: (_text: string, _attachments: boolean) => reason,
     preflightCheck,

@@ -5,7 +5,7 @@
 //!
 //! Prompts carry scenario tags:
 //! `[approve]`, `[crash-in-approval]`, `[hang]`, `[late]`, `[fail]`,
-//! `[unknown-request]`, `[mcp-tools]`, `[question]`. In the core's own Crew worker
+//! `[unknown-request]`, `[mcp-tools]`, `[question]`, `[auto-compact]`. In the core's own Crew worker
 //! prompt, `[crew-worker:<file>:<summary>]` writes, commits and reports a file. With
 //! `ORBYN_FAKE_LOSE_SESSION` set, Claude and Codex refuse every resume.
 //!
@@ -113,6 +113,18 @@ fn main() {
             record_launch("acp", &args);
             acp();
         }
+        // Bundled DeepSeek runtime: the staged node executable runs the entry with
+        // the launcher flags after it, and --version is answered the same way.
+        _ if args.get(1).map(String::as_str) == Some("--profile")
+            && args.get(2).map(String::as_str) == Some("acp") =>
+        {
+            record_launch("acp", &args);
+            acp();
+        }
+        _ if args.get(1).map(String::as_str) == Some("--version") => println!(
+            "{}",
+            std::env::var("FAKE_VERSION").unwrap_or("0.166.0".into())
+        ),
         // Grok Build: global flags (`--no-auto-update --permission-mode <mode>`) come before `agent stdio`.
         // GitHub Copilot: `--no-auto-update --acp --stdio`.
         "--no-auto-update" if args.iter().any(|arg| arg == "agent" || arg == "--acp") => {

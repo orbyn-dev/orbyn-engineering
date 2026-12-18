@@ -1,4 +1,5 @@
 import type { BotSessionState } from "../../../generated/BotSessionState";
+import type { BotToolCallSummary } from "../../../generated/BotToolCallSummary";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { BotState } from "./types";
 
@@ -7,8 +8,12 @@ export type BotStatusInput = Pick<DelegatedBotSummary, "state"> & {
   last_error?: string | null;
 };
 
+export type BotActivityKind = "read" | "edit" | "run";
+export type BotFailureReason = "quota" | "failure";
+
 const WAITING_LABEL_RE = /\bwaiting(?:\s+on|\s+for)?\s+(?:approval|you|input|permission)\b/i;
 const FAILED_LABEL_RE = /^(?:failed|error)\b/i;
+const QUOTA_RE = /\b(?:quota|rate[ -]?limit(?:ed|s)?|usage limit|too many requests|billing|credit(?:s)? (?:limit|exhausted|exceeded))\b/i;
 
 /** Returns true when a delegated bot is paused or waiting on user approval/input. */
 export function isBotWaitingApproval(bot: BotStatusInput): boolean {
@@ -48,4 +53,17 @@ export function resolveBotFaceState(bot: BotStatusInput | BotSessionState): BotS
   if (isBotWaitingApproval(bot)) return "waiting";
   if (isBotFailed(bot)) return "failed";
   return resolveBotFaceState(bot.state);
+}
+
+/** The kind of the one verified live tool call, if any. Loops only move while a tool is running. */
+export function botRunningActivity(
+  bot: { active_tool_calls?: readonly BotToolCallSummary[] | null },
+): BotActivityKind | null {
+  return bot.active_tool_calls?.find((tool) => tool.running)?.kind ?? null;
+}
+
+/** Separates quota/limit failures from other failures for one settle per event + attempt + reason. */
+export function botFailureReason(bot: BotStatusInput): BotFailureReason {
+  const text = `${bot.status_label ?? ""} ${bot.last_error ?? ""}`;
+  return QUOTA_RE.test(text) ? "quota" : "failure";
 }

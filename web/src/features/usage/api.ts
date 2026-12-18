@@ -6,3 +6,5 @@ export type { ApiFailure } from "../../api/client";
 export type { ConsumeResetCreditResponse } from "../../generated/ConsumeResetCreditResponse";
 export type { ResetCreditOption } from "../../generated/ResetCreditOption";
 export type { ResetCredits } from "../../generated/ResetCredits";
+export type { UsageRequestPage, UsageRequestRow } from "../../api/types";
+export type { UsageSessionPage, UsageSessionRow } from "../../api/types";

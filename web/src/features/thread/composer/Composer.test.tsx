@@ -520,6 +520,7 @@ describe("Composer", () => {
     } as unknown as EngineStatus;
     const kiroThread = { ...thread, engine: "kiro", model: "auto" } as Thread;
     const catalog: EngineModels = {
+      favorites: [],
       engine: "kiro",
       source: "engine",
       checked_at: "fixture",

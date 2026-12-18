@@ -120,6 +120,8 @@ fn parse_claude_model(model: &Value) -> Option<ModelInfo> {
         custom: false,
         options,
         input_modalities: Vec::new(),
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
         id,
     })
@@ -139,16 +141,9 @@ fn fast_option() -> ModelOption {
     }
 }
 
-/// Extended effort levels for the Claude 5.5 / 5.2 stand-in models.
-const EXTENDED_EFFORTS: &[&str] = &[
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-    "ultracode",
-    "ultrathink",
-];
+/// Native effort levels for the Claude 5.5 / 5.2 stand-in models. Prompt-only
+/// modifiers such as `ultrathink` are prompt text, not native effort settings.
+const EXTENDED_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultracode"];
 
 /// The aliases and current models the CLI's docs name, for when it cannot be asked.
 /// An alias tracks the vendor's latest, and any full model name also works as a custom model.
@@ -161,6 +156,8 @@ pub(super) fn documented_catalog(reason: String) -> ModelCatalog {
         custom: false,
         options: vec![effort_option(DOCUMENTED_EFFORTS.iter().copied(), None)],
         input_modalities: Vec::new(),
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
     };
     let current = |id: &str, label: &str, description: &str, supports_fast: bool| {
@@ -176,6 +173,8 @@ pub(super) fn documented_catalog(reason: String) -> ModelCatalog {
             custom: false,
             options,
             input_modalities: Vec::new(),
+            context_window: None,
+            supports_tools: None,
             upgrade: None,
         }
     };
@@ -282,17 +281,13 @@ mod tests {
             );
             let effort = model.options.iter().find(|o| o.id == "effort").unwrap();
             let levels: Vec<&str> = effort.values.iter().map(|v| v.id.as_str()).collect();
-            for level in [
-                "low",
-                "medium",
-                "high",
-                "xhigh",
-                "max",
-                "ultracode",
-                "ultrathink",
-            ] {
+            for level in ["low", "medium", "high", "xhigh", "max", "ultracode"] {
                 assert!(levels.contains(&level), "{id} missing effort {level}");
             }
+            assert!(
+                !levels.contains(&"ultrathink"),
+                "{id} must not list the prompt modifier ultrathink as a native effort setting"
+            );
         }
 
         assert!(

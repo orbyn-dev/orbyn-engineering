@@ -81,6 +81,9 @@ try {
   if (-not (Test-Path (Join-Path $cli "orbyn.exe")) -or -not (Test-Path (Join-Path $cli "orbynd.exe"))) {
     Fail "$asset does not hold orbyn.exe and orbynd.exe; nothing was installed."
   }
+  if (-not (Test-Path (Join-Path $cli "deepseek\runtime.json"))) {
+    Fail "$asset has no bundled DeepSeek runtime; nothing was installed."
+  }
 
   New-Item -ItemType Directory -Force -Path $home_, $bin | Out-Null
   $installed = Join-Path $home_ "cli"

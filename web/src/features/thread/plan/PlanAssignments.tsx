@@ -72,11 +72,11 @@ function AssignmentList({ threadId, project, summary, current, detaching, canWri
         <Button small onClick={read.reloadNow}>Retry handoffs</Button>
       </p>}
       {detaching && outstanding.length > 0 && <p role="alert">
-        {outstanding.length} active Crew {outstanding.length === 1 ? "task is" : "tasks are"} linked to this plan. Detaching won’t cancel work already started.
+        {outstanding.length} active Crew {outstanding.length === 1 ? "task" : "tasks"} linked; detaching won’t cancel running work.
       </p>}
       {!detaching && rows.length > 0 && <section className="sp-stack" aria-label="Crew handoffs">
         <div className="sp-line"><strong>Crew handoffs</strong><Button small disabled={read.refreshing} onClick={read.reloadNow}>Refresh handoffs</Button></div>
-        <p className="sp-note">A dispatch claim or engine start doesn’t confirm worker acceptance. Acceptance doesn’t verify or complete the step.</p>
+        <p className="sp-note">Dispatch and acceptance don’t mark a step verified.</p>
         {rows.map((row) => <Assignment key={row.task_id} row={row} current={current} project={project} onNavigate={onNavigate} />)}
       </section>}
       {!detaching && canWrite && plan && data && <PlanHandoff choice={choice} choose={choose} threadId={threadId} plan={plan} revision={revision}
@@ -127,7 +127,7 @@ function Assignment({ row, current, project, onNavigate }: {
     <p className="sp-note">{row.active ? "Active task" : "Ended task"} · {row.started_at ? "Engine start reported"
       : row.claimed_at ? "Dispatch claimed · engine start unconfirmed" : "No dispatch claim reported"}</p>
     <WorkerReceipt row={row} />
-    {row.stale && !row.started_at && row.active && <p className="sp-note">The original revision is no longer current. New dispatch is blocked.</p>}
+    {row.stale && !row.started_at && row.active && <p className="sp-note">Outdated revision; new dispatch is blocked.</p>}
     <a href={routeHref({ name: "crew", tab: "activity", task: row.task_id, repo: project })} onClick={onNavigate}>View Crew task {row.task_id}</a>
   </div>;
 }

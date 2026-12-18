@@ -6,6 +6,10 @@ export type DailyUsage = {
  */
 date: string, tokens: bigint, 
 /**
- * The priced part of this day. `None` when nothing that day has a price.
+ * Rate-card estimate for this day. `None` when nothing that day has a table price.
  */
-estimated_cost: number | null, };
+estimated_cost: number | null, 
+/**
+ * Provider-reported cost for this day, separate from the estimate.
+ */
+reported_cost?: number, cost_currency?: string, reported_currency?: string, };

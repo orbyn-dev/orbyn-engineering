@@ -2,27 +2,35 @@
 //! A token is random per run, reaches only that run's engine and dies with the run.
 
 pub mod apps;
+mod classify;
 pub(crate) mod code;
 mod computer;
 mod flight;
+mod instructions_read;
+mod results;
 pub mod tools;
+
+pub(crate) use results::{MAX_RESULT_BYTES, capped};
+use results::{allow_json, deny_json, text_result, text_result_exact};
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
-use orbyn_contracts::{ActionKind, Question, QuestionOption};
+use orbyn_contracts::{Question, QuestionOption};
 use serde_json::{Value, json};
 
 use crate::agents::driver::MCP_SERVER_NAME;
 use crate::app::Core;
 use crate::conversation::questions::QuestionDesk;
 use crate::error::Result;
-use crate::governance::approvals::{ActionAsk, ApprovalGate, RunScope, Verdict};
+use crate::governance::approvals::{ApprovalGate, RunScope, Verdict};
 use crate::governance::computer::{Caller, ComputerGateway};
 use crate::tools::skills::SkillService;
 use crate::util::{random_token, sha256_hex};
+
+pub use classify::classify_tool;
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -69,8 +77,6 @@ const _: () = {
     assert!(TOOL_BUDGET.as_secs() == 45);
     assert!(GATED_BUDGET.as_secs() == 240);
 };
-/// The largest reply a tool sends back, in bytes.
-const MAX_RESULT_BYTES: usize = 256 * 1024;
 /// The largest request accepted, in bytes. A prompt can be 120,000 characters.
 pub const MAX_REQUEST_BYTES: usize = 512 * 1024;
 
@@ -281,8 +287,27 @@ impl McpService {
             }
             "skill_search" => {
                 let query = text_arg("query").unwrap_or_default();
-                match self.skills.search(&query, &binding.skills) {
-                    Ok(found) => Ok(text_result(&json!(found).to_string(), false)),
+                let purpose = text_arg("purpose");
+                let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let limit = args
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(crate::tools::skills_index::DISCOVERY_MAX_SUGGESTIONS as u64)
+                    as usize;
+                match self.skills.search_for_run(
+                    &binding.scope,
+                    &query,
+                    offset,
+                    limit,
+                    &binding.skills,
+                ) {
+                    Ok(found) => {
+                        // Remember optional discovery for this attempt; a bounded, redacted
+                        // search purpose is carried to the next load unless it sets its own.
+                        self.skills
+                            .note_skill_search(&binding.scope.run_id, purpose.as_deref());
+                        Ok(text_result(&found.to_string(), false))
+                    }
                     Err(error) => Ok(text_result(&error.public_message(), true)),
                 }
             }
@@ -291,34 +316,48 @@ impl McpService {
                     return Err((INVALID_PARAMS, "skill_load needs a name.".into()));
                 };
                 let file = text_arg("file");
+                let purpose = text_arg("purpose");
                 match self
                     .skills
-                    .load_for_run(&binding.scope, &skill, file.as_deref(), &binding.skills)
+                    .load_for_run(
+                        &binding.scope,
+                        &skill,
+                        file.as_deref(),
+                        purpose.as_deref(),
+                        &binding.skills,
+                    )
                     .await
                 {
-                    Ok(text) => {
-                        if complete_skill(file.as_deref(), &text)
-                            && let Some(core) = self.host.get().and_then(Weak::upgrade)
-                        {
-                            let revision = sha256_hex(text.as_bytes());
-                            if let Err(error) = core.record_mcp_skill_read(
+                    Ok(served) => {
+                        // A whole root SKILL.md counts as a verified read; a supporting
+                        // file or a capped reply is partial. The ledger receives the exact
+                        // delivered digest either way, and partial rows never get a
+                        // verified badge.
+                        let complete = complete_skill(file.as_deref(), &served.text);
+                        if let Some(core) = self.host.get().and_then(Weak::upgrade)
+                            && let Err(error) = core.record_mcp_skill_read(
                                 &binding.scope.run_id,
                                 &binding.scope.project_id,
                                 &skill,
-                                &revision,
-                            ) {
-                                tracing::debug!(
-                                    %error,
-                                    skill = %skill,
-                                    "could not record MCP skill read telemetry"
-                                );
-                            }
+                                &served.delivered_digest,
+                                !complete,
+                            )
+                        {
+                            tracing::debug!(
+                                %error,
+                                skill = %skill,
+                                "could not record MCP skill read telemetry"
+                            );
                         }
-                        Ok(text_result(&text, false))
+                        // The service already capped the delivered bytes and hashed
+                        // exactly them for the receipt; capping again would deliver a
+                        // different string from the one the receipt accounts for.
+                        Ok(text_result_exact(&served.text, false))
                     }
                     Err(error) => Ok(text_result(&error.public_message(), true)),
                 }
             }
+            "instructions_read" => instructions_read::call(self, binding, &args).await,
             tool if crate::crew::is_tool(tool) && self.crew_enabled() => {
                 let Some(core) = self.host.get().and_then(Weak::upgrade) else {
                     return Ok(text_result("This service is not ready.", true));
@@ -445,14 +484,6 @@ pub(crate) fn parse_questions(input: &Value) -> Vec<Question> {
         .collect()
 }
 
-fn allow_json(input: &Value) -> String {
-    json!({ "behavior": "allow", "updatedInput": input }).to_string()
-}
-
-fn deny_json(message: &str) -> String {
-    json!({ "behavior": "deny", "message": message }).to_string()
-}
-
 /// How long a tool may take. `None` is for Claude's permission prompt.
 fn budget_for(name: &str) -> Option<Duration> {
     if name == "approve" {
@@ -497,113 +528,37 @@ pub(super) fn complete_skill(file: Option<&str>, text: &str) -> bool {
     file.unwrap_or("SKILL.md") == "SKILL.md" && text.len() <= MAX_RESULT_BYTES
 }
 
-/// Keeps a reply under the limit, on a character boundary, and says so.
-pub(super) fn capped(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.len() <= MAX_RESULT_BYTES {
-        return text.into();
-    }
-    let mut end = MAX_RESULT_BYTES;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n[cut off at {MAX_RESULT_BYTES} bytes]", &text[..end]).into()
-}
-
-fn text_result(text: &str, is_error: bool) -> Value {
-    let mut result = json!({ "content": [{ "type": "text", "text": capped(text) }] });
-    if is_error {
-        result["isError"] = json!(true);
-    }
-    result
-}
-
-fn string_list(input: &Value, key: &str) -> Option<String> {
-    let items = input.get(key).and_then(Value::as_array)?;
-    if items.is_empty() {
-        return None;
-    }
-    let strings = items
-        .iter()
-        .map(Value::as_str)
-        .collect::<Option<Vec<&str>>>()?;
-    Some(strings.join("\n"))
-}
-
-fn command_target(tool: &str, input: &Value) -> String {
-    let field = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
-    field("command")
-        .or_else(|| {
-            input
-                .pointer("/metadata/command")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
-        .or_else(|| field("resource"))
-        .or_else(|| string_list(input, "resources"))
-        .or_else(|| string_list(input, "patterns"))
-        .unwrap_or_else(|| tool.to_owned())
-}
-
-/// Maps a Claude or OpenCode tool call to the action policy reasons about.
-pub fn classify_tool(tool: &str, input: &Value) -> ActionAsk {
-    let field = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
-    let (kind, target) = match tool {
-        "Bash" | "bash" | "shell" | "Shell" => (ActionKind::Command, command_target(tool, input)),
-        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "write" | "edit" => (
-            ActionKind::FileChange,
-            field("file_path")
-                .or_else(|| field("notebook_path"))
-                .or_else(|| field("path"))
-                .or_else(|| field("resource"))
-                .unwrap_or_else(|| tool.to_owned()),
-        ),
-        "WebFetch" | "webfetch" => (
-            ActionKind::Network,
-            field("url")
-                .or_else(|| field("resource"))
-                .unwrap_or_else(|| tool.to_owned()),
-        ),
-        "WebSearch" | "websearch" => (
-            ActionKind::Network,
-            field("query")
-                .or_else(|| field("resource"))
-                .unwrap_or_else(|| tool.to_owned()),
-        ),
-        _ => (ActionKind::Tool, tool.to_owned()),
-    };
-    let summary = match kind {
-        ActionKind::Command => format!("Run {target}"),
-        ActionKind::FileChange => format!("Change {target}"),
-        ActionKind::Network => format!("Reach {target}"),
-        _ => format!("Use {target}"),
-    };
-    ActionAsk {
-        kind,
-        target,
-        summary,
-        detail: json!({ "tool": tool, "input": input }),
-        paths: Vec::new(),
-    }
-}
-
 fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
     let object = |properties: Value, required: Value| json!({ "type": "object", "properties": properties, "required": required });
     let mut tools: Vec<Value> = crate::tools::mcp_tools::tool_specs(devices_available).collect();
     tools.extend([
         json!({
             "name": "skill_search",
-            "description": "Search this project's Orbyn engineering skills by keyword.",
-            "inputSchema": object(json!({ "query": { "type": "string" } }), json!(["query"])),
+            "description": "Search this project's Orbyn engineering skills by keyword. Returns up to 8 ranked optional suggestions within a 1,000-token budget for the rendered catalog, with source, path and digests; pass offset (next_offset) to see more. Every eligible entry stays searchable. Load one with skill_load.",
+            "inputSchema": object(
+                json!({
+                    "query": { "type": "string" },
+                    "offset": { "type": "integer", "minimum": 0, "description": "Skip this many ranked matches; use next_offset from the previous page." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 8, "description": "Suggestions per page, at most 8; the token budget may return fewer." },
+                    "purpose": { "type": "string", "maxLength": 160, "description": "Optional short reason this search supports the task (bounded to 160 characters and redacted; never paste secrets or user prompt text)." },
+                }),
+                json!(["query"]),
+            ),
         }),
         json!({
             "name": "skill_load",
-            "description": "Read a skill's SKILL.md, or a file it references.",
+            "description": "Read a skill's SKILL.md, or a file it references, from this attempt's pinned revision. A result over the MCP result limit is shortened and clearly marked partial; never treat a partial response as the full file.",
             "inputSchema": object(
-                json!({ "name": { "type": "string" }, "file": { "type": "string" } }),
+                json!({
+                    "name": { "type": "string" },
+                    "file": { "type": "string" },
+                    "purpose": { "type": "string", "maxLength": 160, "description": "Optional short reason this load supports the task (bounded to 160 characters and redacted; never paste secrets or user prompt text)." },
+                }),
                 json!(["name"]),
             ),
         }),
     ]);
+    tools.push(instructions_read::spec());
     if permission_prompt {
         tools.insert(
             0,

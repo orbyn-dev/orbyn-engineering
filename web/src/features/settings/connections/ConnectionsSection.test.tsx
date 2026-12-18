@@ -175,7 +175,9 @@ describe("ConnectionsSection live status mapping", () => {
       },
     });
 
+    const user = userEvent.setup();
     const { container } = render(<ConnectionsSection />);
+    await user.click(screen.getByText("Provider & host details"));
 
     const hostsTable = await screen.findByRole("table", { name: "Engine hosts" });
     const hostRow = (name: string) => within(hostsTable).getByText(name, { selector: ".conn-row-title" }).closest("[role=row]") as HTMLElement;
@@ -287,5 +289,18 @@ describe("Connections dev-only preview frames (conn-defs, conn-compare)", () => 
     expect(await screen.findByRole("heading", { level: 1, name: "Connections" })).toBeVisible();
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(auditA11y(container)).toEqual([]);
+  });
+
+  it("opens the provider & host details disclosure when reveal-setting bubbles from a child heading", () => {
+    const { container } = render(<ConnectionsSection />);
+    const details = container.querySelector<HTMLDetailsElement>("details.conn-disclosure");
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(false);
+    const heading = container.querySelector("#connections-engine-hosts");
+    expect(heading).not.toBeNull();
+    act(() => {
+      heading?.dispatchEvent(new Event("reveal-setting", { bubbles: true }));
+    });
+    expect(details?.open).toBe(true);
   });
 });

@@ -209,6 +209,7 @@ impl Core {
                         kind: crate::crew::capacity::PausedKind::EscapeCheck,
                         key: id.to_owned(),
                     }),
+                    protocol: crate::crew::start::ProtocolLaunch::Router,
                 },
             })
             .await;

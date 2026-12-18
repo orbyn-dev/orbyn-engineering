@@ -125,6 +125,8 @@ pub(super) fn cursor_catalog(value: &Value) -> ModelCatalog {
                 custom: false,
                 options,
                 input_modalities: Vec::new(),
+                context_window: None,
+                supports_tools: None,
                 upgrade: None,
                 id,
             })
@@ -277,11 +279,8 @@ pub(super) async fn begin(
         .await
         .map_err(BeginError::Open)?;
     let raw_text = HostDriver::message(family, spec);
-    let text = if family == "claude" && spec.kind == RunKind::Turn {
-        crate::agents::driver::claude::args::apply_effort_prompt(raw_text, spec.effort.as_deref())
-    } else {
-        raw_text.to_owned()
-    };
+    // Prompt modifiers are prompt text the person writes; the effort setting never rewrites it.
+    let text = raw_text.to_owned();
     let message = if crate::agents::driver::host::muse_opencode::supports_attachments(family)
         && !spec.attachments.is_empty()
     {

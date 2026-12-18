@@ -1,7 +1,7 @@
 //! Counterexamples migrations 132 (records) and 133 (Reality evidence) plus legacy/foreign 128
-//! protection. 128 is claimed by more than one open stack (Next-Gen continuity 128–131; PR #3501
-//! usage stack 128–131), so each test constructs its pre-state explicitly; incompatible owners must be rejected
-//! before any migration runs.
+//! protection. The reconciled ledger gives main's Next-Gen stack 128–131 and Counterexamples
+//! 132–133, with the usage/selection stack renumbered to 134–140; each test constructs its
+//! pre-state explicitly and incompatible owners must be rejected before any migration runs.
 
 use super::*;
 
@@ -35,17 +35,39 @@ const COUNTEREXAMPLE_TABLES: [&str; 6] = [
 ];
 
 #[test]
-fn fresh_database_records_counterexamples_at_132_and_133() {
+fn fresh_database_records_main_128_to_133_and_usage_134_to_140() {
     let dir = TempDir::new();
     let path = dir.path().join("fresh.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
     let versions = recorded_versions(&store);
-    assert!(versions.last().copied().is_some_and(|v| v >= 133));
+    assert_eq!(versions.last(), Some(&141));
     assert!(versions.contains(&127), "prior migrations apply");
-    assert!(versions.contains(&132) && versions.contains(&133));
+    for version in 128..=141 {
+        assert!(
+            versions.contains(&version),
+            "migration {version} is recorded"
+        );
+    }
     for table in COUNTEREXAMPLE_TABLES {
         assert!(has_table(&store.reader(), table), "{table} exists");
     }
+    for table in [
+        "usage_requests",
+        "run_usage_context",
+        "crew_direct_messages",
+        "crew_deliverables",
+        "crew_checkpoint_requests",
+        "crew_workflows",
+    ] {
+        assert!(has_table(&store.reader(), table), "{table} exists");
+    }
+    assert!(
+        store
+            .reader()
+            .prepare("SELECT attachments FROM crew_direct_messages LIMIT 1")
+            .is_ok(),
+        "migration 139 adds the direct-message attachment snapshot column"
+    );
 }
 
 #[test]
@@ -61,7 +83,7 @@ fn legacy_counterexample_128_ledger_moves_to_132_and_tables_survive() {
         // Build a valid 1..127 database, then apply the Counterexamples schema exactly as the
         // old branch did under ledger version 128 — no foreign stack is present. Applying all
         // 1..127 keeps the plan-preview window (119–126) recorded and aligned on an integrated
-        // base; 128–131 are then applied by the reopen, as they would be after a merge.
+        // base; main's 128–133 and the reconciled usage stack 134–140 are then applied by the reopen.
         for (version, sql) in migrations::MIGRATIONS
             .iter()
             .filter(|(version, _)| *version <= 127)
@@ -114,12 +136,22 @@ fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132_and_13
     let store = Store::open(&path, "epoch-a").unwrap();
     assert!(recorded_versions(&store).contains(&133));
     drop(store);
-    // Rewind to a Next-Gen base database: 1..127 + 128 continuity, no Counterexamples tables.
+    // Rewind to a Next-Gen base database: 1..127 + 128–131, no Counterexamples or usage stack.
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.execute("DELETE FROM schema_migrations WHERE version >= 132", [])
             .unwrap();
         for table in COUNTEREXAMPLE_TABLES {
+            conn.execute(&format!("DROP TABLE {table}"), []).unwrap();
+        }
+        for table in [
+            "crew_deliverables",
+            "crew_checkpoint_requests",
+            "crew_workflows",
+            "crew_direct_messages",
+            "run_usage_context",
+            "usage_requests",
+        ] {
             conn.execute(&format!("DROP TABLE {table}"), []).unwrap();
         }
         conn.execute(
@@ -136,49 +168,85 @@ fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132_and_13
     let integrated = Store::open(&path, "epoch-a").unwrap();
     let versions = recorded_versions(&integrated);
     assert!(versions.contains(&128), "Next-Gen 128 is untouched");
-    assert!(versions.contains(&132) && versions.contains(&133));
+    for version in 128..=141 {
+        assert!(
+            versions.contains(&version),
+            "migration {version} is recorded after reopen"
+        );
+    }
     assert!(has_table(&integrated.reader(), "crew_worker_checkpoints"));
     for table in COUNTEREXAMPLE_TABLES {
+        assert!(has_table(&integrated.reader(), table), "{table} created");
+    }
+    for table in [
+        "usage_requests",
+        "run_usage_context",
+        "crew_direct_messages",
+        "crew_deliverables",
+        "crew_checkpoint_requests",
+        "crew_workflows",
+    ] {
         assert!(has_table(&integrated.reader(), table), "{table} created");
     }
 }
 
 #[test]
-fn usage_128_stack_with_counterexamples_132_and_133_keeps_both_and_reopens() {
+fn usage_134_to_140_reapplies_over_main_ledger_and_reopens() {
     let dir = TempDir::new();
     let path = dir.path().join("usage.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
     drop(store);
-    // Simulate PR #3501's usage migration at 128 alongside Counterexamples at 132–133.
+    // Rewind the reconciled usage/selection stack (134–140) while leaving main's 128–133 ledger,
+    // Counterexamples tables and the 141 plugins/computer ledger in place, then check that
+    // reopening reapplies only ours and keeps 141 recorded.
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.execute(
-            "CREATE TABLE IF NOT EXISTS usage_requests (id TEXT PRIMARY KEY)",
+            "DELETE FROM schema_migrations WHERE version >= 134 AND version <= 140",
             [],
         )
         .unwrap();
-        conn.execute(
-            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (128, 'usage-stack')",
-            [],
-        )
-        .unwrap();
+        for table in [
+            "crew_deliverables",
+            "crew_checkpoint_requests",
+            "crew_workflows",
+            "crew_direct_messages",
+            "run_usage_context",
+            "usage_requests",
+        ] {
+            conn.execute(&format!("DROP TABLE {table}"), []).unwrap();
+        }
     }
     for attempt in 0..2 {
         let reopened = Store::open(&path, "epoch-a").unwrap();
         let versions = recorded_versions(&reopened);
+        for version in 128..=141 {
+            assert!(
+                versions.contains(&version),
+                "attempt {attempt}: migration {version} must stay recorded"
+            );
+        }
+        assert_eq!(versions.last(), Some(&141));
+        for table in [
+            "usage_requests",
+            "run_usage_context",
+            "crew_direct_messages",
+            "crew_deliverables",
+            "crew_checkpoint_requests",
+            "crew_workflows",
+        ] {
+            assert!(
+                has_table(&reopened.reader(), table),
+                "attempt {attempt}: {table}"
+            );
+        }
         assert!(
-            versions.contains(&128),
-            "attempt {attempt}: usage 128 must stay"
+            reopened
+                .reader()
+                .prepare("SELECT attachments FROM crew_direct_messages LIMIT 1")
+                .is_ok(),
+            "attempt {attempt}: migration 139 reapplies the attachment snapshot column"
         );
-        assert!(
-            versions.contains(&132),
-            "attempt {attempt}: Counterexamples 132 must stay"
-        );
-        assert!(
-            versions.contains(&133),
-            "attempt {attempt}: Counterexamples 133 must stay"
-        );
-        assert!(has_table(&reopened.reader(), "usage_requests"));
         for table in COUNTEREXAMPLE_TABLES {
             assert!(
                 has_table(&reopened.reader(), table),
@@ -189,12 +257,13 @@ fn usage_128_stack_with_counterexamples_132_and_133_keeps_both_and_reopens() {
 }
 
 #[test]
-fn foreign_usage_128_without_132_is_not_stolen_and_132_133_apply() {
+fn usage_tables_beside_main_ledger_without_132_apply_132_to_140() {
     let dir = TempDir::new();
     let path = dir.path().join("foreign128.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
     drop(store);
-    // Counterexamples tables exist, 128 belongs to the usage stack, 132–133 are not recorded yet.
+    // Main's 128–131 and the usage tables exist, but 132+ are not recorded yet; the missing
+    // Counterexamples and renumbered usage/selection migrations must apply without relabelling 128.
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.execute("DELETE FROM schema_migrations WHERE version >= 132", [])
@@ -214,11 +283,17 @@ fn foreign_usage_128_without_132_is_not_stolen_and_132_133_apply() {
     let versions = recorded_versions(&reopened);
     assert!(
         versions.contains(&128),
-        "the foreign 128 row is not re-labelled"
+        "the 128 ledger row is not re-labelled"
     );
-    assert!(versions.contains(&132), "Counterexamples records 132");
-    assert!(versions.contains(&133), "Counterexamples records 133");
+    for version in 128..=141 {
+        assert!(
+            versions.contains(&version),
+            "migration {version} is recorded after reopen"
+        );
+    }
+    assert_eq!(versions.last(), Some(&141));
     assert!(has_table(&reopened.reader(), "usage_requests"));
+    assert!(has_table(&reopened.reader(), "crew_workflows"));
     for table in COUNTEREXAMPLE_TABLES {
         assert!(has_table(&reopened.reader(), table));
     }
@@ -226,9 +301,10 @@ fn foreign_usage_128_without_132_is_not_stolen_and_132_133_apply() {
 
 #[test]
 fn usage_128_without_next_gen_markers_is_not_stolen_on_an_integrated_base() {
-    // A valid 1..127 database carrying the PR #3501 usage table at 128 (no Next-Gen marker)
-    // plus Counterexamples tables. Reconcile must leave 128 alone because usage_requests owns it,
-    // then refuse to run on the incompatible schema before changing anything.
+    // A valid 1..127 database carrying the pre-merge feature-branch ledger (usage at 128,
+    // direct messages 129, partial read 130, deliverables 131; no Next-Gen marker) beside
+    // Counterexamples tables. Reconcile must refuse before changing anything: the old ledger's
+    // 128 is not main's continuity schema.
     let dir = TempDir::new();
     let path = dir.path().join("usage-no-nextgen.sqlite3");
     {
@@ -314,6 +390,7 @@ fn foreign_crew_window_or_missing_reality_parent_fails_before_writes() {
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.execute_batch(&format!(
             "DROP TABLE {missing};
+             DROP TABLE usage_requests;
              CREATE TABLE usage_requests (id TEXT PRIMARY KEY);
              INSERT INTO usage_requests VALUES ('kept');"
         ))

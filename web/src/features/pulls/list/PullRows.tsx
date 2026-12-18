@@ -178,7 +178,7 @@ export function PullRows(props: PullRowsProps) {
               </button>
               <small className="pull-row-meta">
                 {runs.has(rowKey) ? <RunMark first pull={pull.number} onOpen={() => props.onOpenRun(entry)} /> : null}
-                <strong>#{pull.number}</strong>{[pull.head, placeName, pull.author].filter(Boolean).map((part, index) => <span key={index}> · {part}</span>)}
+                <strong>#{pull.number}</strong>{[pull.head, placeName, pull.author].filter((part) => Boolean(part?.trim())).map((part, index) => <span key={index}> · {part}</span>)}
               </small>
               {row?.approval_count != null && row.approval_count > 0 ? <small className="pull-approvals">{row.approval_count} {row.approval_count === 1 ? "approval" : "approvals"}</small> : null}
               {(pull.checks?.failing ?? 0) > 0 || pull.checks_state === "fail" ? <FailedChecks entry={entry} /> : null}

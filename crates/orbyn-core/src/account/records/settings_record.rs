@@ -16,7 +16,7 @@ mod tests {
         let unique: BTreeSet<_> = SYNCED_KEYS.iter().collect();
         assert_eq!(unique.len(), 11);
         let catalog: BTreeSet<_> = crate::settings::preferences::catalog_keys().collect();
-        assert_eq!(catalog.len(), 72);
+        assert_eq!(catalog.len(), 76);
         assert!(SYNCED_KEYS.iter().all(|key| catalog.contains(key)));
         // The four that escalate, and the stamp, are never staged.
         for never in [
@@ -49,6 +49,12 @@ mod tests {
             // Terminal-attention detection is a device setting, never synced.
             "terminal_attention_enabled",
             "terminal_attention_quiet_seconds",
+            // Service-owned provider defaults, executable overrides and per-account model
+            // favourites stay local.
+            "provider_account_defaults",
+            "provider_role_defaults",
+            "provider_executable_overrides",
+            "provider_model_favorites",
         ] {
             assert!(
                 stage_preference(never, None, Some(&json!("x"))).is_empty(),

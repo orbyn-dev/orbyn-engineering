@@ -13,5 +13,6 @@ mod project_removal_family;
 mod project_scopes;
 mod project_update;
 mod repos;
+mod skills_clean_install;
 mod subfolder_projects;
 mod workspace;

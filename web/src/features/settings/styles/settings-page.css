@@ -210,7 +210,7 @@ p.settings-scope {
   font-weight: 400;
 }
 .settings-main .btn:hover:not(:disabled) {
-  background: var(--color-hover);
+  background: var(--color-rowActive);
 }
 .settings-main .btn-primary {
   background: var(--color-primary);

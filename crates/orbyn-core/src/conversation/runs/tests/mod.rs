@@ -3,17 +3,21 @@
 
 mod coauthor;
 mod compact;
+mod delegated_work_context;
 mod follow_ups;
 mod session_plan;
 mod snapshot;
 #[cfg(unix)]
 mod update;
+mod usage_ledger;
 
 mod channel_bot;
 mod isolation_and_masking;
 mod lifecycle;
 mod recovery_and_models;
+mod scope_hints;
 mod silence;
+mod skill_inventory;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

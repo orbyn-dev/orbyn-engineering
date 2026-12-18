@@ -385,8 +385,8 @@ async fn work_on_this_opens_a_thread_on_a_second_repositorys_pull_request() {
     let second = add_second_repo(&f, &project).await;
     serve_second_repo_branch(&f);
     let url = format!("/api/projects/{project}/pulls/12/work?repo_id={second}");
-    let (code, error) = f.service.send(&url, json!({"engine":"claude"})).await;
-    assert_eq!(code, 400, "{error}");
+    let (code, claude) = f.service.send(&url, json!({"engine":"claude"})).await;
+    assert_eq!(json!([code, claude["engine"]]), json!([201, "claude"]));
     let (code, thread) = f.service.send(&url, json!({"engine":"codex"})).await;
     assert_eq!(thread["model"], "fake-big");
     assert_eq!(thread["effort"], "xhigh");
@@ -404,10 +404,10 @@ async fn work_on_this_opens_a_thread_on_a_second_repositorys_pull_request() {
         primary_links.as_array().unwrap().is_empty(),
         "{primary_links}"
     );
-    // The second repository's page finds it; the primary's #12 does not.
+    // The second repository's page finds them; the primary's #12 does not.
     let base = format!("/api/projects/{project}/pulls/12/linked-threads");
     let (_, found) = get(&f, &format!("{base}?repo_id={second}")).await;
-    assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found.as_array().unwrap().len(), 2, "{found}");
     let (_, primary) = get(&f, &base).await;
     assert!(primary.as_array().unwrap().is_empty(), "{primary}");
 }

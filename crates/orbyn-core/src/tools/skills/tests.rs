@@ -2,6 +2,7 @@ use super::*;
 use crate::testing::{TempDir, library};
 use crate::tools::local_skills::MAX_SKILL_BYTES;
 use orbyn_contracts::WorkspaceSetup;
+use serde_json::json;
 
 async fn fixture() -> (TempDir, SkillService) {
     let dir = TempDir::new();
@@ -531,4 +532,53 @@ async fn a_damaged_skills_local_area_does_not_fail_skill_search() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn library_assets_over_64kib_load_via_load_and_load_for_run_while_device_keeps_cap() {
+    use crate::app::{Core, CoreConfig};
+    use crate::crew::fixtures::{ThreadSeed, admit_run, project, thread};
+    use crate::governance::approvals::RunScope;
+    use orbyn_contracts::PermissionMode;
+
+    let dir = TempDir::new();
+    let root = library(&dir.path().join("library"));
+    let core = Core::open(CoreConfig::new(dir.path().join("data"), "u".into())).unwrap();
+    let setup = WorkspaceSetup {
+        url: None,
+        adopt_path: Some(root.to_string_lossy().into_owned()),
+    };
+    core.workspace.setup(setup).await.unwrap();
+    let pad = "x".repeat(MAX_SKILL_BYTES + 4096);
+    let body = format!("---\nname: how\ndescription: \"Trace\"\n---\n{pad}");
+    std::fs::write(root.join("skills/how/SKILL.md"), &body).unwrap();
+    std::fs::create_dir_all(root.join("skills/how/references")).unwrap();
+    std::fs::write(root.join("skills/how/references/large.md"), &pad).unwrap();
+    let allowed = vec!["how".to_owned(), "big-device".to_owned()];
+    let ppath = dir.path().to_str().unwrap();
+    let p = project(&core, ppath, "p", false);
+    core.store.trust_project(&p.id, "test").unwrap();
+    let t = thread(&core, ThreadSeed::new(&p.id, "t", "codex", ppath));
+    let r = admit_run(&core, &t.id, "hi", "person");
+    let scope = RunScope {
+        run_id: r.id,
+        thread_id: t.id,
+        project_id: p.id,
+        engine: "codex".into(),
+        family: "codex".into(),
+        write_scope: None,
+        mode: PermissionMode::Supervised,
+    };
+    for (file, expected) in [(None, body.len()), (Some("references/large.md"), pad.len())] {
+        let loaded = core.skills.load("how", file, &allowed).unwrap();
+        let served = core
+            .skills
+            .load_for_run(&scope, "how", file, None, &allowed)
+            .await
+            .unwrap();
+        assert!(loaded.len() == expected && served.original_bytes == expected as u64);
+    }
+    let big_dev = format!("---\nname: big-device\ndescription: \"Big\"\n---\n{pad}");
+    seed_local(&dir, "big-device", &big_dev);
+    assert!(core.skills.load("big-device", None, &allowed).is_err());
 }

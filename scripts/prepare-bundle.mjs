@@ -1,12 +1,13 @@
 // Builds the UI and the release service, then stages them for the Tauri bundle,
 // along with a snapshot of the skills library so first launch needs no network.
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hostPlan } from "./host-plan.mjs";
 import { engineHostChoice, hostNodeProblem } from "./node-host-check.mjs";
+import { stageVoiceModels } from "./voice/stage-voice-models.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const windows = process.platform === "win32";
@@ -51,10 +52,14 @@ if (plan.ship && !choice.skip) {
 }
 
 run("npm", ["run", "build"], join(root, "web"));
-// A static C runtime, so the installer needs no redistributable.
-const flags = target.includes("windows-msvc")
-  ? { RUSTFLAGS: `${process.env.RUSTFLAGS ?? ""} -C target-feature=+crt-static`.trim() }
-  : {};
+// A static C runtime, so the installer needs no redistributable. The release job already
+// carries +crt-static in RUSTFLAGS (it replaces the desktop crate's .cargo/config.toml), so
+// do not repeat the feature there; local builds without RUSTFLAGS still get it here.
+const inherited = process.env.RUSTFLAGS ?? "";
+const flags =
+  target.includes("windows-msvc") && !inherited.includes("+crt-static")
+    ? { RUSTFLAGS: `${inherited} -C target-feature=+crt-static`.trim() }
+    : {};
 run(
   "cargo",
   ["build", ...(profile === "release" ? ["--release"] : ["--profile", profile]), "-p", "orbynd", "--bin", "orbynd", "--bin", "orbyn", "--target", target],
@@ -107,3 +112,27 @@ if (plan.ship && !choice.skip) {
   mkdirSync(join(build, "sdk"), { recursive: true });
   writeFileSync(join(build, "sdk", "README.txt"), "No engine host in this build, so no engine SDKs.\n");
 }
+
+// The bundled DeepSeek Harness runtime, built by scripts/deepseek/build-runtime.mjs for this
+// target (or pointed at by DEEPSEEK_RUNTIME_DIR). Release packaging sets
+// ORBYN_REQUIRE_DEEPSEEK=1 so a package never ships without it; a dev build without one
+// stages a note instead, and the service offers no external fallback.
+const deepseekSource = process.env.DEEPSEEK_RUNTIME_DIR ?? join(root, "build", "deepseek-runtime", target);
+const deepseekOut = join(build, "deepseek");
+if (existsSync(join(deepseekSource, "runtime.json"))) {
+  cpSync(deepseekSource, deepseekOut, { recursive: true });
+} else if (process.env.ORBYN_REQUIRE_DEEPSEEK === "1") {
+  throw new Error(
+    `No bundled DeepSeek runtime at ${deepseekSource}. Build it with: node scripts/deepseek/build-runtime.mjs --source-repo <clone at the pin> --out ${deepseekSource} (see UPSTREAM.md).`,
+  );
+} else {
+  mkdirSync(deepseekOut, { recursive: true });
+  writeFileSync(
+    join(deepseekOut, "README.txt"),
+    "No bundled DeepSeek runtime was staged for this build. DeepSeek is unavailable in this build; release packages must include it (ORBYN_REQUIRE_DEEPSEEK=1).\n",
+  );
+}
+
+// Voice models: copy verified offline weights when staged locally or via $ORBYN_VOICE_MODELS_DIR;
+// otherwise stage a README placeholder so Tauri's `../../build/models` resource always resolves in CI/dev.
+stageVoiceModels({ root, buildDir: build });

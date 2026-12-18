@@ -1,5 +1,7 @@
 use super::*;
 
+use orbyn_contracts::ActionKind;
+
 #[test]
 fn only_a_complete_root_document_counts_as_a_skill_read() {
     assert!(complete_skill(None, "body"));
@@ -42,12 +44,16 @@ fn only_the_permission_prompt_has_no_budget() {
 }
 
 #[test]
-fn a_long_reply_is_cut_on_a_character_boundary_and_says_so() {
+fn a_long_reply_is_reduced_on_a_character_boundary_with_a_marked_digest() {
     let text = "é".repeat(MAX_RESULT_BYTES);
     let result = text_result(&text, false);
     let shown = result["content"][0]["text"].as_str().unwrap();
-    assert!(shown.len() < MAX_RESULT_BYTES + 64);
-    assert!(shown.ends_with("bytes]"));
+    assert!(shown.len() <= MAX_RESULT_BYTES, "{}", shown.len());
+    assert!(shown.starts_with(crate::tools::output_reduction::REDUCED_PREFIX));
+    assert!(shown.contains("original unavailable (not retained)"));
+    assert!(shown.contains(&crate::util::sha256_hex(text.as_bytes())));
+    assert!(shown.ends_with("same reduction]\n"));
+    assert!(!shown.contains('\u{FFFD}'));
     assert_eq!(text_result("short", false)["content"][0]["text"], "short");
 }
 
@@ -260,8 +266,24 @@ async fn mcp_tools_list_hides_legacy_crew_tools_on_channel_bots_and_hides_delega
         }
     };
 
-    assert_eq!(list_crew_tools("bot-depth-0").await, vec!["crew_delegate"]);
-    assert!(list_crew_tools("bot-depth-1").await.is_empty());
+    assert_eq!(
+        list_crew_tools("bot-depth-0").await,
+        vec![
+            "crew_delegate",
+            "crew_restore_plan",
+            "crew_context_candidates",
+            "crew_restore_context"
+        ]
+    );
+    // The restore tools are worker commands, so a depth-one helper sees them and no delegate.
+    assert_eq!(
+        list_crew_tools("bot-depth-1").await,
+        vec![
+            "crew_restore_plan",
+            "crew_context_candidates",
+            "crew_restore_context"
+        ]
+    );
 
     core.runs.shutdown().await;
 }

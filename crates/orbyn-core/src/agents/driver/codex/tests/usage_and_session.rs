@@ -282,6 +282,65 @@ fn context_compaction_events_emit_and_deduplicate_across_item_and_thread_compact
 }
 
 #[test]
+fn context_compaction_schema_shape_reports_no_covered_or_before_after_counts() {
+    // Captured real schema (codex-cli 0.178.0, `codex app-server generate-json-schema`):
+    // ContextCompactionThreadItem is `{id, type}` only; deprecated ContextCompactedNotification
+    // is `{threadId, turnId}`. Neither carries counts, token usage or before/after tokens.
+    let mut auto = mapper();
+    let started = auto.on_notification(
+        "item/started",
+        &json!({
+            "threadId": "thread",
+            "turnId": "turn",
+            "item": { "type": "contextCompaction", "id": "cmp-schema" },
+        }),
+    );
+    assert!(matches!(
+        &started.events[..],
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacting" && *value == json!({ "trigger": "auto" })
+    ));
+    let completed = auto.on_notification(
+        "item/completed",
+        &json!({
+            "threadId": "thread",
+            "turnId": "turn",
+            "item": { "type": "contextCompaction", "id": "cmp-schema" },
+        }),
+    );
+    let compacted: Vec<&Value> = completed
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::Agui(AgUiEvent::Custom { name, value }) if name == "context.compacted" => {
+                Some(value)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(compacted, vec![&json!({ "trigger": "auto" })]);
+    assert!(!completed.events.iter().any(|event| matches!(
+        event,
+        EngineEvent::Agui(AgUiEvent::Custom { name, value })
+            if name == "context.compacted"
+                && ["coveredItems", "coveredTokens", "beforeTokens", "afterTokens", "tokens"]
+                    .iter()
+                    .any(|key| value.get(*key).is_some())
+    )));
+
+    let mut manual = mapper();
+    let manual = manual.on_notification(
+        "thread/compacted",
+        &json!({ "threadId": "thread", "turnId": "turn" }),
+    );
+    assert!(matches!(
+        &manual.events[..],
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacted" && *value == json!({ "trigger": "manual" })
+    ));
+}
+
+#[test]
 fn invalid_encrypted_content_detector_matches_variants_case_insensitively() {
     use super::super::protocol::is_invalid_encrypted_content;
 

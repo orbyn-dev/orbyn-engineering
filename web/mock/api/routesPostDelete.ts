@@ -3,6 +3,7 @@ import * as fixtures from "../fixtures.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
 import { finishStep } from "./workspaceHelpers.ts";
+import { registerUpload } from "../crew/directAttachments.ts";
 
 export function handlePostDeleteRoutes(
   ctx: MockContext,
@@ -101,16 +102,25 @@ export function handlePostDeleteRoutes(
         ctx.threads = [...ctx.threads, fork];
         return { status: 201, body: fork };
       }
+      if (seg[1] === "threads" && seg[3] === "queue" && seg[4] === "resume") {
+        const thread = ctx.threads.find((t) => t.id === seg[2]);
+        if (!thread) return err(404, "not_found", "Thread not found.");
+        // The mock releases held queued messages; it has no engine drain to start them.
+        ctx.queued = ctx.queued.map((item) => (item.thread_id === thread.id ? { ...item, held: false } : item));
+        return { status: 204 };
+      }
       if (seg[1] === "queue" && seg[3] === "send-now") {
         ctx.queued = ctx.queued.filter((item) => item.id !== seg[2]);
         return { status: 202 };
       }
       if (seg[1] === "threads" && seg[3] === "attachments") {
+        const threadId = seg[2] ?? "";
         const name = query.get("name") ?? "file";
+        const upload = registerUpload(ctx.uploadedAttachments, threadId, name, ctx.now());
         const snap = /snap shot/i.test(name)
-          ? { source: { kind: "snap_shot", captured_at: ctx.now(), app_name: "Safari", window_title: "Acme · Sign in", app_id: "com.apple.Safari", width: 1280, height: 800 } }
+          ? { source: { kind: "snap_shot", captured_at: upload.created_at, app_name: "Safari", window_title: "Acme · Sign in", app_id: "com.apple.Safari" } }
           : {};
-        return { status: 201, body: { id: ctx.nextId("att"), thread_id: seg[2], name, mime: "", size: 1, created_at: ctx.now(), ...snap } };
+        return { status: 201, body: { id: upload.id, thread_id: upload.thread_id, name: upload.name, mime: upload.mime, size: upload.size, created_at: upload.created_at, ...snap } };
       }
       if (seg[1] === "threads" && seg[3] === "runs") {
         const thread = ctx.threads.find((t) => t.id === seg[2]);

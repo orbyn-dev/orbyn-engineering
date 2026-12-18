@@ -249,6 +249,40 @@ it("eng2-skill-loaded: shows only scoped skill receipts, with source, revision a
   expect(screen.queryByText(/Loaded ·/)).toBeNull();
 });
 
+it("eng2-skill-extended: accepts referenced-file and truncation evidence and rejects inconsistent receipts", async () => {
+  const user = userEvent.setup();
+  trustedSkillThread();
+  const revision = "ab".repeat(20);
+  const delivered = "cd".repeat(32);
+  const original = "ef".repeat(32);
+  const base = { skill_id: "invoice-export", source: "library", digest: delivered, library_revision: revision };
+  const extended = { ...base, file: "references/guide.md", original_digest: original, original_bytes: 500,
+    delivered_bytes: 100, truncated: true, pinned: true, body_digest: original };
+  const invalid = [
+    { ...extended, truncated: true, original_digest: delivered },
+    { ...extended, truncated: false, digest: original, original_digest: original, original_bytes: 100, delivered_bytes: 200 },
+    { ...extended, file: "../escape" },
+    { ...extended, file: "/private/work" },
+    { ...extended, original_digest: "short" },
+    { ...extended, delivered_bytes: -1 },
+    { ...extended, pinned: "yes" },
+    { ...extended, body: "private body" },
+  ];
+  const events = [extended, ...invalid].map((value, seq) => ({
+    thread_id: "t", run_id: "run", seq: seq + 2, ts: "2026-12-01T00:00:00Z",
+    event: { type: "CUSTOM" as const, name: "skill.loaded", value },
+  }));
+  useThreadLogs.setState({ logs: { t: { ...emptyLog, events: [
+    { ...events[0]!, seq: 1, event: { type: "RUN_STARTED", threadId: "t", runId: "run" } },
+    ...events,
+  ] } } });
+  render(<ActivityPanel threadId="t" />);
+  expect(labels()).toEqual(["Loaded · invoice-export"]);
+  await user.click(screen.getByText("Skill details"));
+  expect(screen.getByText(delivered)).toBeVisible();
+  expect(screen.queryByText(/private body/)).toBeNull();
+});
+
 it("retains each distinct load in Activity and removes open evidence immediately on loss of trust", async () => {
   const user = userEvent.setup();
   const thread = trustedSkillThread();

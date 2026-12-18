@@ -5,14 +5,20 @@ import type { Run } from "../../../generated/Run";
 import type { CrewGoal } from "../../../generated/CrewGoal";
 import type { CrewGlobalSettings } from "../../../generated/CrewGlobalSettings";
 import type { ProjectCrewProfile as WireProjectCrewProfile } from "../../../generated/ProjectCrewProfile";
+import type { BotSelectionView } from "../../../generated/BotSelectionView";
+import type { SelectionRecord } from "../../../generated/SelectionRecord";
 import type { SetupProbeProposal } from "../../../generated/SetupProbeProposal";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import type { ThreadChannelEvent } from "../../../generated/ThreadChannelEvent";
 import type { ThreadPostDecision } from "../../../generated/ThreadPostDecision";
 import type { ThreadPostRequest } from "../../../generated/ThreadPostRequest";
+import type { ThreadSessionView } from "../../../generated/ThreadSessionView";
+import { useConnection } from "../../../product/state/connection";
 
 export type {
+  BotSelectionView,
   CrewGlobalSettings,
+  SelectionRecord,
   SetupProbeProposal,
   ThreadBotsResponse,
   ThreadChannelEvent,
@@ -419,4 +425,109 @@ export function subscribeThreadChannel(
     stopActive?.();
     stopActive = undefined;
   };
+}
+
+export type ThreadSessionRead =
+  | { status: "ok"; data: ThreadSessionView }
+  | { status: "unavailable" };
+
+/**
+ * Best-effort thread-scoped session view used by presence/motion reads. Unavailable when Crew
+ * Preview is off or the read fails; never throws into a poll.
+ */
+export async function readCrewThreadSessionSafe(
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<ThreadSessionRead> {
+  if (!useConnection.getState().crewPreview) return { status: "unavailable" };
+  try {
+    return {
+      status: "ok",
+      data: await request<ThreadSessionView>(
+        "GET",
+        `/api/crew/threads/${q(threadId)}/session`,
+        undefined,
+        signal,
+        { share: true },
+      ),
+    };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+/** Reads one project Crew bot's saved v2 selection record and its resolution. */
+export function getBotSelection(
+  projectId: string,
+  botId: string,
+  signal?: AbortSignal,
+): Promise<BotSelectionView> {
+  return request<BotSelectionView>(
+    "GET",
+    `/api/crew/projects/${q(projectId)}/bots/${q(botId)}/selection`,
+    undefined,
+    signal,
+  );
+}
+
+/** Saves one project Crew bot's v2 selection record (validated against the live model list). */
+export function putBotSelection(
+  projectId: string,
+  botId: string,
+  selection: SelectionRecord,
+  signal?: AbortSignal,
+): Promise<BotSelectionView> {
+  return request<BotSelectionView>(
+    "PUT",
+    `/api/crew/projects/${q(projectId)}/bots/${q(botId)}/selection`,
+    { selection },
+    signal,
+  );
+}
+
+/** Clears one project Crew bot's v2 record so its legacy fields resolve again. */
+export function deleteBotSelection(
+  projectId: string,
+  botId: string,
+  signal?: AbortSignal,
+): Promise<BotSelectionView> {
+  return request<BotSelectionView>(
+    "DELETE",
+    `/api/crew/projects/${q(projectId)}/bots/${q(botId)}/selection`,
+    undefined,
+    signal,
+  );
+}
+
+/** Reads one global default-roster bot's saved v2 selection record and its resolution. */
+export function getGlobalBotSelection(botId: string, signal?: AbortSignal): Promise<BotSelectionView> {
+  return request<BotSelectionView>(
+    "GET",
+    `/api/crew/settings/default-roster/bots/${q(botId)}/selection`,
+    undefined,
+    signal,
+  );
+}
+
+/** Saves one global default-roster bot's v2 selection record. */
+export function putGlobalBotSelection(
+  botId: string,
+  selection: SelectionRecord,
+  signal?: AbortSignal,
+): Promise<BotSelectionView> {
+  return request<BotSelectionView>(
+    "PUT",
+    `/api/crew/settings/default-roster/bots/${q(botId)}/selection`,
+    { selection },
+    signal,
+  );
+}
+
+/** Clears one global default-roster bot's v2 record so its legacy fields resolve again. */
+export function deleteGlobalBotSelection(botId: string, signal?: AbortSignal): Promise<BotSelectionView> {
+  return request<BotSelectionView>(
+    "DELETE",
+    `/api/crew/settings/default-roster/bots/${q(botId)}/selection`,
+    undefined,
+    signal,
+  );
 }

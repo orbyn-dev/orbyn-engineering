@@ -11,13 +11,13 @@ import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { markReachable, markUnreachable, useConnectionKind } from "../../product/state/connection";
 import { routeHref } from "../../product/state/route";
 import { useThreadLogs, useThreadStream } from "../../product/state/threadLogs";
-import { useUi } from "../../product/state/ui";
+import { SESSION_TAB, useUi } from "../../product/state/ui";
 import { engineById, useWorkspace } from "../../product/state/workspace";
 import { StarterPrompts } from "../../product/ui/StarterPrompts";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
-import { CrewSummaryCard } from "../crew";
+import { CrewSummaryCard, useBotSessionFocus } from "../crew";
 import { FamilyPanel } from "../family";
 import { DetailsPanel } from "./details/DetailsPanel";
 import { SideThreadActions } from "./view/SideChatPanel";
@@ -31,6 +31,9 @@ import { WorktreeSetupCard } from "./banners/WorktreeSetupCard";
 import { Composer } from "./composer/Composer";
 import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard";
 import { isDelegatedBotLive } from "./crew/botMapping";
+import { SessionPanel } from "./crew/session/SessionPanel";
+import { ChiefPlanDock } from "./crew/todos/ChiefPlanDock";
+import { CrewQuoteContext, liveBotTarget, quoteToBotAction } from "./crew/direct/quoteContext";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
 import { EarlierMessages } from "./earlier/EarlierMessages";
@@ -111,6 +114,7 @@ export function ThreadView({ id }: { id: string }) {
   }, [stream]);
   const connection = useConnectionKind();
   const crewChannel = useThreadCrewChannel(id);
+  const focusedBot = useBotSessionFocus((state) => state.focused);
   const botPanelTabs = useThreadBotPanelTabs({
     threadId: id,
     thread,
@@ -119,6 +123,36 @@ export function ThreadView({ id }: { id: string }) {
     onRefreshBots: crewChannel.refresh,
     onStopBot: crewChannel.stopBot,
   });
+  const crewQuote = useMemo(() => {
+    const chosenId = botPanelTabs.activeBotId ?? focusedBot?.id ?? null;
+    const live = chosenId ? liveBotTarget(crewChannel.bots, chosenId) : null;
+    return {
+      threadId: id,
+      projectId: thread?.project_id ?? "",
+      bots: crewChannel.bots,
+      chosenBot: chosenId
+        ? live ?? { botId: chosenId, botName: focusedBot?.label ?? focusedBot?.name ?? chosenId, available: false }
+        : null,
+      openBotTab: botPanelTabs.openBotTab,
+    };
+  }, [id, thread?.project_id, crewChannel.bots, botPanelTabs.activeBotId, botPanelTabs.openBotTab, focusedBot]);
+  // Built from the chosen bot's own fields so a bots poll never hands message rows a fresh action.
+  const quoteProjectId = crewQuote.projectId;
+  const quoteThreadId = crewQuote.threadId;
+  const quoteBotId = crewQuote.chosenBot?.botId;
+  const quoteBotName = crewQuote.chosenBot?.botName;
+  const quoteBotAvailable = crewQuote.chosenBot?.available;
+  const quoteToBot = useMemo(
+    () =>
+      quoteToBotAction(
+        quoteProjectId,
+        quoteThreadId,
+        quoteBotId && quoteBotName !== undefined && quoteBotAvailable !== undefined
+          ? { botId: quoteBotId, botName: quoteBotName, available: quoteBotAvailable }
+          : null,
+      ),
+    [quoteProjectId, quoteThreadId, quoteBotId, quoteBotName, quoteBotAvailable],
+  );
   useProactivePanels(id, thread?.active_run?.id ?? null);
   const lastVisit = useVisit(id, thread?.lifecycle?.visited_at ?? null, thread?.updated_at);
 
@@ -164,9 +198,19 @@ export function ThreadView({ id }: { id: string }) {
     wasFocused.current = focused;
   }, [focused, panelPref, maximized]);
   const effectivePanelOpen = panelOpen && !ideIntegrated;
-  // Over the thread, Escape closes the panel and focus goes back to the header button.
-  useEscapeClose(effectivePanelOpen && overlays && !maximized, () => setPanelOpen(false), () =>
-    document.querySelector<HTMLElement>("[data-panel-toggle]"),
+  const panelTriggerRef = useRef<"session" | "panel">(panelTab === SESSION_TAB ? "session" : "panel");
+  const panelReturnTarget = () => {
+    if (panelTriggerRef.current === "session") {
+      const sessionTrigger = document.querySelector<HTMLElement>("[data-crew-session-trigger]");
+      if (sessionTrigger) return sessionTrigger;
+    }
+    return document.querySelector<HTMLElement>("[data-panel-toggle]");
+  };
+  // Close the overlay or thread-scoped session panel on Escape, returning focus to whichever trigger opened it.
+  useEscapeClose(
+    effectivePanelOpen && !maximized && (panelTab === SESSION_TAB || overlays),
+    () => setPanelOpen(false),
+    panelReturnTarget,
   );
   // A small window has room for the sidebar drawer or the panel, not both: opening one closes the other.
   useEffect(() => {
@@ -181,7 +225,7 @@ export function ThreadView({ id }: { id: string }) {
     focusToggleOnClose.current = false;
     const active = document.activeElement;
     if (!phone && active && active !== document.body && !active.closest(".context, .context-scrim")) return;
-    document.querySelector<HTMLElement>("[data-panel-toggle]")?.focus();
+    panelReturnTarget()?.focus();
   }, [effectivePanelOpen, phone, overlays]);
   // Leave one frame of slack after the dock reaches zero. A reversal reuses the same pane.
   const panelPresent = useLingering(effectivePanelOpen, motion.enabled ? motion.exitMs : 0);
@@ -191,7 +235,7 @@ export function ThreadView({ id }: { id: string }) {
   if (!thread) {
     if (missing) {
       return missing.status === 404 ? (
-        <div className="page">
+        <div className="page page-centered">
           <Empty title="Thread not found">
             <LinkButton href={routeHref({ name: "home" })}>Back to workspace</LinkButton>
           </Empty>
@@ -246,8 +290,27 @@ export function ThreadView({ id }: { id: string }) {
           detailsShown={panelOpen && panelTab === "activity"}
           panelShown={panelOpen && !phone}
           ideIntegrated={ideIntegrated}
-          onToggleDetails={() => { if (focused) useFocusView.getState().leave(); openActivityDetails(thread.id); }}
-          onTogglePanel={() => { if (focused) useFocusView.getState().leave(); setPanelOpen(!panelOpen); }}
+          onToggleDetails={() => { if (focused) useFocusView.getState().leave(); panelTriggerRef.current = "panel"; openActivityDetails(thread.id); }}
+          onTogglePanel={() => {
+            if (focused) useFocusView.getState().leave();
+            if (!panelOpen) panelTriggerRef.current = "panel";
+            setPanelOpen(!panelOpen);
+          }}
+          onToggleSession={() => {
+            if (focused) useFocusView.getState().leave();
+            if (panelOpen && panelTab === SESSION_TAB && !maximized) {
+              setPanelOpen(false);
+            } else {
+              panelTriggerRef.current = "session";
+              openPanelTab(SESSION_TAB);
+            }
+          }}
+          onToggleTerminal={() => {
+            if (focused) useFocusView.getState().leave();
+            panelTriggerRef.current = "panel";
+            useUi.getState().togglePanel("terminal");
+          }}
+          sessionShown={panelOpen && panelTab === SESSION_TAB}
           bots={crewChannel.bots}
         />
         {thread.lifecycle?.relation === "side" ? <SideThreadActions key={id} side={thread} /> : null}
@@ -263,12 +326,20 @@ export function ThreadView({ id }: { id: string }) {
           {hero ? (
             <CrewSummaryCard key={thread.id} thread={thread} staged />
           ) : (
+            <CrewQuoteContext.Provider value={crewQuote}>
             <Transcript
               statusInFooter
+              quoteToBot={quoteToBot}
               activeRunId={thread.active_run?.id ?? null}
               threadId={id}
               active={thread.active_run !== null || crewChannel.bots.some(isDelegatedBotLive)}
+              crewRefreshToken={crewChannel.bots.map((bot) => bot.bot_id + ":" + bot.state + ":" + (bot.active_task_id ?? "")).join("|")}
               readUpTo={lastVisit}
+              onOpenSession={() => {
+                if (focused) useFocusView.getState().leave();
+                panelTriggerRef.current = "session";
+                openPanelTab(SESSION_TAB);
+              }}
               header={
                 <>
                   <EarlierMessages threadId={id} imported={thread.imported_at !== undefined} />
@@ -281,10 +352,14 @@ export function ThreadView({ id }: { id: string }) {
                   {crewChannel.goal && <CrewGoalLink thread={thread} state={crewChannel.goal.state} />}
                   <ThreadDelegationCard
                     key={id}
+                    threadId={id}
                     bots={crewChannel.bots}
                     handoff={crewChannel.handoff}
                     selectedBotId={botPanelTabs.activeBotId}
-                    onSelectBot={botPanelTabs.openBotTab}
+                    onSelectBot={(botId) => {
+                      panelTriggerRef.current = "panel";
+                      botPanelTabs.openBotTab(botId);
+                    }}
                     onStopAll={crewChannel.stopAll}
                   />
                   <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
@@ -292,6 +367,7 @@ export function ThreadView({ id }: { id: string }) {
                 </>
               }
             />
+            </CrewQuoteContext.Provider>
           )}
           <ImportedThreadMarker thread={thread} />
           {thread.worktree ? <WorktreeSetupCard thread={thread} /> : null}
@@ -306,6 +382,9 @@ export function ThreadView({ id }: { id: string }) {
                 {hero ? <DraftHero project={project} onSuggestion={showStarterPrompts ? handleStarterPrompt : undefined} /> : null}
                 <TerminalAttention threadId={id} onOpen={(target) => void openAttentionTerminal(target)} />
                 <div ref={anchor}>
+                  {!record && !hero && !thread.lifecycle?.archived_at ? (
+                    <ChiefPlanDock threadId={id} />
+                  ) : null}
                   {record ? (
                     <>
                     {thread.lifecycle?.parent_thread_id && <AskChief threadId={thread.lifecycle.parent_thread_id} sourceId={thread.id} label={thread.title} />}
@@ -334,7 +413,15 @@ export function ThreadView({ id }: { id: string }) {
             </div>
           </div>
         </div>
-        {focused || ideIntegrated || (panelOpen && panelTab === "terminal") ? null : <TerminalBar threadId={id} onOpen={() => openPanelTab("terminal")} />}
+        {focused || ideIntegrated || (panelOpen && panelTab === "terminal") ? null : (
+          <TerminalBar
+            threadId={id}
+            onOpen={() => {
+              panelTriggerRef.current = "panel";
+              openPanelTab("terminal");
+            }}
+          />
+        )}
       </section>
       {!ideIntegrated && panelPresent ? (
         <PanelHost
@@ -345,6 +432,9 @@ export function ThreadView({ id }: { id: string }) {
           maximized={maximized}
           botTabMeta={botPanelTabs.botTabMeta}
           renderBotTab={botPanelTabs.renderBotTab}
+          renderSessionPanel={() => (
+            <SessionPanel key={thread.id} thread={thread} goal={crewChannel.goal ?? null} bots={crewChannel.bots} />
+          )}
           activitySections={{
             details: <DetailsPanel thread={thread} project={project} />,
             linked: <FamilyPanel thread={thread} />,

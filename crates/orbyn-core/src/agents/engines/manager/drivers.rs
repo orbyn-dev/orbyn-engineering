@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use orbyn_contracts::{CustomEngine, EngineTier, ProviderInstance};
 
-use super::super::known::{KNOWN_ENGINES, KnownEngine, known_engine};
+use super::super::known::{KNOWN_ENGINES, KnownEngine, is_bundled, known_engine};
 use super::super::{EngineManager, instances, lock, pi_args};
 use crate::agents::driver::EngineDriver;
 use crate::agents::driver::acp::AcpDriver;
@@ -14,16 +14,36 @@ use crate::error::{CoreError, Result};
 impl EngineManager {
     fn custom_driver(&self, engine: CustomEngine) -> Result<Arc<dyn EngineDriver>> {
         let id = engine.id.clone();
-        self.custom_driver_for(engine, &id)
+        self.custom_driver_for_with_env(engine, &id, Vec::new(), Vec::new())
     }
 
     /// `engine`, launched the way the known engine `base` has to be, if it is one.
     pub(in crate::agents::engines) fn custom_driver_for(
         &self,
-        mut engine: CustomEngine,
+        engine: CustomEngine,
         base: &str,
     ) -> Result<Arc<dyn EngineDriver>> {
+        self.custom_driver_for_with_env(engine, base, Vec::new(), Vec::new())
+    }
+
+    /// As [`EngineManager::custom_driver_for`], with a named connection's non-secret environment
+    /// and bound keychain secrets kept apart, so a confined run withholds the secrets on both
+    /// the Rust ACP and host ACP launch paths.
+    fn custom_driver_for_with_env(
+        &self,
+        mut engine: CustomEngine,
+        base: &str,
+        extra_env: Vec<(String, String)>,
+        extra_secrets: Vec<(String, String)>,
+    ) -> Result<Arc<dyn EngineDriver>> {
         let known = known_engine(base);
+        // A saved executable override replaces the program for a known or custom engine,
+        // except DeepSeek, which runs Orbyn's bundled runtime.
+        if let Some(program) = self.executable_override_for(&engine.id, base)?
+            && !known.is_some_and(|known| known.id == "deepseek")
+        {
+            engine.target = program;
+        }
         if known.is_some_and(|known| known.id == "pi") {
             pi_args::check(&engine.args)?;
         }
@@ -38,10 +58,35 @@ impl EngineManager {
         } else {
             None
         };
-        let (launch_env, secret_auth_method) = match antigravity_launch {
+        let (mut launch_env, secret_auth_method) = match antigravity_launch {
             Some(launch) => (launch.env, launch.secret_auth_method),
             None => (Vec::new(), None),
         };
+        if !extra_env.is_empty() {
+            crate::agents::agent_access::merge_env(&mut launch_env, extra_env);
+        }
+        // DeepSeek runs only from Orbyn's bundled runtime. Any stored program,
+        // argument list or path override is ignored, and PATH is never consulted;
+        // a missing or altered runtime becomes the repair message the driver reports.
+        let mut bundled: Option<crate::agents::deepseek::runtime::Bundled> = None;
+        if known.is_some_and(|known| known.id == "deepseek") {
+            let state = self.deepseek_bundled();
+            if let crate::agents::deepseek::runtime::Bundled::Ready(launch) = &state {
+                // An instance keeps its own id and name; only the launch is the bundled one.
+                let mut bundled_engine = crate::agents::deepseek::runtime::engine(launch);
+                bundled_engine.id.clone_from(&engine.id);
+                bundled_engine.name.clone_from(&engine.name);
+                engine = bundled_engine;
+                launch_env.clone_from(&launch.env);
+            }
+            bundled = Some(state);
+        }
+        let bundled_unavailable = bundled.as_ref().is_some_and(|state| {
+            matches!(
+                state,
+                crate::agents::deepseek::runtime::Bundled::Unavailable { .. }
+            )
+        });
         let creds = self.credentials();
         let secret_method = match secret_auth_method {
             Some(method)
@@ -63,8 +108,14 @@ impl EngineManager {
                     Some(known) => AcpDriver::known(engine.clone(), known),
                     None => AcpDriver::new(engine.clone()),
                 };
+                if let Some(state) = bundled.clone() {
+                    acp = acp.with_bundled(state);
+                }
                 if !launch_env.is_empty() {
                     acp = acp.with_launch_env(launch_env.clone());
+                }
+                if !extra_secrets.is_empty() {
+                    acp = acp.with_launch_secrets(extra_secrets.clone());
                 }
                 if let Some(method) = secret_method {
                     let store = self.store.clone();
@@ -89,7 +140,12 @@ impl EngineManager {
                 ));
             }
         };
-        Ok(self.hosted_with_env(rust, &engine, known, launch_env))
+        if bundled_unavailable {
+            // Never wrap an unavailable bundled runtime in the engine host: the host
+            // resolves its program, and could find a dsh on PATH for a missing runtime.
+            return Ok(rust);
+        }
+        Ok(self.hosted_with_env(rust, &engine, known, launch_env, extra_secrets))
     }
 
     /// Every engine the native ACP driver serves goes through the ACP host when its flag
@@ -100,6 +156,7 @@ impl EngineManager {
         engine: &CustomEngine,
         known: Option<&'static KnownEngine>,
         extra_env: Vec<(String, String)>,
+        extra_secrets: Vec<(String, String)>,
     ) -> Arc<dyn EngineDriver> {
         if engine.tier != EngineTier::Acp {
             return inner;
@@ -121,16 +178,10 @@ impl EngineManager {
         if !extra_env.is_empty() {
             crate::agents::agent_access::merge_env(&mut agent.env, extra_env);
         }
+        if !extra_secrets.is_empty() {
+            crate::agents::agent_access::merge_env(&mut agent.secret_env, extra_secrets);
+        }
         hub.wrap_acp(inner, agent)
-    }
-
-    fn hosted(
-        &self,
-        inner: Arc<dyn EngineDriver>,
-        engine: &CustomEngine,
-        known: Option<&'static KnownEngine>,
-    ) -> Arc<dyn EngineDriver> {
-        self.hosted_with_env(inner, engine, known, Vec::new())
     }
 
     /// A known engine this manager can launch. Muse Code and Pi have no Rust driver, so each
@@ -178,6 +229,34 @@ impl EngineManager {
     /// A built-in, custom or known engine: anything that is not an instance. Custom
     /// comes before known, so a person's own launch of an agent wins.
     fn base_driver(&self, id: &str) -> Result<Option<Arc<dyn EngineDriver>>> {
+        if let Some(driver) = self.registered_driver(id) {
+            return Ok(Some(driver));
+        }
+        // A saved executable override builds the driver with that program, ahead of the
+        // cached default driver, so status, probes and runs all see the chosen executable.
+        let program = self.executable_override_for(id, id)?;
+        if let Some(driver) = self.resolve_factory_base(id, program.as_deref())? {
+            return Ok(Some(driver));
+        }
+        if let Some(program) = program {
+            if let Some(driver) = self.native_driver_with_program(id, &program) {
+                return Ok(Some(driver));
+            }
+            if let Some(known) = self.known_engine_for(id) {
+                return self
+                    .custom_driver_for(known.as_custom_for(&program), id)
+                    .map(Some);
+            }
+            if let Some(mut own) = self
+                .store
+                .list_custom_engines()?
+                .into_iter()
+                .find(|engine| engine.id == id && !is_bundled(&engine.id))
+            {
+                own.target = program;
+                return self.custom_driver(own).map(Some);
+            }
+        }
         if let Some(driver) = lock(&self.drivers)
             .iter()
             .find(|driver| driver.descriptor().id == id)
@@ -188,7 +267,7 @@ impl EngineManager {
             .store
             .list_custom_engines()?
             .into_iter()
-            .find(|engine| engine.id == id);
+            .find(|engine| engine.id == id && !is_bundled(&engine.id));
         match custom.or_else(|| self.known_engine_for(id).map(KnownEngine::as_custom)) {
             Some(engine) => self.custom_driver(engine).map(Some),
             None => Ok(None),
@@ -199,6 +278,70 @@ impl EngineManager {
         &self,
         instance: &ProviderInstance,
     ) -> Result<Arc<dyn EngineDriver>> {
+        if let Some(driver) = self.resolve_factory_instance(instance)? {
+            return Ok(driver);
+        }
+        // A DeepSeek instance keeps its name and id, but runs Orbyn's bundled
+        // runtime: an obsolete program or argument override is ignored.
+        if instance.driver == "deepseek" {
+            let engine = CustomEngine {
+                id: instance.id.clone(),
+                name: instance.name.clone().unwrap_or_else(|| instance.id.clone()),
+                tier: EngineTier::Acp,
+                target: "dsh".to_owned(),
+                args: Vec::new(),
+            };
+            return self.custom_driver_for(engine, "deepseek");
+        }
+        // The connection's non-secret environment and bound keychain secrets, released only
+        // while its endpoint binding matches. Native Claude and Codex attach these to their
+        // CLI process; ACP connections get them in their launch environment.
+        let launch_env = self.instance_launch_env(instance);
+        // An OpenCode connection that declares an external server URL runs through the
+        // engine host's native OpenCode family, which attaches to that server. `opencode acp`
+        // always starts its own private server and cannot be pointed at another one, so
+        // without the host this fails plainly instead of quietly using the local default.
+        if instance.driver == "opencode"
+            && crate::agents::providers::instance_store::declared_endpoint(instance).is_some()
+        {
+            let Some(hub) = self
+                .host
+                .as_ref()
+                .filter(|hub| hub.runs_on_host("opencode"))
+            else {
+                return Err(CoreError::EngineUnavailable(
+                    "This OpenCode connection uses a server URL, which needs Orbyn's engine host. The engine host is not active here, so Orbyn will not silently use the local OpenCode server. Start the app with the engine host enabled, or clear the server URL on this connection."
+                        .into(),
+                ));
+            };
+            let known = known_engine("opencode")
+                .ok_or_else(|| CoreError::Internal("OpenCode is not a known engine.".into()))?;
+            let program = self
+                .executable_override_for(&instance.id, &instance.driver)?
+                .or_else(|| instance.program.clone());
+            let mut engine = program
+                .as_deref()
+                .map_or_else(|| known.as_custom(), |program| known.as_custom_for(program));
+            engine.id.clone_from(&instance.id);
+            engine.name = instance.name.clone().unwrap_or_else(|| instance.id.clone());
+            engine.args.extend(instance.args.iter().cloned());
+            engine.args.extend(instance.launch_args.iter().cloned());
+            let inner: Arc<dyn EngineDriver> = Arc::new(
+                AcpDriver::known(engine.clone(), known).with_launch_env(launch_env.plain.clone()),
+            );
+            return Ok(hub.wrap_opencode(inner, engine.target.clone(), launch_env));
+        }
+        // An executable override for this connection (or its family) wins over the
+        // instance's own program field and the engine default.
+        if let Some(program) = self.executable_override_for(&instance.id, &instance.driver)?
+            && let Some(native) = self.native_driver_with_program(&instance.driver, &program)
+        {
+            let mut plain = instance.clone();
+            plain.program = None;
+            if let Some(driver) = native.instance_with_env(&plain, launch_env.clone()) {
+                return Ok(driver);
+            }
+        }
         let base = self.base_driver(&instance.driver)?;
         if instance.driver == instances::LOCAL_ACP_DRIVER && base.is_none() {
             let target = instance
@@ -219,12 +362,22 @@ impl EngineManager {
                 target,
                 args,
             };
-            let rust: Arc<dyn EngineDriver> = Arc::new(AcpDriver::new(engine.clone()));
-            return Ok(self.hosted(rust, &engine, None));
+            let rust: Arc<dyn EngineDriver> = Arc::new(
+                AcpDriver::new(engine.clone())
+                    .with_launch_env(launch_env.plain.clone())
+                    .with_launch_secrets(launch_env.secrets.clone()),
+            );
+            return Ok(self.hosted_with_env(
+                rust,
+                &engine,
+                None,
+                launch_env.plain.clone(),
+                launch_env.secrets.clone(),
+            ));
         }
         let base =
             base.ok_or_else(|| CoreError::NotFound(format!("engine {}", instance.driver)))?;
-        if let Some(driver) = base.instance(instance) {
+        if let Some(driver) = base.instance_with_env(instance, launch_env.clone()) {
             return Ok(driver);
         }
         let custom = self
@@ -248,7 +401,7 @@ impl EngineManager {
         args.extend(instance.launch_args.iter().cloned());
         let target = instance.program.clone().unwrap_or(custom.target);
         let name = instance.name.clone().unwrap_or(custom.name);
-        self.custom_driver_for(
+        self.custom_driver_for_with_env(
             CustomEngine {
                 id: instance.id.clone(),
                 name,
@@ -257,6 +410,8 @@ impl EngineManager {
                 args,
             },
             &instance.driver,
+            launch_env.plain,
+            launch_env.secrets,
         )
     }
 
@@ -285,7 +440,10 @@ impl EngineManager {
         engine_id: &str,
     ) -> Result<(String, Option<String>, Option<String>)> {
         if engine_id == "claude" {
-            return Ok((self.config.claude_program.clone(), None, None));
+            let program = self
+                .executable_override_for("claude", "claude")?
+                .unwrap_or_else(|| self.config.claude_program.clone());
+            return Ok((program, None, None));
         }
         if let Some(instance) = self
             .instances()?
@@ -298,8 +456,13 @@ impl EngineManager {
                 )));
             }
             return Ok((
-                instance
-                    .program
+                self.executable_override_for(&instance.id, &instance.driver)?
+                    .or_else(|| {
+                        instance
+                            .program
+                            .clone()
+                            .filter(|program| !program.trim().is_empty())
+                    })
                     .unwrap_or_else(|| self.config.claude_program.clone()),
                 instance.config_dir,
                 instance.base_url,
@@ -350,7 +513,9 @@ impl EngineManager {
                     .is_some()
             });
         self.all_drivers_with(|engine| {
-            engine.is_installed() || (engine.id == "antigravity" && has_managed_agy)
+            engine.is_installed()
+                || (engine.id == "deepseek" && self.config.deepseek_runtime.is_some())
+                || (engine.id == "antigravity" && has_managed_agy)
         })
     }
 
@@ -358,16 +523,41 @@ impl EngineManager {
         &self,
         mut is_installed: impl FnMut(&KnownEngine) -> bool,
     ) -> Result<Vec<Arc<dyn EngineDriver>>> {
-        let mut drivers = lock(&self.drivers).clone();
+        let mut drivers = self.active_factory_drivers()?;
+        for driver in lock(&self.drivers).clone() {
+            let id = driver.descriptor().id;
+            if drivers.iter().any(|d| d.descriptor().id == id) {
+                continue;
+            }
+            // Rebuild a cached driver whose connection has a saved executable override so
+            // status, probes and model lists follow the chosen program.
+            if let Some(program) = self.executable_override_for(&id, &id)? {
+                if let Some(fresh) = self.native_driver_with_program(&id, &program) {
+                    drivers.push(fresh);
+                    continue;
+                }
+                if let Some(known) = self.known_engine_for(&id)
+                    && let Ok(fresh) = self.custom_driver_for(known.as_custom_for(&program), &id)
+                {
+                    drivers.push(fresh);
+                    continue;
+                }
+            }
+            drivers.push(driver);
+        }
         let custom = self.store.list_custom_engines()?;
         for engine in KNOWN_ENGINES {
+            let overridden = self
+                .executable_override_for(engine.id, engine.id)
+                .ok()
+                .flatten();
             if self
                 .config
                 .known_engine_ids
                 .as_ref()
                 .is_none_or(|ids| ids.iter().any(|id| id == engine.id))
                 && self.known_engine_for(engine.id).is_some()
-                && is_installed(engine)
+                && (is_installed(engine) || overridden.is_some())
                 && !drivers
                     .iter()
                     .any(|existing| existing.descriptor().id == engine.id)
@@ -378,6 +568,10 @@ impl EngineManager {
         }
         let custom_ids: HashSet<String> = custom.iter().map(|own| own.id.clone()).collect();
         for engine in custom {
+            // A bundled engine is never overridden by a stored custom engine row.
+            if is_bundled(&engine.id) {
+                continue;
+            }
             if let Some(registry_id) = engine.id.strip_prefix("acp-")
                 && let Some(known_id) =
                     crate::agents::acp_registry::built_in_engine_for_registry_agent(registry_id)

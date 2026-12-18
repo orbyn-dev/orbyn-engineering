@@ -12,7 +12,7 @@ use serde_json::Value;
 /// The only `orbyn_*` and `sem_*` tools a worker may call: its preview tabs, the worktree and
 /// environment it works in, its own attachments, the four read-only `sem_*` tools, and the three
 /// Code Mode tools.
-pub(crate) const ALLOWED: [&str; 14] = [
+pub(crate) const ALLOWED: [&str; 17] = [
     "orbyn_worktree_status",
     "orbyn_worktree_list",
     "orbyn_environment_read",
@@ -31,6 +31,12 @@ pub(crate) const ALLOWED: [&str; 14] = [
     crate::tools::mcp::code::SEARCH_TOOL,
     crate::tools::mcp::code::DESCRIBE_TOOL,
     crate::tools::mcp::code::RUN_TOOL,
+    // F5/K9 worker restore tools act only on the worker's own thread and re-check caller, own plan
+    // or recorded items, trusted project, episode and caps inside each tool; Code Mode inner calls
+    // re-run this same allow list.
+    crate::crew::RESTORE_PLAN_TOOL,
+    crate::crew::CONTEXT_CANDIDATES_TOOL,
+    crate::crew::RESTORE_CONTEXT_TOOL,
 ];
 
 /// A worker also talks to its crew through the bus tools (`crew_post`, `crew_ask`,

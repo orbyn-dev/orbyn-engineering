@@ -121,6 +121,36 @@ impl Core {
         self.apply_login_preference()
     }
 
+    /// Owner-only write of a service-owned preference (`SERVICE_OWNED` keeps generic routes and
+    /// MCP tools out). The owner validates the value before this call; `None` clears it.
+    pub(crate) fn write_service_preference(
+        &self,
+        key: &str,
+        project_id: Option<&str>,
+        value: Option<Value>,
+    ) -> Result<()> {
+        let definition = definition(key)?;
+        if let Some(id) = project_id {
+            self.store.project(id)?;
+            if !definition.project {
+                return Err(CoreError::Invalid(format!("{key} is not set per project.")));
+            }
+        }
+        if let Some(value) = &value {
+            check(definition, value)?;
+        }
+        self.store.change_settings(|snapshot| {
+            if let Some(id) = project_id
+                && !snapshot.projects.iter().any(|project| project.id == id)
+            {
+                return Err(CoreError::NotFound("project".into()));
+            }
+            let mut writes = Vec::new();
+            scoped::prepare_write(&mut writes, key, project_id, value.as_ref());
+            Ok(((), writes))
+        })
+    }
+
     /// Owner-only write for `CREW_BACKTEST_SETTINGS` (`SERVICE_OWNED` keeps generic preference routes and MCP tools out).
     pub(crate) fn set_crew_backtest_settings_internal(
         &self,
@@ -240,6 +270,8 @@ impl Core {
                     custom: true,
                     options: Vec::new(),
                     input_modalities: Vec::new(),
+                    context_window: None,
+                    supports_tools: None,
                     upgrade: None,
                 });
             }
@@ -259,6 +291,26 @@ impl Core {
         let remembered = self.store.remembered_selection(id)?;
         models.remembered =
             (!crate::agents::selection::is_empty(&remembered)).then_some(remembered);
+        // Per-account favourites are a UI convenience; they never filter or reorder the list and
+        // custom or not-currently-listed IDs stay in the saved readback.
+        crate::agents::model_favorites::attach_favorites(&self.store, id, &mut models)?;
         Ok(models)
+    }
+
+    /// The engine's models plus on-demand variant options for the selected/allowed models. A
+    /// model beyond the catalog-wide probe cap is probed when it is selected; only accepted
+    /// values are offered, and the notes explain a discovered, absent or failed probe for a
+    /// behavior readback. Unprobed models still offer no variant rather than a generic list.
+    pub async fn engine_models_for(
+        &self,
+        id: &str,
+        models: &[Option<&str>],
+    ) -> Result<(orbyn_contracts::EngineModels, Vec<String>)> {
+        let mut catalog = self.engine_models(id, false).await?;
+        let notes = self
+            .engines
+            .probe_models_into(id, &mut catalog, models)
+            .await;
+        Ok((catalog, notes))
     }
 }

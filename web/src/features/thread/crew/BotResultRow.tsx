@@ -1,15 +1,19 @@
 import { Check, ChevronRight, TriangleAlert } from "lucide-react";
-import { useContext } from "react";
+import { useContext, useState } from "react";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import { botTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { botReviewNotice } from "../../../product/timeline/botResult";
 import type { BotResultItem } from "../../../product/timeline/types";
+import { Button } from "../../../ui/controls";
 import { Markdown } from "../../content";
 import { BotFace, resolveConfiguredFaceStyle, resolveEffectiveRoles, useBotSessionFocus, useCrewProfiles } from "../../crew";
 import { TimelineThread, useThreadOfTimeline } from "../timeline/timelineThread";
 import { botFaceRoleOf } from "./botMapping";
 import { AskChief } from "./AskChief";
+import { quoteReplyToBot } from "./direct/directQuote";
+import { liveBotTarget, useCrewQuoteContext } from "./direct/quoteContext";
+import { roleLabelOf } from "./session/sessionFormat";
 import "./crewThread.css";
 
 const KNOWN_ROLES: readonly CrewBotRole[] = [
@@ -58,10 +62,13 @@ function splitLeadSummary(summary: string): { lead: string; isLong: boolean; lin
  * matching Pass 605 `#crew-thread-bot-results` and `#crew-thread-bot-results-narrow`.
  */
 export function BotResultRow({ item }: { item: BotResultItem }) {
-  const parentThreadId = useContext(TimelineThread);
+  const timelineThreadId = useContext(TimelineThread);
+  const threadId = useThreadOfTimeline() ?? timelineThreadId;
+  const quoteContext = useCrewQuoteContext();
+  const parentThreadId = timelineThreadId ?? quoteContext?.threadId ?? null;
   const openPanelTab = useUi((state) => state.openPanelTab);
-  const threadId = useThreadOfTimeline();
-  const projectId = useWorkspace((state) => (threadId ? state.threads[threadId]?.project_id : undefined));
+  const projectId = useWorkspace((state) => (threadId ? state.threads[threadId]?.project_id : undefined)) ?? quoteContext?.projectId;
+  const [quoteError, setQuoteError] = useState<string | null>(null);
   const role = botFaceRoleOf(toCrewBotRole(item.role), item.botId);
   const faceStyle = useCrewProfiles((state) => {
     const profile = projectId ? state.projects[projectId] : undefined;
@@ -81,6 +88,35 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
   const review = botReviewNotice(item);
   const reviewerOutput = item.role === "reviewer" && !!review;
   const summaryInfo = !reviewerOutput && item.summary ? splitLeadSummary(item.summary) : null;
+  // What a person can quote from this reply: the visible result, never hidden raw review JSON.
+  const replyText = (reviewerOutput && review
+    ? [review.title, review.detail].filter(Boolean).join(" — ")
+    : item.status === "Done"
+      ? item.summary
+      : item.error ?? item.summary)?.trim() ?? "";
+  const quoteTarget = quoteContext ? liveBotTarget(quoteContext.bots, item.botId) : null;
+  const quoteToThisBot = () => {
+    if (!projectId || !parentThreadId || !replyText) return;
+    // Without a live bot list (unit render), the reply itself proves the bot existed; with the list,
+    // a missing or retired bot is refused honestly and nothing is opened or inserted.
+    const targetAvailable = quoteContext ? quoteTarget?.available === true : true;
+    const result = quoteReplyToBot({
+      projectId,
+      parentThreadId,
+      targetBotId: item.botId,
+      targetBotName: quoteTarget?.botName ?? item.botName,
+      targetRole: roleLabelOf(item.role),
+      targetAvailable,
+      reply: {
+        text: replyText,
+        at: item.ts,
+        authorId: item.botId,
+        authorName: item.botName,
+        authorRole: roleLabelOf(item.role),
+      },
+    });
+    setQuoteError(result.ok ? null : result.message);
+  };
 
   const openSession = () => {
     if (item.workerThreadId) {
@@ -134,6 +170,11 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
             </span>
           )}
           {threadId ? <AskChief sourceId={item.workerThreadId} threadId={threadId} label={item.botName} detail={item.taskId} /> : null}
+          {replyText && projectId && parentThreadId ? (
+            <Button small tone="quiet" onClick={quoteToThisBot}>
+              Quote to {item.botName}
+            </Button>
+          ) : null}
           <button
             type="button"
             className="crew-ropen"
@@ -144,6 +185,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
           </button>
         </div>
       </header>
+      {quoteError ? <p className="crew-quote-error" role="alert">{quoteError}</p> : null}
       <div className="crew-rbody">
         {review?.title ? (
           <div className="crew-setup-banner" role="status" aria-label={review.title}>

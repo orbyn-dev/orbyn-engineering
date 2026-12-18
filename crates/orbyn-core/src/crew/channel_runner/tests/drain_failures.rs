@@ -37,7 +37,7 @@ async fn fail_acquiring_rekicks_and_drains_follow_up_queue_items() {
             scratch: false,
         })
         .unwrap();
-    let bot = test_bot(BotEffort::Medium);
+    let bot = test_bot(BotEffort::Default);
     let profile = core
         .crew_save_project_profile(&project.id, test_profile(&project.id, bot.clone()))
         .await
@@ -92,6 +92,8 @@ async fn start_result_error_refuses_unsupported_effort_and_drains_follow_up_queu
             ],
         }],
         input_modalities: vec!["text".into()],
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
     };
     let core = stub_core(&dir, vec![model]);
@@ -232,6 +234,219 @@ async fn drain_project_queues_refuses_stale_profile_without_running_healthy_bot(
             .unwrap()
             .len(),
         1
+    );
+    core.runs.shutdown().await;
+}
+
+/// A profile whose legacy six-label effort has no unique advertised match is held before launch,
+/// and the follow-up queue item drains to the same failure instead of silently defaulting.
+#[tokio::test]
+async fn ambiguous_legacy_effort_is_held_with_a_clear_reason_and_queue_drains() {
+    let dir = TempDir::new();
+    // An empty catalog advertises no effort values, so legacy Medium has no unique match.
+    let core = stub_core(&dir, Vec::new());
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: "/project",
+            name: "project",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "test").unwrap();
+    let thread = core
+        .store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "lead".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: "/project".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let bot = test_bot(BotEffort::Medium);
+    let profile = core
+        .crew_save_project_profile(&project.id, test_profile(&project.id, bot.clone()))
+        .await
+        .unwrap();
+    core.crew
+        .channels
+        .dispatch_bot_delegation(&thread.id, &profile, &bot, "t-1", Vec::new(), 0)
+        .unwrap();
+    core.crew
+        .channels
+        .dispatch_bot_delegation(&thread.id, &profile, &bot, "t-2", Vec::new(), 0)
+        .unwrap();
+    core.drain_project_queues(&project.id).await;
+    let (failed_count, last_error) = wait_for_drained_failures(&core, &thread.id, 2).await;
+    assert_eq!(failed_count, 2);
+    assert!(
+        last_error.as_deref().is_some_and(|msg| {
+            msg.contains("saved Effort 'Medium'") && msg.contains("no unique match")
+        }),
+        "{last_error:?}"
+    );
+    // The hold happens before any engine run starts: no child run was launched.
+    assert!(
+        core.crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .active_by_child
+            .is_empty()
+    );
+    core.runs.shutdown().await;
+}
+
+/// A saved selection record naming a model the provider no longer offers fails acquiring; the run
+/// is never silently sent with the engine default or a legacy label.
+#[tokio::test]
+async fn stale_saved_selection_model_is_refused_not_silently_defaulted() {
+    let dir = TempDir::new();
+    // An authoritative catalog that no longer offers the configured model: the profile staleness
+    // gate and the resolver both refuse rather than defaulting.
+    let model = ModelInfo {
+        id: "alpha-big".into(),
+        label: "Alpha Big".into(),
+        description: None,
+        is_default: true,
+        custom: false,
+        options: vec![],
+        input_modalities: vec!["text".into()],
+        context_window: None,
+        supports_tools: None,
+        upgrade: None,
+    };
+    let core = stub_core(&dir, vec![model]);
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: "/project",
+            name: "project",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "test").unwrap();
+    let thread = core
+        .store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "lead".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: "/project".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    // Seed Ready directly so the stale model id reaches drain; the record agrees with the legacy
+    // fields and wins, then fails the live catalog check.
+    let mut bot = test_bot(BotEffort::Default);
+    bot.model = "gone-model".into();
+    let profile = test_profile(&project.id, bot.clone());
+    core.store
+        .save_project_crew_profile(&profile, "test")
+        .unwrap();
+    let record = orbyn_contracts::SelectionRecord {
+        version: orbyn_contracts::SELECTION_RECORD_VERSION,
+        provider: "alpha".into(),
+        model: "gone-model".into(),
+        effort: None,
+        options: Default::default(),
+        identity: None,
+        legacy_original: None,
+    };
+    core.save_crew_bot_selection(Some(&project.id), "builder", Some(&record))
+        .unwrap();
+    core.crew
+        .channels
+        .dispatch_bot_delegation(&thread.id, &profile, &bot, "t-1", Vec::new(), 0)
+        .unwrap();
+    core.drain_project_queues(&project.id).await;
+    let (failed_count, last_error) = wait_for_drained_failures(&core, &thread.id, 1).await;
+    assert_eq!(failed_count, 1);
+    assert!(
+        last_error
+            .as_deref()
+            .is_some_and(|msg| { msg.contains("NoSilentModelSwap") && msg.contains("gone-model") }),
+        "{last_error:?}"
+    );
+    core.runs.shutdown().await;
+}
+
+/// A queue item's own provider/model/effort override (e.g. an inherited sub-worker configuration)
+/// resolves as that override; without a unique advertised match it is held, never silently run
+/// with the profile bot's default.
+#[tokio::test]
+async fn bot_item_override_with_no_valid_selection_fails_instead_of_silently_defaulting() {
+    let dir = TempDir::new();
+    let core = stub_core(&dir, Vec::new());
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: "/project",
+            name: "project",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "test").unwrap();
+    let thread = core
+        .store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "lead".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: "/project".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    // The profile bot is Default; the queued item overrides effort to High with no catalog match.
+    let profile_bot = test_bot(BotEffort::Default);
+    let profile = core
+        .crew_save_project_profile(&project.id, test_profile(&project.id, profile_bot.clone()))
+        .await
+        .unwrap();
+    let override_bot = test_bot(BotEffort::High);
+    core.crew
+        .channels
+        .dispatch_bot_delegation(&thread.id, &profile, &override_bot, "t-1", Vec::new(), 0)
+        .unwrap();
+    core.drain_project_queues(&project.id).await;
+    let (failed_count, last_error) = wait_for_drained_failures(&core, &thread.id, 1).await;
+    assert_eq!(failed_count, 1);
+    assert!(
+        last_error.as_deref().is_some_and(|msg| {
+            msg.contains("saved Effort 'High'") && msg.contains("no unique match")
+        }),
+        "{last_error:?}"
+    );
+    assert!(
+        core.crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .active_by_child
+            .is_empty(),
+        "the override must be held before a run starts"
     );
     core.runs.shutdown().await;
 }

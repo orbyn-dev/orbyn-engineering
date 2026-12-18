@@ -10,11 +10,12 @@ use crate::crew::{Page, valid_id};
 use crate::error::{CoreError, Result};
 
 /// The fixed words a stop row may carry as its reason. Anything else is dropped, never passed on.
-const STOP_WORDS: [&str; 4] = [
+const STOP_WORDS: [&str; 5] = [
     "already_resumed",
     "reviewer",
     "not_resumable",
     "send_failed",
+    "uncertain_tool_effects",
 ];
 
 impl Core {

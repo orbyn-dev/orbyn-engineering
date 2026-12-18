@@ -54,7 +54,7 @@ function Failed({ text, detail, onRetry }: { text: string; detail?: string; onRe
 }
 
 /** The files by kind and the lines, as a bar with the numbers under it: never colour alone. */
-export function ChangeBreakdownCard({ projectId, number }: { projectId: string; number: number }) {
+export function ChangeBreakdownCard({ projectId, number, showLines = true }: { projectId: string; number: number; showLines?: boolean }) {
   const repoId = usePullRepo(), api = pullsIn(repoId);
   const read = useAsync(`pull-breakdown:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.breakdown(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
   const waited = useWaited(read.status === "loading");
@@ -87,12 +87,14 @@ export function ChangeBreakdownCard({ projectId, number }: { projectId: string; 
             return (
               <div className="pull-kv">
                 <span>{totalFiles} {totalFiles === 1 ? "file" : "files"}</span>
-                <b>
-                  <span className="pull-num">
-                    +{finiteCount(data.additions)} <span className="pull-num-del">−{finiteCount(data.deletions)}</span>
-                  </span>{" "}
-                  lines
-                </b>
+                {showLines ? (
+                  <b>
+                    <span className="pull-num">
+                      +{finiteCount(data.additions)} <span className="pull-num-del">−{finiteCount(data.deletions)}</span>
+                    </span>{" "}
+                    lines
+                  </b>
+                ) : null}
               </div>
             );
           })()}

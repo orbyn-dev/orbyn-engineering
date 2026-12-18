@@ -100,12 +100,23 @@ type(scope): summary
 A pull request that changes `web/` names the screens it draws in a line of its
 description, `Frames built: pr-list-failed, pr-detail-running @ v56` (the ids are in
 [docs/match-kit.md](docs/match-kit.md), then the design version), or says `Frames built: none`.
-The [UI preview](.github/workflows/ui-preview.yml) workflow reads it and posts
-screenshots of those screens from the app's dev-only mock data, Light first, up to 12.
-It shows our screens only, not the source frames from the open-source
-[orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) repository. That workflow is disabled on
-GitHub, so nothing is posted at the moment, and nothing is blocked: the line is still
-how a `web/` change says what it draws.
+Automatic [UI previews](.github/workflows/ui-preview.yml) are disabled. For visible
+changes, tick “Visible UI change” in the [template](.github/pull_request_template.md),
+including desktop changes without a frame. In **Before / After (UI/UX)** embed
+two distinct screenshots of the running app per row. Use sanitized data and
+match the viewport and theme. For a new screen, show the previous entry point.
+
+The [UI screenshots check](.github/workflows/pr-ui-evidence.yml) looks for the
+checked box, a named frame or a filled comparison section. For nonvisual work
+use `Frames built: none` and `n/a (no UI changes)`. Keep a visible change in
+draft until the images render. Edit the description to retry. Reviewers still
+verify the classification, image contents and coverage.
+
+For PRs opened before #3657, saving the description automatically triggers
+the [older PR check](.github/workflows/ui-evidence-backfill.yml). It reads the
+saved description and uses the validator from `main` even when the PR branch
+predates the check. Attach both screenshots in the description and save once.
+Images in comments do not count.
 
 ## Credit
 
@@ -245,8 +256,8 @@ change the Tauri shell, run `cargo test` in `desktop/src-tauri` too, after stagi
 ([desktop/README.md](desktop/README.md#testing)). For the opt-in GPUI host, see
 [desktop/src-gpui/README.md](desktop/src-gpui/README.md#verification).
 
-No status check is required on the current head before a merge: the ruleset on main asks
-for one code-owner approval. On pull requests, six fast workflows run automatically:
+On pull requests the automatic workflows include
+[UI screenshots](.github/workflows/pr-ui-evidence.yml),
 [Title](.github/workflows/pr-title.yml),
 [Commit trailers](.github/workflows/pr-commit-trailers.yml),
 [PR AI usage](.github/workflows/pr-ai-usage.yml),
@@ -336,7 +347,7 @@ Optional Rust tools (none required; every command above works without them):
 `main` accepts changes only through pull requests, for everyone, maintainers
 included. Force pushes and deleting the branch are blocked.
 
-- No status check is required. On pull requests, `pr-title.yml`,
+- The UI screenshots check skips nonvisual work. On pull requests, `pr-title.yml`,
   `pr-commit-trailers.yml`, `pr-ai-usage.yml`, `arch-guardrails.yml`,
   `real-smoke.yml` (informational), and `cla.yml` run automatically. `ci.yml` runs on
   manual `workflow_dispatch` only, while the eight optional workflows (`ui-preview.yml`,

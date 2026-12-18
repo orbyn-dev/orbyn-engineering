@@ -1,13 +1,20 @@
+import { createDirectMessages } from "./crew/directMessages.ts";
+import { createCrewSessionMock } from "./crew/sessionView.ts";
+import { capabilityForProvider, type UploadedAttachment } from "./crew/directAttachments.ts";
 import { invoiceGoal } from "./crewGoal.ts";
 import type { CrewBotConfig } from "../src/generated/CrewBotConfig.ts";
+import type { SelectionRecord } from "../src/generated/SelectionRecord.ts";
+import { mirroredLegacyFields, mockSelectionError, resolveMockSelection } from "./crew/selection.ts";
 import type { CrewGlobalSettings } from "../src/generated/CrewGlobalSettings.ts";
 import type { DelegatedBotSummary } from "../src/generated/DelegatedBotSummary.ts";
+import type { Project } from "../src/generated/Project.ts";
 import type { ProjectCrewProfile } from "../src/generated/ProjectCrewProfile.ts";
 import type { SetupProbeProposal } from "../src/generated/SetupProbeProposal.ts";
 import type { ThreadBotsResponse } from "../src/generated/ThreadBotsResponse.ts";
 import type { ThreadChannelEvent } from "../src/generated/ThreadChannelEvent.ts";
 import type { ThreadChannelState } from "../src/generated/ThreadChannelState.ts";
 import type { ThreadPostDecision } from "../src/generated/ThreadPostDecision.ts";
+import type { Thread } from "../src/generated/Thread.ts";
 import type { ThreadPostRequest } from "../src/generated/ThreadPostRequest.ts";
 import type { ThreadRouteTarget } from "../src/generated/ThreadRouteTarget.ts";
 
@@ -15,7 +22,6 @@ interface MockResponse {
   status: number;
   body?: unknown;
 }
-
 const DEFAULT_ROSTER: CrewBotConfig[] = [
   {
     id: "chief",
@@ -141,9 +147,21 @@ function defaultThreadBots(threadId: string): ThreadBotsResponse {
 
 type ChannelListener = (event: ThreadChannelEvent) => void;
 
-export function createCrewChannelMock() {
+export interface CrewChannelMockOptions {
+  /** Live integration state for the QA session-view and job-log mock reads. */
+  threads?: () => readonly Thread[];
+  projects?: () => readonly Project[];
+  scenario?: () => string;
+  now?: () => string;
+  attachments?: () => readonly UploadedAttachment[];
+}
+
+export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
   let settings = defaultGlobalSettings();
+  const sessionMock = createCrewSessionMock();
   const profiles = new Map<string, ProjectCrewProfile>();
+  /** Saved v2 records by scope: "global|<bot>" or "project|<project_id>|<bot>". */
+  const selectionRecords = new Map<string, SelectionRecord>();
   const threads = new Map<string, ThreadBotsResponse>();
   const listeners = new Map<string, Set<ChannelListener>>();
 
@@ -159,6 +177,9 @@ export function createCrewChannelMock() {
     const existing = threads.get(threadId);
     if (existing) return existing;
     const created = defaultThreadBots(threadId);
+    const scenario = options.scenario?.();
+    if (scenario === "crew-g11-complete" || scenario === "crew-g11-none") created.bots = [];
+    if (scenario === "crew-g11-waiting") created.bots = created.bots.filter((bot) => bot.bot_id === "review");
     threads.set(threadId, created);
     return created;
   };
@@ -175,14 +196,46 @@ export function createCrewChannelMock() {
     for (const listener of set) listener(event);
   };
 
+  const directMessages = createDirectMessages({
+    getThread,
+    saveThread: (threadId, page) => {
+      threads.set(threadId, page);
+      emit(threadId, page.state, page.bots);
+    },
+    getProfile,
+    getSettings: () => settings,
+    getAttachments: () => options.attachments?.() ?? [],
+    capabilityFor: (botId, projectId) => {
+      const roster = [...getProfile(projectId).roster, ...settings.default_roster];
+      const config = roster.find((bot) => bot.id.toLowerCase() === botId.toLowerCase());
+      return capabilityForProvider(config?.provider ?? (botId.toLowerCase() === "build" ? "codex" : undefined));
+    },
+  });
   return {
-    reset(withGoal = false) {
+    seedFailedStart(code = false) { (code ? directMessages.seedFailedStartCode : directMessages.seedFailedStart)(); },
+    seedExplainBot() { const b = getThread("t-approval").bots.find((x) => x.bot_id === "build"); if (b) b.worker_thread_id = "w-build"; },
+    reset(withGoal = false, withNeedsChoice = false, withPlanRestore = false) {
+      sessionMock.reset();
       settings = defaultGlobalSettings();
       profiles.clear();
       threads.clear();
+      directMessages.reset();
+      selectionRecords.clear();
       if (withGoal) {
         getProfile("p-app").state = "ready";
-        getThread("t-done").goal = invoiceGoal();
+        const t = getThread("t-done");
+        t.goal = invoiceGoal();
+        if (withPlanRestore) t.bots = t.bots.map((bot) => bot.bot_id === "build" ? { ...bot, active_task_id: "trace-replay-1", worker_thread_id: "w-trace-replay-1" } : bot);
+      }
+      if (withNeedsChoice) {
+        const profile = defaultProjectProfile("p-app", settings);
+        profile.state = "ready";
+        profile.roster = profile.roster.map((bot) =>
+          bot.id === "chief"
+            ? { ...bot, provider: "claude", model: "sonnet-4.6", effort: "xhigh" }
+            : bot,
+        );
+        profiles.set("p-app", profile);
       }
     },
 
@@ -216,8 +269,22 @@ export function createCrewChannelMock() {
     },
 
     seedInvoice(ids: string[], withAssignments = true) {
+      if (withAssignments) {
+        // QA direct-message fixture: the seeded invoice workers dates/fixture are thread bots
+        // (not in the default roster), so make p-app ready and name both in its roster. Sends to
+        // roster bots keep their ordinary behaviour.
+        const profile = getProfile("p-app");
+        profile.state = "ready";
+        for (const botId of ["dates", "fixture"]) {
+          if (profile.roster.some((bot) => bot.id === botId)) continue;
+          profile.roster.push({
+            id: botId, name: "Reviewer", role: "reviewer", face_shape: "arch", face_color: "emerald",
+            provider: "claude", model: "default", effort: "medium", worktree_isolated: false, enabled: true,
+          });
+        }
+      }
       for (const thread_id of ids) {
-        const bots: DelegatedBotSummary[] = withAssignments && thread_id === "t-done" ? ["dates", "fixture"].map((id) => ({
+        const bots: DelegatedBotSummary[] = withAssignments && thread_id === "t-done" ? ["dates", "fixture"].map((id): DelegatedBotSummary => ({
           thread_id, bot_id: id, bot_name: "Reviewer", role: "reviewer", face_shape: "arch", face_color: "emerald",
           state: "dormant", queue_depth: 0, active_task_id: "task-invoice", worker_thread_id: `t-invoice-${id}`,
           ...(id === "dates" ? { status_label: "Done", last_summary: "Reviewed date validation." }
@@ -249,11 +316,38 @@ export function createCrewChannelMock() {
       };
     },
 
-    handle(method: string, path: string, body?: unknown): MockResponse | null {
+    handle(method: string, path: string, body?: unknown, searchParams?: URLSearchParams): MockResponse | null {
+      const capabilityMatch = /^\/api\/crew\/threads\/([^/]+)\/bots\/([^/]+)\/attachments$/.exec(path);
+      if (capabilityMatch && method === "GET") {
+        const threadId = decodeURIComponent(capabilityMatch[1] ?? "");
+        const botId = decodeURIComponent(capabilityMatch[2] ?? "");
+        const thread = options.threads?.().find((entry) => entry.id === threadId);
+        if (!thread) return { status: 404, body: { code: "not_found", message: "Thread not found." } };
+        const roster = [...getProfile(thread.project_id).roster, ...settings.default_roster];
+        const config = roster.find((bot) => bot.id.toLowerCase() === botId.toLowerCase());
+        const known = config !== undefined || getThread(threadId).bots.some((bot) => bot.bot_id.toLowerCase() === botId.toLowerCase());
+        if (!known) return { status: 404, body: { code: "not_found", message: "Bot not found." } };
+        const provider = config?.provider ?? (botId.toLowerCase() === "build" ? "codex" : undefined);
+        return { status: 200, body: capabilityForProvider(provider) };
+      }
+      const sessionView = sessionMock.handle(method, path, body, searchParams ?? new URLSearchParams(), {
+        scenario: options.scenario?.() ?? "default",
+        threads: options.threads?.() ?? [],
+        projects: options.projects?.() ?? [],
+        botsFor: (threadId) => getThread(threadId).bots,
+        now: options.now?.() ?? new Date().toISOString(),
+      });
+      if (sessionView) return sessionView;
+      const direct = directMessages.handle(method, path, body);
+      if (direct) return direct;
       if (path === "/api/crew/settings") {
         if (method === "GET") return { status: 200, body: structuredClone(settings) };
         if (method === "PUT" && body && typeof body === "object") {
           settings = structuredClone(body as CrewGlobalSettings);
+          const keep = new Set(settings.default_roster.map((bot) => bot.id));
+          for (const key of [...selectionRecords.keys()]) {
+            if (key.startsWith("global|") && !keep.has(key.slice("global|".length))) selectionRecords.delete(key);
+          }
           return { status: 200, body: structuredClone(settings) };
         }
       }
@@ -290,11 +384,74 @@ export function createCrewChannelMock() {
             updated_at: new Date().toISOString(),
           };
           profiles.set(projectId, structuredClone(next));
+          const prefix = `project|${projectId}|`;
+          const keep = new Set(next.roster.map((bot) => bot.id));
+          for (const key of [...selectionRecords.keys()]) {
+            if (key.startsWith(prefix) && !keep.has(key.slice(prefix.length))) selectionRecords.delete(key);
+          }
           return { status: 200, body: structuredClone(next) };
         }
         if (!isProbe && method === "DELETE") {
           profiles.delete(projectId);
+          const prefix = `project|${projectId}|`;
+          for (const key of [...selectionRecords.keys()]) {
+            if (key.startsWith(prefix)) selectionRecords.delete(key);
+          }
           return { status: 200, body: structuredClone(defaultProjectProfile(projectId, settings)) };
+        }
+      }
+
+
+      const globalSelectionMatch = /^\/api\/crew\/settings\/default-roster\/bots\/([^/]+)\/selection$/.exec(path);
+      if (globalSelectionMatch) {
+        const botId = decodeURIComponent(globalSelectionMatch[1] ?? "");
+        const key = `global|${botId}`;
+        const bot = settings.default_roster.find((candidate) => candidate.id === botId);
+        if (!bot) return { status: 404, body: { code: "not_found", message: `No Crew bot '${botId}'.` } };
+        if (method === "GET") return { status: 200, body: structuredClone(resolveMockSelection(bot, selectionRecords.get(key))) };
+        if (method === "DELETE") {
+          selectionRecords.delete(key);
+          return { status: 200, body: structuredClone(resolveMockSelection(bot, undefined)) };
+        }
+        if (method === "PUT" && body && typeof body === "object") {
+          const selection = (body as { selection?: SelectionRecord }).selection;
+          const refusal = mockSelectionError(selection, bot);
+          if (refusal || !selection) return refusal ?? { status: 400, body: { code: "invalid_input" } };
+          selectionRecords.set(key, structuredClone(selection));
+          const mirrored = mirroredLegacyFields(bot, selection);
+          settings = {
+            ...settings,
+            default_roster: settings.default_roster.map((candidate) => (candidate.id === botId ? mirrored : candidate)),
+          };
+          return { status: 200, body: structuredClone(resolveMockSelection(mirrored, selectionRecords.get(key))) };
+        }
+      }
+
+      const projectSelectionMatch = /^\/api\/crew\/projects\/([^/]+)\/bots\/([^/]+)\/selection$/.exec(path);
+      if (projectSelectionMatch) {
+        const projectId = decodeURIComponent(projectSelectionMatch[1] ?? "");
+        const botId = decodeURIComponent(projectSelectionMatch[2] ?? "");
+        const key = `project|${projectId}|${botId}`;
+        const profile = getProfile(projectId);
+        const bot = profile.roster.find((candidate) => candidate.id === botId);
+        if (!bot) return { status: 404, body: { code: "not_found", message: `No Crew bot '${botId}'.` } };
+        if (method === "GET") return { status: 200, body: structuredClone(resolveMockSelection(bot, selectionRecords.get(key))) };
+        if (method === "DELETE") {
+          selectionRecords.delete(key);
+          return { status: 200, body: structuredClone(resolveMockSelection(bot, undefined)) };
+        }
+        if (method === "PUT" && body && typeof body === "object") {
+          const selection = (body as { selection?: SelectionRecord }).selection;
+          const refusal = mockSelectionError(selection, bot);
+          if (refusal || !selection) return refusal ?? { status: 400, body: { code: "invalid_input" } };
+          selectionRecords.set(key, structuredClone(selection));
+          const mirrored = mirroredLegacyFields(bot, selection);
+          profiles.set(projectId, {
+            ...profile,
+            roster: profile.roster.map((candidate) => (candidate.id === botId ? mirrored : candidate)),
+            updated_at: new Date().toISOString(),
+          });
+          return { status: 200, body: structuredClone(resolveMockSelection(mirrored, selectionRecords.get(key))) };
         }
       }
 
@@ -384,6 +541,7 @@ export function createCrewChannelMock() {
       if (postMatch && method === "POST" && body && typeof body === "object") {
         const threadId = decodeURIComponent(postMatch[1] ?? "");
         const req = body as ThreadPostRequest;
+        directMessages.rememberThreadProject(threadId, req.project_id);
         const profile = getProfile(req.project_id);
         const current = getThread(threadId);
         const mode = req.mode ?? profile.default_thread_mode ?? settings.default_thread_mode;

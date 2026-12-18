@@ -63,7 +63,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (57, sql!("crew_background/crew_background_daily.sql")),
     (58, sql!("crew_merges/crew_escape_retention.sql")),
     (59, sql!("crew_background/crew_background_events.sql")),
-    (60, CREW_NOTES),
+    (60, sql!("crew_planning/deliverables/crew_notes.sql")),
     (61, sql!("threads/plan_mode_reset.sql")),
     (62, sql!("integrations/issues.sql")),
     (63, sql!("core/code_runs.sql")),
@@ -138,10 +138,30 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (129, sql!("crew_always_on_and_grants.sql")),
     (130, sql!("crew_reality.sql")),
     (131, sql!("crew_routines_and_maintenance.sql")),
-    // 128–131 are Next-Gen's; 132–133 are Counterexamples' (`db::migrate` repairs a legacy 128 row).
     (132, sql!("crew_planning/crew_counterexamples.sql")),
     (133, sql!("crew_planning/crew_counterexamples_reality.sql")),
-    (134, sql!("core/plugins_and_computer_grants.sql")),
+    // 128–131 Next-Gen; 132–133 Counterexamples (db::migrate repairs a legacy 128 row); 134–140 our reconciled stack;
+    // 141 plugins/voice/computer Phase 0 (main's 134 renumbered after the reconciled ledger).
+    (134, sql!("threads/usage_requests.sql")),
+    (135, sql!("crew_planning/direct/crew_direct_messages.sql")),
+    (
+        136,
+        sql!("crew_planning/direct/crew_skill_partial_read.sql"),
+    ),
+    (
+        137,
+        sql!("crew_planning/deliverables/crew_deliverables.sql"),
+    ),
+    (
+        138,
+        sql!("crew_planning/checkpoints/crew_checkpoint_requests.sql"),
+    ),
+    (
+        139,
+        sql!("crew_planning/direct/crew_direct_messages_attachments.sql"),
+    ),
+    (140, sql!("crew_planning/crew_workflows.sql")),
+    (141, sql!("core/plugins_and_computer_grants.sql")),
 ];
 
 // Keep the latest twenty redacted install, update and removal results per engine.
@@ -701,12 +721,3 @@ CREATE TABLE settings (
 // Which account the zone's local record belongs to, so a different account signing in on the same
 // data folder starts from nothing instead of inheriting the first one's changes.
 const ACCOUNT_OWNER: &str = "ALTER TABLE account_sync ADD COLUMN account TEXT;";
-
-// Crew asks its lead to read a task's result, a review, or a start it refused; the person asks the
-// lead to answer. A queued message keeps which one it was, because the run that starts from it is
-// judged by what the lead leaves behind rather than by what it says. The queued row is deleted when
-// the run starts, so the run keeps the answer too.
-const CREW_NOTES: &str = r#"
-ALTER TABLE queued_messages ADD COLUMN crew_note INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE runs ADD COLUMN crew_note INTEGER NOT NULL DEFAULT 0;
-"#;

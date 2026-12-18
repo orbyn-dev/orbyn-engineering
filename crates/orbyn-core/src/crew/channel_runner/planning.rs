@@ -115,12 +115,14 @@ impl Core {
         impacted_symbols: &[String],
     ) -> Option<String> {
         let mut context = self.chief_of_staff_context(thread);
+        let has_chief_context = context.is_some();
+        self.attach_turn_restores(thread, &mut context, prompt);
         if !self.crew_enabled() || prompt.trim_start().starts_with("<crew-") {
             return context;
         }
         // The registry is populated before a new or reused child starts. Never use
         // a persisted child's previous assignment or infer a role from its title.
-        let (role, paths, task) = if context.is_some() {
+        let (role, paths, task) = if has_chief_context {
             (None, Vec::new(), prompt)
         } else {
             let runs = self
@@ -128,7 +130,9 @@ impl Core {
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let run = runs.active_by_child.get(&thread.id)?;
+            let Some(run) = runs.active_by_child.get(&thread.id) else {
+                return context;
+            };
             if run.project_id != thread.project_id {
                 return None;
             }

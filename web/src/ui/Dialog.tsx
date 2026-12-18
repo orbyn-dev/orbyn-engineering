@@ -1,10 +1,15 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { toFailure } from "../lib/useAsync";
 import { X } from "lucide-react";
 import { Button, IconButton, type ButtonTone } from "./controls";
+import { tabbables } from "./focusReturn";
 
 interface DialogProps {
   title: ReactNode;
+  /** Explicit dialog element id, for a trigger's aria-controls. */
+  id?: string;
+  /** Ids of the visible explainer rows that describe this dialog. */
+  describedBy?: string;
   onClose(): void;
   /** Blocks Escape and Close while a write is in flight. */
   busy?: boolean;
@@ -19,12 +24,20 @@ interface DialogProps {
 const TEXT_FIELD = 'textarea, [contenteditable=""], [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"], [type="range"], [type="color"], [type="file"], [type="hidden"])';
 const holdsTextField = (dialog: HTMLElement) => dialog.querySelector(TEXT_FIELD) !== null;
 
+/** A connected, rendered element that can take focus back when its dialog closes. */
+const usable = (element: HTMLElement | null): element is HTMLElement => {
+  if (!element || !element.isConnected) return false;
+  if (element.closest("[inert], [hidden]")) return false;
+  const style = getComputedStyle(element);
+  return style.display !== "none" && style.visibility !== "hidden";
+};
+
 /**
  * A native modal: the top layer owns focus containment and Escape. With no footer
  * there is nothing to dismiss it, so the header carries Close and a tap on the
  * backdrop closes it, unless it holds a text field. A dialog with footer actions has neither.
  */
-export function Dialog({ title, onClose, busy, showClose, className, children, footer }: DialogProps) {
+export function Dialog({ title, id, describedBy, onClose, busy, showClose, className, children, footer }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const hasClose = showClose ?? !footer;
@@ -34,23 +47,54 @@ export function Dialog({ title, onClose, busy, showClose, className, children, f
     if (!dialog) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialog.showModal();
-    dialog.querySelector<HTMLElement>("[data-dialog-focus]")?.focus();
+    // One deterministic initial focus: an explicit target, an autofocus field, else the first tabbable
+    // (the header Close on a footerless dialog, the first field on a form).
+    const preferred = dialog.querySelector<HTMLElement>("[data-dialog-focus], [autofocus]");
+    if (preferred) preferred.focus();
+    else tabbables(dialog)[0]?.focus();
     return () => {
       if (dialog.open) dialog.close();
-      const target =
-        opener?.isConnected && opener.offsetParent !== null
-          ? opener
-          : document.querySelector<HTMLElement>("[data-page-title]");
+      const target = usable(opener) ? opener : document.querySelector<HTMLElement>("[data-page-title]");
       target?.focus();
     };
   }, []);
 
+  const keepFocusInside = (event: ReactKeyboardEvent<HTMLDialogElement>) => {
+    if (event.key !== "Tab") return;
+    const dialog = ref.current;
+    if (!dialog) return;
+    // A nested modal owns its own Tab cycle; its events bubble through the page, not through this dialog.
+    const owner = event.target instanceof Element ? event.target.closest("dialog[open]") : null;
+    if (owner && owner !== dialog) return;
+    const items = tabbables(dialog);
+    if (items.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    const active = document.activeElement;
+    // Wrap directly at the ends instead of letting the native modal step onto document/body for one stop.
+    if (event.shiftKey) {
+      if (active === first || !dialog.contains(active)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !dialog.contains(active)) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   return (
     <dialog
       ref={ref}
+      id={id}
       className={["dialog", className ?? ""].filter(Boolean).join(" ")}
       aria-labelledby={titleId}
+      aria-describedby={describedBy}
       aria-busy={busy || undefined}
+      onKeyDown={keepFocusInside}
       onCancel={(event) => {
         // React bubbles a nested modal's native cancel to its parent dialog.
         if (event.target !== event.currentTarget) return;

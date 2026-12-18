@@ -252,7 +252,7 @@ fn migration_128_to_129_upgrades_cleanly_and_enforces_constraints() {
     }
     drop(conn);
 
-    // Opening Store upgrades 128 -> 129 cleanly.
+    // Opening Store applies the rest of the reconciled ledger cleanly.
     let store = crate::store::Store::open(&db_path, "epoch-129").unwrap();
     let conn = rusqlite::Connection::open(&db_path).unwrap();
     let max_version: i64 = conn

@@ -6,7 +6,9 @@ import "../../../app/routeScreens.test-support";
 import { App } from "../../../app/App";
 import { runHandlers } from "../../../product/shell/shortcuts";
 import { installMockFetch } from "../../../test-support";
+import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 
 /**
  * Parity row K41. Each test presses the real chord at the document and lets the shell's
@@ -119,14 +121,17 @@ describe("composer menu shortcuts (K41)", () => {
   it("steps config:reasoning_effort via thread.options without mutating thread.effort", async () => {
     const user = userEvent.setup();
     const target = mock.threads.find((t) => t.id === "t-done")!;
-    target.engine = "deepseek";
-    target.model = "deepseek-reasoner";
+    // A generic engine with no engine-level `effort` offer so this exercises the legacy
+    // per-model `config:reasoning_effort` path (DeepSeek's dev fixture now carries an
+    // engine-wide canonical `effort` option, which takes precedence over a model option).
+    target.engine = "antigravity";
+    target.model = "antigravity-model";
     target.effort = undefined;
     target.options = {};
-    mock.setEngineModels("deepseek", [
+    mock.setEngineModels("antigravity", [
       {
-        id: "deepseek-reasoner",
-        label: "DeepSeek Reasoner",
+        id: "antigravity-model",
+        label: "Antigravity Model",
         description: null,
         is_default: true,
         custom: false,
@@ -150,6 +155,68 @@ describe("composer menu shortcuts (K41)", () => {
     const updated = mock.threads.find((t) => t.id === "t-done");
     expect(updated?.options?.["config:reasoning_effort"]).toBe("high");
     expect(updated?.effort).toBeUndefined();
+  });
+
+  it("steps an opaque ACP option on a generic ACP engine via thread.options without mutating thread.effort", async () => {
+    const user = userEvent.setup();
+    const target = mock.threads.find((t) => t.id === "t-done")!;
+    target.engine = "cursor";
+    target.model = "cursor-model";
+    target.effort = undefined;
+    target.options = {};
+    // Earlier tests mount App, which preloads engine models and caches threads; refresh both so the
+    // composer reads this edited mock thread and its custom catalog.
+    useWorkspace.setState({ threads: {} });
+    mock.setEngineModels("cursor", [
+      {
+        id: "cursor-model",
+        label: "Cursor Model",
+        description: null,
+        is_default: true,
+        custom: false,
+        options: [
+          {
+            id: "config:reasoning_effort",
+            label: "Reasoning effort",
+            values: [
+              { id: "low", label: "Low", default: false },
+              { id: "medium", label: "Medium", default: true },
+              { id: "high", label: "High", default: false },
+            ],
+          },
+        ],
+      },
+    ]);
+    await useModelStore.getState().reload("cursor");
+    await openThread("t-done");
+    expect(effortLabel()).toContain("Effort: Medium");
+    await chord(user, "y");
+    await waitFor(() => expect(effortLabel()).toContain("Effort: High"));
+    const updated = mock.threads.find((t) => t.id === "t-done");
+    expect(updated?.options?.["config:reasoning_effort"]).toBe("high");
+    expect(updated?.effort).toBeUndefined();
+  });
+
+  it("steps DeepSeek's canonical effort into thread.effort without touching thread.options", async () => {
+    const user = userEvent.setup();
+    const target = mock.threads.find((t) => t.id === "t-done")!;
+    // The default dev mock serves DeepSeek's session reasoning_effort as the canonical engine-wide
+    // `effort` offer, so stepping it updates thread.effort, not an opaque thread option.
+    target.engine = "deepseek";
+    target.model = "deepseek-reasoner";
+    target.effort = undefined;
+    target.options = {};
+    useWorkspace.setState({ threads: {} });
+    // App preloads the default DeepSeek catalog; reload it so this thread resolves the engine-level
+    // canonical effort offer.
+    await useModelStore.getState().reload("deepseek");
+    await openThread("t-done");
+    expect(effortLabel()).toContain("Effort: Medium");
+    await chord(user, "y");
+    await waitFor(() => expect(effortLabel()).toContain("Effort: High"));
+    const updated = mock.threads.find((t) => t.id === "t-done");
+    expect(updated?.effort).toBe("high");
+    expect(updated?.options ?? {}).toEqual({});
   });
 
   it("composer.focus puts the caret in the composer", async () => {

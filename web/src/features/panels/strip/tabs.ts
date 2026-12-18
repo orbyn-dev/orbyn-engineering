@@ -6,6 +6,7 @@ import {
   File as FileIcon,
   GitBranch,
   Globe,
+  ListChecks,
   MessageSquareText,
   Plug,
   Smartphone,
@@ -13,7 +14,7 @@ import {
   Workflow,
   type LucideIcon,
 } from "lucide-react";
-import { defaultOrder, fileName, issueTabLabel, parseBotTab, parseFileTab, type BuiltinTab, type RightTab } from "../../../product/state/ui";
+import { defaultOrder, fileName, isSessionTab, issueTabLabel, parseBotTab, parseFileTab, type BuiltinTab, type RightTab } from "../../../product/state/ui";
 import { fileIconComponent } from "../../content";
 
 /** Tabs whose body fills `.tabpanel` edge-to-edge with its own internal padding. */
@@ -63,6 +64,7 @@ export const NEEDS_NETWORK: readonly RightTab[] = ["browser"];
 export function tabOf(id: RightTab, repoName?: (repoId: string) => string | undefined): { id: RightTab; label: string; icon: LucideIcon } {
   const botId = parseBotTab(id);
   if (botId !== null) return { id, label: botId, icon: Bot };
+  if (isSessionTab(id)) return { id, label: "Session", icon: ListChecks };
   const file = parseFileTab(id);
   if (file?.kind === "issue") return { id, label: issueTabLabel(file.key), icon: CircleDot };
   if (file?.kind === "worktree") return { id, label: "Worktree", icon: GitBranch };

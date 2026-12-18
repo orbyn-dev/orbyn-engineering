@@ -1,4 +1,5 @@
 import { recordUserPrompt } from "../../workspace";
+import { ComposerVoiceButton, ComposerVoiceTray } from "../../voice";
 import { useDraftModelDefaults } from "../useDraftModelDefaults";
 import { useDraftPreviewScope } from "../../../product/state/navigation/filePreview";
 import { useDraftCheckout } from "../useDraftCheckout";
@@ -13,7 +14,9 @@ import { navigate } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
+import { useLayoutWidth } from "../../../lib/useLayout";
 import "../onboarding.css";
+import "../styles/draftView.css";
 import { NoProjects } from "../NoProjects";
 import { IconButton } from "../../../ui/controls";
 import { Menu } from "../../../ui/Menu";
@@ -34,15 +37,16 @@ import { DraftThumbnail } from "./attachments/DraftThumbnail";
 import { DraftHero } from "./DraftHero";
 import { DraftModelControls } from "./DraftModelControls";
 import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
-import { PermissionControl, RepoStart } from "./RepoStart";
+import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
-import { chiefSelectionLabel, useDraftCrewControls } from "./DraftCrewControls";
+import { useDraftCrewControls } from "./DraftCrewControls";
 import { branchNameSeed, recentWorktreePurposes, uniquePurpose, uploadDraftAttachments, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
 
 /** The default screen: a composer for a thread that doesn't exist until you send. */
 export function DraftView({ projectId }: { projectId: string | null }) {
+  const layout = useLayoutWidth();
   const projects = useVisibleProjects();
   const engines = useWorkspace((state) => state.engines.data);
   const putThread = useWorkspace((state) => state.putThread);
@@ -103,9 +107,9 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     ? `${project?.id ?? ""}:${fallback.defaultSelection.engine}:${fallback.defaultSelection.model ?? ""}`
     : null;
   const activeFallback = fallback && fallbackKey !== dismissedFallback ? fallback : null;
-  const chiefLabel = draftCrew.chief ? chiefSelectionLabel(engine?.name ?? draftCrew.chief.engine, pickedModel, pickedEffort) : null;
-  const optionOwner = JSON.stringify([project?.id ?? null, engine?.id, pickedModel]);
-  const extras = optionDraft?.owner === optionOwner ? optionDraft.values : {};
+  const chiefMatchesDraft = Boolean(engine && engine.id === draftCrew.chief?.engine && pickedModel === (draftCrew.chief.model ?? null));
+  const optionOwner = JSON.stringify([project?.id ?? null, engine?.id, pickedModel, draftCrew.chief?.options ?? null]);
+  const extras = optionDraft?.owner === optionOwner ? optionDraft.values : (chiefMatchesDraft ? (draftCrew.chief?.options ?? {}) : {});
   const setExtras = (values: Record<string, string>) => setOptionDraft({ owner: optionOwner, values });
   const { worktree, setWorktree, loading: checkoutLoading, error: checkoutError, reload: reloadCheckout } = useDraftCheckout(project, reused, currentCheckout);
   useDraftPreviewScope(checkoutLoading || checkoutError ? null : project?.id ?? null, worktree, reused);
@@ -220,12 +224,13 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     const newWorktree = purpose !== null && purpose !== reused;
     const hasAttachments = files.length > 0 || snapShots.length > 0;
     useDraftStore.setState({ launch: { phase: "sending", threadId: null } });
+    const sameChiefEngine = choice.engine === draftCrew.chief?.engine;
     const thread = await api.createThread({
       ...(project ? { project_id: project.id } : {}),
       engine: choice.engine,
-      model: choice.model,
-      ...(draftCrew.chief && pickedEffort ? { effort: pickedEffort } : {}),
-      ...(draftCrew.chief && Object.keys(extras).length ? { options: extras } : {}),
+      model: choice.model ?? (modelDefaults.overridden && draftCrew.chief?.model && sameChiefEngine ? "default" : null),
+      ...(pickedEffort ? { effort: pickedEffort } : modelDefaults.overridden && draftCrew.chief?.effort && sameChiefEngine ? { effort: "" } : {}),
+      ...(Object.keys(extras).length ? { options: extras } : {}),
       title: null,
       worktree: purpose,
       ...(newWorktree ? { branch_name_seed: branchNameSeed(text) } : {}),
@@ -241,8 +246,8 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     }
     putThread(thread);
     draftCrew.rememberForThread(thread.id);
-    const effort = draftCrew.chief ? thread.effort : pickedEffort;
-    const options = draftCrew.chief ? thread.options : extras;
+    const effort = modelDefaults.overridden ? pickedEffort : (draftCrew.chief ? thread.effort : pickedEffort);
+    const options = modelDefaults.overridden || Object.keys(extras).length > 0 ? extras : (draftCrew.chief ? thread.options : extras);
     const attachmentIds = await uploadDraftAttachments(thread.id, files, snapShots);
     const run = await api.startRun(
       thread.id,
@@ -260,8 +265,9 @@ export function DraftView({ projectId }: { projectId: string | null }) {
 
   /** A model picked in the composer or in the repository dialog: the same choice, so both show it. */
   const pickModel = (next: ModelChoice) => {
-    const picked = { ...next, effort: engine && next.engine === engine.id && next.model === pickedModel ? pickedEffort : null };
-    setExtras({});
+    const same = Boolean(engine && next.engine === engine.id && next.model === pickedModel);
+    const picked = { ...next, effort: same ? pickedEffort : null };
+    if (!same) setOptionDraft(null);
     setChoice(picked);
     setPrefs({ lastModel: picked });
   };
@@ -284,7 +290,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     setBusy(true);
     setError(null);
     try {
-      const freshBlock = await draftCrew.preflightCheck(text, hasAttachments);
+      const freshBlock = await draftCrew.preflightCheck(text, hasAttachments, engine?.id);
       if (freshBlock) {
         setError(freshBlock);
         setBusy(false);
@@ -315,7 +321,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       if (background) {
         useUi.getState().pushToast(`Started ${thread.title}`);
       } else {
-        if (!draftCrew.chief) setPrefs({ lastModel: { engine: engine.id, model: pickedModel, effort: pickedEffort } });
+        if (!draftCrew.chief || modelDefaults.overridden) setPrefs({ lastModel: { engine: engine.id, model: pickedModel, effort: pickedEffort } });
         adoptLayout(thread.id);
         setReused(null);
         navigate({ name: "thread", id: thread.id });
@@ -349,17 +355,15 @@ export function DraftView({ projectId }: { projectId: string | null }) {
         </div>
       ) : null}
       <section className="draft-main thread-main" aria-label="New chat">
-        <header className="topbar">
-          <NarrowBack />
-          <div className="crumbs">
-            <span className="crumb-title">
-              New chat
-            </span>
-            <span className="page-sub">
-              <span className="page-sub-item">{project?.name ?? "No project"}</span>
-            </span>
-          </div>
-        </header>
+        {layout === "phone" ? (
+          <header className="topbar draft-topbar">
+            <NarrowBack />
+            <div className="crumbs">
+              <span className="draft-topbar-title">New chat</span>
+              <span className="page-sub"><span className="page-sub-item">{project?.name ?? "No project"}</span></span>
+            </div>
+          </header>
+        ) : null}
     <div className="thread-stage draft-stage" data-hero>
       <div className="composer-lane">
         <div className="composer-group">
@@ -432,6 +436,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       ))}
                     </ul>
                   ) : null}
+                  <ComposerVoiceTray />
                   <textarea
                     ref={field}
                     rows={1}
@@ -469,11 +474,10 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         <Paperclip size={16} aria-hidden />
                       </IconButton>
                       {snapshot.button}
+                      <ComposerVoiceButton />
                       {draftCrew.modeToggle}
                     </span>
-                    {draftCrew.setupBlocked ? null : chiefLabel ? (
-                      <span className="composer-control composer-chief-selection" title={chiefLabel}><span>{chiefLabel}</span></span>
-                    ) : engine ? (
+                    {draftCrew.setupBlocked ? null : engine ? (
                       <DraftModelControls
                         engines={installed}
                         engine={engine.id}
@@ -515,14 +519,12 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                     <DraftCheckoutFields git={project.is_git} checkoutButton={checkoutButton}
                       onChoose={(button) => open("checkout", button)} worktree={worktree} reused={reused}
                       branch={branch} setWorktree={setWorktree} baseBranch={baseBranch} setBaseBranch={setBaseBranch} />
-                    {engine && !modelDefaults.error && !modelDefaults.loading && !draftCrew.setupBlocked ? <RepoStart project={project} engines={installed} engine={engine} model={pickedModel} access={access} crew={draftCrew} onModel={pickModel} onAccess={pickAccess} /> : null}
+                    {engine && !modelDefaults.error && !modelDefaults.loading && !draftCrew.setupBlocked ? <RepoStart project={project} engines={installed} engine={engine} model={pickedModel} effort={pickedEffort} options={extras} overridden={modelDefaults.overridden} access={access} crew={draftCrew} onModel={pickModel} onAccess={pickAccess} /> : null}
                   </dl>
                   ) : (
                     <span />
                   )}
-                  {draftCrew.chief && engine && !unmanaged ? (
-                    <PermissionControl engine={engine} access={access} onAccess={pickAccess} />
-                  ) : unmanaged ? (
+                  {unmanaged ? (
                     <UnmanagedLabel engine={engine} variant="text" icon={<ShieldOff size={12} aria-hidden />} note />
                   ) : (
                     <button

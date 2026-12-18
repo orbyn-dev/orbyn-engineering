@@ -10,6 +10,12 @@ export type EngineModels = { engine: string,
  */
 source: string, models: Array<ModelInfo>, 
 /**
+ * Saved per-account favourite model IDs for this engine or connection, in saved order.
+ * Always present; empty means none. May hold custom or not-currently-listed IDs,
+ * which are kept rather than silently dropped.
+ */
+favorites: Array<string>, 
+/**
  * Why the engine could not be asked. Custom models still appear.
  */
 error: string | null, checked_at: string, 

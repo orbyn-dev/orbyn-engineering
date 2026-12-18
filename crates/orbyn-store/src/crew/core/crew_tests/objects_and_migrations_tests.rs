@@ -325,6 +325,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_briefs",
             "crew_bus_events",
             "crew_capacity_settings",
+            "crew_checkpoint_requests",
             "crew_counterexample_comparisons",
             "crew_counterexample_findings",
             "crew_counterexample_gate_receipts",
@@ -335,8 +336,10 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_decision_scopes",
             "crew_decision_versions",
             "crew_decisions",
+            "crew_deliverables",
             "crew_deliveries",
             "crew_digest_claims",
+            "crew_direct_messages",
             "crew_escape_check_tasks",
             "crew_escape_checks",
             "crew_escape_events",
@@ -402,7 +405,8 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_tasks",
             "crew_watch_changes",
             "crew_watch_state",
-            "crew_worker_checkpoints"
+            "crew_worker_checkpoints",
+            "crew_workflows"
         ]
     );
     let kept: String = store
@@ -426,8 +430,10 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
 #[test]
 fn migration_30_is_the_crew_migration_and_numbering_has_no_gap() {
     let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
-    // The Reality binding at 133 depends on the Crew Reality tables at 130.
-    assert!(versions.contains(&130) && versions.contains(&133));
+    // The reconciled ledger ends with plugins/voice/computer Phase 0 at 141, after the usage/selection stack at
+    // 134–140 (139 direct-message attachment snapshot, 140 reusable workflows), main's Next-Gen (128–131) and
+    // Counterexamples (132–133); 133 depends on Reality at 130.
+    assert_eq!(versions.last(), Some(&141));
     assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
     assert!(versions.contains(&30) && versions.contains(&31) && versions.contains(&32));
     let sql = migrations::MIGRATIONS

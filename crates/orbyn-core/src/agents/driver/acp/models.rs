@@ -2,7 +2,7 @@ use orbyn_contracts::{ModelInfo, ModelOption, ModelOptionValue};
 use serde_json::{Value, json};
 
 use super::events::field;
-use super::{CALL_TIMEOUT, CONFIG_PREFIX, MAX_PROBED_MODELS};
+use super::{CALL_TIMEOUT, CONFIG_PREFIX};
 use crate::agents::driver::rpc::RpcClient;
 use crate::agents::selection::{EFFORT, MODE};
 use crate::error::{CoreError, Result};
@@ -10,7 +10,7 @@ use crate::error::{CoreError, Result};
 /// A value the session no longer lists fails the turn. Running under something else
 /// could mean running under a looser mode than the one chosen.
 pub(super) fn require_offered(session: &Value, option: &str, value: &str) -> Result<()> {
-    let offered = parse_session_options(session);
+    let offered = parse_session_options(session, "");
     match offered.iter().find(|known| known.id == option) {
         Some(known) if known.values.iter().any(|choice| choice.id == value) => Ok(()),
         _ => Err(CoreError::UnsupportedOption(format!(
@@ -59,7 +59,7 @@ pub(super) async fn select_model(
     }
 }
 
-fn config_options(session: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn config_options(session: &Value) -> impl Iterator<Item = &Value> {
     session
         .get("configOptions")
         .and_then(Value::as_array)
@@ -84,88 +84,8 @@ fn model_config(session: &Value) -> Option<&Value> {
         })
 }
 
-fn is_select_config(option: &Value) -> bool {
-    option
-        .get("type")
-        .and_then(Value::as_str)
-        .is_none_or(|kind| kind == "select")
-        && option.get("id").and_then(Value::as_str).is_some()
-}
-
-fn effort_config(session: &Value) -> Option<&Value> {
-    let selects = || config_options(session).filter(|option| is_select_config(option));
-    selects()
-        .find(|option| option.get("id").and_then(Value::as_str) == Some("reasoning_effort"))
-        .or_else(|| {
-            selects().find(|option| {
-                matches!(
-                    option.get("category").and_then(Value::as_str),
-                    Some("thought_level" | "reasoning" | "reasoning_effort" | "thinking")
-                )
-            })
-        })
-}
-
-fn resolve_effort_value(option: &Value, family: &str, effort: &str) -> Result<String> {
-    let offered: Vec<&str> = config_values(option)
-        .into_iter()
-        .filter_map(|entry| entry.get("value").and_then(Value::as_str))
-        .collect();
-    if offered.is_empty() || offered.contains(&effort) {
-        return Ok(effort.to_owned());
-    }
-    if family == "deepseek" {
-        let aliases: &[&str] = match effort {
-            "none" => &["off", "none"],
-            "minimal" => &["low", "minimal"],
-            "xhigh" => &["xhigh", "max", "high"],
-            "max" => &["max", "xhigh", "high"],
-            _ => &[],
-        };
-        if let Some(alias) = aliases
-            .iter()
-            .copied()
-            .find(|alias| offered.contains(alias))
-        {
-            return Ok(alias.to_owned());
-        }
-    }
-    Err(CoreError::UnsupportedOption(format!(
-        "This agent no longer offers {effort} for {EFFORT}."
-    )))
-}
-
-pub(super) async fn select_effort(
-    rpc: &RpcClient,
-    id: &str,
-    session: &Value,
-    family: &str,
-    effort: &str,
-    explicit_options: &std::collections::BTreeMap<String, String>,
-) -> Result<Value> {
-    let Some(option) = effort_config(session) else {
-        return Ok(session.clone());
-    };
-    let Some(config_id) = option.get("id").and_then(Value::as_str) else {
-        return Ok(session.clone());
-    };
-    if explicit_options.contains_key(&format!("{CONFIG_PREFIX}{config_id}")) {
-        return Ok(session.clone());
-    }
-    let resolved = resolve_effort_value(option, family, effort)?;
-    let params = json!({ "sessionId": id, "configId": config_id, "value": resolved });
-    let reply = rpc
-        .call("session/set_config_option", params, CALL_TIMEOUT)
-        .await?;
-    Ok(if reply.get("configOptions").is_some() {
-        reply
-    } else {
-        session.clone()
-    })
-}
-
 /// A config option's choices. They can be flat or sorted into named groups.
-fn config_values(option: &Value) -> Vec<&Value> {
+pub(super) fn config_values(option: &Value) -> Vec<&Value> {
     option
         .get("options")
         .and_then(Value::as_array)
@@ -239,8 +159,18 @@ pub(super) async fn enforce_kiro_autopilot(
     Ok(())
 }
 
+/// The session config option that carries reasoning effort: `reasoning_effort`, or a
+/// reasoning/thinking category (the same option `acp/efforts.rs` selects on a turn).
+fn is_effort_config(option: &Value, id: &str) -> bool {
+    id == "reasoning_effort"
+        || matches!(
+            option.get("category").and_then(Value::as_str),
+            Some("thought_level" | "reasoning" | "reasoning_effort" | "thinking")
+        )
+}
+
 /// What a session offers beyond the model: its modes and its other config options.
-pub(super) fn parse_session_options(session: &Value) -> Vec<ModelOption> {
+pub(super) fn parse_session_options(session: &Value, family: &str) -> Vec<ModelOption> {
     let mut options = Vec::new();
     let current_mode = session
         .pointer("/modes/currentModeId")
@@ -283,8 +213,24 @@ pub(super) fn parse_session_options(session: &Value) -> Vec<ModelOption> {
         if values.is_empty() {
             continue;
         }
+        // OpenCode's `effort` config option is the model variant: offer it as the canonical
+        // reasoning control (the same `effort` selection other engines use), not as an opaque
+        // `config:` option, so the behavior picker and selection checks can choose it. Its
+        // per-model executable values are probed separately.
+        //
+        // DeepSeek's session advertises `reasoning_effort` as an engine-wide config option. Express
+        // that shape as the same canonical `effort` offer so a v2 selection/behavior value is
+        // validated and resolved here, while `acp/efforts.rs` still sends it to the agent's own
+        // `reasoning_effort` config id on the turn.
+        let id = if (family == "opencode" && id == EFFORT)
+            || (family == "deepseek" && is_effort_config(option, id))
+        {
+            EFFORT.to_owned()
+        } else {
+            format!("{CONFIG_PREFIX}{id}")
+        };
         options.push(ModelOption {
-            id: format!("{CONFIG_PREFIX}{id}"),
+            id,
             label: field(option, "name"),
             values,
         });
@@ -305,59 +251,6 @@ fn choice(entry: &Value, name_key: &str, id: &str, default: bool) -> ModelOption
             .get("description")
             .and_then(Value::as_str)
             .map(str::to_owned),
-    }
-}
-
-/// Some agents list what a model offers only once it is chosen, so a probe chooses each
-/// in turn, in a session nobody will use, and keeps what differs from the session's own
-/// options. One that refuses is left with those.
-pub(super) async fn probe_model_options(
-    rpc: &RpcClient,
-    id: &str,
-    session: &Value,
-    baseline: &[ModelOption],
-    models: &mut [ModelInfo],
-) {
-    let mut state = session.clone();
-    for model in models.iter_mut().take(MAX_PROBED_MODELS) {
-        let Ok(reply) = select_model(rpc, id, &state, &model.id).await else {
-            continue;
-        };
-        let mut options: Vec<ModelOption> = model
-            .options
-            .iter()
-            .filter(|option| option.id == EFFORT)
-            .cloned()
-            .collect();
-        options.extend(
-            parse_session_options(&reply)
-                .into_iter()
-                .filter(|option| !baseline.contains(option)),
-        );
-        model.options = options;
-        state = reply;
-    }
-}
-
-/// Removes the session a probe opened, so an agent that keeps sessions does not show
-/// it among real work. An agent may offer neither call, and a failure here is only a
-/// leftover in a temp folder that is about to go.
-pub(super) async fn delete_probe_session(rpc: &RpcClient, init: &Value, id: &str) {
-    let offered = |name: &str| {
-        init.pointer("/agentCapabilities/sessionCapabilities")
-            .and_then(|capabilities| capabilities.get(name))
-            .is_some_and(|capability| !capability.is_null())
-    };
-    let method = if offered("delete") {
-        "session/delete"
-    } else if offered("close") {
-        "session/close"
-    } else {
-        return;
-    };
-    let params = json!({ "sessionId": id });
-    if let Err(error) = rpc.call(method, params, CALL_TIMEOUT).await {
-        tracing::debug!(%error, "could not remove a probe session");
     }
 }
 
@@ -439,6 +332,8 @@ pub(super) fn parse_models(session: &Value) -> Vec<ModelInfo> {
                     custom: false,
                     options: parse_meta_efforts(meta),
                     input_modalities: Vec::new(),
+                    context_window: None,
+                    supports_tools: None,
                     upgrade: None,
                 })
             })
@@ -466,6 +361,8 @@ pub(super) fn parse_models(session: &Value) -> Vec<ModelInfo> {
                 custom: false,
                 options: parse_meta_efforts(model.get("_meta")),
                 input_modalities: Vec::new(),
+                context_window: None,
+                supports_tools: None,
                 upgrade: None,
                 id,
             })
@@ -593,79 +490,22 @@ mod tests {
         assert!(models[0].is_default);
         assert_eq!(models[1].id, "deepseek-reasoner");
         assert!(!models[1].is_default);
-        let options = parse_session_options(&session);
+        let options = parse_session_options(&session, "");
         assert!(options.iter().all(|o| o.id != "config:model"));
         assert!(options.iter().any(|o| o.id == "config:reasoning_effort"));
-    }
 
-    #[test]
-    fn effort_option_lookup_alias_resolution_and_unlisted_rejection() {
-        let deepseek_session = json!({
-            "configOptions": [
-                {
-                    "id": "reasoning_effort",
-                    "type": "select",
-                    "options": [
-                        { "value": "off", "name": "Off" },
-                        { "value": "low", "name": "Low" },
-                        { "value": "medium", "name": "Medium" },
-                        { "value": "high", "name": "High" },
-                        { "value": "max", "name": "Max" }
-                    ]
-                }
-            ]
-        });
-        let option = effort_config(&deepseek_session).expect("reasoning_effort option");
-        assert_eq!(
-            option.get("id").and_then(Value::as_str),
-            Some("reasoning_effort")
+        // DeepSeek exposes the same session option as the canonical v2 `effort` offer.
+        let deepseek = parse_session_options(&session, "deepseek");
+        assert_eq!(deepseek.len(), 1, "{deepseek:?}");
+        assert_eq!(deepseek[0].id, EFFORT);
+        assert_eq!(deepseek[0].label, "Reasoning Effort");
+        assert_eq!(deepseek[0].values.len(), 3);
+        assert!(
+            deepseek[0]
+                .values
+                .iter()
+                .any(|value| value.id == "medium" && value.default)
         );
-        assert_eq!(
-            resolve_effort_value(option, "deepseek", "medium").unwrap(),
-            "medium"
-        );
-        assert_eq!(
-            resolve_effort_value(option, "deepseek", "none").unwrap(),
-            "off"
-        );
-        assert_eq!(
-            resolve_effort_value(option, "deepseek", "minimal").unwrap(),
-            "low"
-        );
-        assert_eq!(
-            resolve_effort_value(option, "deepseek", "xhigh").unwrap(),
-            "max"
-        );
-        assert_eq!(
-            resolve_effort_value(option, "deepseek", "max").unwrap(),
-            "max"
-        );
-        assert!(matches!(
-            resolve_effort_value(option, "deepseek", "turbo"),
-            Err(CoreError::UnsupportedOption(_))
-        ));
-
-        let category_session = json!({
-            "configOptions": [
-                {
-                    "id": "thinking",
-                    "category": "thought_level",
-                    "options": [{ "value": "low" }, { "value": "high" }]
-                }
-            ]
-        });
-        let cat_option = effort_config(&category_session).expect("thought_level option");
-        assert_eq!(
-            cat_option.get("id").and_then(Value::as_str),
-            Some("thinking")
-        );
-        assert_eq!(
-            resolve_effort_value(cat_option, "other", "high").unwrap(),
-            "high"
-        );
-        assert!(matches!(
-            resolve_effort_value(cat_option, "other", "xhigh"),
-            Err(CoreError::UnsupportedOption(_))
-        ));
+        assert!(deepseek.iter().all(|o| o.id != "config:reasoning_effort"));
     }
 }

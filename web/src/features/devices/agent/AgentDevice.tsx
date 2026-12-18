@@ -10,6 +10,7 @@ import "./agent.css";
 const OFF = "Off. Agents cannot use devices.";
 const ON = "On. An agent can use a device when a run asks.";
 const PLANNED = "Agent access is not available on this service yet; it always stays off.";
+const CAPABILITY_NOTE = "Can open, tap, type, and screenshot. Installing apps still asks.";
 
 /** The service's own sentence, never replaced by generic copy; an empty or non-Error failure gets the caller's fallback. */
 const serviceMessage = (error: unknown, fallback: string): string => {
@@ -66,13 +67,13 @@ export function AgentAccessSetting() {
             checked={enabled}
             onChange={() => void toggle()}
             label="Let agents use devices"
-            description="Agents can open a device, tap, type and take screenshots. They cannot install apps or change device settings without asking."
+            description={CAPABILITY_NOTE}
             disabled={busy || planned || read.status !== "ready"}
           />
         ) : (
           <div className="ag-access-label">
             <b>Let agents use devices</b>
-            <p className="ag-note">Agents can open a device, tap, type and take screenshots. They cannot install apps or change device settings without asking.</p>
+            <p className="ag-note">{CAPABILITY_NOTE}</p>
           </div>
         )}
       </div>
@@ -104,7 +105,7 @@ export function AgentPermissionCard({ request, onAnswer, planned = false, busy =
         Let <b>{plain(request.agent, 60)}</b> use the <b>{plain(request.device, 60)}</b> simulator?
       </p>
       {mirrored ? <p className="ag-mirror">Same request · mirrored in thread</p> : null}
-      <p className="ag-why">It can open the device, tap, type and take screenshots. It cannot install apps without asking again.</p>
+      <p className="ag-why">{CAPABILITY_NOTE}</p>
       <div className="ag-actions">
         {planned ? <StatusPill tone="idle" label="Unavailable" /> : null}
         {canWrite ? (

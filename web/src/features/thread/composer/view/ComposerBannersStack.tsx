@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
 import type { EngineStatus, QueuedMessage, Thread } from "../../../../api/types";
+import { useConnection } from "../../../../product/state/connection";
 import { isClaudeEngine } from "../../../../product/engines/claudePath";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import type { StashedPrompt } from "../../../../product/state/ui";
 import { ClaudePathLine, ComposerHostLine, type HostLine } from "../../../enginehost";
 import { QueuedMessages } from "../../messages/QueuedMessages";
+import { threadHeldByTask } from "../../crew/session/sessionNotices";
+import { useThreadSessionView } from "../../crew/session/useThreadSessionView";
 import { QuestionCard } from "../../prompts/QuestionCard";
 import { SubagentChips } from "../../prompts/SubagentBar";
 import { CompactOffer, ComposerBanners, InlineLimits, StashDrawer, StopNotice } from "./ComposerExtras";
@@ -57,6 +60,12 @@ export function ComposerBannersStack({
   onCloseStash: () => void;
 }) {
   const log = useThreadLogs((state) => state.logs[thread.id]);
+  // Only a held queued prompt needs the session view: if the thread's task is held needs_person
+  // (W3 crash-loop), the prompt must not offer a Resume that would bypass the held task.
+  const crewPreview = useConnection((state) => state.crewPreview);
+  const heldQueue = queued.some((item) => item.held);
+  const session = useThreadSessionView(crewPreview && heldQueue ? thread.id : "", "held-queue");
+  const heldByTask = heldQueue && threadHeldByTask(session.view);
 
   return (
     <>
@@ -71,6 +80,7 @@ export function ComposerBannersStack({
         items={queued}
         running={busy}
         canSteer={canSteer}
+        heldByTask={heldByTask}
         onChange={onReloadQueue}
         onEdit={(prompt) => onEditQueued(draft.trim() ? `${draft}\n\n${prompt}` : prompt)}
       />

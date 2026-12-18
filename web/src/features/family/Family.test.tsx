@@ -201,12 +201,12 @@ describe("panel tab", () => {
     expect(loading.querySelectorAll(".fam-skel-row")).toHaveLength(3);
   });
 
-  it("says the thread is fine on a failed read and Retry reads again", async () => {
+  it("shows a concise load error on a failed read and Retry reads again", async () => {
     const spy = vi.spyOn(client, "request").mockRejectedValueOnce(new client.ApiFailure("unexpected", "no", 500)).mockResolvedValue(family([root, fork], "a") as never);
     const user = userEvent.setup();
     render(<FamilyPanel thread={root} />);
-    expect(await screen.findByText("Can’t load linked threads")).toBeInTheDocument();
-    expect(screen.getByText(/The thread is fine/)).toBeInTheDocument();
+    expect(await screen.findByText("Couldn’t load linked threads.")).toBeInTheDocument();
+    expect(screen.queryByText(/The thread is fine/)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("link", { name: /Try cookie-based redirect/ })).toBeInTheDocument();
     expect(spy).toHaveBeenCalledTimes(2);

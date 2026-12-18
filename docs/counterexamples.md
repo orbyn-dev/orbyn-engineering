@@ -30,7 +30,7 @@ See the [workspace architecture](architecture.md#workspace) for the storage and 
 | --- | --- |
 | `orbyn-contracts::crew::counterexamples` | Closed wire types for scenarios, runs, findings, comparisons, runner protocol (including the variant request) and the project view. Generated TS lives in `web/src/generated/`. |
 | `orbyn-crew::counterexamples` | Pure, IO-free validation, bounded schedule generation, frame-rule judging, shrinking, four-version classification, relevant pair selection and decision-needed detection. No subprocess, no browser, no store. |
-| `orbyn-store` (migration 132, provisional; 128 is also claimed by Next-Gen continuity 128–131 and PR #3501's usage stack 128–130) | `crew_counterexample_scenarios`, `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`; one checked transition per transaction; startup marks lost running runs and comparisons inconclusive. |
+| `orbyn-store` (migration 132; Next-Gen is 128–131, Counterexamples 132–133, and the reconciled usage/selection stack 134–138) | `crew_counterexample_scenarios`, `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`; one checked transition per transaction; startup marks lost running runs and comparisons inconclusive. |
 | `orbyn-core::crew::counterexamples` | Scenario validation and digests, runner boundary and capability verification, run lifecycle, judging, shrink orchestration, findings, repair routing, planning context and draft/dispatch tools, four-version comparison orchestration and person answers. |
 | `orbynd` routes | Transport only: `/api/crew/projects/{id}/counterexamples...`. Reads are Local; mutations are Person routes behind Crew Preview and the local-device gate. |
 | Web | Native inline finding, replay and decision controls in the Crew/Chief conversation; no new dashboard. |
@@ -324,7 +324,8 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   an overrun budget leave the run proposed and write no candidate evaluation.
 - **Storage and migration.** Migration **133** (`crew_counterexamples_reality.sql`) adds
   `crew_counterexample_reality_bindings` and `crew_counterexample_gate_receipts`, separate from
-  Next-Gen migrations 128–131 and Counterexamples migration 132. Bindings are immutable and gated
+  Next-Gen migrations 128–131, Counterexamples migration 132 and the usage/selection stack
+  134–138. Bindings are immutable and gated
   by state/digest; receipts are immutable per candidate with their digest. Binding, gate and
   readiness transitions append their own audit rows; the Reality importer appends
   `candidate_evaluated` rows atomically; candidate branches are never merged or moved by import.

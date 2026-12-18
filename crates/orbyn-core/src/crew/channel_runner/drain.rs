@@ -1,15 +1,14 @@
 mod fallback;
+mod helpers;
 mod launch;
 mod outcome;
 
 use std::path::Path;
 use std::sync::Arc;
 
-use orbyn_contracts::{CREW_MAX_DEPTH, EngineStatus, ProjectCrewProfileState, Thread, Worktree};
+use orbyn_contracts::{CREW_MAX_DEPTH, ProjectCrewProfileState, Worktree};
 
-use super::{parallel, resolve_explicit_model, unavailable_reason};
-use crate::agents::driver::EngineDriver;
-use crate::agents::provider_facts::ProviderFacts;
+use super::{parallel, resolve_explicit_model};
 use crate::app::Core;
 use crate::crew::profile::{
     ProjectCrewStore, ResolvedBotModel, custom_models_for_engine, resolve_bot_model,
@@ -74,6 +73,10 @@ impl Core {
         else {
             return;
         };
+        let global_roster = crew_store
+            .global_settings()
+            .map(|settings| settings.default_roster)
+            .unwrap_or_default();
 
         // Region A / NoSilentModelSwap gate: never execute queued bots on a non-Ready (Stale,
         // Unconfigured, Probing, or Proposed) profile. Fail queued items cleanly with explicit
@@ -127,7 +130,7 @@ impl Core {
                 continue;
             }
 
-            let resolved = parallel::queued_config(&profile, &item);
+            let resolved = parallel::queued_config_with_global(&profile, &global_roster, &item);
             let Some(bot_cfg) = resolved.as_ref() else {
                 self.fail_acquiring(
                     &thread_id,
@@ -159,12 +162,86 @@ impl Core {
                 continue;
             }
 
-            let provider = item
+            // W2: the saved selection is authoritative for model and effort. A legacy label
+            // migrates in the resolver; an ambiguous label holds the run here instead of guessing
+            // a model, and the legacy fields stay only as the resolver's fallback. A queue item
+            // carrying its own provider/model/effort override (for example an inherited sub-worker
+            // configuration) resolves as that override and never falls back to the profile bot's
+            // default when the override has no valid selection.
+            let mut effective_bot = bot_cfg.clone();
+            if let Some(provider) = item
                 .provider
                 .as_deref()
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&bot_cfg.provider);
+                .filter(|value| !value.is_empty() && *value != bot_cfg.provider)
+            {
+                effective_bot.provider = provider.to_owned();
+            }
+            if let Some(model) = item
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && *value != bot_cfg.model)
+            {
+                effective_bot.model = model.to_owned();
+            }
+            if let Some(effort) = item.effort
+                && effort != bot_cfg.effort
+            {
+                effective_bot.effort = effort;
+            }
+            let selection = match self
+                .resolve_crew_bot_selection(Some(project_id), &effective_bot)
+                .await
+            {
+                Ok(selection) if selection.ambiguous => {
+                    let saved = selection
+                        .record
+                        .legacy_original
+                        .as_deref()
+                        .unwrap_or("effort");
+                    self.fail_acquiring(
+                        &thread_id,
+                        project_id,
+                        &bot_id,
+                        &item.task_id,
+                        Some(bot_cfg),
+                        &format!(
+                            "Choose a model for '{}' before sending: saved Effort '{}' has no unique match offered by '{}'.",
+                            bot_cfg.name, saved, bot_cfg.provider
+                        ),
+                    );
+                    continue;
+                }
+                Ok(selection) => selection,
+                Err(err) => {
+                    self.fail_acquiring(
+                        &thread_id,
+                        project_id,
+                        &bot_id,
+                        &item.task_id,
+                        Some(bot_cfg),
+                        &format!(
+                            "Could not resolve the saved model for '{}': {}",
+                            bot_cfg.name,
+                            err.public_message()
+                        ),
+                    );
+                    continue;
+                }
+            };
+            let provider = {
+                let selected = selection.record.provider.trim();
+                if selected.is_empty() {
+                    item.provider
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&bot_cfg.provider)
+                } else {
+                    selected
+                }
+            };
             let driver = match self.check_bot_provider_available(&bot_cfg.name, provider, &statuses)
             {
                 Ok(driver) => driver,
@@ -181,8 +258,10 @@ impl Core {
                 }
             };
 
-            let resolved_model = match resolve_explicit_model(item.model.as_deref(), &bot_cfg.model)
-            {
+            // The resolver has already mapped the stored selection to an explicit model id or
+            // the engine default; only an explicit id is checked against the live catalog, so a
+            // stale record still fails instead of silently swapping models.
+            let resolved_model = match selection.model.clone() {
                 None => None,
                 Some(raw_model) => {
                     let catalog = self.engines.models(provider, false).await.ok();
@@ -207,6 +286,8 @@ impl Core {
                     }
                 }
             };
+            let selection_effort = selection.effort.clone();
+            let selection_options = selection.record.options.clone();
 
             let parent_thread = match self.store.thread(&thread_id) {
                 Ok(t) => t,
@@ -415,6 +496,8 @@ impl Core {
                 provider,
                 driver: &driver,
                 resolved_model,
+                effort: selection_effort,
+                options: selection_options,
                 parent_thread: &parent_thread,
                 caller_thread_id,
                 worktree_path,
@@ -424,105 +507,5 @@ impl Core {
             })
             .await;
         }
-    }
-
-    pub(super) fn check_bot_provider_available(
-        &self,
-        bot_name: &str,
-        provider: &str,
-        statuses: &[EngineStatus],
-    ) -> std::result::Result<Arc<dyn EngineDriver>, String> {
-        let Some(status) = statuses.iter().find(|s| s.id == provider) else {
-            return Err(format!(
-                "NoSilentModelSwap: bot '{bot_name}' provider '{provider}' is not installed or was removed"
-            ));
-        };
-        if let Some(unavail) = ProviderFacts::of(status).unavailable() {
-            return Err(format!(
-                "NoSilentModelSwap: bot '{bot_name}' provider '{provider}' is unavailable ({})",
-                unavailable_reason(&unavail)
-            ));
-        }
-        if let Err(err) = self.engines.check_enabled(provider) {
-            return Err(format!(
-                "NoSilentModelSwap: bot '{bot_name}' provider '{provider}' is disabled ({})",
-                err.public_message()
-            ));
-        }
-        self.engines.driver(provider).map_err(|err| {
-            format!(
-                "NoSilentModelSwap: bot '{bot_name}' provider '{provider}' driver unavailable ({})",
-                err.public_message()
-            )
-        })
-    }
-
-    pub(in crate::crew) fn find_reusable_child_thread(
-        &self,
-        parent_thread_id: &str,
-        bot_id: &str,
-        expected_engine: &str,
-        expected_cwd: &str,
-        expected_skill_profile: Option<&str>,
-    ) -> Option<Thread> {
-        let key = (parent_thread_id.to_owned(), bot_id.to_owned());
-        let cached_id = {
-            let reg = self
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.persistent_child.get(&key).cloned()
-        };
-
-        let mut candidate_ids: Vec<String> = Vec::new();
-        if let Some(id) = cached_id {
-            candidate_ids.push(id);
-        }
-        // Rehydrate persistent child thread bindings from SQLite after daemon restarts so follow-up
-        // delegations reuse the existing `Crew @<bot_id>` subagent thread instead of spawning duplicates.
-        if let Ok(stored_ids) = self.store.find_crew_child_threads(parent_thread_id, bot_id) {
-            for id in stored_ids {
-                if !candidate_ids.contains(&id) {
-                    candidate_ids.push(id);
-                }
-            }
-        }
-
-        for candidate_id in candidate_ids {
-            {
-                let reg = self
-                    .crew
-                    .channel_runs
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if reg.active_by_child.contains_key(&candidate_id) {
-                    continue;
-                }
-            }
-            let Ok(thread) = self.store.thread(&candidate_id) else {
-                continue;
-            };
-            let archived = thread
-                .lifecycle
-                .as_ref()
-                .and_then(|l| l.archived_at.as_ref())
-                .is_some();
-            if !archived
-                && thread.engine == expected_engine
-                && thread.cwd == expected_cwd
-                && thread.skill_profile.as_deref() == expected_skill_profile
-                && thread.active_run.is_none()
-            {
-                let mut reg = self
-                    .crew
-                    .channel_runs
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                reg.persistent_child.insert(key, thread.id.clone());
-                return Some(thread);
-            }
-        }
-        None
     }
 }

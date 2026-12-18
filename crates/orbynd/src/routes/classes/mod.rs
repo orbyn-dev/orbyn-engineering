@@ -113,7 +113,9 @@ const PERSON_PARTS: &[&[PersonEntry]] = &[
     engines::PERSON,
     devices::PERSON,
     system::PERSON,
-    crew::PERSON,
+    crew::AUTONOMY,
+    crew::PROJECTS,
+    crew::RUNTIME,
     scm::PERSON,
     threads::PERSON,
 ];

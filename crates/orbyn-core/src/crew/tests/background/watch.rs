@@ -44,7 +44,6 @@ pub(in crate::crew::tests) fn watch_body(
     }))
     .unwrap()
 }
-
 /// A watch created through the core (so its command is screened) and turned on.
 pub(in crate::crew::tests) async fn watch(
     w: &World,
@@ -60,7 +59,6 @@ pub(in crate::crew::tests) async fn watch(
     w.core.background_set_enabled(&crew.id, true).unwrap();
     crew.id
 }
-
 /// A watch with the interval the test needs: the tick orders its rotation by the newest claimed bucket.
 async fn watch_at(w: &World, name: &str, hours: u32) -> String {
     let mut body = watch_body(w, name, "git diff --exit-code", "needs_you");
@@ -81,7 +79,6 @@ pub(in crate::crew::tests) fn changes(w: &World, id: &str) -> Vec<wire::Backgrou
 pub(in crate::crew::tests) fn runs(w: &World, id: &str) -> Vec<wire::BackgroundRun> {
     w.core.background_runs(id, page()).unwrap().runs
 }
-
 /// The change row of that kind, found by the kind it records: a test names the change it caused, never its
 /// place in the newest-first read or the order the fixture made it in.
 pub(in crate::crew::tests) fn change_of_kind(
@@ -396,6 +393,7 @@ fn three_checks_that_could_not_run_count_a_streak_and_a_check_that_runs_again_re
 }
 
 /// A core whose config is `window_secs`, the debug-only override `ORBYN_CREW_WATCH_WINDOW_SECS` sets in the service.
+#[cfg(debug_assertions)]
 fn core_with_window(window_secs: Option<i64>) -> (crate::testing::TempDir, crate::app::Core) {
     let dir = crate::testing::TempDir::new();
     let mut config = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
@@ -404,6 +402,7 @@ fn core_with_window(window_secs: Option<i64>) -> (crate::testing::TempDir, crate
     (dir, core)
 }
 
+#[cfg(debug_assertions)]
 #[test]
 fn a_test_window_override_shortens_the_watch_window_and_its_claim_start() {
     let (_dir, core) = core_with_window(Some(60));
@@ -413,6 +412,7 @@ fn a_test_window_override_shortens_the_watch_window_and_its_claim_start() {
     assert_eq!(core.watch_window_start(NOW + 60, HOURS), start + 60);
 }
 
+#[cfg(debug_assertions)]
 #[test]
 fn without_the_override_a_watch_window_is_every_hours() {
     let (_dir, core) = core_with_window(None);

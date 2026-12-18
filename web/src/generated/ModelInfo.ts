@@ -15,6 +15,16 @@ custom: boolean, options: Array<ModelOption>,
  */
 input_modalities?: Array<string>, 
 /**
+ * Context window in tokens when the provider reports a per-model limit; absent is
+ * unknown and is never guessed from another model or from runtime usage.
+ */
+context_window?: bigint | null, 
+/**
+ * Whether the provider reports that this model supports tools. Absent means not
+ * reported, not a no.
+ */
+supports_tools?: boolean | null, 
+/**
  * The model the engine suggests moving to.
  */
 upgrade?: string, };

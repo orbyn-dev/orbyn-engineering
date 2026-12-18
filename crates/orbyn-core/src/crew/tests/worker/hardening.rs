@@ -226,8 +226,8 @@ async fn a_failing_check_that_prints_its_own_command_leaks_nothing_to_the_worker
     }
 }
 
-/// The refusal is an allow list driven from the tool registry, so a tool added later is
-/// refused to a worker until someone allows it.
+/// The refusal is an allow list driven from both tool registries (Orbyn and the worker's Crew
+/// specs), so a tool added later is refused to a worker until someone allows it.
 #[tokio::test]
 async fn every_orbyn_tool_off_the_allow_list_is_refused_to_a_worker() {
     use crate::crew::workers::{ALLOWED, allowed};
@@ -260,6 +260,7 @@ async fn every_orbyn_tool_off_the_allow_list_is_refused_to_a_worker() {
         ..worker.clone()
     };
     let names: Vec<String> = crate::tools::mcp_tools::tool_specs(true)
+        .chain(w.core.crew_tool_specs_for_thread(&w.worker(&id)))
         .map(|spec| spec["name"].as_str().unwrap().to_owned())
         .collect();
     assert!(names.len() > 40, "the registry is read");
@@ -307,7 +308,6 @@ async fn every_orbyn_tool_off_the_allow_list_is_refused_to_a_worker() {
         );
     }
 }
-
 /// After the budget timer stops a task, its checks stop too: nothing more is run or written.
 #[tokio::test]
 async fn a_verification_stops_when_the_task_has_been_stopped() {

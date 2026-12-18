@@ -1,4 +1,4 @@
-import { RefreshCw, ShieldAlert } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import type {
   AppConsentDecision,
@@ -12,6 +12,7 @@ import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import type { PermissionPane } from "../state/permissionsBridge";
 import { usePluginsStore } from "../state/pluginsStore";
+import { ComputerHistorySection } from "../ui/ComputerHistorySection";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
 
 const DEFAULT_COMPUTER_USE: ComputerUseConfig = {
@@ -32,19 +33,6 @@ const DECISION_OPTIONS: readonly { value: AppConsentDecision; label: string }[] 
   { value: "always_allow", label: "Always allow" },
   { value: "deny", label: "Deny" },
 ];
-
-const DECISION_LABELS: Record<string, string> = {
-  always_allow: "Always allow",
-  allow_once: "Allow once",
-  deny: "Deny",
-};
-
-function humanizeDecision(decision: string): string {
-  const known = DECISION_LABELS[decision];
-  if (known) return known;
-  const words = decision.replace(/_/g, " ").trim();
-  return words ? `${words.slice(0, 1).toUpperCase()}${words.slice(1)}` : decision;
-}
 
 const PERMISSION_PANES: readonly { pane: PermissionPane; label: string; detail: string }[] = [
   {
@@ -413,46 +401,13 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
         ) : null}
       </section>
 
-      <section className="plugins-detail-card" aria-label="Computer History">
-        <div className="plugins-card-head">
-          <h2>Computer History (computer.act)</h2>
-          <Button
-            small
-            icon={<RefreshCw size={13} aria-hidden />}
-            onClick={() => void loadComputerDetails()}
-          >
-            Refresh history
-          </Button>
-        </div>
-
-        {history.length === 0 ? (
-          <div className="plugins-empty">
-            <ShieldAlert size={16} aria-hidden />
-            <strong>No recorded desktop actions</strong>
-            <span>Audited computer.act invocations appear here with redacted targets.</span>
-          </div>
-        ) : (
-          history.map((entry) => {
-            const metaLine = [entry.timestamp, entry.actor, entry.app_id]
-              .filter((part): part is string => Boolean(part))
-              .join(" · ");
-            return (
-              <div key={entry.id} className="plugins-history-row">
-                <div className="plugins-grant-meta">
-                  <strong>
-                    {entry.action} · {entry.target}
-                  </strong>
-                  <span className="plugins-mono">{metaLine}</span>
-                </div>
-                <StatusPill
-                  tone={entry.decision === "deny" ? "failed" : "done"}
-                  label={humanizeDecision(entry.decision)}
-                />
-              </div>
-            );
-          })
-        )}
-      </section>
+      <ComputerHistorySection
+        grants={grants}
+        history={history}
+        savingIds={savingIds}
+        onReloadHistory={loadComputerDetails}
+        onRevokeGrant={revokeGrant}
+      />
     </PluginDetailChrome>
   );
 }

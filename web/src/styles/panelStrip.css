@@ -105,8 +105,8 @@
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-pill);
@@ -173,13 +173,19 @@
   color: var(--color-muted);
 }
 .ctx-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
   flex-shrink: 0;
   height: 28px;
   box-sizing: border-box;
+  padding: 0 8px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
   background: var(--color-sunken);
   color: var(--color-textSoft);
+  font-size: var(--text-meta);
   font-weight: 500;
 }
 .ctx-add:hover {
@@ -188,7 +194,7 @@
 }
 .ctx-more:hover {
   border-color: var(--color-borderStrong);
-  background: var(--color-hover);
+  background: var(--color-rowActive);
   color: var(--color-text);
 }
 .ctx-add[data-open],
@@ -271,8 +277,8 @@
     gap: 8px;
   }
   .ctx-tab-close {
-    width: 22px;
-    height: 22px;
+    width: 28px;
+    height: 28px;
   }
   .ctx-add::after,
   .ctx-more::after,
@@ -380,7 +386,7 @@
 }
 .panel-empty-choices .btn:hover:not(:disabled) {
   border-color: var(--color-borderStrong);
-  background: var(--color-hover);
+  background: var(--color-rowActive);
 }
 :root:not([data-window-frame="windows"], [data-workspace="reading"]) .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-mode="docked"]:not([data-maximized]) {
   margin-top: var(--titlebar-h);

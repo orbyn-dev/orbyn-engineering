@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "product": "deepseek-harness",
+  "package": "@deepseek-ai/dsh",
+  "repository": "https://github.com/deepseek-ai/deepseek-harness",
+  "license": "MIT",
+  "active": "candidate",
+  "runtime": {
+    "directory": "deepseek",
+    "profile": "acp",
+    "entry": "lib/bin.js",
+    "nodeExecutable": "node/bin/node",
+    "manifest": "runtime.json",
+    "filesManifest": "runtime.files.sha256"
+  },
+  "pins": {
+    "candidate": {
+      "channel": "candidate",
+      "tag": "dsh-v0.3.0-rc.4",
+      "commit": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "version": "0.3.0-rc.4",
+      "productionQualified": false,
+      "qualifiedAt": null,
+      "source": {
+        "format": "git-archive-tar.gz",
+        "archivePrefix": "deepseek-harness-22a53e17f6b4c38096bfa655da76c46f2f9887b3/",
+        "command": "git archive --format=tar.gz --prefix=deepseek-harness-22a53e17f6b4c38096bfa655da76c46f2f9887b3/ 22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+        "bytes": 57082482,
+        "sha256": "4f3ae18dac90c33240c88646e0be4e5e70f92e442d7ba7f29f704c1fb2157b8b"
+      },
+      "lockfile": {
+        "path": "pnpm-lock.yaml",
+        "sha256": "e2566702685d96e83685703a4f8e2fc0c28c812199432428169f238a97335f62"
+      },
+      "licenseFile": {
+        "path": "LICENSE",
+        "sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be"
+      },
+      "noticesFile": {
+        "path": "THIRD_PARTY_NOTICES.md",
+        "sha256": "bfec7ef19267a374b551bdc66cdc8797d3eb8f887a1d75b91c4887657d55ed50"
+      },
+      "toolchain": {
+        "node": {
+          "engines": "^24.22.3 || >=26.13.1",
+          "build": "26.13.1",
+          "licenseSource": "https://raw.githubusercontent.com/nodejs/node/v26.13.1/LICENSE",
+          "licenseSha256": "8e603aa87c70d36e497004f0dec63111511cb61b7d65ace12e10ea791599286c"
+        },
+        "pnpm": {
+          "packageManager": "pnpm@11.28.5",
+          "build": "11.28.5"
+        }
+      },
+      "consumerLocks": {
+        "darwin-arm64": {
+          "file": "scripts/deepseek/locks/consumer-darwin.yaml.gz",
+          "sha256": "5d30b57d1addd95b770f55f77d1d8fbcba9adf51955eadf330482fd0aee2244d"
+        },
+        "darwin-x64": {
+          "file": "scripts/deepseek/locks/consumer-darwin.yaml.gz",
+          "sha256": "5d30b57d1addd95b770f55f77d1d8fbcba9adf51955eadf330482fd0aee2244d"
+        },
+        "win32-x64": {
+          "file": "scripts/deepseek/locks/consumer-win32.yaml.gz",
+          "sha256": "32dcd7c7d87d856b3a85f1681c554d721a90695dfb15aa05d336ec1920b3c58b"
+        },
+        "win32-arm64": {
+          "file": "scripts/deepseek/locks/consumer-win32.yaml.gz",
+          "sha256": "32dcd7c7d87d856b3a85f1681c554d721a90695dfb15aa05d336ec1920b3c58b"
+        }
+      },
+      "patches": [],
+      "notes": "Release candidate built from source; production pin is qualified separately. No local upstream patches."
+    },
+    "production": null
+  },
+  "upstreamCheck": {
+    "checkedAt": "2026-12-18",
+    "latestTag": "dsh-v0.3.0-rc.4",
+    "latestTagCommit": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+    "latestTagDate": "2026-12-17",
+    "master": "9e7a0955611d0ce6ad198b8b750cbb90ee1d120b",
+    "masterDate": "2026-12-17"
+  }
+}

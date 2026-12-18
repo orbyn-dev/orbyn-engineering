@@ -2,6 +2,7 @@ import { isHistoricalRecord } from "../crew/AskChief";
 import { Check, Copy, GitBranch, Pencil, Quote, Undo2 } from "lucide-react";
 import { createContext, useContext, useState } from "react";
 import { SavedMessageActions } from "../plan-review/PlanCorrectionAction";
+import type { CrewQuoteAction } from "../crew/direct/quoteContext";
 import { api } from "../api";
 import { toFailure } from "../../../lib/useAsync";
 import { navigate, parseRoute } from "../../../product/state/route";
@@ -22,7 +23,7 @@ const openThread = () => {
 };
 
 /** Hover actions on a message: copy, and rewind or fork at its run. */
-export function MessageActions({ text, runId, role, done }: { done?: boolean; text: string; runId: string | null; role: "user" | "assistant" }) {
+export function MessageActions({ text, runId, role, done, at, quoteToBot }: { done?: boolean; text: string; runId: string | null; role: "user" | "assistant"; at?: string; quoteToBot?: CrewQuoteAction }) {
   const [copied, setCopied] = useState(false);
   const [rewinding, setRewinding] = useState(false);
   const [restoreFiles, setRestoreFiles] = useState(false);
@@ -56,6 +57,11 @@ export function MessageActions({ text, runId, role, done }: { done?: boolean; te
     useComposerChips.getState().add(threadId, { id: chipId(), kind: "citation", threadId, text: excerpt });
     pushToast(source.length > excerpt.length ? "Cited the first 4,000 characters" : "Cited in your message");
   };
+  // Quote a Chief reply into the chosen bot's own direct draft; the Chief draft and its citations stay.
+  const quoteToChosenBot = () => {
+    if (!quoteToBot || !threadId || !text.trim()) return;
+    quoteToBot.onQuote(text, at);
+  };
   const fork = async () => {
     if (!threadId || !runId) return;
     try {
@@ -83,6 +89,11 @@ export function MessageActions({ text, runId, role, done }: { done?: boolean; te
           onMouseDown={(event) => event.preventDefault()}
           onClick={(event) => cite(event.currentTarget)}
         >
+          <Quote size={14} aria-hidden />
+        </IconButton>
+      ) : null}
+      {!readOnly && role === "assistant" && threadId && quoteToBot && text.trim() ? (
+        <IconButton label={"Quote to " + quoteToBot.name} onClick={quoteToChosenBot}>
           <Quote size={14} aria-hidden />
         </IconButton>
       ) : null}

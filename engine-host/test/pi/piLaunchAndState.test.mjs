@@ -76,6 +76,8 @@ test("models: a throwaway Pi lists what it reports, with the thinking levels the
           { id: "xhigh", label: "Extra High" },
         ],
         defaultEffort: "high",
+        contextWindow: 1048576,
+        inputModalities: ["text"],
       },
     ],
   });
@@ -449,4 +451,3 @@ test("attachments: an unreadable path, a bad entry, a huge image, too many files
   assert.equal(after.accepted.ok, true, JSON.stringify(after.accepted));
   assert.equal(after.prompts.length, 1);
 });
-

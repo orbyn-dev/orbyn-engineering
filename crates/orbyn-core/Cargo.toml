@@ -73,6 +73,10 @@ unicode-segmentation = "=1.13.3"
 # The agent-device tarball: gzip, then tar (docs/devices.md, H21).
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
+# Reads the current DSH session log (Zstandard frames by default) for DeepSeek
+# compaction counts; the runtime writes only this Orbyn-owned log.
+zstd = "=0.14.0"
+toml_edit.workspace = true
 
 # The macOS keychain behind the Engine adapter (docs/account.md, "The device and its keys"): the
 # maintained, MIT or Apache-2.0 binding the rustls platform verifier already pulls into the desktop

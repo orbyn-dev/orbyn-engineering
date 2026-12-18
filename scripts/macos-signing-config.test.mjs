@@ -50,16 +50,25 @@ test("the app declares no bundle-wide entitlements file and keeps the hardened r
   assert.equal(config.bundle.macOS.hardenedRuntime, true, "the app keeps the default hardened runtime");
 });
 
-test("the release signer gives that plist to the host and to no other binary", () => {
+test("the release signer gives that plist to the host and the bundled DeepSeek node only", () => {
   const signer = read("scripts", "sign-macos-release.sh");
   const entitled = signer.split("\n").filter((line) => line.includes("--entitlements"));
-  assert.equal(entitled.length, 1, "exactly one binary is signed with an entitlements file");
+  assert.equal(entitled.length, 2, "only the engine host and the bundled DeepSeek node are signed with an entitlements file");
   // The whole command, so a line that names the plist without signing with it does not pass.
   const [, reference] =
-    entitled[0].match(/^\s*sign_file --entitlements "\$\(dirname "\$0"\)\/([^"]+)" "\$host"$/) ?? [];
+    entitled.find((line) => line.includes('"$host"')).match(/^\s*sign_file --entitlements "\$\(dirname "\$0"\)\/([^"]+)" "\$host"$/) ?? [];
   assert.ok(reference, `the plist goes to the host in a sign_file call, not: ${entitled[0]}`);
   assert.equal(reference, "../engine-host/entitlements.plist", "the signer names the host's plist");
   assert.doesNotThrow(() => read("scripts", reference), "the plist the signer names exists");
+  assert.match(
+    signer,
+    /^deepseek_node="\$app\/Contents\/Resources\/deepseek\/node\/bin\/node"$/m,
+    "the bundled runtime's Node executable is the second entitled binary",
+  );
+  assert.ok(
+    entitled.some((line) => line.includes("sign_file --entitlements") && line.includes('"$deepseek_node"')),
+    `the bundled node is signed with the same plist: ${entitled.join(" | ")}`,
+  );
   assert.match(
     signer,
     /^host="\$app\/Contents\/MacOS\/orbyn-engine-host"$/m,
@@ -67,17 +76,18 @@ test("the release signer gives that plist to the host and to no other binary", (
   );
 });
 
-test("the release check allows the host exactly the keys its plist carries", () => {
+test("the release check allows the host and the bundled DeepSeek node exactly the keys its plist carries", () => {
   const check = read("scripts", "check-macos-entitlements.sh");
   const [, allowed] = check.match(/^host_allowed="([^"]*)"$/m) ?? [];
   assert.ok(allowed, "the check lists the host's allowed entitlements");
   assert.deepEqual(allowed.split(/\s+/).sort(), Object.keys(plistBooleans("engine-host", "entitlements.plist")).sort());
   // The guarded assignment, so moving the allowed set to another binary's branch fails here.
   assert.equal(
-    (check.match(/\[ "\$name" = "orbyn-engine-host" \] && allowed="\$host_allowed"/g) ?? []).length,
+    (check.match(/if \[ "\$name" = "orbyn-engine-host" \] \|\| \[ "\$file" = "\$deepseek_node" \]; then\s+allowed="\$host_allowed"/g) ?? []).length,
     1,
-    "only the host's branch is allowed an entitlements set",
+    "only the host and bundled node branch is allowed an entitlements set",
   );
+  assert.match(check, /^deepseek_node="\$app\/Contents\/Resources\/deepseek\/node\/bin\/node"$/m);
   // Every assignment that mentions the host's set, so a second binary or a widened set fails here as well.
   assert.deepEqual(
     check.match(/allowed="[^"]*host_allowed[^"]*"/g) ?? [],

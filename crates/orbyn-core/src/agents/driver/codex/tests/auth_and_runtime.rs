@@ -128,6 +128,7 @@ async fn codex_auth_desk_flows_handle_chatgpt_device_api_key_cancel_logout_and_m
             &prog,
             None,
             None,
+            &[],
             CodexAuthStartRequest {
                 method: CodexAuthMethod::Chatgpt,
                 api_key: None,
@@ -143,7 +144,7 @@ async fn codex_auth_desk_flows_handle_chatgpt_device_api_key_cancel_logout_and_m
     tokio::time::timeout(std::time::Duration::from_secs(5), changed.notified())
         .await
         .expect("on_changed fired after login completed");
-    let after = desk.status("codex", &prog, None, None).await;
+    let after = desk.status("codex", &prog, None, None, &[]).await;
     assert_eq!(after.phase, CodexAuthPhase::Succeeded);
     assert_eq!(after.account.as_deref(), Some("ada@example.com"));
     assert_eq!(after.plan.as_deref(), Some("pro"));
@@ -156,6 +157,7 @@ async fn codex_auth_desk_flows_handle_chatgpt_device_api_key_cancel_logout_and_m
             &prog,
             None,
             None,
+            &[],
             CodexAuthStartRequest {
                 method: CodexAuthMethod::DeviceCode,
                 api_key: None,
@@ -169,7 +171,7 @@ async fn codex_auth_desk_flows_handle_chatgpt_device_api_key_cancel_logout_and_m
         Some("https://auth.openai.com/device")
     );
     assert_eq!(dev.user_code.as_deref(), Some("ABCD-1234"));
-    let _ = desk.cancel("codex", &prog, None, None).await.unwrap();
+    let _ = desk.cancel("codex", &prog, None, None, &[]).await.unwrap();
 
     std::fs::write(&mode, "device_403").unwrap();
     let dev_err = desk
@@ -178,6 +180,7 @@ async fn codex_auth_desk_flows_handle_chatgpt_device_api_key_cancel_logout_and_m
             &prog,
             None,
             None,
+            &[],
             CodexAuthStartRequest {
                 method: CodexAuthMethod::DeviceCode,
                 api_key: None,
@@ -195,6 +198,7 @@ async fn codex_auth_desk_flows_handle_chatgpt_device_api_key_cancel_logout_and_m
             &prog,
             None,
             None,
+            &[],
             CodexAuthStartRequest {
                 method: CodexAuthMethod::ApiKey,
                 api_key: Some("sk-wrong-secret-987654321".into()),
@@ -212,6 +216,7 @@ async fn codex_auth_desk_flows_handle_chatgpt_device_api_key_cancel_logout_and_m
             &prog,
             None,
             None,
+            &[],
             CodexAuthStartRequest {
                 method: CodexAuthMethod::ApiKey,
                 api_key: Some("sk-valid-secret-123456".into()),
@@ -231,6 +236,7 @@ async fn codex_auth_desk_flows_handle_chatgpt_device_api_key_cancel_logout_and_m
             &prog,
             None,
             None,
+            &[],
             CodexAuthStartRequest {
                 method: CodexAuthMethod::Chatgpt,
                 api_key: None,
@@ -239,7 +245,7 @@ async fn codex_auth_desk_flows_handle_chatgpt_device_api_key_cancel_logout_and_m
         .await
         .unwrap();
     assert_eq!(waiting.phase, CodexAuthPhase::Waiting);
-    let cancelled = desk.cancel("codex", &prog, None, None).await.unwrap();
+    let cancelled = desk.cancel("codex", &prog, None, None, &[]).await.unwrap();
     assert_eq!(cancelled.phase, CodexAuthPhase::Cancelled);
     assert!(cancelled.auth_url.is_none());
     let rpc_log = std::fs::read_to_string(&log).unwrap();
@@ -248,7 +254,7 @@ async fn codex_auth_desk_flows_handle_chatgpt_device_api_key_cancel_logout_and_m
 
     // 5. Logout sends account/logout and clears account.
     std::fs::write(&log, "").unwrap();
-    let logged_out = desk.logout("codex", &prog, None, None).await.unwrap();
+    let logged_out = desk.logout("codex", &prog, None, None, &[]).await.unwrap();
     assert_eq!(logged_out.phase, CodexAuthPhase::Idle);
     assert!(logged_out.account.is_none());
     assert!(
@@ -263,6 +269,7 @@ async fn codex_auth_desk_flows_handle_chatgpt_device_api_key_cancel_logout_and_m
             &prog,
             None,
             None,
+            &[],
             CodexMcpOauthRequest {
                 server: "notion".into(),
                 cwd: None,
@@ -279,6 +286,7 @@ async fn codex_auth_desk_flows_handle_chatgpt_device_api_key_cancel_logout_and_m
             &prog,
             None,
             None,
+            &[],
             CodexMcpOauthRequest {
                 server: "linear".into(),
                 cwd: Some(dir.path().to_string_lossy().into_owned()),
@@ -346,7 +354,7 @@ fn shadow_home_isolates_private_files_links_shared_state_and_keeps_busy_locks() 
         std::fs::symlink_metadata(shadow.join("config.toml"))
             .unwrap()
             .file_type()
-            .is_symlink()
+            .is_file()
     );
     assert!(
         !std::fs::symlink_metadata(&busy_locks)
@@ -540,7 +548,6 @@ done"#,
         assert!(matches!(err, CoreError::EngineUnavailable(_)), "{m}: {err}");
     }
 }
-
 #[cfg(unix)]
 #[tokio::test]
 async fn status_resets_to_idle_on_external_logout_and_clears_stale_plan_on_api_key() {
@@ -553,13 +560,13 @@ async fn status_resets_to_idle_on_external_logout_and_clears_stale_plan_on_api_k
     let changed = Arc::new(Notify::new());
     let changed_hook = Arc::clone(&changed);
     desk.set_on_changed(Arc::new(move || changed_hook.notify_one()));
-
     std::fs::write(&mode, "chatgpt_complete").unwrap();
     desk.start(
         "codex",
         &prog,
         None,
         None,
+        &[],
         CodexAuthStartRequest {
             method: CodexAuthMethod::Chatgpt,
             api_key: None,
@@ -570,22 +577,19 @@ async fn status_resets_to_idle_on_external_logout_and_clears_stale_plan_on_api_k
     tokio::time::timeout(std::time::Duration::from_secs(5), changed.notified())
         .await
         .unwrap();
-
-    let signed_in = desk.status("codex", &prog, None, None).await;
+    let signed_in = desk.status("codex", &prog, None, None, &[]).await;
     assert_eq!(signed_in.phase, CodexAuthPhase::Succeeded);
     assert_eq!(signed_in.account.as_deref(), Some("ada@example.com"));
     assert_eq!(signed_in.plan.as_deref(), Some("pro"));
-
     // External switch to API key clears stale ChatGPT plan.
     std::fs::write(&state, "apiKey").unwrap();
-    let api_status = desk.status("codex", &prog, None, None).await;
+    let api_status = desk.status("codex", &prog, None, None, &[]).await;
     assert_eq!(api_status.phase, CodexAuthPhase::Succeeded);
     assert_eq!(api_status.account.as_deref(), Some("API key"));
     assert_eq!(api_status.plan, None);
-
     // External CLI logout resets Succeeded -> Idle with cleared account & plan.
     std::fs::write(&state, "none").unwrap();
-    let logged_out = desk.status("codex", &prog, None, None).await;
+    let logged_out = desk.status("codex", &prog, None, None, &[]).await;
     assert_eq!(logged_out.phase, CodexAuthPhase::Idle);
     assert_eq!(logged_out.account, None);
     assert_eq!(logged_out.plan, None);

@@ -19,6 +19,7 @@ import { ModelPickerTrigger } from "../models/ModelPicker";
 const engine = (id: string, name: string, patch: Partial<EngineStatus> = {}) =>
   ({ id, name, installed: true, auth: "logged_in", capabilities: { managed: true }, ...patch }) as EngineStatus;
 const catalog = (engineId: string): EngineModels => ({
+  favorites: [],
   engine: engineId, source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [{ id: engineId === "claude" ? "opus" : "small", label: engineId === "claude" ? "Opus 5.5" : "Small model",
     description: null, is_default: true, custom: false, options: [] }],

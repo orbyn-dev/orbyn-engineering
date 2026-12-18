@@ -4,20 +4,34 @@
 //! device-local skills native discovery also sees. A skill's identity is the
 //! library's revision plus its dirty flag.
 
-use std::collections::BTreeSet;
-use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use orbyn_contracts::{SkillDelivery, SkillPackStatus, SkillProfile, SkillSummary};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::error::{CoreError, Result};
 use crate::project::workspace::{Workspace, native_skills_available};
 use crate::redaction::Redactor;
 use crate::store::Store;
 use crate::tools::local_skills::{LocalSkill, LocalSkillWrite, LocalSkills};
-use crate::util::canonicalize;
+use crate::tools::skills_index::{SkillIndex, SkillIndexStore, SkillOrigin, discovery, search_all};
+use crate::tools::skills_pin::SkillPinStore;
+use crate::tools::skills_refresh::{
+    SkillLibraryRefresh, SkillLibraryRefreshOutcome, SkillLibraryStore,
+};
+
+mod inventory;
+mod load;
+mod pins;
+mod readiness;
+mod runtime;
+mod selection;
+
+pub use runtime::*;
+
+use selection::SelectionState;
 
 pub const DEFAULT_PROFILE: &str = "default";
 
@@ -44,17 +58,25 @@ pub struct SkillService {
     /// The device-local skills an approved Crew proposal wrote (local_skills), outside
     /// the library so they never change its revision or dirty flag.
     local: LocalSkills,
+    /// The metadata index of both sources, built once and reused across agents.
+    index: SkillIndexStore,
+    /// Per-attempt pinned inventories, by run id.
+    pins: SkillPinStore,
+    /// The last inventory each thread saw, for one revision-change notice.
+    inventory_seen: Mutex<HashMap<String, SeenInventory>>,
+    /// Per-attempt optional-discovery state and search purpose; removed when the pin ends.
+    selection: Mutex<SelectionState>,
+    /// Published skill library revisions; when empty the workspace library is used.
+    revisions: Arc<SkillLibraryStore>,
+    /// Cached F1 closure diagnostics per `(library_root, inventory_digest)`.
+    closure_cache: readiness::ClosureCache,
 }
 
-#[derive(Deserialize)]
-struct Catalog {
-    skills: Vec<CatalogSkill>,
-}
-
-#[derive(Deserialize)]
-struct CatalogSkill {
-    name: String,
-    category: String,
+#[derive(Clone, Debug)]
+struct SeenInventory {
+    digest: String,
+    complete: bool,
+    entries: BTreeMap<String, String>,
 }
 
 /// Reads `name` and `description` from the leading `---` block of a SKILL.md.
@@ -103,40 +125,51 @@ pub fn route_is_native(supported: &[SkillDelivery], links_ok: bool) -> bool {
 impl SkillService {
     pub fn new(store: Arc<Store>, workspace: Arc<Workspace>, data_dir: PathBuf) -> Self {
         let local = LocalSkills::new(&data_dir, store.clone());
+        let revisions = workspace.skill_library();
         Self {
             store,
             workspace,
             local,
+            index: SkillIndexStore::new(),
+            pins: SkillPinStore::new(),
+            inventory_seen: Mutex::new(HashMap::new()),
+            selection: Mutex::new(HashMap::new()),
+            revisions,
+            closure_cache: readiness::ClosureCache::default(),
         }
     }
 
+    /// Fetch, validate and publish a pinned skill library revision. New assignments read
+    /// the published revision; existing pins keep reading the generation they started on.
+    pub async fn refresh_library(
+        &self,
+        request: SkillLibraryRefresh,
+    ) -> Result<SkillLibraryRefreshOutcome> {
+        self.revisions.refresh(request).await
+    }
+
+    /// The current validated index snapshot, built outside the chat render path.
+    fn index(&self) -> Result<Arc<SkillIndex>> {
+        let root = self.library_root()?;
+        self.index.snapshot(root.as_deref(), &self.local)
+    }
+
     pub fn catalog(&self) -> Result<Vec<LibrarySkill>> {
-        let root = match self.workspace.root() {
-            Ok(root) => root,
-            Err(CoreError::WorkspaceRequired) => return Ok(Vec::new()),
-            Err(error) => return Err(error),
-        };
-        let skills = root.join("skills");
-        let catalog: Catalog =
-            serde_json::from_slice(&std::fs::read(skills.join("catalog.json"))?)?;
-        Ok(catalog
-            .skills
-            .into_iter()
-            .filter_map(|entry| {
-                let text =
-                    std::fs::read_to_string(skills.join(&entry.name).join("SKILL.md")).ok()?;
-                let (name, description) = parse_frontmatter(&text)?;
-                (name == entry.name).then_some(LibrarySkill {
-                    name,
-                    category: entry.category,
-                    description,
-                })
+        let index = self.index()?;
+        Ok(index
+            .entries
+            .iter()
+            .filter(|entry| entry.origin == SkillOrigin::Library)
+            .map(|entry| LibrarySkill {
+                name: entry.name.clone(),
+                category: entry.category.clone().unwrap_or_default(),
+                description: entry.description.clone(),
             })
             .collect())
     }
 
     pub async fn status(&self) -> Result<SkillPackStatus> {
-        let Ok(root) = self.workspace.root() else {
+        let Ok(Some(root)) = self.library_root() else {
             return Ok(SkillPackStatus {
                 version: String::new(),
                 digest: String::new(),
@@ -145,7 +178,10 @@ impl SkillService {
                 skills: Vec::new(),
             });
         };
-        let (revision, dirty) = self.workspace.identity().await?;
+        let (revision, dirty) = match self.revisions.current() {
+            Some(current) => (current.revision, false),
+            None => self.workspace.identity().await?,
+        };
         let skills = self.catalog()?;
         let enabled = default_selection(&skills);
         let short: String = revision.chars().take(12).collect();
@@ -186,23 +222,22 @@ impl SkillService {
                 Ok(default_selection(&self.catalog()?).into_iter().collect())
             }
             Some(id) => {
-                let mut profile = self
+                let profile = self
                     .store
                     .profile(id)?
                     .ok_or_else(|| CoreError::NotFound("skill profile".into()))?;
-                // Saved profiles may outlive a library refresh. Preserve the user's
-                // ordering and never resurrect a removed name via a local skill.
-                let catalog = self.catalog()?;
-                profile
-                    .skills
-                    .retain(|name| catalog.iter().any(|entry| entry.name == *name));
+                // Saved profiles may outlive a library refresh. Preserve the user's full
+                // selection in order rather than silently dropping a removed name: a required
+                // pin names it as missing, a plain pin pins what resolved, and a load of the
+                // missing name is refused. A limited route never merges a local skill, so a
+                // removed library name can never be resurrected by one.
                 Ok(profile.skills)
             }
         }
     }
 
     pub fn route(&self, supported: &[SkillDelivery], profile: Option<&str>) -> Result<SkillRoute> {
-        let root = self.workspace.root()?;
+        let root = self.library_root()?.ok_or(CoreError::WorkspaceRequired)?;
         Ok(SkillRoute {
             native: route_is_native(supported, native_skills_available(&root)),
             selection: self.selection(profile)?,
@@ -227,11 +262,8 @@ impl SkillService {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        let library: BTreeSet<String> = self
-            .catalog()?
-            .into_iter()
-            .map(|skill| skill.name)
-            .collect();
+        let index = self.index()?;
+        let library: BTreeSet<String> = index.library_names().iter().cloned().collect();
         let skills = match self.local.list() {
             Ok(skills) => skills,
             Err(error) => {
@@ -270,26 +302,20 @@ impl SkillService {
         if route.limited {
             return Ok(names);
         }
-        // A name the library holds is the library's: when the default selection leaves it out (a specialist
-        // category), a local skill of that name must not switch it back on, because `skill_load` serves the library copy.
-        let library: BTreeSet<String> = self
-            .catalog()?
-            .into_iter()
-            .map(|skill| skill.name)
+        // The index already excludes a device skill whose name the library lists,
+        // whether or not that library entry could be read in this scan.
+        let index = self.index()?;
+        let seen: HashSet<&str> = names.iter().map(String::as_str).collect();
+        let local: Vec<String> = index
+            .entries
+            .iter()
+            .filter(|entry| entry.origin == SkillOrigin::Device)
+            .filter(|entry| {
+                !seen.contains(entry.name.as_str()) && !index.library_listed(&entry.name)
+            })
+            .map(|entry| entry.name.clone())
             .collect();
-        match self.local.list() {
-            Ok(skills) => {
-                let local: Vec<String> = skills
-                    .into_iter()
-                    .map(|skill| skill.name)
-                    .filter(|name| !names.contains(name) && !library.contains(name))
-                    .collect();
-                names.extend(local);
-            }
-            Err(error) => {
-                tracing::warn!(%error, "the skills-local area could not be read; serving the library selection");
-            }
-        }
+        names.extend(local);
         Ok(names)
     }
 
@@ -298,11 +324,7 @@ impl SkillService {
     /// maps its `Refused` errors to its own answer. A name the shared library holds is
     /// reserved, so a local skill never shadows one in `skill_load`.
     pub fn write_local_skill(&self, write: LocalSkillWrite) -> Result<LocalSkill> {
-        let reserved: Vec<String> = self
-            .catalog()?
-            .into_iter()
-            .map(|skill| skill.name)
-            .collect();
+        let reserved: Vec<String> = self.index()?.library_names().to_vec();
         self.local.write(write, &reserved)
     }
 
@@ -313,127 +335,207 @@ impl SkillService {
     }
 
     pub fn search(&self, query: &str, allowed: &[String]) -> Result<Vec<Value>> {
-        let terms: Vec<String> = query
-            .to_lowercase()
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
-        let catalog = self.catalog()?;
-        // The shared library wins a name it holds: a local skill of the same name is not
-        // listed a second time and is never the one an engine reads. A damaged local area
-        // never fails the search: it is logged and the library results are returned.
-        let local: Vec<LocalSkill> = match self.local.list() {
-            Ok(skills) => skills
-                .into_iter()
-                .filter(|skill| allowed.contains(&skill.name))
-                .filter(|skill| !catalog.iter().any(|library| library.name == skill.name))
-                .collect(),
-            Err(error) => {
-                tracing::warn!(%error, "the skills-local area could not be read; searching the library only");
-                Vec::new()
-            }
-        };
-        let mut found: Vec<Value> = catalog
-            .iter()
-            .filter(|skill| allowed.contains(&skill.name))
-            .filter(|skill| {
-                let text = format!("{} {}", skill.name, skill.description).to_lowercase();
-                terms.iter().all(|term| text.contains(term))
-            })
-            .map(|skill| json!({ "name": skill.name, "description": skill.description }))
-            .collect();
-        found.extend(
-            local
-                .into_iter()
-                .filter(|skill| {
-                    let text = format!("{} {}", skill.name, skill.description).to_lowercase();
-                    terms.iter().all(|term| text.contains(term))
-                })
-                .map(|skill| json!({ "name": skill.name, "description": skill.description })),
-        );
-        Ok(found)
+        let index = self.index()?;
+        Ok(search_all(&index.discovery_skills(), allowed, query))
     }
 
-    /// Record only bytes actually served through the authenticated MCP binding.
-    /// Native discovery and search have no such proof.
-    pub(super) async fn load_for_run(
+    /// One ranked, paginated discovery page within the optional catalog budget. The
+    /// result carries identity (origin, path, digests), the match total, the next offset
+    /// for entries the budget left out, and whether the inventory is complete.
+    pub fn discover(
+        &self,
+        query: &str,
+        allowed: &[String],
+        offset: usize,
+        limit: usize,
+    ) -> Result<Value> {
+        let index = self.index()?;
+        Ok(discovery(
+            &index.discovery_skills(),
+            allowed,
+            query,
+            offset,
+            limit,
+            index.complete,
+        ))
+    }
+
+    /// The allowed names for a thread's current policy, from the current index.
+    /// A removed/changed profile resolves to an empty set (fail closed).
+    fn current_allowed(&self, profile: Option<&str>, index: &SkillIndex) -> Vec<String> {
+        match profile {
+            None | Some(DEFAULT_PROFILE) => {
+                let library: Vec<LibrarySkill> = index
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.origin == SkillOrigin::Library)
+                    .map(|entry| LibrarySkill {
+                        name: entry.name.clone(),
+                        category: entry.category.clone().unwrap_or_default(),
+                        description: entry.description.clone(),
+                    })
+                    .collect();
+                let default_set = default_selection(&library);
+                let mut allowed: Vec<String> = default_set.iter().cloned().collect();
+                for entry in index
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.origin == SkillOrigin::Device)
+                {
+                    if !default_set.contains(&entry.name) && !index.library_listed(&entry.name) {
+                        allowed.push(entry.name.clone());
+                    }
+                }
+                allowed
+            }
+            Some(id) => self.selection(Some(id)).unwrap_or_default(),
+        }
+    }
+
+    /// Diff the current inventory against the last one this thread saw. The first call
+    /// records a baseline; later calls return one small metadata-only change event when
+    /// the inventory or its completeness changed. Never includes file content.
+    pub fn note_inventory_change(&self, thread_id: &str) -> Option<Value> {
+        let index = self.index().ok()?;
+        let entries: BTreeMap<String, String> = index
+            .entries
+            .iter()
+            .map(|entry| {
+                let mut value = format!("{}|{}", entry.body_digest, entry.description_digest);
+                for file in &entry.referenced_files {
+                    value.push('|');
+                    value.push_str(&file.relative_path);
+                    value.push('=');
+                    value.push_str(&file.digest);
+                }
+                (entry.identity(), value)
+            })
+            .collect();
+        let digest = index.inventory_digest();
+        let mut seen = self
+            .inventory_seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(previous) = seen.get(thread_id).cloned() else {
+            seen.insert(
+                thread_id.to_owned(),
+                SeenInventory {
+                    digest,
+                    complete: index.complete,
+                    entries,
+                },
+            );
+            return None;
+        };
+        if previous.digest == digest && previous.complete == index.complete {
+            return None;
+        }
+        let added: Vec<String> = entries
+            .keys()
+            .filter(|name| !previous.entries.contains_key(*name))
+            .cloned()
+            .collect();
+        let removed: Vec<String> = previous
+            .entries
+            .keys()
+            .filter(|name| !entries.contains_key(*name))
+            .cloned()
+            .collect();
+        let changed: Vec<String> = entries
+            .iter()
+            .filter(|(name, value)| previous.entries.get(*name).is_some_and(|old| old != *value))
+            .map(|(name, _)| name.clone())
+            .collect();
+        seen.insert(
+            thread_id.to_owned(),
+            SeenInventory {
+                digest,
+                complete: index.complete,
+                entries,
+            },
+        );
+        Some(inventory::inventory_change_value(
+            added,
+            removed,
+            changed,
+            index.complete,
+        ))
+    }
+
+    /// Ranked discovery for a running attempt: only the pinned inventory that is still
+    /// authorized and whose pinned revision still matches the current inventory is
+    /// listed. A removed or switched skill and a revoked choice are never offered.
+    pub fn search_for_run(
         &self,
         scope: &crate::governance::approvals::RunScope,
-        name: &str,
-        file: Option<&str>,
+        query: &str,
+        offset: usize,
+        limit: usize,
         allowed: &[String],
-    ) -> Result<String> {
-        if self.store.run(&scope.run_id)?.thread_id != scope.thread_id {
-            return Err(CoreError::RunClosed);
-        }
-        let before = self.workspace.identity().await.ok();
-        let (text, source) = self.read_skill(name, file, allowed)?;
-        let revision = match before {
-            Some((rev, false))
-                if source == "library"
-                    && self.workspace.identity().await.ok() == Some((rev.clone(), false))
-                    && matches!(rev.len(), 40 | 64)
-                    && rev.bytes().all(|b| b.is_ascii_hexdigit()) =>
-            {
-                Some(rev)
+    ) -> Result<Value> {
+        let pin = self.ensure_pin(&scope.run_id, allowed, false)?;
+        let index = self.index().ok();
+        let old_generation = pin.library_generation() != self.revisions.generation();
+        let current = match (&index, self.store.thread(&scope.thread_id).ok()) {
+            (Some(index), Some(thread)) => {
+                self.current_allowed(thread.skill_profile.as_deref(), index)
             }
-            _ => None,
+            _ => allowed.to_vec(),
         };
-        self.store.append_run_event(&scope.run_id, &orbyn_contracts::AgUiEvent::Custom {
-            name: if super::mcp::complete_skill(file, &text) {
-                "skill.loaded".into()
-            } else {
-                "skill.partial".into()
-            },
-            value: json!({"skill_id": name, "source": source,
-                "digest": crate::util::sha256_hex(super::mcp::capped(&text).as_bytes()), "library_revision": revision}),
-        })?;
-        Ok(text)
+        let current_set: HashSet<&str> = current.iter().map(String::as_str).collect();
+        let old_gen_root_exists = old_generation
+            && self
+                .library_root_for_generation(pin.library_generation())
+                .ok()
+                .flatten()
+                .is_some();
+        let mut skills = Vec::new();
+        for name in allowed {
+            let Some(pinned) = pin.get(name) else {
+                continue;
+            };
+            if !current_set.contains(name.as_str()) {
+                continue;
+            }
+            if old_generation && pinned.origin == SkillOrigin::Library {
+                // The current catalog may have removed the skill; a complete scan that no
+                // longer lists it revokes it for old attempts too. A changed body does not.
+                if let Some(index) = &index
+                    && index.complete
+                    && !index.library_listed(name)
+                {
+                    continue;
+                }
+                if old_gen_root_exists {
+                    skills.push(pinned.discovery());
+                }
+                continue;
+            }
+            let Some(index) = &index else {
+                continue;
+            };
+            if let Some(entry) = index.find(name)
+                && entry.origin == pinned.origin
+                && entry.body_digest == pinned.body_digest
+            {
+                skills.push(pinned.discovery());
+            }
+        }
+        let complete = pin.complete() && index.as_ref().is_some_and(|index| index.complete);
+        Ok(discovery(&skills, allowed, query, offset, limit, complete))
     }
 
-    /// Reads an allowed file without attributing it to an engine run.
-    pub fn load(&self, name: &str, file: Option<&str>, allowed: &[String]) -> Result<String> {
-        self.read_skill(name, file, allowed).map(|(text, _)| text)
-    }
-
-    /// Reads a file of an allowed skill. The resolved path must stay inside that
-    /// skill's folder, so neither `..` nor a symlink can reach anything else. A name the
-    /// shared library holds is read from the library; a local skill is only read when the
-    /// library does not hold that name.
-    fn read_skill(
-        &self,
-        name: &str,
-        file: Option<&str>,
-        allowed: &[String],
-    ) -> Result<(String, &'static str)> {
-        if !allowed.iter().any(|skill| skill == name)
-            || name.is_empty()
-            || name == "."
-            || name == ".."
-            || name.contains(['/', '\\', ':'])
-            || name.chars().any(char::is_control)
-        {
-            return Err(CoreError::NotFound(format!("skill {name}")));
+    /// The identity digest (SKILL.md body) for an allowed skill, from the index. Unlike
+    /// `load`, this reads no file content and never resolves a stale name to another
+    /// source.
+    pub fn indexed_body_digest(&self, name: &str, allowed: &[String]) -> Option<String> {
+        if !allowed.iter().any(|skill| skill == name) {
+            return None;
         }
-        let relative = Path::new(file.unwrap_or("SKILL.md"));
-        if !relative
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
-        {
-            return Err(CoreError::NotFound("skill file".into()));
-        }
-        let library_holds = self.catalog()?.iter().any(|skill| skill.name == name);
-        if !library_holds && self.local.contains(name) {
-            return self.local.read(name, file).map(|text| (text, "device"));
-        }
-        let root = canonicalize(&self.workspace.root()?.join("skills").join(name))
-            .map_err(|_| CoreError::NotFound(format!("skill {name}")))?;
-        let path = canonicalize(&root.join(relative))
-            .map_err(|_| CoreError::NotFound("skill file".into()))?;
-        if !path.starts_with(&root) {
-            return Err(CoreError::NotFound("skill file".into()));
-        }
-        Ok((crate::crew::skills::read_bounded(&path)?, "library"))
+        self.index()
+            .ok()?
+            .find(name)
+            .map(|entry| entry.body_digest.clone())
     }
 }
 

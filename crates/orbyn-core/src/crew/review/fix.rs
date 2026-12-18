@@ -318,6 +318,7 @@ impl Core {
                         kind: PausedKind::ReviewFix,
                         key: held_key,
                     }),
+                    protocol: crate::crew::start::ProtocolLaunch::Router,
                 },
             })
             .await;

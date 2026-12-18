@@ -1,4 +1,6 @@
+import { ChevronRight } from "lucide-react";
 import type { ModelUsage } from "../../api/types";
+import type { ReactNode } from "react";
 import { cacheHit, costPerMillion, engineShares, formatPercent, formatUsd } from "./usageModel";
 
 export function Segment<T extends string | number>({
@@ -36,6 +38,35 @@ export function Stat({ label, value, note }: { label: string; value: string; not
       <strong>{value}</strong>
       {note ? <small>{note}</small> : null}
     </div>
+  );
+}
+
+export type ReadingTone = "measured" | "estimated" | "reported" | "unknown" | "unavailable";
+
+export function ReadingTag({ tone, children }: { tone: ReadingTone; children: ReactNode }) {
+  return <span className={`usage-tag usage-tag-${tone}`}>{children}</span>;
+}
+
+export function UsageDisclosure({
+  summary,
+  meta,
+  defaultOpen,
+  children,
+}: {
+  summary: string;
+  meta?: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <details className="usage-disclosure" open={defaultOpen}>
+      <summary>
+        <ChevronRight size={14} strokeWidth={1.75} className="usage-disclosure-chevron" aria-hidden />
+        <span>{summary}</span>
+        {meta ? <small>{meta}</small> : null}
+      </summary>
+      <div className="usage-disclosure-body">{children}</div>
+    </details>
   );
 }
 

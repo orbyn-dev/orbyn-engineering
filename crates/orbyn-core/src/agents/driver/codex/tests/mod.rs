@@ -5,6 +5,7 @@ use protocol_and_sandbox::turn_spec;
 
 mod auth_and_runtime;
 mod background_and_errors;
+mod instance_env;
 mod parity_protocol;
 mod protocol_and_sandbox;
 mod usage_and_session;

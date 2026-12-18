@@ -1,5 +1,5 @@
 // DEVELOPMENT ONLY. The screens a pull request can name in its "Frames built" line, and how the mock app is driven to each one.
-import { workspaceFrames } from "./workspace.mjs";
+import { workspaceFrames } from "./workspace.mjs"; import { crewSelectionFrames } from "./crewSelectionFrames.mjs";
 // An id is the name of a screen (the design's frame id where the screen has one). Each entry says where to go and what to do there:
 //   route     the hash route to open ("#/pulls")
 //   scenario  the mock API's scenario (web/mock/api.ts); "default" when omitted
@@ -229,7 +229,7 @@ const chooseWatch = click("button", "Watch this step", { exact: true });
 const reviewWatch = click("button", "Review fix with Crew", { exact: true });
 const chooseCsv = { do: "select", label: "Plan step", value: "verify" };
 
-export const FRAMES = {
+export const FRAMES = { ...crewSelectionFrames,
   ...workspaceFrames,
   "crew-step-watch-setup": stepWatchFrame("setup", undefined, [chooseWatch, chooseCsv]),
   "crew-step-watch-checks-only": stepWatchFrame("checks-only", undefined, [chooseWatch]),

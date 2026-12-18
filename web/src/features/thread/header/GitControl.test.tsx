@@ -31,7 +31,7 @@ it("opening, typing and cancelling never start generation or Git effects", async
 
 it("blank text requests generation only on the explicit action and leaves manual recovery", async () => {
   const { user, action, dialog } = await open("Commit, push and create pull request");
-  expect(dialog.getByText(/Leave text blank to auto-generate/)).toBeVisible();
+  expect(dialog.getByText(/Leave blank to auto-generate/)).toBeVisible();
   await user.click(dialog.getByRole("button", { name: "Commit, push and create pull request" }));
   expect(action).toHaveBeenCalledExactlyOnceWith("writing", { commit_message: "", push: true, pull_request: { title: "", body: "" } });
   expect(await dialog.findByRole("alert")).toHaveTextContent("Generation unavailable");

@@ -26,6 +26,13 @@ import {
 
 const COMPUTER_USE_ID = "computer_use";
 const STREAMING_VOICE_ID = "streaming_voice";
+export const PLUGINS_UPDATED_EVENT = "orbyn:plugins-updated";
+
+function notifyPluginsUpdated(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(PLUGINS_UPDATED_EVENT));
+  }
+}
 
 export interface PluginsState {
   overview: PluginsOverview | null;
@@ -46,7 +53,8 @@ export interface PluginsState {
   loadComputerDetails(historyParams?: { thread_id?: string; limit?: number }): Promise<void>;
   upsertGrant(req: UpsertAppConsentGrantRequest): Promise<AppConsentGrant | null>;
   revokeGrant(appId: string): Promise<boolean>;
-  loadVoiceStatus(): Promise<VoiceStatus | null>;
+  /** Latest call resolves to the status or null on failure; a superseded call resolves undefined. */
+  loadVoiceStatus(): Promise<VoiceStatus | null | undefined>;
   openPermissionPane(pane: PermissionPane): Promise<boolean>;
   startPermissionPoll(panes?: PermissionPane[]): Promise<PermissionsGuideStatus | null>;
   stopPermissionPoll(): Promise<void>;
@@ -246,6 +254,9 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
         const nextVoice = id === STREAMING_VOICE_ID ? applyVoiceOptimistic(state.overview.voice, updated.enabled, config) : null;
         return { savingIds, ...applyScopedUpdate(state, id, updated, nextComputer, nextVoice) };
       });
+      if (id === COMPUTER_USE_ID || id === STREAMING_VOICE_ID) {
+        notifyPluginsUpdated();
+      }
       return updated;
     } catch (failure: unknown) {
       if (rSeq !== resetSeq || toggleSeq !== toggleSeqById.get(id)) return null;
@@ -288,6 +299,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
           ? { ...state.voiceStatus, engine: saved.engine, ready: saved.enabled && state.voiceStatus.model_installed }
           : null,
       }));
+      notifyPluginsUpdated();
       return saved;
     } catch (failure: unknown) {
       if (rSeq !== resetSeq || saveSeq !== voiceSaveSeq) return null;
@@ -312,6 +324,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
           ? { ...state.overview, computer_use: saved, plugins: updatePluginList(state.overview.plugins, COMPUTER_USE_ID, { enabled: saved.enabled }) }
           : null,
       }));
+      notifyPluginsUpdated();
       return saved;
     } catch (failure: unknown) {
       if (rSeq !== resetSeq || saveSeq !== computerSaveSeq) return null;
@@ -389,11 +402,12 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     set({ voiceStatusError: null });
     try {
       const voiceStatus = await api.voiceStatus();
-      if (rSeq !== resetSeq || seq !== voiceStatusSeq) return get().voiceStatus;
+      // A newer check owns the status; a superseded one never reports a failure or overwrites it.
+      if (rSeq !== resetSeq || seq !== voiceStatusSeq) return undefined;
       set({ voiceStatus, voiceStatusError: null });
       return voiceStatus;
     } catch (failure: unknown) {
-      if (rSeq !== resetSeq || seq !== voiceStatusSeq) return null;
+      if (rSeq !== resetSeq || seq !== voiceStatusSeq) return undefined;
       set({ voiceStatusError: toFailure(failure) });
       return null;
     }

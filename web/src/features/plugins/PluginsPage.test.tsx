@@ -37,9 +37,10 @@ describe("PluginsPage Hub", () => {
     }
 
     const beta = screen.getByRole("region", { name: "Beta" });
+    expect(within(beta).getByRole("heading", { name: "Beta" })).toBeVisible();
     expect(within(beta).getByRole("heading", { name: "Computer Use" })).toBeVisible();
     expect(within(beta).getByRole("heading", { name: "Labs" })).toBeVisible();
-    expect(within(beta).getAllByText("Beta").length).toBeGreaterThanOrEqual(2);
+    expect(within(beta).getAllByText("Beta")).toHaveLength(1);
     expect(within(beta).getByRole("switch", { name: "Enable Computer Use" })).not.toBeChecked();
 
     const installed = screen.getByRole("region", { name: "Installed & External" });
@@ -134,12 +135,32 @@ describe("PluginsPage Hub", () => {
     render(<PluginsPage />);
 
     const alert = await screen.findByRole("alert");
+    expect(alert).toHaveAttribute("data-plugins-error", "overview");
     expect(alert).toHaveTextContent("Plugins service temporarily down.");
     expect(screen.queryByText("No matching plugins")).toBeNull();
 
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("region", { name: "Built-in" })).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows the service message with Retry on a plugin detail page when the overview fails", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "#/plugins/snap_shot";
+    mock.fail("/api/plugins", 1, 500, "plugins_unavailable", "Couldn't load plugins. The plugin service did not answer.");
+
+    render(<PluginsPage plugin="snap_shot" />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveAttribute("data-plugins-error", "detail");
+    expect(alert).toHaveTextContent("Couldn't load plugins. The plugin service did not answer.");
+    expect(screen.getByRole("heading", { name: "Snap Shot" })).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Enable Snap Shot" })).toBeDisabled();
+    expect(screen.queryByText("Plugin not found")).toBeNull();
+
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("heading", { name: "Snap Shot" })).toBeVisible();
   });
 
   it("opens Add plugin dialog and shows calm not-found state for unknown IDs", async () => {

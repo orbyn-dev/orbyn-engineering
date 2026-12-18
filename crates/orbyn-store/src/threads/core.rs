@@ -1,6 +1,8 @@
 //! Thread creation, lookup, family traversal, deletion, and event reads.
 
-use orbyn_contracts::{Project, Run, Thread, ThreadEvent, ThreadFamily, ThreadLifecycle, Worktree};
+use orbyn_contracts::{
+    AgUiEvent, Project, Run, Thread, ThreadEvent, ThreadFamily, ThreadLifecycle, Worktree,
+};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use super::lifecycle::thread_family_ids;
@@ -284,6 +286,58 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The newest `limit` events of a thread in `seq` order, oldest first.
+    pub fn thread_event_tail(&self, thread_id: &str, limit: u32) -> Result<Vec<ThreadEvent>> {
+        let conn = self.reader();
+        let mut statement = conn.prepare_cached(
+            "SELECT thread_id, seq, run_id, ts, event FROM (
+                 SELECT thread_id, seq, run_id, ts, event FROM thread_events
+                 WHERE thread_id = ?1 ORDER BY seq DESC LIMIT ?2)
+             ORDER BY seq",
+        )?;
+        let rows = statement.query_map(params![thread_id, limit], event_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Tool-call events of one thread, bounded and oldest first. Rows whose stored event JSON is
+    /// malformed are skipped so one damaged row cannot hide the rest of the thread's tool calls.
+    pub fn thread_tool_events(&self, thread_id: &str, limit: u32) -> Result<Vec<ThreadEvent>> {
+        let limit = limit.clamp(1, 2_000);
+        let conn = self.reader();
+        let mut statement = conn.prepare_cached(
+            "SELECT thread_id, seq, run_id, ts, event FROM (
+                 SELECT thread_id, seq, run_id, ts, event FROM thread_events
+                 WHERE thread_id = ?1 AND json_valid(event)
+                   AND json_extract(event, '$.type') IN
+                       ('TOOL_CALL_START', 'TOOL_CALL_ARGS', 'TOOL_CALL_RESULT')
+                 ORDER BY seq DESC LIMIT ?2)
+             ORDER BY seq",
+        )?;
+        let rows = statement.query_map(params![thread_id, limit], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })?;
+        let mut events = Vec::new();
+        for row in rows {
+            let (thread_id, seq, run_id, ts, raw) = row?;
+            if let Ok(event) = serde_json::from_str::<AgUiEvent>(&raw) {
+                events.push(ThreadEvent {
+                    thread_id,
+                    seq,
+                    run_id,
+                    ts,
+                    event,
+                });
+            }
+        }
+        Ok(events)
+    }
+
     /// The newest custom event called `name`, with its time, for one thread or, with
     /// `thread_id` unset, across the most recently active ones. `engine` narrows it to
     /// events whose value names that engine. Each thread is read from its newest event
@@ -341,6 +395,26 @@ impl Store {
             [thread_id],
             |row| row.get(0),
         )?)
+    }
+
+    /// The sequence number of the newest custom event called `name` on one thread,
+    /// within the same bounded newest-events scan `latest_custom_event` uses. Used to
+    /// order a context-injection record against a later compaction without comparing
+    /// timestamps.
+    pub fn latest_custom_event_seq(&self, thread_id: &str, name: &str) -> Result<Option<i64>> {
+        let conn = self.reader();
+        let seq: Option<i64> = conn
+            .query_row(
+                "SELECT seq FROM (
+                     SELECT seq, event FROM thread_events
+                     WHERE thread_id = ?1 ORDER BY seq DESC LIMIT ?3)
+                 WHERE json_extract(event, '$.name') = ?2
+                 ORDER BY seq DESC LIMIT 1",
+                params![thread_id, name, LATEST_EVENT_SCAN],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(seq)
     }
 }
 

@@ -258,6 +258,7 @@ async fn a_named_kiro_instance_enforces_autopilot_off_on_start_and_readvert() {
         options: BTreeMap::new(),
         resume: None,
         mcp_url: None,
+        server_url: None,
         run_dir: dir.path().join("run"),
         confine: None,
         crew_task: None,
@@ -371,7 +372,15 @@ fn compaction_updates_and_summary_chunks_map_without_assistant_text() {
         "compactionId": "c1",
         "status": "completed",
         "afterTokens": 900,
-        "_meta": { "trigger": "manual" }
+        // Captured ACP shape: before/after tokens are top-level; `_meta` is provider metadata.
+        // Counts placed in `_meta` (or in the other provider bags) are not covered-history data.
+        "_meta": {
+            "trigger": "manual",
+            "coveredItems": 99,
+            "coveredTokens": 1234,
+            "beforeTokens": 1,
+            "afterTokens": 2
+        }
     }));
     assert!(matches!(
         completed.as_slice(),
@@ -380,6 +389,9 @@ fn compaction_updates_and_summary_chunks_map_without_assistant_text() {
                 && value["trigger"] == "manual"
                 && value["afterTokens"] == 900
                 && value["summary"] == "Part 1. Part 2."
+                && value.get("coveredItems").is_none()
+                && value.get("coveredTokens").is_none()
+                && value.get("beforeTokens").is_none()
     ));
     assert!(
         mapper

@@ -305,8 +305,10 @@ The callable set for a run is computed per call, from the binding:
 
 - **Lead and ordinary threads:** the `orbyn_*` tools (the same set `tools/list` shows) except the ones listed under "Not in a script".
 - **Crew worker:** only what `crew::workers::allowed` permits: its preview tabs, worktree and environment
-  tools, its own attachments, and the three Code Mode tools. Each of the three is one explicit entry in the
-  list, never a prefix rule. The list is checked when the worker calls the tool and again on every inner call
+  tools, its own attachments, the three Code Mode tools, and its F5/K9 restore tools (`crew_restore_plan`,
+  `crew_context_candidates`, `crew_restore_context`). Each is one explicit entry in the list, never a prefix
+  rule. The restore tools act only on the caller's own thread/plan/episode; a worker/channel-bot Code Mode
+  script reaches the same Crew handler, while a lead or other script is refused even by name. The list is checked when the worker calls the tool and again on every inner call
   by `refuse_for_crew_worker` inside `call_orbyn_tool`, so a script cannot reach past it by naming a tool it
   was not shown. `orbyn_code_search` and `orbyn_code_describe` never list or declare a tool the worker may
   not call, and their descriptions, signatures and declarations never name one (a name found in a string says
@@ -326,8 +328,9 @@ The callable set for a run is computed per call, from the binding:
   [`crew/tests/code_mode.rs::an_attachment_tool_in_a_workers_script_stays_on_its_own_thread`](../crates/orbyn-core/src/crew/tests/code_mode/mod.rs).
 - **Not in a script, ever:** `approve`, the three Code Mode tools, and anything that reads or answers the
   approval queue as the person.
-- **Not in a script in v1 (a v2 item):** `crew_*`, `computer_*`, `skill_load` and `skill_search`. Each
-  needs its own gate path first.
+- **Not in a script in v1 (a v2 item):** other `crew_*` tools (delegation, route/start, board/bus, review/merge,
+  findings and counterexamples), `computer_*`, `skill_load` and `skill_search`; only the worker restore tools
+  above are Crew exceptions. Each remaining tool needs its own gate path first.
 
 A tool added later is refused to a worker by default; the existing exceptions are the `orbyn_preview_*`
 prefix, the bus tools and `crew_finding`. A worker's direct calls are filtered by `crew::workers::ALLOWED`

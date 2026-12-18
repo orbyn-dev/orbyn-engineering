@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { captureFocusReturn } from "../../ui/focusReturn";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
-import { isBotTab, isDynamicTab, isFileTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
+import { isBotTab, isDynamicTab, isFileTab, isSessionTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
 import { Button, IconButton } from "../../ui/controls";
 import type { ActivitySections } from "./activity/ActivityPanel";
 import { PanelBody } from "./PanelBody";
@@ -59,6 +59,7 @@ export function PanelHost({
   maximized,
   botTabMeta,
   renderBotTab,
+  renderSessionPanel,
   activitySections,
   onToggleMaximize,
   onReturn,
@@ -71,6 +72,7 @@ export function PanelHost({
   maximized: boolean;
   botTabMeta?: (botId: string) => { label: string; icon: ReactNode } | null;
   renderBotTab?: (botId: string) => ReactNode;
+  renderSessionPanel?: () => ReactNode;
   activitySections?: ActivitySections;
   onToggleMaximize(): void;
   onReturn(): void;
@@ -99,7 +101,8 @@ export function PanelHost({
         const row = checkout.data.worktrees.find((entry) => entry.id === file.worktreeId);
         return !!row && row.read_only_reason !== "missing" && threadPathOf(row.path, thread.cwd, file.path) !== null;
       }
-      return isDynamicTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "crew" || crewPreview));
+      if (isDynamicTab(id)) return !isSessionTab(id) || crewPreview;
+      return !closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "crew" || crewPreview);
     }),
     [order, closedTabs, devicesShown, crewPreview, checkout, thread.project_id, thread.cwd],
   );
@@ -546,8 +549,10 @@ export function PanelHost({
               <span>Files open again as soon as it is back.</span>
             ) : isBotTab(tab) ? (
               <span>Bot sessions open again as soon as it is back.</span>
-            ) : WAITING_LINE[tab] ? (
-              <span>{WAITING_LINE[tab]}</span>
+            ) : isSessionTab(tab) ? (
+              <span>Session shows again as soon as it is back.</span>
+            ) : WAITING_LINE[tab as BuiltinTab] ? (
+              <span>{WAITING_LINE[tab as BuiltinTab]}</span>
             ) : null}
           </div>
         ) : (
@@ -556,6 +561,7 @@ export function PanelHost({
               tab={tab}
               thread={thread}
               renderBotTab={renderBotTab}
+              renderSessionPanel={renderSessionPanel}
               activitySections={activitySections}
               repoName={target?.kind === "thread" && target.repoId !== undefined ? threadRepos?.find((repo) => repo.repo_id === target.repoId)?.name : undefined}
               onCloseTab={closeWithFocus}

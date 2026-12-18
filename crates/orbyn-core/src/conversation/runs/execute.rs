@@ -126,24 +126,23 @@ impl RunManager {
         let mut limit = None;
         let mut failure_note = None;
         let mut prepare_failure = |message: String, code: Option<&'static str>| {
-            let sign_in = self.engines.driver(&scope.engine).ok();
-            let sign_in = sign_in.as_ref().and_then(|driver| driver.sign_in_command());
-            let sign_in = sign_in.as_deref();
-            let sign_in_required = diagnostics::is_sign_in_failure(&message);
-            if code.is_some() || sign_in_required {
-                let mut note = serde_json::Map::new();
-                if let Some(code) = code {
-                    note.insert("code".into(), code.into());
-                }
-                if sign_in_required {
-                    note.insert("command".into(), json!(sign_in));
-                }
-                failure_note = Some(Value::Object(note));
-            }
+            let sign_in = self
+                .engines
+                .driver(&scope.engine)
+                .ok()
+                .and_then(|driver| driver.sign_in_command());
             if let Some(resets_at) = self.limit_of(&scope.run_id, &message) {
                 limit = Some((message.clone(), resets_at));
             }
-            diagnostics::failure_message(&message, sign_in)
+            let (formatted, note) = build_failure_output(
+                &message,
+                code,
+                &scope.engine,
+                &scope.family,
+                sign_in.as_deref(),
+            );
+            failure_note = note;
+            formatted
         };
         let (state, message) = match outcome {
             EngineOutcome::Completed => (RunState::Completed, None),
@@ -193,6 +192,9 @@ impl RunManager {
     }
 
     async fn try_warm_next(self: &Arc<Self>, thread_id: &str, after_run: String) -> Result<()> {
+        // K8-a: prewarming deliberately assembles no context and records no context.injection.
+        // Scope hints are resolved and recorded at the adopting run's actual start (turn/start.rs),
+        // so a warm process never pins an older instruction scope than the turn that uses it.
         // Off unless asked for: Claude runs SessionStart hooks and starts MCP servers
         // as soon as it launches, so a process never adopted would run them for nothing.
         let wanted =
@@ -218,6 +220,13 @@ impl RunManager {
             return Ok(());
         }
         let root = self.workspace.root()?;
+        let library = if Path::new(&thread.cwd) == root {
+            root.clone()
+        } else {
+            self.skills
+                .overlay_library()
+                .map_or_else(|| root.clone(), |(root, _)| root)
+        };
         let checkout = if Path::new(&thread.cwd) == root {
             root.clone()
         } else {
@@ -266,7 +275,7 @@ impl RunManager {
             run_id: String::new(),
             thread_id: thread.id.clone(),
             cwd: warm_start.0,
-            library: root,
+            library,
             // A warm process's folder is made when it starts, so it cannot hold this
             // run's copy; a run that needs the device-local skills starts fresh.
             local_skills: None,
@@ -281,12 +290,12 @@ impl RunManager {
             options: chosen.options,
             resume: self.store.engine_session(&thread.id)?,
             mcp_url: Some(url.clone()),
-            // Under the runs folder, so a confined worker cannot read the token file the
-            // process writes there, and a start-up sweep removes it if the core dies.
+            // Under the runs folder, so a confined worker cannot read the token file it writes.
             run_dir: self
                 .runs_dir
                 .join(format!("warm-{}", crate::util::new_id())),
             confine: None,
+            server_url: None,
             crew_task: None,
             result_schema: None,
             attachments: Vec::new(),
@@ -424,5 +433,93 @@ impl RunManager {
     }
 }
 
+fn build_failure_output(
+    message: &str,
+    code: Option<&'static str>,
+    engine: &str,
+    family: &str,
+    driver_sign_in: Option<&str>,
+) -> (String, Option<Value>) {
+    let bundled = diagnostics::is_bundled_engine(engine) || diagnostics::is_bundled_engine(family);
+    let sign_in = if bundled { None } else { driver_sign_in };
+    let sign_in_required = diagnostics::is_sign_in_failure(message);
+    let failure_note = if code.is_some() || sign_in_required {
+        let mut note = serde_json::Map::new();
+        if let Some(code) = code {
+            note.insert("code".into(), code.into());
+        }
+        if sign_in_required {
+            note.insert("command".into(), json!(sign_in));
+            note.insert("engine".into(), json!(engine));
+            note.insert("bundled".into(), json!(bundled));
+        }
+        Some(Value::Object(note))
+    } else {
+        None
+    };
+    let engine_hint = if bundled {
+        Some("deepseek")
+    } else {
+        Some(engine)
+    };
+    (
+        diagnostics::failure_message_for(message, sign_in, engine_hint),
+        failure_note,
+    )
+}
+
 #[cfg(test)]
 mod coordinator_mode_tests;
+
+#[cfg(test)]
+mod failure_note_tests {
+    use super::build_failure_output;
+    use serde_json::json;
+
+    #[test]
+    fn bundled_deepseek_sign_in_note_carries_engine_and_bundled_without_cli_command() {
+        let (msg, note) = build_failure_output(
+            "401 Unauthorized",
+            None,
+            "deepseek",
+            "deepseek",
+            Some("dsh login"),
+        );
+        assert_eq!(
+            msg,
+            crate::agents::driver::diagnostics::BUNDLED_DEEPSEEK_AUTH_MESSAGE
+        );
+        assert_eq!(
+            note,
+            Some(json!({
+                "command": null,
+                "engine": "deepseek",
+                "bundled": true,
+            }))
+        );
+    }
+
+    #[test]
+    fn external_cli_sign_in_note_preserves_command_and_non_bundled_flag() {
+        let (msg, note) = build_failure_output(
+            "Not logged in · Please run /login",
+            Some("engine_failed"),
+            "claude",
+            "claude",
+            Some("claude auth login"),
+        );
+        assert_eq!(
+            msg,
+            "This engine is not signed in. Run `claude auth login`, then try again."
+        );
+        assert_eq!(
+            note,
+            Some(json!({
+                "code": "engine_failed",
+                "command": "claude auth login",
+                "engine": "claude",
+                "bundled": false,
+            }))
+        );
+    }
+}

@@ -9,11 +9,10 @@ import { useApprovalQueue } from "./ApprovalQueue";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ConfirmDialog } from "../../../ui/Dialog";
-import { Menu } from "../../../ui/Menu";
-import { Presence } from "../../../ui/Presence";
 import { touchesOf } from "./approvalDetail";
 import { approvalFromContent } from "../../../product/timeline/projection";
 import { ViaAlways, ViaClosed, ViaContext, ViaDone, ViaFacts, useViaQueue, viaOf } from "../../codemode";
+import { ComputerConsentCard } from "../../computer";
 
 const outcome = {
   allowed: { icon: CircleCheck, label: "Approved" },
@@ -34,14 +33,13 @@ function securityWarningOf(detail: JsonValue): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-/** An approval as a work row: what it would do, then More, Always allow this command, Deny and Allow. */
+/** An approval as a work row: what it would do, then Cancel, Always allow this command, Deny and Allow. */
 export function ApprovalCard({ approval, minimapKey }: { approval: Approval; minimapKey?: string }) {
   const connection = useConnectionKind();
   const pending = useApprovalQueue();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [more, setMore] = useState<{ x: number; y: number } | null>(null);
   const timestampFormat = useUi((state) => state.timestampFormat);
   const putReceipt = useWorkspace((state) => state.putReceipt);
   const refreshApprovals = useWorkspace((state) => state.refreshApprovals);
@@ -92,6 +90,17 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const reaches = touchesOf(approval.detail).filter((touch) => touch.label === "Address" || touch.label === "Folder");
   const why = approval.summary && !targets.includes(approval.summary) ? approval.summary : null;
   const securityWarning = securityWarningOf(approval.detail);
+  if (approval.kind === "computer") {
+    const isQueued = Boolean(!decided && pending && pending.current !== approval.id);
+    return (
+      <ComputerConsentCard
+        approval={approval}
+        minimapKey={minimapKey}
+        queued={isQueued}
+        onShowQueued={pending ? () => pending.show(approval.id) : undefined}
+      />
+    );
+  }
   if (!decided && pending && pending.current !== approval.id) {
     return (
       <button type="button" className="approval-queued" data-minimap={minimapKey} onClick={() => pending.show(approval.id)}>
@@ -165,14 +174,11 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
         <div className="approval-line">
           <button
             type="button"
-            aria-haspopup="menu"
+            className="approval-cancel"
             disabled={busy || !!connection}
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              setMore({ x: rect.left, y: rect.bottom + 4 });
-            }}
+            onClick={cancelRun}
           >
-            More
+            Cancel
           </button>
           <button
             type="button"
@@ -192,7 +198,6 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           </button>
         </div>
       )}
-      {!decided && !via ? <p className="approval-scope">Allow applies only to this request.</p> : null}
       {via ? <ViaAlways approval={approval} /> : null}
       {!decided && connection ? (
         <p className="field-error" role="status">Reconnect to decide this request.</p>
@@ -208,16 +213,6 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           <p>Applies in every project.</p>
         </ConfirmDialog>
       ) : null}
-      <Presence>{more && !connection && !decided ? (
-        <Menu
-          {...more}
-          label="More approval options"
-          onClose={() => setMore(null)}
-          items={[
-            { label: "Cancel", onSelect: cancelRun },
-          ]}
-        />
-      ) : null}</Presence>
       {error ? (
         <p className="field-error" role="alert">
           {error}

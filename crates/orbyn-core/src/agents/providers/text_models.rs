@@ -328,6 +328,8 @@ mod tests {
             custom: false,
             options: Vec::new(),
             input_modalities: Vec::new(),
+            context_window: None,
+            supports_tools: None,
             upgrade: None,
         }
     }

@@ -48,11 +48,8 @@ pub(super) fn parse_model(value: &Value) -> Option<ModelInfo> {
         return None;
     }
     let id = text(value, "model").or_else(|| text(value, "id"))?;
-    let default_effort = if codex_model_family(&id) == "gpt-6-astra" {
-        Some("medium".to_owned())
-    } else {
-        text(value, "defaultReasoningEffort")
-    };
+    // The upstream model schema names each model's default effort; never override it here.
+    let default_effort = text(value, "defaultReasoningEffort");
     let reported = value
         .get("supportedReasoningEfforts")
         .and_then(Value::as_array);
@@ -90,6 +87,8 @@ pub(super) fn parse_model(value: &Value) -> Option<ModelInfo> {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect(),
+        context_window: None,
+        supports_tools: None,
         upgrade: text(value, "upgrade"),
         id,
     })
@@ -354,6 +353,15 @@ mod tests {
         let effort = astra.options.iter().find(|o| o.id == "effort").unwrap();
         assert!(
             effort
+                .values
+                .iter()
+                .find(|v| v.id == "low")
+                .unwrap()
+                .default,
+            "the reported defaultReasoningEffort is used, not a hard-coded gpt-6-astra override"
+        );
+        assert!(
+            !effort
                 .values
                 .iter()
                 .find(|v| v.id == "medium")

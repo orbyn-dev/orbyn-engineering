@@ -23,10 +23,7 @@ const go = (hash: string) => {
   window.location.hash = hash;
 };
 
-const renderSettings = (page: string) => {
-  go(`#/settings/${page}`);
-  return render(<App />);
-};
+const renderSettings = (page: string) => { go(`#/settings/${page}`); return render(<App />); };
 describe("App against the mock API", () => {
   it("opens on the draft, with approvals shown as thread status", async () => {
     render(<App />);
@@ -318,7 +315,7 @@ describe("App against the mock API", () => {
         app: { ...mock.updates.app, unconfigured: true },
       });
       renderSettings("maintenance");
-      expect(await screen.findByText("Updates aren't set up for this build.")).toBeVisible();
+      expect(await screen.findByText("This build has no update channel.")).toBeVisible();
       expect(screen.queryByRole("button", { name: /^Updates available/ })).toBeNull();
     });
 
@@ -367,7 +364,7 @@ describe("App against the mock API", () => {
     it("says when updates aren't set up for this build", async () => {
       mock.patchUpdates({ app: { ...mock.updates.app, latest: null, unconfigured: true } });
       renderSettings("maintenance");
-      expect(await screen.findByText("Updates aren't set up for this build.")).toBeInTheDocument();
+      expect(await screen.findByText("This build has no update channel.")).toBeInTheDocument();
     });
 
     it("update-current: lists the app, the CLI and the Skills library up to date, each with its kind, and only the update rows get What’s new", async () => {
@@ -712,13 +709,13 @@ describe("App against the mock API", () => {
     const notice = failure.closest<HTMLElement>('[role="alert"]');
     if (!notice) throw new Error("Expected an actionable provider error");
     await user.click(within(notice).getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: "Claude" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Claude Code" })).toBeInTheDocument();
   });
 
   it("confirms an engine update and refuses during an active run", async () => {
     const user = userEvent.setup();
     renderSettings("providers");
-    await user.click(await screen.findByRole("button", { name: "Claude" }));
+    await user.click(await screen.findByRole("button", { name: "Claude Code" }));
     await user.click(await screen.findByRole("button", { name: "Update to 2.1.20" }));
     const dialog = await screen.findByRole("dialog", { name: "Update Claude Code?" });
     expect(within(dialog).getByText("npm install -g @anthropic-ai/claude-code")).toBeInTheDocument();
@@ -727,14 +724,52 @@ describe("App against the mock API", () => {
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 
-  it("keeps Codex terminal login separate from optional API key sign-in", async () => {
+  it("keeps native sign-in separate from the explicit Codex API key choice", async () => {
+    const user = userEvent.setup();
     renderSettings("providers");
-    const providers = await screen.findByRole("rowgroup", { name: "In use" });
-    await userEvent.click(within(providers).getByRole("button", { name: "Codex" }));
+    await user.click(await screen.findByRole("button", { name: "Codex" }));
     await screen.findByRole("heading", { name: "Codex" });
+    await user.click(await screen.findByRole("tab", { name: "Connections" }));
+    expect(screen.getByRole("button", { name: "Copy sign-in command" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign in with ChatGPT" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use device code" })).toBeInTheDocument();
+    expect(screen.getByText("API key sign-in")).toBeInTheDocument();
+    const apiKey = screen.getByLabelText("OpenAI API key");
+    expect(apiKey).toHaveValue("");
+    expect(apiKey).toHaveAttribute("type", "password");
+    expect(screen.getByText(/The key is not kept in this form/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save API key" })).toBeDisabled();
+  });
+
+  it("keeps Settings open and returns focus when Escape leaves a provider sub-view", async () => {
+    const user = userEvent.setup();
+    renderSettings("providers");
+    const add = await screen.findByRole("button", { name: "Add provider" });
+    add.focus();
+    await user.keyboard("{Enter}");
+    const search = await screen.findByLabelText("Search providers");
+    await waitFor(() => expect(search).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add provider" })).toHaveFocus());
+    expect(window.location.hash).toBe("#/settings/providers");
+    const codex = await screen.findByRole("button", { name: "Codex" });
+    codex.focus();
+    await user.keyboard("{Enter}");
+    const heading = await screen.findByRole("heading", { name: "Codex" });
+    await waitFor(() => expect(heading).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Codex" })).toHaveFocus());
+    expect(window.location.hash).toBe("#/settings/providers");
+  });
+
+  it("keeps Codex terminal login separate from optional API key sign-in", async () => {
+    const user = userEvent.setup();
+    renderSettings("providers");
+    await user.click(await screen.findByRole("button", { name: "Codex" }));
+    await user.click(await screen.findByRole("tab", { name: "Connections" }));
     const copy = screen.getByRole("button", { name: "Copy sign-in command" });
     expect(copy).toBeEnabled();
-    const login = copy.closest(".setting-line");
+    const login = copy.closest(".pw-row-actions");
     expect(login).toHaveTextContent("codex login");
     expect(login?.querySelector('input[type="password"]')).toBeNull();
     expect(login?.textContent).not.toMatch(/api key|paste your token/i);

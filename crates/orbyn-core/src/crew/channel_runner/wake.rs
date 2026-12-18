@@ -9,6 +9,12 @@ use crate::crew::channel_wake::{
 use crate::crew::profile::ProjectCrewStore;
 use crate::error::CoreError;
 
+/// Serializes the Chief-of-Staff wake settlement path. Two bots in a batch can settle
+/// concurrently on separate tasks; the batch decision (pending results, goal-progress wake,
+/// or an idle-goal follow-up) and the enqueue it decides on must not interleave, or an idle
+/// follow-up can be enqueued before the batch's own results note is queued.
+static WAKE_SETTLE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl Core {
     pub(super) fn persist_crew_wake_state(&self) {
         let _persist = self
@@ -42,6 +48,15 @@ impl Core {
         transition: WakeTransition,
     ) {
         if let Some(ready) = transition.ready {
+            if self
+                .store
+                .thread(parent_thread_id)
+                .ok()
+                .is_some_and(|t| self.is_solo_thread(&t))
+            {
+                self.persist_crew_wake_state();
+                return;
+            }
             // A pause holds the next wave. The durable attempt history already has
             // these results, and a person's Resume will give the lead a fresh turn.
             let mut goal_prompt = None;
@@ -125,6 +140,9 @@ impl Core {
         project_id: &str,
         outcome: BotWakeOutcome,
     ) {
+        let _settle = WAKE_SETTLE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if outcome.status != "Done" {
             let state = if outcome.status == "Stopped" {
                 "cancelled"
@@ -178,6 +196,9 @@ impl Core {
         }) {
             self.crew.channels.notify_goal(thread_id);
         }
+        let _settle = WAKE_SETTLE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let state = self.store.run(run_id).map_or(RunState::Failed, |r| r.state);
         let cap = self.max_consecutive_wakes_for_project(&thread.project_id);
         let mut transition = {

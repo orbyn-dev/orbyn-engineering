@@ -15,7 +15,7 @@ export function ModeRefusedCard({ engineId, engineName, modeName, busy, onRun, o
       <div className="ct-notice-body">
         <strong>{engineName} can’t start in {modeName} mode</strong>
         <span>{sentence}</span>
-        <span className="ct-quiet">Running without approvals applies to this thread only. Orbyn does not remember it.</span>
+        <span className="ct-quiet">Applies to this thread only.</span>
         <span className="ct-notice-actions">
           <Button small tone="primary" busy={busy} onClick={onRun}>Run this thread without approvals</Button>
           <Button small tone="quiet" disabled={busy} onClick={(event) => onChoose(event.currentTarget)}>Choose another engine</Button>

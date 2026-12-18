@@ -1,4 +1,4 @@
-use super::{signed_version, version_binding};
+use super::{signed_version, update_channel_from, version_binding};
 
 const SIGNED: &str = "timestamp:1700000000\tfile:app_1.2.3_x64.msi.zip\tversion:1.2.3";
 
@@ -61,4 +61,17 @@ fn the_shipped_updater_configuration_requires_a_signed_version() {
         updater.require_signed_version,
         "the app updater must reject a version its signature does not cover"
     );
+}
+
+#[test]
+fn empty_or_invalid_update_channel_values_mean_no_channel() {
+    assert!(update_channel_from(None, None).is_none());
+    assert!(update_channel_from(Some(""), Some("https://example.test/latest.json")).is_none());
+    assert!(update_channel_from(Some("key"), Some("")).is_none());
+    assert!(update_channel_from(Some("key"), Some("not a url")).is_none());
+    assert!(update_channel_from(Some("key"), Some("file:///tmp/latest.json")).is_none());
+    let (key, endpoint) =
+        update_channel_from(Some(" key "), Some(" http://127.0.0.1:47155/latest.json ")).unwrap();
+    assert_eq!(key, "key");
+    assert_eq!(endpoint.as_str(), "http://127.0.0.1:47155/latest.json");
 }

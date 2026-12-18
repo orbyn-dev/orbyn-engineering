@@ -176,6 +176,7 @@ export interface DraftSelectionChoice {
   engine: string;
   model: string | null;
   effort: string | null;
+  options?: Record<string, string>;
 }
 
 export interface DraftModelFallback {

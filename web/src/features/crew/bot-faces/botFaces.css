@@ -1,4 +1,4 @@
-/* Orbyn Bot Faces (Pass 617): geometric faces, pastel halos, GPU-composited micro-animations, and status pills. */
+/* Orbyn Bot Faces (Pass 617–619): geometric faces, pastel halos, durable GPU-composited micro-animations and status pills. One-shot reactions live in botFacesReactions.css. */
 
 .bf-root {
   --bf-color: var(--color-primary);
@@ -470,25 +470,6 @@
   animation: bf-spin 2.4s linear 400ms infinite;
 }
 .bf-root ~ .bf-pill * { animation: none !important; }
-
-/* One-shot reactions are separate from the six durable states. */
-.bf-root[data-state="waiting"] .bf-eyes { transform: translateY(-2px); }
-.bf-smile { opacity: 0; }
-.bf-root:is([data-size="16"], [data-size="24"]) * { animation: none !important; }
-:is(.bf-root, .bf-pill):is([data-offscreen], [data-background]) * { animation-play-state: paused !important; }
-
-@keyframes bf-focus { 50% { transform: scaleY(.65) translateY(1px); } }
-@keyframes bf-nod { 45% { transform: translateY(3px) rotate(3deg); } }
-@keyframes bf-smile { 25%, 75% { opacity: 1; } }
-@keyframes bf-send { 35%, 70% { transform: translateX(2px); } }
-
-@media (prefers-reduced-motion: no-preference) {
-  .bf-root[data-reaction="focus"] .bf-eyes { animation: bf-focus .32s ease-in-out !important; }
-  .bf-root[data-reaction="success"] .bf-svg { animation: bf-nod .18s ease-in-out !important; }
-  .bf-root[data-reaction="success"] .bf-smile { animation: bf-smile .18s ease-in-out; }
-  .bf-root[data-reaction="send"] .bf-eyes { animation: bf-send .2s ease-in-out !important; }
-  .bf-root[data-reaction="receive"] .bf-svg { animation: bf-nod .18s .18s ease-in-out !important; }
-}
 
 /* Off and failed are still. */
 .bf-root[data-anim-mode="off"] .bf-halo,

@@ -1,0 +1,342 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../../api/client";
+import { useVoiceStore } from "../state/voiceStore";
+import { ComposerVoiceButton, ComposerVoiceTray } from "../ui/ComposerVoiceControls";
+import { FloatingVoicePill } from "../ui/FloatingVoicePill";
+import { VoiceRuntime } from "../ui/VoiceRuntime";
+
+describe("Voice UI components", () => {
+  beforeEach(() => {
+    useVoiceStore.getState().reset();
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    useVoiceStore.getState().reset();
+    vi.stubGlobal("__ORBYN_PREVIEWS__", true);
+    vi.restoreAllMocks();
+  });
+
+  it("keeps ComposerVoiceButton enabled when computerUseEnabled is false and renders ComposerVoiceTray", async () => {
+    const user = userEvent.setup();
+    const startSpy = vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-ui-1",
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+    const stopSpy = vi.spyOn(api, "voiceStop").mockResolvedValue({
+      stopped: true,
+      session_id: "vs-ui-1",
+      last_transcript: "Run the test suite",
+    });
+    const startRunSpy = vi.spyOn(api, "startRun").mockResolvedValue({
+      id: "r-1",
+      thread_id: "t-1",
+      state: "running",
+      prompt: "Run the test suite",
+      created_at: "2026-12-16T00:00:00Z",
+    } as never);
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      computerUseEnabled: false,
+    });
+
+    render(
+      <>
+        <ComposerVoiceTray threadId="t-1" />
+        <ComposerVoiceButton threadId="t-1" />
+      </>,
+    );
+
+    const micButton = screen.getByRole("button", { name: "Talk to Chief of Staff" });
+    expect(micButton).toBeEnabled();
+    expect(micButton).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("status", { name: "Streaming Voice capture" })).toBeNull();
+
+    await user.click(micButton);
+    await act(async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(startSpy).toHaveBeenCalledWith({ thread_id: "t-1" });
+    expect(micButton).toHaveAttribute("aria-pressed", "true");
+    expect(micButton).toHaveAttribute("data-listening", "true");
+
+    const tray = screen.getByRole("status", { name: "Streaming Voice capture" });
+    expect(tray).toHaveTextContent("Listening for Chief of Staff…");
+
+    act(() => {
+      useVoiceStore.getState().handleTranscriptEvent({
+        session_id: "vs-ui-1",
+        text: "Run the test suite",
+        is_final: false,
+        vad_active: true,
+      });
+    });
+    expect(tray).toHaveTextContent("Run the test suite");
+
+    await user.click(screen.getByRole("button", { name: "Stop & send" }));
+    await act(async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(startRunSpy).toHaveBeenCalledWith("t-1", "Run the test suite", []);
+  });
+
+  it("renders FloatingVoicePill with Mochi BotFace, active window toggle gating, and Pause/Stop/Close actions", async () => {
+    const user = userEvent.setup();
+    const stopSpy = vi.spyOn(api, "voiceStop").mockResolvedValue({
+      stopped: true,
+      session_id: "vs-pill-1",
+      last_transcript: "Review open PRs",
+    });
+    const startRunSpy = vi.spyOn(api, "startRun").mockResolvedValue({
+      id: "r-2",
+      thread_id: "t-2",
+      state: "running",
+      prompt: "Review open PRs",
+      created_at: "2026-12-16T00:00:00Z",
+    } as never);
+
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      floatingPillEnabled: true,
+      pillOpen: true,
+      phase: "listening",
+      vadActive: true,
+      partialText: "Review open PRs",
+      activeSessionId: "vs-pill-1",
+      activeThreadId: "t-2",
+      computerUseEnabled: false,
+      includeActiveWindow: false,
+    });
+
+    render(<FloatingVoicePill />);
+
+    const region = screen.getByRole("region", { name: "Chief of Staff Voice" });
+    expect(region).toBeInTheDocument();
+    expect(screen.getByText("Listening")).toBeVisible();
+    expect(screen.getByText("Option+Space")).toBeVisible();
+    expect(screen.getByText("Review open PRs")).toBeVisible();
+
+    const botImg = screen.getByRole("img", { name: "Chief of Staff" });
+    expect(botImg).toHaveAttribute("data-role", "chief_of_staff");
+    expect(botImg).toHaveAttribute("data-face-style", "mochi");
+    expect(botImg).toHaveAttribute("data-state", "working");
+
+    const windowChip = screen.getByRole("button", { name: /Include active window/i });
+    expect(windowChip).toBeDisabled();
+    expect(windowChip).toHaveAttribute(
+      "title",
+      "Enable Computer Use (Beta) in Plugins to attach active window context",
+    );
+
+    act(() => {
+      useVoiceStore.setState({ computerUseEnabled: true });
+    });
+    expect(windowChip).toBeEnabled();
+    await user.click(windowChip);
+    expect(useVoiceStore.getState().includeActiveWindow).toBe(true);
+    expect(windowChip).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(screen.getByRole("button", { name: "Pause" }));
+    await act(async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(useVoiceStore.getState().paused).toBe(true);
+    expect(screen.getByRole("button", { name: "Resume" })).toBeVisible();
+
+    act(() => {
+      useVoiceStore.setState({ phase: "listening", paused: false, partialText: "Review open PRs" });
+    });
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await act(async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(stopSpy).toHaveBeenCalledTimes(2);
+    expect(startRunSpy).toHaveBeenCalledWith("t-2", "Review open PRs", []);
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await act(async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(useVoiceStore.getState().pillOpen).toBe(false);
+  });
+
+  it("wires Option+Space global hotkey in VoiceRuntime", async () => {
+    vi.spyOn(api, "pluginsOverview").mockResolvedValue({
+      plugins: [],
+      computer_use: { enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true },
+      voice: {
+        enabled: true,
+        engine: "builtin_sherpa",
+        hotkey: "Option+Space",
+        floating_pill: true,
+        tts_replies: false,
+        include_active_window_default: false,
+      },
+    });
+    vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: true,
+      engine: "builtin_sherpa",
+      model_installed: true,
+      listening: false,
+    });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    const startSpy = vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-rt-1",
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+
+    render(<VoiceRuntime />);
+
+    await act(async () => {
+      fireEvent.keyDown(window, { code: "Space", key: " ", altKey: true });
+      await Promise.resolve();
+    });
+    expect(useVoiceStore.getState().pillOpen).toBe(true);
+    expect(useVoiceStore.getState().phase).toBe("listening");
+    expect(startSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps ComposerVoiceTray visible on is_final when floatingPillEnabled is false and allows Send or Dismiss", async () => {
+    const user = userEvent.setup();
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      floatingPillEnabled: false,
+      phase: "listening",
+      activeSessionId: "vs-tray-1",
+      activeThreadId: "t-tray",
+    });
+
+    render(<ComposerVoiceTray threadId="t-tray" />);
+
+    act(() => {
+      useVoiceStore.getState().handleTranscriptEvent({
+        session_id: "vs-tray-1",
+        text: "Finalized dictation",
+        is_final: true,
+        vad_active: false,
+      });
+    });
+
+    expect(useVoiceStore.getState().phase).toBe("idle");
+    const tray = screen.getByRole("status", { name: "Streaming Voice capture" });
+    expect(tray).toBeVisible();
+    expect(tray).toHaveTextContent("Finalized dictation");
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(useVoiceStore.getState().finalText).toBe("");
+    expect(screen.queryByRole("status", { name: "Streaming Voice capture" })).toBeNull();
+  });
+
+  it("closes FloatingVoicePill cleanly even when phase is thinking, and gates Voice UI on canSendPersonKey", async () => {
+    const user = userEvent.setup();
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      floatingPillEnabled: true,
+      pillOpen: true,
+      phase: "thinking",
+      finalText: "Stuck thinking",
+    });
+
+    const { rerender } = render(
+      <>
+        <FloatingVoicePill />
+        <ComposerVoiceButton threadId="t-gate" />
+      </>,
+    );
+
+    expect(screen.getByRole("region", { name: "Chief of Staff Voice" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(useVoiceStore.getState().pillOpen).toBe(false);
+    expect(useVoiceStore.getState().phase).toBe("idle");
+    expect(screen.queryByRole("region", { name: "Chief of Staff Voice" })).toBeNull();
+
+    vi.stubGlobal("__ORBYN_PREVIEWS__", false);
+    rerender(
+      <>
+        <FloatingVoicePill />
+        <ComposerVoiceButton threadId="t-gate" />
+      </>,
+    );
+    expect(screen.getByRole("button", { name: "Talk to Chief of Staff" })).toBeDisabled();
+  });
+
+  it("refreshes and matches custom voice hotkey on orbyn:plugins-updated", async () => {
+    const overviewSpy = vi
+      .spyOn(api, "pluginsOverview")
+      .mockResolvedValueOnce({
+        plugins: [],
+        computer_use: { enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true },
+        voice: {
+          enabled: true,
+          engine: "builtin_sherpa",
+          hotkey: "Option+Space",
+          floating_pill: true,
+          tts_replies: false,
+          include_active_window_default: false,
+        },
+      })
+      .mockResolvedValueOnce({
+        plugins: [],
+        computer_use: { enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true },
+        voice: {
+          enabled: true,
+          engine: "builtin_sherpa",
+          hotkey: "Command+Shift+V",
+          floating_pill: true,
+          tts_replies: false,
+          include_active_window_default: false,
+        },
+      });
+    vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: true,
+      engine: "builtin_sherpa",
+      model_installed: true,
+      listening: false,
+    });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    const startSpy = vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-hotkey",
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+
+    render(<VoiceRuntime />);
+    await vi.waitFor(() => expect(overviewSpy).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("orbyn:plugins-updated"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(useVoiceStore.getState().hotkey).toBe("Command+Shift+V"));
+
+    await act(async () => {
+      fireEvent.keyDown(window, { code: "KeyV", key: "v", metaKey: true, shiftKey: true });
+      await Promise.resolve();
+    });
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(useVoiceStore.getState().pillOpen).toBe(true);
+  });
+});

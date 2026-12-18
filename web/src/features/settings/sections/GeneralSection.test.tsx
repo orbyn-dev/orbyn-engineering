@@ -1,7 +1,11 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
+import type { EngineStatus, Project } from "../../../api/types";
+import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { NumberWithUnit } from "./GeneralSection";
+import { WelcomeStepsRows } from "./WelcomeStepsRows";
 
 function field(value: unknown, save = vi.fn()) {
   render(<NumberWithUnit value={value} unit="minutes" label="Git fetch interval" save={save} disabled={false} />);
@@ -54,4 +58,13 @@ it("clamps a value above the max it is given", async () => {
   await user.tab();
   expect(input).toHaveValue(120);
   expect(save).toHaveBeenCalledWith(120);
+});
+
+it("hides WelcomeStepsRows once every onboarding step is finished", () => {
+  const engine = { id: "claude", name: "Claude", installed: true, auth: "logged_in" } as unknown as EngineStatus;
+  const project = { id: "p1", name: "app", path: "/Users/dev/app", scratch: false, trusted: true } as unknown as Project;
+  useWorkspace.setState({ engines: { data: [engine], error: null, loading: false }, projects: { data: [project], error: null, loading: false } });
+  useUi.getState().setPrefs({ welcomeDone: true, welcomeHistoryDone: true });
+  const { container } = render(<WelcomeStepsRows />);
+  expect(container).toBeEmptyDOMElement();
 });

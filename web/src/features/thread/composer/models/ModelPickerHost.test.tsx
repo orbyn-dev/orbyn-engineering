@@ -10,7 +10,7 @@ import { ModelPickerTrigger } from "./ModelPicker";
 
 const engine = (id: string, name: string, patch: Partial<EngineStatus> = {}) => ({ id, name, installed: true, capabilities: { managed: true }, ...patch }) as EngineStatus;
 const engines = [engine("claude", "Claude Code"), engine("codex", "Codex"), engine("cursor", "Cursor"), engine("opencode", "OpenCode"), engine("pi", "Pi")];
-const models = (id: string): EngineModels => ({ engine: id, source: "engine", checked_at: "fixture", error: null, fallback: false,
+const models = (id: string): EngineModels => ({ favorites: [], engine: id, source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [{ id: `${id}-m`, label: `${id} model`, description: null, is_default: true, custom: false, options: [] }], options: [], agents: [], output_styles: [] });
 let mock: ReturnType<typeof installMockFetch>;
 const row = (id: string, patch: Partial<HostRow>): HostRow => ({ id, name: id, state: "running", can_retry: false, ...patch });

@@ -69,6 +69,8 @@ export function piModels(inventory, state) {
       isDefault: isActive,
       efforts: levels.map((level) => ({ id: level, label: THINKING_LABELS[level], ...(level === defaultEffort ? { isDefault: true } : {}) })),
       ...(defaultEffort === undefined ? {} : { defaultEffort }),
+      ...(typeof model.contextWindow === "number" && Number.isFinite(model.contextWindow) && model.contextWindow > 0 ? { contextWindow: Math.trunc(model.contextWindow) } : {}),
+      ...(Array.isArray(model.input) && model.input.length > 0 && model.input.every((item) => typeof item === "string") ? { inputModalities: model.input } : {}),
     });
   }
   return { models };

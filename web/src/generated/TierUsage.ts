@@ -9,6 +9,10 @@ export type TierUsage = {
  */
 tier: string, tokens: bigint, 
 /**
- * `None` when this tier has no configured price.
+ * Rate-card estimate for this tier. `None` when this tier has no configured price.
  */
-estimated_cost: number | null, };
+estimated_cost: number | null, 
+/**
+ * Provider-reported cost for this tier, separate from the estimate.
+ */
+reported_cost?: number, };

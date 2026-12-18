@@ -33,9 +33,16 @@ impl Core {
         let Some(active) = active else {
             if !self.is_channel_bot_thread(child_thread_id) {
                 self.crew_parent_run_ended(child_thread_id, run_id);
+                // G11: a Chief reply that ends while delegated work remains leaves a structural,
+                // service-attested marker; complete/none runs write nothing here.
+                self.record_delegated_work_marker(child_thread_id, run_id)
+                    .await;
             }
             return;
         };
+
+        // A checkpoint asked during this run is acknowledged only from real worker events after it.
+        let _ = self.reconcile_checkpoint_acks_for_worker(child_thread_id);
 
         let ended = self
             .store

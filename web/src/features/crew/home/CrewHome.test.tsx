@@ -304,6 +304,7 @@ describe("CrewHome", () => {
     useModelStore.setState({
       byEngine: {
         claude: {
+          favorites: [],
           engine: "claude",
           source: "engine",
           fallback: false,

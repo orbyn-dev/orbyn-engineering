@@ -28,6 +28,7 @@ const thread: Thread = {
   scratch: false, active_run: null, last_run_state: null, created_at: "", updated_at: "", lifecycle: { permission_mode: "auto" },
 } as unknown as Thread;
 const catalog: EngineModels = {
+  favorites: [],
   engine: "cursor", source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [{ id: "auto", label: "Auto", description: null, is_default: true, custom: false, options: [] }],
   options: [], agents: [], output_styles: [],
@@ -131,7 +132,7 @@ describe("a refused mode", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     const card = await screen.findByRole("group", { name: "Cursor can’t start in Supervised mode" });
     expect(card).toHaveTextContent("Cursor does not ask before acting, so it can’t run where approvals are required.");
-    expect(card).toHaveTextContent("Running without approvals applies to this thread only. Orbyn does not remember it.");
+    expect(card).toHaveTextContent("Applies to this thread only.");
     expect(card.querySelector("img")).toBeNull();
     expect(screen.getByRole("button", { name: "Run this thread without approvals" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Choose another engine" })).toBeEnabled();
@@ -380,7 +381,7 @@ describe("unmanaged-thread frames", () => {
     const card = await screen.findByRole("group", { name: "Kiro can’t start in Supervised mode" });
     expect(card.querySelector("strong")).toHaveTextContent("Kiro can’t start in Supervised mode");
     expect(card).toHaveTextContent("Orbyn cannot ask before Kiro acts. It can’t run where approvals are required.");
-    expect(card).toHaveTextContent("Running without approvals applies to this thread only. Orbyn does not remember it.");
+    expect(card).toHaveTextContent("Applies to this thread only.");
     expect(card).not.toHaveTextContent(/sandbox/i);
     expect(within(card).getByRole("button", { name: "Run this thread without approvals" })).toBeEnabled();
     expect(within(card).getByRole("button", { name: "Choose another engine" })).toBeEnabled();
@@ -419,7 +420,7 @@ describe("unmanaged-thread frames", () => {
     const card = await screen.findByRole("group", { name: "Kiro can’t start in Auto edits mode" });
     expect(card.querySelector("strong")).toHaveTextContent("Kiro can’t start in Auto edits mode");
     expect(card).toHaveTextContent("Orbyn cannot ask before Kiro acts. It can’t run where approvals are required.");
-    expect(card).toHaveTextContent("Running without approvals applies to this thread only. Orbyn does not remember it.");
+    expect(card).toHaveTextContent("Applies to this thread only.");
     expect(card).not.toHaveTextContent("Auto-accept edits");
     expect(within(card).getByRole("button", { name: "Run this thread without approvals" })).toBeEnabled();
     expect(within(card).getByRole("button", { name: "Choose another engine" })).toBeEnabled();

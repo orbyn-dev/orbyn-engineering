@@ -20,7 +20,8 @@
 // - `defaultModelSentinel`: model id that means "keep the agent default" and skips model writes.
 // - `backendSeparator`: delimiter splitting `<provider><sep><model>` into sequential config writes.
 // - `defaultEffort`: effort level applied on open when an effort option exists and none was given.
-// - `modeAliases` / `modeMap` / `effortAliases`: fallback mode or effort mappings when the exact slug is not listed.
+// - `modeAliases` / `modeMap`: fallback mode mappings when the exact slug is not listed.
+//   Effort values are never mapped onto other values: only the agent's advertised value is sent.
 // - `configIds`: exact ACP config ids for the host's model, effort, mode and autopilot selections.
 // - `autopilotOff`: Kiro's supervised value; the host writes it when the offered value is not
 //   already supervised and never writes the other value.
@@ -406,12 +407,6 @@ export const ACP_AGENTS = Object.freeze({
     launchArgs: DEEPSEEK_ACP_ARGS,
     configIds: DEEPSEEK_CONFIG_IDS,
     defaultModelSentinel: "default",
-    effortAliases: Object.freeze({
-      none: Object.freeze(["off", "none"]),
-      minimal: Object.freeze(["low", "minimal"]),
-      xhigh: Object.freeze(["xhigh", "max", "high"]),
-      max: Object.freeze(["max", "xhigh", "high"]),
-    }),
   }),
   copilot: Object.freeze({
     extractElicitationForm: undefined,

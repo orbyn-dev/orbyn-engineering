@@ -314,6 +314,22 @@ impl Core {
         if let Some(review) = &links.review {
             self.store.add_crew_review(review).map_err(internal)?;
         }
+        if let Some(reason) = links.protocol.unavailable() {
+            // A saved protocol selection that no longer resolves or is no longer offered holds
+            // the task for a person, exactly as a route refusal does; no worker thread starts.
+            self.crew_needs_person(&task.id, reason, false);
+            return Ok(json!({
+                "task": task.id,
+                "run": task.run_id,
+                "state": "needs_person",
+                "routed": false,
+                "refusal": {
+                    "message": reason,
+                    "requested": null,
+                    "rejected": [],
+                },
+            }));
+        }
         // A correction review keeps the checkout it recorded for its subject, so whether this start
         // gives its worker a checkout of its own (#436) is decided here, before the baselines: they
         // describe the checkout the worker's checks read.
@@ -410,6 +426,10 @@ impl Core {
             self.crew_needs_person(&task.id, &error.message, false);
             return Err(error);
         }
+        if let Err(error) = crate::crew::start::reconcile_route(&mut decision, &links.protocol) {
+            self.crew_needs_person(&task.id, &error.message, false);
+            return Err(error);
+        }
         self.route_crew_task(&task.id, &decision)?;
         // The row names the engine only once the decision is stored, so a failed route leaves no row that says one was chosen. A
         // decision with no record is not one: if the row cannot be written, the task waits for a person.
@@ -469,6 +489,7 @@ impl Core {
                 correction_subject.as_deref(),
                 team.as_ref(),
                 &key.protected_paths,
+                links.protocol.selection(),
             )
             .await
         {

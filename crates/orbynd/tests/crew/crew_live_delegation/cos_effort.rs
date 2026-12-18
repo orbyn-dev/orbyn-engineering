@@ -457,19 +457,20 @@ async fn configured_chief_runs_the_first_turn_in_solo_and_team() {
         )
         .await;
         assert_eq!(status, 200, "{saved}");
+
+        // 1. Omitting model/effort inherits Chief's defaults on POST /api/threads and Turn 1.
         let (status, body) = service
             .send(
                 "/api/threads",
                 json!({
-                    "project_id": project, "engine": "codex", "model":"fake-small",
-                    "effort": "low", "options":{"obsolete": "yes"}
+                    "project_id": project,
+                    "engine": "codex",
                 }),
             )
             .await;
         assert_eq!(status, 201, "{body}");
         assert_eq!(body["model"], "fake-big");
         assert_eq!(body["effort"], "xhigh");
-        assert!(body["options"]["obsolete"].is_null(), "{body}");
         let thread = body["id"].as_str().unwrap();
         service.admit(thread, "@Builder please advise").await;
         assert_eq!(service.finished(thread).await, "completed");

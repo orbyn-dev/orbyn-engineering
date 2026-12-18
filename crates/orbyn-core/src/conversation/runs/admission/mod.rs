@@ -240,7 +240,10 @@ impl RunManager {
         actor: &str,
     ) -> Result<()> {
         let is_compact = RunKind::parse(&prompt) == RunKind::Compact;
-        let (files, sent) = self.attachment_files(&thread.id, attachments)?;
+        let (mut files, sent) = self.attachment_files(&thread.id, attachments)?;
+        // Direct-message worker launches hand native image paths to their run; queued attachment
+        // ids stay the ordinary path. Images are masked-copy-exempt and keep their stored path.
+        files.extend(self.take_worker_files(&thread.id));
         let title_prompt = prompt.clone();
         let prompt = Self::snapshot_prompt(prompt, &sent);
         // One row per send that carries a Snap Shot. Names and sizes only: what the window

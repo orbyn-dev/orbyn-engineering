@@ -6,6 +6,7 @@ use orbyn_contracts::VersionSupport;
 mod discovery;
 mod gemini;
 mod probe_and_install;
+mod runtime_env;
 mod updates;
 
 #[test]
@@ -314,6 +315,8 @@ impl EngineDriver for KeyedDriver {
                 custom: false,
                 options: Vec::new(),
                 input_modalities: Vec::new(),
+                context_window: None,
+                supports_tools: None,
                 upgrade: None,
             },
         ])))

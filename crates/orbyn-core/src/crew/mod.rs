@@ -18,6 +18,7 @@ mod classes;
 pub mod continuity;
 pub mod counterexamples;
 pub mod decisions;
+mod deliverables;
 pub mod escapes;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
@@ -25,8 +26,11 @@ mod flow;
 pub mod futures;
 pub(crate) mod goal;
 pub(crate) mod goal_delivery;
+pub mod history_boundary;
 pub mod maintenance;
 mod ops;
+
+pub(crate) use ops::channel_api::settle_after_restart;
 pub mod oracle;
 pub mod profile;
 pub mod reality;
@@ -34,10 +38,15 @@ pub mod rerun;
 mod review;
 pub mod routines;
 mod routing;
+pub(crate) mod scope_hints;
+mod session_view;
+pub(crate) mod skill_inventory;
 pub mod skills;
 mod start;
 mod task_lifecycle;
+mod tool_groups;
 mod verification;
+pub(crate) mod workflows;
 mod workspace;
 pub mod workspaces;
 
@@ -81,6 +90,13 @@ pub(in crate::crew) use workspace::{
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) use session_view::delegated::context::{
+    SHOWN_EVENT as DELEGATED_WORK_SHOWN_EVENT, SOURCE_KIND as DELEGATED_WORK_SOURCE_KIND,
+};
+pub(crate) use session_view::delegated::source_record as delegated_work_source_record;
+pub(crate) use session_view::{MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE};
+pub(crate) mod plan_restore;
 pub(crate) use workers::worker_refusal;
 
 pub use crate::redaction::{
@@ -123,7 +139,8 @@ pub use score::{EvalHistory, SEED_PASS_PERMILLE};
 pub use stamp::Stamper;
 pub use tiers::{AcpTierAssignment, RouterConfig, TierWords, WorkerProvider, tier_model};
 pub use tool::{
-    DELEGATE_TOOL, REPORT_TOOL, RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, is_tool, tool_specs,
+    CONTEXT_CANDIDATES_TOOL, DELEGATE_TOOL, REPORT_TOOL, RESTORE_CONTEXT_TOOL, RESTORE_PLAN_TOOL,
+    RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, is_tool, tool_specs,
 };
 pub(crate) use tool::{delegate_tool_spec, tool_specs_for_thread};
 pub use verify::Judgement;

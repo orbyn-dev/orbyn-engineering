@@ -25,6 +25,7 @@ const model = (id: string, label: string, options: ModelOption[]): ModelInfo => 
   id, label, options, description: null, is_default: id === "plain", custom: false,
 });
 const catalog: EngineModels = {
+  favorites: [],
   engine: "codex", source: "engine", checked_at: "fixture", error: null,
   models: [
     model("plain", "Plain model", [effort]),

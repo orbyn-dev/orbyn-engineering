@@ -1,10 +1,12 @@
 //! Thread creation, worktree options, and custom branch naming for [`Core`].
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use orbyn_contracts::{PermissionMode, Thread, UpdateThread};
+use orbyn_contracts::{ModelSelection, PermissionMode, SelectionRecord, Thread, UpdateThread};
 
 use crate::agents::driver::EngineDriver;
+use crate::crew::profile::protocol_selection::ThreadSelection;
 use crate::error::{CoreError, Result};
 use crate::source_control::branch_names::{Naming, NamingMode};
 use crate::source_control::git;
@@ -27,7 +29,128 @@ enum ThreadPurpose {
     Job,
 }
 
+fn normalize_effort(effort: Option<&str>) -> Option<String> {
+    effort
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty() && !raw.eq_ignore_ascii_case("default"))
+        .map(str::to_owned)
+}
+
+fn is_default_effort_sentinel(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default")
+}
+
+/// One account default as a thread selection: the Orbyn-only default for the engine or
+/// connection, with Default effort kept absent and an explicit Off kept explicit.
+fn account_record_selection(record: &SelectionRecord) -> ModelSelection {
+    let model = record.model.trim();
+    ModelSelection {
+        model: (!model.is_empty() && !crate::agents::selection::is_default_model_sentinel(model))
+            .then(|| model.to_owned()),
+        effort: normalize_effort(record.effort.as_ref().map(|effort| effort.id.as_str())),
+        options: record.options.clone(),
+    }
+}
+
+/// Picks a new thread's selection from the request, the project's default, the account's
+/// Orbyn-only default, the remembered selection and the harness default. Effort and options
+/// carry only with the model they belong to, so an account default applies its effort and
+/// options only when its own model is the chosen one and the project did not set them.
+fn resolve_new_thread_selection(
+    request: &orbyn_contracts::CreateThread,
+    project_default: Option<ModelSelection>,
+    account: Option<ModelSelection>,
+    remembered: ModelSelection,
+) -> (Option<String>, Option<String>, BTreeMap<String, String>) {
+    let explicit_default = request.model.as_deref().is_some_and(|raw| {
+        raw.trim().is_empty() || crate::agents::selection::is_default_model_sentinel(raw)
+    });
+    let request_model =
+        crate::agents::selection::explicit_model(request.model.as_deref()).map(str::to_owned);
+    let model = if explicit_default {
+        None
+    } else {
+        request_model
+            .or(project_default
+                .as_ref()
+                .and_then(|default| default.model.clone()))
+            .or(account.as_ref().and_then(|account| account.model.clone()))
+            .or(remembered.model.clone())
+    };
+    let model = crate::agents::selection::explicit_model(model.as_deref()).map(str::to_owned);
+    let defaulted = project_default.filter(|default| {
+        crate::agents::selection::explicit_model(default.model.as_deref()) == model.as_deref()
+    });
+    let accounted = account.filter(|account| {
+        crate::agents::selection::explicit_model(account.model.as_deref()) == model.as_deref()
+    });
+    let carried = (crate::agents::selection::explicit_model(remembered.model.as_deref())
+        == model.as_deref())
+    .then_some(remembered);
+    let explicit_default_effort = request
+        .effort
+        .as_deref()
+        .is_some_and(is_default_effort_sentinel);
+    let effort = if explicit_default_effort {
+        None
+    } else {
+        normalize_effort(request.effort.as_deref())
+            .or(defaulted
+                .as_ref()
+                .and_then(|default| default.effort.clone()))
+            .or(accounted
+                .as_ref()
+                .and_then(|account| account.effort.clone()))
+            .or(carried.as_ref().and_then(|last| last.effort.clone()))
+    };
+    let effort = normalize_effort(effort.as_deref());
+    let options = if !request.options.is_empty() {
+        request.options.clone()
+    } else if let Some(default) = defaulted.filter(|default| !default.options.is_empty()) {
+        default.options
+    } else if let Some(account) = accounted.filter(|account| !account.options.is_empty()) {
+        account.options
+    } else {
+        carried.map(|last| last.options).unwrap_or_default()
+    };
+    (model, effort, options)
+}
+
 impl Core {
+    /// The model, effort and options a new thread on `engine` inherits when the request names
+    /// none: project default > account Orbyn-only default > remembered selection. The Crew
+    /// protocol's own lead threads use the same fallback so they cannot bypass account defaults.
+    pub(crate) fn inherited_thread_selection(
+        &self,
+        engine: &str,
+        project_id: &str,
+    ) -> Result<ThreadSelection> {
+        let driver = self.engines.driver(engine)?;
+        let remembered = self.store.remembered_selection(engine)?;
+        let default = self.project_default_selection(engine, project_id)?;
+        let account = crate::agents::defaults::account_default(&self.store, engine)?
+            .filter(|record| {
+                crate::agents::defaults::provider_matches(record, engine, &driver.family())
+            })
+            .map(|record| account_record_selection(&record));
+        let request = orbyn_contracts::CreateThread {
+            project_id: Some(project_id.to_owned()),
+            engine: engine.to_owned(),
+            model: None,
+            title: None,
+            worktree: None,
+            branch_name_seed: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: BTreeMap::new(),
+        };
+        Ok(resolve_new_thread_selection(
+            &request, default, account, remembered,
+        ))
+    }
+
     /// Creates a thread, with a worktree when asked. `git worktree add` runs repo
     /// hooks, so it needs a trusted folder like an engine does.
     pub async fn create_thread(&self, request: orbyn_contracts::CreateThread) -> Result<Thread> {
@@ -132,31 +255,16 @@ impl Core {
         } else {
             let remembered = self.store.remembered_selection(&request.engine)?;
             let default = self.project_default_selection(&request.engine, &project_id)?;
-            let model = request
-                .model
-                .clone()
-                .or(default.as_ref().and_then(|default| default.model.clone()))
-                .or(remembered.model.clone());
-            // Effort and options belong to a model, so they carry only with that model:
-            // the project's default effort and options with its default model, else what
-            // was last chosen with the same model.
-            let defaulted = default.filter(|default| default.model == model);
-            let carried = (model == remembered.model).then_some(remembered);
-            let effort = request
-                .effort
-                .clone()
-                .or(defaulted
-                    .as_ref()
-                    .and_then(|default| default.effort.clone()))
-                .or(carried.as_ref().and_then(|last| last.effort.clone()));
-            let options = if !request.options.is_empty() {
-                request.options.clone()
-            } else if let Some(default) = defaulted.filter(|default| !default.options.is_empty()) {
-                default.options
-            } else {
-                carried.map(|last| last.options).unwrap_or_default()
-            };
-            (model, effort, options)
+            let account = crate::agents::defaults::account_default(&self.store, &request.engine)?
+                .filter(|record| {
+                    crate::agents::defaults::provider_matches(
+                        record,
+                        &request.engine,
+                        &driver.family(),
+                    )
+                })
+                .map(|record| account_record_selection(&record));
+            resolve_new_thread_selection(&request, default, account, remembered)
         };
         let setup_script = if worktree.is_some() {
             self.project_file_at(&project_id, Path::new(&cwd))?
@@ -307,3 +415,7 @@ impl Core {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "threads_tests.rs"]
+mod tests;

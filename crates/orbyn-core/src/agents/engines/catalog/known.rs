@@ -24,6 +24,8 @@ pub struct KnownEngine {
     pub not_from: &'static [&'static str],
 }
 
+pub use super::bundled::is_bundled;
+
 pub const KNOWN_ENGINES: &[KnownEngine] = &[
     KnownEngine {
         id: "antigravity",
@@ -73,6 +75,8 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
     KnownEngine {
         id: "deepseek",
         name: "DeepSeek",
+        // Logical names only: the bundled runtime in agents::deepseek is started
+        // through its own Node executable, never through PATH or a global CLI.
         programs: &["dsh"],
         args: &["--profile", "acp"],
         // Safe baseline permission mode for read-only probes, `models_result`, `run_one_shot`,
@@ -253,21 +257,24 @@ impl KnownEngine {
     }
 
     pub fn is_installed(&self) -> bool {
-        self.programs.iter().any(|program| self.found(program))
+        !is_bundled(self.id) && self.programs.iter().any(|program| self.found(program))
     }
 
     /// Found on this machine, and not another CLI that shares the name.
     fn found(&self, program: &str) -> bool {
-        crate::host::process::resolve(program).is_some_and(|command| !self.is_other(&command))
+        !is_bundled(self.id)
+            && crate::host::process::resolve(program)
+                .is_some_and(|command| !self.is_other(&command))
     }
 
     /// The same check against a given PATH, so a test never changes the process's own.
     #[cfg(test)]
     pub(crate) fn found_in(&self, search: &std::ffi::OsStr) -> bool {
-        self.programs.iter().any(|program| {
-            crate::host::process::resolve_in(program, search)
-                .is_some_and(|command| !self.is_other(&command))
-        })
+        !is_bundled(self.id)
+            && self.programs.iter().any(|program| {
+                crate::host::process::resolve_in(program, search)
+                    .is_some_and(|command| !self.is_other(&command))
+            })
     }
 
     #[cfg(test)]
@@ -390,20 +397,13 @@ pub fn mode_env(id: &str, mode: PermissionMode) -> &'static [(&'static str, &'st
     }
 }
 
-pub fn npm_package(id: &str) -> Option<&'static str> {
-    match id {
-        "deepseek" => Some("@deepseek-ai/dsh"),
-        _ => None,
-    }
+pub fn npm_package(_id: &str) -> Option<&'static str> {
+    None
 }
 
-pub fn manual_hint(id: &str) -> Option<&'static str> {
-    match id {
-        "deepseek" => Some(
-            "Install or update DeepSeek Harness with `npm i -g @deepseek-ai/dsh`, then refresh.",
-        ),
-        _ => None,
-    }
+/// DeepSeek ships with Orbyn; its repair is reinstalling Orbyn, never npm.
+pub fn manual_hint(_id: &str) -> Option<&'static str> {
+    None
 }
 
 pub fn effort_launch(id: &str) -> Option<&'static EffortLaunch> {
@@ -445,7 +445,10 @@ pub fn prepare_custom_engine(engine: &mut CustomEngine) -> Result<()> {
             "That engine id is reserved for local ACP instances.".into(),
         ));
     }
-    if matches!(engine.id.as_str(), "claude" | "codex") || engine.tier == EngineTier::Native {
+    if matches!(engine.id.as_str(), "claude" | "codex")
+        || is_bundled(&engine.id)
+        || engine.tier == EngineTier::Native
+    {
         return Err(CoreError::Invalid("That engine is built in.".into()));
     }
     if engine.id == "pi" {
@@ -610,14 +613,10 @@ mod tests {
             [("DSH_PERMISSION_MODE", "danger-full-access")]
         );
         assert!(mode_env("fx", PermissionMode::FullAccess).is_empty());
-        assert_eq!(npm_package("deepseek"), Some("@deepseek-ai/dsh"));
+        // No npm package, installer or manual npm hint: DeepSeek ships inside Orbyn.
+        assert!(npm_package("deepseek").is_none());
         assert!(npm_package("fx").is_none());
-        assert_eq!(
-            manual_hint("deepseek"),
-            Some(
-                "Install or update DeepSeek Harness with `npm i -g @deepseek-ai/dsh`, then refresh."
-            )
-        );
+        assert!(manual_hint("deepseek").is_none());
         assert!(manual_hint("fx").is_none());
     }
 
@@ -740,7 +739,7 @@ mod custom_engine_tests {
             message(prepare_custom_engine(&mut reserved)),
             "That engine id is reserved for local ACP instances."
         );
-        for id in ["claude", "codex"] {
+        for id in ["claude", "codex", "deepseek"] {
             let mut built_in = engine(id, "A", EngineTier::Acp, "x");
             assert_eq!(
                 message(prepare_custom_engine(&mut built_in)),

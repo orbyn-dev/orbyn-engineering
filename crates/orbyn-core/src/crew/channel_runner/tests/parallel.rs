@@ -185,6 +185,8 @@ async fn continuity_hold_blocks_launch_until_a_matching_fallback_is_authorized()
         custom: false,
         options: Vec::new(),
         input_modalities: vec!["text".into()],
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
     };
     let core = super::stub_core(&dir, vec![model("alpha-big"), model("alpha-fast")]);

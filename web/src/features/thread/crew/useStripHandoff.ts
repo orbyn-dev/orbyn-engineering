@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
-import { eligiblePair, type LiveHandoff } from "./liveHandoff";
+import { eligiblePair, handoffAttempt, type LiveHandoff } from "./liveHandoff";
+
+export { handoffAttempt };
 
 // A strip remount or a settings change must not replay an event skipped on receipt.
 const consumed = new WeakSet<LiveHandoff>();
@@ -53,8 +55,18 @@ export function useStripHandoff(bots: readonly DelegatedBotSummary[], pair: Live
   }, [pair, eligible]);
   const reaction = (id: string) => {
     if (!eligible || !playing || playing !== pair) return;
-    const kind = id === playing.sender_bot_id ? "send" : id === playing.recipient_bot_id ? "receive" : null;
-    if (kind) return { kind, id: JSON.stringify([playing.threadId, playing.task_id]) } as const;
+    const side = id === playing.sender_bot_id ? "sender" : id === playing.recipient_bot_id ? "recipient" : null;
+    if (side) {
+      const attempt = handoffAttempt(playing);
+      return {
+        kind: "handoff",
+        side,
+        // Strip rows are stacked vertically, so the sender glances down at the recipient row.
+        direction: "down",
+        id: JSON.stringify([playing.threadId, playing.task_id, attempt]),
+        attempt,
+      } as const;
+    }
   };
   return { root, reaction };
 }

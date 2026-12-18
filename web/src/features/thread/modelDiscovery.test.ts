@@ -7,6 +7,7 @@ import { useModelStore } from "../../product/state/modelStore";
 afterEach(() => vi.restoreAllMocks());
 
 const catalog = (engine: string, label: string, error: string | null = null): EngineModels => ({
+  favorites: [],
   engine, source: "engine", checked_at: "2026-11-05T00:00:00Z", error,
   models: [{ id: label, label, description: null, custom: false, is_default: true, options: [] }],
 });

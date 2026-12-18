@@ -1,6 +1,6 @@
 import "./styles/activityReports.css";
 import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
-import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
@@ -11,7 +11,7 @@ import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
 import { useBackground } from "../autopilot/approvals/useBackground";
-import { BotFace, useBotSessionFocus } from "../bot-faces";
+import { BotFace, useBotSessionFocus, type BotReaction } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
 import { StepWatchHistory } from "../stepWatch/StepWatches";
@@ -162,6 +162,44 @@ function EvidenceButton({ bot }: { bot: ActivityBot }) {
   );
 }
 
+/**
+ * One quiet failure settle when an Activity row carrying a specific error first appears in this
+ * mounted view. First sample, hidden panes, remounts and repeated polls never replay it; quota
+ * notices keep their own reason so a quota followed by another failure is a distinct event.
+ */
+function useActivityFailureReactions(items: readonly ActivityItem[]): Record<string, BotReaction> {
+  const seen = useRef(new Set<string>());
+  const initialized = useRef(false);
+  const [reactions, setReactions] = useState<Record<string, BotReaction>>({});
+  useEffect(() => {
+    const failures = items.flatMap((item) => {
+      if (!item.errorMessage) return [];
+      const phase = usageLimitCopy(item.errorMessage) ? "quota" : "failure";
+      return [{ key: JSON.stringify([item.id, item.taskId ?? "", phase]), item, phase }];
+    });
+    const remember = () => { for (const failure of failures) seen.current.add(failure.key); };
+    if (document.visibilityState === "hidden" || !initialized.current) {
+      initialized.current = true;
+      remember();
+      setReactions((previous) => (Object.keys(previous).length ? {} : previous));
+      return;
+    }
+    const arrivals: Record<string, BotReaction> = {};
+    for (const failure of failures) {
+      if (seen.current.has(failure.key)) continue;
+      arrivals[failure.item.id] = {
+        kind: "failure",
+        id: JSON.stringify(["activity-failure", failure.item.id, failure.item.taskId ?? ""]),
+        attempt: failure.item.taskId ?? failure.item.threadId ?? undefined,
+        phase: failure.phase,
+      };
+    }
+    remember();
+    setReactions(arrivals);
+  }, [items]);
+  return reactions;
+}
+
 function BotReports({ bots, error }: { bots: ActivityBot[]; error: string | null }) {
   return (
     <div className="ch-assignment-bots">
@@ -226,6 +264,7 @@ function CrewActivityContent({
   const animated = uiAnimations && botAnimations !== "off";
 
   const { items, flowTasksError, reload: reloadActivity } = activityData;
+  const failureReactions = useActivityFailureReactions(items);
   const [backgroundAttempt, setBackgroundAttempt] = useState(0);
   const reviewerItems = useMemo(() => items.filter((item) => item.role === "review" || item.bots?.some((bot) => bot.role === "review")), [items]);
   const visibleItems = filter === "reviewer" ? reviewerItems : items;
@@ -279,23 +318,26 @@ function CrewActivityContent({
         <BackgroundActivityReader key={backgroundAttempt} projectId={project.id} onData={onInternalBg} onError={onInternalBgError} />
       ) : null}
 
-      <div className="ch-activity-coverage">
-        <div>
-          <strong role="status">Recent activity{unavailable ? ` · ${unavailable} ${unavailable === 1 ? "source" : "sources"} unavailable` : ""}</strong>
-          <p>Recent project sessions and workspace tasks. Counts cover loaded activity only.</p>
-          {activityData.loading && items.length > 0 && <p role="status">Updating activity. Showing last known results.</p>}
-          {activityData.truncated ? <p>Some older tasks are outside the available history.</p> : null}
+      {unavailable > 0 || activityData.truncated ? (
+        <div className="ch-activity-coverage" role="status">
+          <div>
+            {unavailable > 0 ? (
+              <strong>Recent activity · {unavailable} {unavailable === 1 ? "source" : "sources"} unavailable</strong>
+            ) : null}
+            {activityData.truncated ? <p>Some older tasks are outside the available history.</p> : null}
+          </div>
+          {unavailable > 0 && !partialFailure && !(flowError && !items.length) ? <Button small tone="quiet" onClick={retry}>Retry</Button> : null}
         </div>
-        {unavailable > 0 && !partialFailure && !(flowError && !items.length) ? <Button small tone="quiet" onClick={retry}>Retry</Button> : null}
-      </div>
+      ) : null}
       <div className="ch-filter-bar" role="group" aria-label="Filter activity">
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "all"} onClick={() => pickFilter("all")}>All</button>
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
       </div>
 
-      {project?.trusted && filter === "all" && !remote && <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} />}
-      {project?.trusted && filter === "all" && !remote && <ActivityRecords key={project.id} projectId={project.id} />}
-      {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={project.id} project={project.id} />}
+      {project?.trusted && filter === "all" && !remote && (
+        <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} />
+      )}
+      {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={`steps-${project.id}`} project={project.id} />}
       {filter === "all" && project && (
         <CrewGoalActivity
           projectId={project.id}
@@ -304,17 +346,19 @@ function CrewActivityContent({
         />
       )}
 
-      <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
-        <div className="ch-ledger-head">
-          <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
-          <strong>Reviewer ledger</strong>
-        </div>
-        <div className="ch-ledger-counts">
-          <span className="ch-ledger-stat ch-ledger-tone-ok">Finished {finishedCount}</span>
-          <span className="ch-ledger-stat ch-ledger-tone-no">Blocked {blockedCount}</span>
-          <span className="ch-ledger-stat ch-ledger-tone-am">Needs attention {attentionCount}</span>
-        </div>
-      </section>
+      {filter === "reviewer" || reviewerItems.length > 0 ? (
+        <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
+          <div className="ch-ledger-head">
+            <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
+            <strong>Reviewer ledger</strong>
+          </div>
+          <div className="ch-ledger-counts">
+            <span className="ch-ledger-stat ch-ledger-tone-ok">Finished {finishedCount}</span>
+            <span className="ch-ledger-stat ch-ledger-tone-no">Blocked {blockedCount}</span>
+            <span className="ch-ledger-stat ch-ledger-tone-am">Needs attention {attentionCount}</span>
+          </div>
+        </section>
+      ) : null}
 
       {project?.is_git && (filter === "all" || filter === "reviewer") ? (
         <SemReviewCertificate
@@ -352,7 +396,8 @@ function CrewActivityContent({
             const canOpen = Boolean(item.threadId || item.taskId);
             return (
               <article key={item.id} className="ch-pv-row" role="listitem">
-                <BotFace role={item.botRole} faceStyle={item.faceStyle} phaseSeed={item.bots?.[0]?.id ?? item.botName} state={item.botState} size={28} halo animated={animated && item.active} />
+                <BotFace role={item.botRole} faceStyle={item.faceStyle} phaseSeed={item.bots?.[0]?.id ?? item.botName} state={item.botState} size={28} halo
+                  animated={animated && (item.active || Boolean(failureReactions[item.id]))} reaction={failureReactions[item.id]} />
                 <div className="ch-pv-main">
                   <div className="ch-pv-title">
                     {canOpen ? (
@@ -410,6 +455,12 @@ function CrewActivityContent({
       {activityData.hasMore ? (
         <Button small tone="quiet" disabled={activityData.loading} onClick={activityData.loadOlder}>Load older</Button>
       ) : null}
+      {project?.trusted && filter === "all" && !remote && (
+        <details className="ch-records-disclosure">
+          <summary>Project records</summary>
+          <ActivityRecords key={`activity-${project.id}`} projectId={project.id} />
+        </details>
+      )}
       <CrewTaskDetailDrawer
         taskId={selectedTaskId}
         projectId={project?.id ?? null}

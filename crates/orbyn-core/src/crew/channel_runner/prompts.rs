@@ -6,8 +6,13 @@ use serde_json::{Value, json};
 
 use super::{is_chief_bot, parallel};
 use crate::app::Core;
+use crate::crew::channel_runner::context_restore::{
+    context_candidates_tool_spec, restore_context_worker_tool_spec,
+};
+use crate::crew::channel_runner::restore::restore_plan_tool_spec;
 use crate::crew::counterexamples::{COUNTEREXAMPLE_DISPATCH_TOOL, COUNTEREXAMPLE_DRAFT_TOOL};
-use crate::crew::profile::{ProjectCrewStore, bot_effort_wire, goal_roster_readiness};
+use crate::crew::profile::selection::provider_wire_id;
+use crate::crew::profile::{ProjectCrewStore, goal_roster_readiness};
 use crate::crew::{DELEGATE_TOOL, START_TOOL, delegate_tool_spec, tool, tool_specs_for_thread};
 
 pub(super) fn append_writer_guidance(
@@ -156,11 +161,14 @@ impl Core {
                     run.depth < CREW_MAX_DEPTH && !parallel::temporary(&run.task_id)
                 })
             };
-            return if can_delegate_helper {
-                vec![delegate_tool_spec()]
-            } else {
-                Vec::new()
-            };
+            let mut tools = Vec::new();
+            if can_delegate_helper {
+                tools.push(delegate_tool_spec());
+            }
+            tools.push(restore_plan_tool_spec());
+            tools.push(context_candidates_tool_spec());
+            tools.push(restore_context_worker_tool_spec());
+            return tools;
         }
         let include_legacy_route = !self.should_hide_legacy_crew_route(thread_id);
         let mut tools = tool_specs_for_thread(include_legacy_route);
@@ -181,8 +189,23 @@ impl Core {
         if worker || subagent {
             tools.retain(|spec| {
                 let name = spec["name"].as_str().unwrap_or_default();
-                name != COUNTEREXAMPLE_DRAFT_TOOL && name != COUNTEREXAMPLE_DISPATCH_TOOL
+                name != COUNTEREXAMPLE_DRAFT_TOOL
+                    && name != COUNTEREXAMPLE_DISPATCH_TOOL
+                    && name != crate::crew::RESTORE_CONTEXT_TOOL
             });
+        }
+        if worker {
+            tools.push(restore_plan_tool_spec());
+            tools.push(context_candidates_tool_spec());
+            tools.push(restore_context_worker_tool_spec());
+        }
+        if self
+            .store
+            .thread(thread_id)
+            .ok()
+            .is_some_and(|t| self.is_solo_thread(&t))
+        {
+            tools.retain(|spec| spec["name"].as_str() != Some(DELEGATE_TOOL));
         }
         if !include_legacy_route && let Ok(thread) = self.store.thread(thread_id) {
             let goals = self.goal_lead_allowed(&thread);
@@ -375,7 +398,7 @@ impl Core {
     }
 
     /// Server-created chats (for example, an issue draft) have no provider picker.
-    /// Only a saved Chief can replace that launcher's default. Creation revalidates it.
+    /// Only a saved Ready Chief can replace that launcher's default. Creation revalidates it.
     pub(crate) fn configured_chief_provider(
         &self,
         project_id: &str,
@@ -384,21 +407,28 @@ impl Core {
             return Ok(None);
         }
         let saved = ProjectCrewStore::new(self.store.clone()).profile(project_id)?;
-        if !matches!(
-            saved.state,
-            ProjectCrewProfileState::Ready | ProjectCrewProfileState::Stale
-        ) {
+        if saved.state != ProjectCrewProfileState::Ready {
             return Ok(None);
         }
-        Ok(saved
+        let Some(bot) = saved
             .roster
             .into_iter()
             .find(|bot| bot.enabled && is_chief_bot(bot))
-            .map(|bot| bot.provider))
+        else {
+            return Ok(None);
+        };
+        // A saved project or inherited global v2 record can name a different provider than the
+        // project copy's legacy mirror; the effective record is what a new Chief thread would use.
+        let provider = self
+            .crew_bot_selection(Some(project_id), &bot.id)?
+            .map(|record| record.provider)
+            .filter(|provider| !provider.trim().is_empty())
+            .unwrap_or(bot.provider);
+        Ok(Some(provider))
     }
 
-    /// Reject stale drafts before creating a checkout. Request options apply
-    /// only when the picker selected the same model as the configured Chief.
+    /// Returns the Chief of Staff's default selection when `engine` matches an
+    /// enabled Chief in a Ready profile, honoring any explicit overrides in `request`.
     pub(crate) async fn new_chief_selection(
         &self,
         project_id: &str,
@@ -417,28 +447,64 @@ impl Core {
             .iter()
             .find(|bot| bot.enabled && is_chief_bot(bot));
         let Some(chief) = chief.filter(|_| profile.state == ProjectCrewProfileState::Ready) else {
-            return Err(CoreError::Invalid(
-                "Review the Chief of Staff configuration in Project Crew before starting a thread."
-                    .into(),
-            ));
+            return Ok(None);
         };
-        if !chief.provider.eq_ignore_ascii_case(engine) {
+        // The saved project record (or an inherited global default-roster record) supplies the
+        // Chief's default selection; explicit overrides in `request` take precedence.
+        let resolved = self
+            .resolve_crew_bot_selection(Some(project_id), chief)
+            .await?;
+        let provider = resolved.record.provider.clone();
+        if !provider_wire_id(&provider).eq_ignore_ascii_case(&provider_wire_id(engine)) {
+            return Ok(None);
+        }
+        let (model, same_model) = match request.and_then(|draft| draft.model.as_deref()) {
+            Some(raw) => {
+                let explicit = selection::explicit_model(Some(raw)).map(str::to_owned);
+                let same = explicit == resolved.model;
+                (explicit, same)
+            }
+            None => (resolved.model.clone(), true),
+        };
+        let explicit_effort = request.and_then(|draft| draft.effort.as_deref());
+        if resolved.ambiguous && same_model && explicit_effort.is_none() {
+            let saved = resolved
+                .record
+                .legacy_original
+                .as_deref()
+                .unwrap_or("effort");
             return Err(CoreError::Invalid(format!(
-                "The Chief of Staff uses {}. Refresh the new thread before sending.",
-                chief.provider
+                "Choose a model for the Chief of Staff before starting a thread: saved Effort '{saved}' has no unique match offered by '{provider}'."
             )));
         }
-        let model = selection::explicit_model(Some(&chief.model)).map(str::to_owned);
-        let options = request
-            .filter(|draft| selection::explicit_model(draft.model.as_deref()) == model.as_deref())
-            .map(|draft| draft.options.clone())
-            .unwrap_or_default();
+        let effort = match explicit_effort {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                (!trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("default"))
+                    .then(|| trimmed.to_owned())
+            }
+            None => same_model.then(|| resolved.effort.clone()).flatten(),
+        };
+        // Saved v2 options reach the first run only when keeping the Chief's model;
+        // explicit draft options always apply.
+        let mut options = if same_model {
+            resolved.record.options.clone()
+        } else {
+            Default::default()
+        };
+        if let Some(draft) = request {
+            options.extend(draft.options.clone());
+        }
         let chosen = ModelSelection {
             model,
-            effort: bot_effort_wire(chief.effort).map(str::to_owned),
+            effort,
             options,
         };
-        selection::check(&self.engines.models(engine, false).await?, &chosen)?;
+        let catalog = self
+            .engines
+            .models_for(engine, &[chosen.model.as_deref()])
+            .await?;
+        selection::check(&catalog, &chosen)?;
         Ok(Some(chosen))
     }
 }

@@ -507,7 +507,7 @@ function TasksView({ page }: { page: boolean }) {
           <Loading label="Loading tasks" rows={3} />
         ) : tasks.status === "error" ? (
           <p className="banner banner-err" role="alert"><AlertTriangle size={14} aria-hidden />
-            {tasks.error.code === NETWORK_ERROR ? "Couldn't load your tasks. orbynd stopped answering. Your tasks are saved." : `Couldn't load your tasks. ${tasks.error.message}`}
+            {tasks.error.code === NETWORK_ERROR ? "Couldn't load your tasks. The Orbyn service stopped answering. Your tasks are saved." : `Couldn't load your tasks. ${tasks.error.message}`}
             <NativeButton size="sm" className="set-back-end" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={tasks.reload}>Retry</NativeButton></p>
         ) : tasks.data.length === 0 ? (
           <Empty title="No scheduled tasks">

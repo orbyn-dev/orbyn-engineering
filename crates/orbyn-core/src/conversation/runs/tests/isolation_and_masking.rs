@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::skills_refresh::SkillLibraryRefresh;
 
 #[tokio::test]
 async fn panicking_engine_task_fails_the_run() {
@@ -91,6 +92,44 @@ async fn run_context_names_the_checkout_and_the_prompt_stays_clean_in_the_log() 
     );
 }
 
+#[tokio::test]
+async fn a_published_revision_reaches_the_prompt_and_the_native_library() {
+    let seen: Arc<Mutex<Option<RunSpec>>> = Arc::default();
+    let script: Script = {
+        let seen = seen.clone();
+        Arc::new(move |spec, events, _| {
+            *seen.lock().unwrap() = Some(spec);
+            tokio::spawn(async move {
+                let _ = events
+                    .send(EngineEvent::Finished(EngineOutcome::Completed))
+                    .await;
+            })
+        })
+    };
+    let f = fixture(script).await;
+    let root = f.core.workspace.root().unwrap();
+    f.core
+        .skills
+        .refresh_library(SkillLibraryRefresh::directory(&root, "rev-prompt"))
+        .await
+        .unwrap();
+    let (overlay_root, revision) = f.core.skills.overlay_library().unwrap();
+    assert_eq!(revision, "rev-prompt");
+    assert_ne!(overlay_root, root);
+    let run = f.core.runs.admit(&f.thread, "do the thing", "t").unwrap();
+    until_terminal(&f.core, &run.id).await;
+    let spec = seen.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        spec.library, overlay_root,
+        "prompts and native discovery read the current revision root"
+    );
+    assert!(
+        spec.prompt
+            .contains(&format!("{} at rev-prompt", overlay_root.display())),
+        "{}",
+        spec.prompt
+    );
+}
 #[tokio::test]
 async fn a_moved_checkout_fails_the_run_instead_of_escaping() {
     let f = fixture(finished()).await;

@@ -12,6 +12,7 @@ import {
   renderDoodleStyle,
   renderPixelStyle,
 } from "./renderExtraStyles";
+import { resolveBotReaction } from "../reactions";
 
 export interface RenderBabyFounderInput {
   style: BotFaceStyle;
@@ -65,7 +66,7 @@ export function renderBabyFounderFace({
   return (
     <>
       {content}
-      {reaction?.kind === "success" && state === "idle" ? (
+      {resolveBotReaction(reaction)?.kind === "verified" && state === "idle" ? (
         <g className="bf-smile" aria-hidden="true">
           <path d="M26.5 44.5 Q32 49.5 37.5 44.5" fill="none" stroke="#4ade80" strokeWidth={1.6} strokeLinecap="round" />
         </g>

@@ -42,5 +42,6 @@ fn upstream_commit(upstream: &Path, name: &str) {
 }
 
 mod boundary;
+mod overlay;
 mod skill_links;
 mod updates;

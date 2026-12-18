@@ -1,11 +1,90 @@
-import type { ProjectFileView, PullDetailsResponse, UpdateThread } from "../../src/api/types.ts";
+import type { ProjectFileView, PullDetailsResponse, UpdateThread, UsageReport, UsageRequestPage } from "../../src/api/types.ts";
 import type { ModelInfo } from "../../src/generated/ModelInfo.ts";
 import type { AntigravityAuthMethod } from "../../src/features/settings/providers/antigravity/antigravityApi.ts";
 import * as fixtures from "../fixtures.ts";
+import { usageAgentPage } from "../fixtures/usageAgents.ts";
+import { usageScenarioReport, usageScenarioRequestPage } from "../fixtures/usageScenarios.ts";
 import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "../multiRepo.ts";
 import { providerList } from "../providers.ts";
+import { providerMatrix, providerReadiness } from "../providers/providerWorkspace.ts";
+import { noteSetupProbe } from "../providers/workspaceSetup.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
+import { capabilityMatrix, readinessFor } from "./readiness.ts";
+
+
+// Round-23 model favourites: service-owned preference keyed by connection id (base engine or account instance).
+const FAVORITES_KEY = "provider_model_favorites";
+const MAX_FAVORITES = 100;
+const MAX_INPUT_FAVORITES = 1000;
+const MAX_FAVORITE_CHARS = 200;
+
+function favoritesMap(ctx: MockContext): Record<string, string[]> {
+  const raw = ctx.preferenceValues[FAVORITES_KEY];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [connection, ids] of Object.entries(raw as Record<string, unknown>)) {
+    if (Array.isArray(ids)) out[connection] = ids.filter((id): id is string => typeof id === "string");
+  }
+  return out;
+}
+const favoritesFor = (ctx: MockContext, connection: string): string[] => favoritesMap(ctx)[connection] ?? [];
+
+/** Mirrors W10's clean_favorites: trim, reject empty/over-long/control IDs, dedupe in order, cap 100. */
+function cleanFavorites(input: unknown): { favorites: string[] } | { error: string } {
+  if (!Array.isArray(input)) return { error: "favorites must be an array of model IDs." };
+  if (input.length > MAX_INPUT_FAVORITES) return { error: "Too many favourite model IDs were sent." };
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of input) {
+    if (typeof raw !== "string") return { error: "A favourite model ID must be a string." };
+    const id = raw.trim();
+    if (!id) return { error: "A favourite model ID cannot be empty." };
+    if ([...id].length > MAX_FAVORITE_CHARS) return { error: `A favourite model ID can be at most ${MAX_FAVORITE_CHARS} characters.` };
+    if ([...id].some((char) => { const code = char.codePointAt(0) ?? 0; return code < 32 || (code >= 127 && code <= 159); })) return { error: "A favourite model ID cannot contain control characters." };
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length > MAX_FAVORITES) return { error: `Keep at most ${MAX_FAVORITES} favourite models for one account.` };
+  }
+  return { favorites: out };
+}
+/** providers-usage-reported: Codex reports a provider charge beside its rate-card estimate, as the usage API can. */
+function withReportedUsage(ctx: MockContext, report: UsageReport): UsageReport {
+  if (ctx.scenario !== "providers-usage-reported") return report;
+  return {
+    ...report,
+    engines: report.engines.map((engine) => engine.engine === "codex"
+      ? {
+          ...engine,
+          reported_cost: 2.1,
+          reported_currency: "USD",
+          cost_currency: "USD",
+          models: engine.models.map((model) => ({ ...model, reported_cost: 2.1, reported_currency: "USD", cost_currency: "USD", pricing_source: "reported" })),
+          accounts: (engine.accounts ?? []).map((account) => account.account === "codex"
+            ? {
+                ...account,
+                reported_cost: 2.1,
+                reported_currency: "USD",
+                cost_currency: "USD",
+                costs_by_currency: account.costs_by_currency.map((line) => ({ ...line, reported_cost: 2.1 })),
+              }
+            : account),
+        }
+      : engine),
+  };
+}
+
+/** providers-usage-reported: the Codex request rows carry the same provider charge as the report. */
+function withReportedUsageRequests(ctx: MockContext, page: UsageRequestPage): UsageRequestPage {
+  if (ctx.scenario !== "providers-usage-reported") return page;
+  return {
+    ...page,
+    requests: page.requests.map((row) => row.harness === "codex"
+      ? { ...row, reported_cost: 2.1, reported_currency: "USD", estimated_cost: null, cost_currency: "USD", pricing_source: "reported" }
+      : row),
+  };
+}
 
 export function handleWorkspaceRoutes(
   ctx: MockContext,
@@ -165,15 +244,44 @@ export function handleWorkspaceRoutes(
       }
       case "GET /api/usage": {
         if (seg[2] === "scan") return { status: 200, body: { running: false, engines: [] } };
+        if (seg[2] === "requests" && seg.length === 3) {
+          const rawDays = query.get("days");
+          const days = rawDays === null ? null : Number(rawDays);
+          if (days !== null && (!Number.isInteger(days) || days < 1)) return err(400, "invalid_input", "`days` must be a positive number.");
+          const before = query.get("before");
+          if (before !== null && !Number.isFinite(Number(before))) return err(400, "invalid_input", "`before` must be a number.");
+          const scenarioPage = usageScenarioRequestPage(ctx.scenario, ctx.now());
+          return { status: 200, body: withReportedUsageRequests(ctx, scenarioPage ?? fixtures.usageRequestPage(days, ctx.now())) };
+        }
+        if (seg[2] === "sessions" && seg.length === 3) {
+          const rawDays = query.get("days");
+          if (rawDays !== null && (!Number.isInteger(Number(rawDays)) || Number(rawDays) < 1)) return err(400, "invalid_input", "`days` must be a positive number.");
+          const threadParam = query.get("thread");
+          // Synthetic-exact source fixture: the Chief composer on t-done reads the recorded Chief row.
+          if (ctx.scenario === "crew-exact-source" && threadParam) {
+            const full = fixtures.usageSessionPage(null, ctx.now());
+            const chief = full.sessions.find((row) => row.thread_id === "mock-session-chief");
+            if (chief) return { status: 200, body: { ...full, sessions: [{ ...chief, thread_id: threadParam }] } };
+          }
+          return { status: 200, body: fixtures.usageSessionPage(threadParam, ctx.now()) };
+        }
+        if (seg[2] === "agents" && seg.length === 3) {
+          const rawDays = query.get("days");
+          if (rawDays !== null && (!Number.isInteger(Number(rawDays)) || Number(rawDays) < 1)) return err(400, "invalid_input", "`days` must be a positive number.");
+          return { status: 200, body: usageAgentPage(ctx.scenario, ctx.now(), query.get("engine") ?? undefined) };
+        }
+        // Unknown usage sub-paths must not fall through to the report: that served a 200 report
+        // where /api/usage/requests and /api/usage/sessions expect their own page shapes.
+        if (seg.length > 2) return err(404, "not_found", `No mock for GET /${seg.join("/")}.`);
         const deviceParam = query.get("device") ?? "all";
-        const report = fixtures.usageReportForDevice(deviceParam, ctx.now());
-        return report ? { status: 200, body: report } : err(404, "not_found", "Computer not found.");
+        const report = usageScenarioReport(ctx.scenario, ctx.now()) ?? fixtures.usageReportForDevice(deviceParam, ctx.now());
+        return report ? { status: 200, body: withReportedUsage(ctx, report) } : err(404, "not_found", "Computer not found.");
       }
       case "POST /api/usage": {
         if (seg[2] !== "refresh") break;
         const deviceParam = query.get("device") ?? "all";
-        const report = fixtures.usageReportForDevice(deviceParam, ctx.now());
-        return report ? { status: 200, body: report } : err(404, "not_found", "Computer not found.");
+        const report = usageScenarioReport(ctx.scenario, ctx.now()) ?? fixtures.usageReportForDevice(deviceParam, ctx.now());
+        return report ? { status: 200, body: withReportedUsage(ctx, report) } : err(404, "not_found", "Computer not found.");
       }
       case "GET /api/limits": {
                 if (!ctx.scenario.startsWith("limits")) return { status: 200, body: { pooled: [], engines: [], unavailable: [] } };
@@ -314,6 +422,16 @@ export function handleWorkspaceRoutes(
         };
       }
       case "GET /api/engines":
+        // Provider workspace scenarios use the richer mirrors in providerWorkspace.ts; other scenarios keep W2's readiness mock.
+        if (ctx.scenario.startsWith("providers") && seg[2] === "capabilities") return { status: 200, body: providerMatrix(ctx.engines) };
+        if (ctx.scenario.startsWith("providers") && seg[3] === "readiness") {
+          const id = seg[2] ?? "";
+          const entry = ctx.engines.find((engine) => engine.id === id);
+          if (!entry) return err(404, "not_found", "Engine not found.");
+          noteSetupProbe(ctx, query.get("refresh") === "true");
+          const models = ctx.modelLists[id] ?? fixtures.engineModels(id);
+          return { status: 200, body: providerReadiness(entry, models, ctx.now()) };
+        }
         if (seg[2] === "antigravity" && seg[3] === "status") {
           return { status: 200, body: { ...ctx.antigravity, instance_id: query.get("instance_id") ?? ctx.antigravity.instance_id } };
         }
@@ -345,6 +463,9 @@ export function handleWorkspaceRoutes(
         }
         if (seg[3] === "limits") return err(502, "engine_unreachable", "The engine did not answer.");
         if (seg[3] === "tools") return { status: 200, body: fixtures.engineTools(seg[2] ?? "claude") };
+        if (seg[3] === "models" && seg[4] === "favorites") {
+          return { status: 200, body: { engine: seg[2] ?? "", favorites: favoritesFor(ctx, seg[2] ?? "") } };
+        }
         if (seg[3] === "models") {
           // The service merges the person's custom models into the list it returns.
           const listing = ctx.modelLists[seg[2] ?? ""] ?? fixtures.engineModels(seg[2] ?? "");
@@ -352,10 +473,26 @@ export function handleWorkspaceRoutes(
           const custom = (Array.isArray(ctx.preferenceValues.custom_models) ? ctx.preferenceValues.custom_models : [])
             .flatMap((entry) => entry && typeof entry === "object" && !Array.isArray(entry) && entry.engine === seg[2] && typeof entry.id === "string"
               ? [{ id: entry.id, label: typeof entry.label === "string" ? entry.label : entry.id, description: null, is_default: false, custom: true, options: [] }] : []);
-          return { status: 200, body: { ...listing, models: [...listed, ...custom] } };
+          return { status: 200, body: { ...listing, models: [...listed, ...custom], favorites: favoritesFor(ctx, seg[2] ?? "") } };
+        }
+        if (seg[2] === "capabilities" && seg.length === 3) return { status: 200, body: capabilityMatrix(ctx.engines) };
+        if (seg[3] === "readiness") {
+          const engine = ctx.engines.find((entry) => entry.id === seg[2]);
+          return engine ? { status: 200, body: readinessFor(engine, ctx.now()) } : err(404, "not_found", "Engine not found.");
         }
         return { status: 200, body: ctx.engines };
       case "PUT /api/engines":
+        if (seg[3] === "models" && seg[4] === "favorites") {
+          const id = seg[2] ?? "";
+          // providers-models-favourites-error: the service refuses the save; the UI must show the reason and change nothing.
+          if (ctx.scenario === "providers-models-favourites-error") return err(400, "invalid_input", "Keep at most 100 favourite models for one account.");
+          const cleaned = cleanFavorites(data.favorites);
+          if ("error" in cleaned) return err(400, "invalid_input", cleaned.error);
+          const map = favoritesMap(ctx);
+          if (cleaned.favorites.length === 0) delete map[id]; else map[id] = cleaned.favorites;
+          ctx.preferenceValues = { ...ctx.preferenceValues, [FAVORITES_KEY]: map };
+          return { status: 200, body: { engine: id, favorites: cleaned.favorites } };
+        }
         if (seg[2] === "antigravity" && seg[3] === "config") {
           const authMethod = typeof data.auth_method === "string" ? (data.auth_method as AntigravityAuthMethod) : ctx.antigravity.auth_method;
           ctx.antigravity = {

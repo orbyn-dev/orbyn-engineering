@@ -9,7 +9,7 @@ import type { CleanupReport, JsonValue } from "../../../api/types";
 import type { ServiceProcess } from "../../../generated/ServiceProcess";
 import { fullTime, mebibytes, plural, sizeWords } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
-import { useWorkspace } from "../../../product/state/workspace";
+import { noUpdateChannel, useWorkspace } from "../../../product/state/workspace";
 import { useUi } from "../../../product/state/ui";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import type { ProjectScopesQuery } from "../../../generated/ProjectScopesQuery";
@@ -23,6 +23,7 @@ import { SettingsBanner, SettingsEmpty } from "../rows/SettingsBanner";
 import { useConnection } from "../../../product/state/connection";
 import { FallbackNotice, Library } from "../projects/Projects";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
+import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { useEngineHostCrashes } from "../../enginehost";
 import { PluginAliasBanner } from "../../plugins";
 import { useHostProcesses } from "../engineHost/HostProcesses";
@@ -325,7 +326,11 @@ function DiagnosticsGroup() {
       {offline ? <SettingsBanner>You’re offline. These figures are from this computer and are still current.</SettingsBanner> : null}
       <div className="set-facts" role="group" aria-label="Service">
         <div className="set-facts-head"><b>Orbyn service</b><NativeButton size="sm" variant="ghost" icon={<Copy size={14} strokeWidth={1.5} aria-hidden />} onClick={copy}>Copy report</NativeButton></div>
-        {facts.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}
+        {facts.map(([label, value]) => (
+          <div key={label} id={label === "Database" ? "maintenance-database" : undefined} tabIndex={label === "Database" ? -1 : undefined}>
+            <span>{label}</span><b>{value}</b>
+          </div>
+        ))}
         <div className="set-facts-foot"><NativeButton size="sm" onClick={() => setRepairing(true)}>Repair database</NativeButton></div>
       </div>
       {repairing ? <ConfirmDialog title="Repair the database?" confirmLabel="Repair database" cancelFocus onClose={() => setRepairing(false)}
@@ -368,20 +373,26 @@ export function MaintenanceSection() {
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const offline = useConnection((state) => state.offline);
-  const failure = error ?? updates?.error ?? null;
-  const app = updates?.app;
   const [updating, setUpdating] = useState(false);
   const actionPending = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  // One truth for a build that cannot check, download or install an app update: the service's
+  // unconfigured flag (R32 W10 contract), an unsupported updates API, or the exact older-desktop
+  // no-channel copy (R31 packaged shape). It overrides stale release/phase fields and the generic
+  // check-failed banner: no channel means no check, no release manifest and no update action.
+  const noChannel = unsupported || noUpdateChannel(updates);
+  const failure = noChannel ? null : error ?? updates?.error ?? null;
+  const app = updates?.app;
   const phase = app?.phase ?? "idle";
-  const downloading = phase === "downloading";
-  const preparing = phase === "preparing";
-  const installing = phase === "installing";
-  const ready = phase === "ready";
-  const available = phase === "available" && !!app?.latest;
-  const knownTotal = app?.total !== undefined && app.total !== null && Number(app.total) > 0;
+  const downloading = !noChannel && phase === "downloading";
+  const preparing = !noChannel && phase === "preparing";
+  const installing = !noChannel && phase === "installing";
+  const ready = !noChannel && phase === "ready";
+  const available = !noChannel && phase === "available" && !!app?.latest;
+  const knownTotal = !noChannel && app?.total !== undefined && app.total !== null && Number(app.total) > 0;
   const percent = knownTotal ? Math.min(100, Math.floor((Number(app?.downloaded ?? 0) / Number(app?.total)) * 100)) : 0;
-  const activeRuns = app?.blocked_reason === "Finish or stop active runs first.";
+  const activeRuns = !noChannel && app?.blocked_reason === "Finish or stop active runs first.";
+  const backgroundChecks = settings.data?.background_update_checks !== false;
   const act = async (install: boolean) => {
     if (actionPending.current || !app?.release_id || !app.can_apply || (!install && offline)) return;
     actionPending.current = true;
@@ -396,13 +407,16 @@ export function MaintenanceSection() {
   };
   const activeTrack = settings.data?.update_track ?? app?.track;
   const trackTag = activeTrack && activeTrack !== "stable" ? ` ${activeTrack === "nightly" ? "Nightly" : "Beta"}` : "";
-  const currentVersion = `${app?.current ?? "Unknown"}${trackTag}`;
-  const versionDescription = ready || installing ? `${currentVersion} · ${installing ? `Installing ${app?.latest}…` : `${app?.latest} is downloaded`}`
+  // No channel never reports the track tag, a checked time or "up to date": nothing was checked.
+  const currentVersion = noChannel ? (app?.current ?? "Unknown") : `${app?.current ?? "Unknown"}${trackTag}`;
+  const versionDescription = noChannel ? `${currentVersion} · not checked yet`
+    : ready || installing ? `${currentVersion} · ${installing ? `Installing ${app?.latest}…` : `${app?.latest} is downloaded`}`
     : available ? `${currentVersion} · ${app?.latest}${offline && updates?.checked_at ? ` was available at ${new Date(updates.checked_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : " is available"}`
     : downloading || preparing ? currentVersion
     : `${currentVersion}${checking ? "" : ` · ${updates?.checked_at ? (app?.latest ? `checked ${new Date(updates.checked_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : "up to date") : "not checked yet"}`}`;
 
   const check = async () => {
+    if (noChannel) return;
     setChecking(true);
     setError(null);
     try {
@@ -416,30 +430,21 @@ export function MaintenanceSection() {
 
   return (
     <>
-      <DiagnosticsGroup />
-      <CrewDiskGuard />
-      <CleanupGroup />
-      <TelemetryGroup />
-      {library?.native_skills === false && !library.problem ? <FallbackNotice /> : null}
-      {library ? <Library library={library} /> : null}
-      <LibraryChoice />
-      <SettingGroup title="App updates">
-        {unsupported || updates?.app.unconfigured ? (
-          <SettingRow title="App updates" description="Updates aren't set up for this build." />
-        ) : null}
-        {offline && !available ? <SettingsBanner>You’re offline. Updates are checked when you’re back.</SettingsBanner> : null}
-        {failure ? <SettingsBanner tone="err" actions={<NativeButton size="sm" icon={<RefreshCw size={14} strokeWidth={1.5} aria-hidden />} disabled={checking} onClick={() => void check()}>Retry</NativeButton>}>
+      <SettingGroup title="App updates" dataUpdateState={noChannel ? "unavailable" : "configured"}>
+        {!noChannel && offline && !available ? <SettingsBanner>You’re offline. Updates are checked when you’re back.</SettingsBanner> : null}
+        {!noChannel && failure ? <SettingsBanner tone="err" actions={<NativeButton size="sm" icon={<RefreshCw size={14} strokeWidth={1.5} aria-hidden />} disabled={checking} onClick={() => void check()}>Retry</NativeButton>}>
           Couldn’t check for updates. {failure}
         </SettingsBanner> : null}
-        {available && offline ? <SettingsBanner>You’re offline. Connect to download the update.</SettingsBanner> : null}
-        {activeRuns && (available || ready) ? <SettingsBanner>Wait for active runs to finish before updating.</SettingsBanner> : null}
-        {app?.update_error ? <SettingsBanner tone="err">
+        {!noChannel && available && offline ? <SettingsBanner>You’re offline. Connect to download the update.</SettingsBanner> : null}
+        {!noChannel && activeRuns && (available || ready) ? <SettingsBanner>Wait for active runs to finish before updating.</SettingsBanner> : null}
+        {!noChannel && app?.update_error ? <SettingsBanner tone="err">
           <span>{!app.failed_phase ? app.update_error : app.failed_phase === "installing" ? `Couldn’t install ${app.failed_version ?? app.latest}. Try again.` : `Couldn’t download ${app.failed_version ?? app.latest}. Try again.`}</span>
           {app.failed_phase && SIGNATURE_REASON.test(app.update_error) ? <><br /><span>{app.update_error}</span></> : null}
         </SettingsBanner> : null}
-        {actionError ? <SettingsBanner tone="err">{actionError}</SettingsBanner> : null}
+        {!noChannel && actionError ? <SettingsBanner tone="err">{actionError}</SettingsBanner> : null}
         <SettingRow title="Version" settingId="maintenance-check-for-updates" description={versionDescription}>
-          {downloading || preparing ? <span className="set-checking" role="status">
+          {noChannel ? <NativeButton size="sm" disabled>Check for updates</NativeButton>
+            : downloading || preparing ? <span className="set-checking" role="status">
             {preparing ? `Preparing ${app?.latest}…` : `Downloading ${app?.latest}…`}
             {downloading && knownTotal ? <>
               <span className="set-prog" role="progressbar" aria-label="Download progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><i style={{ width: `${percent}%` }} /></span>
@@ -451,12 +456,7 @@ export function MaintenanceSection() {
             : checking ? <span className="set-checking" role="status"><i className="set-update-spinner spin" aria-hidden />Checking…</span>
             : <NativeButton size="sm" disabled={offline} onClick={() => void check()}>Check for updates</NativeButton>}
         </SettingRow>
-        <SemStatusCard />
-        <PluginAliasBanner
-          route={{ name: "plugins", plugin: "sem" }}
-          label="Semantic Code (sem)"
-          prefix="Open in Plugins"
-        />
+        {noChannel ? <p className="set-muted" data-update-note="no-channel" role="note">This build has no update channel.</p> : null}
         <UpdateTrack
           app={app}
           settings={settings.data ?? undefined}
@@ -466,15 +466,19 @@ export function MaintenanceSection() {
           onSettingsSaved={settings.setData}
           onRefreshUpdates={refreshUpdates}
           onCheckNow={() => void check()}
+          noChannel={noChannel}
         />
-        <SettingRow title={settingsLabel("maintenance-background-checks")} description="Look for updates while the app runs">
+        <SettingRow
+          title={settingsLabel("maintenance-background-checks")}
+          description="Look for updates while the app runs"
+        >
           <ToggleSwitch
-            checked={settings.data?.background_update_checks !== false}
-            disabled={!settings.data}
+            checked={backgroundChecks}
+            disabled={!settings.data || noChannel}
             label="Background checks"
             className="setting-toggle-bare"
             onChange={(on) => {
-              if (!settings.data) return;
+              if (!settings.data || noChannel) return;
               void api.updateSettings((current) => ({ ...current, background_update_checks: on })).then(settings.setData, (failure: unknown) => {
                 setError(toFailure(failure).message);
               });
@@ -482,6 +486,29 @@ export function MaintenanceSection() {
           />
         </SettingRow>
       </SettingGroup>
+      <CrewDiskGuard />
+      <CleanupGroup />
+      <AdvancedGroup id="maintenance-diagnostics" label="Diagnostics & processes" summary="Service status, recent problems, running processes, and recent requests">
+        <DiagnosticsGroup />
+      </AdvancedGroup>
+      <AdvancedGroup id="maintenance-telemetry" label="OpenTelemetry export" summary="Traces, metrics, and logs OTLP endpoints">
+        <TelemetryGroup />
+      </AdvancedGroup>
+      <AdvancedGroup id="maintenance-skills-library" label="Skills library" summary="Bundled skills source and library updates">
+        {library?.native_skills === false && !library.problem ? <FallbackNotice /> : null}
+        {library ? <Library library={library} /> : null}
+        <LibraryChoice />
+      </AdvancedGroup>
+      <AdvancedGroup id="maintenance-semantic-code" label="Semantic Code (sem)" summary="Local semantic diff and impact engine">
+        <SettingGroup title="Semantic Code">
+          <SemStatusCard />
+          <PluginAliasBanner
+            route={{ name: "plugins", plugin: "sem" }}
+            label="Semantic Code (sem)"
+            prefix="Open in Plugins"
+          />
+        </SettingGroup>
+      </AdvancedGroup>
       <ResetAppGroup />
     </>
   );
