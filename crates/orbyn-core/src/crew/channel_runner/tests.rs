@@ -14,6 +14,7 @@ mod solo_mode;
 mod wake_batches;
 mod wake_parent;
 mod wake_settlement;
+mod worker_brief;
 mod workflows;
 
 use std::sync::Arc;
