@@ -161,7 +161,7 @@ describe("Pass 614 Next-Gen Crew cards", () => {
 
     expect(screen.getByText("Return Briefing")).toBeVisible();
     expect(screen.getByText("LLM-free · Ledger only")).toBeVisible();
-    expect(screen.getByText("Verified outcomes")).toBeVisible();
+    expect(screen.getByText("Ledger outcomes")).toBeVisible();
     expect(screen.getByText("Unresolved blockers")).toBeVisible();
     expect(screen.getByText("Challenged decisions")).toBeVisible();
     expect(screen.getByText("Paused checkpoints")).toBeVisible();

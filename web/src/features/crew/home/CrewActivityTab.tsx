@@ -33,6 +33,9 @@ import { PLAIN_STATUS, botStateForPlainStatus } from "./crewFormat";
 import { resolveConfiguredFaceStyle } from "./crewProfileModel";
 import { useCrewProfiles } from "./crewProfileStore";
 import { useCrewActivityData, type CrewActivityData } from "./useCrewActivityData";
+import { ActivityProofRows } from "./proof/ProofRows";
+import type { ProofRow } from "./proof/proofRowsModel";
+import { useProjectProofRows } from "./proof/useProjectProofRows";
 
 export {
   buildActivityItems,
@@ -72,6 +75,8 @@ export interface CrewActivityTabProps {
   onRetryBackground?: () => void;
   initialFilter?: ActivityFilter;
   initialTaskId?: string;
+  /** Test/preview override: rows already built from proofSummary; omit to use the bounded project reads. */
+  proofRows?: readonly ProofRow[];
 }
 
 function readHashTaskId(): string | null {
@@ -228,6 +233,7 @@ function CrewActivityContent({
   onRetryBackground,
   initialFilter,
   initialTaskId,
+  proofRows: proofRowsProp,
 }: Omit<CrewActivityTabProps, "flowCrews" | "activityData"> & {
   flowCrews: ReturnType<typeof useFlowCrews>;
   bgError: ApiFailure | null;
@@ -264,6 +270,12 @@ function CrewActivityContent({
   const animated = uiAnimations && botAnimations !== "off";
 
   const { items, flowTasksError, reload: reloadActivity } = activityData;
+  const { rows: fetchedProofRows } = useProjectProofRows(
+    project?.id ?? null,
+    items,
+    proofRowsProp === undefined && filter === "all" && Boolean(project?.id) && Boolean(project?.is_git) && !remote,
+  );
+  const proofRows = proofRowsProp ?? fetchedProofRows;
   const failureReactions = useActivityFailureReactions(items);
   const [backgroundAttempt, setBackgroundAttempt] = useState(0);
   const reviewerItems = useMemo(() => items.filter((item) => item.role === "review" || item.bots?.some((bot) => bot.role === "review")), [items]);
@@ -335,9 +347,10 @@ function CrewActivityContent({
       </div>
 
       {project?.trusted && filter === "all" && !remote && (
-        <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} />
+        <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} proofRows={proofRows} />
       )}
       {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={`steps-${project.id}`} project={project.id} />}
+      {filter === "all" && !remote ? <ActivityProofRows rows={proofRows} /> : null}
       {filter === "all" && project && (
         <CrewGoalActivity
           projectId={project.id}
