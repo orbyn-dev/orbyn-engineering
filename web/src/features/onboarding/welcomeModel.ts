@@ -17,7 +17,7 @@ export const listedAgents = (engines: readonly EngineStatus[]): EngineStatus[] =
 export function agentRow(engine: EngineStatus): AgentRow {
   if (!engine.installed) return { engine, state: "missing", detail: "Not installed", status: "Not found" };
   if (engine.auth === "logged_out") return { engine, state: "signin", detail: "Not signed in", status: "Needs sign-in" };
-  const parts = [engine.version, engine.tier === "acp" ? "runs over ACP" : engine.auth === "logged_in" ? "signed in" : null].filter(Boolean);
+  const parts = [engine.version, engine.auth === "logged_in" ? "signed in" : null].filter(Boolean);
   return { engine, state: "ready", detail: parts.length > 0 ? parts.join(" · ") : "Installed", status: "Ready" };
 }
 

@@ -1,5 +1,4 @@
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { EngineStatus } from "../../api/types";
 import { installMockFetch } from "../../test-support";
@@ -23,37 +22,10 @@ beforeEach(() => {
   } as never);
 });
 
-describe("the Welcome page's app data notice", () => {
-  it("offers the notice before a project or a thread exists", () => {
+describe("the Welcome page stays focused on projects and agents", () => {
+  it("omits the app data notice disclosure (which lives in Settings > About)", () => {
     render(<WelcomePage />);
-    expect(screen.getByRole("button", { name: "Read the app data notice" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Read the app data notice" })).toBeNull();
     expect(screen.queryByText(/APPROVED AS AN APP DATA-HANDLING NOTICE/)).toBeNull();
-  });
-
-  it("names the notice in its visible text, so the name matches what is on screen", () => {
-    render(<WelcomePage />);
-    const read = screen.getByRole("button", { name: "Read the app data notice" });
-    // The label prop carries the visible text, so the words a screen reader announces and the words drawn on
-    // the button are the same; the accessible name itself is unchanged.
-    expect(read).toHaveAccessibleName(read.textContent ?? "");
-  });
-
-  it("opens the document on the welcome screen, so it reads without leaving setup", async () => {
-    const user = userEvent.setup();
-    render(<WelcomePage />);
-    const read = screen.getByRole("button", { name: "Read the app data notice" });
-    expect(read).toHaveAttribute("aria-expanded", "false");
-    await user.click(read);
-    expect(screen.getByRole("button", { name: "Hide the app data notice" })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText(/APPROVED AS AN APP DATA-HANDLING NOTICE/)).toBeVisible();
-    expect(screen.getByText(/WHAT THE APP REQUESTS WITHOUT ASKING/)).toBeVisible();
-  });
-
-  it("opens from the keyboard", async () => {
-    const user = userEvent.setup();
-    render(<WelcomePage />);
-    screen.getByRole("button", { name: "Read the app data notice" }).focus();
-    await user.keyboard("{Enter}");
-    expect(screen.getByText(/OPEN TELEMETRY EXPORT \(OPTIONAL\)/)).toBeVisible();
   });
 });

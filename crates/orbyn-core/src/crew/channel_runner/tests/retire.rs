@@ -321,6 +321,7 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
                 native_subagents: Default::default(),
                 waiting_approval: false,
                 turn_budget: 20,
+                execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
                 turn_budget_hit: false,

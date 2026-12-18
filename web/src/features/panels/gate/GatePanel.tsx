@@ -258,7 +258,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
           <span>Reviewed commit <code>{evidence.reviewed_commit ?? "Unknown"}</code></span>
           <span>Current commit <code>{evidence.current_commit ?? "Unknown"}</code></span>
         </div>
-        <p className="gate-note">Automated checks only. Human approval and permission to merge are separate.</p>
+        <p className="gate-note">Automated checks only.</p>
         <div className="gate-actions">
           <Button small tone="quiet" onClick={notifyGateChanged}>Refresh checks</Button>
           {projectId && evidence.task_id && <Button small tone="quiet"

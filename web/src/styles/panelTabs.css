@@ -192,8 +192,8 @@
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-5);
@@ -563,6 +563,10 @@
   max-width: 100%;
 }
 @media (max-width: 640px), (pointer: coarse) {
+  .ptx {
+    width: 28px;
+    height: 28px;
+  }
   .term-head {
     gap: 6px 8px;
   }

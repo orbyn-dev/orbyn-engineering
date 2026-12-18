@@ -38,7 +38,7 @@ export function ToolStepsView({ tool }: { tool: DeviceTool }) {
           <span className="dev-tool-example">Example</span>
         </p>
       ) : null}
-      <p className="dev-note">Orbyn does not download or install this. Update it with the vendor’s tool, then check again.</p>
+      <p className="dev-note">Update with the vendor’s installer, then re-check.</p>
     </div>
   );
 }

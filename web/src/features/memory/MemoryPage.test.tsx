@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -172,7 +174,7 @@ afterEach(() => {
 });
 
 describe("MemoryPage", () => {
-  it("lists memories, filters by scope and search, and displays MCP status", async () => {
+  it("lists memories and filters by scope and search without an inline MCP block", async () => {
     const user = userEvent.setup();
     const sample = [
       makeEntry({ id: "m1", title: "Project rule", scope: "project", project_id: "p1", status: "approved" }),
@@ -192,9 +194,7 @@ describe("MemoryPage", () => {
     expect(await screen.findByText("Project rule")).toBeVisible();
     expect(await screen.findByText("Personal style")).toBeVisible();
     expect(screen.getByText("2 memories")).toBeVisible();
-    expect(screen.getByText("orbyn-memory")).toBeVisible();
-    expect(screen.getByText("Running")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Manage grants" })).toHaveAttribute("href", "#/settings/tools");
+    expect(screen.queryByText("orbyn-memory")).toBeNull();
     expect(auditA11y(container)).toEqual([]);
 
     await user.click(screen.getByRole("radio", { name: "Personal" }));
@@ -519,4 +519,9 @@ describe("Memory dev preview frames", () => {
       expect(auditA11y(container)).toEqual([]);
     },
   );
+
+  it("keeps Search memory input at least 26px tall", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/memory/memory.css"), "utf8");
+    expect(css).toMatch(/\.mem-search-wrap\s+\.native-search-input\s*\{[^}]*height:\s*26px;/s);
+  });
 });

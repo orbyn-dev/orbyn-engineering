@@ -15,6 +15,7 @@ type Props = { project?: Folder; offline: boolean; scanning: boolean; forgejoOff
 
 /** Host sign-in is machine-wide. This check belongs only to the selected checkout. */
 export function RepositoryAccess({ project, offline, scanning, forgejoOff = false }: Props) {
+  if (!project) return null;
   const title = settingsLabel("source-control-repository-access");
   return (
     <section aria-label={title}>
@@ -22,7 +23,6 @@ export function RepositoryAccess({ project, offline, scanning, forgejoOff = fals
       <div className="set-repo-access">
         {!canSendPersonKey() ? <div>Open the desktop app to check repository access.</div>
           : offline ? <div>Reconnect to check repository access.</div>
-          : !project ? <div>Select one project in Settings to check repository access.</div>
           : !project.trusted ? <div>Trust this project before checking repository access.</div>
           : scanning ? <div role="status">Checking source control…</div>
           : <RepositoryPicker key={project.id} project={project} forgejoOff={forgejoOff} />}

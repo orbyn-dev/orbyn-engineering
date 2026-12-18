@@ -2,7 +2,7 @@
 // feeds both the Chief reply footer and the Session panel section, so counts cannot diverge.
 // Wire mirror for W5's SessionDelegatedWork until the generated TS lands; the parser accepts the
 // agreed field names plus safe aliases so a rename does not break the UI.
-import { CircleCheck, CircleAlert } from "lucide-react";
+import { CircleAlert } from "lucide-react";
 import { asRecord, safeText } from "../explain/evidenceFormat";
 import "./delegatedWork.css";
 
@@ -260,13 +260,20 @@ export function replyFooterTargetOf(
   return { itemKey: last.key, runId: last.runId ?? null };
 }
 
-/** Chief reply footer row, rendered directly under the finished Chief reply. */
-export function G11ReplyFooter({ status, replyKey, replyRunId }: { status: DelegatedWorkStatus; replyKey: string; replyRunId: string | null }) {
-  const icon = status.state === "complete"
-    ? <CircleCheck size={14} aria-hidden />
-    : status.state === "unknown"
-      ? <CircleAlert size={14} aria-hidden />
-      : null;
+/** Chief reply footer row, rendered directly under the finished Chief reply when delegated work is open or unknown. */
+export function G11ReplyFooter({
+  status,
+  replyKey,
+  replyRunId,
+  onOpenSession,
+}: {
+  status: DelegatedWorkStatus;
+  replyKey: string;
+  replyRunId: string | null;
+  onOpenSession?: () => void;
+}) {
+  if (status.state === "none" || status.state === "complete") return null;
+  const icon = status.state === "unknown" ? <CircleAlert size={14} aria-hidden /> : null;
   return (
     <div
       className="crew-g11-reply"
@@ -278,6 +285,11 @@ export function G11ReplyFooter({ status, replyKey, replyRunId }: { status: Deleg
     >
       {icon}
       <span className="crew-g11-reply-text" data-g11-status-text="true">{delegatedWorkReplyText(status)}</span>
+      {onOpenSession ? (
+        <button type="button" className="crew-g11-reply-action" onClick={onOpenSession}>
+          Session details
+        </button>
+      ) : null}
     </div>
   );
 }

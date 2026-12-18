@@ -3,6 +3,7 @@
 
 mod catalog;
 mod escapes;
+pub mod factory;
 pub mod host_status;
 mod lifecycle;
 mod manager;
@@ -74,6 +75,9 @@ pub struct EngineConfig {
     /// build ships no runtime, so DeepSeek is not offered at all; `Some` always uses
     /// that folder and never PATH.
     pub deepseek_runtime: Option<PathBuf>,
+    /// Trusted local selector for compiled Kernel driver factories (`ORBYN_KERNEL_DRIVERS`).
+    /// Defaults to `Legacy`, which keeps every legacy driver path unchanged.
+    pub kernel_drivers: factory::KernelDriverSelector,
 }
 
 impl Default for EngineConfig {
@@ -93,6 +97,7 @@ impl Default for EngineConfig {
             deepseek_runtime: std::env::var_os("ORBYN_DEEPSEEK_RUNTIME")
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
+            kernel_drivers: factory::KernelDriverSelector::from_env(),
         }
     }
 }
@@ -110,6 +115,9 @@ pub struct EngineManager {
     config: EngineConfig,
     manifest: TestedManifest,
     drivers: Mutex<Vec<Arc<dyn EngineDriver>>>,
+    registered_drivers: Mutex<Vec<Arc<dyn EngineDriver>>>,
+    legacy_drivers: Vec<Arc<dyn EngineDriver>>,
+    driver_registry: factory::DriverFactoryRegistry,
     /// The engine host's pools, when the service uses the host.
     host: Option<Arc<crate::agents::driver::host::HostHub>>,
     /// Engines being updated. This lock also serializes the admission check
@@ -221,6 +229,9 @@ impl EngineManager {
                 ),
             );
         }
+        let legacy_drivers = drivers.clone();
+        let driver_registry =
+            factory::DriverFactoryRegistry::shipped(config.kernel_drivers.clone());
         Self {
             catalog: CatalogCache::new(config.cache_dir.clone()),
             store,
@@ -235,6 +246,9 @@ impl EngineManager {
             config,
             manifest: TestedManifest::embedded(),
             drivers: Mutex::new(drivers),
+            registered_drivers: Mutex::new(Vec::new()),
+            legacy_drivers,
+            driver_registry,
             host,
             updating: Mutex::new(HashSet::new()),
             native_operations: Arc::default(),
@@ -291,9 +305,101 @@ impl EngineManager {
         lock(&self.credentials).clone()
     }
 
-    /// Adds a driver alongside the built-ins.
+    /// Adds a driver alongside the built-ins (takes precedence over compiled factories).
     pub fn register(&self, driver: Arc<dyn EngineDriver>) {
-        lock(&self.drivers).push(driver);
+        lock(&self.registered_drivers).push(driver);
+    }
+
+    pub fn with_driver_registry(mut self, registry: factory::DriverFactoryRegistry) -> Self {
+        self.config.kernel_drivers = registry.selector().clone();
+        self.driver_registry = registry;
+        self
+    }
+
+    pub fn driver_registry(&self) -> &factory::DriverFactoryRegistry {
+        &self.driver_registry
+    }
+
+    pub fn factory_context(&self) -> factory::DriverFactoryContext<'_> {
+        factory::DriverFactoryContext {
+            config: &self.config,
+            host: self.host.as_deref(),
+            terminals: &self.terminals,
+            http: &self.http,
+        }
+    }
+
+    /// Flips the kill-switch and restores legacy built-in slots for new lookups while
+    /// keeping already-opened `Arc<dyn EngineDriver>` handles pinned.
+    pub fn force_legacy_drivers(&self) {
+        self.driver_registry.force_legacy_for_new_sessions();
+        let mut slots = lock(&self.drivers);
+        for legacy in &self.legacy_drivers {
+            let id = legacy.descriptor().id;
+            match slots.iter_mut().find(|d| d.descriptor().id == id) {
+                Some(slot) => *slot = legacy.clone(),
+                None => slots.push(legacy.clone()),
+            }
+        }
+    }
+
+    pub(in crate::agents::engines) fn registered_driver(
+        &self,
+        id: &str,
+    ) -> Option<Arc<dyn EngineDriver>> {
+        let guard = lock(&self.registered_drivers);
+        guard.iter().find(|d| d.descriptor().id == id).cloned()
+    }
+
+    pub(in crate::agents::engines) fn resolve_factory_base(
+        &self,
+        id: &str,
+        program: Option<&str>,
+    ) -> crate::error::Result<Option<Arc<dyn EngineDriver>>> {
+        self.driver_registry
+            .resolve_base(id, &self.factory_context(), program)
+    }
+
+    pub(in crate::agents::engines) fn resolve_factory_instance(
+        &self,
+        inst: &orbyn_contracts::ProviderInstance,
+    ) -> crate::error::Result<Option<Arc<dyn EngineDriver>>> {
+        if self.registered_driver(&inst.driver).is_some()
+            || !self.driver_registry.is_active_for(&inst.driver)
+        {
+            return Ok(None);
+        }
+        let prog = self.executable_override_for(&inst.id, &inst.driver)?;
+        let env = self.instance_launch_env(inst);
+        self.driver_registry
+            .resolve_instance(inst, &self.factory_context(), prog.as_deref(), &env)
+    }
+
+    pub(in crate::agents::engines) fn active_factory_drivers(
+        &self,
+    ) -> crate::error::Result<Vec<Arc<dyn EngineDriver>>> {
+        let mut drivers = lock(&self.registered_drivers).clone();
+        for family in self.driver_registry.active_families() {
+            if drivers.iter().any(|d| d.descriptor().id == family) {
+                continue;
+            }
+            let prog = self.executable_override_for(family, family)?;
+            if let Some(driver) = self.resolve_factory_base(family, prog.as_deref())? {
+                drivers.push(driver);
+            }
+        }
+        Ok(drivers)
+    }
+
+    pub(in crate::agents::engines) fn deepseek_bundled(
+        &self,
+    ) -> crate::agents::deepseek::runtime::Bundled {
+        let cache = self.config.cache_dir.as_deref();
+        let data = cache.and_then(std::path::Path::parent);
+        crate::agents::deepseek::runtime::resolve(self.config.deepseek_runtime.as_deref(), data)
+            .unwrap_or_else(|| crate::agents::deepseek::runtime::Bundled::Unavailable {
+                problem: "This Orbyn build does not include the DeepSeek runtime. Install a release build of Orbyn to use DeepSeek.".to_owned(),
+            })
     }
 
     /// The Cursor engine-host pool, when the Cursor host is active.

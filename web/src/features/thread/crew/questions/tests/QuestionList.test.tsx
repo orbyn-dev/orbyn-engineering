@@ -49,7 +49,6 @@ describe("QuestionList", () => {
     expect(within(items[5]!).getByText("Expired")).toBeInTheDocument();
     expect(within(items[5]!).getByText("Expired without a recorded answer.")).toBeInTheDocument();
     expect(screen.getByText("6 · 1 pending · 3 answered · 2 closed")).toBeInTheDocument();
-    expect(screen.getByText(/Recorded engine question requests only/)).toBeInTheDocument();
   });
 
   it("links a row to the in-view worker and task, and leaves unknown targets as plain metadata", () => {
@@ -90,16 +89,14 @@ describe("QuestionList", () => {
   it("keeps unknown distinct from none and explains the scope honestly", () => {
     const { rerender } = render(<QuestionList outline={questionOutlineOf(undefined)} scope="worker" />);
     expect(screen.getByText("Questions unavailable.")).toBeInTheDocument();
-    expect(screen.getByText(/A missing row is never treated as no question/)).toBeInTheDocument();
+    expect(screen.getByText(/Not reported for this worker/)).toBeInTheDocument();
 
     rerender(<QuestionList outline={questionOutlineOf([])} scope="worker" />);
-    expect(screen.getByText("No recorded engine questions")).toBeInTheDocument();
-    expect(screen.getByText(/none are attributed to this worker by guessing/)).toBeInTheDocument();
+    expect(screen.getByText("No questions yet.")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Worker questions" })).toBeNull();
 
     rerender(<QuestionList outline={questionOutlineOf([])} scope="thread" />);
-    expect(screen.getByText(/this thread or its workers/)).toBeInTheDocument();
-    expect(screen.queryByText(/none are attributed to this worker/)).toBeNull();
+    expect(screen.getByText("No questions yet.")).toBeInTheDocument();
   });
 
   it("never renders answer text that was not recorded and keeps secret prompts answer-free", () => {

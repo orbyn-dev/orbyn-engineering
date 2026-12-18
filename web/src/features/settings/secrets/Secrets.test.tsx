@@ -25,6 +25,7 @@ const row = (title: string) => screen.getByRole("switch", { name: title });
 
 describe("Settings › Secrets", () => {
   it("redact-settings: lists where values are hidden, the formats and the patterns, with the ledger locked on", async () => {
+    const user = userEvent.setup();
     await open();
     expect(row("Terminal blocks")).toBeChecked();
     // No switch for what agents read: it is per project, through Manage.
@@ -42,12 +43,13 @@ describe("Settings › Secrets", () => {
     expect(screen.getByText("None. Redaction is on in every project.")).toBeVisible();
     // Terminal blocks are masked by the service (store.rs `a_secret_printed_across_two_reads_is_never_stored_or_answered`): nothing says "not applied yet".
     expect(screen.queryByText(/not applied yet/i)).toBeNull();
-    expect(screen.getByText(/Hides secret-like values in the Crew ledger, Crew objects, terminal blocks/)).toBeVisible();
+    expect(screen.getByText("Automatically hides API keys and secrets in terminal output, Crew records, and agent inputs.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add pattern" })).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Your patterns" })).toBeNull();
+    await user.click(screen.getByText(/^Built-in formats \(\d+ on\)$/));
     expect(screen.getByText(/They apply to terminal blocks and to what agents read/)).toBeVisible();
     for (const format of view().formats) expect(row(format.label)).toBeChecked();
     expect(screen.getByText("Environment values named like a secret", { selector: ".setting-line-title" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Add pattern" })).toBeVisible();
-    expect(screen.queryByRole("table", { name: "Your patterns" })).toBeNull();
   });
 
   it("is a Settings category beside Crew and finds its rows in search", async () => {
@@ -72,6 +74,7 @@ describe("Settings › Secrets", () => {
   it("redact-builtin-off: asks once before turning a format off, says what changes, and Cancel changes nothing", async () => {
     const user = userEvent.setup();
     await open();
+    await user.click(screen.getByText(/^Built-in formats \(\d+ on\)$/));
     await user.click(row("Slack token"));
     const dialog = await screen.findByRole("dialog", { name: "Turn off Slack tokens?" });
     expect(within(dialog).getByText(/Slack tokens will appear in terminal blocks and agent inputs/)).toBeVisible();
@@ -95,6 +98,7 @@ describe("Settings › Secrets", () => {
   it("words the dialog for the named-value format without a plural", async () => {
     const user = userEvent.setup();
     await open();
+    await user.click(screen.getByText(/^Built-in formats \(\d+ on\)$/));
     await user.click(row("Environment values named like a secret"));
     const dialog = await screen.findByRole("dialog", { name: "Turn off Environment values named like a secret?" });
     expect(within(dialog).getByText(/Environment values named like a secret will appear/)).toBeVisible();

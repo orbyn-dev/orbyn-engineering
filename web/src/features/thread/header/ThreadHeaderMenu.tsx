@@ -1,5 +1,6 @@
-import { Archive, ArchiveRestore, Brain, CircleCheck, Clock, Copy, Download, Ellipsis, Info, ListChecks, Pencil, SquareTerminal, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Brain, CircleCheck, Clock, Copy, Download, Ellipsis, FileText, Info, ListChecks, Pencil, SquareTerminal, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
+import { useCrewFlag } from "../../crew";
 import { SessionPlanDialog } from "../session-plan/SessionPlanDialog";
 import { api } from "../api";
 import { useAsync } from "../../../lib/useAsync";
@@ -49,6 +50,8 @@ export function ThreadHeaderMenu({
   const [session, setSession] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const crewPreview = useCrewFlag();
+  const sessionLabel = crewPreview ? "Session plan" : "Session";
   const threads = useWorkspace((state) => state.threads);
   const button = useRef<HTMLDivElement>(null);
   // Only fetch snooze presets and construct menu items when the menu is open, so thread switches stay lightweight.
@@ -64,8 +67,8 @@ export function ThreadHeaderMenu({
     const snoozed = Boolean(thread.lifecycle?.snoozed_until);
     const icon = (Glyph: typeof Pencil) => <Glyph size={14} aria-hidden />;
     const leading: MenuItem[] = [
-      { label: "Session", icon: icon(ListChecks), onSelect: () => setSession(true),
-        content: sessionHint ? <span className="session-follow-menu">Session<small>{sessionHint}</small></span> : undefined },
+      { label: sessionLabel, icon: icon(crewPreview ? FileText : ListChecks), onSelect: () => setSession(true),
+        content: sessionHint ? <span className="session-follow-menu">{sessionLabel}<small>{sessionHint}</small></span> : undefined },
       ...(onToggleDetails ? [{ label: "Details", icon: icon(Info), onSelect: onToggleDetails }] : []),
       ...(onToggleTerminal ? [{ label: "Terminal", icon: icon(SquareTerminal), onSelect: onToggleTerminal }] : []),
       ...(onOpenMemory ? [{ label: "Memory", icon: icon(Brain), onSelect: onOpenMemory }] : []),
@@ -105,7 +108,7 @@ export function ThreadHeaderMenu({
     <div ref={button} className="menu-anchor">
       <IconButton
         label="Thread menu"
-        aria-description={sessionHint ? `Session · ${sessionHint}` : undefined}
+        aria-description={sessionHint ? `${sessionLabel} · ${sessionHint}` : undefined}
         data-details-toggle
         aria-haspopup="menu"
         aria-expanded={menu !== null}

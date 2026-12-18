@@ -72,6 +72,11 @@
   max-width: min(420px, 100%);
 }
 
+.mem-search-wrap .native-search-input {
+  height: 26px;
+  min-height: 26px;
+}
+
 .mem-banner {
   display: flex;
   align-items: flex-start;
@@ -95,8 +100,7 @@
 }
 
 .mem-section,
-.mem-needs-you,
-.mem-mcp {
+.mem-needs-you {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -108,8 +112,7 @@
   gap: 8px;
 }
 
-.mem-section-head h2,
-.mem-mcp-info h2 {
+.mem-section-head h2 {
   margin: 0;
   font-size: var(--text-small);
   font-weight: 500;
@@ -190,29 +193,6 @@
   text-align: center;
 }
 
-.mem-mcp {
-  padding-top: 12px;
-  border-top: 1px solid var(--color-border);
-}
-
-.mem-mcp-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.mem-mcp-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.mem-grants-link {
-  text-decoration: none;
-}
-
 .mem-drawer {
   flex: none;
   width: var(--drawer-w);
@@ -289,12 +269,6 @@
   color: var(--color-text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.mem-detail-muted {
-  margin: 0;
-  font-size: var(--text-small);
-  color: var(--color-muted);
 }
 
 .mem-details-grid {

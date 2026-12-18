@@ -27,27 +27,27 @@ function discoveryCopy(state: string, complete: boolean): { label: string; detai
   if (state === "complete" || (complete && state !== "partial" && state !== "unavailable")) {
     return {
       label: "Instruction discovery: complete",
-      detail: "The scan covered the trusted checkout's instruction files at assembly. Coverage is not read or use: " + "included is not followed, and originals are not retained here.",
+      detail: "Scanned checkout instruction files at assembly.",
       tone: "good",
     };
   }
   if (state === "partial") {
     return {
       label: "Instruction discovery: partial",
-      detail: "Absence is not deletion. A prior known inventory is kept for comparison only; omitted is never treated as deleted.",
+      detail: "Partial scan of checkout instruction files.",
       tone: "wait",
     };
   }
   if (state === "unavailable") {
     return {
       label: "Instruction discovery: unavailable",
-      detail: "No claim is made that instructions were absent or deleted. Originals are not retained here.",
+      detail: "Instruction discovery unavailable.",
       tone: "muted",
     };
   }
   return {
     label: "Instruction discovery: " + state,
-    detail: "Recorded state only; no claim is made beyond it. Originals are not retained here.",
+    detail: "Recorded discovery state.",
     tone: "muted",
   };
 }
@@ -80,7 +80,7 @@ export function ContextEvidenceView({
   if (!trusted) {
     return (
       <p className="crew-explain-note">
-        <b>Context unavailable.</b> Context evidence is hidden for an untrusted, imported or removed-project thread. Orbyn does not claim what was included.
+        <b>Context unavailable.</b> Hidden for untrusted, imported, or removed-project threads.
       </p>
     );
   }
@@ -89,9 +89,8 @@ export function ContextEvidenceView({
       <>
         {inventory ? <SkillInventoryRow inventory={inventory} variant="explain" /> : null}
         <p className="crew-explain-note">
-          <b>Context unavailable.</b> No valid context record is available for this {compact ? "thread" : "worker"} yet. Orbyn does not claim what was included, and a missing file read stays unconfirmed.
+          <b>Context unavailable.</b> No context record for this {compact ? "thread" : "worker"} yet.
         </p>
-        <p className="crew-explain-note">A file read alone proves reading; a provider-owned prompt may report nothing, so no claim is made about the instruction budget.</p>
       </>
     );
   }
@@ -119,7 +118,7 @@ export function ContextEvidenceView({
         {context.afterCompaction ? <span>Restored after compaction</span> : null}
       </div>
       {!context.contextSent ? (
-        <p className="crew-explain-note" role="note"><b>Run context not sent (bare run kind).</b> The context was assembled but not sent with this run; it is not shown as included.</p>
+        <p className="crew-explain-note" role="note"><b>Context not sent for this run.</b> Context was assembled but not sent.</p>
       ) : null}
       {inventory ? <SkillInventoryRow inventory={inventory} variant="explain" /> : null}
       <div className="crew-explain-card" data-status={discovery.tone === "good" ? "ok" : "info"} aria-label="Instruction discovery">
@@ -132,7 +131,7 @@ export function ContextEvidenceView({
           <ul className="crew-explain-list">
             {context.omitted.map((path) => <li key={path}><code className="crew-explain-digest">{path}</code></li>)}
           </ul>
-          <small>Omitted by Orbyn at assembly. An omitted instruction is never shown as delivered; absence is not deletion, and a prior inventory is kept for comparison only.</small>
+          <small>Omitted at assembly.</small>
         </div>
       ) : null}
       {context.afterCompaction ? (
@@ -146,7 +145,7 @@ export function ContextEvidenceView({
             {context.restoredInstructionPaths.length > 0 ? " · instruction paths: " + context.restoredInstructionPaths.join(", ") : ""}
           </small>
           {context.restoreNote ? <small>{context.restoreNote}</small> : null}
-          <small>Provider-held history is unknown after compaction; unchanged material still present is skipped, and no tool call is replayed. Originals are not retained here.</small>
+          <small>Unchanged material is skipped; tool calls aren’t replayed.</small>
         </div>
       ) : null}
       {changedParts.length > 0 ? (
@@ -158,7 +157,7 @@ export function ContextEvidenceView({
         </button>
       ) : null}
       {rows.length === 0 ? (
-        <p className="crew-explain-note">The context record lists no source rows. No source is claimed as included; provider-held context stays Unknown.</p>
+        <p className="crew-explain-note">No source rows recorded.</p>
       ) : (
         <ul className="crew-explain-rows">
           {rows.map((row) => (
@@ -194,14 +193,11 @@ export function ContextEvidenceView({
           ))}
         </ul>
       )}
-      <p className="crew-explain-note">
-        Recorded delivery is assembly metadata or a provider receipt, never proof the model used or followed a source. Originals are not retained here: rows show names, versions/digests, byte or item counts and evidence levels only; bodies and prompt text are not reconstructed.
-      </p>
       {showSkills && skills ? (
         <div className="crew-explain-skills" aria-label="Skill receipts">
           <b>Skills</b>
           {skills.receipts.length === 0 && skills.unavailable.length === 0 ? (
-            <p className="crew-explain-note">No skill load receipts or unavailable-skill events are recorded on this worker yet. A missing read stays unconfirmed.</p>
+            <p className="crew-explain-note">No skill load receipts recorded yet.</p>
           ) : null}
           {skills.receipts.length > 0 ? (
             <ul className="crew-explain-rows">
@@ -240,8 +236,8 @@ export function ContextEvidenceView({
                     })()}
                     <small>
                       {receipt.partial
-                        ? "Partial read · the delivered body was capped, never a full delivery. The original stays at its source when accessible; open it there."
-                        : "Load receipt recorded. Delivery proves the skill body was served, not that the model used or followed it."}
+                        ? "Partial read · body was capped."
+                        : "Skill body delivered."}
                     </small>
                   </div>
                   <span className={"crew-explain-pill " + (receipt.partial ? "wait" : "info")}>
@@ -263,16 +259,13 @@ export function ContextEvidenceView({
                     <small>
                       {row.source ? row.source + " · " : ""}{row.reasonLabel}{row.at ? " · " + row.at : ""}
                     </small>
-                    <small>Not loaded. It is never replaced by a same-named skill; ask the Chief to replan or start a new attempt.</small>
+                    <small>Not loaded.</small>
                   </div>
                   <span className="crew-explain-pill bad">Unavailable</span>
                 </li>
               ))}
             </ul>
           ) : null}
-          <p className="crew-explain-note">
-            Skill receipts are delivery evidence only. A partial read is never shown as a full delivery, and an unavailable pinned skill is never silently swapped.
-          </p>
         </div>
       ) : null}
       {compact ? null : (

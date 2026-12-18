@@ -38,7 +38,7 @@ impl Core {
         ProjectCrewStore::new(self.store.clone())
             .profile(project_id)
             .ok()
-            .map(|p| p.turn_budget)
+            .map(|p| p.effective_chief_wake_ceiling())
             .filter(|b| *b > 0)
             .unwrap_or(DEFAULT_MAX_CONSECUTIVE_WAKES)
     }

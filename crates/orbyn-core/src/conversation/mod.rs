@@ -3,6 +3,7 @@
 pub mod automations;
 pub mod checkpoints;
 pub mod composer;
+pub mod context;
 pub mod delegation;
 pub mod file_changes;
 pub mod photo_conversion;
@@ -11,6 +12,7 @@ pub mod renders;
 pub mod runs;
 pub mod scratch;
 pub use crate::store::search;
+pub(crate) mod plan_kernel;
 mod session_plan;
 pub mod threads;
 pub mod transcripts;

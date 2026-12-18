@@ -1,3 +1,5 @@
+mod titles;
+
 use orbyn_contracts::{
     BotEffort, CrewBotRole, CrewGoal, CrewGoalPlan, CrewGoalStep, DelegationOrigin, PermissionMode,
     RunState, SessionPlan, SessionPlanStep, ShellEvent, UpdateSessionPlan,
@@ -132,6 +134,7 @@ async fn finish_fake_bot_run(
                 native_subagents: NativeSubagentTracker::default(),
                 waiting_approval: false,
                 turn_budget: 20,
+                execution_policy: Default::default(),
                 turns_used: 1,
                 step_count: 0,
                 turn_budget_hit: false,

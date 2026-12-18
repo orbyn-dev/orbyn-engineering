@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use orbyn_contracts::{AlwaysOnObservationKind, RecordObservationRequest};
 use orbyn_core::crew::fixtures;
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
@@ -19,11 +20,19 @@ struct Served {
 }
 
 async fn serve() -> Served {
+    serve_with(Some(Vec::new())).await
+}
+
+/// `None` keeps the compiled default (both pilot reads registered); `Some` sets the selector.
+async fn serve_with(kernel_reads: Option<Vec<String>>) -> Served {
     let folder = TempDir::new("orbynd-crew-briefing");
     let dir = folder.path().to_owned();
     let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
     config.crew_preview = true;
     config.crew_confine_workers = false;
+    if let Some(kernel_reads) = kernel_reads {
+        config.kernel_reads = kernel_reads;
+    }
     let core = Arc::new(Core::open(config).unwrap());
     let app = router(AppState {
         core: core.clone(),
@@ -132,4 +141,87 @@ async fn briefing_and_routines_http_trust_and_person_gates() {
     assert_eq!(served.call("DELETE", &delete_url, false, None).await.0, 403);
     // Person delete succeeds.
     assert_eq!(served.call("DELETE", &delete_url, true, None).await.0, 204);
+}
+
+#[tokio::test]
+async fn registered_briefing_read_keeps_the_http_contract_and_gates() {
+    let served = serve_with(Some(vec!["crew.briefing.read.v1".to_owned()])).await;
+    let project = fixtures::project(
+        &served.core,
+        &served.dir.to_string_lossy(),
+        "BriefingKernelHttp",
+        false,
+    );
+    let briefing_url = format!("/api/crew/projects/{}/briefing", project.id);
+
+    // The route gate and trust check still answer before the registered read can run.
+    assert_eq!(served.call("GET", &briefing_url, true, None).await.0, 403);
+    served
+        .core
+        .store
+        .trust_project(&project.id, "test")
+        .unwrap();
+
+    let (status, empty) = served.call("GET", &briefing_url, false, None).await;
+    assert_eq!(status, 200, "{empty}");
+    assert_eq!(empty["routines"], json!([]));
+    assert_eq!(empty["discoveredRegressions"], json!([]));
+    assert!(
+        empty["generatedAt"]
+            .as_str()
+            .is_some_and(|at| at.ends_with('Z'))
+    );
+
+    served
+        .core
+        .record_always_on_observation(
+            &project.id,
+            RecordObservationRequest {
+                kind: AlwaysOnObservationKind::CiFailure,
+                source_key: "github:ci".into(),
+                revision: "rev-2".into(),
+                dedup_key: "ci:main:unit".into(),
+                summary: "Unit suite failed on auth_refresh".into(),
+                owned_paths: vec![],
+                evidence_uri: None,
+                status: None,
+            },
+            None,
+        )
+        .unwrap();
+    let (status, body) = served.call("GET", &briefing_url, false, None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["discoveredRegressions"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        body["discoveredRegressions"][0]["title"],
+        "ci_failure: github:ci"
+    );
+    assert_eq!(body["discoveredRegressions"][0]["severity"], "critical");
+}
+
+#[tokio::test]
+async fn default_briefing_read_serves_the_same_http_contract() {
+    // No kernel_reads override: the compiled default selects both pilot reads.
+    let served = serve_with(None).await;
+    let project = fixtures::project(
+        &served.core,
+        &served.dir.to_string_lossy(),
+        "BriefingDefaultHttp",
+        false,
+    );
+    let briefing_url = format!("/api/crew/projects/{}/briefing", project.id);
+    assert_eq!(served.call("GET", &briefing_url, true, None).await.0, 403);
+    served
+        .core
+        .store
+        .trust_project(&project.id, "test")
+        .unwrap();
+    let (status, empty) = served.call("GET", &briefing_url, false, None).await;
+    assert_eq!(status, 200, "{empty}");
+    assert_eq!(empty["routines"], json!([]));
+    assert!(
+        empty["generatedAt"]
+            .as_str()
+            .is_some_and(|at| at.ends_with('Z'))
+    );
 }

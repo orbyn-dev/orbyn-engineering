@@ -19,8 +19,8 @@ pub use crate::redact;
 pub const MAX_WAKE_SUMMARY_CHARS: usize = 6_000;
 /// Total cap on a consolidated wake prompt (well below the 120,000-char prompt limit).
 pub const MAX_WAKE_PROMPT_CHARS: usize = 24_000;
-/// Fallback consecutive auto-wake cap when a project profile's `turn_budget` is 0 or absent.
-pub const DEFAULT_MAX_CONSECUTIVE_WAKES: u32 = 20;
+/// Fallback consecutive auto-wake cap for a defensive zero ceiling.
+pub const DEFAULT_MAX_CONSECUTIVE_WAKES: u32 = orbyn_contracts::DEFAULT_CHIEF_WAKE_CEILING;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotWakeOutcome {

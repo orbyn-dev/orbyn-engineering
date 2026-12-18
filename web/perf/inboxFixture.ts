@@ -1,0 +1,393 @@
+import { expect, type Page } from "@playwright/test";
+import { clearResources, journey, quietFrames, readResources, stats, twoFrames, type Journey, type Stats } from "./harness";
+
+export const INBOX_LEAD_TITLE = "Kernel inbox lead thread";
+export const UNDECIDED_OUTCOME =
+  "Write undecided.txt, commit it and report it. [crew-worker:undecided.txt:decision needed]";
+export const INBOX_DRAFT = "Check licence scan before approving.";
+
+export type ApiClient = <T>(method: string, path: string, body?: unknown) => Promise<T>;
+
+export interface NeedsYouRow {
+  id: string;
+  kind: string;
+  thread_id?: string | null;
+  question_id?: string | null;
+  name?: string | null;
+}
+
+export interface InboxThreadSeed {
+  task_id: string;
+  thread_id: string;
+  kind: string;
+  name: string | null;
+  row_id: string;
+  thread_rows: number;
+  worker_engine: string;
+}
+
+export interface InboxChatRoundTripReport {
+  first_open: Journey & { hash: string; has_reply_24: boolean };
+  seeded_state: {
+    draft: string;
+    selection: [number, number];
+    selected_text: string;
+    scroll_top: number;
+    scroll_height: number;
+    client_height: number;
+    following: string | null;
+  };
+  chat_to_inbox: Journey & {
+    hash: string;
+    focus_is_body: boolean;
+    focus_inside_main: boolean;
+    focus_is_heading: boolean;
+    heading_text: string | null;
+    main_scroll_top: number | null;
+    requests: {
+      needs_you: number;
+      approvals_held: number;
+      stops: number;
+      autopilot_review: number;
+      step_watches_needs_you: number;
+    };
+  };
+  inbox_to_chat: Journey & {
+    hash: string;
+    draft_preserved: boolean;
+    selection: [number, number];
+    selected_text: string;
+    composer_focused: boolean;
+    scroll_top: number;
+    scroll_height: number;
+    client_height: number;
+    scroll_delta_px: number;
+    following: string | null;
+    requests: {
+      session_plan_count: number;
+      session_plan_durations_ms: number[];
+      needs_you_count: number;
+      needs_you_durations_ms: number[];
+    };
+  };
+}
+
+export interface InboxChatWarmReport {
+  warmup: number;
+  open_chat: { page_ms: Stats; wall_ms: Stats; raw: { page_ms: number[]; wall_ms: number[] } };
+  back_to_inbox: { page_ms: Stats; wall_ms: Stats; raw: { page_ms: number[]; wall_ms: number[] } };
+}
+
+const mean = (journeys: Journey[], key: keyof Journey): Stats => stats(journeys.map((j) => j[key]));
+const raw = (journeys: Journey[]) => ({ page_ms: journeys.map((j) => j.page_ms), wall_ms: journeys.map((j) => j.wall_ms) });
+
+/**
+ * Seeds a real, worker-capable Crew task whose undecided licence_scan check puts a
+ * `task_needs_person` row tied to a 2-turn Codex lead thread into `GET /api/crew/needs-you`.
+ */
+export async function seedWorkerInboxThread(
+  api: ApiClient,
+  makeThread: (title: string, turns: number) => Promise<string>,
+  attachPlan: (threadId: string) => Promise<void>,
+  settled: (threadId: string) => Promise<void>,
+): Promise<InboxThreadSeed> {
+  const leadThreadId = await makeThread(INBOX_LEAD_TITLE, 2);
+  await attachPlan(leadThreadId);
+  const call = {
+    brief: {
+      kind: "implement",
+      outcome: UNDECIDED_OUTCOME,
+      inputs: [],
+      files: [{ path: "undecided.txt", mode: "write" }],
+      allowed_effects: ["read_repo", "write_leased"],
+      stop_when: ["The note is committed."],
+      budget: { turns: 10, minutes: 10 },
+      // Codex workers are refused by design; pin the worker-capable fake Claude engine.
+      engine: { id: "claude", model: "default", assigned_by: "lead" },
+    },
+    answer_key: {
+      checks: [
+        {
+          id: "chk-scan",
+          kind: "licence_scan",
+          params: {},
+          proves: "Requires human decision.",
+        },
+      ],
+      protected_paths: [],
+    },
+  };
+  await api("POST", `/api/threads/${leadThreadId}/runs`, {
+    prompt: `[mcp-call:crew_start]${JSON.stringify(call)}[/mcp-call]`,
+  });
+  await settled(leadThreadId);
+
+  let matched: NeedsYouRow | null = null;
+  let threadRows = 0;
+  await expect
+    .poll(
+      async () => {
+        const list = await api<{ items: NeedsYouRow[] }>("GET", "/api/crew/needs-you");
+        threadRows = list.items.filter((item) => Boolean(item.thread_id)).length;
+        matched =
+          list.items.find(
+            (item) => item.kind === "task_needs_person" && item.thread_id === leadThreadId,
+          ) ?? null;
+        return matched !== null;
+      },
+      { timeout: 90_000, intervals: [200, 500, 1000] },
+    )
+    .toBe(true);
+
+  if (!matched) {
+    throw new Error("worker-capable fixture did not produce a task_needs_person row for the lead thread");
+  }
+  const found: NeedsYouRow = matched;
+  expect(threadRows, "GET /api/crew/needs-you reports at least one thread-backed row").toBeGreaterThanOrEqual(1);
+  const questionId = found.question_id?.trim() || "";
+  const rowId = questionId ? `question:${found.id}:${questionId}` : `question:${found.id}`;
+  return {
+    task_id: found.id,
+    thread_id: leadThreadId,
+    kind: found.kind,
+    name: found.name ?? null,
+    row_id: rowId,
+    thread_rows: threadRows,
+    worker_engine: "claude",
+  };
+}
+
+/**
+ * Verifies Crew Inbox -> chat -> Crew Inbox -> chat:
+ * - correct thread opens with transcript and Reply 24
+ * - chat -> Crew Inbox lands focus on h1.ch-title[data-page-title] inside #main, resets main#main scroll,
+ *   and issues <= 1 request per inbox source endpoint
+ * - Crew Inbox -> chat restores Composer draft, selection (6..10), Composer focus, and non-bottom transcript scroll
+ */
+export async function verifyInboxChatRoundTrip(
+  page: Page,
+  servicePage: string,
+  seed: InboxThreadSeed,
+): Promise<InboxChatRoundTripReport> {
+  await page.goto(`${servicePage}#/crew/inbox`);
+  const row = page.locator(`li[data-request-id="${seed.row_id}"]`);
+  await expect(page.locator(".ny-root")).toBeVisible({ timeout: 45_000 });
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  await expect(row).toHaveAttribute("data-kind", "questions");
+  const openBtn = row.getByRole("button", { name: /^Open thread\b/ });
+  await expect(openBtn).toBeVisible({ timeout: 15_000 });
+
+  const firstOpen = await journey(
+    page,
+    () => openBtn.click({ timeout: 15_000 }),
+    { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: seed.thread_id },
+    30_000,
+  );
+  const firstHash = await page.evaluate(() => window.location.hash);
+  expect(firstHash, "Open thread navigates to the lead thread").toContain(`#/threads/${seed.thread_id}`);
+  const transcript = page.locator(".transcript");
+  await expect(transcript).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Reply 24").last()).toBeVisible({ timeout: 15_000 });
+
+  const composer = page.getByRole("textbox", { name: `Message ${INBOX_LEAD_TITLE}`, exact: true });
+  await expect(composer).toBeVisible({ timeout: 15_000 });
+  await composer.fill(INBOX_DRAFT);
+
+  // Scroll the transcript up via genuine wheel input so it unpins (data-following="false").
+  const box = await transcript.boundingBox();
+  if (!box) throw new Error("transcript bounding box unavailable");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let step = 0; step < 6; step++) {
+    await page.mouse.wheel(0, -600);
+    await twoFrames(page);
+    if ((await transcript.getAttribute("data-following")) === "false") break;
+  }
+  await expect(transcript, "transcript unpins after upward scroll").toHaveAttribute("data-following", "false");
+  await twoFrames(page);
+  const savedScroll = await transcript.evaluate((el: HTMLElement) => ({
+    scrollTop: Math.round(el.scrollTop),
+    scrollHeight: Math.round(el.scrollHeight),
+    clientHeight: Math.round(el.clientHeight),
+    following: el.getAttribute("data-following"),
+  }));
+  expect(savedScroll.scrollHeight, "lead transcript must be scrollable").toBeGreaterThan(savedScroll.clientHeight + 200);
+  expect(savedScroll.scrollTop, "seeded scrollTop must be above 0").toBeGreaterThan(0);
+  expect(savedScroll.scrollTop, "seeded scrollTop must be well above bottom").toBeLessThan(
+    savedScroll.scrollHeight - savedScroll.clientHeight - 50,
+  );
+
+  // Focus Composer and set a non-collapsed text selection (6..10).
+  await composer.focus();
+  await composer.evaluate((el: HTMLTextAreaElement) => {
+    el.focus();
+    el.setSelectionRange(6, 10);
+  });
+  const seededComposer = await composer.evaluate((el: HTMLTextAreaElement) => ({
+    value: el.value,
+    selectionStart: el.selectionStart,
+    selectionEnd: el.selectionEnd,
+    selectedText: el.value.slice(el.selectionStart, el.selectionEnd),
+  }));
+  expect(seededComposer.value).toBe(INBOX_DRAFT);
+  expect(seededComposer.selectionStart).toBe(6);
+  expect(seededComposer.selectionEnd).toBe(10);
+
+  // Navigate chat -> Crew Inbox via history back (same back transition as backHome; avoids
+  // useRailFocus in railFocus.ts overriding Composer autofocus when returning to the same thread
+  // after a sidebar-nav click) and verify focus, main#main scroll, and no duplicate requests.
+  await clearResources(page);
+  const chatToInbox = await journey(
+    page,
+    () => page.goBack().then(() => undefined),
+    { selectors: [".ny-root", `li[data-request-id="${seed.row_id}"]`], hashEquals: "#/crew/inbox", pointer: false },
+    30_000,
+  );
+  await quietFrames(page, 250);
+  const inboxState = await page.evaluate(() => {
+    const active = document.activeElement;
+    const main = document.querySelector<HTMLElement>("main#main");
+    const heading = main?.querySelector<HTMLElement>("h1.ch-title[data-page-title]") ?? null;
+    return {
+      hash: window.location.hash,
+      focus_is_body: active === document.body,
+      focus_inside_main: Boolean(main && active && main.contains(active)),
+      focus_is_heading: Boolean(heading && active === heading),
+      heading_text: heading?.textContent?.trim() ?? null,
+      main_scroll_top: main ? Math.round(main.scrollTop) : null,
+    };
+  });
+  expect(inboxState.hash).toBe("#/crew/inbox");
+  expect(inboxState.focus_is_body, "Crew Inbox focus must not fall back to document.body").toBe(false);
+  expect(inboxState.focus_inside_main, "Crew Inbox focus must remain inside #main").toBe(true);
+  expect(inboxState.focus_is_heading, "Crew Inbox focus must land on h1.ch-title[data-page-title]").toBe(true);
+  expect(inboxState.main_scroll_top, "main#main scrollTop resets to 0 on Crew Inbox").toBe(0);
+
+  const inboxRequests = {
+    needs_you: (await readResources(page, "/api/crew/needs-you")).length,
+    approvals_held: (await readResources(page, "/approvals/held")).length,
+    stops: (await readResources(page, "/stops")).length,
+    autopilot_review: (await readResources(page, "/autopilot/review")).length,
+    step_watches_needs_you: (await readResources(page, "/step-watches/needs-you")).length,
+  };
+  expect(inboxRequests.needs_you, "no duplicate /api/crew/needs-you on chat -> Crew Inbox").toBeLessThanOrEqual(1);
+  expect(inboxRequests.approvals_held, "no duplicate /approvals/held on chat -> Crew Inbox").toBeLessThanOrEqual(1);
+  expect(inboxRequests.stops, "no duplicate /stops on chat -> Crew Inbox").toBeLessThanOrEqual(1);
+  expect(inboxRequests.autopilot_review, "no duplicate /autopilot/review on chat -> Crew Inbox").toBeLessThanOrEqual(1);
+  expect(
+    inboxRequests.step_watches_needs_you,
+    "no duplicate /step-watches/needs-you on chat -> Crew Inbox",
+  ).toBeLessThanOrEqual(1);
+
+  // Navigate Crew Inbox -> chat again and verify full state preservation + request counts.
+  await clearResources(page);
+  const inboxToChat = await journey(
+    page,
+    () => openBtn.click({ timeout: 15_000 }),
+    { selectors: [".transcript", "form.composer textarea"], urlIncludes: seed.thread_id },
+    30_000,
+  );
+  await quietFrames(page, 250);
+  const returnHash = await page.evaluate(() => window.location.hash);
+  expect(returnHash).toContain(`#/threads/${seed.thread_id}`);
+  await expect(composer, "focus returns to Composer textarea on Crew Inbox -> chat").toBeFocused();
+  const restoredComposer = await composer.evaluate((el: HTMLTextAreaElement) => ({
+    value: el.value,
+    selectionStart: el.selectionStart,
+    selectionEnd: el.selectionEnd,
+    selectedText: el.value.slice(el.selectionStart, el.selectionEnd),
+    focused: document.activeElement === el,
+  }));
+  expect(restoredComposer.value, "Composer draft preserved").toBe(INBOX_DRAFT);
+  expect(restoredComposer.selectionStart, "Composer selectionStart preserved (6)").toBe(6);
+  expect(restoredComposer.selectionEnd, "Composer selectionEnd preserved (10)").toBe(10);
+  expect(restoredComposer.focused, "Composer textarea is activeElement").toBe(true);
+
+  await expect(transcript, "transcript remains unpinned (data-following=false)").toHaveAttribute("data-following", "false");
+  const restoredScroll = await transcript.evaluate((el: HTMLElement) => ({
+    scrollTop: Math.round(el.scrollTop),
+    scrollHeight: Math.round(el.scrollHeight),
+    clientHeight: Math.round(el.clientHeight),
+    following: el.getAttribute("data-following"),
+  }));
+  const scrollDeltaPx = Math.abs(restoredScroll.scrollTop - savedScroll.scrollTop);
+  expect(restoredScroll.following).toBe("false");
+  expect(restoredScroll.scrollTop, "restored scrollTop stays above 0").toBeGreaterThan(0);
+  expect(restoredScroll.scrollTop, "restored scrollTop stays above bottom").toBeLessThan(
+    restoredScroll.scrollHeight - restoredScroll.clientHeight - 50,
+  );
+  expect(scrollDeltaPx, "restored scrollTop stays within anchor tolerance of saved scroll").toBeLessThanOrEqual(120);
+
+  const sessionPlanEntries = await readResources(page, "/session-plan");
+  const needsYouEntries = await readResources(page, "/api/crew/needs-you");
+
+  return {
+    first_open: { ...firstOpen, hash: firstHash, has_reply_24: true },
+    seeded_state: {
+      draft: seededComposer.value,
+      selection: [seededComposer.selectionStart, seededComposer.selectionEnd],
+      selected_text: seededComposer.selectedText,
+      scroll_top: savedScroll.scrollTop,
+      scroll_height: savedScroll.scrollHeight,
+      client_height: savedScroll.clientHeight,
+      following: savedScroll.following,
+    },
+    chat_to_inbox: {
+      ...chatToInbox,
+      ...inboxState,
+      requests: inboxRequests,
+    },
+    inbox_to_chat: {
+      ...inboxToChat,
+      hash: returnHash,
+      draft_preserved: restoredComposer.value === INBOX_DRAFT,
+      selection: [restoredComposer.selectionStart, restoredComposer.selectionEnd],
+      selected_text: restoredComposer.selectedText,
+      composer_focused: restoredComposer.focused,
+      scroll_top: restoredScroll.scrollTop,
+      scroll_height: restoredScroll.scrollHeight,
+      client_height: restoredScroll.clientHeight,
+      scroll_delta_px: scrollDeltaPx,
+      following: restoredScroll.following,
+      requests: {
+        session_plan_count: sessionPlanEntries.length,
+        session_plan_durations_ms: sessionPlanEntries.map((entry) => entry.duration_ms),
+        needs_you_count: needsYouEntries.length,
+        needs_you_durations_ms: needsYouEntries.map((entry) => entry.duration_ms),
+      },
+    },
+  };
+}
+
+/** Measures warm Crew Inbox -> chat ("Open thread") and chat -> Crew Inbox (sidebar Inbox) round trips. */
+export async function measureInboxChatWarm(
+  page: Page,
+  servicePage: string,
+  seed: InboxThreadSeed,
+  warmCount: number,
+  warmupCount = 5,
+): Promise<InboxChatWarmReport> {
+  await page.goto(`${servicePage}#/crew/inbox`);
+  const row = page.locator(`li[data-request-id="${seed.row_id}"]`);
+  await expect(page.locator(".ny-root")).toBeVisible({ timeout: 45_000 });
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  const openBtn = row.getByRole("button", { name: /^Open thread\b/ });
+  const inboxNav = page.locator("a.nav-row").filter({ hasText: /^Inbox/ }).first();
+  const toChatTarget = { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: seed.thread_id };
+  const toInboxTarget = { selectors: [".ny-root", `li[data-request-id="${seed.row_id}"]`], hashEquals: "#/crew/inbox" };
+
+  for (let i = 0; i < warmupCount; i++) {
+    await journey(page, () => openBtn.click({ timeout: 15_000 }), toChatTarget, 30_000);
+    await journey(page, () => inboxNav.click({ timeout: 15_000 }), toInboxTarget, 30_000);
+  }
+  const toChat: Journey[] = [];
+  const toInbox: Journey[] = [];
+  for (let i = 0; i < warmCount; i++) {
+    toChat.push(await journey(page, () => openBtn.click({ timeout: 15_000 }), toChatTarget, 30_000));
+    toInbox.push(await journey(page, () => inboxNav.click({ timeout: 15_000 }), toInboxTarget, 30_000));
+  }
+  return {
+    warmup: warmupCount,
+    open_chat: { page_ms: mean(toChat, "page_ms"), wall_ms: mean(toChat, "wall_ms"), raw: raw(toChat) },
+    back_to_inbox: { page_ms: mean(toInbox, "page_ms"), wall_ms: mean(toInbox, "wall_ms"), raw: raw(toInbox) },
+  };
+}
