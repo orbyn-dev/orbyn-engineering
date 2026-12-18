@@ -59,7 +59,18 @@ fn sentence(reason: Option<Reason>, error: Option<&HostError>) -> String {
 /// The outcome of a `runDone` for a family, and the events that go with it. ACP's
 /// `auth` failure is a sign-in to the agent, said in the core's own words; Cursor's
 /// points at API key storage.
+#[cfg(test)]
 pub fn map_family(family: &str, done: &RunDone) -> (EngineOutcome, Vec<EngineEvent>) {
+    map_family_for(family, None, done)
+}
+
+/// Engine-aware variant of [`map_family`] so bundled ACP engines (DeepSeek) get
+/// connection-settings auth wording instead of generic CLI sign-in advice.
+pub fn map_family_for(
+    family: &str,
+    engine_id: Option<&str>,
+    done: &RunDone,
+) -> (EngineOutcome, Vec<EngineEvent>) {
     let (outcome, events) = map(done);
     let signed_out = done
         .error
@@ -70,7 +81,10 @@ pub fn map_family(family: &str, done: &RunDone) -> (EngineOutcome, Vec<EngineEve
     }
     match outcome {
         EngineOutcome::FailedWith(mut failure) if family == "acp" => {
-            failure.message = super::acp::auth_sentence();
+            failure.message = match engine_id {
+                Some(id) => super::acp::auth_sentence_for(id),
+                None => super::acp::auth_sentence(),
+            };
             (EngineOutcome::FailedWith(failure), events)
         }
         EngineOutcome::FailedWith(mut failure) if family == "cursor" => {
