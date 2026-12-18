@@ -21,6 +21,8 @@ pub(super) struct TurnBudgetPause<'a> {
     pub(super) caller_thread_id: Option<&'a str>,
     pub(super) worktree_path: Option<&'a str>,
     pub(super) turn_budget: u32,
+    pub(super) execution_policy: orbyn_contracts::CrewExecutionPolicy,
+    pub(super) turns_used: u32,
 }
 
 impl Core {
@@ -101,7 +103,25 @@ impl Core {
             caller_thread_id,
             worktree_path,
             turn_budget,
+            execution_policy,
+            turns_used,
         } = pause;
+        {
+            let mut reg = self
+                .crew
+                .channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.retain_last_launch_turns(
+                &item.task_id,
+                crate::crew::channel_runner::LastLaunchTurns {
+                    execution_policy,
+                    turn_budget,
+                    turns_used,
+                    turn_budget_hit: true,
+                },
+            );
+        }
         let budget_msg = format!(
             "Turn budget ({turn_budget}) reached for task '{}'. Reply \"continue\" to grant another turn window and resume.",
             item.task_id

@@ -22,13 +22,13 @@ mod more;
 mod timer;
 
 pub(super) struct ChannelFixture {
-    core: Arc<Core>,
+    pub(super) core: Arc<Core>,
     _dir: TempDir,
-    parent: String,
-    worker: String,
-    project: String,
-    task: String,
-    bot_id: String,
+    pub(super) parent: String,
+    pub(super) worker: String,
+    pub(super) project: String,
+    pub(super) task: String,
+    pub(super) bot_id: String,
 }
 
 pub(super) async fn channel_fixture(origin: DelegationOrigin, mode: &str) -> ChannelFixture {

@@ -488,6 +488,8 @@ impl Core {
                     caller_thread_id: caller_thread_id.as_deref(),
                     worktree_path: worktree_path.as_deref(),
                     turn_budget: profile.turn_budget,
+                    execution_policy: execution_policy.clone(),
+                    turns_used: prior_turns,
                 });
                 continue;
             }

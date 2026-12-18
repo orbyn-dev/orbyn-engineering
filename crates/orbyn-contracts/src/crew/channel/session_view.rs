@@ -14,7 +14,7 @@ use super::session_monitoring::SessionMonitoringRecord;
 use super::session_plan_recovery::SessionPlanRecovery;
 use super::session_skill_inventory::SessionSkillInventory;
 use super::session_stats::{SessionDurableProgress, SessionStats};
-use crate::crew::profile::{CrewBotRole, CrewPolicyRead};
+use crate::crew::profile::{CrewBotRole, CrewPolicyRead, CrewStopCode};
 
 wire! {
 /// One thread-scoped session view. Sections are independent lists; counts are never summed across
@@ -395,6 +395,22 @@ pub struct SessionWorker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub context_restore: Option<SessionContextRestore>,
+    /// Project policy read when the live launch or retained last-launch snapshot's effective
+    /// policy and turn budget equal the current profile (so those fields are also launch facts);
+    /// absent for goal attempts, mid-run profile edits, post-restart rows and unreadable profiles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub policy: Option<CrewPolicyRead>,
+    /// Effective turns toward the task window: `turns_used + step_count - 1` from the live launch
+    /// or the retained last-launch snapshot. Never the channel task's window/launch counter (a
+    /// different quantity that resets on Continue); absent for goal attempts and post-restart rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub turns_used: Option<u32>,
+    /// Closed stop/pause cause derived only from stored/live facts; absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub stop_code: Option<CrewStopCode>,
 }
 }
 
