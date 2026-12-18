@@ -6,6 +6,11 @@ use super::*;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::agents::context_recovery::{
+    OwnerLabel, current_generation, generation_owner, latest_injection_task,
+};
+use crate::agents::driver::{Failure, ThreadDisposition};
+
 const OLD_PREFIX_FILLERS: usize = 5_001;
 
 #[tokio::test]
@@ -227,8 +232,17 @@ async fn occupancy_and_episode_are_read_beyond_old_prefix() {
     });
     let f = fixture_family("kiro-long-occupancy", "kiro", script).await;
     enable_host_trigger(&f.core, &f.thread);
-    // Put the run's own compacted/usage events beyond the old first-5,000-events prefix.
+    // Put the run's own compacted/usage events beyond the old first-5,000-events prefix, and a
+    // context-injection task record beyond it too (LOW1: latest_injection_task/generation_owner).
     seed_filler_events(&f.core, &f.thread, OLD_PREFIX_FILLERS);
+    f.core
+        .store
+        .note_thread_event(
+            &f.thread,
+            "context.injection",
+            json!({"task": "task-beyond-prefix"}),
+        )
+        .unwrap();
 
     let run = f.core.runs.admit(&f.thread, "hello", "t").unwrap();
     assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
@@ -270,4 +284,109 @@ async fn occupancy_and_episode_are_read_beyond_old_prefix() {
         1
     );
     assert_eq!(f.core.store.run_count(&f.thread).unwrap(), 2);
+    // LOW1: these two fixed-prefix reads must also see records beyond 5,000 events.
+    assert_eq!(
+        latest_injection_task(&f.core.store, &f.thread).as_deref(),
+        Some("task-beyond-prefix")
+    );
+    let generation = current_generation(&f.core.store, &f.thread, Some(&run.id));
+    assert_eq!(
+        generation_owner(&f.core.store, &f.thread, &generation),
+        Some(OwnerLabel::Host)
+    );
+}
+
+/// LOW2: when a run both acted and reduced early, the run-end RunError code must still be read
+/// (the classifier's evidence). The message is generic; only the code identifies the rejection.
+#[tokio::test]
+async fn run_error_code_at_run_end_survives_acted_and_reduced() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let script: Script = {
+        let calls = Arc::clone(&calls);
+        Arc::new(move |_, events, _| {
+            let call = calls.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let _ = events.send(EngineEvent::Session("s-code".into())).await;
+                if call == 0 {
+                    let _ = events.send(usage_event(200, Some(1000))).await;
+                    let _ = events.send(text("hello")).await;
+                    let _ = events
+                        .send(EngineEvent::Finished(EngineOutcome::Completed))
+                        .await;
+                    return;
+                }
+                // Page 1: fillers. Page 2: acted + native reduction, then more fillers. Page 3:
+                // the RunError row with the only context-rejection evidence.
+                for i in 0..1_001 {
+                    let _ = events
+                        .send(
+                            AgUiEvent::Custom {
+                                name: "test.filler".into(),
+                                value: json!({"i": i}),
+                            }
+                            .into(),
+                        )
+                        .await;
+                }
+                let _ = events
+                    .send(
+                        AgUiEvent::ToolCallStart {
+                            tool_call_id: "tc-code".into(),
+                            tool_call_name: "Read".into(),
+                        }
+                        .into(),
+                    )
+                    .await;
+                let _ = events.send(compacting(json!({"trigger": "auto"}))).await;
+                let _ = events
+                    .send(compacted(json!({"trigger": "auto", "afterTokens": 80})))
+                    .await;
+                for i in 0..1_001 {
+                    let _ = events
+                        .send(
+                            AgUiEvent::Custom {
+                                name: "test.filler".into(),
+                                value: json!({"i": i + 2_000}),
+                            }
+                            .into(),
+                        )
+                        .await;
+                }
+                let _ = events
+                    .send(EngineEvent::Finished(EngineOutcome::FailedWith(Failure {
+                        message: "provider error".into(),
+                        retry: None,
+                        disposition: ThreadDisposition::Unknown,
+                        code: Some("context_length_exceeded"),
+                    })))
+                    .await;
+            })
+        })
+    };
+    let f = fixture_family("kiro-long-code", "kiro", script).await;
+    enable_host_trigger(&f.core, &f.thread);
+    let first = f.core.runs.admit(&f.thread, "hello", "t").unwrap();
+    assert_eq!(
+        until_terminal(&f.core, &first.id).await,
+        RunState::Completed
+    );
+    wait_code(&f.core, &f.thread, "threshold_not_met").await;
+
+    let rejected = f.core.runs.admit(&f.thread, "again", "t").unwrap();
+    assert_eq!(
+        until_terminal(&f.core, &rejected.id).await,
+        RunState::Failed
+    );
+    wait_code(&f.core, &f.thread, "replay_unsafe").await;
+
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(f.core.store.run_count(&f.thread).unwrap(), 2);
+    assert_eq!(count_code(&f.core, &f.thread, "context_rejected"), 1);
+    assert_eq!(count_code(&f.core, &f.thread, "replay_unsafe"), 1);
+    assert_eq!(count_code(&f.core, &f.thread, "checkpoint_saved"), 1);
+    assert_eq!(count_code(&f.core, &f.thread, "retry_allowed"), 0);
+    assert_eq!(
+        count_code(&f.core, &f.thread, "host_compaction_requested"),
+        0
+    );
 }
