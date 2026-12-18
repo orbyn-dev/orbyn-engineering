@@ -72,6 +72,8 @@ impl Workspace {
             &state.root.to_string_lossy(),
             json!({ "adopted": state.adopted, "url": state.url }),
         )?;
+        // Another library replaces the one any overlay revision was validated from.
+        self.clear_skill_library_overlay()?;
         self.save(state)?;
         self.compute_status(&[]).await
     }
@@ -104,6 +106,7 @@ impl Workspace {
             let _ = std::fs::remove_dir_all(&staging);
             return Err(error);
         }
+        self.clear_skill_library_overlay()?;
         std::fs::rename(&staging, &root)?;
         Ok(WorkspaceState {
             root,
@@ -290,6 +293,26 @@ impl Workspace {
     /// Takes the library for a move: refuses local edits and any active run.
     async fn begin_move(&self, state: &WorkspaceState) -> Result<MoveGuard<'_>> {
         let _repairing = self.repairing.lock().await;
+        self.check_clean_locked(state).await?;
+        let mut moving = self.moving_lock();
+        if *moving || !self.store.active_runs()?.is_empty() {
+            return Err(CoreError::RunsActive);
+        }
+        *moving = true;
+        Ok(MoveGuard {
+            workspace: self,
+            _repairing,
+        })
+    }
+
+    /// Checks and repairs missing skill links without taking the move lock. An update
+    /// calls this before validating its target, so local edits never publish a revision.
+    async fn check_clean(&self, state: &WorkspaceState) -> Result<()> {
+        let _repairing = self.repairing.lock().await;
+        self.check_clean_locked(state).await
+    }
+
+    async fn check_clean_locked(&self, state: &WorkspaceState) -> Result<()> {
         let root = &state.root;
         let mut dirty = !dirty_files(root).await?.is_empty();
         if dirty && !state.adopted {
@@ -312,15 +335,7 @@ impl Workspace {
                 "The library has local edits. Commit or move them first.".into(),
             ));
         }
-        let mut moving = self.moving_lock();
-        if *moving || !self.store.active_runs()?.is_empty() {
-            return Err(CoreError::RunsActive);
-        }
-        *moving = true;
-        Ok(MoveGuard {
-            workspace: self,
-            _repairing,
-        })
+        Ok(())
     }
 
     /// Fetches only: the merge is a separate, explicit step.
@@ -368,13 +383,24 @@ impl Workspace {
                 incoming: pending,
             });
         }
-        let _guard = self.begin_move(&state).await?;
+        let target = text(&git(&root, &["rev-parse", "--verify", "@{upstream}"]).await?)
+            .trim()
+            .to_owned();
+        self.check_clean(&state).await?;
         let (ahead, _) = ahead_behind(&root).await?;
         if ahead > 0 {
             return Err(CoreError::NotFastForward(
                 "The library has its own commits, so it cannot fast-forward.".into(),
             ));
         }
+        // Validate and publish the fetched commit before moving the live root. A bad
+        // upstream update fails here and leaves both the root and the current revision
+        // exactly as they were. Publishing before the move also means an active run's
+        // refusal still lets new assignments see the validated revision while the
+        // old pins keep their generation.
+        self.publish_skill_library_git(&root, &target, Some(&revision))
+            .await?;
+        let _guard = self.begin_move(&state).await?;
         self.audit(
             "workspace.update",
             &root.to_string_lossy(),
@@ -387,10 +413,10 @@ impl Workspace {
                 "merge",
                 "--ff-only",
                 "--quiet",
-                "@{upstream}",
+                target.as_str(),
             ]
         } else {
-            &["merge", "--ff-only", "--quiet", "@{upstream}"]
+            &["merge", "--ff-only", "--quiet", target.as_str()]
         };
         git(&root, merge_args).await?;
         let updated = head(&root).await?;
@@ -436,6 +462,12 @@ impl Workspace {
             &root.to_string_lossy(),
             json!({ "from": revision, "to": rollback.from }),
         )?;
+        // Validate and publish the target before moving the root. A publication failure
+        // leaves the root, current pointer and rollback state exactly as they were, so
+        // the rollback can be retried and nothing silently disagrees.
+        let checkpoint = self.skill_library.checkpoint();
+        self.publish_skill_library_git(&root, &rollback.from, Some(&revision))
+            .await?;
         let reset_args: &[&str] = if cfg!(unix) && !state.adopted {
             &[
                 "-c",
@@ -448,8 +480,57 @@ impl Workspace {
         } else {
             &["reset", "--keep", "--quiet", &rollback.from]
         };
-        git(&root, reset_args).await?;
+        #[cfg(test)]
+        let injected = self.fail_next_rollback_reset.swap(false, Ordering::SeqCst);
+        #[cfg(test)]
+        let reset = if injected {
+            Err(CoreError::Git("injected rollback reset failure".into()))
+        } else {
+            git(&root, reset_args).await
+        };
+        #[cfg(not(test))]
+        let reset = git(&root, reset_args).await;
         let mut state = state;
+        if let Err(error) = reset {
+            let actual = head(&root).await.unwrap_or_default();
+            if actual == rollback.from {
+                // The reset reported an error yet the root reached the target and the
+                // overlay already publishes it; both agree. Clear the rollback state and
+                // report honestly so nobody assumes the worktree is clean.
+                state.rollback = None;
+                self.save(state)?;
+                return Err(CoreError::Invalid(format!(
+                    "The library is at {}, but the rollback reset reported an error; check local files before continuing. ({error})",
+                    rollback.from
+                )));
+            }
+            let prior_matches_root = checkpoint
+                .current
+                .as_ref()
+                .is_none_or(|current| current.revision == rollback.to);
+            if actual == rollback.to && prior_matches_root {
+                match self.skill_library.restore_overlay(checkpoint) {
+                    Ok(()) => return Err(error),
+                    Err(restore_error) => {
+                        let _ = self.clear_skill_library_overlay();
+                        return Err(CoreError::Invalid(format!(
+                            "The rollback reset failed and the previous overlay could not be restored; the overlay was cleared so the workspace root is read. Root: {actual}. Reset error: {error}. Restore error: {restore_error}."
+                        )));
+                    }
+                }
+            }
+            // The root is not where the prior overlay points, or the prior overlay did
+            // not match it. Fall back to the root so both agree and report honestly. Keep
+            // rollback state only when the root is still at the pre-rollback commit.
+            let _ = self.clear_skill_library_overlay();
+            if actual != rollback.to {
+                state.rollback = None;
+                self.save(state)?;
+            }
+            return Err(CoreError::Invalid(format!(
+                "The rollback reset failed and the overlay was cleared so the workspace root is read. The root is at {actual}; check local files before continuing. ({error})"
+            )));
+        }
         state.rollback = None;
         self.save(state)?;
         Ok(LibraryUpdateResult {

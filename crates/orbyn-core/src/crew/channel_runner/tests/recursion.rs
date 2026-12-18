@@ -182,18 +182,20 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
         })
         .unwrap();
 
-    let builder_bot = test_bot(BotEffort::Medium);
+    let builder_bot = test_bot(BotEffort::Default);
     let research_bot = CrewBotConfig {
         id: "research".into(),
         name: "Researcher".into(),
         role: CrewBotRole::Researcher,
         face_shape: BotFaceShape::Circle,
+        face_style: Default::default(),
         face_color: "#A855F7".into(),
         provider: "alpha".into(),
         model: "default".into(),
-        effort: BotEffort::Medium,
+        effort: BotEffort::Default,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let mut profile = test_profile(&project.id, builder_bot.clone());
     profile.roster.push(research_bot);
@@ -234,6 +236,7 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
                 native_subagents: Default::default(),
                 waiting_approval: false,
                 turn_budget: 20,
+                execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
                 turn_budget_hit: false,
@@ -262,6 +265,7 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
                 native_subagents: Default::default(),
                 waiting_approval: false,
                 turn_budget: 20,
+                execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
                 turn_budget_hit: false,
@@ -275,11 +279,28 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
         .into_iter()
         .filter_map(|v| v.get("name").and_then(Value::as_str).map(str::to_owned))
         .collect();
-    assert_eq!(depth0_tools, vec!["crew_delegate".to_owned()]);
+    assert_eq!(
+        depth0_tools,
+        vec![
+            "crew_delegate".to_owned(),
+            "crew_restore_plan".to_owned(),
+            "crew_context_candidates".to_owned(),
+            "crew_restore_context".to_owned()
+        ]
+    );
     let depth1_tools = core.crew_tool_specs_for_thread(&helper_child_fake.id);
-    assert!(
-        depth1_tools.is_empty(),
-        "depth=1 helper must not see any Crew delegation tools: {depth1_tools:?}"
+    let depth1_names: Vec<String> = depth1_tools
+        .into_iter()
+        .filter_map(|v| v.get("name").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    assert_eq!(
+        depth1_names,
+        vec![
+            "crew_restore_plan".to_owned(),
+            "crew_context_candidates".to_owned(),
+            "crew_restore_context".to_owned()
+        ],
+        "depth=1 helper must not see any Crew delegation tools, only its own restore command"
     );
 
     // 2. Direct calls to legacy crew_start / crew_route / crew_review / crew_queue_merge are refused

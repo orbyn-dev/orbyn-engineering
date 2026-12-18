@@ -81,6 +81,7 @@ fn delegate(label: &str) -> orbyn_contracts::DelegateTask {
         model: None,
         effort: None,
         options: Default::default(),
+        skill_profile: None,
     }
 }
 
@@ -398,6 +399,7 @@ async fn live_channel_bots_are_listed_and_cancelled_when_closing_a_lead() {
                 native_subagents: Default::default(),
                 waiting_approval: false,
                 turn_budget: 20,
+                execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
                 turn_budget_hit: false,
@@ -426,6 +428,7 @@ async fn live_channel_bots_are_listed_and_cancelled_when_closing_a_lead() {
                 native_subagents: Default::default(),
                 waiting_approval: false,
                 turn_budget: 20,
+                execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
                 turn_budget_hit: false,

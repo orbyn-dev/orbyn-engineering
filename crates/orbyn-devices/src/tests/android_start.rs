@@ -76,6 +76,28 @@ fn spawns(fake: &Fake) -> Vec<Value> {
         .collect()
 }
 
+/// Wait until the fake emulator child has logged at least `expected` spawns. The endpoint returns
+/// after spawning the child, which logs its argv from Node; under load that write can trail the
+/// response, so an immediate `spawns` read races it. Bounded like the fake tool's other waits.
+async fn spawns_until(fake: &Fake, expected: usize) -> Vec<Value> {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        loop {
+            let spawns = spawns(fake);
+            if spawns.len() >= expected {
+                return spawns;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "the fake emulator never logged {expected} spawn(s): {:?}",
+            spawns(fake)
+        )
+    })
+}
+
 async fn row(devices: &Devices, id: &str) -> Device {
     devices
         .list()
@@ -118,8 +140,9 @@ async fn start_spawns_the_fixed_argv_with_the_listed_name_and_writes_a_sidecar()
     let devices = devices(&fake, None, timing());
     let device = devices.start("android:Pixel_8").await.unwrap();
     assert_eq!(device.state, DeviceState::Booting);
+    let emulator_spawns = spawns_until(&fake, 1).await;
     assert_eq!(
-        spawns(&fake),
+        emulator_spawns,
         vec![json!(["-avd", "Pixel_8", "-no-snapshot-save"])]
     );
     let sidecar: Value = serde_json::from_str(
@@ -172,7 +195,7 @@ async fn a_second_start_of_the_same_avd_is_refused() {
     assert_eq!(error.code(), "device_already_running");
     assert_eq!(error.status(), 409);
     assert_eq!(error.public_message(), EMULATOR_RUNNING_MESSAGE);
-    assert_eq!(spawns(&fake).len(), 1);
+    assert_eq!(spawns_until(&fake, 1).await.len(), 1);
 }
 
 #[tokio::test]
@@ -184,7 +207,7 @@ async fn a_start_while_another_owned_emulator_is_booting_is_refused() {
     let error = devices.start("android:Tablet").await.unwrap_err();
     assert_eq!(error.code(), "emulator_still_booting");
     assert_eq!(error.public_message(), EMULATOR_BOOTING_MESSAGE);
-    assert_eq!(spawns(&fake).len(), 1);
+    assert_eq!(spawns_until(&fake, 1).await.len(), 1);
 }
 
 #[tokio::test]
@@ -199,7 +222,7 @@ async fn a_restart_stops_through_emu_kill_and_is_not_a_crash() {
     let device = devices.restart("android:Pixel_8").await.unwrap();
     assert_ne!(device.state, DeviceState::Crashed);
     assert!(fake.called("adb", "kill"));
-    assert_eq!(spawns(&fake).len(), 2);
+    assert_eq!(spawns_until(&fake, 2).await.len(), 2);
     assert!(devices.emulators.crash_of("Pixel_8").is_none());
     wait_state(&devices, "android:Pixel_8", DeviceState::Booted).await;
     assert!(devices.emulators.crash_of("Pixel_8").is_none());
@@ -340,7 +363,7 @@ async fn an_emulator_the_person_started_is_stopped_only_through_emu_kill() {
         .collect();
     assert_eq!(kills, vec![json!(["-s", "emulator-5554", "emu", "kill"])]);
     assert!(ops.signals().is_empty());
-    assert_eq!(spawns(&fake).len(), 1);
+    assert_eq!(spawns_until(&fake, 1).await.len(), 1);
 }
 
 #[cfg(unix)]
@@ -357,7 +380,11 @@ async fn our_own_child_that_ignores_emu_kill_is_ended_by_its_pid() {
         wait_state(&devices, "android:Pixel_8", DeviceState::Booted).await;
         let device = devices.restart("android:Pixel_8").await.unwrap();
         assert_ne!(device.state, DeviceState::Crashed);
-        assert_eq!(spawns(&fake).len(), 2, "ignore_term={ignore_term}");
+        assert_eq!(
+            spawns_until(&fake, 2).await.len(),
+            2,
+            "ignore_term={ignore_term}"
+        );
         assert!(devices.emulators.crash_of("Pixel_8").is_none());
     }
 }

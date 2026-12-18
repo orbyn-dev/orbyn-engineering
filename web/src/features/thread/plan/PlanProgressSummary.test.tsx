@@ -92,7 +92,7 @@ it("distinguishes pending, confirmed zero and revoked ownership without closing 
     useWorkspace.setState({ projects: { data, loading: false, error: null } });
   });
   expect(panel.getByText("Crew ownership unavailable")).toBeVisible();
-  expect(panel.getByText("Counts reflect the saved checklist only.")).toBeVisible();
+  expect(panel.getByText("Counts reflect the saved checklist only; Crew may already hold open steps.")).toBeVisible();
   expect(panel.queryByRole("region", { name: "Held by Crew" })).toBeNull();
   for (const label of ["Ready to start", "Blocked by prerequisites", "Marked complete"]) {
     expect(panel.getByText(label + " · 2")).toBeVisible();

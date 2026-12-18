@@ -9,6 +9,9 @@ mod session;
 #[cfg(test)]
 mod tests;
 mod usage;
+mod usage_ledger;
+#[cfg(test)]
+mod usage_ledger_tests;
 mod usage_totals;
 #[cfg(test)]
 mod usage_totals_tests;
@@ -18,6 +21,7 @@ pub use lifecycle::Admission;
 pub(super) use lifecycle::{admit_in, admit_in_for_engine, guard_active, set_state};
 pub use recovery::Recovery;
 pub use usage::CumulativeTokens;
+pub use usage_ledger::{NewUsageRequest, RunUsageContext, StoredUsageRequest};
 pub use usage_totals::RunUsageTotal;
 pub use writer_recovery::WriterRecoveryInput;
 

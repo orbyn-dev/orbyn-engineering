@@ -1,0 +1,214 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installMockFetch } from "../../test-support";
+import { SettingsPage } from "../settings/SettingsPage";
+import { GeneralSection } from "../settings/sections/GeneralSection";
+import { PluginsPage } from "./PluginsPage";
+import { resetPluginsStore, usePluginsStore } from "./state/pluginsStore";
+
+describe("PluginsPage Hub", () => {
+  let mock: ReturnType<typeof installMockFetch>;
+
+  beforeEach(() => {
+    resetPluginsStore();
+    mock = installMockFetch();
+    window.location.hash = "#/plugins";
+  });
+
+  afterEach(() => {
+    resetPluginsStore();
+    vi.restoreAllMocks();
+  });
+
+  it("lists Built-in, Beta, and Installed plugins while excluding Core Pillars", async () => {
+    render(<PluginsPage />);
+
+    const builtin = await screen.findByRole("region", { name: "Built-in" });
+    for (const name of [
+      "Streaming Voice",
+      "Snap Shot",
+      "Browser & Page Checks",
+      "Semantic Code (sem)",
+      "Code Mode (PTC)",
+      "Devices & Simulators",
+    ]) {
+      expect(within(builtin).getByRole("heading", { name })).toBeVisible();
+    }
+
+    const beta = screen.getByRole("region", { name: "Beta" });
+    expect(within(beta).getByRole("heading", { name: "Beta" })).toBeVisible();
+    expect(within(beta).getByRole("heading", { name: "Computer Use" })).toBeVisible();
+    expect(within(beta).getByRole("heading", { name: "Labs" })).toBeVisible();
+    expect(within(beta).getAllByText("Beta")).toHaveLength(1);
+    expect(within(beta).getByRole("switch", { name: "Enable Computer Use" })).not.toBeChecked();
+
+    const installed = screen.getByRole("region", { name: "Installed & External" });
+    expect(within(installed).getByRole("link", { name: /MCP Servers/ })).toHaveAttribute(
+      "href",
+      "#/plugins/mcp",
+    );
+    expect(within(installed).getByRole("link", { name: /Connectors/ })).toHaveAttribute(
+      "href",
+      "#/plugins/connectors",
+    );
+    expect(within(installed).getByRole("link", { name: /Provider Plugins/ })).toHaveAttribute(
+      "href",
+      "#/plugins/provider_plugins",
+    );
+    for (const name of ["GitHub", "Linear", "OpenBot AG-UI", "orbyn-skills", "vercel-plugin"]) {
+      expect(within(installed).getByRole("heading", { name })).toBeVisible();
+    }
+
+    for (const corePillar of [
+      "Crew",
+      "Source Control",
+      "Worktrees",
+      "Memory",
+      "Skills",
+      "Scheduled Tasks",
+      "Providers",
+    ]) {
+      expect(screen.queryByRole("heading", { name: corePillar })).toBeNull();
+    }
+  });
+
+  it("filters plugins by group tabs, keyboard navigation, and search query", async () => {
+    const user = userEvent.setup();
+    render(<PluginsPage />);
+    await screen.findByRole("region", { name: "Built-in" });
+
+    const allTab = screen.getByRole("tab", { name: /All/ });
+    allTab.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: /Built-in/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("region", { name: "Beta" })).toBeNull();
+
+    await user.keyboard("{End}");
+    expect(screen.getByRole("tab", { name: /Installed/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("region", { name: "Installed & External" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Built-in" })).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: /Beta/ }));
+    expect(screen.queryByRole("region", { name: "Built-in" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Installed & External" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Beta" })).toBeVisible();
+
+    await user.click(allTab);
+    const search = screen.getByRole("searchbox", { name: "Filter plugins" });
+    await user.type(search, "voice");
+    expect(screen.getByRole("heading", { name: "Streaming Voice" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Beta" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Installed & External" })).toBeNull();
+
+    await user.clear(search);
+    await user.type(search, "zzz-no-match");
+    expect(screen.getByText("No matching plugins")).toBeVisible();
+  });
+
+  it("keeps Computer Use and Streaming Voice strictly decoupled when toggling", async () => {
+    const user = userEvent.setup();
+    render(<PluginsPage />);
+
+    const voiceSwitch = await screen.findByRole("switch", { name: "Enable Streaming Voice" });
+    const computerSwitch = screen.getByRole("switch", { name: "Enable Computer Use" });
+    expect(voiceSwitch).toBeChecked();
+    expect(computerSwitch).not.toBeChecked();
+
+    await user.click(computerSwitch);
+    await waitFor(() => expect(computerSwitch).toBeChecked());
+    expect(voiceSwitch).toBeChecked();
+
+    await user.click(computerSwitch);
+    await waitFor(() => expect(computerSwitch).not.toBeChecked());
+    expect(voiceSwitch).toBeChecked();
+
+    await user.click(voiceSwitch);
+    await waitFor(() => expect(voiceSwitch).not.toBeChecked());
+    expect(computerSwitch).not.toBeChecked();
+  });
+
+  it("shows load error with Retry and hides empty state when overview fails", async () => {
+    const user = userEvent.setup();
+    mock.fail("/api/plugins", 1, 500, "internal", "Plugins service temporarily down.");
+
+    render(<PluginsPage />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveAttribute("data-plugins-error", "overview");
+    expect(alert).toHaveTextContent("Plugins service temporarily down.");
+    expect(screen.queryByText("No matching plugins")).toBeNull();
+
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("region", { name: "Built-in" })).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows the service message with Retry on a plugin detail page when the overview fails", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "#/plugins/snap_shot";
+    mock.fail("/api/plugins", 1, 500, "plugins_unavailable", "Couldn't load plugins. The plugin service did not answer.");
+
+    render(<PluginsPage plugin="snap_shot" />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveAttribute("data-plugins-error", "detail");
+    expect(alert).toHaveTextContent("Couldn't load plugins. The plugin service did not answer.");
+    expect(screen.getByRole("heading", { name: "Snap Shot" })).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Enable Snap Shot" })).toBeDisabled();
+    expect(screen.queryByText("Plugin not found")).toBeNull();
+
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("heading", { name: "Snap Shot" })).toBeVisible();
+  });
+
+  it("opens Add plugin dialog and shows calm not-found state for unknown IDs", async () => {
+    const user = userEvent.setup();
+    const view = render(<PluginsPage />);
+    await screen.findByRole("region", { name: "Built-in" });
+
+    await user.click(screen.getByRole("button", { name: /Add plugin/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a plugin or server" });
+    expect(within(dialog).getByRole("link", { name: "Open MCP Servers" })).toHaveAttribute(
+      "href",
+      "#/plugins/mcp",
+    );
+    expect(within(dialog).getByRole("link", { name: "Open Connectors" })).toHaveAttribute(
+      "href",
+      "#/plugins/connectors",
+    );
+    expect(within(dialog).getByRole("link", { name: "Provider Settings" })).toHaveAttribute(
+      "href",
+      "#/settings/providers",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+
+    view.unmount();
+    render(<PluginsPage plugin="unknown_plugin_xyz" />);
+    const notFound = await screen.findByRole("heading", { name: "Plugin not found" });
+    expect(notFound).toBeVisible();
+    await waitFor(() => expect(usePluginsStore.getState().loading).toBe(false));
+    expect(screen.getByRole("link", { name: "Back to Plugins" })).toHaveAttribute(
+      "href",
+      "#/plugins",
+    );
+  });
+
+  it("links Settings General Snap Shot row and Settings destinations to Plugins", async () => {
+    const user = userEvent.setup();
+    const general = render(<GeneralSection />);
+    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
+    expect(screen.getByRole("link", { name: "Configure in Plugins" })).toHaveAttribute(
+      "href",
+      "#/plugins/snap_shot",
+    );
+    general.unmount();
+
+    const { container } = render(<SettingsPage section="general" onClose={() => undefined} />);
+    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "plugins");
+    expect(
+      container.querySelector('.settings-search-menu a[aria-label="Plugins"]'),
+    ).toHaveAttribute("href", "#/plugins");
+  });
+});

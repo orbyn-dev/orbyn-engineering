@@ -17,8 +17,12 @@ pub(crate) struct CrewRuntime {
     /// objects it allows are one step, whether a member's request, a start, a correction or a
     /// release writes it.
     pub(crate) lease_grants: tokio::sync::Mutex<()>,
+    /// Select, cancel and attach are synchronous transitions of one worker's pending restore.
+    /// Bounded stripes avoid retaining a lock per historical worker.
+    restore_locks: [Mutex<()>; 64],
     /// Crew Preview: serialises creation/reading of the device's run-proof signing key file.
     pub(crate) run_signing_lock: Mutex<()>,
+    pub(crate) takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator,
     /// The desktop app's browser for Crew page checks, when this device has one (`crew::BrowserHost`).
     pub(crate) browser_host: Mutex<Option<Arc<dyn crate::crew::BrowserHost>>>,
     /// Crew Preview: the bus's guards, its wake-up for a waiting `crew_ask` and who is waited on.
@@ -43,9 +47,23 @@ pub(crate) struct CrewRuntime {
     pub(crate) channel_runs: Arc<Mutex<crate::crew::channel_runner::ChannelRunRegistry>>,
     /// Crew Preview: serialises persisting `ChannelWakeCoordinator` snapshots to SQLite.
     pub(crate) wake_persist_lock: Arc<Mutex<()>>,
+    /// Order 4 Slice A: in-memory observation-only Chief wake counters/baselines. Not persisted.
+    pub(crate) wake_observation: crate::crew::channel_runner::wake_observation::WakeObservation,
+    /// Counterexamples: the approved runner, cached capabilities and per-run cancellation.
+    pub(crate) counterexamples: crate::crew::counterexamples::CounterexamplesRuntime,
 }
 
 impl CrewRuntime {
+    pub(crate) fn lock_restore(&self, worker: &str) -> std::sync::MutexGuard<'_, ()> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        worker.hash(&mut hasher);
+        let index = hasher.finish() as usize % self.restore_locks.len();
+        self.restore_locks[index]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Initializes Crew runtime coordination state and rehydrates persisted queues/wakes from `store`.
     pub(crate) fn open(store: &Arc<Store>) -> Result<Self> {
         let bot_drain = Arc::new(crate::crew::bot_drain::BotDrainScheduler::with_store(
@@ -55,6 +73,9 @@ impl CrewRuntime {
             bot_drain.clone(),
         ));
         channels.rehydrate_persisted_queues(store);
+        if let Err(error) = crate::crew::settle_after_restart(store, &bot_drain) {
+            tracing::warn!(%error, "could not settle orphaned direct messages after restart");
+        }
         let channel_runs = Arc::new(Mutex::new(
             crate::crew::channel_runner::ChannelRunRegistry::load(store),
         ));
@@ -88,7 +109,9 @@ impl CrewRuntime {
             starts: tokio::sync::Mutex::new(()),
             brief_starts: Mutex::new(HashMap::new()),
             lease_grants: tokio::sync::Mutex::new(()),
+            restore_locks: std::array::from_fn(|_| Mutex::new(())),
             run_signing_lock: Mutex::new(()),
+            takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator::new(),
             browser_host: Mutex::new(None),
             bus: crate::crew::Bus::default(),
             autopilot: crate::crew::Autopilot::default(),
@@ -101,6 +124,8 @@ impl CrewRuntime {
             drain_lock: tokio::sync::Mutex::new(()),
             channel_runs,
             wake_persist_lock,
+            wake_observation: Default::default(),
+            counterexamples: Default::default(),
         })
     }
 }

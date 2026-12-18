@@ -82,11 +82,22 @@ export interface ActivityItem extends ItemBase {
   activityType: string;
   content: JsonValue;
 }
+/** Sign-in recovery metadata captured from `engine.sign_in_required` on a failed run. */
+export interface SignInRequirement {
+  command: string | null;
+  engine: string | null;
+  bundled: boolean;
+}
+
 export interface NoticeItem extends ItemBase {
   kind: "notice";
   tone: "error" | "neutral";
   text: string;
   code: string | null;
+  /** Sign-in metadata for auth failures, recorded from the failed run's `engine.sign_in_required` event. */
+  signIn?: SignInRequirement;
+  /** Engine id that ran the failed attempt, when reported by `RUN_STARTED`, `engine.sign_in_required`, or `RUN_ERROR`. */
+  runEngine?: string;
 }
 /** One task the engine stopped when its run ended, from a background.stopped event. */
 export interface StoppedTask {
@@ -123,6 +134,43 @@ export interface BotResultItem extends ItemBase {
   reviewDecision?: string | null;
 }
 
+export type CounterexampleConfidence = "repeatable" | "unstable" | "inconclusive";
+
+/** One Counterexample finding reported inline in the Chief thread, from `crew.counterexample_finding`. */
+export interface CounterexampleFindingItem extends ItemBase {
+  kind: "counterexample_finding";
+  findingId: string;
+  digest: string;
+  projectId: string;
+  scenarioId: string | null;
+  scenarioVersion: number | null;
+  /** The Counterexamples run behind the finding; ItemBase.runId stays the thread run. */
+  counterexampleRunId: string;
+  title: string;
+  summary: string;
+  violation: string | null;
+  confidence: CounterexampleConfidence | null;
+  reducedSteps: number | null;
+  ownerBotId: string | null;
+  verifierBotId: string | null;
+  fallbackMessageId: string | null;
+}
+
+/** One Counterexamples paired comparison, from `crew.counterexample_comparison`. */
+export interface CounterexampleComparisonItem extends ItemBase {
+  kind: "counterexample_comparison";
+  comparisonId: string;
+  digest: string;
+  projectId: string;
+  scenarioId: string | null;
+  scenarioVersion: number | null;
+  findingId: string | null;
+  state: string | null;
+  title: string | null;
+  question: string | null;
+  fallbackMessageId: string | null;
+}
+
 export type ThreadItem =
   | MessageItem
   | ReasoningItem
@@ -133,7 +181,9 @@ export type ThreadItem =
   | ActivityItem
   | NoticeItem
   | StoppedItem
-  | BotResultItem;
+  | BotResultItem
+  | CounterexampleFindingItem
+  | CounterexampleComparisonItem;
 
 export interface TimelineEntry {
   seq: number;

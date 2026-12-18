@@ -176,6 +176,9 @@ pub enum DecisionSaveKind {
 wire_enum! {
 pub enum SkillReadState {
     VerifiedMcp,
+    /// An authenticated MCP read whose response was capped: only part of the file was
+    /// delivered. Never a full-delivery badge.
+    PartialMcp,
     VerifiedFs,
     Unobserved,
     Unavailable,
@@ -186,6 +189,7 @@ impl SkillReadState {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::VerifiedMcp => "verified_mcp",
+            Self::PartialMcp => "partial_mcp",
             Self::VerifiedFs => "verified_fs",
             Self::Unobserved => "unobserved",
             Self::Unavailable => "unavailable",
@@ -195,6 +199,7 @@ impl SkillReadState {
     pub fn parse_str(value: &str) -> Option<Self> {
         match value {
             "verified_mcp" => Some(Self::VerifiedMcp),
+            "partial_mcp" => Some(Self::PartialMcp),
             "verified_fs" => Some(Self::VerifiedFs),
             "unobserved" => Some(Self::Unobserved),
             "unavailable" => Some(Self::Unavailable),

@@ -19,9 +19,13 @@ use crate::agents::driver::{
     ModelCatalog, RunHandle, RunSpec, SteerMessage,
 };
 use crate::app::Core;
-use crate::crew::tests::support::fake::{caps, model};
+use crate::crew::tests::support::fake::{caps, model, with_image, with_service_tier};
 use crate::error::Result;
 use crate::governance::approvals::RunScope;
+
+/// Every run's native attachment paths: `(thread, paths)` (shared by the harness records).
+type AttachmentPaths = Arc<Mutex<Vec<(String, Vec<std::path::PathBuf>)>>>;
+
 use crate::store::Store;
 use crate::testing::{TempDir, run_git};
 use crate::tools::mcp::McpBinding;
@@ -114,6 +118,8 @@ pub struct Fake {
     handed: HandedTurns,
     /// Every prompt any thread was sent: `(thread, text)`.
     pub prompts: Arc<Mutex<Vec<(String, String)>>>,
+    /// Every run's native attachment paths: `(thread, paths)`.
+    pub attachments: AttachmentPaths,
     /// What `crew_report` answered each time.
     pub answers: Arc<Mutex<Vec<String>>>,
     /// The restriction each worker run was started under: `(thread, rules)`.
@@ -266,7 +272,11 @@ impl EngineDriver for Fake {
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
-        let mut models: Vec<ModelInfo> = vec![model(&format!("{}-model", self.id), &self.id, true)];
+        let mut first = with_service_tier(model(&format!("{}-model", self.id), &self.id, true));
+        if self.id.contains("image") {
+            first = with_image(first);
+        }
+        let mut models: Vec<ModelInfo> = vec![first];
         if self.tiered {
             // The review tests assign each fake's default `-model` to the lead tier (see `world_tiered`); a nondefault `-lead`
             // model stays listed to show that an assignment does not promote it. A lead-tier approver run asks for
@@ -294,6 +304,10 @@ impl EngineDriver for Fake {
             .lock()
             .unwrap()
             .push((spec.thread_id.clone(), spec.prompt.clone()));
+        self.attachments
+            .lock()
+            .unwrap()
+            .push((spec.thread_id.clone(), spec.attachments.clone()));
         self.confines
             .lock()
             .unwrap()
@@ -304,11 +318,7 @@ impl EngineDriver for Fake {
             .push((spec.thread_id.clone(), spec.crew_task.clone()));
         let core = self.core.get().and_then(Weak::upgrade).expect("a core");
         let spec_thread = spec.thread_id.clone();
-        let worker = core
-            .store
-            .crew_task_for_worker(&spec.thread_id)
-            .unwrap()
-            .is_some();
+        let worker = core.is_crew_worker_thread(&spec.thread_id);
         let turn = worker.then(|| self.next_turn(&spec.thread_id));
         // A worker's turn starts a process of its own, as a real engine's does, and leaves it running when the turn
         // ends: the group the Crew group must end (#436, box 4).
@@ -559,6 +569,8 @@ pub struct World {
     pub lead: String,
     pub lead_token: String,
     pub prompts: Arc<Mutex<Vec<(String, String)>>>,
+    /// Every run's native attachment paths: `(thread, paths)`.
+    pub attachments: AttachmentPaths,
     /// Read only by the Unix-only leak test, so it is dead code on Windows.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub answers: Arc<Mutex<Vec<String>>>,
@@ -867,6 +879,7 @@ async fn world_full(
     core.mcp.bind_host(&core);
     let cell = Arc::new(OnceLock::new());
     let prompts = Arc::new(Mutex::new(Vec::new()));
+    let attachments = Arc::new(Mutex::new(Vec::new()));
     let answers = Arc::new(Mutex::new(Vec::new()));
     let steered = Arc::new(Mutex::new(Vec::new()));
     let confines = Arc::new(Mutex::new(Vec::new()));
@@ -895,6 +908,7 @@ async fn world_full(
             own_turns,
             handed: handed.clone(),
             prompts: prompts.clone(),
+            attachments: attachments.clone(),
             answers: answers.clone(),
             confines: confines.clone(),
             crew_tasks: crew_tasks.clone(),
@@ -955,6 +969,7 @@ async fn world_full(
         lead: lead.id,
         lead_token,
         prompts,
+        attachments,
         answers,
         steered,
         confines,
@@ -1102,6 +1117,7 @@ impl World {
             lead,
             repo,
             prompts,
+            attachments,
             answers,
             steered,
             confines,
@@ -1140,6 +1156,7 @@ impl World {
             lead,
             lead_token,
             prompts,
+            attachments,
             answers,
             steered,
             confines,

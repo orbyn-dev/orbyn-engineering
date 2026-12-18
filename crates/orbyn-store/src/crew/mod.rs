@@ -19,6 +19,8 @@ mod crew_bus;
 #[cfg(test)]
 #[path = "core/crew_bus_tests.rs"]
 mod crew_bus_tests;
+#[path = "core/crew_dispatch_intents.rs"]
+mod crew_dispatch_intents;
 #[path = "core/crew_flow.rs"]
 mod crew_flow;
 #[cfg(test)]
@@ -37,6 +39,8 @@ mod crew_run_signatures;
 mod crew_runs;
 #[path = "core/crew_schema.rs"]
 pub(super) mod crew_schema;
+#[path = "core/crew_selection.rs"]
+pub(crate) mod crew_selection;
 #[cfg(test)]
 #[path = "core/crew_tests/mod.rs"]
 mod crew_tests;
@@ -175,8 +179,27 @@ mod crew_skill_proposals_tests;
 
 #[path = "planning/crew_added_lanes.rs"]
 mod crew_added_lanes;
-#[path = "planning/crew_decisions.rs"]
+#[path = "planning/crew_checkpoint_requests.rs"]
+mod crew_checkpoint_requests;
+#[path = "planning/crew_counterexample_comparisons.rs"]
+mod crew_counterexample_comparisons;
+#[path = "planning/crew_counterexample_reality.rs"]
+mod crew_counterexample_reality;
+#[path = "planning/crew_counterexamples.rs"]
+mod crew_counterexamples;
+pub use crew_counterexample_comparisons::{ComparisonRuleWrite, counterexample_comparison_digest};
+pub(crate) use crew_counterexample_reality::validate_import;
+pub use crew_counterexample_reality::{
+    GateCommandReceipt, GateReceipt, RealityBindingEvidence, RealityBindingIdentity,
+    RealityBindingState, RealityCandidateBinding, RealityComparisonBinding, gate_receipt_digest,
+    reality_binding_digest, reality_binding_evidence_digest, reality_measurement_digest,
+};
+#[path = "planning/crew_decisions/mod.rs"]
 pub mod crew_decisions;
+#[path = "planning/crew_deliverables.rs"]
+mod crew_deliverables;
+#[path = "planning/crew_direct_messages.rs"]
+mod crew_direct_messages;
 #[path = "planning/crew_futures.rs"]
 mod crew_futures;
 #[path = "planning/crew_goal/mod.rs"]
@@ -190,6 +213,9 @@ mod crew_oracle;
 mod crew_oracle_tests;
 #[path = "planning/crew_plan_steps/mod.rs"]
 pub(super) mod crew_plan_steps;
+#[path = "planning/crew_workflows.rs"]
+mod crew_workflows;
+pub use crew_workflows::MAX_CREW_WORKFLOWS;
 
 pub(super) use crew::read_object;
 pub use crew::{CrewPinnedRef, CrewTask};
@@ -211,6 +237,18 @@ pub use crew_backtest::{
 pub use crew_bus::{CrewBusEvent, CrewDelivery, FactWrite};
 pub use crew_cancel::CancelStart;
 pub use crew_capacity::{SampleBatch, SampledTask};
+pub use crew_checkpoint_requests::{
+    CHECKPOINT_NOTE_CHARS, CHECKPOINT_REQUESTS_LIMIT, CrewCheckpointRequest,
+    NewCrewCheckpointRequest,
+};
+pub use crew_deliverables::{
+    CrewDeliverable, DELIVERABLE_PATH_CHARS, DELIVERABLES_LIMIT, NewCrewDeliverable,
+};
+pub use crew_direct_messages::{DIRECT_MESSAGES_LIMIT, NewDirectBotMessage};
+pub use crew_dispatch_intents::{
+    DISPATCH_KEY_RETENTION_SECS, DISPATCH_ORPHAN_GRACE_SECS, DispatchIntentRecord,
+    DispatchReservation, MAX_DISPATCH_KEYS_PER_PROJECT,
+};
 pub use crew_escape_checks::{CheckFinish, CheckProposal, EscapeCheckRecord};
 pub use crew_escape_person::{EVENTS_PER_PROJECT_MAX, EscapeDecision};
 pub use crew_escape_scan::{EscapesAdded, PossibleEscape};
@@ -232,7 +270,7 @@ pub use crew_manual_checks::{ManualCheck, ManualCheckState, NOTE_MAX as MANUAL_C
 pub use crew_merge_corrections::ForgeCorrection;
 pub use crew_merge_forge::{ForgeMerge, ForgePhase, ForgeResolution, usable_pull_url};
 pub use crew_merges::{MergeEntry, MergeRecord, MergeStateMove, OPEN_MERGE_STATES};
-pub use crew_needs_you::{NeedsYouDismissal, NeedsYouTask};
+pub use crew_needs_you::*;
 pub use crew_oracle::{OracleRunRecord, StoredOracleCheck, StoredOracleSurvivor};
 pub use crew_paused_starts::{PAUSED_STARTS_PER_PROJECT, PausedStartRow};
 pub use crew_provenance::StoredHunk;

@@ -37,7 +37,7 @@ use crate::crew::capacity::{PausedKind, PausedTrigger};
 use crate::crew::start::{Launch, Links};
 use crate::crew::{redact, wire_name};
 use crate::error::{CoreError, Result};
-use crate::store::{BackgroundRow, CrewTask, NewThread, RunEnd};
+use crate::store::{BackgroundRow, CrewTask, RunEnd};
 
 /// The most top-level entries of a repository a run may write under. Past it the run is given the first of them, which only narrows it.
 const WRITE_ENTRIES_MAX: usize = 256;
@@ -213,22 +213,18 @@ impl Core {
             return Err(CoreError::FolderUntrusted);
         }
         let outcome = outcome(&crew.template, branch)?;
-        let engine = self.background_lead_engine(&crew.project_id).await?;
+        // Version 2 selection for the protocol start, else the router and new-thread defaults.
+        let start = self.prepare_protocol_start(&crew.project_id).await?;
+        let engine = start.engine.clone();
         let files = write_entries(std::path::Path::new(&project.path)).await?;
 
         // The lead thread is the run's identity: it is made first and the run takes its id.
-        let thread = self.store.create_thread(NewThread {
-            project_id: crew.project_id.clone(),
-            title: format!("Background crew: {}", crew.name),
-            engine: engine.clone(),
-            model: None,
-            cwd: project.path.clone(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })?;
+        let thread = self.create_protocol_lead_thread(
+            &start,
+            &crew.project_id,
+            format!("Background crew: {}", crew.name),
+            project.path.clone(),
+        )?;
         if let Err(error) = self
             .store
             .start_background_run_as(&crew.id, &thread.id, actor)
@@ -246,7 +242,7 @@ impl Core {
                 return self.unwind_background_start(&thread.id, refusal(error));
             }
         };
-        let draft = json!({
+        let mut draft = json!({
             "kind": "implement",
             "outcome": outcome,
             "inputs": [],
@@ -255,6 +251,7 @@ impl Core {
             "stop_when": ["The change is made and the checks pass."],
             "budget": { "turns": crew.budget_turns, "minutes": crew.budget_minutes },
         });
+        start.pin_brief(&mut draft);
         let key_draft = answer_key_draft(&files);
         let drafted = stamper.brief(&draft).and_then(|brief| {
             let key = stamper.answer_key(&key_draft, &brief.id)?;
@@ -287,6 +284,7 @@ impl Core {
                         kind: PausedKind::Background,
                         key: format!("{}:{event}", crew.id),
                     }),
+                    protocol: start.protocol,
                 },
             })
             .await;
@@ -459,19 +457,35 @@ impl Core {
             tracing::warn!(%error, task = %task.id, "could not write a held background task's result");
         }
     }
-
-    /// Queues a notice for a crew's lead thread. A background run's lead runs no engine, so the notice is refused there instead of
-    /// starting one; every path that writes to a lead's queue goes through here or checks `crew_background_lead` first.
+    /// Protected person-retry notice: observation never compares or counts it as redundant.
+    #[cfg(test)]
     pub(in crate::crew) fn enqueue_for_lead(&self, lead_thread_id: &str, text: &str) -> Result<()> {
+        self.enqueue_for_lead_wake(
+            lead_thread_id,
+            text,
+            crate::crew::channel_runner::wake_observation::WakeEdge::PersonRetry {
+                task: String::new(),
+            },
+        )
+    }
+    /// Queues a notice for a crew's lead thread with its observation edge. A background run's lead runs no engine, so the notice is refused there instead of
+    /// starting one; every path that writes to a lead's queue goes through here or checks `crew_background_lead` first.
+    pub(in crate::crew) fn enqueue_for_lead_wake(
+        &self,
+        lead_thread_id: &str,
+        text: &str,
+        edge: crate::crew::channel_runner::wake_observation::WakeEdge,
+    ) -> Result<()> {
         if self.crew_background_lead(lead_thread_id) {
             return Err(CoreError::CrewTaskBusy(
                 "A background run's lead thread takes no messages.".into(),
             ));
         }
-        self.runs.enqueue_crew_note(lead_thread_id, text, &[])?;
-        Ok(())
+        let observation = self.observe_wake_before(lead_thread_id, edge);
+        let result = self.runs.enqueue_crew_note(lead_thread_id, text, &[]);
+        self.commit_wake_observation(observation, result.is_ok());
+        result.map(|_| ())
     }
-
     /// Cancels every task of a run that has not ended, as the person who turned the crew off. A failure is logged: the run already
     /// ended, and a cancel that cannot finish is the task's own watchdog's to settle.
     pub(in crate::crew) async fn cancel_background_tasks(self: &Arc<Self>, run_id: &str) {

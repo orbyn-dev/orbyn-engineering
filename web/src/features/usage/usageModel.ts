@@ -1,7 +1,9 @@
-import type { DeviceUsageSummary, EngineUsage, ModelUsage } from "../../api/types";
+import type { DeviceUsageSummary, EngineBilledRead, EngineUsage, ModelUsage } from "../../api/types";
 import type { TokenCosts } from "../../generated/TokenCosts";
 
-export type UsageMetric = "cost" | "tokens" | "limits";
+export type UsageMetric = "tokens" | "cost" | "limits" | "billing" | "session";
+/** Where the Usage page keeps the person's period, reading and environment. */
+export const USAGE_PREFS_KEY = "orbyn.usage.v1";
 export const USAGE_PERIODS = [
   { days: 1, label: "Past 24h" },
   { days: 7, label: "7 days" },
@@ -11,7 +13,19 @@ export const USAGE_PERIODS = [
 export type UsageDays = (typeof USAGE_PERIODS)[number]["days"];
 
 export const modelTokens = (model: ModelUsage) =>
-  model.input_tokens + model.output_tokens + model.cache_read_tokens + model.cache_write_tokens;
+  model.input_tokens + model.output_tokens + model.cache_read_tokens + model.cache_write_tokens + (model.unknown_tokens ?? 0);
+
+/**
+ * A model's total cost as the legacy page shows it: the rate-card estimate plus any
+ * provider-reported charge. The Cost view separates them; this keeps the old total honest
+ * until the four-reading layout replaces it.
+ */
+export function modelCost(model: ModelUsage): number | null {
+  const estimated = model.estimated_cost;
+  const reported = model.reported_cost ?? null;
+  if (estimated === null && reported === null) return null;
+  return (estimated ?? 0) + (reported ?? 0);
+}
 
 /** Cached input as a share of all input, or null with no input. */
 export function cacheHit(model: ModelUsage): number | null {
@@ -22,7 +36,8 @@ export function cacheHit(model: ModelUsage): number | null {
 /** Dollars per million priced tokens, or null when nothing is priced. */
 export function costPerMillion(model: ModelUsage): number | null {
   const priced = modelTokens(model) - model.unpriced_tokens;
-  return model.estimated_cost === null || priced <= 0 ? null : (model.estimated_cost / priced) * 1e6;
+  const cost = modelCost(model);
+  return cost === null || priced <= 0 ? null : (cost / priced) * 1e6;
 }
 
 /** One value per period day, zero where the model was idle. */
@@ -43,6 +58,10 @@ export interface EngineTotals {
   cost: number | null;
   /** Billed amount in cents reported by the engine's account API, when available. */
   billedCents: number | null;
+  /** The account-billing read behind billedCents; null when the engine reports no read window. */
+  billedRead: EngineBilledRead | null;
+  /** True when the read does not cover the selected window, so billedCents is only known events. */
+  billedPartial: boolean;
   unpriced: boolean;
   models: ModelRow[];
   daily: Map<string, number>;
@@ -84,8 +103,10 @@ export function costBreakdown(models: readonly ModelUsage[]): { split: TokenCost
     for (const tier of model.tiers) {
       const known = tiers.get(tier.tier) ?? { tier: tier.tier, tokens: 0, cost: null, unpricedTokens: 0 };
       known.tokens += tier.tokens;
-      if (tier.estimated_cost === null) known.unpricedTokens += tier.tokens;
-      else known.cost = (known.cost ?? 0) + tier.estimated_cost;
+      const tierEstimated = tier.estimated_cost ?? null;
+      const tierReported = tier.reported_cost ?? null;
+      if (tierEstimated === null && tierReported === null) known.unpricedTokens += tier.tokens;
+      else known.cost = (known.cost ?? 0) + (tierEstimated ?? 0) + (tierReported ?? 0);
       tiers.set(tier.tier, known);
     }
   }
@@ -98,6 +119,8 @@ export interface UsageTotals {
   cost: number | null;
   /** Total billed amount in cents reported by engines that provide account billing, or null when none report it. */
   billedCents: number | null;
+  /** True when any account-billing read does not cover the selected window. */
+  billedPartial: boolean;
   unpriced: boolean;
   input: number;
   output: number;
@@ -126,25 +149,31 @@ export function usageTotals(reports: readonly EngineUsage[], days: number, today
       const models = report.models
         .map((model) => ({ ...model, engine: report.engine, tokens: modelTokens(model) }))
         .sort((a, b) => b.tokens - a.tokens);
-      const priced = models.filter((model) => model.estimated_cost !== null);
+      const priced = models.filter((model) => modelCost(model) !== null);
       const billedCents =
         typeof report.billed_cents === "number" && Number.isFinite(report.billed_cents) && report.billed_cents >= 0
           ? report.billed_cents
           : null;
+      const billedRead = report.billed_read ?? null;
       return {
         engine: report.engine,
         tokens: models.reduce((sum, model) => sum + model.tokens, 0),
-        cost: priced.length > 0 ? priced.reduce((sum, model) => sum + (model.estimated_cost ?? 0), 0) : null,
+        cost: priced.length > 0 ? priced.reduce((sum, model) => sum + (modelCost(model) ?? 0), 0) : null,
         billedCents,
+        billedRead,
+        billedPartial: billedRead?.complete === false,
         unpriced: priced.length < models.length || models.some((model) => model.unpriced_tokens > 0),
         models,
         daily: new Map(report.days.map((day) => [day.date, day.tokens])),
         dailyCost: new Map(
-          report.days.flatMap((day) => (day.estimated_cost === null ? [] : [[day.date, day.estimated_cost] as const])),
+          report.days.flatMap((day) => {
+            const cost = (day.estimated_cost ?? 0) + (day.reported_cost ?? 0);
+            return day.estimated_cost === null && (day.reported_cost ?? null) === null ? [] : [[day.date, cost] as const];
+          }),
         ),
       };
     })
-    .filter((engine) => engine.tokens > 0 || engine.billedCents !== null)
+    .filter((engine) => engine.tokens > 0 || engine.billedCents !== null || engine.billedRead !== null)
     .sort((a, b) => b.tokens - a.tokens);
   const models = engines.flatMap((engine) => engine.models);
   const costs = engines.flatMap((engine) => (engine.cost === null ? [] : [engine.cost]));
@@ -155,6 +184,7 @@ export function usageTotals(reports: readonly EngineUsage[], days: number, today
     tokens: engines.reduce((sum, engine) => sum + engine.tokens, 0),
     cost: costs.length > 0 ? costs.reduce((sum, cost) => sum + cost, 0) : null,
     billedCents: billed.length > 0 ? billed.reduce((sum, cents) => sum + cents, 0) : null,
+    billedPartial: engines.some((engine) => engine.billedPartial),
     unpriced: engines.some((engine) => engine.unpriced),
     input: models.reduce((sum, model) => sum + model.input_tokens, 0),
     output: models.reduce((sum, model) => sum + model.output_tokens, 0),

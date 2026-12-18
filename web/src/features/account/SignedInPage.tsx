@@ -92,20 +92,6 @@ export function SignedInPage({
           <NativeButton size="sm" disabled={busy || stale} onClick={() => void act(() => accountApi.pauseSync())}>Pause</NativeButton>
         )}
       </div>
-      <div className="ac-row">
-        <div>
-          <b>What syncs</b>
-          <small>Appearance, keybindings, chat and diff preferences. Never threads, code, files or secrets.</small>
-        </div>
-        <span className="ac-aside">Settings only</span>
-      </div>
-      <div className="ac-row">
-        <div>
-          <b>Execution profiles</b>
-          <small>Stay on each device: a profile sets a permission mode, tier and Autopilot mode, so no other device applies one.</small>
-        </div>
-        <span className="ac-aside">This device only</span>
-      </div>
       <h2 className="ac-grp">Devices{devices ? (devices.length > shown ? ` · ${shown} of ${devices.length}` : ` · ${devices.length}`) : ""}</h2>
       {devices ? <DeviceRows devices={devices.slice(0, shown)} syncedAt={deviceSyncedAt(view.sync)} /> : null}
       <button type="button" className="ac-lnk ac-manage" onClick={onOpenDevices} disabled={stale}>Manage devices</button>

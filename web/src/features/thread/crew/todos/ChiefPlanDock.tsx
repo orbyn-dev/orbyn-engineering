@@ -1,0 +1,53 @@
+import { useEffect, useMemo } from "react";
+import type { SessionPlan } from "../../../../generated/SessionPlan";
+import { AWAKE, topics } from "../../../../lib/dataRefresh";
+import { useAsync } from "../../../../lib/useAsync";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { onSessionPlanChanged, readSessionPlan } from "../../api";
+import { WorkflowPlanActions } from "../../../crew";
+import { ToDoDock, type TodoStep } from "./ToDoDock";
+import "./todos.css";
+
+/** Converts the attached SessionPlan's steps into the dock's to-do list, keeping source order. */
+export function planTodoSteps(plan: SessionPlan | null | undefined): TodoStep[] {
+  if (!plan) return [];
+  return plan.steps.map((step) => {
+    const rawDetail = step.evidence?.trim() || step.acceptance?.trim() || "";
+    const detail = rawDetail && rawDetail !== step.title.trim() ? rawDetail : undefined;
+    return {
+      id: step.id,
+      text: step.title,
+      ...(step.owner_bot ? { owner: step.owner_bot } : {}),
+      ...(detail ? { detail } : {}),
+      status: step.completed ? "completed" : (step.status ?? "pending"),
+    };
+  });
+}
+
+/** The Chief's attached plan above the Chief composer; absent or empty plans reserve no space. */
+export function ChiefPlanDock({ threadId }: { threadId: string }) {
+  const read = useAsync(
+    "crew-plan:" + threadId,
+    (signal) => readSessionPlan(threadId, signal),
+    { refreshOn: topics(AWAKE, "session-plan:" + threadId) },
+  );
+  const reload = read.reloadNow;
+  useEffect(() => {
+    return onSessionPlanChanged((id) => {
+      if (id === threadId) void reload();
+    });
+  }, [threadId, reload]);
+  const steps = useMemo(() => planTodoSteps(read.data?.plan), [read.data]);
+  const plan = read.data?.plan ?? null;
+  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
+  if (steps.length === 0) return null;
+  const actions =
+    plan && plan.steps.length > 0 && projectId ? (
+      <WorkflowPlanActions threadId={threadId} projectId={projectId} plan={plan} />
+    ) : null;
+  return (
+    <div className="crew-chief-plan">
+      <ToDoDock steps={steps} title="To-dos" actions={actions} />
+    </div>
+  );
+}

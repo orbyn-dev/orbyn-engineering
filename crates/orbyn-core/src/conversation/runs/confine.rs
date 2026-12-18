@@ -4,6 +4,9 @@ use crate::host::confine::{Confinement, worker_refusal};
 /// Where one worker's turn starts and what it resumes.
 pub(super) struct Launch<'a> {
     pub library: &'a Path,
+    /// The pinned/current skill library root when a validated revision is published;
+    /// native discovery reads it, so a confined worker must be allowed to read it too.
+    pub skill_library: &'a Path,
     pub checkout: &'a Path,
     pub start: &'a Path,
     pub run_dir: &'a Path,
@@ -24,6 +27,7 @@ impl RunManager {
     ) -> Result<Option<Confinement>> {
         let Launch {
             library,
+            skill_library,
             checkout,
             start,
             run_dir,
@@ -45,10 +49,14 @@ impl RunManager {
             return Err(CoreError::EngineUnavailable(refusal.reason));
         }
         let project = Path::new(&thread.cwd);
+        let mut allow_read = vec![library];
+        if skill_library != library {
+            allow_read.push(skill_library);
+        }
         let confinement = Confinement::new(
             &core.config.data_dir,
             run_dir,
-            &[library],
+            &allow_read,
             &[start, checkout, project],
         )?;
         // Tracked files outside the brief's write files cannot be written by the worker's own process, whatever tool it uses.

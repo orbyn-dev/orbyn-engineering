@@ -125,11 +125,28 @@ async fn acp_turn_with(env: Vec<(String, String)>, dir: &TempDir) -> Vec<Value> 
         ..Options::default()
     };
     let (service, _) = setup(dir, options, "codex").await;
+    // Auto titles run a separate one-shot ACP session and a model probe (text_model_for), adding
+    // initialize frames beside the turn under test. Auto titles default on; turn them off so these
+    // handshake tests count only the turn's own handshakes.
+    let titles_off = service
+        .client
+        .put(format!("{}/api/preferences", service.url))
+        .bearer_auth(&service.token)
+        .json(&json!({ "values": { "auto_thread_titles": false } }))
+        .send()
+        .await
+        .unwrap();
+    assert!(titles_off.status().is_success());
     custom_engine(&service, "acp", FAKE, json!(["acp"])).await;
     let projects = service.json("/api/projects").await;
     let thread = service
         .thread(projects[0]["id"].as_str().unwrap(), "custom")
         .await;
+    // A new thread would also initialize ACP for background title generation.
+    let (status, _) = service
+        .patch(&thread, json!({ "title": "ACP handshake" }))
+        .await;
+    assert_eq!(status, 200);
     service.admit(&thread, "hi").await;
     assert_eq!(service.finished(&thread).await, "completed");
     assert_eq!(
@@ -154,11 +171,16 @@ async fn an_acp_agent_that_answers_version_two_in_its_own_shape_runs_a_turn() {
     assert_eq!(params["protocolVersion"], 2);
     assert_eq!(params["info"]["name"], "orbyn");
     assert_eq!(params["info"], params["clientInfo"]);
-    assert_eq!(params["capabilities"], json!({"auth": {"terminal": {}}}));
+    // The elicitation form capability was added with the antigravity ACP work (4c0c4ef04): the
+    // version 2 offer advertises it beside terminal auth.
+    assert_eq!(
+        params["capabilities"],
+        json!({"auth": {"terminal": {}}, "elicitation": {"form": {}}})
+    );
     assert_eq!(
         params["clientCapabilities"],
         json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false,
-            "auth": {"terminal": true}})
+            "auth": {"terminal": true}, "elicitation": {"form": {}}})
     );
 }
 

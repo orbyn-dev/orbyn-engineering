@@ -38,12 +38,15 @@ import {
   modelOptionsForProvider,
   modelsForProvider,
   normalizeProviderName,
+  resolveConfiguredFaceStyle,
+  resolveEffectiveRoles,
   type CrewModelOption,
   type EngineProbeInput,
 } from "./crewProfileModel";
 import { isRecord, sanitizeGlobal, sanitizeProjects } from "./crewProfileSanitize";
 import type {
   BotAnimMode,
+  BotFaceStyle,
   CrewEffort,
   CrewGlobalDefaults,
   CrewRoleConfig,
@@ -56,7 +59,6 @@ import type {
 
 export {
   CREW_PROVIDERS,
-  DEFAULT_CHECKS,
   DEFAULT_CREW_GLOBAL,
   DEFAULT_CREW_MODEL,
   DEFAULT_CREW_ROLES,
@@ -72,6 +74,8 @@ export {
   modelOptionsForProvider,
   modelsForProvider,
   normalizeProviderName,
+  resolveConfiguredFaceStyle,
+  resolveEffectiveRoles,
   type CrewEffortOption,
   type CrewModelOption,
   type EngineProbeInput,
@@ -79,6 +83,7 @@ export {
 
 export type {
   BotAnimMode,
+  BotFaceStyle,
   CrewEffort,
   CrewGlobalDefaults,
   CrewRoleConfig,
@@ -279,11 +284,11 @@ function syncProjectDelete(
   });
 }
 
-function syncUiBotAnimations(mode: CrewGlobalDefaults["botAnimations"]): void {
-  const on = mode !== "off";
+function syncUiCrewPrefs(global: CrewGlobalDefaults): void {
+  const on = global.botAnimations !== "off";
   const ui = useUi.getState();
-  if (ui.botAnimations !== on || ui.botAnimMode !== mode) {
-    ui.setPrefs({ botAnimations: on, botAnimMode: mode });
+  if (ui.botAnimations !== on || ui.botAnimMode !== global.botAnimations || ui.botFaceStyle !== global.defaultFaceStyle) {
+    ui.setPrefs({ botAnimations: on, botAnimMode: global.botAnimations, botFaceStyle: global.defaultFaceStyle });
   }
 }
 
@@ -317,7 +322,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           reportWrite(null, null);
           const next = fromWireGlobalSettings(wire, get().global);
           set({ global: next });
-          syncUiBotAnimations(next.botAnimations);
+          syncUiCrewPrefs(next);
         } catch (error) {
           if (read === "require-fresh") throw error;
         }
@@ -348,15 +353,18 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
       },
 
       setGlobal(patch) {
-        const next: CrewGlobalDefaults = {
-          ...get().global,
-          ...patch,
-          ...(patch.roles ? { roles: cloneRoles(patch.roles) } : {}),
-        };
+        const prev = get().global;
+        const nextFace = patch.defaultFaceStyle;
+        const roles = patch.roles
+          ? cloneRoles(patch.roles)
+          : nextFace && nextFace !== prev.defaultFaceStyle
+            ? prev.roles.map((r) => (r.faceStyle === prev.defaultFaceStyle ? { ...r, faceStyle: nextFace } : r))
+            : prev.roles;
+        const next: CrewGlobalDefaults = { ...prev, ...patch, roles };
         set({ global: next });
-        syncUiBotAnimations(next.botAnimations);
+        syncUiCrewPrefs(next);
         syncGlobal(next, (reconciled) => {
-          syncUiBotAnimations(reconciled.botAnimations);
+          syncUiCrewPrefs(reconciled);
           set({ global: reconciled });
         });
       },
@@ -385,6 +393,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
             "Claude SDK",
             DEFAULT_CREW_MODEL,
             "Default",
+            state.global.defaultFaceStyle,
           );
           nextGlobal = { ...state.global, roles: [...existing, next] };
           return { global: nextGlobal };
@@ -563,7 +572,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         const defaultModelFor = () => DEFAULT_CREW_MODEL;
         const global = sanitizeGlobal(persisted.global, current.global, defaultModelFor);
         const projects = sanitizeProjects(persisted.projects, global, DEFAULT_CHECKS, defaultModelFor);
-        syncUiBotAnimations(global.botAnimations);
+        syncUiCrewPrefs(global);
         return { ...current, global, projects };
       },
     },

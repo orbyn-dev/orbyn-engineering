@@ -185,7 +185,7 @@ async fn crew_worker_does_not_swap_explicit_model_to_fallback_model() {
                 "face_color": "#4F8EF7",
                 "provider": "codex",
                 "model": "gone",
-                "effort": "medium",
+                "effort": "default",
                 "worktree_isolated": false,
                 "enabled": true
             }]),
@@ -222,7 +222,10 @@ async fn crew_worker_does_not_swap_explicit_model_to_fallback_model() {
         selection["model"], "gone",
         "Crew worker must keep explicit model instead of swapping to fallback_model: {selection}"
     );
-    assert_eq!(selection["effort"], "medium", "{selection}");
+    assert!(
+        selection.get("effort").is_none_or(|value| value.is_null()),
+        "engine-default effort must be omitted: {selection}"
+    );
     assert!(
         !worker_events
             .iter()
@@ -340,12 +343,14 @@ async fn legacy_saved_profile_with_unrecognized_display_label_becomes_stale_and_
         name: "Builder".into(),
         role: CrewBotRole::Builder,
         face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
         face_color: "#4F8EF7".into(),
         provider: "codex".into(),
         model: "DeepSeek V4".into(),
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let legacy_profile = ProjectCrewProfile {
         project_id: project.clone(),
@@ -356,6 +361,8 @@ async fn legacy_saved_profile_with_unrecognized_display_label_becomes_stale_and_
         roster: vec![legacy_bot.clone()],
         max_parallel_bots: 4,
         turn_budget: 20,
+        chief_wake_ceiling: None,
+        execution_policy: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),

@@ -103,6 +103,20 @@
   border-bottom: 1px solid var(--color-border);
 }
 
+.crew-setting-row[data-layout="stacked"] {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.crew-setting-row[data-layout="stacked"] .crew-setting-text {
+  flex: 0 0 auto;
+}
+
+.crew-setting-row[data-layout="stacked"] .crew-setting-control {
+  justify-content: flex-start;
+  width: 100%;
+}
+
 .crew-setting-text {
   display: flex;
   flex: 1 1 220px;
@@ -316,7 +330,9 @@
   min-width: 0;
 }
 
-.crew-role-cell .bf-root {
+.crew-role-cell .bf-root,
+.crew-role-cell .bf-style-wrap,
+.ch-role-cell .bf-style-wrap {
   flex: none;
 }
 
@@ -328,33 +344,17 @@
   background: var(--color-muted);
 }
 
-.crew-role-dot[data-role="chief"] {
-  background: var(--bot-chief);
-}
-
-.crew-role-dot[data-role="build"] {
-  background: var(--bot-build);
-}
-
-.crew-role-dot[data-role="design"] {
-  background: var(--bot-designer);
-}
-
-.crew-role-dot[data-role="review"] {
-  background: var(--bot-review);
-}
+.crew-role-dot[data-role="chief"] { background: var(--bot-chief); }
+.crew-role-dot[data-role="build"] { background: var(--bot-build); }
+.crew-role-dot[data-role="design"] { background: var(--bot-designer); }
+.crew-role-dot[data-role="review"] { background: var(--bot-review); }
 
 .crew-role-dot[data-role="qa"] {
   background: var(--bot-qa);
 }
 
-.crew-role-dot[data-role="research"] {
-  background: var(--bot-research);
-}
-
-.crew-role-dot[data-role="custom"] {
-  background: var(--color-primary);
-}
+.crew-role-dot[data-role="research"] { background: var(--bot-research); }
+.crew-role-dot[data-role="custom"] { background: var(--color-primary); }
 
 .crew-settings .crew-role-cell .crew-role-name-input {
   min-width: 0;
@@ -635,16 +635,4 @@
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   color: var(--color-text);
-}
-
-.crew-lock-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 24px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  background: var(--color-sunken);
-  color: var(--color-textSoft);
-  font-size: var(--text-meta);
 }

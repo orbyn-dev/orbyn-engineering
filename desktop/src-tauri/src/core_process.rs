@@ -304,7 +304,7 @@ impl CoreProcess {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr)
-            .env("NO_COLOR", "1");
+            .env("NO_COLOR", "1").env("ORBYN_DEEPSEEK_RUNTIME", resources.join("deepseek"));
         // The service starts its engine host from this path. With none, it keeps the Rust drivers.
         if let Some(host) = sidecar_path()?
             .parent()

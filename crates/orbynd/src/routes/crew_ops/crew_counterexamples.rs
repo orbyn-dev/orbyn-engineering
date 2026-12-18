@@ -1,0 +1,258 @@
+//! Thin HTTP transport for Counterexamples scenarios, runs, findings and four-version comparisons.
+//! Registered behind Crew Preview and the local-device gate. The service-wide Person middleware
+//! protects every mutation; reads are local. No product behaviour lives here.
+
+use axum::extract::{Path, Query, State};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use orbyn_contracts as wire;
+
+use crate::http::{ApiJson, ApiResult, AppState};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/crew/projects/{id}/counterexamples", get(project_view))
+        .route(
+            "/api/crew/projects/{id}/counterexamples/scenarios",
+            post(create),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}",
+            get(inspect),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
+            post(revise),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/accept",
+            post(accept),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/retire",
+            post(retire),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/run",
+            post(start),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/runs/{run}",
+            get(run_inspect),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
+            post(run_cancel),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/findings/{finding}",
+            get(finding_inspect),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/findings/{finding}/assign",
+            post(assign),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/findings/{finding}/verify",
+            post(verify),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
+            post(dismiss),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/comparisons",
+            post(compare_start),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
+            get(comparison_inspect),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
+            post(decide),
+        )
+}
+
+async fn project_view(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+) -> ApiResult<Json<wire::CounterexampleProject>> {
+    Ok(Json(
+        state.core.crew_counterexample_project(&project).await?,
+    ))
+}
+
+async fn create(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    ApiJson(draft): ApiJson<wire::ScenarioDraft>,
+) -> ApiResult<Json<wire::CounterexampleScenario>> {
+    // A person's manual scenario is active immediately; a proposal that names a correction,
+    // message or decision stays a draft until a person accepts it.
+    let active =
+        draft.thread_id.is_none() && draft.message_id.is_none() && draft.decision_id.is_none();
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_create(&project, draft, active)?,
+    ))
+}
+
+/// Optional version read: the inline card hydrates the scenario version it recorded.
+#[derive(serde::Deserialize)]
+pub(crate) struct ScenarioLookup {
+    version: Option<u32>,
+}
+
+async fn inspect(
+    State(state): State<AppState>,
+    Path((project, scenario)): Path<(String, String)>,
+    Query(lookup): Query<ScenarioLookup>,
+) -> ApiResult<Json<wire::CounterexampleScenario>> {
+    Ok(Json(state.core.crew_counterexample_scenario(
+        &project,
+        &scenario,
+        lookup.version,
+    )?))
+}
+
+async fn revise(
+    State(state): State<AppState>,
+    Path((project, scenario)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::ScenarioRevise>,
+) -> ApiResult<Json<wire::CounterexampleScenario>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_revise(&project, &scenario, input)?,
+    ))
+}
+
+async fn accept(
+    State(state): State<AppState>,
+    Path((project, scenario)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::ScenarioDecision>,
+) -> ApiResult<Json<wire::CounterexampleScenario>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_accept(&project, &scenario, input)?,
+    ))
+}
+
+async fn retire(
+    State(state): State<AppState>,
+    Path((project, scenario)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::ScenarioDecision>,
+) -> ApiResult<Json<wire::CounterexampleScenario>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_retire(&project, &scenario, input)?,
+    ))
+}
+
+async fn start(
+    State(state): State<AppState>,
+    Path((project, scenario)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::ScenarioRunStart>,
+) -> ApiResult<Json<wire::CounterexampleRun>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_start(&project, &scenario, input)
+            .await?,
+    ))
+}
+
+async fn run_inspect(
+    State(state): State<AppState>,
+    Path((project, run)): Path<(String, String)>,
+) -> ApiResult<Json<wire::CounterexampleRun>> {
+    Ok(Json(state.core.crew_counterexample_run(&project, &run)?))
+}
+
+async fn run_cancel(
+    State(state): State<AppState>,
+    Path((project, run)): Path<(String, String)>,
+) -> ApiResult<Json<wire::CounterexampleRun>> {
+    Ok(Json(state.core.crew_counterexample_cancel(&project, &run)?))
+}
+
+async fn finding_inspect(
+    State(state): State<AppState>,
+    Path((project, finding)): Path<(String, String)>,
+) -> ApiResult<Json<wire::CounterexampleFinding>> {
+    Ok(Json(
+        state.core.crew_counterexample_finding(&project, &finding)?,
+    ))
+}
+
+async fn assign(
+    State(state): State<AppState>,
+    Path((project, finding)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::AssignRepairRequest>,
+) -> ApiResult<Json<wire::CounterexampleFinding>> {
+    Ok(Json(state.core.crew_counterexample_assign_repair(
+        &project, &finding, input,
+    )?))
+}
+
+async fn verify(
+    State(state): State<AppState>,
+    Path((project, finding)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::FindingVerdict>,
+) -> ApiResult<Json<wire::CounterexampleFinding>> {
+    Ok(Json(state.core.crew_counterexample_verify_finding(
+        &project, &finding, input,
+    )?))
+}
+
+async fn dismiss(
+    State(state): State<AppState>,
+    Path((project, finding)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::FindingDecision>,
+) -> ApiResult<Json<wire::CounterexampleFinding>> {
+    Ok(Json(state.core.crew_counterexample_dismiss_finding(
+        &project, &finding, input,
+    )?))
+}
+
+async fn compare_start(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    ApiJson(input): ApiJson<wire::ComparisonStart>,
+) -> ApiResult<Json<wire::CounterexampleComparisonView>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_compare_start(&project, input)
+            .await?,
+    ))
+}
+
+async fn comparison_inspect(
+    State(state): State<AppState>,
+    Path((project, comparison)): Path<(String, String)>,
+) -> ApiResult<Json<wire::CounterexampleComparisonView>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_comparison(&project, &comparison)
+            .await?,
+    ))
+}
+
+async fn decide(
+    State(state): State<AppState>,
+    Path((project, comparison)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::ComparisonDecideRequest>,
+) -> ApiResult<Json<wire::CounterexampleComparisonView>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_decide(&project, &comparison, input)
+            .await?,
+    ))
+}

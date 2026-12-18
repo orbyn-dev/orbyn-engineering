@@ -6,6 +6,60 @@ use super::super::*;
 use super::helpers::{compaction_failure_message, is_post_compaction_context_snapshot};
 use super::stall::stall_failure_message;
 use super::trackers::{HumanWaitTracker, InFlightTools, LastStepTracker};
+use crate::agents::context_recovery::{self, CompactionRoute, RecoveryCode, RecoveryTracker};
+use crate::agents::usage::is_history_engine;
+use crate::agents::usage::provider_usage::{Provider, parse_usage};
+use crate::agents::usage::requests::{RequestIdentity, ledger_request_from_parsed};
+
+pub(super) fn route_for_thread(runs: &RunManager, thread: &Thread) -> CompactionRoute {
+    match runs.engines.driver(&thread.engine) {
+        Ok(driver) => context_recovery::route_for(&runs.store, &thread.engine, driver.as_ref()),
+        Err(_) => CompactionRoute::unsupported(),
+    }
+}
+
+/// Record one terminal compaction observation after its provider event was written. The latest
+/// event sequence names the episode; `observe_terminal` collapses duplicates and rejects stale
+/// generations using the generation captured by the pump.
+#[allow(clippy::too_many_arguments)]
+fn record_terminal(
+    runs: &RunManager,
+    thread: &Thread,
+    scope: &RunScope,
+    tracker: &mut RecoveryTracker,
+    generation: &str,
+    manual_request: bool,
+    code: RecoveryCode,
+    value: &Value,
+) {
+    let name = if code == RecoveryCode::NativeCompacted {
+        "context.compacted"
+    } else {
+        "context.compaction_failed"
+    };
+    let Ok(Some(seq)) = runs.store.latest_custom_event_seq(&thread.id, name) else {
+        return;
+    };
+    let route = route_for_thread(runs, thread);
+    let code = if code == RecoveryCode::NativeCompactionFailed {
+        context_recovery::failure_code(&route, value, manual_request)
+    } else {
+        code
+    };
+    if let Err(error) = context_recovery::observe_terminal(
+        &runs.store,
+        thread,
+        &scope.run_id,
+        generation,
+        &route,
+        tracker,
+        code,
+        seq,
+        value,
+    ) {
+        tracing::debug!(%error, "could not record a compaction observation");
+    }
+}
 
 pub(super) struct PumpState {
     pub(super) replied: bool,
@@ -24,6 +78,31 @@ pub(super) struct PumpState {
     pub(super) in_flight_tools: InFlightTools,
     pub(super) last_step: LastStepTracker,
     pub(super) is_compact: bool,
+    pub(super) usage_sequence: u32,
+    pub(super) last_usage_fingerprint: Option<String>,
+    pub(super) recovery: RecoveryTracker,
+    /// Generation captured for the observed compaction episode: run start, first session, or
+    /// the last `context.compacting`. A session change later makes the terminal stale.
+    pub(super) recovery_generation: String,
+}
+
+/// The provider request id inside a usage block when the payload names one; the resolved model
+/// and connection come from the run context captured at start, never from the thread's current state.
+fn raw_request_id(raw: &Value) -> Option<String> {
+    [
+        "request_id",
+        "requestId",
+        "message_id",
+        "messageId",
+        "response_id",
+        "responseId",
+        "id",
+    ]
+    .into_iter()
+    .find_map(|key| raw.get(key).and_then(Value::as_str))
+    .map(str::trim)
+    .filter(|text| !text.is_empty())
+    .map(str::to_owned)
 }
 
 impl PumpState {
@@ -75,6 +154,12 @@ impl PumpState {
         }
         match &event {
             AgUiEvent::Custom { name, .. } if name == "context.compacting" => {
+                self.recovery.on_compacting();
+                self.recovery_generation = context_recovery::current_generation(
+                    &runs.store,
+                    &thread.id,
+                    Some(&scope.run_id),
+                );
                 if self.emitted_compacting {
                     return None;
                 }
@@ -82,12 +167,39 @@ impl PumpState {
                 runs.write_events(scope, self.shaper.push(event))
             }
             AgUiEvent::Custom { name, value } if name == "context.compacted" => {
+                let value = value.clone();
                 self.compacted = true;
                 self.emitted_compacting = false;
                 let after_tokens = value.get("afterTokens").and_then(Value::as_u64);
                 self.compacted_after_tokens = after_tokens;
                 if let Some(outcome) = runs.write_events(scope, self.shaper.push(event)) {
                     return Some(outcome);
+                }
+                let generation = self.recovery_generation.clone();
+                record_terminal(
+                    runs,
+                    thread,
+                    scope,
+                    &mut self.recovery,
+                    &generation,
+                    self.is_compact,
+                    RecoveryCode::NativeCompacted,
+                    &value,
+                );
+                if let Ok(Some(seq)) = runs
+                    .store
+                    .latest_custom_event_seq(&thread.id, "context.compacted")
+                    && let Err(error) = crate::agents::usage::record_compaction_usage(
+                        &runs.store,
+                        thread,
+                        &scope.run_id,
+                        &scope.engine,
+                        &scope.family,
+                        seq,
+                        &value,
+                    )
+                {
+                    tracing::debug!(%error, "could not record compaction-call usage");
                 }
                 let next_usage = after_tokens.map(|tokens| ThreadUsage {
                     total_tokens: Some(tokens),
@@ -112,10 +224,40 @@ impl PumpState {
                     }),
                 )
             }
-            AgUiEvent::Custom { name, .. } if name == "context.compaction_failed" => {
+            AgUiEvent::Custom { name, value } if name == "context.compaction_failed" => {
+                let value = value.clone();
                 self.compaction_failed = true;
                 self.emitted_compacting = false;
-                runs.write_events(scope, self.shaper.push(event))
+                if let Some(outcome) = runs.write_events(scope, self.shaper.push(event)) {
+                    return Some(outcome);
+                }
+                let generation = self.recovery_generation.clone();
+                record_terminal(
+                    runs,
+                    thread,
+                    scope,
+                    &mut self.recovery,
+                    &generation,
+                    self.is_compact,
+                    RecoveryCode::NativeCompactionFailed,
+                    &value,
+                );
+                if let Ok(Some(seq)) = runs
+                    .store
+                    .latest_custom_event_seq(&thread.id, "context.compaction_failed")
+                    && let Err(error) = crate::agents::usage::record_compaction_usage(
+                        &runs.store,
+                        thread,
+                        &scope.run_id,
+                        &scope.engine,
+                        &scope.family,
+                        seq,
+                        &value,
+                    )
+                {
+                    tracing::debug!(%error, "could not record failed compaction-call usage");
+                }
+                None
             }
             _ => runs.write_events(scope, self.shaper.push(event)),
         }
@@ -152,6 +294,7 @@ impl PumpState {
             )
         } else if self.is_compact && self.compacted && !is_post_compaction_context_snapshot(&usage)
         {
+            self.record_request_usage(runs, thread, scope, &usage, "compaction");
             if let Err(error) = runs.store.record_run_usage_only(&scope.run_id, &usage) {
                 tracing::debug!(%error, "could not keep run usage");
             }
@@ -183,6 +326,12 @@ impl PumpState {
             }
             None
         } else {
+            let activity = if self.is_compact {
+                "compaction"
+            } else {
+                "user"
+            };
+            self.record_request_usage(runs, thread, scope, &usage, activity);
             if usage.context_window.is_none() && self.last_context_window.is_some() {
                 usage.context_window = self.last_context_window;
             }
@@ -200,6 +349,89 @@ impl PumpState {
                 }],
             )
         }
+    }
+
+    /// Records the provider's own usage for this call in the request-level ledger, so a live
+    /// run has the same identity, canonical counters, dedupe and cost evidence as imported rows.
+    /// Context-occupancy readings and compaction snapshots never add billable evidence; a repeat
+    /// of the same terminal reading inside one run is skipped.
+    fn record_request_usage(
+        &mut self,
+        runs: &RunManager,
+        thread: &Thread,
+        scope: &RunScope,
+        usage: &ThreadUsage,
+        activity: &str,
+    ) {
+        let provider = Provider::from_harness(&scope.family);
+        let Some(parsed) = parse_usage(provider, &usage.raw) else {
+            return;
+        };
+        if parsed.operation != "billable" {
+            return;
+        }
+        let fingerprint = format!("{}:{:?}", parsed.semantics, parsed.tokens);
+        if self.last_usage_fingerprint.as_deref() == Some(fingerprint.as_str()) {
+            return;
+        }
+        let sequence = self.usage_sequence;
+        let context = runs
+            .store
+            .run_usage_context(&scope.run_id)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let session = runs.store.run_usage_session(&scope.run_id).ok().flatten();
+        let bot = runs
+            .store
+            .crew_task_for_worker(&thread.id)
+            .ok()
+            .flatten()
+            .map(|(_, run)| run.member);
+        let overlap = if is_history_engine(&scope.family) && scope.engine == scope.family {
+            Some("included_in_history".to_owned())
+        } else {
+            None
+        };
+        let evidence = if parsed.semantics == "cumulative" {
+            "stream_final"
+        } else {
+            "provider_response"
+        };
+        let identity = RequestIdentity {
+            request_key: None,
+            workspace: Some(scope.project_id.clone()),
+            account: scope.engine.clone(),
+            harness: scope.family.clone(),
+            backend: context.backend.clone(),
+            endpoint: context.endpoint.clone(),
+            runtime_version: context.runtime_version.clone(),
+            session,
+            run: Some(scope.run_id.clone()),
+            bot,
+            attempt: 0,
+            request_id: raw_request_id(&usage.raw),
+            sequence,
+            at: crate::util::now(),
+            day: String::new(),
+            evidence: evidence.to_owned(),
+            activity: activity.to_owned(),
+            model: context.model.clone(),
+            tier: None,
+            semantics: None,
+            operation: None,
+            reported_cost: None,
+            reported_currency: None,
+            parent_key: None,
+            overlap,
+        };
+        let row = ledger_request_from_parsed(&identity, provider, &parsed);
+        if let Err(error) = runs.store.record_usage_request(&row) {
+            tracing::debug!(%error, "could not record request usage");
+            return;
+        }
+        self.usage_sequence = sequence.saturating_add(1);
+        self.last_usage_fingerprint = Some(fingerprint);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -221,19 +453,32 @@ impl PumpState {
         } else {
             outcome
         };
+        let generation = self.recovery_generation.clone();
         if self.is_compact
             && matches!(outcome, EngineOutcome::Completed)
             && !self.compacted
             && !self.compaction_failed
         {
+            let compacted_value = json!({ "trigger": "manual" });
             let compacted_event = AgUiEvent::Custom {
                 name: "context.compacted".into(),
-                value: json!({ "trigger": "manual" }),
+                value: compacted_value.clone(),
             };
             if let Some(core) = &self.crew {
                 core.crew_channel_observe_event(&scope.thread_id, &compacted_event);
             }
-            let _ = runs.write_events(scope, vec![compacted_event]);
+            if runs.write_events(scope, vec![compacted_event]).is_none() {
+                record_terminal(
+                    runs,
+                    thread,
+                    scope,
+                    &mut self.recovery,
+                    &generation,
+                    self.is_compact,
+                    RecoveryCode::NativeCompacted,
+                    &compacted_value,
+                );
+            }
             if let Err(error) = runs.store.set_thread_usage(&thread.id, None) {
                 tracing::debug!(%error, "could not clear thread usage after compaction");
             }
@@ -254,18 +499,30 @@ impl PumpState {
         {
             let cancelled = matches!(outcome, EngineOutcome::Cancelled);
             let message = compaction_failure_message(&outcome);
+            let failed_value = json!({
+                "trigger": if self.is_compact { "manual" } else { "auto" },
+                "message": message,
+                "cancelled": cancelled,
+            });
             let failed_event = AgUiEvent::Custom {
                 name: "context.compaction_failed".into(),
-                value: json!({
-                    "trigger": if self.is_compact { "manual" } else { "auto" },
-                    "message": message,
-                    "cancelled": cancelled,
-                }),
+                value: failed_value.clone(),
             };
             if let Some(core) = &self.crew {
                 core.crew_channel_observe_event(&scope.thread_id, &failed_event);
             }
-            let _ = runs.write_events(scope, vec![failed_event]);
+            if runs.write_events(scope, vec![failed_event]).is_none() {
+                record_terminal(
+                    runs,
+                    thread,
+                    scope,
+                    &mut self.recovery,
+                    &generation,
+                    self.is_compact,
+                    RecoveryCode::NativeCompactionFailed,
+                    &failed_value,
+                );
+            }
         }
         if let Some(request) = &self.request
             && matches!(outcome, EngineOutcome::Completed)
@@ -312,8 +569,10 @@ impl PumpState {
             let _ = task.await;
         }
         if let Some(base) = stalled_base {
+            runs.skills.forget_run(&scope.run_id);
             EngineOutcome::Failed(stall_failure_message(base, thread, &self.last_step).await)
         } else {
+            runs.skills.forget_run(&scope.run_id);
             outcome
         }
     }

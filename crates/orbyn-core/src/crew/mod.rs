@@ -2,10 +2,12 @@
 //! This group holds the router, the task lifecycle, the verifier, the bus and the tools; the protocol's objects are in
 //! `orbyn-contracts` and their tables in `store`.
 
+pub mod always_on;
 mod autopilot;
 mod background;
 pub mod backtest;
 pub use orbyn_crew::bot_drain;
+pub mod briefing;
 mod bus;
 pub(crate) mod capacity;
 pub mod channel_router;
@@ -13,24 +15,46 @@ pub(crate) mod channel_runner;
 pub(crate) use orbyn_crew::channel_wake;
 mod check_kinds;
 mod classes;
+pub mod continuity;
+pub mod counterexamples;
 pub mod decisions;
+mod deliverables;
+mod dispatch_intent;
 pub mod escapes;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
-mod flow;
+pub(crate) mod flow;
 pub mod futures;
 pub(crate) mod goal;
 pub(crate) mod goal_delivery;
+pub mod history_boundary;
+pub mod maintenance;
 mod ops;
+pub(crate) mod policy_read;
+
+pub(crate) use ops::channel_api::{roster_kernel, settle_after_restart};
+pub(crate) use ops::needs_you::kernel as needs_you_kernel;
+pub(crate) use routing::kernel as routing_kernel;
+pub(crate) use session_view::supervision_kernel;
 pub mod oracle;
 pub mod profile;
+pub mod reality;
 pub mod rerun;
 mod review;
+pub mod routines;
 mod routing;
+pub(crate) mod scope_hints;
+mod session_view;
+pub(crate) mod skill_inventory;
+pub mod skills;
+pub(crate) mod stall;
 mod start;
 mod task_lifecycle;
+mod tool_groups;
 mod verification;
+pub(crate) mod workflows;
 mod workspace;
+pub mod workspaces;
 
 pub use background::triggers;
 #[allow(unused_imports)]
@@ -72,6 +96,13 @@ pub(in crate::crew) use workspace::{
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) use session_view::delegated::context::{
+    SHOWN_EVENT as DELEGATED_WORK_SHOWN_EVENT, SOURCE_KIND as DELEGATED_WORK_SOURCE_KIND,
+};
+pub(crate) use session_view::delegated::source_record as delegated_work_source_record;
+pub(crate) use session_view::{MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE};
+pub(crate) mod plan_restore;
 pub(crate) use workers::worker_refusal;
 
 pub use crate::redaction::{
@@ -114,7 +145,8 @@ pub use score::{EvalHistory, SEED_PASS_PERMILLE};
 pub use stamp::Stamper;
 pub use tiers::{AcpTierAssignment, RouterConfig, TierWords, WorkerProvider, tier_model};
 pub use tool::{
-    DELEGATE_TOOL, REPORT_TOOL, RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, is_tool, tool_specs,
+    CONTEXT_CANDIDATES_TOOL, DELEGATE_TOOL, REPORT_TOOL, RESTORE_CONTEXT_TOOL, RESTORE_PLAN_TOOL,
+    RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, is_tool, tool_specs,
 };
 pub(crate) use tool::{delegate_tool_spec, tool_specs_for_thread};
 pub use verify::Judgement;

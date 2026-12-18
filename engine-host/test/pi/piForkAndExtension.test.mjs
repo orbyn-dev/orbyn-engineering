@@ -185,6 +185,8 @@ test("models: an open session answers with Pi's catalog, one entry per provider/
           { id: "xhigh", label: "Extra High" },
         ],
         defaultEffort: "high",
+        contextWindow: 1048576,
+        inputModalities: ["text"],
       },
     ],
   });

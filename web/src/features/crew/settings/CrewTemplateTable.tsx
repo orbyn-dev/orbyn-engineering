@@ -1,6 +1,7 @@
+import type { BotSelectionView } from "../../../generated/BotSelectionView";
 import type { EngineModels, ModelInfo } from "../../../api/types";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
-import { BotFace } from "../bot-faces";
+import { BotFaceStyleButton } from "../bot-faces";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
   isCoreRoleId,
@@ -10,14 +11,12 @@ import {
 } from "../home/botRole";
 import { roleTypeUpdatePatch, toWireProvider } from "../home/crewProfileCodec";
 import {
-  DEFAULT_CREW_MODEL,
   defaultEffortForModel,
-  effortOptionsForModel,
-  isDefaultCrewModel,
-  type CrewEffort,
   type CrewRoleConfig,
 } from "../home/crewProfileStore";
 import { CrewModelPicker } from "../home/picker/CrewModelPicker";
+import { CrewEffortSelect } from "../home/selection/CrewEffortSelect";
+import type { CrewSelectionEffortOverrides } from "../home/selection/crewSelection";
 
 export interface CrewTemplateTableProps {
   roles: readonly CrewRoleConfig[];
@@ -26,6 +25,9 @@ export interface CrewTemplateTableProps {
   liveModelsFor: (provider: string) => readonly ModelInfo[] | undefined;
   onUpdateRole: (id: string, patch: Partial<CrewRoleConfig>) => void;
   onRemoveRole: (id: string) => void;
+  selectionViews?: Readonly<Record<string, BotSelectionView>>;
+  selectionEfforts?: CrewSelectionEffortOverrides;
+  onEffortChange?: (id: string, effortId: string | null) => void;
 }
 
 export function CrewTemplateTable({
@@ -35,6 +37,9 @@ export function CrewTemplateTable({
   liveModelsFor,
   onUpdateRole,
   onRemoveRole,
+  selectionViews,
+  selectionEfforts,
+  onEffortChange,
 }: CrewTemplateTableProps) {
   const hasRemovableRole = roles.some((role) => !isCoreRoleId(role.id));
 
@@ -60,22 +65,19 @@ export function CrewTemplateTable({
         const providerOptions = providerChoices.includes(roleEntry.provider)
           ? providerChoices
           : [roleEntry.provider, ...providerChoices];
-        const engineEntry = byEngine[toWireProvider(roleEntry.provider)];
-        const selectedModel = isDefaultCrewModel(roleEntry.model)
-          ? DEFAULT_CREW_MODEL
-          : roleEntry.model.trim();
-        const effortOptions = effortOptionsForModel(
-          roleEntry.provider,
-          selectedModel,
-          roleEntry.effort,
-          engineEntry,
-        );
-
         return (
           <div key={roleEntry.id} className="crew-template-row" role="row">
             <div className="crew-template-cell" role="cell" data-label="Role">
               <div className="crew-role-cell">
-                <BotFace role={toCanonicalBotRole(roleEntry.role)} phaseSeed={roleEntry.id} size={24} halo animated={false} />
+                <BotFaceStyleButton
+                  role={toCanonicalBotRole(roleEntry.role)}
+                  value={roleEntry.faceStyle}
+                  botName={roleLabel}
+                  size={24}
+                  phaseSeed={roleEntry.id}
+                  animated={false}
+                  onChange={(faceStyle) => onUpdateRole(roleEntry.id, { faceStyle })}
+                />
                 <span className="crew-role-dot" data-role={roleEntry.role} aria-hidden />
                 <div className="crew-role-meta">
                   <input
@@ -134,14 +136,17 @@ export function CrewTemplateTable({
             </div>
 
             <div className="crew-template-cell" role="cell" data-label="Effort">
-              <NativeSelect
+              <CrewEffortSelect
+                role={roleEntry}
+                view={selectionViews?.[roleEntry.id]}
+                overrides={selectionEfforts}
+                byEngine={byEngine}
+                liveModelsFor={liveModelsFor}
                 className="crew-table-select"
                 ariaLabel={`Effort for ${roleLabel}`}
-                options={effortOptions}
-                value={roleEntry.effort}
-                onChange={(value) =>
-                  onUpdateRole(roleEntry.id, { effort: value as CrewEffort })
-                }
+                onUpdateRole={onUpdateRole}
+                onEffortChange={onEffortChange}
+                selectionEnabled={selectionViews !== undefined}
               />
             </div>
 

@@ -9,4 +9,4 @@ export type StartThreadInput = { repos: Array<StartRepoChoice>, engine: string, 
 /**
  * One new branch name for every repository; absent, the service makes one.
  */
-branch_name?: string | null, };
+branch_name?: string | null, effort?: string | null, options?: { [key in string]: string }, };

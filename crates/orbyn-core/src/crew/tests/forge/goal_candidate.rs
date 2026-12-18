@@ -23,12 +23,14 @@ fn team(project: &str) -> ProjectCrewProfile {
         name: name.into(),
         role,
         face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
         face_color: "#4F8EF7".into(),
         provider: provider.into(),
         model: "default".into(),
         effort: BotEffort::Default,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     ProjectCrewProfile {
         project_id: project.into(),
@@ -43,6 +45,8 @@ fn team(project: &str) -> ProjectCrewProfile {
         ],
         max_parallel_bots: 4,
         turn_budget: 20,
+        chief_wake_ceiling: None,
+        execution_policy: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: vec!["echo configured-check".into()],

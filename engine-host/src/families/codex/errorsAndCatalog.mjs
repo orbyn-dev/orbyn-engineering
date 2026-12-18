@@ -183,10 +183,6 @@ export function formatCodexModelName(name) {
   return name.replace(/^gpt/i, "GPT").replace(/-([a-z])/g, (_, letter) => `-${letter.toUpperCase()}`);
 }
 
-function codexDefaultReasoningEffortOverride(model) {
-  return model === "gpt-6-astra" ? "medium" : undefined;
-}
-
 /** model/list as `{models}` in the host's model shape (muse's), one entry per Codex model. */
 export function codexModels(response) {
   const data = Array.isArray(response) ? response : (response?.data ?? []);
@@ -195,7 +191,8 @@ export function codexModels(response) {
   for (const model of data) {
     if (!model || typeof model.model !== "string" || seen.has(model.model)) continue;
     seen.add(model.model);
-    const preferred = codexDefaultReasoningEffortOverride(model.model) ?? model.defaultReasoningEffort;
+    // The upstream model schema names each model's default effort; never override it here.
+    const preferred = model.defaultReasoningEffort;
     const efforts = (Array.isArray(model.supportedReasoningEfforts) ? model.supportedReasoningEfforts : [])
       .map((option) => option?.reasoningEffort)
       .filter((effort) => typeof effort === "string")

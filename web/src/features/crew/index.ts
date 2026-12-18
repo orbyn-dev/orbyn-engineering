@@ -9,6 +9,8 @@ export { NeedsYouShared, refreshNeedsYou, useSharedNeeds } from "./needsyou/Need
 export {
   DEFAULT_CREW_MODEL,
   formatCrewModelLabel,
+  resolveConfiguredFaceStyle,
+  resolveEffectiveRoles,
   useCrewProfiles,
   type CrewGlobalDefaults,
   type CrewRoleConfig,
@@ -18,12 +20,10 @@ export {
 } from "./home/crewProfileStore";
 export { toWireProvider } from "./home/crewProfileCodec";
 export {
-  getCrewSettings,
   getProjectCrewProfile,
   getThreadBots,
   postThreadChannel,
   probeProjectCrewProfile,
-  putCrewSettings,
   putProjectCrewProfile,
   startCrewGoal,
   stopAllThreadBots,
@@ -33,9 +33,12 @@ export {
   type ThreadChannelStreamHandlers,
 } from "./home/crewChannelApi";
 export { CrewNavRow } from "./flow/live/CrewNavRow";
-export { chiefUnavailable, readChief } from "./flow/live/chief";
+export { chiefUnavailable, readChief, readDraftCrewState, type DraftChief, type DraftCrewState } from "./flow/live/chief";
 export { useCrewFlag } from "./flow/live/useCrewFlag";
 export { FuturesAction } from "./futures/Futures";
+export { CounterexamplesAction } from "./counterexamples/CounterexamplesAction";
+export { ComparisonCard } from "./counterexamples/ComparisonCard";
+export { InlineFindingCard } from "./counterexamples/InlineFindingCard";
 export { StartCrewDialog } from "./brief/StartCrewDialog";
 export { useCrewBrief, type CrewBrief } from "./brief/useCrewBrief";
 export { lineCountOf } from "./brief/model";
@@ -62,12 +65,18 @@ export { useAllProposals, type AllProposalsRead } from "./lessons/proposals/useA
 export { addedProposals, openProposals } from "./lessons/proposals/useProposals";
 export type { SkillProposal, SkillProposalLesson } from "./lessons/proposals/types";
 export {
+  BOT_FACE_STYLES,
+  BOT_FACE_STYLE_IDS,
   BotFace,
+  BotFaceStyleButton,
   BotStatusPill,
   CREW_MENTION_RE,
+  DEFAULT_BOT_FACE_STYLE,
   DEFAULT_BOT_STATUS_LABEL,
+  FaceStylePicker,
   ROLE_META,
   canonicalBotIdMatches,
+  isBotFaceStyle,
   isBotFailed,
   isBotWaitingApproval,
   parseCrewSubagentMention,
@@ -77,6 +86,10 @@ export {
   resolveCrewSubagentBot,
   useBotSessionFocus,
   type BotFaceProps,
+  type BotFaceStyle,
+  type BotFaceStyleButtonProps,
+  type BotReaction,
+  type BotReactionKind,
   type BotRole,
   type BotRoleMeta,
   type BotSessionFocusStore,
@@ -86,6 +99,8 @@ export {
   type BotStatusInput,
   type BotStatusPillProps,
   type CrewRosterEntryLike,
+  type FaceStyleMeta,
+  type FaceStylePickerProps,
   type FocusedBotSession,
   type ResolvedCrewSubagentBot,
   type ThreadBotsReadResult,
@@ -95,3 +110,8 @@ export { PullStepWatch } from "./stepWatch/StepWatches";
 export { StepWatchCard } from "./stepWatch/StepWatchCard";
 export { StepWatchSetup } from "./stepWatch/StepWatchSetup";
 export { useStepWatches } from "./stepWatch/useStepWatches";
+export { WorkflowPlanActions } from "./workflows/WorkflowPlanActions";
+
+export { markLiveHumanStop, markAllLiveHumanStops, clearLiveHumanStop, clearLiveHumanStopsForThread, liveHumanStopOf, subscribeLiveHumanStops, clearLiveHumanStopsForTest, useLiveHumanStop } from "./shared/liveStop";
+
+export * from "./shared/continuityCopy";

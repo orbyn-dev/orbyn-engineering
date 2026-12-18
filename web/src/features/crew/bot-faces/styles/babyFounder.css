@@ -1,0 +1,287 @@
+/* Pure-code Baby-Founder Bot Faces: theme palettes + GPU-composited motion (transform & opacity only). */
+
+:root {
+  --bb-ink: #141417;
+  --bb-paper: #ffffff;
+  --bb-bg-disc: #f4f2ec;
+  --bb-skin: #f4cda8;
+  --bb-skin-warm: #eab98d;
+  --bb-mochi: #fffaf0;
+  --bb-mochi-stroke: #18181b;
+  --bb-blush: #ff8598;
+  --bb-hair: #16161a;
+  --bb-shades: #0a0a0d;
+  --bb-shades-rim: #0a0a0d;
+  --bb-rivet: #e4e4e7;
+  --bb-cap: #ebe2cf;
+  --bb-cap-brim: #d5c8ad;
+  --bb-cap-stroke: #bfb193;
+  --bb-cap-button: #cfc1a3;
+  --bb-hoodie: #9ca3af;
+  --bb-hoodie-dark: #6b7280;
+  --bb-hoodie-cord: #f4f4f5;
+  --bb-pinstripe: #f4efe3;
+  --bb-pinstripe-stroke: #d4cab5;
+  --bb-pinstripe-line: #52525b;
+  --bb-mouth: #5c3a21;
+  --bb-tongue: #ff6b81;
+  --bb-tongue-soft: #ff7a8a;
+  --bb-pixel-hair: #18181b;
+  --bb-pin-gold: #f59e0b;
+}
+
+:root[data-theme="dark"] {
+  --bb-ink: #f4f4f5;
+  --bb-paper: #18181c;
+  --bb-bg-disc: #1e1e24;
+  --bb-skin: #f0c8a4;
+  --bb-skin-warm: #e5b58c;
+  --bb-mochi: #faf6ee;
+  --bb-mochi-stroke: #d8d0c2;
+  --bb-hair: #26262e;
+  --bb-shades-rim: #3f3f46;
+  --bb-hoodie: #63636e;
+  --bb-hoodie-dark: #45454f;
+  --bb-pixel-hair: #e4e4f7;
+}
+
+:root[data-theme="dark"][data-preset="dim"] {
+  --bb-ink: #ececef;
+  --bb-paper: #1f1f25;
+  --bb-bg-disc: #26262e;
+  --bb-skin: #f0c8a4;
+  --bb-skin-warm: #e5b58c;
+  --bb-mochi: #faf6ee;
+  --bb-mochi-stroke: #e2dacd;
+  --bb-hair: #2b2b34;
+  --bb-shades-rim: #52525b;
+  --bb-hoodie: #71717d;
+  --bb-hoodie-dark: #4f4f5a;
+  --bb-pixel-hair: #ececef;
+}
+
+.bf-svg {
+  overflow: visible;
+}
+
+.bb-head,
+.bb-shades,
+.bb-sprout,
+.bb-glint {
+  transform-box: view-box;
+}
+
+.bb-head {
+  transform-origin: 32px 44px;
+}
+
+.bb-shades {
+  transform-origin: 32px 33px;
+}
+
+.bb-sprout {
+  transform-origin: 32px 15px;
+}
+
+.bb-glint {
+  opacity: 0.78;
+}
+
+/* Override geometric BotFace .bf-head / .bf-eyes loops when Baby-Founder style is active. */
+.bf-root[data-face-style] .bf-head,
+.bf-root[data-face-style][data-animated="true"][data-state="compacting"] .bf-head,
+.bf-root[data-face-style][data-animated="true"][data-state="working"][data-activity="run"] .bf-head {
+  animation: none;
+}
+
+.bf-root[data-face-style]:not([data-reaction]) .bf-eyes.bb-shades {
+  animation: none;
+  transform-box: view-box;
+  transform-origin: 32px 33px;
+}
+
+.bf-root[data-face-style][data-state="thinking"]:not([data-reaction]) .bf-eyes.bb-shades {
+  transform: translateY(-1.5px) rotate(-3deg);
+}
+
+.bf-root[data-face-style][data-state="waiting"]:not([data-reaction]) .bf-eyes.bb-shades {
+  transform: translateY(-1.5px);
+}
+
+@keyframes bb-squish-idle {
+  0%, 100% {
+    transform: scale(1, 1) translateY(0);
+  }
+  50% {
+    transform: scale(var(--bb-squish-x, 1.02), var(--bb-squish-y, 0.98)) translateY(var(--bb-squish-y-off, 0.5px));
+  }
+}
+
+@keyframes bb-sprout-wiggle {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  35% {
+    transform: rotate(var(--bb-sprout-a, -5deg));
+  }
+  70% {
+    transform: rotate(var(--bb-sprout-b, 4.5deg));
+  }
+}
+
+@keyframes bb-think-tilt {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  35% {
+    transform: rotate(var(--bb-tilt-a, -3deg)) translateY(-1px);
+  }
+  75% {
+    transform: rotate(var(--bb-tilt-b, 2.5deg));
+  }
+}
+
+@keyframes bb-hop {
+  0%, 100% {
+    transform: translateY(0) scale(var(--bb-hop-sx, 1.02), var(--bb-hop-sy, 0.97));
+  }
+  45% {
+    transform: translateY(var(--bb-hop-y, -1.8px)) scale(var(--bb-hop-air-sx, 0.98), var(--bb-hop-air-sy, 1.03));
+  }
+}
+
+@keyframes bb-glint-sweep {
+  0%, 100% {
+    opacity: 0.45;
+    transform: translateX(-1px);
+  }
+  50% {
+    opacity: 1;
+    transform: translateX(2.5px);
+  }
+}
+
+@keyframes bb-wave {
+  0%, 100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  30% {
+    transform: translateY(var(--bb-wave-y, -1.6px)) rotate(var(--bb-wave-a, -2.5deg));
+  }
+  65% {
+    transform: translateY(var(--bb-wave-y2, -1px)) rotate(var(--bb-wave-b, 2.5deg));
+  }
+}
+
+@keyframes bb-celebrate {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  40% {
+    transform: translateY(var(--bb-wave-y, -1.8px)) scale(var(--bb-squish-x, 1.025), var(--bb-squish-y, 0.975));
+  }
+}
+
+@keyframes bb-compact {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(var(--bb-compact-s, 0.94));
+  }
+}
+
+/* Calmer amplitude and slower rhythm for subtle mode. */
+.bf-root[data-face-style][data-animated="true"] {
+  --bb-speed: 1.3;
+  --bb-ease-bounce: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --bb-squish-x: 1.018;
+  --bb-squish-y: 0.982;
+  --bb-squish-y-off: 0.45px;
+  --bb-sprout-a: -5deg;
+  --bb-sprout-b: 4.5deg;
+  --bb-tilt-a: -3deg;
+  --bb-tilt-b: 2.5deg;
+  --bb-hop-y: -1.8px;
+  --bb-hop-sx: 1.02;
+  --bb-hop-sy: 0.97;
+  --bb-hop-air-sx: 0.98;
+  --bb-hop-air-sy: 1.03;
+  --bb-wave-y: -1.6px;
+  --bb-wave-y2: -1px;
+  --bb-wave-a: -2.5deg;
+  --bb-wave-b: 2.5deg;
+  --bb-compact-s: 0.94;
+}
+
+/* Fuller bounce and hop for expressive mode. */
+.bf-root[data-face-style][data-animated="true"][data-anim-mode="expressive"] {
+  --bb-speed: 1;
+  --bb-ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --bb-squish-x: 1.035;
+  --bb-squish-y: 0.955;
+  --bb-squish-y-off: 0.85px;
+  --bb-sprout-a: -8deg;
+  --bb-sprout-b: 7deg;
+  --bb-tilt-a: -5deg;
+  --bb-tilt-b: 4deg;
+  --bb-hop-y: -3px;
+  --bb-hop-sx: 1.04;
+  --bb-hop-sy: 0.94;
+  --bb-hop-air-sx: 0.96;
+  --bb-hop-air-sy: 1.05;
+  --bb-wave-y: -2.5px;
+  --bb-wave-y2: -1.5px;
+  --bb-wave-a: -4deg;
+  --bb-wave-b: 4deg;
+  --bb-compact-s: 0.9;
+}
+
+/* Idle faces stay calm and still without infinite squish/wiggle loops; @keyframes remain defined for inventory checks. */
+.bf-root[data-face-style][data-state="idle"] :is(.bb-head, .bb-sprout) {
+  animation: none;
+}
+
+.bf-root[data-face-style][data-animated="true"][data-state="thinking"] .bb-head {
+  animation: bb-think-tilt calc(var(--bb-speed) * (2.2s + var(--bf-phase, 0) * 0.16s)) ease-in-out 400ms infinite;
+}
+
+.bf-root[data-face-style][data-animated="true"][data-state="working"] .bb-head {
+  animation: bb-hop calc(var(--bb-speed) * (1.1s + var(--bf-phase, 0) * 0.12s)) var(--bb-ease-bounce) 400ms infinite;
+}
+
+.bf-root[data-face-style][data-animated="true"][data-state="working"] .bb-glint {
+  animation: bb-glint-sweep calc(var(--bb-speed) * (1.2s + var(--bf-phase, 0) * 0.12s)) ease-in-out 400ms infinite;
+}
+
+.bf-root[data-face-style][data-animated="true"][data-state="compacting"] .bb-head {
+  animation: bb-compact calc(var(--bb-speed) * (1.8s + var(--bf-phase, 0) * 0.14s)) ease-in-out 400ms infinite;
+}
+
+.bf-root[data-face-style][data-animated="true"][data-state="waiting"] .bb-head {
+  animation: bb-wave calc(var(--bb-speed) * (1.5s + var(--bf-phase, 0) * 0.14s)) ease-in-out 400ms infinite;
+}
+
+.bf-root[data-face-style][data-animated="true"][data-reaction="success"] .bb-head {
+  animation: bb-celebrate 0.48s var(--bb-ease-bounce);
+}
+
+/* Strictly halt motion on static sizes (<= 24 px), disabled states, failed state, offscreen/background, and reduced motion. */
+.bf-root[data-animated="false"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades),
+.bf-root[data-anim-mode="off"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades),
+.bf-root[data-state="failed"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades),
+.bf-root:is([data-size="16"], [data-size="24"], [data-compact="true"]) :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades) {
+  animation: none !important;
+}
+
+.bf-root:is([data-offscreen], [data-background]) :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades),
+.main-view[hidden] .bf-root :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades) {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-root :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

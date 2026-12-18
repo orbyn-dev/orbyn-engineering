@@ -134,7 +134,7 @@ it("splits cost by token type and tier and keeps an unpriced tier unknown", asyn
   server.setUsage(priced);
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  await userEvent.click(screen.getByRole("radio", { name: "Cost" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   const split = screen.getByRole("region", { name: "Cost split" });
   expect(split).toHaveTextContent("Output$10.00");
   expect(split).toHaveTextContent("Fast · 50 tokens$6.00");
@@ -180,7 +180,7 @@ it("draws a provider share bar and a daily cost chart for the period", async () 
   const tokens = screen.getByRole("group", { name: "Share of tokens" });
   expect(within(tokens).getByLabelText("Claude 75.0%")).toBeInTheDocument();
   expect(within(tokens).getByLabelText("Codex 25.0%")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("radio", { name: "Cost" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   expect(within(screen.getByRole("group", { name: "Share of priced cost" })).getByLabelText("Claude 100.0%")).toBeInTheDocument();
   expect(screen.getByRole("img", { name: "Daily estimated cost by engine" })).toBeInTheDocument();
 });
@@ -315,21 +315,26 @@ it("shows a per-engine failure without the previous account's window while still
   expect(screen.queryByText(/37% used/)).toBeNull();
 });
 
-it("moves between the Usage and Limits tabs with the arrow keys and reads a meter as what is used", async () => {
+it("moves between the four usage readings with the arrow keys and reads a meter as what is used", async () => {
   server.setLimits(codexLimits(85));
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  const usage = screen.getByRole("tab", { name: "Usage" });
+  const tokens = screen.getByRole("tab", { name: "Tokens" });
+  const cost = screen.getByRole("tab", { name: "Cost" });
   const limits = screen.getByRole("tab", { name: "Limits" });
-  expect(usage).toHaveAttribute("aria-selected", "true");
-  expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", usage.id);
-  usage.focus();
+  const billing = screen.getByRole("tab", { name: "Account billing" });
+  const sessions = screen.getByRole("tab", { name: "Sessions" });
+  expect(tokens).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", tokens.id);
+  tokens.focus();
   await userEvent.keyboard("{ArrowRight}");
-  expect(limits).toHaveAttribute("aria-selected", "true");
-  expect(limits).toHaveFocus();
+  expect(cost).toHaveAttribute("aria-selected", "true"); expect(cost).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(limits).toHaveAttribute("aria-selected", "true"); expect(limits).toHaveFocus();
   expect(await screen.findByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuetext", "85% used");
-  await userEvent.keyboard("{Home}");
-  expect(usage).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{ArrowRight}"); expect(billing).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{End}"); expect(sessions).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{Home}"); expect(tokens).toHaveAttribute("aria-selected", "true");
 });
 
 it("usage-claude-windows: renders Claude Code reported windows when available and falls back to Not reported otherwise", async () => {
@@ -409,9 +414,9 @@ it("usage-providers-error: says a Codex read failed with no last figure, and Try
   expect(screen.queryByRole("meter")).toBeNull();
   expect(screen.queryByText(/boom/)).toBeNull();
   expect(screen.queryByText("Subscription window")).toBeNull();
-  expect(screen.getByText(/Orbyn reads a limit through the engine\u2019s own CLI or a supported session protocol, not from token files/)).toBeVisible();
-  expect(screen.getByText("OpenCode Go")).toBeVisible();
-  expect(screen.getByText("No supported route yet")).toBeVisible();
+  expect(screen.queryByText(/Orbyn reads a limit through the engine\u2019s own CLI or a supported session protocol/)).toBeNull();
+  const disclosure = await expandOtherProviders(1);
+  expect(within(disclosure).getByText("OpenCode Go")).toBeVisible(); expect(within(disclosure).getByText("No supported route yet")).toBeVisible();
   const limitsBefore = server.limitsCalls.length;
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(server.engineLimitsCalls).toContainEqual(expect.objectContaining({ engine: "codex", force: true })));
@@ -455,21 +460,25 @@ it("checks limits again when the app comes back into view, but not while the ans
   }
 });
 
+async function expandOtherProviders(count: number) {
+  const disclosure = (await screen.findByText("Other providers")).closest("details")!;
+  expect(disclosure).not.toHaveAttribute("open"); expect(within(disclosure).getByText(`${count} not reported`)).toBeVisible();
+  await userEvent.click(within(disclosure).getByText("Other providers")); return disclosure;
+}
+
 for (const used of [62, 100]) {
-  it(`usage-limits-unreported: keeps the full Claude Code line with Codex at ${used}%`, async () => {
-    const claude = { engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] };
-    const codex = { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: used })] };
-    server.setLimits(limitsOf([claude, codex]));
+  it(`usage-limits-unreported: keeps the full Claude Code line collapsed under Other providers with Codex at ${used}%`, async () => {
+    server.setLimits(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] }, { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: used })] }]));
     await openLimits();
-    expect(await screen.findByText(/Claude doesn\u2019t report one\. Usage is on the Usage tab\./)).toBeVisible();
+    expect(within(await expandOtherProviders(1)).getByText(/Claude doesn\u2019t report one\. Usage is on the Usage tab\./)).toBeVisible();
   });
 }
 
-it("usage-claude-windows-signedout: uses the short Claude Code line when Codex is signed out", async () => {
+it("usage-claude-windows-signedout: uses the short Claude Code line collapsed under Other providers when Codex is signed out", async () => {
   server.setLimits(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] }]));
   setEngines(engine("claude", "Claude Code"), engine("codex", "Codex", { auth: "logged_out" }));
   await openLimits();
-  expect(await screen.findByText("Claude Code doesn\u2019t report one.")).toBeVisible();
+  expect(within(await expandOtherProviders(1)).getByText("Claude Code doesn\u2019t report one.")).toBeVisible();
 });
 
 it("draws the Cursor provider logo on the provider row", async () => {
@@ -517,7 +526,7 @@ it("stops loading Limits after the wait and offers to try again", async () => {
 });
 
 it("usage-limits: sets Limits 16px below the tabs, with the group label first", async () => {
-  server.setLimits(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] }]));
+  server.setLimits(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: 20 })] }]));
   const { container } = render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Limits" }));
@@ -567,38 +576,37 @@ it("usage-first-load: shows Checking your limits… after the wait while Limits 
   }
 });
 
-it("usage: names the page, the Usage and Limits tabs, the periods, the provider filter, the totals and the model table", async () => {
+it("usage: names the page, the four reading tabs, the periods, the provider filter, the totals and the model table", async () => {
   render(<UsagePage />);
   const line = await screen.findByRole("row", { name: /local-model/ });
   expect(screen.getByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
-  expect(screen.getByRole("tab", { name: "Usage" })).toHaveAttribute("aria-selected", "true");
-  expect(screen.getByRole("tab", { name: "Limits" })).toHaveAttribute("aria-selected", "false");
+  expect(screen.getByRole("tab", { name: "Tokens" })).toHaveAttribute("aria-selected", "true");
+  for (const label of ["Cost", "Limits", "Account billing"]) {
+    expect(screen.getByRole("tab", { name: label })).toHaveAttribute("aria-selected", "false");
+  }
   const periods = screen.getByRole("radiogroup", { name: "Usage period" });
   for (const label of ["Past 24h", "7 days", "30 days", "90 days"]) expect(within(periods).getByRole("radio", { name: label })).toBeVisible();
   expect(screen.getByRole("button", { name: /All providers/ })).toBeVisible();
   const totals = screen.getByRole("region", { name: "Totals" });
-  expect(totals).toHaveTextContent("Processed tokens");
-  expect(totals).toHaveTextContent("Cache hits");
+  expect(totals).toHaveTextContent("Total tokens");
+  expect(totals).toHaveTextContent("Cache hit");
+  expect(screen.getByRole("heading", { name: "Measured tokens" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Breakdown" })).toBeVisible();
-  for (const head of ["Model", "Cost", "Cache hit", "Share", "Tokens"]) expect(screen.getByRole("columnheader", { name: head })).toBeVisible();
+  for (const head of ["Model", "Cost", "Cache hit", "Share", "Tokens"]) expect(screen.getAllByRole("columnheader", { name: head }).length).toBeGreaterThan(0);
   expect(line).toHaveTextContent("101");
 });
 
-it("usage-providers, usage-providers-unsupported: gives each provider a Not reported row with its tile and why, under one intro", async () => {
+it("usage-providers, usage-providers-unsupported: collapses Not reported providers under Other providers without a spec essay", async () => {
   setEngines(engine("opencode", "OpenCode Go"), engine("antigravity", "Antigravity"), engine("cursor-agent", "Cursor"), engine("grok", "Grok"));
   await openLimits();
-  const group = await screen.findByRole("region", { name: "Reported by each engine" });
-  expect(within(group).getByRole("heading", { name: "Reported by each engine" })).toBeVisible();
-  expect(within(group).getByText(/Orbyn reads a limit through the engine\u2019s own CLI or a supported session protocol, not from token files or a provider\u2019s quota endpoint, so a provider with no such route says so\./)).toBeVisible();
+  expect(screen.queryByText(/Orbyn reads a limit through the engine\u2019s own CLI/)).toBeNull();
+  const disclosure = await expandOtherProviders(4);
   for (const [name, brand] of [["OpenCode Go", "opencode"], ["Antigravity", "antigravity"], ["Cursor", "cursor"], ["Grok", "custom"]] as const) {
-    const rowOf = within(group).getByText(name).closest(".limit-prow") as HTMLElement;
-    expect(within(rowOf).getByText("No supported route yet")).toBeVisible();
-    expect(within(rowOf).getByText("Not reported")).toBeVisible();
+    const rowOf = within(disclosure).getByText(name).closest(".limit-prow") as HTMLElement;
+    expect(within(rowOf).getByText("No supported route yet")).toBeVisible(); expect(within(rowOf).getByText("Not reported")).toBeVisible();
     expect(rowOf.querySelector(`.provider-logo[data-provider="${brand}"]`)).not.toBeNull();
   }
-  expect(within(group).queryByRole("button")).toBeNull();
-  expect(screen.queryByRole("meter")).toBeNull();
-  expect(screen.queryByText(/% used/)).toBeNull();
+  expect(within(disclosure).queryByRole("button")).toBeNull(); expect(screen.queryByRole("meter")).toBeNull(); expect(screen.queryByText(/% used/)).toBeNull();
 });
 
 it("#2747: omits reset sub-line, reset clock, and placeholder text when resets_at is null", async () => {
@@ -671,7 +679,8 @@ it("renders Connected computers and switches device when clicking a peer PC row"
 it("shows Show all providers reset button when selecting an inactive provider", async () => {
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  await userEvent.click(screen.getByRole("button", { name: /OpenCode/ }));
+  await userEvent.click(screen.getByRole("button", { name: /All providers/ }));
+  await userEvent.click(screen.getByRole("menuitem", { name: /OpenCode/ }));
   expect(screen.getByText("No usage for OpenCode in this period.")).toBeVisible();
   const reset = screen.getByRole("button", { name: "Show all providers" });
   expect(reset).toBeVisible();

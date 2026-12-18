@@ -173,8 +173,20 @@ impl Core {
         request: &WorkOnPull,
         actor: &str,
     ) -> Result<Thread> {
+        let draft = orbyn_contracts::CreateThread {
+            project_id: Some(project_id.to_owned()),
+            engine: request.engine.clone(),
+            model: request.model.clone(),
+            title: None,
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: Default::default(),
+            branch_name_seed: None,
+        };
         let chief = self
-            .new_chief_selection(project_id, &request.engine, None)
+            .new_chief_selection(project_id, &request.engine, Some(&draft))
             .await?;
         if chief.is_some() {
             self.check_engine_enabled(&request.engine, project_id)?;

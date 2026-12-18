@@ -18,6 +18,9 @@ pub(in crate::crew) const ACCEPT_STEP_TOOL: &str = "crew_accept_step";
 pub const REPORT_TOOL: &str = "crew_report";
 pub const RESUME_TOOL: &str = "crew_resume";
 pub const STOP_TOOL: &str = "crew_stop";
+pub const RESTORE_PLAN_TOOL: &str = "crew_restore_plan";
+pub const RESTORE_CONTEXT_TOOL: &str = "crew_restore_context";
+pub const CONTEXT_CANDIDATES_TOOL: &str = "crew_context_candidates";
 
 /// Whether `name` is a Crew tool.
 pub fn is_tool(name: &str) -> bool {
@@ -29,12 +32,16 @@ pub fn is_tool(name: &str) -> bool {
         ACCEPT_STEP_TOOL,
         RESUME_TOOL,
         STOP_TOOL,
+        RESTORE_PLAN_TOOL,
+        RESTORE_CONTEXT_TOOL,
+        CONTEXT_CANDIDATES_TOOL,
     ]
     .contains(&name)
         || crate::crew::LEASE_TOOLS.contains(&name)
         || crate::crew::BUS_TOOLS.contains(&name)
         || crate::crew::REVIEW_TOOLS.contains(&name)
         || crate::crew::MERGE_TOOLS.contains(&name)
+        || crate::crew::counterexamples::is_tool(name)
 }
 
 /// The member id the lead thread has in a crew (the conformance fixtures call it `lead-01`).
@@ -54,6 +61,11 @@ pub(crate) fn delegate_tool_spec() -> Value {
             `owned_paths` is an optional list of relative paths or `dir/**` prefixes (or `**` for whole \
             worktree) for parallel write-lease scoping. `target_repo` is an optional nested repository \
             slug (or `repo/<slug>`) under `<project>/repo/` when targeting a nested Git repository. \
+            `dispatch_key` is an optional explicit attempt identity (1–128 chars of A-Z a-z 0-9 . _ : -): \
+            the same key returns the prior assignment without creating or enqueuing another task; a new \
+            key is an explicit new attempt. When omitted, the identity is derived from the run id and \
+            canonical arguments, so a retransmission in the same run deduplicates while a later turn \
+            or run is a new attempt; pass distinct keys for intentional identical work in one run. \
             Returns immediately; Orbyn automatically wakes the caller in a follow-up turn with \
             `<crew-bot-results>` once every bot delegated in the turn settles — end your turn cleanly \
             instead of polling with `orbyn_thread_wait`.",
@@ -68,6 +80,18 @@ pub(crate) fn delegate_tool_spec() -> Value {
                     "items": { "type": "string" },
                 },
                 "target_repo": { "type": "string" },
+                "dispatch_key": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9._:-]+$",
+                    "description": "Optional explicit attempt identity (1-128 chars of A-Z a-z 0-9 . _ : -; one line, no secrets). Same key returns the prior assignment; a new key starts a new attempt. Omitted derives identity from run id + canonical args: a retransmission in the same run deduplicates, a later turn/run is a new attempt, and intentional identical work in one run must pass distinct keys."
+                },
+                "history": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "items": { "type": "string" },
+                    "description": "Optional finished run ids of this conversation whose user/assistant messages are captured at dispatch as reference data for continuation work. Default is the brief only; unfinished turns, later messages, other conversations and inherited authority are refused."
+                },
             },
             "required": ["bot", "prompt"],
         },
@@ -78,13 +102,12 @@ pub(crate) fn delegate_tool_spec() -> Value {
 /// bot and prompt schema separate from the lead's plan and receipt calls.
 pub(in crate::crew) fn enable_goal_actions(spec: &mut Value) {
     spec["description"] = json!(
-        "Delegate with bot, prompt, optional owned_paths and target_repo. For a person's Crew goal request, first use action=plan with steps (work, check, review and optional delivery). Inspect with action=status. Dispatch each ready step with goal_id, step_id, reason, bot and prompt. End the turn after dispatching all ready work. Before verification use action=integrate with goal_id to merge the recorded writer commits. Request authorized delivery or verify an existing pull with action=deliver, goal_id, step_id, reason and delivery. Finish with action=complete, goal_id and summary. If a human decision is essential, use action=ask with goal_id and summary to pause."
+        "Delegate with bot, prompt, optional owned_paths, target_repo and dispatch_key. dispatch_key is an optional explicit attempt identity (1-128 chars of A-Z a-z 0-9 . _ : -): the same key returns the prior assignment without enqueuing again; a new key is an explicit new attempt; when omitted it derives from the run id and canonical args (same-run retransmissions deduplicate, a later turn/run is a new attempt; pass distinct keys for intentional identical work in one run). For a person's Crew goal request, first use action=plan with steps (work, check, review and optional delivery), or action=plan with workflow_id to start the plan from a saved project workflow. Save the current goal's plan as a reusable template with action=save_workflow, goal_id, name and optional include_prompts (default true). Inspect with action=status. Dispatch each ready step with goal_id, step_id, reason, bot and prompt. End the turn after dispatching all ready work. Before verification use action=integrate with goal_id to merge the recorded writer commits. Request authorized delivery or verify an existing pull with action=deliver, goal_id, step_id, reason and delivery. Present selected final files with action=present, goal_id, step_id and path (observed changed files or files inside the step's write scope only). Ask a running step's worker once for a progress checkpoint with action=checkpoint, goal_id, step_id and optional note (up to 500 characters): this never cancels, stops or restarts work, and a real report or progress acknowledges it. Finish with action=complete, goal_id and summary. If a human decision is essential, use action=ask with goal_id and summary to pause."
     );
     let schema = &mut spec["inputSchema"];
     schema["required"] = json!([]);
     let fields = &mut schema["properties"];
-    fields["action"] =
-        json!({"type":"string", "enum":["plan","status","ask","integrate","deliver","complete"]});
+    fields["action"] = json!({"type":"string", "enum":["plan","save_workflow","status","ask","integrate","deliver","present","checkpoint","complete"]});
     fields["steps"] = json!({"type":"array","minItems":3,"maxItems":24,"items":{
         "type":"object","additionalProperties":false,
         "properties":{
@@ -95,10 +118,16 @@ pub(in crate::crew) fn enable_goal_actions(spec: &mut Value) {
         },
         "required":["id","title","kind","depends_on"]
     }});
+    fields["workflow_id"] = json!({"type":"string","maxLength":80,"description":"Saved project workflow ID for action=plan; its roles, review gates, checks and prompt templates start the plan. Cannot be combined with steps."});
+    fields["objective"] = json!({"type":"string","maxLength":200,"description":"Optional objective text substituted for {objective} in a workflow's prompt templates during action=plan with workflow_id. One line, no secrets."});
+    fields["name"] = json!({"type":"string","maxLength":80,"description":"Name of the reusable workflow for action=save_workflow; unique per project, case-insensitively."});
+    fields["include_prompts"] = json!({"type":"boolean","description":"For action=save_workflow: include or generate each step's prompt template (default true)."});
     fields["goal_id"] = json!({"type":"string"});
     fields["step_id"] = json!({"type":"string"});
     fields["reason"] = json!({"type":"string","maxLength":500});
     fields["summary"] = json!({"type":"string"});
+    fields["note"] = json!({"type":"string","maxLength":500,"description":"Optional plain-text note from the Chief, shown to the worker and kept on the request; up to 500 characters, one line, and no secrets."});
+    fields["path"] = json!({"type":"string", "maxLength":500, "description":"Workspace-relative path of one selected final file; it must be an observed changed file of the step or inside its write scope."});
     fields["delivery"] = json!({"type":"object","additionalProperties":false,
         "properties":{"pull":{"type":"integer","minimum":1},"head":{"type":"string"},"task_id":{"type":"string","description":"Reviewed Autopilot task for merge delivery"}},
         "required":["head"]
@@ -187,10 +216,12 @@ pub(crate) fn tool_specs_for_thread(include_legacy_route: bool) -> Vec<Value> {
             },
         }),
     ]);
+    tools.push(crate::crew::channel_runner::context_restore::restore_context_chief_tool_spec());
     tools.extend(crate::crew::leases::specs());
     tools.extend(crate::crew::bus::specs());
     tools.extend(crate::crew::review::specs());
     tools.extend(crate::crew::autopilot::merge_tool_specs());
+    tools.extend(crate::crew::counterexamples::tool_specs());
     tools
 }
 
@@ -270,6 +301,9 @@ impl Core {
             REPORT_TOOL => self.crew_report_tool(binding, args).await,
             RESUME_TOOL => self.crew_resume_tool(binding, args).await,
             STOP_TOOL => self.crew_stop_tool(binding, args).await,
+            RESTORE_PLAN_TOOL => self.crew_restore_plan_tool(binding, args).await,
+            RESTORE_CONTEXT_TOOL => self.crew_restore_context_tool(binding, args).await,
+            CONTEXT_CANDIDATES_TOOL => self.crew_context_candidates_tool(binding, args).await,
             merge if crate::crew::MERGE_TOOLS.contains(&merge) => {
                 self.crew_merge_tool(binding, merge, args).await
             }
@@ -281,6 +315,10 @@ impl Core {
             }
             review if crate::crew::REVIEW_TOOLS.contains(&review) => {
                 self.crew_review_tool(binding, review, args).await
+            }
+            counterexample if crate::crew::counterexamples::is_tool(counterexample) => {
+                self.crew_counterexample_tool(binding, counterexample, args)
+                    .await
             }
             _ => self.crew_route_tool(binding, args).await,
         };

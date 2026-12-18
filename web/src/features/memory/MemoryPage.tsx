@@ -90,7 +90,6 @@ export function MemoryView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const savedHeadingId = useId();
-  const mcpHeadingId = useId();
 
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
@@ -105,7 +104,6 @@ export function MemoryView({
   const savedEntries = entries.filter((entry) => entry.status !== "pending");
   const totalCount = data?.total_count ?? 0;
   const countLabel = totalCount === 1 ? "1 memory" : `${totalCount} memories`;
-  const mcpRunning = data?.mcp_running ?? false;
   const emptyList = Boolean(data && entries.length === 0 && totalCount === 0);
 
   const runPendingAction = async (entry: MemoryEntry, action: (item: MemoryEntry) => Promise<void>) => {
@@ -307,22 +305,6 @@ export function MemoryView({
                   })}
                 </ul>
               )}
-            </section>
-
-            <section className="mem-mcp" aria-labelledby={mcpHeadingId}>
-              <div className="mem-mcp-row">
-                <div className="mem-mcp-info">
-                  <h2 id={mcpHeadingId}>MCP server</h2>
-                  <p className="mem-row-meta">
-                    <code>orbyn-memory</code>
-                    {" · "}
-                    <span>{offline ? "Offline" : mcpRunning ? "Running" : "Stopped"}</span>
-                  </p>
-                </div>
-                <a className="native-btn native-btn-secondary native-btn-sm mem-grants-link" href={routeHref({ name: "settings", section: "tools" })}>
-                  Manage grants
-                </a>
-              </div>
             </section>
           </>
         )}

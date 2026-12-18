@@ -33,7 +33,7 @@ export interface ReposMock extends ReposApi {
    * `thread-git:<thread>:<repo or primary>:<kind>`. */
   writes: string[];
   /** The engine, model, permission and first message each `start` write carried, in order. */
-  starts: Pick<StartThreadInput, "engine" | "model" | "permission_mode" | "message">[];
+  starts: Pick<StartThreadInput, "engine" | "model" | "effort" | "options" | "permission_mode" | "message">[];
   /** Every scan the screens asked for, in order: `scan:<path>`. A scan writes nothing. */
   scans: string[];
   /** The `branch_name` each `start` write carried (`undefined` when none), in order. */
@@ -62,7 +62,7 @@ export function createReposMock(init: {
   const writes: string[] = [];
   const scans: string[] = [];
   const branchNames: (string | undefined)[] = [];
-  const starts: Pick<StartThreadInput, "engine" | "model" | "permission_mode" | "message">[] = [];
+  const starts: Pick<StartThreadInput, "engine" | "model" | "effort" | "options" | "permission_mode" | "message">[] = [];
   let fail: string | null = null;
   const refusals = new Map<string, ApiFailure>();
   const wait = () => new Promise<void>((resolve) => setTimeout(resolve, init.delayMs ?? 0));
@@ -161,9 +161,16 @@ export function createReposMock(init: {
       find(repoId);
       repositories = held().filter((entry) => entry.id !== repoId);
     },
-    startThread: async (projectId, { repos: choices, engine, model, permission_mode, message, branch_name }) => {
+    startThread: async (projectId, { repos: choices, engine, model, effort, options, permission_mode, message, branch_name }) => {
       branchNames.push(branch_name ?? undefined);
-      starts.push({ engine, model, permission_mode, ...(message === undefined ? {} : { message }) });
+      starts.push({
+        engine,
+        model,
+        permission_mode,
+        ...(effort === undefined ? {} : { effort }),
+        ...(options === undefined ? {} : { options }),
+        ...(message === undefined ? {} : { message }),
+      });
       writes.push(`start:${choices.map((choice) => `${choice.repo_id}@${choice.base_branch}`).join(",")}`);
       await wait();
       take("start");

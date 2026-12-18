@@ -20,14 +20,14 @@ it("loads chat only on its route and reports focus after the requested thread mo
   view.rerender(chat("one"));
   expect(onScreen).not.toHaveBeenCalled();
   expect(await screen.findByRole("heading", { name: "one" })).toBeVisible();
-  expect(onScreen).toHaveBeenCalledWith("#/threads/one");
+  await waitFor(() => expect(onScreen).toHaveBeenCalledWith("#/threads/one"));
   view.rerender(chat("two"));
-  expect(screen.getByRole("heading", { name: "two" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "two" })).toBeVisible();
   expect(screen.queryByText("Opening the page")).toBeNull();
-  expect(onScreen).toHaveBeenLastCalledWith("#/threads/two");
+  await waitFor(() => expect(onScreen).toHaveBeenLastCalledWith("#/threads/two"));
   view.unmount();
   render(chat("one"));
-  expect(screen.getByRole("heading", { name: "one" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "one" })).toBeVisible();
   expect(screen.queryByText("Opening the page")).toBeNull();
 });
 

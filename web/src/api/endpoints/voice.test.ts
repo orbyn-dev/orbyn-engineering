@@ -1,0 +1,347 @@
+import { waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createMockApi } from "../../../mock/api";
+import { installMockFetch } from "../../test-support";
+import { ApiFailure, api } from "../client";
+import type {
+  AppConsentGrant,
+  Approval,
+  ComputerHistoryEntry,
+  PluginsOverview,
+  VoiceStatus,
+  VoiceTranscriptEvent,
+} from "../types";
+
+function sseResponse(chunks: string[]): Response {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+  return new Response(body, {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
+describe("voice API endpoints", () => {
+  afterEach(() => {
+    sessionStorage.clear();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("calls voiceStart and voiceStop with the expected HTTP contract", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            session_id: "vs-42",
+            listening: true,
+            engine: "builtin_sherpa",
+            ready: true,
+            error: null,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            stopped: true,
+            session_id: "vs-42",
+            last_transcript: "open the pull requests page",
+          }),
+          { status: 200 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const started = await api.voiceStart({
+      locale: "en-US",
+      thread_id: "t-done",
+      active_app_id: "com.figma.Desktop",
+      app_name: "Figma",
+    });
+    expect(started).toEqual({
+      session_id: "vs-42",
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/voice/start",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          locale: "en-US",
+          thread_id: "t-done",
+          active_app_id: "com.figma.Desktop",
+          app_name: "Figma",
+        }),
+      }),
+    );
+
+    const stopped = await api.voiceStop();
+    expect(stopped).toEqual({
+      stopped: true,
+      session_id: "vs-42",
+      last_transcript: "open the pull requests page",
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/voice/stop",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("parses status and transcript SSE frames across split chunks and forwards auth headers", async () => {
+    sessionStorage.setItem("orbyn.token", "secret-token");
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      sseResponse([
+        ': keep-alive\r\n\r\nevent: status\r\ndata: {"ready":true,"engine":"builtin_sherpa",',
+        '"model_installed":true,"listening":true}\r\n\r\n',
+        'event: transcript\ndata: {"session_id":"vs-1","text":"hello',
+        ' world","is_final":false,"vad_active":true}\n\n',
+        "event: transcript\ndata: {not-json}\n\n",
+        'event: transcript\ndata: {"session_id":"vs-1","text":"hello world","is_final":true,"vad_active":false}\n\n',
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const statuses: VoiceStatus[] = [];
+    const transcripts: VoiceTranscriptEvent[] = [];
+    const errors: unknown[] = [];
+
+    const stop = api.subscribeVoiceStream({
+      onStatus: (status) => statuses.push(status),
+      onTranscript: (event) => transcripts.push(event),
+      onError: (err) => errors.push(err),
+    });
+
+    await waitFor(() => {
+      expect(statuses).toHaveLength(1);
+      expect(transcripts).toHaveLength(2);
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/voice/stream",
+      expect.objectContaining({
+        credentials: "same-origin",
+        headers: {
+          Authorization: "Bearer secret-token",
+          Accept: "text/event-stream",
+        },
+      }),
+    );
+    expect(statuses[0]).toMatchObject({ ready: true, listening: true, engine: "builtin_sherpa" });
+    expect(transcripts[0]).toMatchObject({ session_id: "vs-1", text: "hello world", is_final: false });
+    expect(transcripts[1]).toMatchObject({ session_id: "vs-1", text: "hello world", is_final: true });
+    expect(errors).toEqual([]);
+    stop();
+  });
+
+  it("reports HTTP errors via onError without firing onClose and aborts cleanly via stop() or external signal", async () => {
+    const errors: unknown[] = [];
+    const closes: number[] = [];
+    const failFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: "forbidden", message: "Denied" }), { status: 403 }),
+      );
+    vi.stubGlobal("fetch", failFetch);
+
+    const stopFailed = api.subscribeVoiceStream({
+      onError: (err) => errors.push(err),
+      onClose: () => closes.push(1),
+    });
+    await waitFor(() => expect(errors).toHaveLength(1));
+    expect(errors[0]).toBeInstanceOf(ApiFailure);
+    expect((errors[0] as ApiFailure).status).toBe(403);
+    expect(closes).toEqual([]);
+    stopFailed();
+
+    // Teardown abort does not invoke onError.
+    let capturedSignal: AbortSignal | undefined;
+    const hangingFetch = vi.fn((_url: string, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new DOMException("Aborted", "AbortError")),
+        );
+      });
+    });
+    vi.stubGlobal("fetch", hangingFetch);
+
+    const abortErrors: unknown[] = [];
+    const stop = api.subscribeVoiceStream({ onError: (err) => abortErrors.push(err) });
+    expect(capturedSignal?.aborted).toBe(false);
+    stop();
+    expect(capturedSignal?.aborted).toBe(true);
+    await Promise.resolve();
+    expect(abortErrors).toEqual([]);
+
+    // Pre-aborted external signal skips fetch completely.
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const callsBefore = hangingFetch.mock.calls.length;
+    const stopPre = api.subscribeVoiceStream({}, preAborted.signal);
+    expect(hangingFetch.mock.calls.length).toBe(callsBefore);
+    stopPre();
+  });
+
+  it("streams live start, transcript, and stop updates through installMockFetch", async () => {
+    const mock = installMockFetch();
+    const statuses: VoiceStatus[] = [];
+    const transcripts: VoiceTranscriptEvent[] = [];
+
+    const stop = api.subscribeVoiceStream({
+      onStatus: (status) => statuses.push(status),
+      onTranscript: (event) => transcripts.push(event),
+    });
+
+    await waitFor(() => expect(statuses).toHaveLength(1));
+    expect(statuses[0]?.listening).toBe(false);
+
+    const started = await api.voiceStart({ active_app_id: "figma" });
+    expect(started.listening).toBe(true);
+    expect(started.ready).toBe(true);
+
+    await waitFor(() => {
+      expect(statuses.some((s) => s.listening)).toBe(true);
+      expect(transcripts.some((t) => t.session_id === started.session_id)).toBe(true);
+    });
+
+    mock.plugins.emitVoiceTranscript({
+      session_id: started.session_id,
+      text: "Click Export in Figma",
+      is_final: true,
+      vad_active: false,
+      active_app_id: "figma",
+    });
+
+    const stopped = await api.voiceStop();
+    expect(stopped).toEqual({
+      stopped: true,
+      session_id: started.session_id,
+      last_transcript: "Click Export in Figma",
+    });
+
+    await waitFor(() => expect(statuses.at(-1)?.listening).toBe(false));
+    stop();
+  });
+});
+
+describe("mock plugins voice & computer-consent scenario", () => {
+  it("handles /api/voice/start, /api/voice/stop, and disabled voice state", () => {
+    const mock = createMockApi({ stepMs: 0 });
+    const frames: Array<{ event: string; data: unknown }> = [];
+    const unsub = mock.plugins.subscribeVoice((frame) => frames.push(frame));
+
+    const startRes = mock.handle("POST", "/api/voice/start", { active_app_id: "com.apple.Safari" });
+    expect(startRes.status).toBe(200);
+    expect(startRes.body).toMatchObject({
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+    const sessionId = (startRes.body as { session_id: string }).session_id;
+    expect(mock.handle("GET", "/api/voice/status").body).toMatchObject({ listening: true });
+    expect(frames.some((f) => f.event === "status")).toBe(true);
+    expect(frames.some((f) => f.event === "transcript")).toBe(true);
+
+    mock.plugins.emitVoiceTranscript({
+      session_id: sessionId,
+      text: "Summarize open PRs",
+      is_final: true,
+      vad_active: false,
+    });
+
+    const stopRes = mock.handle("POST", "/api/voice/stop");
+    expect(stopRes.status).toBe(200);
+    expect(stopRes.body).toEqual({
+      stopped: true,
+      session_id: sessionId,
+      last_transcript: "Summarize open PRs",
+    });
+    expect(mock.handle("GET", "/api/voice/status").body).toMatchObject({ listening: false });
+
+    const disableRes = mock.handle("PUT", "/api/voice/config", {
+      enabled: false,
+      engine: "builtin_sherpa",
+      hotkey: "Option+Space",
+      floating_pill: true,
+      tts_replies: false,
+      include_active_window_default: false,
+    });
+    expect(disableRes.status).toBe(200);
+
+    const disabledStart = mock.handle("POST", "/api/voice/start", {});
+    expect(disabledStart.status).toBe(200);
+    expect(disabledStart.body).toMatchObject({
+      listening: true,
+      ready: false,
+      error: "Streaming Voice is disabled.",
+    });
+    unsub();
+  });
+
+  it("seeds computer-consent scenario without altering default scenario", () => {
+    const mock = createMockApi({ stepMs: 0 });
+
+    const defaultOverview = mock.handle("GET", "/api/plugins").body as PluginsOverview;
+    expect(defaultOverview.computer_use).toMatchObject({ enabled: false, mode: "off" });
+    expect(mock.handle("GET", "/api/computer/grants").body).toEqual([]);
+
+    mock.reset("computer-consent");
+
+    const overview = mock.handle("GET", "/api/plugins").body as PluginsOverview;
+    expect(overview.computer_use).toMatchObject({ enabled: true, mode: "controlled" });
+
+    const grants = mock.handle("GET", "/api/computer/grants").body as AppConsentGrant[];
+    expect(grants.map((g) => g.display_name)).toEqual(["Figma", "Safari", "TextEdit"]);
+    for (const grant of grants) {
+      expect(grant.icon_data_url).toMatch(/^data:image\/svg\+xml/);
+    }
+
+    const history = mock.handle("GET", "/api/computer/history").body as ComputerHistoryEntry[];
+    expect(history.map((h) => h.target)).toEqual([
+      "Figma · Export button",
+      "Safari · Submit button",
+      "TextEdit · Notes draft",
+    ]);
+
+    const approvals = mock.handle("GET", "/api/approvals").body as Approval[];
+    const computerApproval = approvals.find((a) => a.id === "ap-computer-1");
+    expect(computerApproval).toMatchObject({
+      id: "ap-computer-1",
+      thread_id: "t-approval",
+      run_id: "r-approval",
+      kind: "computer",
+      summary: "Click Export in Figma",
+      detail: {
+        action: "desktop.click",
+        app_id: "figma",
+        bundle_or_aumid: "com.figma.Desktop",
+        display_name: "Figma",
+        target: "Export button",
+        args: { app_id: "figma" },
+      },
+    });
+    expect((computerApproval?.detail as Record<string, unknown>)?.icon_data_url).toMatch(
+      /^data:image\/svg\+xml/,
+    );
+    expect(mock.threads.some((t) => t.id === "t-done")).toBe(true);
+    expect(mock.threads.some((t) => t.id === "t-approval" && t.active_run?.id === "r-approval")).toBe(
+      true,
+    );
+  });
+});

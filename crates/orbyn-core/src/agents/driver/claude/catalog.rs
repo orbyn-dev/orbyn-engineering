@@ -120,6 +120,8 @@ fn parse_claude_model(model: &Value) -> Option<ModelInfo> {
         custom: false,
         options,
         input_modalities: Vec::new(),
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
         id,
     })
@@ -139,46 +141,54 @@ fn fast_option() -> ModelOption {
     }
 }
 
-/// Extended effort levels for the Claude 5.5 / 5.2 stand-in models.
-const EXTENDED_EFFORTS: &[&str] = &[
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-    "ultracode",
-    "ultrathink",
-];
+/// Native effort levels for the Claude 5.5 / 5.2 stand-in models. Prompt-only
+/// modifiers such as `ultrathink` are prompt text, not native effort settings.
+const EXTENDED_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultracode"];
 
 /// The aliases and current models the CLI's docs name, for when it cannot be asked.
 /// An alias tracks the vendor's latest, and any full model name also works as a custom model.
 pub(super) fn documented_catalog(reason: String) -> ModelCatalog {
-    let alias = |id: &str, label: &str, description: &str, is_default: bool| ModelInfo {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        description: Some(description.to_owned()),
-        is_default,
-        custom: false,
-        options: vec![effort_option(DOCUMENTED_EFFORTS.iter().copied(), None)],
-        input_modalities: Vec::new(),
-        upgrade: None,
-    };
-    let current = |id: &str, label: &str, description: &str, supports_fast: bool| {
-        let mut options = vec![effort_option(EXTENDED_EFFORTS.iter().copied(), None)];
-        if supports_fast {
-            options.push(fast_option());
-        }
-        ModelInfo {
-            id: id.to_owned(),
-            label: label.to_owned(),
-            description: Some(description.to_owned()),
-            is_default: false,
-            custom: false,
-            options,
-            input_modalities: Vec::new(),
-            upgrade: None,
-        }
-    };
+    let alias =
+        |id: &str, label: &str, description: &str, is_default: bool, supports_effort: bool| {
+            ModelInfo {
+                id: id.to_owned(),
+                label: label.to_owned(),
+                description: Some(description.to_owned()),
+                is_default,
+                custom: false,
+                options: if supports_effort {
+                    vec![effort_option(DOCUMENTED_EFFORTS.iter().copied(), None)]
+                } else {
+                    Vec::new()
+                },
+                input_modalities: Vec::new(),
+                context_window: None,
+                supports_tools: None,
+                upgrade: None,
+            }
+        };
+    let current =
+        |id: &str, label: &str, description: &str, supports_effort: bool, supports_fast: bool| {
+            let mut options = Vec::new();
+            if supports_effort {
+                options.push(effort_option(EXTENDED_EFFORTS.iter().copied(), None));
+            }
+            if supports_fast {
+                options.push(fast_option());
+            }
+            ModelInfo {
+                id: id.to_owned(),
+                label: label.to_owned(),
+                description: Some(description.to_owned()),
+                is_default: false,
+                custom: false,
+                options,
+                input_modalities: Vec::new(),
+                context_window: None,
+                supports_tools: None,
+                upgrade: None,
+            }
+        };
     ModelCatalog {
         source: "documented",
         fallback: Some(reason),
@@ -188,17 +198,20 @@ pub(super) fn documented_catalog(reason: String) -> ModelCatalog {
                 "Default",
                 "What Claude Code picks for your plan",
                 true,
+                true,
             ),
             current(
                 "claude-opus-5-5",
                 "Claude Opus 5.5",
                 "Claude Opus 5.5 with a 1M context window",
                 true,
+                true,
             ),
             current(
                 "claude-sonnet-5-5",
                 "Claude Sonnet 5.5",
                 "Claude Sonnet 5.5 with a 1M context window",
+                true,
                 false,
             ),
             current(
@@ -206,34 +219,39 @@ pub(super) fn documented_catalog(reason: String) -> ModelCatalog {
                 "Claude Fable 5.2",
                 "Claude Fable 5.2 with a 1M context window",
                 true,
+                true,
             ),
             current(
                 "claude-haiku-5-5",
                 "Claude Haiku 5.5",
                 "Claude Haiku 5.5 with a 1M context window",
                 false,
+                false,
             ),
-            alias("sonnet", "Sonnet", "The latest Sonnet", false),
-            alias("opus", "Opus", "The latest Opus", false),
-            alias("fable", "Fable", "The latest Fable", false),
-            alias("haiku", "Haiku", "The latest Haiku", false),
+            alias("sonnet", "Sonnet", "The latest Sonnet", false, true),
+            alias("opus", "Opus", "The latest Opus", false, true),
+            alias("fable", "Fable", "The latest Fable", false, true),
+            alias("haiku", "Haiku", "The latest Haiku", false, false),
             alias(
                 "sonnet[1m]",
                 "Sonnet (1M context)",
                 "Sonnet with a 1M context window",
                 false,
+                true,
             ),
             alias(
                 "opus[1m]",
                 "Opus (1M context)",
                 "Opus with a 1M context window",
                 false,
+                true,
             ),
             alias(
                 "opusplan",
                 "Opus for planning",
                 "Opus in plan mode, Sonnet otherwise",
                 false,
+                true,
             ),
         ],
         ..ModelCatalog::default()
@@ -266,12 +284,7 @@ mod tests {
         }
 
         let find = |id: &str| catalog.models.iter().find(|m| m.id == id).unwrap();
-        for id in [
-            "claude-opus-5-5",
-            "claude-sonnet-5-5",
-            "claude-fable-5-2",
-            "claude-haiku-5-5",
-        ] {
+        for id in ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"] {
             let model = find(id);
             assert!(
                 model
@@ -282,17 +295,20 @@ mod tests {
             );
             let effort = model.options.iter().find(|o| o.id == "effort").unwrap();
             let levels: Vec<&str> = effort.values.iter().map(|v| v.id.as_str()).collect();
-            for level in [
-                "low",
-                "medium",
-                "high",
-                "xhigh",
-                "max",
-                "ultracode",
-                "ultrathink",
-            ] {
+            for level in ["low", "medium", "high", "xhigh", "max", "ultracode"] {
                 assert!(levels.contains(&level), "{id} missing effort {level}");
             }
+            assert!(
+                !levels.contains(&"ultrathink"),
+                "{id} must not list the prompt modifier ultrathink as a native effort setting"
+            );
+        }
+        for haiku_id in ["claude-haiku-5-5", "haiku"] {
+            let haiku = find(haiku_id);
+            assert!(
+                !haiku.options.iter().any(|o| o.id == "effort"),
+                "{haiku_id} must not advertise unsupported effort levels in the offline fallback"
+            );
         }
 
         assert!(

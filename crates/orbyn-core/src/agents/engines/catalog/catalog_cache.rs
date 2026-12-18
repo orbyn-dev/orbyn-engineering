@@ -121,6 +121,8 @@ mod tests {
                 custom: false,
                 options: Vec::new(),
                 input_modalities: Vec::new(),
+                context_window: None,
+                supports_tools: None,
                 upgrade: None,
             }],
             error: None,
@@ -130,6 +132,7 @@ mod tests {
             agents: Vec::new(),
             output_styles: Vec::new(),
             output_style: None,
+            favorites: Vec::new(),
             remembered: None,
         }
     }

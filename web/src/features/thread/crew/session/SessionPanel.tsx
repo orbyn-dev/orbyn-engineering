@@ -1,0 +1,381 @@
+import { FileText, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { Thread } from "../../../../api/types";
+import type { CrewGoal } from "../../../../generated/CrewGoal";
+import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
+import { useNow } from "../../../../lib/useNow";
+import { useThreadLogs } from "../../../../product/state/threadLogs";
+import { botTabId, useUi } from "../../../../product/state/ui";
+import type { BackgroundTaskState } from "../../../../product/timeline/types";
+import { IconButton } from "../../../../ui/controls";
+import { SessionPlanDialog } from "../../session-plan/SessionPlanDialog";
+import { QuestionList } from "../questions/QuestionList";
+import { questionCountSummary, questionOutlineOf } from "../questions/questionOutline";
+import { DeliverablesSection } from "../deliverables/DeliverablesSection";
+import { deliverableCountSummary, deliverableOutlineOf } from "../deliverables/deliverablesModel";
+import { DelegatedWorkSection } from "../completion/delegatedWork";
+import { ContextEvidenceView } from "../explain/ContextEvidenceView";
+import { contextEvidenceFromSession } from "../explain/contextEvidence";
+import { SkillInventoryRow, sessionSkillInventoryOf } from "../explain/planE/skillInventory";
+import { JobSection } from "./JobSection";
+import { MonitoringRecordSection, NoticeSection, RecoverySection } from "./NoticeSection";
+import {
+  JOBS_ACTIVE,
+  TASKS_ACTIVE,
+  WORKERS_ACTIVE,
+  foldPanelSections,
+  jobCountSummary,
+  sectionWouldFold,
+  taskCountSummary,
+  type PanelFold,
+} from "./sessionFold";
+import { shortClock, workerNameOf } from "./sessionFormat";
+import { noticeCopyOf, recoveryRowsOf, type NoticeCopy } from "./sessionNotices";
+import {
+  buildJobRows,
+  buildTaskRows,
+  buildWorkerRows,
+  environmentRows,
+} from "./sessionRows";
+import type { SectionKey } from "./sessionTypes";
+import { sessionMonitoringOf } from "./sessionTypes";
+import { TaskSection } from "./TaskSection";
+import { sessionStatsOf } from "./progress/sessionProgress";
+import { SessionStatsGrid } from "./progress/SessionStatsGrid";
+import { useThreadSessionView } from "./useThreadSessionView";
+import { WorkerSection } from "./WorkerSection";
+import "./sessionPanel.css";
+
+const EMPTY_TASKS: Readonly<Record<string, BackgroundTaskState>> = {};
+
+function SpSection({ label, count, children }: { label: string; count?: string; children: ReactNode }) {
+  return (
+    <section className="crew-sp-section" aria-label={label}>
+      <div className="crew-sp-section-head">
+        <b>{label}</b>
+        {count ? <span className="crew-sp-count">{count}</span> : null}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function FoldControl({
+  folded,
+  hiddenCount,
+  hiddenLabel,
+  expanded,
+  canCollapse,
+  onToggle,
+}: {
+  folded: boolean;
+  hiddenCount: number;
+  hiddenLabel: string;
+  expanded: boolean;
+  canCollapse: boolean;
+  onToggle: () => void;
+}) {
+  if (folded) {
+    return (
+      <button type="button" className="crew-sp-fold" aria-expanded={false} onClick={onToggle}>
+        <span className="chev" aria-hidden="true">›</span>
+        Show {hiddenCount} more{hiddenLabel ? " · " + hiddenLabel : ""}
+      </button>
+    );
+  }
+  if (expanded && canCollapse) {
+    return (
+      <button type="button" className="crew-sp-fold" aria-expanded={true} onClick={onToggle}>
+        <span className="chev" aria-hidden="true">⌄</span>
+        Show fewer
+      </button>
+    );
+  }
+  return null;
+}
+
+/**
+ * Thread-scoped session panel: Environment, Workers, Shared tasks and Background jobs, in that
+ * order, with full counts when folded. Selecting a worker opens its own conversation; reading the
+ * panel starts no run.
+ */
+export function SessionPanel({
+  thread,
+  goal,
+  bots,
+  refreshToken,
+  goalActive: goalActiveProp,
+}: {
+  thread: Thread;
+  goal: CrewGoal | null;
+  bots?: readonly DelegatedBotSummary[];
+  refreshToken?: string | number;
+  /** Explicit goal-active signal from the thread channel; omitted falls back to view/goal state. */
+  goalActive?: boolean;
+}) {
+  const { view, status, error, lastUpdatedAt, refreshing, refresh } = useThreadSessionView(thread.id, refreshToken);
+  // W5's optional Chief monitoring delivery/clear record; absent on older payloads / worker threads.
+  const monitoringRecords = sessionMonitoringOf(view?.monitoring);
+  const openPanelTab = useUi((state) => state.openPanelTab);
+  const threadTasks = useThreadLogs((state) => state.logs[thread.id]?.backgroundTasks ?? EMPTY_TASKS);
+  const skillInventory = sessionSkillInventoryOf(view?.skill_inventory);
+  const [expandedSections, setExpandedSections] = useState<ReadonlySet<SectionKey>>(() => new Set());
+  const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
+  const [planOpen, setPlanOpen] = useState(false);
+
+  useEffect(() => {
+    // Switching threads clears the old selection before showing new data.
+    setExpandedSections(new Set());
+    setExpandedTaskId(null);
+    setPlanOpen(false);
+  }, [thread.id]);
+
+  const openBot = useCallback((botId: string) => {
+    if (!botId) return;
+    openPanelTab(botTabId(botId));
+  }, [openPanelTab]);
+
+  const running = Boolean(view && (view.background_jobs.some((job) => job.state === "running") || view.workers.some((worker) => worker.group === "running")));
+  const now = useNow(running);
+
+  const workerRows = useMemo(() => (view ? buildWorkerRows(view.workers, view.shared_tasks, now) : []), [view, now]);
+  const taskRows = useMemo(() => (view ? buildTaskRows(view.shared_tasks) : []), [view]);
+  const jobRows = useMemo(() => (view ? buildJobRows(view.background_jobs, view.workers, view.shared_tasks) : []), [view]);
+  const fold: PanelFold = useMemo(
+    () => foldPanelSections(workerRows, taskRows, jobRows, expandedSections),
+    [workerRows, taskRows, jobRows, expandedSections],
+  );
+  const noticeCopies = useMemo<NoticeCopy[]>(
+    () => (view ? view.notices.map((notice) => noticeCopyOf(notice, view)) : []),
+    [view],
+  );
+  const recovery = useMemo(() => (view ? recoveryRowsOf(view) : []), [view]);
+  const questionOutline = useMemo(() => questionOutlineOf(view?.questions), [view?.questions]);
+  const deliverableOutline = useMemo(() => deliverableOutlineOf(view?.deliverables), [view?.deliverables]);
+  const taskIds = useMemo(() => new Set(view?.shared_tasks.map((task) => task.id) ?? []), [view]);
+  const workerByThread = useMemo(() => {
+    const map = new Map<string, { botId: string; name: string }>();
+    for (const worker of view?.workers ?? []) {
+      if (worker.worker_thread_id) map.set(worker.worker_thread_id, { botId: worker.bot_id, name: workerNameOf(worker) });
+    }
+    return map;
+  }, [view]);
+  const openQuestionTask = useCallback((taskId: string) => {
+    setExpandedTaskId(taskId);
+    setExpandedSections((previous) => {
+      if (previous.has("tasks")) return previous;
+      const next = new Set(previous);
+      next.add("tasks");
+      return next;
+    });
+    requestAnimationFrame(() => {
+      const target = document.querySelector<HTMLElement>('[data-task-id="' + CSS.escape(taskId) + '"]');
+      if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "center" });
+    });
+  }, []);
+  const contextRecord = view?.context ?? null;
+  const sessionStats = sessionStatsOf(view?.stats);
+  const sessionStatsState = sessionStats === null ? "absent" : sessionStats.unknown ? "unknown" : sessionStats.measured_zero ? "measured_zero" : "recorded";
+  const threadContext = useMemo(() => (contextRecord ? contextEvidenceFromSession(contextRecord) : null), [contextRecord]);
+  // Context rows are evidence: never shown for an untrusted, imported, scratch or removed-project thread.
+  const contextTrusted = Boolean(view?.environment.trusted) && !thread.imported_at && !thread.scratch && !thread.project_removed;
+
+  const toggleSection = useCallback((key: SectionKey) => {
+    setExpandedSections((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  const lastRead = lastUpdatedAt ? shortClock(new Date(lastUpdatedAt).toISOString()) : null;
+  const env = view?.environment;
+
+  const goalActive = goalActiveProp ?? (goal?.state === "active" || view?.environment.goal_state === "active");
+  return (
+    <aside className="crew-session-panel" role="complementary" aria-label="Session panel">
+      <div className="crew-sp-bar">
+        <button
+          type="button"
+          className="btn btn-secondary btn-small crew-sp-plan-btn"
+          aria-haspopup="dialog"
+          onClick={() => setPlanOpen(true)}
+        >
+          <FileText size={13} aria-hidden />
+          <span>View / Edit plan</span>
+        </button>
+        <div className="crew-sp-bar-end">
+          {lastRead ? <span className="crew-sp-read">Last read {lastRead}</span> : null}
+          <IconButton label="Refresh session" busy={refreshing} onClick={refresh}>
+            <RefreshCw size={14} aria-hidden />
+          </IconButton>
+        </div>
+      </div>
+      <div className="crew-sp-scroll">
+        {status === "offline" ? (
+          <div className="crew-sp-banner warn" role="status">
+            <b>Offline · Reconnect to refresh sessions</b>
+            <p>
+              {lastRead ? "Showing last activity from " + lastRead + ". " : ""}
+              Sessions refresh automatically when the device reconnects.
+            </p>
+          </div>
+        ) : null}
+        {status === "disconnected" ? (
+          <div className="crew-sp-banner alert" role="status">
+            <div className="crew-sp-banner-row">
+              <b>Disconnected</b>
+              <button type="button" className="btn btn-secondary btn-small" onClick={refresh}>Check again</button>
+            </div>
+            <p>
+              {view && lastRead
+                ? "Can’t reach the Orbyn service. Showing last activity from " + lastRead + "."
+                : "Can’t reach the Orbyn service."}
+            </p>
+          </div>
+        ) : null}
+        {status === "unavailable" ? (
+          <div className="crew-sp-banner alert" role="status">
+            <div className="crew-sp-banner-row">
+              <b>Session unavailable</b>
+              <button type="button" className="btn btn-secondary btn-small" onClick={refresh}>Try again</button>
+            </div>
+            <p>{error ?? "The session view could not be read. Nothing here is current."}</p>
+          </div>
+        ) : null}
+        {!view && status === "loading" ? (
+          <p className="crew-sp-state" role="status">Reading session…</p>
+        ) : null}
+        {!view && (status === "offline" || status === "disconnected") ? (
+          <p className="crew-sp-state" role="status">No last-known session is available on this device yet.</p>
+        ) : null}
+        {view ? (
+          <div className="crew-sp-session-stats" data-session-stats-state={sessionStatsState}>
+            <small className="crew-sp-stats-title">Session stats</small>
+            <SessionStatsGrid stats={sessionStats} ariaLabel="Session statistics" />
+          </div>
+        ) : null}
+        {view && contextTrusted ? <DelegatedWorkSection view={view} /> : null}
+        {view && env ? (
+          <>
+            {view.workers.length > 0 ? (
+              <SpSection label="Workers" count={String(view.workers.length)}>
+                <WorkerSection rows={fold.workers.rows} onOpenBot={openBot} threadId={thread.id} trusted={contextTrusted} onRefresh={refresh} policy={view.policy ?? null} projectId={thread.project_id} goalActive={goalActive} />
+                <FoldControl
+                  folded={fold.workers.folded}
+                  hiddenCount={fold.workers.hiddenCount}
+                  hiddenLabel={fold.workers.hiddenLabel}
+                  expanded={expandedSections.has("workers")}
+                  canCollapse={sectionWouldFold(workerRows, WORKERS_ACTIVE)}
+                  onToggle={() => toggleSection("workers")}
+                />
+              </SpSection>
+            ) : null}
+
+            {view.shared_tasks.length > 0 ? (
+              <SpSection label="Shared tasks" count={taskCountSummary(view.shared_tasks)}>
+                <TaskSection
+                  rows={fold.tasks.rows}
+                  tasks={view.shared_tasks}
+                  goal={goal}
+                  goalAcceptance={view.goal_acceptance ?? null}
+                  expandedTaskId={expandedTaskId}
+                  onToggleTask={setExpandedTaskId}
+                  onOpenBot={openBot}
+                  threadId={thread.id}
+                  deliverables={view.deliverables}
+                  onRefresh={refresh}
+                />
+                <FoldControl
+                  folded={fold.tasks.folded}
+                  hiddenCount={fold.tasks.hiddenCount}
+                  hiddenLabel={fold.tasks.hiddenLabel}
+                  expanded={expandedSections.has("tasks")}
+                  canCollapse={sectionWouldFold(taskRows, TASKS_ACTIVE)}
+                  onToggle={() => toggleSection("tasks")}
+                />
+              </SpSection>
+            ) : null}
+
+            {view.background_jobs.length > 0 ? (
+              <SpSection label="Background jobs" count={jobCountSummary(view.background_jobs)}>
+                <JobSection rows={fold.jobs.rows} threadId={thread.id} threadTasks={threadTasks} onRefresh={refresh} />
+                <FoldControl
+                  folded={fold.jobs.folded}
+                  hiddenCount={fold.jobs.hiddenCount}
+                  hiddenLabel={fold.jobs.hiddenLabel}
+                  expanded={expandedSections.has("jobs")}
+                  canCollapse={sectionWouldFold(jobRows, JOBS_ACTIVE)}
+                  onToggle={() => toggleSection("jobs")}
+                />
+              </SpSection>
+            ) : null}
+
+            {view.questions !== undefined ? (
+              <SpSection label="Questions" count={questionOutline.rows.length > 0 ? questionCountSummary(questionOutline) : undefined}>
+                <QuestionList
+                  outline={questionOutline}
+                  scope="thread"
+                  showSummary={false}
+                  resolveWorker={(workerThreadId) => workerByThread.get(workerThreadId) ?? null}
+                  onOpenBot={openBot}
+                  taskExists={(taskId) => taskIds.has(taskId)}
+                  onOpenTask={openQuestionTask}
+                />
+              </SpSection>
+            ) : null}
+
+            {noticeCopies.length > 0 ? (
+              <SpSection label="Monitoring notices" count={String(noticeCopies.length)}>
+                <NoticeSection notices={noticeCopies} onOpenBot={openBot} />
+              </SpSection>
+            ) : null}
+
+            <RecoverySection rows={recovery} goalState={env.goal_state} onOpenBot={openBot} />
+
+            <SpSection
+              label="Deliverables"
+              count={deliverableOutline.rows.length > 0 ? deliverableCountSummary(deliverableOutline) : undefined}
+            >
+              <DeliverablesSection deliverables={view.deliverables} threadId={thread.id} onRefresh={refresh} />
+            </SpSection>
+
+            <details className="session-tech-details">
+              <summary>Technical details</summary>
+              <SpSection label="Environment">
+                <dl className="crew-sp-env">
+                  {environmentRows(env).map((row) => (
+                    <div key={row.label}>
+                      <dt>{row.label}</dt>
+                      <dd className={row.missing ? "crew-sp-muted" : undefined}>{row.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </SpSection>
+
+              {skillInventory && contextTrusted ? (
+                <SpSection label="Skill inventory">
+                  <SkillInventoryRow inventory={skillInventory} variant="session" />
+                </SpSection>
+              ) : null}
+
+              {threadContext ? (
+                <SpSection label="Context" count={(threadContext.sourceCount + " source" + (threadContext.sourceCount === 1 ? "" : "s"))}>
+                  <ContextEvidenceView context={threadContext} trusted={contextTrusted} compact />
+                </SpSection>
+              ) : null}
+
+              {monitoringRecords.length > 0 ? (
+                <SpSection label="Monitoring record" count={String(monitoringRecords.length)}>
+                  <MonitoringRecordSection records={monitoringRecords} />
+                </SpSection>
+              ) : null}
+            </details>
+          </>
+        ) : null}
+      </div>
+      {planOpen ? <SessionPlanDialog key={thread.id} threadId={thread.id} bots={bots} onClose={() => setPlanOpen(false)} /> : null}
+    </aside>
+  );
+}

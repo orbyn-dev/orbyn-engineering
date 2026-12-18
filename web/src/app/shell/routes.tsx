@@ -6,7 +6,7 @@ import { useConnection } from "../../product/state/connection";
 import { useExplorer } from "../../features/workspace";
 import { DraftPreviewScope, previewFiles, type PreviewScope } from "../../product/state/navigation/filePreview";
 import { isFileTab, parseFileTab, useUi } from "../../product/state/ui";
-import { Empty, Loading } from "../../product/ui/states";
+import { Empty, Loading, NarrowBack } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
 import { redirect, routeHref, type Route } from "../../product/state/route";
 import { ScreenBoundary } from "./ScreenBoundary";
@@ -37,6 +37,7 @@ const ScheduledTasksPage = lazy(() => import("../../features/settings").then((mo
 const SkillsPage = lazy(() => import("../../features/skills/SkillsPage").then((module) => ({ default: module.SkillsPage })));
 const UsagePage = lazy(() => import("../../features/usage").then((module) => ({ default: module.UsagePage })));
 const MemoryPage = lazy(() => import("../../features/memory").then((module) => ({ default: module.MemoryPage })));
+const PluginsPage = lazy(() => import("../../features/plugins").then((module) => ({ default: module.PluginsPage })));
 // eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static barrel imports in ide from pulling GateHistoryPage into initial boot
 const GateHistoryPage = lazy(() => import("../../features/panels/gate/GateHistoryPage").then((module) => ({ default: module.GateHistoryPage })));
 // eslint-disable-next-line architecture/boundaries -- direct lazy subpath keeps InspectArtifactPage in its lazy chunk
@@ -189,7 +190,15 @@ export function RouteView({
 function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name: "thread" }>; needsProject: boolean }) {
   switch (route.name) {
     case "archive":
-      return <section className="archive-history"><h1 data-page-title tabIndex={-1}>Archived chats</h1><ArchiveSection /></section>;
+      return (
+        <section className="archive-history">
+          <header className="archive-history-head">
+            <NarrowBack />
+            <h1 data-page-title tabIndex={-1}>Archived chats</h1>
+          </header>
+          <ArchiveSection />
+        </section>
+      );
     case "home":
       return <Home needsProject={needsProject} />;
     case "pulls":
@@ -210,6 +219,8 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
       return <GateRouteScreen />;
     case "inspect":
       return <InspectArtifactPage />;
+    case "plugins":
+      return <PluginsPage plugin={route.plugin} />;
     case "security-review":
       return <SecurityReviewPage />;
     case "crew":
@@ -225,7 +236,7 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
       // subject that is not there (Engineer Designs, "Loading, empty and error": a plain empty state with
       // one action). No not-found frame exists in the designs, so nothing new is drawn here.
       return (
-        <div className="page">
+        <div className="page page-centered">
           <Empty title="Page not found">
             <LinkButton href={routeHref({ name: "home" })}>Back to workspace</LinkButton>
           </Empty>

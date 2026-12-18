@@ -29,7 +29,11 @@ export interface BotSessionPanelProps {
   helpers?: readonly FlowSubagentRow[];
   toolCalls?: readonly BotToolCallItem[];
   onStop?: (botId: string) => void;
+  /** Refresh the thread's bot summaries after a direct message acknowledgment. */
+  onRefreshBots?: () => void;
   onViewDiff?: () => void;
+  /** True only when the goal is explicitly active; gates goal-stays-Active copy in to-do run state. */
+  goalActive?: boolean;
 }
 
 export type BotTranscriptEntry =

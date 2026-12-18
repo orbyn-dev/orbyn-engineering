@@ -6,13 +6,12 @@ import type { SessionPlan } from "../../../generated/SessionPlan";
 import type { SessionPlanState } from "../../../generated/SessionPlanState";
 import { blockedHelp, dependencyLabel, dependents, ready } from "../../../lib/sessionPlanSteps";
 import { toFailure, useAsync } from "../../../lib/useAsync";
-import { runStateLabels } from "../../../product/runs/stateLabels";
 import { useConnectionKind } from "../../../product/state/connection";
 import type { PlanStepTarget } from "../../../product/state/planStep";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
-import { BotFace } from "../../crew";
+import { BotFace, DEFAULT_BOT_FACE_STYLE } from "../../crew";
 import { readSessionPlan, updateSessionPlan } from "../api";
 import { botFaceRoleOf, botFaceStateOf } from "../crew/botMapping";
 import { PlanCorrection, type CorrectionSource } from "../plan-review/PlanCorrection";
@@ -92,7 +91,6 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
   const editing = view === "edit";
   const detaching = view === "detach";
   const conflict = view === "conflict" || view === "merge";
-  const runState = thread ? (thread.active_run?.state ?? thread.last_run_state) : undefined;
   const title = view === "merge" ? "Review combined draft" : view === "fork" ? "Review fork draft" : view === "history" ? "Compare revisions" : view === "conflict" ? "Plan changed" :
     detaching ? "Detach plan?" : editing ? plan ? "Revise plan" : "Attach plan" : (thread?.title || "Session plan");
   const show = (next: View) => {
@@ -150,9 +148,6 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
   return <Dialog title={title} onClose={close} busy={busy} className="session-plan" footer={footer}>
     {view === "summary" && (
       <div className="sp-meta-row" aria-label="Session metadata">
-        {(thread?.engine || thread?.model) && (
-          <span className="sp-badge">{[thread.engine, thread.model].filter(Boolean).join(" · ")}</span>
-        )}
         {thread?.worktree?.branch && (
           <span className="sp-badge">
             <GitBranch size={12} aria-hidden="true" />
@@ -162,12 +157,11 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
         {plan && current.revision > 0 ? (
           <span className="sp-pill sp-pill-done">
             <Check size={11} aria-hidden="true" />
-            Rev {current.revision} · Auto-synced
+            Rev {current.revision}
           </span>
         ) : (
           <span className="sp-badge">Rev {current.revision}</span>
         )}
-        {runState && <span className="sp-badge">{runStateLabels[runState]}</span>}
         {connection && <span className="sp-badge">Last known status</span>}
         <span className="sp-sr-only">Current revision {current.revision}</span>
       </div>
@@ -175,7 +169,7 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
     {notice && <p role="status">{notice}</p>}
     {view !== "summary" && view !== "history" && !conflict && <p className="sp-note">Current revision {current.revision}</p>}
     {editing && <fieldset className="sp-stack" disabled={busy}>
-      <p className="sp-note">Future Solo turns in this thread use the saved plan as context. Saving starts no work.</p>
+      <p className="sp-note">Saved plans guide future turns without starting work.</p>
       <PlanImport draft={draft} pinned={plan?.markdown} onChange={setDraft} />
       <SessionDraftFiles threadId={threadId} current={current} draft={draft} onChange={setDraft} />
       <SessionPlanFields plan={draft} previous={plan?.steps} onChange={setDraft} />
@@ -183,7 +177,7 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
     {detaching && plan && <>
       <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} detaching onNavigate={onNavigate} onLatest={setCurrent} />
       <strong>{plan.title}</strong>
-      <p>This removes the plan from this session. Previous revisions stay in history. Running work continues.</p>
+      <p>Removes the plan from this session while keeping history and active work.</p>
     </>}
     {view === "summary" && <>
       <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} onLatest={(latest) => {
@@ -203,10 +197,10 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
           </div>
         </details>
         {proposal && current.revision === initial.revision &&
-          <p className="sp-note">This session already has a plan. Detach it before attaching another proposal.</p>}
+          <p className="sp-note">Detach the current plan before attaching another.</p>}
       </div> : <div className="sp-empty">
         <strong>No plan attached</strong>
-        <p className="sp-note">Chief of Staff attaches a session plan automatically when planning or delegating. You can also attach one manually.</p>
+        <p className="sp-note">Attach a plan manually, or let Chief of Staff create one.</p>
         {canWrite ? <Button onClick={edit}>Attach plan</Button>
           : <p className="sp-note">Open this session in the desktop app to attach, revise or detach a plan.</p>}
       </div>} />
@@ -316,6 +310,7 @@ function Checklist({
                     <span className="sp-badge">
                       <BotFace
                         role={botFaceRoleOf(ownerBot.role, ownerBot.bot_id)}
+                        faceStyle={ownerBot.face_style ?? DEFAULT_BOT_FACE_STYLE}
                         state={botFaceStateOf(ownerBot)}
                         size={16}
                         halo={false}
@@ -347,7 +342,7 @@ function Checklist({
                   <StepRelations title="Prerequisites" steps={plan.steps.filter((other) => step.depends_on?.includes(other.id))} />
                   <StepRelations title="Dependent steps" steps={dependents(plan.steps, step.id)} />
                   <StepCheckText step={step} />
-                  {step.evidence?.trim() && <p className="sp-note">Private to this session and its draft files. A note doesn’t prove verification.</p>}
+                  {step.evidence?.trim() && <p className="sp-note">Private note for this session only.</p>}
                 </div>
               </details>
             </div>

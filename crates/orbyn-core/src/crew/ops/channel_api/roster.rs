@@ -1,21 +1,25 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use orbyn_contracts::{
-    BotSessionState, CrewBotConfig, DelegatedBotSummary, FlowSubagents, RunState, Thread,
-    ThreadBotsResponse, ThreadChannelEvent,
+    BotFaceStyle, BotSessionState, CrewBotConfig, DelegatedBotSummary, FlowSubagents, RunState,
+    Thread, ThreadBotsResponse, ThreadChannelEvent,
 };
 use tokio::sync::broadcast;
 
 use super::{
     is_newer_worker_candidate, parse_crew_subagent_bot_id, require_non_empty_id,
-    resolve_persisted_bot_identity,
+    resolve_persisted_bot_identity, roster_kernel,
 };
 use crate::app::Core;
 use crate::crew::guard::redact;
+use crate::crew::policy_read::goal_status_read;
 use crate::error::Result;
 
 impl Core {
-    fn rosters_for_thread(&self, thread_id: &str) -> (Vec<CrewBotConfig>, Vec<CrewBotConfig>) {
+    fn rosters_for_thread(
+        &self,
+        thread_id: &str,
+    ) -> (Vec<CrewBotConfig>, Vec<CrewBotConfig>, BotFaceStyle) {
         let crew_store = self.project_crew_store();
         let parent_project_id = self.store.thread(thread_id).ok().map(|t| t.project_id);
         let project_roster = parent_project_id
@@ -23,22 +27,43 @@ impl Core {
             .and_then(|pid| crew_store.profile(pid).ok())
             .map(|p| p.roster)
             .unwrap_or_default();
-        let global_roster = crew_store
-            .global_settings()
-            .ok()
-            .map(|g| g.default_roster)
-            .unwrap_or_default();
-        (project_roster, global_roster)
+        let global = crew_store.global_settings().ok();
+        let default_face_style = global
+            .as_ref()
+            .map(|g| g.default_face_style)
+            .unwrap_or(BotFaceStyle::Mochi);
+        let global_roster = global.map(|g| g.default_roster).unwrap_or_default();
+        (project_roster, global_roster, default_face_style)
     }
 
-    pub(super) fn persisted_channel_bots(&self, thread_id: &str) -> Vec<DelegatedBotSummary> {
+    pub(super) fn persisted_channel_bots(
+        &self,
+        thread_id: &str,
+    ) -> Result<Vec<DelegatedBotSummary>> {
+        if !self.kernel_read_selected(roster_kernel::QUERY_KEY) {
+            return Ok(self.persisted_channel_bots_original(thread_id));
+        }
+        let Ok(reader) = roster_kernel::ThreadBotsReader::for_thread(&self.store, thread_id) else {
+            return Ok(self.persisted_channel_bots_original(thread_id));
+        };
+        static FALLBACK: std::sync::Once = std::sync::Once::new();
+        self.invoke_or_original::<roster_kernel::ThreadBotsReadQuery>(reader, (), &FALLBACK, || {
+            Ok(self.persisted_channel_bots_original(thread_id))
+        })
+    }
+
+    pub(super) fn persisted_channel_bots_original(
+        &self,
+        thread_id: &str,
+    ) -> Vec<DelegatedBotSummary> {
         let Ok(child_ids) = self.store.child_threads(thread_id) else {
             return Vec::new();
         };
         if child_ids.is_empty() {
             return Vec::new();
         }
-        let (project_roster, global_roster) = self.rosters_for_thread(thread_id);
+        let (project_roster, global_roster, default_face_style) =
+            self.rosters_for_thread(thread_id);
 
         let mut best_by_key: HashMap<String, (String, Thread)> = HashMap::new();
         for child_id in child_ids {
@@ -67,8 +92,13 @@ impl Core {
 
         let mut summaries = Vec::with_capacity(best_by_key.len());
         for (_, (raw_id, child)) in best_by_key {
-            let (bot_id, bot_name, role, face_shape, face_color) =
-                resolve_persisted_bot_identity(&raw_id, &project_roster, &global_roster);
+            let (bot_id, bot_name, role, face_shape, face_style, face_color) =
+                resolve_persisted_bot_identity(
+                    &raw_id,
+                    &project_roster,
+                    &global_roster,
+                    default_face_style,
+                );
             let latest_run = self.store.latest_run(&child.id).ok().flatten();
             let latest_error = latest_run
                 .as_ref()
@@ -124,6 +154,7 @@ impl Core {
                 bot_name,
                 role,
                 face_shape,
+                face_style,
                 face_color,
                 state,
                 status_label,
@@ -153,7 +184,7 @@ impl Core {
         if bots.is_empty() {
             return Ok(());
         }
-        let (project_roster, global_roster) = self.rosters_for_thread(thread_id);
+        let (project_roster, global_roster, _) = self.rosters_for_thread(thread_id);
         let mut engines = Vec::with_capacity(bots.len());
         let mut reported = Vec::with_capacity(bots.len());
         let mut all_worker_ids = Vec::new();
@@ -350,13 +381,20 @@ impl Core {
     pub fn crew_thread_bots(&self, thread_id: &str) -> Result<ThreadBotsResponse> {
         self.crew_preview_only()?;
         require_non_empty_id("thread_id", thread_id)?;
-        let persisted = self.persisted_channel_bots(thread_id);
+        let persisted = self.persisted_channel_bots(thread_id)?;
         let mut snapshot = self
             .crew
             .channels
             .merge_persisted_bots(thread_id, persisted);
         self.attach_bot_helpers(thread_id, &mut snapshot.bots)?;
         snapshot.goal = self.crew_goal_snapshot(thread_id)?;
+        let profile = self
+            .store
+            .thread(thread_id)
+            .ok()
+            .and_then(|thread| self.project_crew_store().profile(&thread.project_id).ok());
+        snapshot.policy = profile.as_ref().map(|profile| profile.policy_read());
+        snapshot.goal_status = snapshot.goal.as_ref().map(goal_status_read);
         Ok(snapshot)
     }
 

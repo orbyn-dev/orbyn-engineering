@@ -12,7 +12,7 @@ import { useModelStore } from "../../../../product/state/modelStore";
 import { installMockFetch, setViewportWidth } from "../../../../test-support";
 
 const engines = [{ id: "codex", name: "Codex", installed: true, capabilities: { managed: true } }] as EngineStatus[];
-const catalog: EngineModels = { engine: "codex", source: "engine", checked_at: "fixture", error: null, fallback: false,
+const catalog: EngineModels = { favorites: [], engine: "codex", source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [{ id: "small", label: "Small model", description: null, is_default: true, custom: false, options: [] }],
   options: [], agents: [], output_styles: [] };
 let mock: ReturnType<typeof installMockFetch>;

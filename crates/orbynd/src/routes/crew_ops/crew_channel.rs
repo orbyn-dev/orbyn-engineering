@@ -5,28 +5,37 @@
 //! - `GET /api/crew/settings`
 //! - `GET /api/crew/projects/{id}/profile`
 //! - `GET /api/crew/threads/{id}/bots`
+//! - `GET /api/crew/threads/{id}/bots/{bot_id}/messages`
 //! - `GET /api/crew/threads/{id}/channel/stream`
+//! - `GET /api/crew/threads/{id}/jobs/{job_id}/log`
+//! - `GET /api/crew/threads/{id}/session`
 //!
-//! Writes (`PUT`/`POST`, `Person` + `local_only` + `STATE_CHANGING`):
+//! Writes (`PUT`/`POST`/`PATCH`/`DELETE`, `Person` + `local_only` + `STATE_CHANGING`):
 //! - `PUT /api/crew/settings`
 //! - `PUT /api/crew/projects/{id}/profile`
 //! - `DELETE /api/crew/projects/{id}/profile`
 //! - `POST /api/crew/projects/{id}/profile/probe`
 //! - `POST /api/crew/threads/{id}/channel/post`
+//! - `POST /api/crew/threads/{id}/bots/{bot_id}/messages`
+//! - `PATCH /api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}`
+//! - `DELETE /api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}`
 //! - `POST /api/crew/threads/{id}/bots/{bot_id}/stop`
 //! - `POST /api/crew/threads/{id}/goal`
 //! - `POST /api/crew/threads/{id}/goal/start`
+//! - `POST /api/crew/threads/{id}/session/deliverables`
+//! - `POST /api/crew/threads/{id}/session/deliverables/remove`
 //! - `POST /api/crew/threads/{id}/stop-all`
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::routing::{get, post, put};
+use axum::routing::{get, patch, post, put};
 use futures_util::{Stream, stream};
 use orbyn_contracts as wire;
 use tokio::sync::broadcast::error::RecvError;
@@ -41,9 +50,18 @@ pub fn reads() -> Router<AppState> {
         .route("/api/crew/projects/{id}/profile", get(get_project_profile))
         .route("/api/crew/threads/{id}/bots", get(get_thread_bots))
         .route(
+            "/api/crew/threads/{id}/bots/{bot_id}/messages",
+            get(get_thread_bot_messages),
+        )
+        .route(
             "/api/crew/threads/{id}/channel/stream",
             get(stream_thread_channel),
         )
+        .route(
+            "/api/crew/threads/{id}/jobs/{job_id}/log",
+            get(get_thread_job_log),
+        )
+        .route("/api/crew/threads/{id}/session", get(get_thread_session))
 }
 
 pub fn writes() -> Router<AppState> {
@@ -62,11 +80,27 @@ pub fn writes() -> Router<AppState> {
             post(post_thread_channel),
         )
         .route(
+            "/api/crew/threads/{id}/bots/{bot_id}/messages",
+            post(post_thread_bot_message),
+        )
+        .route(
+            "/api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}",
+            patch(edit_thread_bot_message).delete(remove_thread_bot_message),
+        )
+        .route(
             "/api/crew/threads/{id}/bots/{bot_id}/stop",
             post(stop_thread_bot),
         )
         .route("/api/crew/threads/{id}/goal", post(control_goal))
         .route("/api/crew/threads/{id}/goal/start", post(start_goal))
+        .route(
+            "/api/crew/threads/{id}/session/deliverables",
+            post(present_thread_deliverable),
+        )
+        .route(
+            "/api/crew/threads/{id}/session/deliverables/remove",
+            post(remove_thread_deliverable),
+        )
         .route(
             "/api/crew/threads/{id}/stop-all",
             post(stop_all_thread_bots),
@@ -118,6 +152,86 @@ async fn get_thread_bots(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_thread_bots(&id)?))
+}
+
+async fn get_thread_bot_messages(
+    State(state): State<AppState>,
+    Path((id, bot_id)): Path<(String, String)>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_direct_bot_messages(&id, &bot_id)?))
+}
+
+async fn get_thread_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_thread_session(&id).await?))
+}
+
+/// A bounded poll of a recorded background job's log. A missing, negative, non-numeric or
+/// overflowing `cursor` is a first poll, never an error: the read returns the tail window and
+/// says whether earlier bytes were skipped.
+async fn get_thread_job_log(
+    State(state): State<AppState>,
+    Path((id, job_id)): Path<(String, String)>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult<impl IntoResponse> {
+    let cursor = query.get("cursor").and_then(|raw| raw.parse::<u64>().ok());
+    Ok(Json(state.core.crew_thread_job_log(&id, &job_id, cursor)?))
+}
+
+async fn post_thread_bot_message(
+    State(state): State<AppState>,
+    Path((id, bot_id)): Path<(String, String)>,
+    ApiJson(body): ApiJson<wire::DirectBotMessageRequest>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .core
+            .crew_send_direct_bot_message(&id, &bot_id, &body)
+            .await?,
+    ))
+}
+
+async fn edit_thread_bot_message(
+    State(state): State<AppState>,
+    Path((id, bot_id, message_id)): Path<(String, String, String)>,
+    ApiJson(body): ApiJson<wire::DirectBotMessageEditRequest>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_edit_direct_bot_message(
+        &id,
+        &bot_id,
+        &message_id,
+        &body,
+    )?))
+}
+
+async fn remove_thread_bot_message(
+    State(state): State<AppState>,
+    Path((id, bot_id, message_id)): Path<(String, String, String)>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_remove_direct_bot_message(
+        &id,
+        &bot_id,
+        &message_id,
+    )?))
+}
+
+async fn present_thread_deliverable(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<wire::PresentDeliverableRequest>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_present_deliverable(&id, &body)?))
+}
+
+async fn remove_thread_deliverable(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<wire::RemoveDeliverableRequest>,
+) -> ApiResult<impl IntoResponse> {
+    state.core.crew_remove_deliverable(&id, &body)?;
+    Ok(Json(()))
 }
 
 async fn post_thread_channel(

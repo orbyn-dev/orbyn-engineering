@@ -110,6 +110,9 @@ jobs:
       # light pull request, so this guard runs here too, wherever scripts/ changes.
       - if: env.RUST == 'true'
         run: node --test scripts/macos-signing-config.test.mjs
+      # The bundled DeepSeek runtime pin and its build/stage verifier: pure node, no network.
+      - if: env.RUST == 'true'
+        run: node --test scripts/deepseek/pin.test.mjs scripts/deepseek/smoke.test.mjs scripts/deepseek/sbom.test.mjs scripts/deepseek/release-workflow.test.mjs scripts/deepseek/archive.test.mjs scripts/deepseek/consumer/lock.test.mjs
       - if: env.ENGINE_HOST == 'true' && env.WEB != 'true'
         run: node web/scripts/arch-check.mjs
       - if: env.WEB == 'true'
@@ -305,6 +308,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # apple-metal's Swift bridge needs the macOS 26 SDK. The runner defaults to Xcode 16.
+      - name: Select the macOS SDK for Metal
+        if: runner.os == 'macOS'
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: rustfmt, clippy
@@ -775,7 +782,7 @@ jobs:
           done
       - name: Release script tests
         shell: bash
-        run: node --test scripts/release-evidence.test.mjs scripts/installer-scan.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs scripts/install.test.mjs scripts/check-desktop-assets.test.mjs scripts/sign-macos-release.test.mjs scripts/check-macos-entitlements.test.mjs scripts/updater-e2e-lib.test.mjs
+        run: node --test scripts/release-evidence.test.mjs scripts/installer-scan.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs scripts/install.test.mjs scripts/check-desktop-assets.test.mjs scripts/sign-macos-release.test.mjs scripts/check-macos-entitlements.test.mjs scripts/updater-e2e-lib.test.mjs scripts/voice/stage-voice-models.test.mjs
       - name: Load the packaged service
         shell: bash
         run: node scripts/smoke-package.mjs
@@ -832,7 +839,7 @@ jobs:
         shell: bash
         run: |
           triple=$(rustc -vV | sed -n 's/^host: //p')
-          mkdir -p desktop/src-tauri/binaries build/ui build/library build/sdk
+          mkdir -p desktop/src-tauri/binaries build/ui build/library build/sdk build/models
           for name in orbynd orbyn orbyn-engine-host; do : > "desktop/src-tauri/binaries/$name-$triple"; done
           echo '<!doctype html>' > build/ui/index.html
       - name: Lint the shell

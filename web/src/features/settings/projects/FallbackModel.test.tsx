@@ -14,6 +14,7 @@ import { FallbackControl } from "./ProjectModelDefaults";
  */
 const claude = { id: "claude", name: "Claude Code", installed: true, capabilities: {} } as unknown as EngineStatus;
 const catalog: EngineModels = {
+  favorites: [],
   engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [
     { id: "sonnet", label: "Sonnet 5.5", description: null, is_default: true, custom: false, options: [] },

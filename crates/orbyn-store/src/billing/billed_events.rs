@@ -1,13 +1,15 @@
 //! The billed events an engine's account reports, at rest. The engine host keeps no files, so the
 //! account's own billing history belongs here rather than in a caller's memory.
 //!
-//! Nothing produces these events yet: the engine host answers `usage` with limits only and lists
-//! Cursor's `accountUsage.ts` as not added, so this store and the read window below stay empty in
-//! the app today. It is the contract that host read lands on, and its shape is T3's
-//! (`accountUsage.ts`, MIT, commit 9168ca73d): `GetFilteredUsageEvents` answers
-//! `usageEventsDisplay`, whose event holds `timestamp`, `model`, `conversationId` and `tokenUsage`
-//! with `inputTokens` (the uncached input), `cacheReadTokens`, `cacheWriteTokens`, `outputTokens`
-//! and `totalCents`.
+//! `Core::refresh_cursor_usage` is the producer: before `/api/usage` and `/api/usage/refresh`
+//! answer, it reads Cursor's dashboard `GetFilteredUsageEvents` with the person's own opt-in
+//! Cursor API key (stored as the engine spawn secret) and records the events and their read window
+//! here. The engine host's `usage` operation answers limits only; the dashboard read is the source
+//! of account billing, and a successful read can record a window with no events (a measured zero).
+//! The event shape is T3's (`accountUsage.ts`, MIT, commit 9168ca73d): `GetFilteredUsageEvents`
+//! answers `usageEventsDisplay`, whose event holds `timestamp`, `model`, `conversationId` and
+//! `tokenUsage` with `inputTokens` (the uncached input), `cacheReadTokens`, `cacheWriteTokens`,
+//! `outputTokens` and `totalCents`.
 //!
 //! **One report is one complete read of the account's window.** `record_billed_events` replaces the
 //! rows of the days that report names and leaves every other day alone, so the caller must hand

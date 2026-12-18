@@ -4,7 +4,10 @@
 //! are served from memory. Claude and Codex write one log per conversation; Muse
 //! writes a `session.jsonl` per session, including its subagents.
 
+mod agents;
 mod antigravity;
+mod billing;
+mod compaction;
 pub(crate) mod fingerprint;
 mod limits;
 #[cfg(test)]
@@ -14,10 +17,14 @@ pub(crate) mod limits_tests;
 #[path = "usage/limits_unified_tests.rs"]
 mod limits_unified_tests;
 mod opencode_usage;
+mod pricing;
 mod profile;
+pub mod provider_usage;
 mod report;
+pub mod requests;
 mod scan;
 mod scanners;
+mod sessions;
 mod summarize;
 
 #[cfg(test)]
@@ -33,6 +40,7 @@ mod scanner_tests;
 #[path = "usage/summarize_window_tests.rs"]
 mod summarize_window_tests;
 
+pub(crate) use compaction::record_compaction_usage;
 pub(crate) use profile::{history_root, pi_history_root};
 pub use scanners::{scan_claude, scan_codex, scan_muse, scan_pi};
 
@@ -50,6 +58,13 @@ use scan::{EngineProgress, SCANNED, ScanCache, ScanFlight, Scans, scan_engine};
 
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, write_private};
+
+/// Engines whose local session history is the authoritative local usage source: a live request
+/// row for the same default account is attribution evidence while the history scan covers that
+/// day, so the report counts the call once.
+pub(crate) fn is_history_engine(family: &str) -> bool {
+    SCANNED.iter().any(|(name, _)| *name == family)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tokens {

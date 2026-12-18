@@ -6,7 +6,7 @@ import { resetSharedReadsForTests } from "./api/singleFlight";
 import { forgetKept } from "./lib/keptData";
 import { resetLimitsStore } from "./lib/limitsStore";
 import { resetHistoryImportForTests } from "./features/onboarding/historyImport";
-import { resetAttachmentShelvesForTests } from "./features/thread/composer/attachments/useAttachmentShelf";
+import { clearAttachmentShelvesForTest } from "./features/thread/composer/attachments/useAttachmentShelf";
 import { useThreadLogs } from "./product/state/threadLogs";
 import { useConnection } from "./product/state/connection";
 import { useUi } from "./product/state/ui";
@@ -27,7 +27,7 @@ afterEach(() => {
   forgetKept();
   resetLimitsStore();
   resetHistoryImportForTests();
-  resetAttachmentShelvesForTests();
+  clearAttachmentShelvesForTest();
   useWorkspace.setState(useWorkspace.getInitialState(), true);
   useThreadLogs.setState(useThreadLogs.getInitialState(), true);
   useUi.setState(useUi.getInitialState(), true);

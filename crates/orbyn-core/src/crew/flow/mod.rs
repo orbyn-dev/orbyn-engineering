@@ -8,7 +8,6 @@
 //! commit it read, the checks its brief named and the change it read), the repository rule that asked for it, and the
 //! findings it filed, with the reviewer's own evidence. The rule and the change are not stored: they are read from the
 //! checkout at the commit the work started from and the commit the lane read, read-only, and never as a patch.
-//!
 //! What every view but the Run page never returns: the answer key, or any part of a check (command, output, what it
 //! proves), a repro, a thread id (except `FlowLaneDetail`'s `worker_thread_id`, `worker_thread_title`, `lane_thread_id`, and
 //! `lane_thread_title` for linking to `#/threads/{thread_id}` per #2893), a path on this machine, a bus message. A text is redacted, the key's text withheld and
@@ -16,7 +15,6 @@
 //! all (H1). One read here parts from that rule and says why: the Run page (`run_page`), which names a check's command and
 //! what it proves only once the task is final, never a repro or a finding's comparison, and never a key of another task of
 //! the crew that is still running; a command may carry a path (`docs/crew-run-page.md`).
-//!
 //! A finding's evidence is the reviewer's own text and keeps a claim's boundaries, no more: it is redacted and capped, and
 //! a key the crew holds is withheld from it, but a command shorter than the eight characters `withhold` matches and an
 //! absolute path are not stripped from it (neither are they from a claim or a gate's reason).
@@ -27,6 +25,9 @@ mod cells;
 pub(super) mod facts;
 mod gates;
 pub(in crate::crew) use orbyn_crew::flow::helpers;
+pub(crate) mod kernel;
+#[cfg(test)]
+mod kernel_tests;
 pub(super) mod map;
 mod messages;
 mod review_controls;
@@ -56,7 +57,6 @@ pub const FINDINGS_MAX: usize = 200;
 pub const GATES_MAX: usize = 200;
 const FILES_MAX: usize = 50;
 const QUERY_MAX: usize = 80;
-
 fn strings(value: &Value) -> Vec<String> {
     value
         .as_array()

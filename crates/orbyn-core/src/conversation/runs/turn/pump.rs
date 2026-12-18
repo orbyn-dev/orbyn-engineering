@@ -1,6 +1,6 @@
 use super::super::*;
 use super::helpers::{NO_REPLY, shows_work, split_leftover};
-use super::pump_events::PumpState;
+use super::pump_events::{PumpState, route_for_thread};
 use super::trackers::{HumanWaitTracker, InFlightTools, LastStepTracker};
 
 impl RunManager {
@@ -68,7 +68,34 @@ impl RunManager {
             in_flight_tools: InFlightTools::default(),
             last_step: LastStepTracker::default(),
             is_compact,
+            usage_sequence: 0,
+            last_usage_fingerprint: None,
+            recovery: Default::default(),
+            recovery_generation: crate::agents::context_recovery::current_generation(
+                &self.store,
+                &thread.id,
+                Some(&scope.run_id),
+            ),
         };
+        let recovery_route = route_for_thread(self, thread);
+        if let Err(error) = crate::agents::context_recovery::observe_start(
+            &self.store,
+            thread,
+            &scope.run_id,
+            &recovery_route,
+        ) {
+            tracing::debug!(%error, "could not record the compaction route owner");
+        }
+        if is_compact
+            && let Err(error) = crate::agents::context_recovery::record_manual(
+                &self.store,
+                thread,
+                &scope.run_id,
+                &recovery_route,
+            )
+        {
+            tracing::debug!(%error, "could not record a manual compaction request");
+        }
         let early_outcome = if is_compact {
             let compacting = AgUiEvent::Custom {
                 name: "context.compacting".into(),
@@ -216,6 +243,29 @@ impl RunManager {
                             EngineEvent::Session(session) => {
                                 if let Err(error) = self.store.set_engine_session(&scope.run_id, &session) {
                                     tracing::warn!(%error, "could not store the engine session");
+                                } else {
+                                    let current = crate::agents::context_recovery::current_generation(
+                                        &self.store,
+                                        &thread.id,
+                                        Some(&scope.run_id),
+                                    );
+                                    // A run that started without a session adopts its first one; a later
+                                    // session change is a reset, so keep the generation the observed
+                                    // episode belongs to and let a late terminal record stale_generation.
+                                    if state.recovery_generation.starts_with("fresh:") {
+                                        state.recovery_generation = current.clone();
+                                    }
+                                    if state.recovery_generation == current {
+                                        let route = route_for_thread(self, thread);
+                                        if let Err(error) = crate::agents::context_recovery::observe_session(
+                                            &self.store,
+                                            thread,
+                                            &scope.run_id,
+                                            &route,
+                                        ) {
+                                            tracing::debug!(%error, "could not record the compaction route owner");
+                                        }
+                                    }
                                 }
                             }
                             EngineEvent::Turn(turn) => {
@@ -309,9 +359,10 @@ impl RunManager {
         events: Vec<AgUiEvent>,
     ) -> Option<EngineOutcome> {
         for event in events {
-            // Only the service may attest a skill read or a prepared/included plan.
-            if matches!(&event, AgUiEvent::Custom { name, .. } if matches!(name.as_str(),
-                "skill.loaded" | "session_plan.prepared" | "session_plan.included"))
+            // Only the service may attest a skill read, context, plan, attachment block,
+            // monitoring notice delivery/clearance or restored-context record.
+            if let AgUiEvent::Custom { name, .. } = &event
+                && service_attested(name)
             {
                 continue;
             }
@@ -355,5 +406,63 @@ impl RunManager {
                 .await;
             let _ = reply.send(verdict);
         });
+    }
+}
+
+/// Custom event names only the service may write; a provider/engine copy is dropped by
+/// [`RunManager::write_events`] so an engine cannot forge an audit, restore or context record.
+pub(super) fn service_attested(name: &str) -> bool {
+    matches!(
+        name,
+        "skill.loaded"
+            | "skill.partial"
+            | "skill.unavailable"
+            | "skill.inventory"
+            | "skill.inventory.shown"
+            | "context.injection"
+            | "context.recovery"
+            | "instructions.read"
+            | "session_plan.prepared"
+            | "session_plan.included"
+            | "crew.monitoring"
+            | "crew_attachments"
+            | "crew.plan_restore"
+            | "crew.context_restore"
+            | "crew.delegated_work"
+            | "crew.delegated_work.shown"
+            | "crew.wake_suppressed"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::service_attested;
+
+    #[test]
+    fn provider_copies_of_service_attested_events_are_dropped() {
+        for name in [
+            "skill.loaded",
+            "skill.inventory",
+            "skill.inventory.shown",
+            "context.injection",
+            "context.recovery",
+            "instructions.read",
+            "crew.monitoring",
+            "crew_attachments",
+            "crew.plan_restore",
+            "crew.context_restore",
+            "crew.delegated_work",
+            "crew.delegated_work.shown",
+        ] {
+            assert!(service_attested(name), "{name} is service-attested");
+        }
+        for name in [
+            "context.compacted",
+            "crew.context_restore.forged",
+            "crew.plan_restore.forged",
+            "tool.call",
+        ] {
+            assert!(!service_attested(name), "{name} is not service-attested");
+        }
     }
 }

@@ -1,6 +1,6 @@
 import { lstat, open as openFile, readFile, realpath, stat, unlink } from "node:fs/promises";
 import { basename, dirname, extname } from "node:path";
-import { resolveWindowsLaunch as piLaunch } from "../shared.mjs";
+import { mergeOptionEnv, resolveWindowsLaunch as piLaunch } from "../shared.mjs";
 import {
   EXTENSION_PATH_ENV, IMAGE_TYPES, MAX_ATTACHMENTS, MAX_IMAGE_BYTES, NATIVE_IMAGES, PROBE_ATTEMPTS, PROBE_RETRY_MS,
   COMPACTION_POINT_COMMAND, PREPARED_COMPACTION_COMMAND, RUNTIME_MODE_COMMAND, RUNTIME_MODE_ENV, SERVICE_TIER_COMMAND,
@@ -8,22 +8,21 @@ import {
   withoutToolAndExtensionArgs,
 } from "./launch.mjs";
 import {
-  delay, isObject, kindOf, num, piError, recordContextWindow, recordFramer, resolveModelSlug, retryFor, str, summarize, usageOf,
+  delay, isObject, kindOf, num, piError, recordContextWindow, recordFramer, resolveModelSlug, retryFor, str, summarize, unsupportedThinkingLevelMessage, usageOf,
 } from "./protocol.mjs";
 import { createPiUiBridge } from "./ui.mjs";
+import { beginCompactionProbe, clearCompactionProbe, compactedUpdate, rememberEntries } from "./compaction.mjs";
 
 export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeTimeoutMs, settleFallbackMs, asyncWakeGraceMs }) {
   // Frames for a run wait until the send response is written, so a fast engine never lets a delta or runDone overtake the
   // response that announces the run.
   const emit = (run, frame) => (run.open ? ctx.send(frame) : run.buffer.push(frame));
-
   const sessionOf = (id) => {
     const session = sessions.get(id);
     if (!session) throw hostError("UnknownSession", "unknown session", "invalid_request");
     return session;
   };
   const runOf = (sendId) => [...sessions.values()].find((s) => s.run?.sendId === sendId);
-
   // ---- wire ---------------------------------------------------------------------------------------------------------
   const failPending = (session, error) => {
     for (const [, p] of session.pending) {
@@ -90,6 +89,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     const run = session.run;
     if (!run || run.done) return;
     run.done = true;
+    clearCompactionProbe(session);
     clearTimeout(run.settleTimer);
     ui.cancelPendingAsks(session, run);
     ui.clearAsyncSubagents(session, run);
@@ -131,6 +131,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     const since = session.leaf;
     try {
       const data = await call(session, { type: "get_entries", ...(since === undefined ? {} : { since }) }, 5_000);
+      rememberEntries(session, data, since !== undefined);
       if (typeof data?.leafId === "string") session.leaf = data.leafId;
       if (since === undefined) return undefined;
       const users = (Array.isArray(data?.entries) ? data.entries : []).filter(isUserEntry);
@@ -138,6 +139,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     } catch (cause) {
       ctx.log({ type: "entriesFailed", message: String(cause?.message ?? cause) });
       session.leaf = undefined;
+      session.branch = undefined;
       return undefined;
     }
   };
@@ -223,9 +225,20 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     if (type === "response") return onResponse(session, event);
     if (type === "extension_ui_request") return ui.onExtensionUi(session, event);
     const run = session.run;
-    if (type === "compaction_start") session.compacting = true;
+    if (type === "compaction_start") {
+      session.compacting = true;
+      if (run?.kind === "prompt") {
+        // Auto compaction may keep current-run entries not yet in the incremental log: snapshot the full branch now.
+        beginCompactionProbe(
+          session,
+          () => call(session, { type: "get_entries" }, 5_000),
+          (cause) => ctx.log({ type: "compactionEntriesFailed", message: String(cause?.message ?? cause) }),
+        );
+      }
+    }
     if (type === "compaction_end") session.compacting = false;
     if (!run) {
+      if (type === "compaction_end") clearCompactionProbe(session);
       // Agent work Pi began on its own (an extension): its tools would run unseen, so the session is stopped (T3).
       if (type === "agent_start") {
         lose(session, new Error("Pi started agent work outside a run."));
@@ -275,9 +288,12 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     }
     // Pi retries a failed provider request itself; a retry that succeeds supersedes the failure.
     if (type === "auto_retry_end") run.failure = event.success === true ? null : (str(event, "finalError") ?? "Pi auto-retry failed.");
+    // Pi committed compactions carry coveredItemsSource: "derived"; coveredItems only when firstKeptEntryId is pinned.
+    const enriched = type === "compaction_end" ? compactedUpdate(session, event) : undefined;
+    if (type === "compaction_end") clearCompactionProbe(session);
     // agent_end repeats the whole conversation (every message already streamed as its own event): it would grow without
     // bound toward the 8 MiB frame limit, so only its type is forwarded.
-    const update = type === "agent_end" ? { type: "agent_end" } : event;
+    const update = type === "agent_end" ? { type: "agent_end" } : (enriched ?? event);
     emit(run, { type: "delta", sendId: run.sendId, update });
     if (type === "agent_end" && run.kind === "prompt") {
       // An older Pi (0.73.1 was observed) has no agent_settled; if none follows, the settle probe still decides whether Pi is idle.
@@ -333,6 +349,8 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     const fromCore = confinement?.env !== undefined;
     const env = {};
     for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) if (typeof value === "string") env[name] = value;
+    const added = mergeOptionEnv(env, request.options?.env, { makeError: hostError });
+    if (added.length > 0) ctx.log({ type: "envAdded", keys: added });
     // The extension's own variables (endpoint file, path, runtime mode); a fork or ephemeral process runs no extension.
     if (!forking && !session.ephemeral) {
       Object.assign(env, launched.extensionEnv);
@@ -445,6 +463,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
       const state = known ?? (await call(session, { type: "get_state" }));
       recordContextWindow(session, state?.model);
       let resetThinking = false;
+      let selectedModel = state?.model;
       if (model !== undefined) {
         const live = `${str(state.model, "provider")}/${str(state.model, "id")}`;
         if (live !== model) {
@@ -456,9 +475,12 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
           if (parsed === null) throw hostError("InvalidModel", `Pi model '${model}' must use provider/model format.`, "invalid_request");
           const selected = await call(session, { type: "set_model", provider: parsed.provider, modelId: parsed.modelId });
           recordContextWindow(session, selected);
+          selectedModel = isObject(selected) ? { provider: parsed.provider, id: parsed.modelId, ...selected } : { provider: parsed.provider, id: parsed.modelId };
           resetThinking = true; // Pi resets thinking to the new model's default (T3)
         }
       }
+      const unsupported = effort === undefined ? undefined : unsupportedThinkingLevelMessage(selectedModel, effort, { models: session.models, requestedModel: model });
+      if (unsupported !== undefined) throw hostError("InvalidEffort", unsupported, "invalid_request");
       if (effort !== undefined && (resetThinking || str(state, "thinkingLevel") !== effort)) await call(session, { type: "set_thinking_level", level: effort });
     }
     if (hasServiceTier) await applyServiceTier(session, serviceTier);

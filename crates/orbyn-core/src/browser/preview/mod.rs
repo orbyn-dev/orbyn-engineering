@@ -7,6 +7,9 @@
 pub mod bridge;
 mod crash;
 mod inspect;
+pub(crate) mod kernel;
+#[cfg(test)]
+mod kernel_tests;
 mod load;
 mod open;
 mod profiles;

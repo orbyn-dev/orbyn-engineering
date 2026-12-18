@@ -44,6 +44,7 @@ const makeEngine = (id: string, name: string): EngineStatus =>
   }) as unknown as EngineStatus;
 
 const claudeCatalog: EngineModels = {
+  favorites: [],
   engine: "claude",
   source: "engine",
   fallback: false,
@@ -81,6 +82,7 @@ const claudeCatalog: EngineModels = {
 };
 
 const codexCatalog: EngineModels = {
+  favorites: [],
   engine: "codex",
   source: "engine",
   fallback: false,
@@ -110,6 +112,7 @@ const codexCatalog: EngineModels = {
 };
 
 const opencodeCatalog: EngineModels = {
+  favorites: [],
   engine: "opencode",
   source: "engine",
   fallback: false,
@@ -128,6 +131,7 @@ const opencodeCatalog: EngineModels = {
 };
 
 const geminiCatalog: EngineModels = {
+  favorites: [],
   engine: "gemini",
   source: "engine",
   fallback: false,

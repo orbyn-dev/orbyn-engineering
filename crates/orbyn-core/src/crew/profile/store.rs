@@ -3,8 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    CREW_MAX_DEPTH, CrewGlobalSettings, EngineModels, EngineStatus, ProjectCrewProfile,
-    ProjectCrewProfileState, SetupProbeProposal,
+    CREW_MAX_DEPTH, CrewGlobalSettings, EXECUTION_POLICY_VERSION, EngineModels, EngineStatus,
+    ProjectCrewProfile, ProjectCrewProfileState, SetupProbeProposal,
 };
 
 use super::models::{ResolvedBotModel, is_authoritative_catalog, resolve_bot_model};
@@ -36,9 +36,10 @@ impl ProjectCrewStore {
         settings: &CrewGlobalSettings,
         actor: &str,
     ) -> Result<CrewGlobalSettings> {
-        validate_global_settings(settings)?;
-        self.store.save_crew_global_settings(settings, actor)?;
-        Ok(settings.clone())
+        let mut normalized = settings.clone();
+        validate_global_settings(&self.store, &mut normalized)?;
+        self.store.save_crew_global_settings(&normalized, actor)?;
+        Ok(normalized)
     }
 
     /// Reads the stored profile or returns a fresh `Unconfigured` profile.
@@ -155,6 +156,11 @@ impl ProjectCrewStore {
                 // including an explicit thread mode that happens to match today's default.
                 proposal.profile.work_mode = current.work_mode;
                 proposal.profile.default_thread_mode = current.default_thread_mode;
+                // Re-probing keeps the pinned or migrated consecutive Chief wake ceiling.
+                proposal.profile.chief_wake_ceiling = current.chief_wake_ceiling;
+                // Re-probing keeps the effective execution policy: continuous stays continuous,
+                // an explicit finite policy stays finite, and a legacy record is pinned finite.
+                proposal.profile.execution_policy = Some(current.effective_execution_policy());
                 let next = proposal.profile.clone();
                 proposal_out = Some(proposal);
                 Ok((next, true))
@@ -213,7 +219,7 @@ impl ProjectCrewStore {
         }
         // Enforce StrictDepthOne.
         profile.max_depth = CREW_MAX_DEPTH;
-        validate_bot_roster(&profile.roster)?;
+        validate_bot_roster(&self.store, &mut profile.roster)?;
 
         if profile.state == ProjectCrewProfileState::Ready
             && !profile.roster.iter().any(|b| b.enabled)
@@ -242,6 +248,46 @@ impl ProjectCrewStore {
 
         self.store
             .update_project_crew_profile(project_id, actor, |current| {
+                // A legacy client that omits `chief_wake_ceiling` keeps the ceiling already
+                // pinned on the stored profile; supplying one replaces it and must be positive.
+                // Zero is never a sentinel.
+                profile.chief_wake_ceiling = match profile.chief_wake_ceiling {
+                    None => current.chief_wake_ceiling,
+                    Some(0) => {
+                        return Err(CoreError::Invalid(
+                            "chief_wake_ceiling must be at least 1".into(),
+                        ));
+                    }
+                    Some(value) => Some(value),
+                };
+                // A supplied execution policy must be one this build understands: version 1 with
+                // a known finite/continuous mode. Unknown versions or modes are refused on save
+                // rather than silently treated as finite or continuous. A legacy client that
+                // omits the field keeps the stored policy (legacy reads are finite; explicit
+                // finite or continuous stay, and a stored future/unknown policy stays as stored
+                // for newer builds); a new profile that omits it pins finite v1.
+                if let Some(policy) = &profile.execution_policy {
+                    if policy.version != EXECUTION_POLICY_VERSION {
+                        return Err(CoreError::Invalid(format!(
+                            "execution_policy version {} is not supported (expected {EXECUTION_POLICY_VERSION})",
+                            policy.version
+                        )));
+                    }
+                    if !policy.mode.is_known() {
+                        return Err(CoreError::Invalid(format!(
+                            "execution_policy mode '{}' is not supported (expected finite or continuous)",
+                            policy.mode.label()
+                        )));
+                    }
+                }
+                if profile.execution_policy.is_none() {
+                    profile.execution_policy = Some(
+                        current
+                            .execution_policy
+                            .clone()
+                            .unwrap_or_else(|| current.effective_execution_policy()),
+                    );
+                }
                 // Reject forbidden transitions like Unconfigured -> Stale or Proposed -> Stale.
                 if profile.state != current.state
                     && !matches!(

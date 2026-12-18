@@ -76,6 +76,8 @@ fn args(spec: &ApprovalSpec, dir: &Path) -> Result<Vec<OsString>> {
     {
         return Err(refused());
     }
+    // A prompt modifier is prompt text, not a native effort setting; never remap or inject it.
+    super::args::check_effort(spec.effort.as_deref())?;
     let settings = dir.join("settings.json");
     let mcp = dir.join("mcp.json");
     let mut config = json!({ "disableAllHooks": true });

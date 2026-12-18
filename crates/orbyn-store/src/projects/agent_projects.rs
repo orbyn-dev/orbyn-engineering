@@ -178,13 +178,20 @@ impl Store {
                     "A thread in another project depends on this project.".into(),
                 ));
             }
+            // The threads stay, archived under the project's name; stale v2 Crew selections are
+            // pruned in the same transaction and counted in the removal audit row.
+            let (_removed_threads, selections_pruned) =
+                crate::tombstone_project(tx, appended, &project)?;
             insert_audit(
                 tx,
                 &agent_audit(scope, "project.remove", &project.path,
-                    json!({ "project_id": id, "thread_count": threads.len(), "files_removed": false })),
+                    json!({
+                        "project_id": id,
+                        "thread_count": threads.len(),
+                        "files_removed": false,
+                        "crew_selections_pruned": selections_pruned,
+                    })),
             )?;
-            // The threads stay, archived under the project's name.
-            crate::tombstone_project(tx, appended, &project)?;
             Ok(threads)
         })?;
         Ok(deleted)
@@ -393,6 +400,7 @@ mod tests {
         let detail: serde_json::Value = serde_json::from_str(&detail).unwrap();
         assert_eq!(detail["files_removed"], false);
         assert_eq!(detail["thread_count"], 2);
+        assert_eq!(detail["crew_selections_pruned"], 0);
     }
 
     #[test]

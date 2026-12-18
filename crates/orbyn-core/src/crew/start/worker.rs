@@ -9,6 +9,7 @@ use crate::app::Core;
 use crate::crew::channel_runner::TeamReviewCheckout;
 use crate::crew::guard::{refuse_leak, refuse_secret};
 use crate::crew::leases::internal;
+use crate::crew::profile::protocol_selection::ProtocolChoice;
 use crate::crew::tool::invalid;
 use crate::crew::{index_flags, protect};
 
@@ -32,6 +33,7 @@ impl Core {
         correction_subject: Option<&str>,
         team: Option<&TeamReviewCheckout>,
         protected: &[CrewPathPattern],
+        protocol: Option<&ProtocolChoice>,
     ) -> Result<Value, CrewError> {
         // Before anything is started: a worker that cannot be restricted is refused; the task
         // shows the reason in the "refused by the app" item.
@@ -40,27 +42,61 @@ impl Core {
             Some(text) => text,
             None => self.worker_prompt(&lead.project_id, brief, member, lessons)?,
         };
-        let model = decision.model.as_str().to_owned();
-        // The router decides medium; an engine that offers no effort setting runs without one.
-        let mut wanted = ModelSelection {
-            model: Some(model.clone()),
-            effort: Some("medium".to_owned()),
-            options: Default::default(),
+        // A protocol start's v2 selection is authoritative: its model, effort and options are
+        // sent as saved and an unoffered value is refused, never dropped or replaced. Without
+        // one, the router's model fills the worker tier with medium effort when the engine offers
+        // an effort setting.
+        let (model, effort, options) = match protocol {
+            Some(choice) => {
+                let wanted = ModelSelection {
+                    model: choice.model.clone(),
+                    effort: choice.effort.clone(),
+                    options: choice.options.clone(),
+                };
+                if let Err(error) = self
+                    .engines
+                    .check_selection(decision.engine.as_str(), &wanted)
+                {
+                    return Err(CrewError::new(
+                        ErrorCode::InvalidObject,
+                        format!(
+                            "The saved Crew selection for '{}' cannot run: {}",
+                            choice.bot_name,
+                            error.public_message()
+                        ),
+                    ));
+                }
+                (
+                    choice.model.clone(),
+                    Some(choice.effort.clone().unwrap_or_default()),
+                    choice.options.clone(),
+                )
+            }
+            None => {
+                let model = decision.model.as_str().to_owned();
+                let mut wanted = ModelSelection {
+                    model: Some(model.clone()),
+                    effort: Some("medium".to_owned()),
+                    options: Default::default(),
+                };
+                if self
+                    .engines
+                    .check_selection(decision.engine.as_str(), &wanted)
+                    .is_err()
+                {
+                    wanted.effort = None;
+                }
+                (Some(model), wanted.effort, Default::default())
+            }
         };
-        if self
-            .engines
-            .check_selection(decision.engine.as_str(), &wanted)
-            .is_err()
-        {
-            wanted.effort = None;
-        }
         let task = DelegateTask {
             prompt,
             title: Some(format!("Crew {member}")),
             engine: Some(decision.engine.as_str().to_owned()),
-            model: Some(model),
-            effort: wanted.effort,
-            options: Default::default(),
+            model,
+            effort,
+            options,
+            skill_profile: None,
         };
         // Issue #436: a brief that writes gets a worktree of its own, made before the worker's
         // thread so a change in the lead's checkout is not the worker's. A read-only brief keeps

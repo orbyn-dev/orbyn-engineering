@@ -24,8 +24,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use orbyn_contracts::{
-    AuthState, EngineCapabilities, EngineFeedbackReceipt, EngineFeedbackRequest, EngineTier,
-    ProviderInstance, SkillDelivery,
+    EngineCapabilities, EngineFeedbackReceipt, EngineFeedbackRequest, EngineTier, ProviderInstance,
+    SkillDelivery,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -34,19 +34,22 @@ use tokio_util::sync::CancellationToken;
 use super::pipes::{spawn_engine_confined, track_worker_tree};
 use super::worker_identity::{with_identity, worker_env};
 use super::{
-    EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, ModelCatalog,
-    RunHandle, RunSpec, UpdatePlan,
+    CompactionRoute, EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe,
+    InstanceEnv, ModelCatalog, RunHandle, RunSpec, UpdatePlan, codex_route,
 };
 use crate::agents::console::{ConsoleCommand, ConsoleSpec};
 use crate::agents::engines::maintenance;
 use crate::agents::engines::probe::probe_cli;
 use crate::error::{CoreError, Result};
 use limits::limit_fields;
+use one_shot::parse_login;
+#[cfg(test)]
+use orbyn_contracts::AuthState;
 pub(crate) use protocol::is_invalid_encrypted_content;
 use protocol::{feedback_params, feedback_receipt};
 use runtime::{
     codex_home_launch_args, materialize_shadow_home, resolve_codex_executable,
-    resolve_shared_codex_home, shadow_home_dir,
+    resolve_shared_codex_home,
 };
 pub use sandbox::console_args;
 use turn::run_protocol;
@@ -116,6 +119,14 @@ pub struct CodexDriver {
     named: Option<(String, String)>,
     data_dir: Option<PathBuf>,
     shadow_home: Option<PathBuf>,
+    /// The named connection's non-secret environment and bound keychain secrets for its
+    /// CLI process. Empty for the base engine; never printed or logged.
+    launch_env: Vec<(String, String)>,
+    /// The named connection's bound keychain secrets; withheld from confined runs.
+    launch_secrets: Vec<(String, String)>,
+    /// The connection's declared `server_url`, when it is the API endpoint this Codex
+    /// process must talk to (`-c openai_base_url=...`). Never an environment-supplied endpoint.
+    base_url: Option<String>,
 }
 
 impl CodexDriver {
@@ -127,6 +138,9 @@ impl CodexDriver {
             named: None,
             data_dir: None,
             shadow_home: None,
+            launch_env: Vec::new(),
+            launch_secrets: Vec::new(),
+            base_url: None,
         }
     }
 
@@ -177,20 +191,20 @@ impl EngineDriver for CodexDriver {
         "codex".into()
     }
 
+    fn compaction_route(&self) -> CompactionRoute {
+        codex_route()
+    }
+
     fn instance(&self, instance: &ProviderInstance) -> Option<Arc<dyn EngineDriver>> {
-        Some(Arc::new(Self {
-            program: instance.program.clone().unwrap_or(self.program.clone()),
-            sandbox: self.sandbox.clone(),
-            named: Some((
-                instance.id.clone(),
-                instance.name.clone().unwrap_or(instance.id.clone()),
-            )),
-            data_dir: self.data_dir.clone(),
-            shadow_home: self
-                .data_dir
-                .as_deref()
-                .map(|dir| shadow_home_dir(dir, &instance.id)),
-        }))
+        self.instance_with_env(instance, InstanceEnv::default())
+    }
+
+    fn instance_with_env(
+        &self,
+        instance: &ProviderInstance,
+        env: InstanceEnv,
+    ) -> Option<Arc<dyn EngineDriver>> {
+        Some(Arc::new(self.named(instance, env)))
     }
 
     fn check_launch_available(&self) -> Result<()> {
@@ -204,8 +218,7 @@ impl EngineDriver for CodexDriver {
         );
         let mut probe = probe_cli(&prog, &["--version"]).await;
         if probe.path.is_some() {
-            let (auth, account) =
-                runtime::probe_login(&prog, self.shadow_home.as_deref(), parse_login).await;
+            let (auth, account) = one_shot::probe_driver_login(self, &prog, parse_login).await;
             probe.auth = Some(auth);
             probe.account = account;
         }
@@ -401,6 +414,11 @@ impl CodexDriver {
             materialize_shadow_home(&resolve_shared_codex_home(), sh)?;
             args.extend(codex_home_launch_args(sh));
         }
+        args.extend(
+            one_shot::codex_endpoint_args(self.base_url.as_deref())
+                .into_iter()
+                .map(OsString::from),
+        );
         let codex_home = confined.or_else(|| {
             spec.confine
                 .is_none()
@@ -427,6 +445,15 @@ impl CodexDriver {
         let mut env = with_identity(&base, &identity);
         env.extend(
             agent
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
+        // The connection's own environment and bound keychain secrets (for example
+        // OPENAI_API_KEY) come last; confined workers withhold every bound secret, and the
+        // declared server URL is the only endpoint this connection's credential may use.
+        let connection_env = self.instance_spawn_env(spec.confine.is_some());
+        env.extend(
+            connection_env
                 .iter()
                 .map(|(name, value)| (name.as_str(), value.as_str())),
         );
@@ -485,16 +512,6 @@ fn confined_home(spec: &RunSpec, codex_workers_allowed: bool) -> Result<Option<&
         ));
     }
     confinement.codex_home().map(Some)
-}
-
-fn parse_login(status: i32, stdout: &str) -> AuthState {
-    if status == 0 && stdout.to_ascii_lowercase().contains("logged in") {
-        AuthState::LoggedIn
-    } else if status != 0 || stdout.to_ascii_lowercase().contains("not logged in") {
-        AuthState::LoggedOut
-    } else {
-        AuthState::Unknown
-    }
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {

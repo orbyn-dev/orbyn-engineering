@@ -63,6 +63,7 @@ it("renders styled Bots rows with BotFace, model sublabel, semantic status pills
           {
             id: "build",
             role: "build",
+            faceStyle: "mochi",
             name: "Builder",
             responsibility: "Build",
             provider: "Codex",
@@ -74,6 +75,7 @@ it("renders styled Bots rows with BotFace, model sublabel, semantic status pills
           {
             id: "review",
             role: "review",
+            faceStyle: "mochi",
             name: "Reviewer",
             responsibility: "Review",
             provider: "DeepSeek",

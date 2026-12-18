@@ -14,37 +14,20 @@ use crate::agents::driver::{
     NativeSessionReplay, RunHandle, RunSpec, UpdatePlan, WarmProcess,
 };
 use crate::error::Result;
-
 #[async_trait]
 impl EngineDriver for HostDriver {
     fn descriptor(&self) -> EngineDescriptor {
-        let mut descriptor = self.inner.descriptor();
-        // The Cursor SDK has no approval request: the one mode is No approvals, whatever the Rust driver offered.
-        if self.pool.family == "cursor" {
-            descriptor.capabilities.permission_modes =
-                vec![orbyn_contracts::PermissionMode::NoApprovals];
-        }
-        // When configured for the CLI path, the wrapped Rust driver runs and owns its capabilities.
-        let cli_path = (self.path)().is_ok_and(|path| path == EnginePath::Cli);
-        if !cli_path {
-            apply_host_family_capabilities(&self.pool.family, &mut descriptor.capabilities);
-        }
-        // Pi reaches Orbyn's MCP tools (skill tools included) through Orbyn's own extension (`pi_extension`).
-        descriptor
+        self.host_descriptor()
     }
-
     fn supports_approval(&self) -> bool {
         self.inner.supports_approval()
     }
-
     fn supports_approval_version(&self, version: Option<&str>) -> bool {
         self.inner.supports_approval_version(version)
     }
-
     fn approval_model(&self, selected: &str, effective: Option<&str>) -> Option<String> {
         self.inner.approval_model(selected, effective)
     }
-
     async fn start_approval(
         &self,
         spec: ApprovalSpec,
@@ -52,7 +35,6 @@ impl EngineDriver for HostDriver {
     ) -> Result<RunHandle> {
         self.inner.start_approval(spec, events).await
     }
-
     fn check_launch_available(&self) -> Result<()> {
         if self.pool.family == "cursor" {
             if self.pool.is_sdk_missing() {
@@ -64,7 +46,6 @@ impl EngineDriver for HostDriver {
         }
         self.inner.check_launch_available()
     }
-
     async fn native_session_capabilities(
         &self,
     ) -> Result<Option<orbyn_contracts::AcpSessionCapabilities>> {
@@ -73,7 +54,6 @@ impl EngineDriver for HostDriver {
         }
         self.inner.native_session_capabilities().await
     }
-
     async fn list_native_sessions(
         &self,
         cwd: &Path,
@@ -86,7 +66,6 @@ impl EngineDriver for HostDriver {
         }
         self.inner.list_native_sessions(cwd, cursor).await
     }
-
     async fn load_native_session(
         &self,
         cwd: &Path,
@@ -99,7 +78,6 @@ impl EngineDriver for HostDriver {
         }
         self.inner.load_native_session(cwd, session_id).await
     }
-
     async fn delete_native_session(&self, cwd: &Path, session_id: &str) -> Result<()> {
         if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
             return Err(CoreError::Unsupported(
@@ -108,7 +86,6 @@ impl EngineDriver for HostDriver {
         }
         self.inner.delete_native_session(cwd, session_id).await
     }
-
     async fn probe(&self) -> EngineProbe {
         self.probe_with_cursor_key(self.has_cursor_key()).await
     }
@@ -117,18 +94,34 @@ impl EngineDriver for HostDriver {
         self.inner.family()
     }
 
+    fn compaction_route(&self) -> CompactionRoute {
+        self.host_compaction_route()
+    }
+
     fn instance(
         &self,
         instance: &orbyn_contracts::ProviderInstance,
     ) -> Option<Arc<dyn EngineDriver>> {
-        if self.pool.family == "cursor" {
-            return Some(self.cursor_instance(instance));
+        self.instance_with_env(instance, self.instance_env.clone())
+    }
+
+    fn instance_with_env(
+        &self,
+        instance: &orbyn_contracts::ProviderInstance,
+        env: InstanceEnv,
+    ) -> Option<Arc<dyn EngineDriver>> {
+        match self.pool.family.as_str() {
+            "cursor" => return Some(self.cursor_instance_with_env(instance, env)),
+            "pi" | "muse" | "opencode" => {
+                return Some(self.hosted_family_instance(&self.pool.family, instance, env));
+            }
+            _ => {}
         }
-        let inner = self.inner.instance(instance)?;
+        let inner = self.inner.instance_with_env(instance, env.clone())?;
         if self.pool.family == "claude" {
-            return Some(self.claude_instance(inner, instance));
+            return Some(self.claude_instance_with_env(inner, instance, env));
         }
-        // Non-Claude named instances keep the Rust driver: the host is one process per family.
+        // Other named instances keep the Rust driver: the host is one process per family.
         Some(inner)
     }
 
@@ -139,7 +132,6 @@ impl EngineDriver for HostDriver {
     fn start_dir(&self, root: &Path, checkout: &Path, session: Option<&str>) -> Option<PathBuf> {
         self.inner.start_dir(root, checkout, session)
     }
-
     async fn update_plan(&self, probe: &EngineProbe) -> Option<UpdatePlan> {
         self.inner.update_plan(probe).await
     }
@@ -183,6 +175,10 @@ impl EngineDriver for HostDriver {
             .with_cwd(&spec.cwd);
         // Refused here, before any process: a restriction that cannot be built is no run.
         let confinement = confinement::build(&spec, &family)?;
+        // Claude prompt modifiers are prompt text, not native effort settings.
+        if family == "claude" {
+            crate::agents::driver::claude::args::check_effort(spec.effort.as_deref())?;
+        }
         let claude_path = self.engine_path()?;
         let connection = self
             .pool
@@ -217,9 +213,9 @@ impl EngineDriver for HostDriver {
         let options = match family.as_str() {
             "claude" => self.claude_options(&spec, claude_path.as_deref(), &engine),
             "cursor" => self.cursor_open_options(&spec),
-            "muse" => options::muse(&spec),
-            "opencode" => options::opencode(&spec),
-            "pi" => options::pi(&spec, &self.program, &self.args)?,
+            "muse" => options::muse(&spec, &self.instance_env),
+            "opencode" => options::opencode(&spec, &self.instance_env),
+            "pi" => options::pi(&spec, &self.program, &self.args, &self.instance_env)?,
             "acp" => match self.acp.as_ref() {
                 Some(agent) => options::acp(&spec, agent)?,
                 None => {
@@ -230,10 +226,13 @@ impl EngineDriver for HostDriver {
             },
             _ => json!({}),
         };
-        // Cursor's model and mode are per-send overrides as well as per-agent options; the
-        // host hands them to `agent.send`. Muse takes the effort the same way.
         let send_options = if matches!(family.as_str(), "cursor" | "muse" | "opencode" | "pi") {
-            options.clone()
+            let mut cloned = options.clone();
+            if let Some(obj) = cloned.as_object_mut() {
+                obj.remove("env");
+                obj.remove("serverPassword");
+            }
+            cloned
         } else {
             json!({})
         };
@@ -275,6 +274,7 @@ impl EngineDriver for HostDriver {
                 return Err(error);
             }
         };
+        self.note_opencode_handshake(&family, &opened);
         let open_session = opened
             .get("engineSessionId")
             .and_then(Value::as_str)
@@ -306,7 +306,7 @@ impl EngineDriver for HostDriver {
             thread: spec.thread_id.clone(),
             engine,
             mapper,
-            events,
+            events: super::compaction::watch_hosted(self.acp.as_ref(), events, &spec.cwd),
             cancel: cancel.clone(),
             steering,
             controls,
@@ -347,19 +347,33 @@ impl EngineDriver for HostDriver {
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
-        if self.pool.family == "muse" {
-            return muse_opencode::muse_models(self).await;
+        match self.pool.family.as_str() {
+            "muse" => return muse_opencode::muse_models(self).await,
+            "pi" => return self.pi_models().await,
+            "cursor" => return self.cursor_models().await,
+            _ => {}
         }
-        if self.pool.family == "pi" {
-            return self.pi_models().await;
-        }
-        if self.pool.family == "cursor" {
-            return self.cursor_models().await;
+        if self.pool.family == "opencode"
+            && let Some(catalog) = muse_opencode::opencode_models(self).await.ok().flatten()
+        {
+            return Ok(Some(catalog));
         }
         let Some(agent) = &self.acp else {
             return self.inner.models().await;
         };
         self.acp_models(agent).await
+    }
+
+    /// OpenCode's native family reads its model catalog from the wrapped ACP driver (the same
+    /// `opencode acp` session), so an on-demand variant probe for a selected model delegates there.
+    async fn probe_model_options(
+        &self,
+        model: &str,
+    ) -> Result<Option<orbyn_contracts::ModelOption>> {
+        if self.pool.family == "opencode" {
+            return self.inner.probe_model_options(model).await;
+        }
+        Ok(None)
     }
 
     async fn mcp_app_tool_call(

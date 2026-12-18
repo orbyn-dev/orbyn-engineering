@@ -458,6 +458,19 @@ impl PiMapper {
         if let Some(summary) = summary {
             payload.insert("summary".into(), json!(summary));
         }
+        // R2: the engine-host may derive the affected-history item count from Pi branch entries before
+        // firstKeptEntryId. A committed Pi row always names the derivation source, even when no count
+        // could be resolved; coveredItems is present only when the branch pinned that entry. Pi has no
+        // covered-token field and none is mapped here.
+        if let Some(covered) = result
+            .and_then(|r| r.get("coveredItems"))
+            .and_then(Value::as_u64)
+        {
+            payload.insert("coveredItems".into(), json!(covered));
+        }
+        if let Some(source) = result.and_then(|r| field(r, "coveredItemsSource")) {
+            payload.insert("coveredItemsSource".into(), json!(source));
+        }
         events.push(
             AgUiEvent::Custom {
                 name: "context.compacted".into(),
@@ -467,6 +480,10 @@ impl PiMapper {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "pi_delta_compaction_tests.rs"]
+mod pi_delta_compaction_tests;
 
 #[cfg(test)]
 mod tests {
@@ -709,67 +726,5 @@ mod tests {
             count(&ended, |e| matches!(e, AgUiEvent::TextMessageEnd { .. })),
             1
         );
-    }
-
-    #[test]
-    fn compaction_events_and_context_window_map_cleanly() {
-        let mut mapper = PiMapper::default();
-        let start = mapper.map(&json!({
-            "type": "compaction_start",
-            "reason": "manual"
-        }));
-        assert!(matches!(
-            start.as_slice(),
-            [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
-                if name == "context.compacting" && value["trigger"] == "manual"
-        ));
-
-        let end = mapper.map(&json!({
-            "type": "compaction_end",
-            "reason": "manual",
-            "aborted": false,
-            "result": {
-                "summary": "Kept decisions.",
-                "tokensBefore": 4000,
-                "estimatedTokensAfter": 1200
-            }
-        }));
-        assert!(matches!(
-            end.as_slice(),
-            [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
-                if name == "context.compacted"
-                    && value["trigger"] == "manual"
-                    && value["beforeTokens"] == 4000
-                    && value["afterTokens"] == 1200
-                    && value["summary"] == "Kept decisions."
-        ));
-
-        let failed = mapper.map(&json!({
-            "type": "compaction_end",
-            "reason": "auto",
-            "aborted": true,
-            "errorMessage": "Stopped"
-        }));
-        assert!(matches!(
-            failed.as_slice(),
-            [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
-                if name == "context.compaction_failed"
-                    && value["trigger"] == "auto"
-                    && value["cancelled"] == true
-                    && value["message"] == "Stopped"
-        ));
-
-        mapper.note_result_usage(Some(&json!({
-            "compacted": true,
-            "totalTokens": 1200,
-            "contextWindow": 1_048_576
-        })));
-        let finished = mapper.finish();
-        assert!(matches!(
-            finished.as_slice(),
-            [EngineEvent::Usage(usage)]
-                if usage.total_tokens == Some(1200)
-                    && usage.context_window == Some(1_048_576)
-        ));
     }
 }

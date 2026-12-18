@@ -227,6 +227,7 @@ pub struct ScopedPreferencesResult {
 
 wire! {
 /// US dollars per million tokens.
+#[derive(Default)]
 pub struct ModelPrice {
     pub model: String,
     pub input: f64,
@@ -238,6 +239,39 @@ pub struct ModelPrice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub tier: Option<String>,
+    /// Currency of these rates (ISO 4217), such as `USD` or `EUR`. Absent means `USD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub currency: Option<String>,
+    /// First UTC day (`YYYY-MM-DD`) these rates apply to. Absent applies to every day.
+    /// When several rates match a model and tier, the latest effective date on or before
+    /// the request day applies, so a changed price sheet keeps older days priced at the
+    /// rate that was in force.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effective_from: Option<String>,
+    /// Effective input tokens (uncached input + cache reads + cache writes) in one request
+    /// above which the long-context rates below apply to that request. Absent disables the
+    /// long-context rule. Aggregated history cannot know one request's input, so it is
+    /// priced at the standard rates and labelled as such.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub long_context_threshold: Option<u64>,
+    /// Long-context rate per million tokens; a missing field falls back to the standard
+    /// rate above for that token type. Only used when `long_context_threshold` is set and
+    /// the request exceeds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub long_context_input: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub long_context_output: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub long_context_cache_read: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub long_context_cache_write: Option<f64>,
 }
 }
 

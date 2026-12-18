@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, queryPreferences, updatePreferences } from "../api";
+import { api, ApiFailure, queryPreferences, updatePreferences } from "../api";
 import type { EngineStatus, JsonValue } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
@@ -7,6 +7,8 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton } from "../../../ui/native";
 import { Dialog } from "../../../ui/Dialog";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
+import { clearProviderDraft, useDraftValue } from "./workspace/state/providerDrafts";
+import { Callout } from "./workspace/providerReadinessUi";
 import {
   accentColor,
   formatArgs,
@@ -44,6 +46,8 @@ export interface InstanceStore {
   /** A failure from a change with no dialog of its own, such as the In use switch. */
   error: string | null;
   conflict: boolean;
+  /** Revision of the saved list, for writes that must not overwrite a concurrent change. */
+  revision?: string | null;
   /** Saves the whole list; resolves to null, or the reason it was refused. */
   save(next: JsonValue[]): Promise<string | null>;
   reload(): void;
@@ -81,6 +85,7 @@ export function useProviderInstances(): InstanceStore {
   };
   return {
     raw, instances, disabled, conflict,
+    revision: row?.revision ?? null,
     error: error ?? preferences.error?.message ?? null,
     save,
     reload() { setConflict(false); setError(null); preferences.reload(); },
@@ -156,9 +161,42 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
     envRows: recordToEnvRows(instance.environment),
     projects: instance.projects ?? [],
   };
-  const [draft, setDraft] = useState(first);
+  // An unsent edit to an account's binding or endpoint survives readiness Recheck, Recheck all, model refresh and window
+  // refocus; Cancel/Close (or a successful save) discards the draft.
+  const draftSlot = create ? `instance-draft:new:${instance.driver}:${create.title}` : `instance-draft:${instance.id}`;
+  const [draft, setDraft] = useDraftValue<typeof first>(draftSlot, first);
+  const close = () => { clearProviderDraft(draftSlot); onClose(); };
   const [reason, setReason] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [secretKeys, setSecretKeys] = useState<string[]>([]);
+  const [savedAliases, setSavedAliases] = useState<string[] | null>(null);
+  const [binding, setBinding] = useState<{ oldEndpoint: string; newEndpoint: string; oldHost: string; newHost: string; aliases: string[] } | null>(null);
+  // Saving an endpoint edit waits for the binding read: a credential must never move before Orbyn knows its aliases.
+  // A failed binding read keeps Save blocked (never an empty alias list) and offers an honest retry.
+  const [bindingLoaded, setBindingLoaded] = useState(false);
+  const [bindingError, setBindingError] = useState<string | null>(null);
+  const [bindingAttempt, setBindingAttempt] = useState(0);
+  useEffect(() => {
+    if (create) return;
+    const controller = new AbortController();
+    setBindingLoaded(false);
+    setBindingError(null);
+    api.instanceSecretKeys(instance.id, controller.signal).then(
+      (answer) => { if (!controller.signal.aborted) setSecretKeys(answer.keys); },
+      () => { if (!controller.signal.aborted) setSecretKeys([]); },
+    );
+    // The binding lists every saved credential alias, including a Claude router token; it is authoritative.
+    api.providerInstanceBinding(instance.id, controller.signal).then(
+      (answer) => { if (!controller.signal.aborted) { setSavedAliases(answer.saved_credential_aliases); setBindingError(null); setBindingLoaded(true); } },
+      (cause) => {
+        if (controller.signal.aborted) return;
+        setSavedAliases(null);
+        setBindingLoaded(false);
+        setBindingError(toFailure(cause).message || "Couldn’t read the saved credential binding.");
+      },
+    );
+    return () => controller.abort();
+  }, [create, instance.id, bindingAttempt]);
   const set = (patch: Partial<typeof first>) => { setDraft({ ...draft, ...patch }); setReason(null); };
   const changed = create
     ? true
@@ -186,8 +224,9 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
   const check = useProgramCheck(draft.program);
   const ids = new Set([...engines.map((engine) => engine.id), ...store.instances.map((entry) => entry.id)]);
   const newId = create ? newInstanceId(local ? "acp" : instance.driver, draft.name, ids) : instance.id;
+  const aliasesReady = create !== undefined || bindingLoaded;
   const ready = changed && compactOk && baseUrlOk && envOk && providerFieldsOk && !check.blocks && !store.disabled && !saving && validInstanceId(newId)
-    && (!requiredProgram(instance.driver) || draft.program.trim() !== "") && (!create || draft.name.trim() !== "");
+    && aliasesReady && (!requiredProgram(instance.driver) || draft.program.trim() !== "") && (!create || draft.name.trim() !== "");
   const fields = (): Record<string, JsonValue | undefined> => {
     const parsedLaunchArgs = parseArgs(draft.launchArgs);
     return {
@@ -206,7 +245,7 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
       gcp_location: draft.gcpLocation.trim() || undefined,
     };
   };
-  const submit = async () => {
+  const persist = async () => {
     setSaving(true);
     const next: ProviderInstanceRecord = { ...instance, id: newId, enabled: true };
     const failure = create
@@ -215,13 +254,84 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
     setSaving(false);
     if (failure) { setReason(failure); return; }
     onSaved?.(next);
-    onClose();
+    close();
+  };
+  const parseHost = (url: string) => {
+    try { return new URL(url).hostname; } catch { return url; }
+  };
+  const oldEndpoint = (claudeDriver ? first.baseUrl : first.serverUrl).trim();
+  const newEndpoint = (claudeDriver ? draft.baseUrl : draft.serverUrl).trim();
+  const endpointChanged = !create && oldEndpoint !== newEndpoint;
+  const aliases = savedAliases ?? secretKeys;
+  // Fields other than the endpoint; they are saved before the endpoint moves so a refused rebind never strands them.
+  const otherChanged = !create && (first.name !== draft.name || first.accent !== draft.accent || first.program !== draft.program
+    || first.compact !== draft.compact || first.configDir !== draft.configDir || first.args !== draft.args || first.launchArgs !== draft.launchArgs
+    || first.authMethod !== draft.authMethod || first.gcpProject !== draft.gcpProject || first.gcpLocation !== draft.gcpLocation
+    || !sameEnvRows(first.envRows, draft.envRows) || !sameStringList(first.projects, draft.projects));
+  const fieldsWithoutEndpoint = (): Record<string, JsonValue | undefined> => ({
+    ...fields(),
+    ...(claudeDriver ? { base_url: first.baseUrl.trim() || undefined } : { server_url: first.serverUrl.trim() || undefined }),
+  });
+  /** A stored credential never moves to a changed endpoint silently: bind it explicitly or keep the saved endpoint. */
+  const submit = async () => {
+    // Without the binding read the alias list is unknown; refuse rather than move a credential unconfirmed.
+    if (!aliasesReady) return;
+    if (endpointChanged && aliases.length > 0) {
+      setBinding({ oldEndpoint, newEndpoint, oldHost: parseHost(oldEndpoint), newHost: parseHost(newEndpoint), aliases });
+      return;
+    }
+    await persist();
+  };
+  /** Confirmed binding: the service moves the endpoint and stores the binding; a refusal writes nothing. */
+  const bindAndSave = async () => {
+    if (!binding) return;
+    setSaving(true);
+    setReason(null);
+    try {
+      if (otherChanged) {
+        const failure = await store.save(patchInstance(store.raw, instance.id, fieldsWithoutEndpoint()));
+        if (failure) { setReason(failure); setSaving(false); return; }
+      }
+      const result = await api.setProviderInstanceEndpoint(instance.id, {
+        endpoint: binding.newEndpoint,
+        credential_aliases: binding.aliases,
+        ...(!otherChanged && store.revision ? { expected_revision: store.revision } : {}),
+      });
+      store.reload();
+      onSaved?.(result.instance as unknown as ProviderInstanceRecord);
+      setBinding(null);
+      setSaving(false);
+      close();
+    } catch (failure) {
+      const apiFailure = failure instanceof ApiFailure ? failure : toFailure(failure);
+      setBinding(null);
+      setSaving(false);
+      setReason(apiFailure.code === "endpoint_binding_required"
+        ? "The saved credential was not rebound. The endpoint did not move; rebind every saved credential and try again."
+        : apiFailure.code === "settings_conflict"
+          ? "Settings changed while you edited. Close and reopen this account before saving the endpoint."
+          : apiFailure.message);
+    }
   };
   const pathLabel = local || driver?.tier === "acp" ? "Executable" : "Binary path";
   const colors = draft.accent && !(INSTANCE_COLORS as readonly string[]).includes(draft.accent) ? [...INSTANCE_COLORS, draft.accent] : INSTANCE_COLORS;
   return (
-    <Dialog title={create?.title ?? `Edit ${driver?.name ?? instance.driver}${instance.name ? ` · ${instance.name}` : ""}`} onClose={onClose} busy={saving} className="provider-dialog"
-      footer={<><NativeButton data-dialog-focus onClick={onClose} disabled={saving}>Cancel</NativeButton><NativeButton variant="primary" disabled={!ready} onClick={() => void submit()}>Save</NativeButton></>}>
+    <>
+    <Dialog title={create?.title ?? `Edit ${driver?.name ?? instance.driver}${instance.name ? ` · ${instance.name}` : ""}`} onClose={close} busy={saving} className="provider-dialog"
+      footer={<><NativeButton data-dialog-focus onClick={close} disabled={saving}>Cancel</NativeButton><NativeButton variant="primary" disabled={!ready} onClick={() => void submit()}>Save</NativeButton></>}>
+      {bindingError ? (
+        <Callout
+          title="Couldn’t read the saved credential binding"
+          tone="alert"
+          role="alert"
+          actions={<NativeButton size="sm" onClick={() => setBindingAttempt((value) => value + 1)}>Retry binding read</NativeButton>}
+        >
+          <p>
+            {bindingError} Saving is paused so a saved credential never moves to a new endpoint without the explicit binding
+            confirmation. Retry the binding read, or Cancel.
+          </p>
+        </Callout>
+      ) : null}
       <div className="fld">
         <label htmlFor="instance-name">Display name</label>
         <input id="instance-name" value={draft.name} spellCheck={false} onChange={(event) => set({ name: event.target.value })} />
@@ -298,5 +408,37 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
         disabled={saving}
       />
     </Dialog>
+    {binding ? (
+      <Dialog
+        title={`Send ${binding.aliases.join(", ")} to a new endpoint?`}
+        onClose={() => setBinding(null)}
+        busy={saving}
+        footer={<>
+          <NativeButton data-dialog-focus disabled={saving} onClick={() => { setBinding(null); close(); }}>
+            Cancel · keep {binding.oldHost}
+          </NativeButton>
+          <NativeButton variant="danger" busy={saving} onClick={() => void bindAndSave()}>
+            Bind {binding.aliases.join(", ")} to {binding.newHost}
+          </NativeButton>
+        </>}
+      >
+        <p>
+          The credential <b>{binding.aliases.join(", ")}</b> is bound to {binding.oldHost}. The new endpoint is {binding.newHost}. Orbyn
+          will not send the credential to the new address until you bind it explicitly.
+        </p>
+        <div className="pw-facts">
+          <div className="pw-fact"><small>Saved binding</small><b>{binding.oldEndpoint} · {binding.oldHost}</b></div>
+          <div className="pw-fact"><small>Entered endpoint</small><b>{binding.newEndpoint} · {binding.newHost}</b></div>
+          <div className="pw-fact"><small>Credential alias</small><b>{binding.aliases.join(", ")} · saved for this account</b></div>
+          <div className="pw-fact"><small>Scope</small><b>This account only; other accounts keep their bindings</b></div>
+          <div className="pw-fact"><small>Money spent</small><b>None: binding sends no paid model traffic</b></div>
+        </div>
+        <p>
+          Cancel keeps the saved endpoint {binding.oldHost} and leaves {binding.aliases.join(", ")} untouched. Binding moves the binding
+          explicitly through the service; the next request may then use it. A failed request never falls back to another credential or endpoint.
+        </p>
+      </Dialog>
+    ) : null}
+    </>
   );
 }

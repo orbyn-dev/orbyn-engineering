@@ -39,8 +39,12 @@ import { createFoldersMock } from "../folders.ts";
 import { createKeybindingsMock } from "../keybindings.ts";
 import { createLessonsMock } from "../lessons.ts";
 import { createNeedsYouMock } from "../needsyou.ts";
+import { createCrewNotifyMock } from "../crew/notify.ts";
+import { createWorkflowsMock } from "./routesWorkflows.ts";
+import type { UploadedAttachment } from "../crew/directAttachments.ts";
 import { createOracleMock } from "../oracle.ts";
 import { preferenceCatalog } from "../preferenceCatalog.ts";
+import { createPluginsMock } from "./plugins.ts";
 import { createQuestionsMock } from "../questions.ts";
 import { createReviewControlsMock } from "../reviewControls.ts";
 import { createSecretsMock } from "../secrets.ts";
@@ -74,6 +78,7 @@ export function createMockContext(options: MockOptions = {}) {
     cleanupRunEntries: null as CleanupReport["entries"] | null,
     failStep: null as string | null,
     queued: [] as QueuedMessage[],
+    uploadedAttachments: [] as UploadedAttachment[],
     savedFiles: new Map<string, { content: string; revision: string; count: number }>(),
     tasks: [] as ScheduledTask[],
     cursorSends: 0,
@@ -130,7 +135,7 @@ export function createMockContext(options: MockOptions = {}) {
 
     accountMock: createAccountMock(),
     crewMock: createCrewMock(),
-    crewChannelMock: createCrewChannelMock(),
+    crewChannelMock: null as unknown as ReturnType<typeof createCrewChannelMock>,
     codeModeMock: createCodeModeMock(),
     capacityMock: createCapacityMock(),
     oracleMock: createOracleMock(),
@@ -147,8 +152,11 @@ export function createMockContext(options: MockOptions = {}) {
     foldersMock: createFoldersMock(),
     keybindingsMock: createKeybindingsMock(),
     needsYouMock: createNeedsYouMock(),
+    crewNotifyMock: null as unknown as ReturnType<typeof createCrewNotifyMock>,
+    workflowsMock: null as unknown as ReturnType<typeof createWorkflowsMock>,
     deviceToolsMock: createDeviceToolsMock(),
     semMock: createSemMock(),
+    pluginsMock: createPluginsMock(),
 
     // Wired below after `ctx` exists so closures see live `ctx.projects` / `ctx.threads`.
     explorerRoute: null as unknown as ReturnType<typeof createExplorerMock>,
@@ -347,6 +355,16 @@ export function createMockContext(options: MockOptions = {}) {
     },
   };
 
+  // Wired after ctx exists so the session-view and job-log mock reads see live threads/projects.
+  ctx.crewNotifyMock = createCrewNotifyMock(ctx.needsYouMock);
+  ctx.workflowsMock = createWorkflowsMock(() => ctx.projects.map((project) => project.id));
+  ctx.crewChannelMock = createCrewChannelMock({
+    threads: () => ctx.threads,
+    projects: () => ctx.projects,
+    scenario: () => ctx.scenario,
+    now: () => ctx.now(),
+    attachments: () => ctx.uploadedAttachments,
+  });
   ctx.explorerRoute = createExplorerMock(() => ctx.projects, () => ctx.threads);
   ctx.crewBriefMock = createCrewBriefMock((request, answer) => sessionPlans.assign(ctx.threads, request, answer));
   ctx.proposalsMock = createSkillProposalsMock({

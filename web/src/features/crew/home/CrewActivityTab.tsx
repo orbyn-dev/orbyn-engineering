@@ -1,6 +1,6 @@
 import "./styles/activityReports.css";
 import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
-import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
@@ -11,10 +11,12 @@ import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
 import { useBackground } from "../autopilot/approvals/useBackground";
-import { BotFace, useBotSessionFocus } from "../bot-faces";
+import { BotFace, useBotSessionFocus, type BotReaction } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
 import { StepWatchHistory } from "../stepWatch/StepWatches";
+import { ProjectReturnBriefing } from "../nextgen";
+import { ActivityRecords } from "../nextgen/ActivityRecords";
 import { CrewGoalActivity } from "./CrewGoalActivity";
 import { RunDiagramAction } from "./RunDiagram";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
@@ -28,8 +30,16 @@ import {
   type BuildActivityOptions,
 } from "./crewActivityModel";
 import { PLAIN_STATUS, botStateForPlainStatus } from "./crewFormat";
+import { resolveConfiguredFaceStyle } from "./crewProfileModel";
 import { useCrewProfiles } from "./crewProfileStore";
 import { useCrewActivityData, type CrewActivityData } from "./useCrewActivityData";
+import { ActivityProofRows } from "./proof/ProofRows";
+import type { ProofRow } from "./proof/proofRowsModel";
+import { ActivityRunRows } from "./continuity/ActivityRunRows";
+import { liveBotIdsFromItems, type ActivityRunRow } from "./continuity/activityRunRowsModel";
+import { useActivityRunRows } from "./continuity/useActivityRunRows";
+import { liveHumanStopOf } from "../shared/liveStop";
+import { useProjectProofRows } from "./proof/useProjectProofRows";
 
 export {
   buildActivityItems,
@@ -69,6 +79,10 @@ export interface CrewActivityTabProps {
   onRetryBackground?: () => void;
   initialFilter?: ActivityFilter;
   initialTaskId?: string;
+  /** Test/preview override: rows already built from proofSummary; omit to use the bounded project reads. */
+  proofRows?: readonly ProofRow[];
+  /** Test/preview override for S2 run rows; omit to use the bounded thread reads. */
+  runRows?: readonly ActivityRunRow[];
 }
 
 function readHashTaskId(): string | null {
@@ -151,7 +165,7 @@ function EvidenceButton({ bot }: { bot: ActivityBot }) {
   return (
     <Button small tone="quiet" aria-label={`Open evidence for ${bot.name}`} onClick={() => {
       useBotSessionFocus.getState().focus({
-        id: bot.id, role: bot.botRole, name: bot.name, label: bot.name, threadId: bot.threadId,
+        id: bot.id, role: bot.botRole, ...(bot.faceStyle ? { faceStyle: bot.faceStyle } : {}), name: bot.name, label: bot.name, threadId: bot.threadId,
         parentThreadId: bot.threadId, workerThreadId: bot.workerThreadId,
       });
       navigate({ name: "thread", id: bot.threadId });
@@ -159,12 +173,50 @@ function EvidenceButton({ bot }: { bot: ActivityBot }) {
   );
 }
 
+/**
+ * One quiet failure settle when an Activity row carrying a specific error first appears in this
+ * mounted view. First sample, hidden panes, remounts and repeated polls never replay it; quota
+ * notices keep their own reason so a quota followed by another failure is a distinct event.
+ */
+function useActivityFailureReactions(items: readonly ActivityItem[]): Record<string, BotReaction> {
+  const seen = useRef(new Set<string>());
+  const initialized = useRef(false);
+  const [reactions, setReactions] = useState<Record<string, BotReaction>>({});
+  useEffect(() => {
+    const failures = items.flatMap((item) => {
+      if (!item.errorMessage) return [];
+      const phase = usageLimitCopy(item.errorMessage) ? "quota" : "failure";
+      return [{ key: JSON.stringify([item.id, item.taskId ?? "", phase]), item, phase }];
+    });
+    const remember = () => { for (const failure of failures) seen.current.add(failure.key); };
+    if (document.visibilityState === "hidden" || !initialized.current) {
+      initialized.current = true;
+      remember();
+      setReactions((previous) => (Object.keys(previous).length ? {} : previous));
+      return;
+    }
+    const arrivals: Record<string, BotReaction> = {};
+    for (const failure of failures) {
+      if (seen.current.has(failure.key)) continue;
+      arrivals[failure.item.id] = {
+        kind: "failure",
+        id: JSON.stringify(["activity-failure", failure.item.id, failure.item.taskId ?? ""]),
+        attempt: failure.item.taskId ?? failure.item.threadId ?? undefined,
+        phase: failure.phase,
+      };
+    }
+    remember();
+    setReactions(arrivals);
+  }, [items]);
+  return reactions;
+}
+
 function BotReports({ bots, error }: { bots: ActivityBot[]; error: string | null }) {
   return (
     <div className="ch-assignment-bots">
       {bots.map((bot) => (
         <div key={JSON.stringify([bot.threadId, bot.id])} className="ch-assignment-bot">
-          <BotFace role={bot.botRole} phaseSeed={bot.id} state={botStateForPlainStatus(bot.status)} size={24} animated={false} />
+          <BotFace role={bot.botRole} faceStyle={bot.faceStyle} phaseSeed={bot.id} state={botStateForPlainStatus(bot.status)} size={24} animated={false} />
           <span className="ch-report-copy">
             <strong>{bot.name}</strong> · {PLAIN_STATUS[bot.status].label}
             {bot.summary && bot.summary !== error ? <span className="ch-bot-result">{usageLimitCopy(bot.summary) ?? bot.summary}</span> : null}
@@ -187,6 +239,8 @@ function CrewActivityContent({
   onRetryBackground,
   initialFilter,
   initialTaskId,
+  proofRows: proofRowsProp,
+  runRows: runRowsProp,
 }: Omit<CrewActivityTabProps, "flowCrews" | "activityData"> & {
   flowCrews: ReturnType<typeof useFlowCrews>;
   bgError: ApiFailure | null;
@@ -214,12 +268,43 @@ function CrewActivityContent({
   }, [initialTaskId]);
 
   const remote = useConnection((state) => state.remote);
-  const botAnimations = useCrewProfiles((state) => state.global.botAnimations);
+  const global = useCrewProfiles((state) => state.global);
+  const projectProfile = useCrewProfiles((state) => (project ? state.projects[project.id] : undefined));
+  const botAnimations = global.botAnimations;
+  const reviewerFaceStyle = resolveConfiguredFaceStyle(global, projectProfile, "reviewer");
   const uiAnimations = useUi((state) => state.botAnimations);
   const ops = useWrites((state) => state.ops);
   const animated = uiAnimations && botAnimations !== "off";
 
   const { items, flowTasksError, reload: reloadActivity } = activityData;
+  const { rows: fetchedProofRows } = useProjectProofRows(
+    project?.id ?? null,
+    items,
+    proofRowsProp === undefined && filter === "all" && Boolean(project?.id) && Boolean(project?.is_git) && !remote,
+  );
+  const proofRows = proofRowsProp ?? fetchedProofRows;
+  const runThreadIds = useMemo(
+    () => [...new Set(items.map((item) => item.threadId).filter((value): value is string => Boolean(value)))].slice(0, 4),
+    [items],
+  );
+  const runTitles = useMemo(() => {
+    const next: Record<string, string> = {};
+    for (const item of items) {
+      if (item.threadId && item.title && !next[item.threadId]) next[item.threadId] = item.title;
+    }
+    return next;
+  }, [items]);
+  const runLiveBotIds = useMemo(() => liveBotIdsFromItems(items, liveHumanStopOf), [items]);
+  const fetchedRunRows = useActivityRunRows(
+    project?.id ?? null,
+    runThreadIds,
+    runTitles,
+    runLiveBotIds,
+    activityData.goals,
+    runRowsProp === undefined && filter === "all" && Boolean(project?.id) && Boolean(project?.is_git) && !remote,
+  );
+  const runRows = runRowsProp ?? fetchedRunRows;
+  const failureReactions = useActivityFailureReactions(items);
   const [backgroundAttempt, setBackgroundAttempt] = useState(0);
   const reviewerItems = useMemo(() => items.filter((item) => item.role === "review" || item.bots?.some((bot) => bot.role === "review")), [items]);
   const visibleItems = filter === "reviewer" ? reviewerItems : items;
@@ -273,21 +358,28 @@ function CrewActivityContent({
         <BackgroundActivityReader key={backgroundAttempt} projectId={project.id} onData={onInternalBg} onError={onInternalBgError} />
       ) : null}
 
-      <div className="ch-activity-coverage">
-        <div>
-          <strong role="status">Recent activity{unavailable ? ` · ${unavailable} ${unavailable === 1 ? "source" : "sources"} unavailable` : ""}</strong>
-          <p>Recent project sessions and workspace tasks. Counts cover loaded activity only.</p>
-          {activityData.loading && items.length > 0 && <p role="status">Updating activity. Showing last known results.</p>}
-          {activityData.truncated ? <p>Some older tasks are outside the available history.</p> : null}
+      {unavailable > 0 || activityData.truncated ? (
+        <div className="ch-activity-coverage" role="status">
+          <div>
+            {unavailable > 0 ? (
+              <strong>Recent activity · {unavailable} {unavailable === 1 ? "source" : "sources"} unavailable</strong>
+            ) : null}
+            {activityData.truncated ? <p>Some older tasks are outside the available history.</p> : null}
+          </div>
+          {unavailable > 0 && !partialFailure && !(flowError && !items.length) ? <Button small tone="quiet" onClick={retry}>Retry</Button> : null}
         </div>
-        {unavailable > 0 && !partialFailure && !(flowError && !items.length) ? <Button small tone="quiet" onClick={retry}>Retry</Button> : null}
-      </div>
+      ) : null}
       <div className="ch-filter-bar" role="group" aria-label="Filter activity">
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "all"} onClick={() => pickFilter("all")}>All</button>
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
       </div>
 
-      {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={project.id} project={project.id} />}
+      {project?.trusted && filter === "all" && !remote && (
+        <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} proofRows={proofRows} runRows={runRows} />
+      )}
+      {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={`steps-${project.id}`} project={project.id} />}
+      {filter === "all" && !remote ? <ActivityProofRows rows={proofRows} /> : null}
+      {filter === "all" && !remote && project ? <ActivityRunRows rows={runRows} projectId={project.id} /> : null}
       {filter === "all" && project && (
         <CrewGoalActivity
           projectId={project.id}
@@ -296,23 +388,25 @@ function CrewActivityContent({
         />
       )}
 
-      <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
-        <div className="ch-ledger-head">
-          <BotFace role="reviewer" phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
-          <strong>Reviewer ledger</strong>
-        </div>
-        <div className="ch-ledger-counts">
-          <span className="ch-ledger-stat ch-ledger-tone-ok">Finished {finishedCount}</span>
-          <span className="ch-ledger-stat ch-ledger-tone-no">Blocked {blockedCount}</span>
-          <span className="ch-ledger-stat ch-ledger-tone-am">Needs attention {attentionCount}</span>
-        </div>
-      </section>
+      {filter === "reviewer" || reviewerItems.length > 0 ? (
+        <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
+          <div className="ch-ledger-head">
+            <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
+            <strong>Reviewer ledger</strong>
+          </div>
+          <div className="ch-ledger-counts">
+            <span className="ch-ledger-stat ch-ledger-tone-ok">Finished {finishedCount}</span>
+            <span className="ch-ledger-stat ch-ledger-tone-no">Blocked {blockedCount}</span>
+            <span className="ch-ledger-stat ch-ledger-tone-am">Needs attention {attentionCount}</span>
+          </div>
+        </section>
+      ) : null}
 
       {project?.is_git && (filter === "all" || filter === "reviewer") ? (
         <SemReviewCertificate
           projectId={project.id}
           animated={animated}
-          icon={<BotFace role="reviewer" phaseSeed="reviewer" size={24} halo animated={animated} />}
+          icon={<BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" size={24} halo animated={animated} />}
         />
       ) : null}
 
@@ -344,7 +438,8 @@ function CrewActivityContent({
             const canOpen = Boolean(item.threadId || item.taskId);
             return (
               <article key={item.id} className="ch-pv-row" role="listitem">
-                <BotFace role={item.botRole} phaseSeed={item.bots?.[0]?.id ?? item.botName} state={item.botState} size={28} halo animated={animated && item.active} />
+                <BotFace role={item.botRole} faceStyle={item.faceStyle} phaseSeed={item.bots?.[0]?.id ?? item.botName} state={item.botState} size={28} halo
+                  animated={animated && (item.active || Boolean(failureReactions[item.id]))} reaction={failureReactions[item.id]} />
                 <div className="ch-pv-main">
                   <div className="ch-pv-title">
                     {canOpen ? (
@@ -402,11 +497,18 @@ function CrewActivityContent({
       {activityData.hasMore ? (
         <Button small tone="quiet" disabled={activityData.loading} onClick={activityData.loadOlder}>Load older</Button>
       ) : null}
+      {project?.trusted && filter === "all" && !remote && (
+        <details className="ch-records-disclosure">
+          <summary>Project records</summary>
+          <ActivityRecords key={`activity-${project.id}`} projectId={project.id} />
+        </details>
+      )}
       <CrewTaskDetailDrawer
         taskId={selectedTaskId}
         projectId={project?.id ?? null}
         threadId={selectedItem?.threadId ?? null}
         botRole={selectedItem?.botRole}
+        botFaceStyle={selectedItem?.faceStyle}
         botName={selectedItem?.botName}
         triggerEl={drawerTrigger}
         onClose={closeTaskDetail}

@@ -4,7 +4,8 @@ import type { Thread } from "../../../api/types";
 import { routeHref } from "../../../product/state/route";
 import { LinkButton } from "../../../ui/controls";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
-import { BotFace, useCrewProfiles } from "../../crew";
+import type { CrewPolicyRead } from "../../../generated/CrewPolicyRead";
+import { BotFace, DEFAULT_BOT_FACE_STYLE, useCrewFlag, useCrewProfiles } from "../../crew";
 import {
   botDotClassOf,
   botFaceRoleOf,
@@ -17,7 +18,10 @@ import { useConnectionKind } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useStripHandoff } from "./useStripHandoff";
 import type { LiveHandoff } from "./liveHandoff";
+import { useSessionReactions } from "./session/sessionMotion";
+import { useThreadSessionView } from "./session/useThreadSessionView";
 import { workerSummary } from "./delegation/workerSummary";
+import { RunStateCard, type WorkerRunRead } from "./continuity/RunStateCard";
 import "./crewThread.css";
 
 export function CrewGoalLink({ thread, state }: { thread: Thread; state: string }) {
@@ -36,29 +40,49 @@ export function CrewGoalLink({ thread, state }: { thread: Thread; state: string 
 /** One live disclosure. Expanded participants open their existing session in the side panel. */
 export function ThreadDelegationCard({
   bots,
+  threadId,
   worktreeByBotId,
   handoff,
   selectedBotId,
   onSelectBot,
   onStopAll,
+  onStopBot,
+  onContinueBot,
+  policy,
+  goalState,
 }: {
   bots: readonly DelegatedBotSummary[];
+  /** The parent thread; when given, session-view transitions drive row reactions (attempt/question/failure/verified ids). */
+  threadId?: string;
   handoff?: LiveHandoff;
   selectedBotId?: string | null;
   worktreeByBotId?: Readonly<Record<string, string | null | undefined>>;
   onSelectBot: (botId: string) => void;
   onStopAll?: () => Promise<unknown> | void;
+  onStopBot?: (botId: string) => Promise<unknown> | void;
+  onContinueBot?: (worker: WorkerRunRead) => void;
+  /** P0 A thread policy when the bots read answered; the session view policy is the fallback. */
+  policy?: CrewPolicyRead | null;
+  /** Goal state for the turn-budget card's goal-stays-Active copy. */
+  goalState?: string | null;
 }) {
   const id = useId();
   const [expanded, setExpanded] = useState(false);
   const [stoppingAll, setStoppingAll] = useState(false);
   const [stopFailed, setStopFailed] = useState(false);
+  const crewPreview = useCrewFlag();
   const profileMotion = useCrewProfiles((state) => state.global.botAnimations !== "off");
   const uiMotion = useUi((state) => state.botAnimations && state.botAnimMode !== "off");
   const offline = useConnectionKind();
   const animated = profileMotion && uiMotion && !offline;
   const { workers, primary, label, waiting, live } = workerSummary(bots);
   const { root, reaction } = useStripHandoff(bots, handoff, animated && expanded);
+  // Refresh the session view when a bot state changes so attempt/question/failure ids arrive promptly.
+  const sessionToken = bots.map((bot) => bot.bot_id + ":" + bot.state + ":" + (bot.active_task_id ?? "")).join("|");
+  // Only Crew threads with bots read the session view; an ordinary thread never polls a Crew route.
+  const sessionRead = useThreadSessionView(crewPreview && bots.length > 0 && threadId ? threadId : "", sessionToken);
+  const sessionReactions = useSessionReactions(threadId ?? "", sessionRead.view);
+  const openPanelTab = useUi((state) => state.openPanelTab);
   if (!primary) return null;
 
   const handleStopAll = async () => {
@@ -78,12 +102,23 @@ export function ThreadDelegationCard({
     ? primary.bot_name + " · " + (action?.label || botStatusLabelOf(primary))
     : primary.bot_name;
   return (
+    <>
+    <RunStateCard
+      policy={policy ?? sessionRead.view?.policy ?? null}
+      workers={sessionRead.view?.workers ?? []}
+      goalState={goalState}
+      live={live > 0}
+      onContinue={onContinueBot ?? ((worker) => { if (worker.bot_id) onSelectBot(worker.bot_id); })}
+      onStop={onStopBot ? (worker) => { if (worker.bot_id) void onStopBot(worker.bot_id); } : undefined}
+      onReviewChanges={() => openPanelTab("diff")}
+    />
     <div className="crew-delcard" role="region" aria-label="Delegated bots">
       <div className="crew-delhead">
         <button type="button" className="crew-disclosure" aria-expanded={expanded} aria-controls={id}
           aria-label={headline + " · " + label} onClick={() => setExpanded(!expanded)}>
-          <BotFace role={botFaceRoleOf(primary.role, primary.bot_id)} state={botFaceStateOf(primary)}
-            size={28} halo phaseSeed={primary.bot_id} animated={animated && !expanded} activity={action?.kind} />
+          <BotFace role={botFaceRoleOf(primary.role, primary.bot_id)} faceStyle={primary.face_style ?? DEFAULT_BOT_FACE_STYLE} state={botFaceStateOf(primary)}
+            size={28} halo phaseSeed={primary.bot_id} animated={animated && !expanded} activity={action?.kind}
+            reaction={sessionReactions[primary.bot_id]} />
           <span className="crew-delhead-title">{headline}</span>
           <span className="crew-run-counts" role="status" aria-atomic="true">{label}</span>
           <ChevronRight size={14} aria-hidden />
@@ -103,7 +138,7 @@ export function ThreadDelegationCard({
       {stopFailed && live > 0 ? <p className="field-error" role="alert">Couldn’t stop all bots. Try Stop all again.</p> : null}
       <div id={id} ref={root} hidden={!expanded}>
         {expanded && workers.map((bot) => {
-          const gesture = reaction(bot.bot_id);
+          const gesture = reaction(bot.bot_id) ?? sessionReactions[bot.bot_id];
           const selected = bot.bot_id === selectedBotId;
           const active = bot.active_tool_calls?.find((tool) => tool.running);
           const detail = botFaceStateOf(bot) === "working" ? active?.label : !isDelegatedBotLive(bot) ? bot.last_summary : null;
@@ -135,7 +170,7 @@ export function ThreadDelegationCard({
               data-bot-strip-id={bot.bot_id}
               onClick={() => onSelectBot(bot.bot_id)}
             >
-              <BotFace role={role} state={state} size={28} halo phaseSeed={bot.bot_id}
+              <BotFace role={role} faceStyle={bot.face_style ?? DEFAULT_BOT_FACE_STYLE} state={state} size={28} halo phaseSeed={bot.bot_id}
                 reaction={gesture} activity={active?.kind}
                 animated={animated && (Boolean(gesture) || (selectedBotId ?? primary.bot_id) === bot.bot_id)} />
               <span className="crew-delrow-name">{bot.bot_name}</span>
@@ -150,5 +185,6 @@ export function ThreadDelegationCard({
         })}
       </div>
     </div>
+    </>
   );
 }

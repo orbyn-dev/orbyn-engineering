@@ -1,0 +1,114 @@
+/* Deliverables: session panel section and task-detail present affordance (design frame crew-deliverables). */
+
+.crew-dl-summary {
+  color: var(--color-muted);
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+.crew-dl-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.crew-dl-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 6px 0;
+  border-top: 1px solid var(--color-divider);
+  min-width: 0;
+}
+.crew-dl-row:first-child { border-top: 0; }
+.crew-dl-face { flex: none; line-height: 0; padding-top: 1px; }
+.crew-dl-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.crew-dl-head {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.crew-dl-path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-textSoft);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.crew-dl-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  color: var(--color-muted);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+.crew-dl-bot { color: var(--color-textSoft); font-weight: 500; }
+.crew-dl-detail { color: var(--color-textSoft); font-size: 11px; overflow-wrap: anywhere; }
+.crew-dl-digest { color: var(--color-muted); font-size: 10.5px; overflow-wrap: anywhere; }
+.crew-dl-remove { flex: none; }
+.crew-dl-presented {
+  color: var(--color-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.crew-dl-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.crew-dl-error {
+  margin: 2px 0 0;
+  color: var(--color-dangerText);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.crew-dl-note { margin: 4px 0 0; color: var(--color-muted); font-size: 11px; overflow-wrap: anywhere; }
+.crew-dl-task {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  border-top: 1px solid var(--color-divider);
+  padding-top: 6px;
+  margin-top: 2px;
+}
+.crew-dl-task > b { font-size: 12px; font-weight: 600; }
+.crew-dl-group { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.crew-dl-group-label { color: var(--color-muted); font-size: 10.5px; }
+.crew-dl-changed {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.crew-dl-changed-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.crew-dl-changed-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}

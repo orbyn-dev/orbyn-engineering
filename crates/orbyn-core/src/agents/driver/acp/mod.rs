@@ -3,9 +3,12 @@
 //! agent cannot act through Orbyn without asking.
 
 mod antigravity;
+mod bundled;
 mod compact;
+mod efforts;
 mod events;
 mod handshake;
+mod launch_env;
 mod models;
 mod one_shot;
 mod permissions;
@@ -13,6 +16,7 @@ mod replay;
 mod run;
 mod sessions;
 mod sign_in;
+mod spawn;
 
 use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,19 +27,22 @@ use orbyn_contracts::{
     AuthState, CustomEngine, EngineCapabilities, EngineTier, ModelOption, ModelOptionValue,
     SkillDelivery,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
 use super::EngineOutcome;
-use super::pipes::{resolve_engine, spawn_engine_confined, spawn_engine_with, track_worker_tree};
+use super::pipes::{resolve_engine, track_worker_tree};
 use super::rpc::RpcClient;
 use super::worker_identity::worker_env;
 use super::{
-    EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, MCP_SERVER_NAME, ModelCatalog,
-    ProbeDir, RunHandle, RunSpec,
+    CompactionRoute, EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, MCP_SERVER_NAME,
+    ModelCatalog, ProbeDir, RunHandle, RunSpec, acp_route, refuse_static_compact,
 };
+use crate::agents::deepseek::compaction;
 use crate::agents::engines::start_issue::clear_start_issue;
 #[cfg(test)]
 use crate::agents::selection::MODE;
@@ -43,23 +50,25 @@ use crate::error::{CoreError, Result};
 pub(crate) use antigravity::{
     attach_security_warning, host_wire_mode as antigravity_host_wire_mode,
 };
+use efforts::{delete_probe_session, probe_model_options};
 pub(crate) use events::UpdateMapper;
 use handshake::{StartFailure, StartNotes, note_start_failure, open_raw};
 #[cfg(test)]
 use handshake::{servers_for, servers_for_family};
-use models::{delete_probe_session, parse_models, parse_session_options, probe_model_options};
+use models::{parse_models, parse_session_options};
 use run::{ProtocolRunContext, run_protocol};
 #[cfg(test)]
 use run::{about_session, error_outcome, resolve_denied_outcome};
 use sign_in::SignInSlot;
 pub use sign_in::known_sign_in;
+use spawn::spawn_confined_for;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// ACP's JSON-RPC code for a call the agent serves only after a sign-in.
 const AUTH_REQUIRED: i64 = -32000;
 /// How many models one probe tries, and how long it may take over them.
 const MAX_PROBED_MODELS: usize = 24;
-const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -74,6 +83,8 @@ pub struct AcpDriver {
     engine: CustomEngine,
     env: &'static [(&'static str, &'static str)],
     launch_env: Vec<(String, String)>,
+    /// Bound keychain secrets for this connection; withheld from confined runs.
+    launch_secrets: Vec<(String, String)>,
     secret_source: Option<crate::agents::driver::host::SecretSource>,
     /// False for an agent that cannot ask before it edits.
     asks: bool,
@@ -81,6 +92,8 @@ pub struct AcpDriver {
     /// The known engine this one was made from, which names the CLIs it must not start.
     known: Option<&'static crate::agents::engines::known::KnownEngine>,
     advertises_auto: AtomicBool,
+    /// The bundled runtime state for the engine Orbyn ships itself (DeepSeek).
+    bundled: Option<crate::agents::deepseek::runtime::Bundled>,
 }
 
 /// Why `command` must not be started for this engine, when it is another CLI. Every
@@ -113,7 +126,8 @@ pub(crate) fn resolve_agent(
 impl AcpDriver {
     /// The program to start, never another CLI under this engine's name.
     fn resolve(&self) -> Result<crate::host::process::ResolvedCommand> {
-        resolve_agent(&self.engine.target, self.known)
+        self.bundled_resolve()
+            .unwrap_or_else(|| resolve_agent(&self.engine.target, self.known))
     }
 
     fn sign_in_slot(&self) -> SignInSlot {
@@ -134,11 +148,13 @@ impl AcpDriver {
             engine,
             env: &[],
             launch_env: Vec::new(),
+            launch_secrets: Vec::new(),
             secret_source: None,
             asks: true,
             modes: orbyn_contracts::PermissionMode::ALL.to_vec(),
             known: None,
             advertises_auto: AtomicBool::new(false),
+            bundled: None,
         }
     }
 
@@ -151,6 +167,7 @@ impl AcpDriver {
             engine,
             env: known.env,
             launch_env: Vec::new(),
+            launch_secrets: Vec::new(),
             secret_source: None,
             asks: known.asks,
             // An engine that cannot ask before it acts has one mode: no approvals. Supervised and Auto edits
@@ -162,12 +179,8 @@ impl AcpDriver {
             },
             known: Some(known),
             advertises_auto: AtomicBool::new(false),
+            bundled: None,
         }
-    }
-
-    pub(crate) fn with_launch_env(mut self, env: Vec<(String, String)>) -> Self {
-        self.launch_env = env;
-        self
     }
 
     pub(crate) fn with_secret_source(
@@ -176,18 +189,6 @@ impl AcpDriver {
     ) -> Self {
         self.secret_source = Some(source);
         self
-    }
-
-    pub(super) fn base_env(&self) -> Vec<(String, String)> {
-        let mut owned: Vec<(String, String)> = self
-            .env
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        if !self.launch_env.is_empty() {
-            crate::agents::agent_access::merge_env(&mut owned, self.launch_env.clone());
-        }
-        owned
     }
 
     async fn session_op(&self, op: sessions::Operation<'_>) -> Result<sessions::Output> {
@@ -257,14 +258,18 @@ impl AcpDriver {
                 Ordering::Relaxed,
             );
         }
-        let options = parse_session_options(&session);
+        let mut options = parse_session_options(&session, &family);
         let mut models = parse_models(&session);
-        let probing = probe_model_options(&rpc, &id, &session, &options, &mut models);
+        let probing = probe_model_options(&rpc, &id, &session, &options, &mut models, &family);
         if tokio::time::timeout(PROBE_TIMEOUT, probing).await.is_err() {
             tracing::debug!("an agent took too long to list its models' options");
         }
         delete_probe_session(&rpc, &init, &id).await;
-        let mut options = options;
+        if family == "opencode" {
+            // OpenCode's effort option is per-model (the probe keeps only accepted values);
+            // the generic session list would offer values a model refuses.
+            options.retain(|option| option.id != crate::agents::selection::EFFORT);
+        }
         options.extend(self.effort_option());
         Ok(ModelCatalog {
             options,
@@ -404,6 +409,9 @@ impl EngineDriver for AcpDriver {
     }
 
     async fn probe(&self) -> EngineProbe {
+        if let Some(probe) = self.bundled_probe() {
+            return probe;
+        }
         EngineProbe {
             path: crate::host::process::resolve(&self.engine.target).map(|command| command.path),
             auth: Some(AuthState::NotApplicable),
@@ -427,6 +435,10 @@ impl EngineDriver for AcpDriver {
     fn family(&self) -> String {
         self.known
             .map_or_else(|| self.engine.id.clone(), |known| known.id.to_owned())
+    }
+
+    fn compaction_route(&self) -> CompactionRoute {
+        acp_route(self.family().as_str())
     }
 
     fn supports_one_shot(&self) -> bool {
@@ -467,11 +479,20 @@ impl EngineDriver for AcpDriver {
         }
     }
 
+    /// On-demand probe for one model's options (OpenCode variant values) beyond the catalog cap.
+    async fn probe_model_options(
+        &self,
+        model: &str,
+    ) -> Result<Option<orbyn_contracts::ModelOption>> {
+        efforts::probe_model_effort(self, model).await
+    }
+
     async fn start_run(
         &self,
         spec: RunSpec,
         events: mpsc::Sender<EngineEvent>,
     ) -> Result<RunHandle> {
+        refuse_static_compact(&self.compaction_route(), &spec.kind)?;
         let command = self.resolve().map_err(|error| {
             let failure = StartFailure::core(error);
             self.note_start_failure(&failure);
@@ -481,7 +502,7 @@ impl EngineDriver for AcpDriver {
         let identity = spec.crew_task.as_deref().map_or_else(Vec::new, |task| {
             worker_env(task, &self.engine.id, spec.model.as_deref())
         });
-        let mut owned = self.base_env();
+        let mut owned = self.env_for(spec.confine.is_some());
         if !identity.is_empty() {
             crate::agents::agent_access::merge_env(&mut owned, identity);
         }
@@ -520,15 +541,21 @@ impl EngineDriver for AcpDriver {
         })?;
         track_worker_tree(&spec, &process);
         let cancel = CancellationToken::new();
+        // The bundled DeepSeek runtime is launched through its bundled Node executable;
+        // name the entry the person's turn actually runs.
+        let display_path = self
+            .bundled_display_path()
+            .unwrap_or_else(|| command.path.display().to_string());
         let context = ProtocolRunContext {
             slot: self.sign_in_slot(),
-            path: command.path.display().to_string(),
+            path: display_path,
             notes: StartNotes {
                 id: self.engine.id.clone(),
                 name: self.engine.name.clone(),
             },
             family: family.clone(),
         };
+        let events = compaction::watch_bundled(self.bundled.as_ref(), events, &spec.cwd);
         let task = tokio::spawn(antigravity::with_run_context(
             &family,
             mode,
@@ -543,39 +570,8 @@ impl EngineDriver for AcpDriver {
     }
 }
 
-pub(super) fn spawn_confined_for(
-    family: &str,
-    command: &crate::host::process::ResolvedCommand,
-    args: &[OsString],
-    cwd: &std::path::Path,
-    env: &[(&str, &str)],
-    confine: Option<&crate::host::confine::Confinement>,
-    secret_source: Option<&crate::agents::driver::host::SecretSource>,
-) -> Result<super::pipes::EngineProcess> {
-    if antigravity::is_antigravity(family) {
-        antigravity::spawn_confined_with_secret(command, args, cwd, env, confine, secret_source)
-    } else if confine.is_some() {
-        spawn_engine_confined(command, args, cwd, env, confine)
-    } else {
-        spawn_engine_with(command, args, cwd, env)
-    }
-}
-
 #[cfg(test)]
 use handshake::agent_label_for;
-
-/// The MCP servers an `open` over the engine host carries (stdio bridge, else HTTP fallback).
-pub(crate) fn host_mcp_servers(url: Option<&str>, run_dir: &std::path::Path) -> Value {
-    let Some(url) = url else {
-        return json!([]);
-    };
-    if let Some(program) = crate::agents::acp_mcp_bridge::bridge_program()
-        && let Ok(file) = crate::agents::acp_mcp_bridge::write_endpoint(run_dir, url)
-    {
-        return json!([crate::agents::acp_mcp_bridge::stdio_server(&program, &file)]);
-    }
-    json!([{"type":"http","name":MCP_SERVER_NAME,"url":url,"headers":[]}])
-}
 
 /// A `session/request_permission` as the approval gate sees it.
 pub(crate) fn permission_action(input: &Value) -> crate::governance::approvals::ActionAsk {

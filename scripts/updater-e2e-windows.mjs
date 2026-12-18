@@ -13,7 +13,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { smokeAppEnvironment } from "./smoke-app-environment.mjs";
 import {
-  isSignatureRejection, isVersionBindingRejection, latestManifest, namesVersion, serviceVersion, windowsBundle,
+  isSignatureRejection, isVersionBindingRejection, latestManifest, namesVersion, relaunchUserEnv, withRelaunchEnvironment, serviceVersion, windowsBundle,
 } from "./updater-e2e-lib.mjs";
 
 if (process.platform !== "win32" || process.arch !== "x64") {
@@ -83,6 +83,38 @@ function powershell(script) {
     encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
   }).trim();
 }
+
+/** Whether this process already holds the administrator token: GitHub windows-2022 runs so with UAC off. */
+function isElevated() {
+  try {
+    return powershell("([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)").toLowerCase() === "true";
+  } catch {
+    return false;
+  }
+}
+
+/** The user profile's ORBYN_* variables, as a plain object. */
+function readUserOrbyEnv() {
+  const encoded = powershell("$ErrorActionPreference='Stop';$e=[Environment]::GetEnvironmentVariables('User');$o=@{};$e.Keys|Where-Object{$_ -like 'ORBYN_*'}|ForEach-Object{$o[$_]=[string]$e[$_]};[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $o)))");
+  const text = Buffer.from(encoded, "base64").toString("utf8").trim();
+  return JSON.parse(text);
+}
+
+/**
+ * Replaces the user profile's ORBYN_* variables with the supplied map.
+ * An elevated NSIS relaunch uses the user profile environment (CreateProcessWithTokenW with a
+ * NULL environment), so this is how the case hands its sandbox data folder to the restarted app.
+ */
+function replaceUserOrbyEnv(next) {
+  const payload = Buffer.from(JSON.stringify(next), "utf8").toString("base64");
+  const script = "$ErrorActionPreference='Stop';$x=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))|ConvertFrom-Json;$e=[Environment]::GetEnvironmentVariables('User');$e.Keys|Where-Object{$_ -like 'ORBYN_*'}|ForEach-Object{[Environment]::SetEnvironmentVariable($_,$null,'User')};$x.PSObject.Properties|ForEach-Object{[Environment]::SetEnvironmentVariable($_.Name,[string]$_.Value,'User')}";
+  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    input: payload, stdio: ["pipe", "ignore", "ignore"],
+  });
+}
+
+const elevated = isElevated();
+
 function taskkill(pid, force) {
   try {
     execFileSync("taskkill.exe", [...(force ? ["/F"] : []), "/PID", String(pid), ...(force ? ["/T"] : [])], { stdio: "ignore" });
@@ -816,6 +848,15 @@ async function runCase(index, name, scenario) {
   rmSync(sandbox, { recursive: true, force: true });
   mkdirSync(sandbox, { recursive: true });
   const environment = sandboxEnvironment(sandbox);
+  // An elevated NSIS relaunch uses the user profile environment, not this process, so the sandbox
+  // ORBYN_* variables are handed through the user profile for the case and restored below.
+  if (elevated) console.log("Elevated Windows runner: passing this case's sandbox ORBYN_* variables through the user profile for the NSIS relaunch.");
+  const execute = () => runInstalledCase({ sandbox, environment, directory, index, name, scenario });
+  if (!elevated) return execute();
+  return withRelaunchEnvironment(readUserOrbyEnv, replaceUserOrbyEnv, relaunchUserEnv(environment), execute);
+}
+
+async function runInstalledCase({ sandbox, environment, directory, index, name, scenario }) {
   // The directory is known before the install starts, so the finalizer can clean up a case whose
   // installation threw, which never reaches the `run.exe` assignment below.
   const run = { sandbox, environment, directory, exe: null, child: null, tracker: null };

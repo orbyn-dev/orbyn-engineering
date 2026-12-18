@@ -4,7 +4,8 @@ use orbyn_contracts::EngineStartIssueKind;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::models::{enforce_kiro_autopilot, require_offered, select_effort, select_model};
+use super::efforts::select_effort;
+use super::models::{enforce_kiro_autopilot, require_offered, select_model};
 use super::replay::{RestoreFailure, resume_without_replay};
 use super::sessions;
 use super::sign_in::{SignInSlot, known_sign_in};
@@ -268,7 +269,7 @@ pub(super) async fn open_session(
         .filter(|s| !s.is_empty())
         && crate::agents::engines::known::effort_launch(family).is_none()
     {
-        session = select_effort(rpc, &id, &session, family, effort, &spec.options)
+        session = select_effort(rpc, &id, &session, effort, &spec.options)
             .await
             .map_err(|error| StartFailure::core_at(error, "the agent did not accept the effort"))?;
     }

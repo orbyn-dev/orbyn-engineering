@@ -63,6 +63,7 @@ const claudeEngine = {
 } as unknown as EngineStatus;
 
 const kiroCatalog: EngineModels = {
+  favorites: [],
   engine: "kiro",
   source: "engine",
   checked_at: "fixture",

@@ -1,13 +1,15 @@
-import { ArrowUp, Archive, ListPlus, Paperclip, SlidersHorizontal, Square } from "lucide-react";
+import { ArrowUp, Archive, ListPlus, SlidersHorizontal, Square } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 import type { EngineStatus, ModelInfo, PermissionMode, Thread } from "../../../api/types";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import type { StashedPrompt } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
+import { AttachFilesButton } from "./attachments/AttachFilesButton";
 import { ContextMeter } from "./view/ComposerExtras";
 import { ACCESS, EffortTrigger, type AccessView, type useTraitsMenu } from "./chips/ComposerTraits";
 import { toolbarModel } from "./composerConstants";
 import { ModelPickerTrigger } from "./models/ModelPicker";
+import "./composerBar.css";
 
 /** The row under the field: attach, stash, model, effort, access and send or stop. */
 export function ComposerBar({
@@ -23,6 +25,9 @@ export function ComposerBar({
   stashes,
   stashOpen,
   narrowBar,
+  foldCrew = false,
+  showOverflow = narrowBar,
+  overflowOpen = false,
   contextMeter,
   showContext,
   access,
@@ -38,7 +43,9 @@ export function ComposerBar({
   openOverflow,
   pickModel,
   stop,
+  optionalActions,
   snapshotButton,
+  voiceButton,
   modeToggle,
 }: {
   followUp: "Decline and reply" | "Steer" | "Queue";
@@ -53,6 +60,9 @@ export function ComposerBar({
   stashes: StashedPrompt[];
   stashOpen: boolean;
   narrowBar: boolean;
+  foldCrew?: boolean;
+  showOverflow?: boolean;
+  overflowOpen?: boolean;
   contextMeter: boolean;
   showContext: boolean;
   access: PermissionMode;
@@ -68,30 +78,23 @@ export function ComposerBar({
   openOverflow(element: HTMLElement): void;
   pickModel(next: { engine: string; model: string | null }): Promise<void>;
   stop(): Promise<void>;
+  /** Optional bar action contributions rendered after Attach. */
+  optionalActions?: ReactNode;
   /** The Snap Shot button, present only when the shell supports the feature and the setting is on. */
   snapshotButton?: ReactNode;
+  /** The Streaming Voice mic button for Talk to Chief of Staff. */
+  voiceButton?: ReactNode;
   /** Team | Solo reply scope toggle when Crew Preview is active. */
   modeToggle?: ReactNode;
 }) {
   const AccessIcon = ACCESS[access].icon;
   const unmanaged = isUnmanaged(engine);
   return (
-    <div ref={bar} className="composer-bar">
-      <input
-        ref={filePicker}
-        type="file"
-        multiple
-        hidden
-        aria-label="Attach files"
-        onChange={(event) => upload(event.target.files)}
-      />
-      <IconButton
-        label="Attach files"
-        onClick={() => filePicker.current?.click()}
-      >
-        <Paperclip size={16} aria-hidden />
-      </IconButton>
+    <div ref={bar} className="composer-bar" data-fold-crew={foldCrew || undefined}>
+      <AttachFilesButton filePicker={filePicker} onPick={upload} />
+      {optionalActions}
       {snapshotButton}
+      {voiceButton}
       {modeToggle}
       {stashes.length > 0 ? (
         <button
@@ -106,8 +109,13 @@ export function ComposerBar({
       ) : null}
       <span className="composer-spacer" />
       {contextMeter ? <ContextMeter threadId={thread.id} disabled={busy} /> : null}
-      {narrowBar ? (
-        <IconButton label="Composer controls" onClick={(event) => openOverflow(event.currentTarget)}>
+      {showOverflow ? (
+        <IconButton
+          label="Composer controls"
+          aria-haspopup="menu"
+          aria-expanded={overflowOpen}
+          onClick={(event) => openOverflow(event.currentTarget)}
+        >
           <SlidersHorizontal size={16} aria-hidden />
         </IconButton>
       ) : null}

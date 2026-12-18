@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use orbyn_contracts::{CrewGoal, RunState};
+use orbyn_contracts::{CrewGoal, CrewGoalAttempt, RunState};
 use serde::{Deserialize, Serialize};
 
 pub use crate::redact;
@@ -19,8 +19,8 @@ pub use crate::redact;
 pub const MAX_WAKE_SUMMARY_CHARS: usize = 6_000;
 /// Total cap on a consolidated wake prompt (well below the 120,000-char prompt limit).
 pub const MAX_WAKE_PROMPT_CHARS: usize = 24_000;
-/// Fallback consecutive auto-wake cap when a project profile's `turn_budget` is 0 or absent.
-pub const DEFAULT_MAX_CONSECUTIVE_WAKES: u32 = 20;
+/// Fallback consecutive auto-wake cap for a defensive zero ceiling.
+pub const DEFAULT_MAX_CONSECUTIVE_WAKES: u32 = orbyn_contracts::DEFAULT_CHIEF_WAKE_CEILING;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotWakeOutcome {
@@ -43,24 +43,70 @@ pub struct WakeBatch {
     parent_cancelled_or_failed: bool,
 }
 
+/// Readiness of one goal step: whether it can be claimed now (no current attempt, not already
+/// passed, and every prerequisite has a current succeeded attempt) and how many prerequisites
+/// are still unmet. Observation-only view used by the Chief wake observation probe; it does not
+/// schedule, claim or change anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepReadiness {
+    pub step_id: String,
+    pub kind: String,
+    pub ready: bool,
+    pub blocked_by: usize,
+}
+
+fn current_attempt<'a>(goal: &'a CrewGoal, step_id: &str) -> Option<&'a CrewGoalAttempt> {
+    goal.attempts
+        .iter()
+        .find(|a| a.step_id == step_id && a.superseded_at.is_none())
+}
+
+fn dependency_attempt<'a>(goal: &'a CrewGoal, dep: &str) -> Option<&'a CrewGoalAttempt> {
+    goal.attempts
+        .iter()
+        .find(|a| a.step_id == dep && a.state == "succeeded" && a.superseded_at.is_none())
+}
+
+fn step_passed(goal: &CrewGoal, step_id: &str) -> bool {
+    goal.attempts
+        .iter()
+        .any(|a| a.step_id == step_id && a.state == "succeeded" && a.superseded_at.is_none())
+}
+
+/// Per-step readiness in plan order using the same dependency rules as the wake coordinator.
+pub fn step_readiness(goal: &CrewGoal) -> Vec<StepReadiness> {
+    goal.plan
+        .steps
+        .iter()
+        .map(|step| {
+            let blocked_by = step
+                .depends_on
+                .iter()
+                .filter(|dep| dependency_attempt(goal, dep).is_none())
+                .count();
+            StepReadiness {
+                step_id: step.id.clone(),
+                kind: step.kind.clone(),
+                ready: !step_passed(goal, &step.id)
+                    && current_attempt(goal, &step.id).is_none()
+                    && blocked_by == 0,
+                blocked_by,
+            }
+        })
+        .collect()
+}
+
 /// Each newly available work step has one notification owner, even if several
 /// prerequisites succeeded concurrently in different batches. Break timestamp
 /// ties by task ID so re-reading the same evidence always chooses the same owner.
 fn unblocking_tasks(goal: &CrewGoal) -> impl Iterator<Item = &str> {
     goal.plan.steps.iter().filter_map(|step| {
-        if step.kind != "work"
-            || goal
-                .attempts
-                .iter()
-                .any(|a| a.step_id == step.id && a.superseded_at.is_none())
-        {
+        if step.kind != "work" || current_attempt(goal, &step.id).is_some() {
             return None;
         }
         let mut last = None;
         for dep in &step.depends_on {
-            let attempt = goal.attempts.iter().find(|a| {
-                a.step_id == *dep && a.state == "succeeded" && a.superseded_at.is_none()
-            })?;
+            let attempt = dependency_attempt(goal, dep)?;
             last = last.max(Some((attempt.ended_at.as_ref()?, attempt.task_id.as_str())));
         }
         last.map(|(_, task)| task)
@@ -98,6 +144,16 @@ impl ReadyWake {
             .outcomes
             .iter()
             .any(|outcome| goal.attempts.iter().any(|a| a.task_id == outcome.task_id))
+    }
+
+    /// The batch run id this wake belongs to (read-only; used by wake observation).
+    pub fn batch_run_id(&self) -> &str {
+        &self.batch.batch_run_id
+    }
+
+    /// The settled outcomes carried by this wake (read-only; used by wake observation).
+    pub fn outcomes(&self) -> &[BotWakeOutcome] {
+        &self.batch.outcomes
     }
 }
 
@@ -464,6 +520,12 @@ impl ChannelWakeCoordinator {
     }
 
     /// An idle lead follow-up consumes the same project allowance as a settled batch.
+    /// Read-only Order 4 F1 check: is one more automatic wake within the ceiling for this
+    /// thread? Never mutates the counter. A skip must not consume or refund budget.
+    pub fn can_reserve_goal_wake(&self, thread: &str, max: u32) -> bool {
+        self.consecutive_wakes.get(thread).copied().unwrap_or(0) < max
+    }
+
     pub fn reserve_goal_wake(&mut self, thread: &str, max: u32) -> bool {
         let count = self.consecutive_wakes.entry(thread.to_owned()).or_default();
         if *count >= max {

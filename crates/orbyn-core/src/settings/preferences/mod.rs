@@ -104,6 +104,8 @@ const DEFINITIONS: &[Definition] = defs![
     "response_streaming_mode" Kind::OneOf(STREAMING), "paragraph", false;
     "enable_provider_update_checks" Kind::Bool, true, false;
     "continue_threads_after_update" Kind::Bool, true, true;
+    // Order 3 Slice 3: opt-in automatic host-triggered compaction. Default OFF; per project or global.
+    "context_recovery_host_trigger" Kind::Bool, false, true;
     "enable_agent_browser_access" Kind::Bool, true, true;
     "preview_zoom" Kind::Number, 1, false;
     "preview_appearance" Kind::OneOf(&["system", "light", "dark"]), "system", false;
@@ -168,6 +170,10 @@ const DEFINITIONS: &[Definition] = defs![
     "custom_models" Kind::List, [], false;
     "disabled_engines" Kind::List, [], true;
     "provider_instances" Kind::List, [], false;
+    "provider_account_defaults" Kind::Object, {}, false;
+    "provider_role_defaults" Kind::Object, {}, true;
+    "provider_executable_overrides" Kind::Object, {}, false;
+    "provider_model_favorites" Kind::Object, {}, false;
     "crew_digest" Kind::Object, {"time": "17:00"}, false;
     "crew_turn_budget" Kind::Number, 0, false;
     "crew_min_free_gb" Kind::Number, 5, false;
@@ -177,6 +183,9 @@ const DEFINITIONS: &[Definition] = defs![
 
 /// Which path Claude runs take: `sdk` (the engine host, the default) or `cli`. Read at each run's start.
 pub(crate) const CLAUDE_ENGINE_PATH: &str = "claude_engine_path";
+/// Global preference: connection id (base engine or provider instance id) -> executable path.
+/// Service-owned: written only through the executable route after validation and reasoning.
+pub(crate) const EXECUTABLE_OVERRIDES: &str = "provider_executable_overrides";
 
 /// The daily digest's send time (issue #806): a Person route stores it, and the Crew watch reads it.
 pub(crate) const CREW_DIGEST: &str = "crew_digest";
@@ -191,7 +200,14 @@ pub(crate) const CREW_MIN_FREE_GB: &str = "crew_min_free_gb";
 pub(crate) const CREW_BACKTEST_SETTINGS: &str = "crew_backtest_settings";
 
 /// Keys the service writes itself; a client edit names them only through their owner.
-const SERVICE_OWNED: &[&str] = &["default_theme_set_at", CREW_BACKTEST_SETTINGS];
+const SERVICE_OWNED: &[&str] = &[
+    "default_theme_set_at",
+    CREW_BACKTEST_SETTINGS,
+    "provider_account_defaults",
+    "provider_role_defaults",
+    "provider_executable_overrides",
+    "provider_model_favorites",
+];
 
 /// The minutes-apart settings whose field in Settings › General shows a minimum of 1.
 const BACKGROUND_INTERVALS: [&str; 2] = [

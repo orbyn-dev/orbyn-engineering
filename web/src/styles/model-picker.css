@@ -19,11 +19,6 @@
 button.composer-control {
   cursor: pointer;
 }
-.composer-control.composer-chief-selection {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: min(52%, 27rem);
-}
 .composer-control > .provider-logo {
   flex: none;
 }
@@ -523,4 +518,44 @@ button.composer-control:hover:not(:disabled) {
   display: flex;
   height: 100%;
   min-height: 0;
+}
+
+/* Provider readiness rows in the picker (shared /api/engines/{id}/readiness record).
+   Frames: picker-readiness, picker-readiness-recheck, picker-readiness-narrow (designs 92818f75).
+   The Crew setup rows have their own stylesheet beside the component. */
+.model-readiness-list {
+  display: grid;
+  gap: 4px;
+  padding: 0 8px 6px;
+}
+.model-readiness {
+  flex-wrap: wrap;
+  margin: 0;
+}
+.model-readiness .eh-gap-text {
+  flex: 1 1 14rem;
+}
+.model-readiness .eh-gap-end {
+  max-width: 100%;
+}
+.readiness-error {
+  color: var(--color-amberSolid);
+}
+.readiness-spin {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+@media (max-width: 520px) {
+  .model-readiness .eh-gap-text {
+    flex-basis: 100%;
+  }
+  .model-readiness .eh-gap-end {
+    margin-left: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .readiness-spin { animation: none; }
 }

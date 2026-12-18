@@ -5,7 +5,8 @@ import { api } from "../api";
 import { useAsync } from "../../../lib/useAsync";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { useUi } from "../../../product/state/ui";
-import { Button } from "../../../ui/controls";
+import { routeHref } from "../../../product/state/route";
+import { Button, LinkButton } from "../../../ui/controls";
 import { Segmented } from "../../../ui/Segmented";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { BaseDirectoryDialog } from "../projects/BaseDirectoryDialog";
@@ -14,12 +15,11 @@ import { Presence } from "../../../ui/Presence";
 import { DETAIL_ROWS, detailsMenuItems } from "../../../product/ui/details";
 import { DesktopApp } from "./DesktopApp";
 import { QuickLauncherSettingsSection } from "../../launcher";
-import { SnapshotSettingsSection } from "../../snapshot";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { Toggle } from "./parts";
 import { WelcomeStepsRows } from "./WelcomeStepsRows";
-import { BackgroundPauseBlock, BackgroundPauseStatus, useBackgroundPause } from "./BackgroundPauseBlock";
+import { ACTIVITY_PROFILE_DESCRIPTION, BackgroundPauseStatus, useBackgroundPause } from "./BackgroundPauseBlock";
 
 function DetailRowsButton() {
   const hidden = useUi((state) => state.detailsHidden);
@@ -206,7 +206,7 @@ export function GeneralSection() {
         <PreferenceGroups groups={[{ title: "", rows: [{
           key: "background_activity_profile",
           title: settingsLabel("general-activity-profile"),
-          description: "How often the app refreshes data in the background.",
+          description: ACTIVITY_PROFILE_DESCRIPTION,
           segmented: true,
           options: [
             { value: "balanced", label: "Balanced" },
@@ -219,10 +219,13 @@ export function GeneralSection() {
         { key: "crew_turn_budget", title: settingsLabel("general-crew-turn-budget"), description: "Turns each crew may spend. Once spent, no new Crew task starts; running tasks finish. 0 is no budget.",
           render: (value, save, control) => <NumberWithUnit value={value} unit="turns" min={0} label={settingsLabel("general-crew-turn-budget")} save={save} disabled={control.disabled} /> },
         ] }]} />
-        <BackgroundPauseBlock state={background} macos={macos} />
         <DesktopApp />
         <QuickLauncherSettingsSection />
-        <SnapshotSettingsSection />
+        <SettingGroup>
+          <SettingRow title="Snap Shot" description="Instant screen & window capture. Configured in Plugins.">
+            <LinkButton href={routeHref({ name: "plugins", plugin: "snap_shot" })}>Configure in Plugins</LinkButton>
+          </SettingRow>
+        </SettingGroup>
       </AdvancedGroup>
     </>
   );

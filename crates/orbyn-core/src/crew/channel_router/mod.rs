@@ -104,12 +104,16 @@ impl ThreadChannelService {
         match threads.get(thread_id) {
             Some(rec) => ThreadBotsResponse {
                 goal: None,
+                policy: None,
+                goal_status: None,
                 thread_id: thread_id.to_owned(),
                 state: rec.state,
                 bots: rec.sorted_bots(),
             },
             None => ThreadBotsResponse {
                 goal: None,
+                policy: None,
+                goal_status: None,
                 thread_id: thread_id.to_owned(),
                 state: ThreadChannelState::Idle,
                 bots: Vec::new(),
@@ -152,6 +156,8 @@ impl ThreadChannelService {
         }
         ThreadBotsResponse {
             goal: None,
+            policy: None,
+            goal_status: None,
             thread_id: thread_id.to_owned(),
             state: rec.state,
             bots: rec.sorted_bots(),
@@ -222,6 +228,14 @@ impl ThreadChannelService {
         if queued_items.is_empty() {
             return;
         }
+        let global_roster = store
+            .crew_global_settings()
+            .map(|settings| settings.default_roster)
+            .unwrap_or_default();
+        let default_face_style = store
+            .crew_global_settings()
+            .map(|g| g.default_face_style)
+            .unwrap_or_default();
         let mut profiles: HashMap<String, ProjectCrewProfile> = HashMap::new();
         let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
         for item in queued_items {
@@ -234,19 +248,25 @@ impl ThreadChannelService {
             });
             let rec = threads.entry(item.thread_id.clone()).or_default();
             rec.sync_roles_from(profile);
-            let cfg = super::channel_runner::parallel::queued_config(profile, &item)
-                .unwrap_or_else(|| CrewBotConfig {
-                    id: item.bot_id.clone(),
-                    name: item.bot_id.clone(),
-                    role: CrewBotRole::Custom,
-                    face_shape: orbyn_contracts::BotFaceShape::Circle,
-                    face_color: "#64748B".to_owned(),
-                    provider: item.provider.clone().unwrap_or_default(),
-                    model: item.model.clone().unwrap_or_else(|| "default".to_owned()),
-                    effort: item.effort.unwrap_or_default(),
-                    worktree_isolated: item.is_writer,
-                    enabled: true,
-                });
+            let cfg = super::channel_runner::parallel::queued_config_with_global(
+                profile,
+                &global_roster,
+                &item,
+            )
+            .unwrap_or_else(|| CrewBotConfig {
+                id: item.bot_id.clone(),
+                name: item.bot_id.clone(),
+                role: CrewBotRole::Custom,
+                face_shape: orbyn_contracts::BotFaceShape::Circle,
+                face_style: default_face_style,
+                face_color: "#64748B".to_owned(),
+                provider: item.provider.clone().unwrap_or_default(),
+                model: item.model.clone().unwrap_or_else(|| "default".to_owned()),
+                effort: item.effort.unwrap_or_default(),
+                worktree_isolated: item.is_writer,
+                enabled: true,
+                skill_profile: None,
+            });
             let builder_root = is_builder_writer(&cfg);
             if !rec.tasks.iter().any(|t| t.task_id == item.task_id) {
                 rec.tasks.push(TrackedTask {

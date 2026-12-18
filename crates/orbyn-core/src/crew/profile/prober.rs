@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use orbyn_contracts::{
-    BotEffort, BotFaceShape, CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewGlobalSettings,
-    CrewWorkMode, EngineModels, EngineStatus, ProjectCrewProfile, ProjectCrewProfileState,
-    SetupProbeProposal,
+    BotEffort, BotFaceShape, CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewExecutionPolicy,
+    CrewGlobalSettings, CrewWorkMode, DEFAULT_CHIEF_WAKE_CEILING, EngineModels, EngineStatus,
+    ProjectCrewProfile, ProjectCrewProfileState, SetupProbeProposal,
 };
 use serde_json::Value;
 
@@ -201,6 +201,7 @@ impl SetupProber {
                         name: "Builder".to_owned(),
                         role: CrewBotRole::Builder,
                         face_shape: BotFaceShape::Squircle,
+                        face_style: defaults.default_face_style,
                         face_color: "#4F8EF7".to_owned(),
                         provider: writer_provider.id.clone(),
                         model: writer_model.clone(),
@@ -211,12 +212,14 @@ impl SetupProber {
                         ),
                         worktree_isolated: true,
                         enabled: true,
+                        skill_profile: None,
                     },
                     CrewBotConfig {
                         id: "reviewer".to_owned(),
                         name: "Reviewer".to_owned(),
                         role: CrewBotRole::Reviewer,
                         face_shape: BotFaceShape::Hex,
+                        face_style: defaults.default_face_style,
                         face_color: "#22C55E".to_owned(),
                         provider: reviewer_provider.id.clone(),
                         model: reviewer_model.clone(),
@@ -227,12 +230,14 @@ impl SetupProber {
                         ),
                         worktree_isolated: false,
                         enabled: true,
+                        skill_profile: None,
                     },
                     CrewBotConfig {
                         id: "designer".to_owned(),
                         name: "Designer".to_owned(),
                         role: CrewBotRole::Designer,
                         face_shape: BotFaceShape::Circle,
+                        face_style: defaults.default_face_style,
                         face_color: "#A855F7".to_owned(),
                         provider: writer_provider.id.clone(),
                         model: writer_model.clone(),
@@ -243,6 +248,7 @@ impl SetupProber {
                         ),
                         worktree_isolated: true,
                         enabled: true,
+                        skill_profile: None,
                     },
                 ]
             }
@@ -257,6 +263,8 @@ impl SetupProber {
             roster,
             max_parallel_bots: defaults.max_parallel_bots.max(1),
             turn_budget: defaults.turn_budget.max(1),
+            chief_wake_ceiling: Some(DEFAULT_CHIEF_WAKE_CEILING),
+            execution_policy: Some(CrewExecutionPolicy::default()),
             cleanup_worktrees: defaults.cleanup_worktrees,
             max_depth: CREW_MAX_DEPTH,
             checks: detected_checks.clone(),

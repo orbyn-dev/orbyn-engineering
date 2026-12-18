@@ -15,10 +15,12 @@ import { RepoStart } from "./RepoStart";
 
 const model = (id: string, label: string, isDefault = false) => ({ id, label, description: null, is_default: isDefault, custom: false, options: [] });
 const claudeModels: EngineModels = {
+  favorites: [],
   engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [model("opus", "Opus 5.5", true), model("sonnet", "Sonnet 5.5")],
 };
 const cursorModels: EngineModels = {
+  favorites: [],
   engine: "cursor", source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [model("composer-2", "Composer 2", true)],
 };
@@ -166,7 +168,10 @@ it("uses Chief as the only multi-repository contact and keeps mentions literal",
   await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
   const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
   expect(within(dialog).getByText("Chief of Staff")).toBeVisible();
-  expect(within(dialog).queryByRole("tab", { name: "Team" })).toBeNull();
+  expect(await within(dialog).findByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+  expect(within(dialog).getByRole("tab", { name: "Solo" })).toHaveAttribute("aria-selected", "false");
+  expect(dialog.querySelector("[data-model-trigger]")).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Opus 5.5" })).toBeVisible();
   await user.type(within(dialog).getByRole("textbox", { name: "First message" }), "@Builder fix login");
   await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
 
@@ -176,4 +181,96 @@ it("uses Chief as the only multi-repository contact and keeps mentions literal",
   expect(
     fetchSpy.mock.calls.some(([url]) => String(url).includes("/channel/post")),
   ).toBe(true);
+});
+
+it("forwards effort, options, and conditional default sentinel only on Chief's engine in RepoStart", async () => {
+  const repos = createReposMock();
+  setReposApi(repos);
+  const chiefCrew = {
+    crewEnabled: true,
+    chief: { mode: "team" as const, engine: "claude", model: "opus", effort: "high", options: { service_tier: "priority" } },
+    status: "ready" as const,
+    mode: "team" as const,
+    loading: false,
+    setupBlocked: false,
+    blockedMessage: "",
+    modeToggle: <span />,
+    setupBanner: null,
+    isBlockedFor: () => false,
+    preLaunchBlockReason: () => null,
+    preflightCheck: async () => null,
+    rememberForThread: () => {},
+    routeChannelPost: async () => "admit" as const,
+  };
+
+  const user = userEvent.setup();
+  const { rerender, unmount } = render(
+    <RepoStart
+      project={{ id: "p1", name: "orbyn" }}
+      engines={[claude, cursor]}
+      engine={claude}
+      model={null}
+      effort={null}
+      options={{}}
+      access="supervised"
+      crew={chiefCrew}
+      onModel={vi.fn()}
+      onAccess={vi.fn()}
+    />,
+  );
+  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  let dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
+  await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
+  await waitFor(() => expect(repos.starts).toHaveLength(1));
+  expect(repos.starts[0]).toEqual({ engine: "claude", model: "default", effort: "", permission_mode: "supervised" });
+
+  // Clearing effort while keeping Chief's model still clears Chief's effort when overridden=true.
+  rerender(
+    <RepoStart
+      project={{ id: "p1", name: "orbyn" }}
+      engines={[claude, cursor]}
+      engine={claude}
+      model="opus"
+      effort={null}
+      options={{}}
+      overridden
+      access="supervised"
+      crew={chiefCrew}
+      onModel={vi.fn()}
+      onAccess={vi.fn()}
+    />,
+  );
+  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
+  await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
+  await waitFor(() => expect(repos.starts).toHaveLength(2));
+  expect(repos.starts[1]).toEqual({ engine: "claude", model: "opus", effort: "", permission_mode: "supervised" });
+
+  // Switching off Chief's engine with no explicit model must send model: null (never "default").
+  rerender(
+    <RepoStart
+      project={{ id: "p1", name: "orbyn" }}
+      engines={[claude, cursor]}
+      engine={cursor}
+      model={null}
+      effort="off"
+      options={{ service_tier: "priority" }}
+      access="full_access"
+      crew={chiefCrew}
+      onModel={vi.fn()}
+      onAccess={vi.fn()}
+    />,
+  );
+  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
+  await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
+  await waitFor(() => expect(repos.starts).toHaveLength(3));
+  expect(repos.starts[2]).toEqual({
+    engine: "cursor",
+    model: null,
+    effort: "off",
+    options: { service_tier: "priority" },
+    permission_mode: "full_access",
+  });
+  unmount();
 });

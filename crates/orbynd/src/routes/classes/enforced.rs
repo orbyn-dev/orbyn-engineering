@@ -107,6 +107,14 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/pinned-ref/reset"),
     ("POST", "/api/crew/projects/{id}/worker-provider/set"),
     ("PUT", "/api/crew/settings"),
+    (
+        "PUT",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+    ),
+    (
+        "DELETE",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+    ),
     ("PUT", "/api/crew/projects/{id}/futures"),
     ("POST", "/api/crew/projects/{id}/futures/preview"),
     ("POST", "/api/crew/projects/{id}/futures/{experiment}/start"),
@@ -119,6 +127,47 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/futures/{experiment}/cancel",
     ),
     ("DELETE", "/api/crew/projects/{id}/futures/{experiment}"),
+    ("POST", "/api/crew/projects/{id}/counterexamples/scenarios"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/accept",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/retire",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/run",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/assign",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/verify",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
+    ),
     ("POST", "/api/crew/projects/{id}/decisions"),
     (
         "POST",
@@ -129,13 +178,77 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
     ),
     ("DELETE", "/api/crew/projects/{id}/decisions/{decision_id}"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss",
+    ),
+    ("POST", "/api/crew/projects/{id}/routines"),
+    ("DELETE", "/api/crew/projects/{id}/routines/{routine_id}"),
+    ("DELETE", "/api/crew/projects/{id}/workflows/{workflow_id}"),
+    ("POST", "/api/crew/projects/{id}/maintenance/features"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher",
+    ),
+    ("POST", "/api/crew/projects/{id}/continuity/policy"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/resume",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/abandon",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/continuity/holds/{hold_id}",
+    ),
+    ("POST", "/api/crew/projects/{id}/reality"),
+    ("POST", "/api/crew/projects/{id}/reality/{run_id}/evaluate"),
+    ("POST", "/api/crew/projects/{id}/reality/{run_id}/cancel"),
+    ("POST", "/api/crew/projects/{id}/workspaces/grants"),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/grants/{grant_id}",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}",
+    ),
     ("PUT", "/api/crew/projects/{id}/profile"),
     ("DELETE", "/api/crew/projects/{id}/profile"),
+    (
+        "PUT",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+    ),
     ("POST", "/api/crew/projects/{id}/profile/probe"),
     ("POST", "/api/crew/threads/{id}/channel/post"),
+    ("POST", "/api/crew/threads/{id}/bots/{bot_id}/messages"),
+    (
+        "PATCH",
+        "/api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}",
+    ),
+    (
+        "DELETE",
+        "/api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}",
+    ),
     ("POST", "/api/crew/threads/{id}/bots/{bot_id}/stop"),
     ("POST", "/api/crew/threads/{id}/goal"),
     ("POST", "/api/crew/threads/{id}/goal/start"),
+    ("POST", "/api/crew/threads/{id}/session/deliverables"),
+    ("POST", "/api/crew/threads/{id}/session/deliverables/remove"),
     ("POST", "/api/crew/threads/{id}/stop-all"),
     ("POST", "/api/crew/flow/tasks/{id}/lanes"),
     ("POST", "/api/crew/flow/tasks/{id}/lanes/cancel"),
@@ -188,6 +301,9 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/engines/{id}/native-sessions/delete"),
     ("POST", "/api/engines/{id}/update"),
     ("PUT", "/api/engines/antigravity/config"),
+    ("PUT", "/api/engines/{id}/config"),
+    ("POST", "/api/engines/{id}/config/reset"),
+    ("POST", "/api/engines/{id}/config/restore"),
     ("POST", "/api/engines/antigravity/auth/start"),
     ("POST", "/api/engines/antigravity/auth/submit"),
     ("POST", "/api/engines/antigravity/auth/cancel"),
@@ -227,6 +343,20 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/settings/engine-credentials/{engine}/retry"),
     ("DELETE", "/api/settings/engine-credentials/{engine}/key"),
     ("PUT", "/api/settings/provider-instances/{id}/secrets/{key}"),
+    ("PUT", "/api/settings/provider-instances/{id}/endpoint"),
+    ("POST", "/api/settings/provider-instances/{id}/rebind"),
+    ("PUT", "/api/engines/{id}/behavior"),
+    ("DELETE", "/api/engines/{id}/behavior"),
+    (
+        "PUT",
+        "/api/projects/{project_id}/behavior/role-defaults/{role}",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{project_id}/behavior/role-defaults/{role}",
+    ),
+    ("PUT", "/api/engines/{id}/executable"),
+    ("DELETE", "/api/engines/{id}/executable"),
     (
         "DELETE",
         "/api/settings/provider-instances/{id}/secrets/{key}",
@@ -393,4 +523,12 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/engines/{id}/mcp/{server}/reconnect"),
     ("GET", "/api/engines/{id}/reset-credits"),
     ("POST", "/api/engines/{id}/reset-credits/redeem"),
+    // Plugins, Computer Use, and Streaming Voice configuration and grants.
+    ("PUT", "/api/plugins/{id}"),
+    ("PUT", "/api/computer/config"),
+    ("PUT", "/api/computer/grants"),
+    ("DELETE", "/api/computer/grants/{app_id}"),
+    ("PUT", "/api/voice/config"),
+    ("POST", "/api/voice/start"),
+    ("POST", "/api/voice/stop"),
 ];

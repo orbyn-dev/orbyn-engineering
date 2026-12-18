@@ -7,10 +7,11 @@ use orbyn_contracts::{
     DecisionEvidenceResult, DecisionLifecycleState, DecisionSaveKind, DecisionScopeKind,
     DecisionSourceKind, FuturesChoice, FuturesDecision, FuturesFixture, FuturesOperation,
     FuturesPreview, FuturesStart, PermissionMode, RecordDecisionRequest, SkillReadState,
-    SupersedeDecisionRequest, WorkspaceSetup,
+    SkillSatisfiedState, SupersedeDecisionRequest, WorkspaceSetup,
 };
 use serde_json::json;
 
+use super::phase1b_tests::res_input;
 use super::{DecisionResolutionInput, format_decision_context, resolve_for_task};
 use crate::app::{Core, CoreConfig};
 use crate::crew::fixtures;
@@ -152,6 +153,7 @@ async fn forty_case_seeded_decision_continuity_acceptance_suite() {
                     task_text,
                     owned_paths: paths,
                     current_revision: Some("rev-001"),
+                    ..Default::default()
                 },
                 &mut seen,
             )
@@ -210,6 +212,7 @@ async fn forty_case_seeded_decision_continuity_acceptance_suite() {
                     task_text,
                     owned_paths: paths,
                     current_revision: Some("rev-001"),
+                    ..Default::default()
                 },
                 &mut seen,
             )
@@ -249,12 +252,12 @@ async fn forty_case_seeded_decision_continuity_acceptance_suite() {
         let mut seen = HashSet::new();
         let res = core
             .resolve_decisions_for_task(
-                &DecisionResolutionInput {
-                    project_id: &proj_a.id,
-                    task_text: "Update notifications default",
-                    owned_paths: &[],
-                    current_revision: Some("rev-001"),
-                },
+                &res_input(
+                    &proj_a.id,
+                    "Update notifications default",
+                    &[],
+                    Some("rev-001"),
+                ),
                 &mut seen,
             )
             .unwrap();
@@ -274,12 +277,12 @@ async fn forty_case_seeded_decision_continuity_acceptance_suite() {
         let mut seen = HashSet::new();
         let res = core
             .resolve_decisions_for_task(
-                &DecisionResolutionInput {
-                    project_id: &proj_a.id,
-                    task_text: "Update notifications default",
-                    owned_paths: &[],
-                    current_revision: Some("rev-001"),
-                },
+                &res_input(
+                    &proj_a.id,
+                    "Update notifications default",
+                    &[],
+                    Some("rev-001"),
+                ),
                 &mut seen,
             )
             .unwrap();
@@ -325,12 +328,12 @@ async fn forty_case_seeded_decision_continuity_acceptance_suite() {
         let mut seen = HashSet::new();
         let res = core
             .resolve_decisions_for_task(
-                &DecisionResolutionInput {
-                    project_id: &proj_a.id,
-                    task_text: "Update notifications default",
-                    owned_paths: &[],
-                    current_revision: Some("rev-002"),
-                },
+                &res_input(
+                    &proj_a.id,
+                    "Update notifications default",
+                    &[],
+                    Some("rev-002"),
+                ),
                 &mut seen,
             )
             .unwrap();
@@ -452,12 +455,7 @@ async fn forty_case_seeded_decision_continuity_acceptance_suite() {
         let mut seen = HashSet::new();
         let res = core
             .resolve_decisions_for_task(
-                &DecisionResolutionInput {
-                    project_id: &proj_a.id,
-                    task_text: "Update permissions model",
-                    owned_paths: &[],
-                    current_revision: Some("rev-002"),
-                },
+                &res_input(&proj_a.id, "Update permissions model", &[], Some("rev-002")),
                 &mut seen,
             )
             .unwrap();
@@ -567,12 +565,7 @@ async fn forty_case_seeded_decision_continuity_acceptance_suite() {
         let mut seen = HashSet::new();
         let res = core
             .resolve_decisions_for_task(
-                &DecisionResolutionInput {
-                    project_id: &proj_b.id,
-                    task_text: "Update theme persistence",
-                    owned_paths: &[],
-                    current_revision: Some("rev-002"),
-                },
+                &res_input(&proj_b.id, "Update theme persistence", &[], Some("rev-002")),
                 &mut seen,
             )
             .unwrap();
@@ -586,12 +579,7 @@ async fn forty_case_seeded_decision_continuity_acceptance_suite() {
         let mut seen = HashSet::new();
         let res = core
             .resolve_decisions_for_task(
-                &DecisionResolutionInput {
-                    project_id: &proj_a.id,
-                    task_text: "Update theme persistence",
-                    owned_paths: &[],
-                    current_revision: Some("rev-002"),
-                },
+                &res_input(&proj_a.id, "Update theme persistence", &[], Some("rev-002")),
                 &mut seen,
             )
             .unwrap();
@@ -613,12 +601,12 @@ async fn forty_case_seeded_decision_continuity_acceptance_suite() {
         let mut seen = HashSet::new();
         let res = core
             .resolve_decisions_for_task(
-                &DecisionResolutionInput {
-                    project_id: &proj_a.id,
-                    task_text: "Update notifications default",
-                    owned_paths: &[],
-                    current_revision: Some("rev-003-unchecked"),
-                },
+                &res_input(
+                    &proj_a.id,
+                    "Update notifications default",
+                    &[],
+                    Some("rev-003-unchecked"),
+                ),
                 &mut seen,
             )
             .unwrap();
@@ -637,12 +625,12 @@ async fn forty_case_seeded_decision_continuity_acceptance_suite() {
         let mut seen = HashSet::new();
         let res = core
             .resolve_decisions_for_task(
-                &DecisionResolutionInput {
-                    project_id: &proj_a.id,
-                    task_text: "Change notifications on feature branch",
-                    owned_paths: &[],
-                    current_revision: Some("branch-feature-xyz"),
-                },
+                &res_input(
+                    &proj_a.id,
+                    "Change notifications on feature branch",
+                    &[],
+                    Some("branch-feature-xyz"),
+                ),
                 &mut seen,
             )
             .unwrap();
@@ -662,12 +650,12 @@ async fn forty_case_seeded_decision_continuity_acceptance_suite() {
         let mut seen = HashSet::new();
         let res = core
             .resolve_decisions_for_task(
-                &DecisionResolutionInput {
-                    project_id: &proj_untrusted.id,
-                    task_text: "Update notifications default",
-                    owned_paths: &[],
-                    current_revision: None,
-                },
+                &res_input(
+                    &proj_untrusted.id,
+                    "Update notifications default",
+                    &[],
+                    None,
+                ),
                 &mut seen,
             )
             .unwrap();
@@ -703,24 +691,24 @@ async fn forty_case_seeded_decision_continuity_acceptance_suite() {
         let mut seen = HashSet::new();
         let first_lookup = core
             .resolve_decisions_for_task(
-                &DecisionResolutionInput {
-                    project_id: &proj_a.id,
-                    task_text: "Update notifications default",
-                    owned_paths: &[],
-                    current_revision: Some("rev-002"),
-                },
+                &res_input(
+                    &proj_a.id,
+                    "Update notifications default",
+                    &[],
+                    Some("rev-002"),
+                ),
                 &mut seen,
             )
             .unwrap();
         assert_eq!(first_lookup.matches.len(), 1);
         let second_lookup = core
             .resolve_decisions_for_task(
-                &DecisionResolutionInput {
-                    project_id: &proj_a.id,
-                    task_text: "Update notifications default",
-                    owned_paths: &[],
-                    current_revision: Some("rev-002"),
-                },
+                &res_input(
+                    &proj_a.id,
+                    "Update notifications default",
+                    &[],
+                    Some("rev-002"),
+                ),
                 &mut seen,
             )
             .unwrap();
@@ -792,6 +780,7 @@ fn hundred_record_project_lookup_completes_under_50ms_with_zero_llm_calls() {
         &decisions,
         "Update notifications default behavior",
         &["src/settings/notifications.rs".into()],
+        &[],
         Some("rev-perf"),
         &mut seen,
     );
@@ -936,6 +925,7 @@ async fn mcp_skill_load_records_verified_mcp_with_sha256_and_uncalled_stays_unob
     assert_eq!(reads[0].skill_name, "how");
     assert_eq!(reads[0].skill_revision, expected_sha);
     assert_eq!(reads[0].observed_read_state, SkillReadState::VerifiedMcp);
+    assert_eq!(reads[0].satisfied_state, SkillSatisfiedState::Unknown);
 
     // Check dna::resolve exposes verified_mcp for "how" and unobserved for uncalled skills
     let dna = crate::crew::futures::dna_resolve_for_test(

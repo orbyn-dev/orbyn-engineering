@@ -1,0 +1,136 @@
+import type { VoiceStatus, VoiceTranscriptEvent } from "../../../api/types";
+import { DEFAULT_VOICE_HOTKEY, type VoiceActiveWindow } from "../api/voiceBridge";
+
+export type VoicePhase = "idle" | "listening" | "thinking" | "speaking" | "operating";
+
+export type TranscriptFinalCallback = (text: string, threadId: string | null) => void;
+
+export interface VoiceState {
+  voiceEnabled: boolean;
+  floatingPillEnabled: boolean;
+  hotkey: string;
+  computerUseEnabled: boolean;
+  pillOpen: boolean;
+  phase: VoicePhase;
+  paused: boolean;
+  vadActive: boolean;
+  partialText: string;
+  finalText: string;
+  activeSessionId: string | null;
+  routedByServerSessionId: string | null;
+  includeActiveWindow: boolean;
+  activeWindow: VoiceActiveWindow | null;
+  activeThreadId: string | null;
+  error: string | null;
+  modelReady: boolean;
+  onTranscriptFinal: TranscriptFinalCallback | null;
+
+  bootstrap(threadId?: string): Promise<void>;
+  subscribeStream(): () => void;
+  startListening(threadId?: string): Promise<boolean>;
+  stopListening(opts?: { send?: boolean; onTranscriptFinal?: TranscriptFinalCallback }): Promise<boolean>;
+  toggleRecording(threadId?: string): Promise<boolean>;
+  togglePill(threadId?: string): Promise<boolean>;
+  pause(): Promise<void>;
+  closePill(): Promise<void>;
+  dismissTray(): Promise<void>;
+  toggleIncludeActiveWindow(): void;
+  setActiveWindow(activeWindow: VoiceActiveWindow | null): void;
+  setActiveThreadId(threadId: string | null): void;
+  setPhase(phase: VoicePhase): void;
+  setOnTranscriptFinal(callback: TranscriptFinalCallback | null): void;
+  handleTranscriptEvent(event: VoiceTranscriptEvent): void;
+  handleStatusEvent(status: VoiceStatus): void;
+  reset(): void;
+}
+
+export const INITIAL_VOICE_DATA = {
+  voiceEnabled: true,
+  floatingPillEnabled: true,
+  hotkey: DEFAULT_VOICE_HOTKEY,
+  computerUseEnabled: false,
+  pillOpen: false,
+  phase: "idle" as VoicePhase,
+  paused: false,
+  vadActive: false,
+  partialText: "",
+  finalText: "",
+  activeSessionId: null as string | null,
+  routedByServerSessionId: null as string | null,
+  includeActiveWindow: false,
+  activeWindow: null as VoiceActiveWindow | null,
+  activeThreadId: null as string | null,
+  error: null as string | null,
+  modelReady: true,
+  onTranscriptFinal: null as TranscriptFinalCallback | null,
+};
+
+export function reduceTranscriptEvent(
+  state: VoiceState,
+  event: VoiceTranscriptEvent,
+  onServerRoutedSession: (sessionId: string) => void,
+): VoiceState | Partial<VoiceState> {
+  const incomingSessionId = event.session_id.trim();
+  if (state.activeSessionId && incomingSessionId && incomingSessionId !== state.activeSessionId) {
+    return state;
+  }
+
+  const rawError =
+    (typeof event.error === "string" && event.error.trim()) ||
+    (typeof event.route_error === "string" && event.route_error.trim()) ||
+    "";
+  const runtimeError = rawError.length > 0 ? rawError : null;
+
+  const routedTurnId =
+    typeof event.routed_turn_id === "string" ? event.routed_turn_id.trim() : "";
+  const isServerRouted = event.is_final && routedTurnId.length > 0;
+  const effectiveSessionId = incomingSessionId || state.activeSessionId || null;
+  if (isServerRouted && effectiveSessionId) {
+    onServerRoutedSession(effectiveSessionId);
+  }
+
+  if (!event.is_final) {
+    if (runtimeError) {
+      return {
+        partialText: event.text || state.partialText,
+        vadActive: false,
+        error: runtimeError,
+        phase: state.phase === "listening" ? "idle" : state.phase,
+        activeSessionId: state.phase === "listening" ? null : state.activeSessionId,
+      };
+    }
+    return {
+      partialText: event.text,
+      vadActive: event.vad_active,
+    };
+  }
+
+  return {
+    finalText: runtimeError && !event.text ? state.finalText : event.text,
+    partialText: "",
+    vadActive: false,
+    phase: state.phase === "listening" ? "idle" : state.phase,
+    ...(isServerRouted
+      ? { routedByServerSessionId: effectiveSessionId ?? "__active__" }
+      : {}),
+    ...(runtimeError ? { error: runtimeError } : {}),
+  };
+}
+
+export function reduceStatusEvent(
+  state: VoiceState,
+  status: VoiceStatus,
+): Partial<VoiceState> {
+  let nextPhase = state.phase;
+  if (status.listening && state.phase === "idle" && !state.paused) {
+    nextPhase = "listening";
+  } else if (!status.listening && state.phase === "listening") {
+    nextPhase = "idle";
+  }
+  return {
+    modelReady: status.ready,
+    error: status.error ?? null,
+    phase: nextPhase,
+    vadActive: nextPhase === "listening" ? state.vadActive : false,
+  };
+}

@@ -240,7 +240,10 @@ impl RunManager {
         actor: &str,
     ) -> Result<()> {
         let is_compact = RunKind::parse(&prompt) == RunKind::Compact;
-        let (files, sent) = self.attachment_files(&thread.id, attachments)?;
+        let (mut files, sent) = self.attachment_files(&thread.id, attachments)?;
+        // Direct-message worker launches hand native image paths to their run; queued attachment
+        // ids stay the ordinary path. Images are masked-copy-exempt and keep their stored path.
+        files.extend(self.take_worker_files(&thread.id));
         let title_prompt = prompt.clone();
         let prompt = Self::snapshot_prompt(prompt, &sent);
         // One row per send that carries a Snap Shot. Names and sizes only: what the window
@@ -320,6 +323,7 @@ impl RunManager {
         let task = tokio::spawn({
             let run_id = run.id.clone();
             async move {
+                let recovery_prompt = prompt.clone();
                 let supervised = {
                     let manager = manager.clone();
                     let run_id = run_id.clone();
@@ -342,6 +346,11 @@ impl RunManager {
                 manager.drain(&thread_id);
                 manager.report_to_parent(&thread_id, &run_id);
                 manager.crew_run_ended(&thread_id, &run_id);
+                // Slice 3: bounded host trigger / rejection retry after the run is closed and
+                // drained. Runs directly on the manager; no Core handle or scheduler is needed.
+                manager
+                    .recovery_after_run(&thread_id, &run_id, &recovery_prompt)
+                    .await;
             }
         });
         if let Some(active) = self.lock().get_mut(&run.id) {

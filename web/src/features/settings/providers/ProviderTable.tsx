@@ -1,4 +1,4 @@
-import { ChevronRight, Plus, RefreshCw } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../../../api/client";
 import { listProviders, queryPreferences, updatePreferences } from "../api";
@@ -22,7 +22,7 @@ import { ClaudeCollapsibleRow } from "./ClaudePathRows";
 const KEY = "disabled_engines";
 
 /** Which providers new threads may use here: the list holds the ones turned off. */
-function useProvidersInUse() {
+export function useProvidersInUse() {
   const scope = useSettingsScope();
   const query = scope?.active ? scope.query : {};
   const list = useAsync(JSON.stringify(["in-use", query]), (signal) =>
@@ -316,14 +316,5 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
         </ConfirmDialog>
       ) : null}
     </>
-  );
-}
-
-export function ProviderListActions({ onAdd, onRecheck, checking }: { onAdd(): void; onRecheck(): void; checking: boolean }) {
-  return (
-    <div className="set-tools">
-      <NativeButton size="sm" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} onClick={onAdd}>Add provider</NativeButton>
-      <NativeButton size="sm" busy={checking} icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={onRecheck}>Check again</NativeButton>
-    </div>
   );
 }

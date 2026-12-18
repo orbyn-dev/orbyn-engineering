@@ -1,6 +1,8 @@
 //! Repositories of a project (docs/multi-repo.md). Names follow the T3 Code workspace folder schema (MIT,
 //! 9168ca73d, names only). Every name, path, branch and URL here is untrusted text.
 
+use std::collections::BTreeMap;
+
 use crate::{PermissionMode, PullRequest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -164,6 +166,12 @@ pub struct StartThreadInput {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub branch_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<String, String>>")]
+    pub options: BTreeMap<String, String>,
 }
 }
 

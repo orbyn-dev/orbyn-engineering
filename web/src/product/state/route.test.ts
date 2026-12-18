@@ -11,6 +11,10 @@ describe("routes", () => {
     { name: "memory" },
     { name: "gate" },
     { name: "inspect" },
+    { name: "plugins" },
+    { name: "plugins", plugin: "streaming_voice" },
+    { name: "plugins", plugin: "computer_use" },
+    { name: "plugins", plugin: "mcp:github" },
     { name: "security-review" },
     { name: "security-review", reportId: "rep/1" },
     { name: "security-review", reportId: "rep/1", findingId: "finding/2" },
@@ -292,6 +296,20 @@ describe("routes", () => {
     expect(parseRoute("#/gate/")).toEqual({ name: "gate" });
     expect(parseRoute("#/review-gate")).toEqual({ name: "gate" });
     expect(parseRoute("#/review-gate/")).toEqual({ name: "gate" });
+  });
+
+  it("parses and serializes #/plugins routes and URL-encoded plugin IDs", () => {
+    expect(routeHref({ name: "plugins" })).toBe("#/plugins");
+    expect(routeHref({ name: "plugins", plugin: "streaming_voice" })).toBe("#/plugins/streaming_voice");
+    expect(routeHref({ name: "plugins", plugin: "computer_use" })).toBe("#/plugins/computer_use");
+    expect(routeHref({ name: "plugins", plugin: "mcp:github" })).toBe("#/plugins/mcp%3Agithub");
+
+    expect(parseRoute("#/plugins")).toEqual({ name: "plugins" });
+    expect(parseRoute("#/plugins/")).toEqual({ name: "plugins" });
+    expect(parseRoute("#/plugins/%20%20")).toEqual({ name: "plugins" });
+    expect(parseRoute("#/plugins/streaming_voice")).toEqual({ name: "plugins", plugin: "streaming_voice" });
+    expect(parseRoute("#/plugins/computer_use")).toEqual({ name: "plugins", plugin: "computer_use" });
+    expect(parseRoute("#/plugins/mcp%3Agithub")).toEqual({ name: "plugins", plugin: "mcp:github" });
   });
 });
 

@@ -17,6 +17,12 @@ filter = 'package(orbynd) & binary(devices_preview) & (test(/^preview::/) | test
 test-group = "browser-tests"
 
 # These Crew fixtures exceeded two minutes on hosted Windows runners.
+# The watch/template-run fixture drives two real watch passes and took 181 s on a loaded
+# Linux box; the default 30 s x 4 slow timeout cut it off before it could finish.
+[[profile.default.overrides]]
+filter = 'package(orbynd) & test(=crew_watch_run_in_progress::watch_second_failure_while_template_run_is_running_records_run_in_progress)'
+slow-timeout = { period = "120s", terminate-after = 5 }
+
 [[profile.default.overrides]]
 platform = 'cfg(windows)'
 filter = 'package(orbyn-core) & test(/^crew::tests::(areas::breaker|areas::promotions|autopilot::tool_scope|flow::board|review::add_lane)::/)'

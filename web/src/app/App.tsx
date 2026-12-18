@@ -13,6 +13,7 @@ import { useIdeMode } from "../features/ide";
 import { upgradeToast } from "../product/state/healthToasts";
 import { SnapshotRuntime } from "../features/snapshot";
 import { LauncherRuntime, LauncherWindowHost, launcherWindowRoute } from "../features/launcher";
+import { DesktopOverlayView } from "../features/computer";
 
 /** The sign-in screen is a boot screen as well as a page: it is fetched when a service asks for a key. */
 const SignIn = lazy(() => import("../features/onboarding").then((module) => ({ default: module.SignIn })));
@@ -25,6 +26,10 @@ const PreviewWindow = lazy(() =>
 function matchPreviewWindowRoute(hash: string): { threadId: string; tabId: string } | null {
   const match = /^#\/preview\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128})$/.exec(hash);
   return match?.[1] && match[2] ? { threadId: match[1], tabId: match[2] } : null;
+}
+
+function isComputerOverlayRoute(hash: string): boolean {
+  return hash.startsWith("#/computer-overlay");
 }
 
 /** Dev-only preview screens: dynamically loaded only when `__ORBYN_PREVIEWS__` is true and the hash targets a preview route. */
@@ -93,7 +98,7 @@ export function App() {
     return <DevPreviewHost hash={hash} fallback={<BootedApp />} />;
   }
   return <>
-    {!matchPreviewWindowRoute(hash) && !launcherWindowRoute(hash) ? <CodeQuitGuard /> : null}
+    {!matchPreviewWindowRoute(hash) && !launcherWindowRoute(hash) && !isComputerOverlayRoute(hash) ? <CodeQuitGuard /> : null}
     <BootedApp />
   </>;
 }
@@ -166,7 +171,7 @@ function BootedApp() {
     void readShellStatus().catch(() => undefined);
     void useIdeMode.getState().load();
     const preview = matchPreviewWindowRoute(window.location.hash);
-    const auxiliary = Boolean(preview || launcherWindowRoute(window.location.hash));
+    const auxiliary = Boolean(preview || launcherWindowRoute(window.location.hash) || isComputerOverlayRoute(window.location.hash));
     return followShell((event) => {
       if (auxiliary && event.type === "show_preview") return;
       if (!preview) onShellEvent(event);
@@ -196,6 +201,7 @@ function BootedApp() {
         </main>
       );
     case "ready": {
+      if (isComputerOverlayRoute(window.location.hash)) return <DesktopOverlayView />;
       const preview = matchPreviewWindowRoute(window.location.hash);
       const launcherSurface = launcherWindowRoute(window.location.hash);
       if (launcherSurface) return <LauncherWindowHost surface={launcherSurface} />;

@@ -5,6 +5,7 @@
 import type { Approval as ApprovalWire } from "../generated/Approval";
 import type { Attachment } from "../generated/Attachment";
 import type { EngineInstalls as EngineInstallsWire } from "../generated/EngineInstalls";
+import type { EngineBilledRead as EngineBilledReadWire } from "../generated/EngineBilledRead";
 import type { EngineLimits as EngineLimitsWire } from "../generated/EngineLimits";
 import type { EngineStatus as EngineStatusWire } from "../generated/EngineStatus";
 import type { EngineTools as EngineToolsWire } from "../generated/EngineTools";
@@ -38,7 +39,13 @@ import type { ScheduledTask as ScheduledTaskWire } from "../generated/ScheduledT
 import type { NativeSessionCount as NativeSessionCountWire } from "../generated/NativeSessionCount";
 import type { CleanupPreview as CleanupPreviewWire } from "../generated/CleanupPreview";
 import type { ThreadEvent } from "../generated/ThreadEvent";
+import type { AgentUsage as AgentUsageWire } from "../generated/AgentUsage";
+import type { AgentUsagePage as AgentUsagePageWire } from "../generated/AgentUsagePage";
 import type { UsageReport as UsageReportWire } from "../generated/UsageReport";
+import type { UsageRequestPage as UsageRequestPageWire } from "../generated/UsageRequestPage";
+import type { UsageRequestRow as UsageRequestRowWire } from "../generated/UsageRequestRow";
+import type { UsageSessionPage as UsageSessionPageWire } from "../generated/UsageSessionPage";
+import type { UsageSessionRow as UsageSessionRowWire } from "../generated/UsageSessionRow";
 import type { UsageScanProgress as UsageScanProgressWire } from "../generated/UsageScanProgress";
 
 export type { AcpRegistryEntry } from "../generated/AcpRegistryEntry";
@@ -147,7 +154,14 @@ export type UsageReport = Omit<Wired<UsageReportWire>, "engines"> & {
   selected_device?: string;
 };
 export type UsageScanProgress = Wired<UsageScanProgressWire>;
-export type EngineUsage = Wired<EngineUsageWire> & { billed_cents?: number };
+export type UsageRequestRow = Wired<UsageRequestRowWire>;
+export type UsageRequestPage = Wired<UsageRequestPageWire>;
+export type UsageSessionRow = Wired<UsageSessionRowWire>;
+export type UsageSessionPage = Wired<UsageSessionPageWire>;
+export type AgentUsage = Wired<AgentUsageWire>;
+export type AgentUsagePage = Wired<AgentUsagePageWire>;
+export type EngineBilledRead = Wired<EngineBilledReadWire>;
+export type EngineUsage = Wired<EngineUsageWire> & { billed_cents?: number; billed_read?: EngineBilledRead };
 export type ModelUsage = Wired<ModelUsageWire>;
 export type LimitsOverview = Omit<Wired<LimitsOverviewWire>, "engines"> & {
   engines: EngineLimits[];
@@ -257,3 +271,26 @@ export type { GateHistoryCounts } from "../generated/GateHistoryCounts";
 export type { GateHistoryEntry as GateHistoryEntryWire } from "../generated/GateHistoryEntry";
 export type { GateHistoryErrorNotice } from "../generated/GateHistoryErrorNotice";
 export type { GateHistorySummary as GateHistorySummaryWire } from "../generated/GateHistorySummary";
+export type { PluginGroup } from "../generated/PluginGroup";
+export type { PluginDescriptor } from "../generated/PluginDescriptor";
+export type { PluginToggleRequest } from "../generated/PluginToggleRequest";
+export type { PluginsOverview } from "../generated/PluginsOverview";
+export type { ComputerMode } from "../generated/ComputerMode";
+export type { ComputerUseConfig } from "../generated/ComputerUseConfig";
+export type { ComputerStatus } from "../generated/ComputerStatus";
+export type { ComputerAction } from "../generated/ComputerAction";
+export type { ComputerResult } from "../generated/ComputerResult";
+export type { AppConsentDecision } from "../generated/AppConsentDecision";
+export type { AppConsentGrant } from "../generated/AppConsentGrant";
+export type { UpsertAppConsentGrantRequest } from "../generated/UpsertAppConsentGrantRequest";
+export type { SystemPermissionStatus } from "../generated/SystemPermissionStatus";
+export type { ComputerHistoryEntry } from "../generated/ComputerHistoryEntry";
+export type { VoiceEngineKind } from "../generated/VoiceEngineKind";
+export type { VoiceConfig } from "../generated/VoiceConfig";
+export type { VoiceStatus } from "../generated/VoiceStatus";
+export type {
+  VoiceStartRequest,
+  VoiceStartResponse,
+  VoiceStopResponse,
+  VoiceTranscriptEvent,
+} from "./endpoints/voice";

@@ -217,3 +217,39 @@
 .conn-matrix td {
   color: var(--color-textSoft);
 }
+
+.conn-disclosure {
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-sidebar);
+}
+.conn-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0;
+  color: var(--color-textSoft);
+  font-size: var(--text-small);
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+.conn-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.conn-disclosure > summary::before {
+  content: "▸";
+  color: var(--color-muted);
+  font-size: 11px;
+}
+.conn-disclosure[open] > summary::before {
+  content: "▾";
+}
+.conn-disclosure[open] > summary {
+  color: var(--color-text);
+  border-bottom: 1px solid var(--color-border);
+}
+.conn-disclosure > :not(summary) {
+  margin-block: 12px;
+}

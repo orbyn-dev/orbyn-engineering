@@ -1,0 +1,369 @@
+//! Unit tests for Streaming Voice runtime lifecycle, decoupling, and transcript routing.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use orbyn_contracts::{
+    ComputerUseConfig, CreateThread, EngineCapabilities, EngineTier, PermissionMode, VoiceConfig,
+    VoiceEngineKind, WorkspaceSetup,
+};
+use orbyn_voice::asr::FakeAsrBackend;
+use orbyn_voice::audio::FakeAudioSource;
+use orbyn_voice::vad::EnergyVad;
+use orbyn_voice::{ActiveWindowContext, FinalTranscript, VoiceEngineKind as PipelineEngineKind};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use super::*;
+use crate::agents::driver::{
+    EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, RunHandle, RunSpec,
+};
+use crate::app::{Core, CoreConfig};
+use crate::error::CoreError;
+use crate::testing::TempDir;
+
+#[test]
+fn unavailable_live_recognizers_never_start_capture() {
+    let dir = TempDir::new();
+    let service = VoiceService::new(dir.path());
+    for engine in [VoiceEngineKind::BuiltinSherpa, VoiceEngineKind::OsNative] {
+        let cfg = VoiceConfig {
+            enabled: true,
+            engine,
+            ..VoiceConfig::default()
+        };
+        let status = service.status(&cfg);
+        assert!(!status.ready);
+        let reason = status.error.unwrap();
+        assert!(reason.contains("unavailable"));
+        assert!(
+            matches!(service.start(&cfg, VoiceStartRequest::default(), None), Err(CoreError::Invalid(message)) if message == reason)
+        );
+        assert!(!service.status(&cfg).listening);
+    }
+}
+
+struct CapturingDriver {
+    prompts: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl EngineDriver for CapturingDriver {
+    fn descriptor(&self) -> EngineDescriptor {
+        EngineDescriptor {
+            id: "voice-test".into(),
+            name: "VoiceTest".into(),
+            tier: EngineTier::Terminal,
+            capabilities: EngineCapabilities {
+                streaming: true,
+                approvals: true,
+                resume: true,
+                mcp: false,
+                sandbox: false,
+                managed: true,
+                skill_delivery: Vec::new(),
+                permission_modes: PermissionMode::ALL.to_vec(),
+                ..Default::default()
+            },
+        }
+    }
+
+    async fn probe(&self) -> EngineProbe {
+        EngineProbe {
+            path: Some("/bin/echo".into()),
+            version: Some("1.0.0".into()),
+            ..EngineProbe::default()
+        }
+    }
+
+    async fn start_run(
+        &self,
+        spec: RunSpec,
+        events: mpsc::Sender<EngineEvent>,
+    ) -> crate::error::Result<RunHandle> {
+        self.prompts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(spec.prompt);
+        let cancel = CancellationToken::new();
+        let task = tokio::spawn(async move {
+            let _ = events
+                .send(EngineEvent::Finished(EngineOutcome::Completed))
+                .await;
+        });
+        Ok(RunHandle {
+            cancel,
+            task,
+            input: None,
+            control: None,
+        })
+    }
+}
+
+async fn core_with_thread(prompts: Arc<Mutex<Vec<String>>>) -> (TempDir, Arc<Core>, String) {
+    let dir = TempDir::new();
+    let root = crate::testing::library(&dir.path().join("library"));
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.update_timeout = Duration::from_secs(30);
+    let core = Arc::new(Core::open(config).unwrap());
+    core.engines.register(Arc::new(CapturingDriver { prompts }));
+    core.workspace
+        .setup(WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    let project = core.new_project("voice-proj", false, None).await.unwrap();
+    core.store.trust_project(&project.id, "t").unwrap();
+    let thread = core
+        .create_thread(CreateThread {
+            project_id: Some(project.id),
+            engine: "voice-test".into(),
+            model: None,
+            title: None,
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: BTreeMap::new(),
+            branch_name_seed: None,
+        })
+        .await
+        .unwrap();
+    (dir, core, thread.id)
+}
+
+#[tokio::test]
+async fn voice_service_streams_partials_audio_level_and_final_with_fakes() {
+    let dir = TempDir::new();
+    let service = VoiceService::new(&dir.path().join("data"));
+    let mut rx = service.subscribe();
+
+    let cfg = VoiceConfig::default();
+    let audio = Box::new(FakeAudioSource::speech_with_silence(160, 480, 640));
+    let engine = Box::new(FakeAsrBackend::with_transcript(
+        "summarize open pull requests",
+    ));
+    let vad = Box::new(EnergyVad::new(0.05, 320));
+
+    let started = service
+        .start_with_runtime(
+            &cfg,
+            VoiceStartRequest {
+                locale: Some("en-US".into()),
+                thread_id: None,
+                active_app_id: Some("com.apple.Terminal".into()),
+                active_window_id: Some("win-7".into()),
+                app_name: Some("Terminal".into()),
+                window_title: Some("orbyn".into()),
+            },
+            audio,
+            engine,
+            vad,
+            None,
+        )
+        .expect("start_with_runtime");
+
+    assert!(started.listening);
+    assert_eq!(started.engine, VoiceEngineKind::BuiltinSherpa);
+    assert!(started.error.is_none());
+
+    let mut events = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, rx.recv()).await {
+            Ok(Ok(ev)) => {
+                let is_final = ev.is_final;
+                events.push(ev);
+                if is_final {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+
+    assert!(
+        events.iter().any(|e| e.audio_level > 0.0 && e.vad_active),
+        "expected non-zero audio_level with vad_active in {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| !e.is_final && !e.text.is_empty()),
+        "expected partial transcript event in {events:?}"
+    );
+    let final_ev = events
+        .iter()
+        .find(|e| e.is_final)
+        .expect("expected final transcript event");
+    assert_eq!(final_ev.session_id, started.session_id);
+    assert_eq!(final_ev.text, "summarize open pull requests");
+    assert_eq!(
+        final_ev.active_app_id.as_deref(),
+        Some("com.apple.Terminal")
+    );
+    assert_eq!(final_ev.active_window_id.as_deref(), Some("win-7"));
+    assert!(final_ev.error.is_none());
+
+    let stopped = service.stop();
+    assert_eq!(
+        stopped.last_transcript.as_deref(),
+        Some("summarize open pull requests")
+    );
+    assert!(!service.status(&cfg).listening);
+}
+
+#[tokio::test]
+async fn voice_service_rejects_when_disabled_and_stays_decoupled_from_computer_use() {
+    let dir = TempDir::new();
+    let mut core_cfg = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    core_cfg.engines.lookup_latest = false;
+    let core = Core::open(core_cfg).unwrap();
+
+    // Explicitly disable Computer Use.
+    core.set_computer_use_config(ComputerUseConfig {
+        enabled: false,
+        ..ComputerUseConfig::default()
+    })
+    .unwrap();
+    assert!(!core.computer_use_config().unwrap().enabled);
+
+    // Voice disabled -> rejected with Invalid error.
+    let disabled_cfg = VoiceConfig {
+        enabled: false,
+        ..VoiceConfig::default()
+    };
+    let err = core
+        .voice
+        .start_with_runtime(
+            &disabled_cfg,
+            VoiceStartRequest::default(),
+            Box::new(FakeAudioSource::speech_with_silence(160, 320, 320)),
+            Box::new(FakeAsrBackend::with_transcript("blocked")),
+            Box::new(EnergyVad::new(0.05, 320)),
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(err, CoreError::Invalid(_)));
+
+    // Voice enabled while Computer Use is disabled -> succeeds cleanly.
+    let enabled_cfg = core.voice_config().unwrap();
+    assert!(enabled_cfg.enabled);
+    let started = core
+        .voice
+        .start_with_runtime(
+            &enabled_cfg,
+            VoiceStartRequest::default(),
+            Box::new(FakeAudioSource::speech_with_silence(160, 320, 320)),
+            Box::new(FakeAsrBackend::with_transcript("still works")),
+            Box::new(EnergyVad::new(0.05, 320)),
+            None,
+        )
+        .expect("voice must start even when computer_use is disabled");
+    assert!(started.listening);
+    let stop_resp = core.stop_voice();
+    assert!(stop_resp.stopped);
+    assert!(!core.computer_use_config().unwrap().enabled);
+}
+
+async fn wait_idle(core: &Core) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while core.runs.active_count() > 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("runs never became idle");
+}
+
+#[tokio::test]
+async fn route_voice_transcript_admits_turns_with_and_without_active_window() {
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let (_dir, core, thread_id) = core_with_thread(Arc::clone(&prompts)).await;
+
+    // Computer Use remains off throughout.
+    assert!(!core.computer_use_config().unwrap().enabled);
+
+    // 1. Blank transcript is ignored.
+    let blank = FinalTranscript {
+        session_id: "vs-blank".into(),
+        text: "   ".into(),
+        duration_ms: 160,
+        engine: PipelineEngineKind::Fake,
+        locale: "en-US".into(),
+    };
+    assert!(
+        core.route_voice_transcript(&thread_id, &blank, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // 2. Plain transcript without active window context.
+    let plain = FinalTranscript {
+        session_id: "vs-1".into(),
+        text: "  check CI status  ".into(),
+        duration_ms: 480,
+        engine: PipelineEngineKind::Fake,
+        locale: "en-US".into(),
+    };
+    let run1 = core
+        .route_voice_transcript(&thread_id, &plain, None)
+        .await
+        .unwrap()
+        .expect("run admitted");
+    assert!(!run1.id.is_empty());
+
+    // Wait for first run to finish before admitting second on same thread.
+    wait_idle(&core).await;
+
+    // 3. Transcript with advisory ActiveWindowContext (still zero computer_* coupling).
+    let with_ctx = FinalTranscript {
+        session_id: "vs-2".into(),
+        text: "explain this error".into(),
+        duration_ms: 640,
+        engine: PipelineEngineKind::Fake,
+        locale: "en-US".into(),
+    };
+    let ctx = ActiveWindowContext {
+        active_app_id: "com.apple.Terminal".into(),
+        active_window_id: Some("win-99".into()),
+        app_name: Some("Terminal".into()),
+        window_title: Some("cargo test".into()),
+    };
+    let run2 = core
+        .route_voice_transcript(&thread_id, &with_ctx, Some(ctx))
+        .await
+        .unwrap()
+        .expect("run admitted with context");
+    assert!(!run2.id.is_empty());
+
+    wait_idle(&core).await;
+
+    let seen = prompts
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(seen.len(), 2);
+    assert!(
+        seen[0].ends_with("check CI status"),
+        "expected clean transcript in prompt: {}",
+        seen[0]
+    );
+    assert!(
+        !seen[0].contains("[Active window:"),
+        "unexpected active window header in plain prompt: {}",
+        seen[0]
+    );
+    assert!(seen[1].contains("Terminal (com.apple.Terminal)"));
+    assert!(seen[1].contains("window=\"cargo test\""));
+    assert!(seen[1].ends_with("\n\nexplain this error"));
+    assert!(!seen[1].contains("computer_"));
+}

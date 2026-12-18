@@ -490,6 +490,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
       { id: "claude-opus-4-6", label: "Claude Opus 4.6", description: null, is_default: false, custom: false, options: [] },
     ];
     const engineEntry: EngineModels = {
+      favorites: [],
       engine: "claude",
       source: "engine",
       models: liveModels,
@@ -536,6 +537,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
 
   it("buildProposedProfile reconciles defaults, labels, and unrecognized models only against authoritative engine catalogs", () => {
     const claudeLive: EngineModels = {
+      favorites: [],
       engine: "claude",
       source: "engine",
       fallback: false,
@@ -547,6 +549,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
       ],
     };
     const opencodeDoc: EngineModels = {
+      favorites: [],
       engine: "opencode",
       source: "documented",
       fallback: false,
@@ -860,6 +863,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
 
   it("derives model-aware effort options, preserves unsupported persisted values, and resets on incompatible switch", () => {
     const claudeCatalog: EngineModels = {
+      favorites: [],
       engine: "claude",
       source: "engine",
       fallback: false,
@@ -888,6 +892,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
       ],
     };
     const codexCatalog: EngineModels = {
+      favorites: [],
       engine: "codex",
       source: "engine",
       fallback: false,
@@ -916,6 +921,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
       ],
     };
     const opencodeCatalog: EngineModels = {
+      favorites: [],
       engine: "opencode",
       source: "engine",
       fallback: false,
@@ -1022,6 +1028,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(effortOptionsForModel("DeepSeek").map((o) => o.value)).toEqual(["Default", "Low", "Medium", "High", "Extra high", "Max"]);
 
     const deepseekCatalog: EngineModels = {
+      favorites: [],
       engine: "deepseek",
       source: "engine",
       fallback: false,

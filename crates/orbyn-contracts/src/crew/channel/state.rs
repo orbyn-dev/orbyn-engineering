@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::bot_drain::BotSessionState;
-use crate::crew::profile::{BotFaceShape, CrewBotRole, CrewThreadMode};
+use crate::crew::profile::{
+    BotFaceShape, BotFaceStyle, CrewBotRole, CrewGoalStatusRead, CrewPolicyRead, CrewThreadMode,
+};
 use crate::crew::{FlowSubagentRow, FlowSubagents};
 
 wire_enum! {
@@ -99,6 +101,9 @@ pub struct DelegatedBotSummary {
     pub bot_name: String,
     pub role: CrewBotRole,
     pub face_shape: BotFaceShape,
+    #[serde(default)]
+    #[ts(optional, as = "Option<BotFaceStyle>")]
+    pub face_style: BotFaceStyle,
     pub face_color: String,
     pub state: BotSessionState,
     pub status_label: String,
@@ -162,6 +167,16 @@ pub struct ThreadBotsResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub goal: Option<crate::CrewGoal>,
+    /// Read-only project policy projection for this thread's project (saved/effective/fallback/
+    /// turn limit/wake ceiling); absent when unreadable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub policy: Option<CrewPolicyRead>,
+    /// Closed goal pause/stop read for the latest goal, when one exists and its state is
+    /// `paused`/`stopped`/`exhausted`; codes stay `None` when not honestly classifiable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub goal_status: Option<CrewGoalStatusRead>,
 }
 }
 
@@ -171,6 +186,10 @@ pub struct ThreadChannelHandoff {
     pub task_id: String,
     pub sender_bot_id: String,
     pub recipient_bot_id: String,
+    /// The attempt/task id the handoff belongs to; passed explicitly for motion triggers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub attempt_id: Option<String>,
 }
 }
 

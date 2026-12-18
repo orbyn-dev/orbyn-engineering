@@ -34,35 +34,53 @@ mod codex_auth;
 #[path = "threads/composer.rs"]
 mod composer;
 mod crew;
+mod crew_always_on;
 #[path = "crew_intel/crew_areas.rs"]
 mod crew_areas;
 #[path = "crew_intel/crew_backtest.rs"]
 mod crew_backtest;
 #[path = "crew_tasks/crew_board.rs"]
 mod crew_board;
+mod crew_briefing;
 #[path = "crew_intel/crew_capacity.rs"]
 mod crew_capacity;
 #[path = "crew_ops/crew_channel.rs"]
 mod crew_channel;
+#[path = "crew_ops/context_restore/mod.rs"]
+mod crew_context_restore;
+mod crew_continuity;
+#[path = "crew_ops/crew_counterexamples.rs"]
+mod crew_counterexamples;
 #[path = "crew_ops/crew_decisions.rs"]
 mod crew_decisions;
 #[cfg(debug_assertions)]
 #[path = "crew/crew_dev.rs"]
 mod crew_dev;
+#[path = "crew_ops/direct_attachments/mod.rs"]
+mod crew_direct_attachments;
 #[path = "crew_ops/crew_escapes.rs"]
 mod crew_escapes;
 #[path = "crew_ops/crew_futures.rs"]
 mod crew_futures;
 #[path = "crew_intel/crew_lessons.rs"]
 mod crew_lessons;
+mod crew_maintenance;
 #[path = "crew_intel/crew_map.rs"]
 mod crew_map;
 #[path = "crew_intel/crew_oracle.rs"]
 mod crew_oracle;
+mod crew_reality;
+#[path = "crew_ops/selection/mod.rs"]
+mod crew_selection;
 #[path = "crew_ops/crew_skill_proposals.rs"]
 mod crew_skill_proposals;
 #[path = "crew_tasks/crew_tasks.rs"]
 mod crew_tasks;
+#[path = "crew_ops/tool_groups/mod.rs"]
+mod crew_tool_groups;
+#[path = "crew_ops/workflows/mod.rs"]
+mod crew_workflows;
+mod crew_workspaces;
 #[path = "engines/cursor_auth.rs"]
 mod cursor_auth;
 #[path = "devices/devices.rs"]
@@ -94,6 +112,7 @@ mod mcp_apps;
 mod media;
 #[path = "threads/memory.rs"]
 mod memory;
+mod plugins;
 #[path = "system/precompressed.rs"]
 mod precompressed;
 #[path = "devices/preview.rs"]
@@ -102,6 +121,14 @@ mod preview;
 mod profiles;
 #[path = "scm/projects.rs"]
 mod projects;
+#[path = "engines/providers/provider_behavior.rs"]
+mod provider_behavior;
+#[path = "engines/providers/provider_config.rs"]
+mod provider_config;
+#[path = "engines/providers/provider_connections.rs"]
+mod provider_connections;
+#[path = "engines/providers/provider_executable.rs"]
+mod provider_executable;
 #[path = "scm/pulls.rs"]
 mod pulls;
 #[path = "scm/raw_files.rs"]
@@ -193,6 +220,15 @@ mod crew_dashboard_tests;
 #[path = "crew_ops/crew_decisions_tests.rs"]
 mod crew_decisions_tests;
 #[cfg(test)]
+#[path = "crew_ops/crew_deliverables_tests.rs"]
+mod crew_deliverables_tests;
+#[cfg(test)]
+#[path = "crew_ops/direct_attachments/tests.rs"]
+mod crew_direct_attachments_tests;
+#[cfg(test)]
+#[path = "crew_ops/crew_direct_messages_tests.rs"]
+mod crew_direct_messages_tests;
+#[cfg(test)]
 #[path = "crew_ops/crew_escapes_tests.rs"]
 mod crew_escapes_tests;
 #[cfg(test)]
@@ -204,6 +240,9 @@ mod crew_guard_tests;
 #[cfg(test)]
 #[path = "crew_tasks/crew_held_tests.rs"]
 mod crew_held_tests;
+#[cfg(test)]
+#[path = "crew_tasks/crew_job_log_tests.rs"]
+mod crew_job_log_tests;
 #[cfg(test)]
 #[path = "crew_tasks/crew_lead_tests.rs"]
 mod crew_lead_tests;
@@ -238,6 +277,12 @@ mod crew_retry_tests;
 #[path = "crew_tasks/crew_review_add_lane_tests.rs"]
 mod crew_review_add_lane_tests;
 #[cfg(test)]
+#[path = "crew_ops/selection/global_tests.rs"]
+mod crew_selection_global_tests;
+#[cfg(test)]
+#[path = "crew_ops/selection/tests.rs"]
+mod crew_selection_tests;
+#[cfg(test)]
 #[path = "crew/crew_self_stop_tests.rs"]
 mod crew_self_stop_tests;
 #[cfg(test)]
@@ -253,8 +298,14 @@ mod crew_tasks_tests;
 #[path = "crew/crew_tests.rs"]
 mod crew_tests;
 #[cfg(test)]
+#[path = "crew_ops/tool_groups/tests.rs"]
+mod crew_tool_groups_tests;
+#[cfg(test)]
 #[path = "crew/crew_worker_provider_tests.rs"]
 mod crew_worker_provider_tests;
+#[cfg(test)]
+#[path = "crew_ops/workflows/tests.rs"]
+mod crew_workflows_tests;
 #[cfg(test)]
 #[path = "engines/engine_credentials_tests.rs"]
 mod engine_credentials_tests;
@@ -321,6 +372,10 @@ pub fn router(state: AppState) -> Router {
         .merge(secrets::routes(state.clone()))
         .merge(engine_credentials::routes(state.clone()))
         .merge(instance_secrets::routes(state.clone()))
+        .merge(provider_config::routes(state.clone()))
+        .merge(provider_behavior::routes(state.clone()))
+        .merge(provider_connections::routes(state.clone()))
+        .merge(provider_executable::routes(state.clone()))
         .merge(cursor_auth::routes(state.clone()))
         .merge(projects::routes())
         .merge(threads::routes())
@@ -361,6 +416,7 @@ pub fn router(state: AppState) -> Router {
         .merge(tools::routes())
         .merge(gate::routes())
         .merge(governance::routes())
+        .merge(plugins::routes())
         .merge(stream::routes())
         .merge(stream_mux::routes())
         .merge(terminal::routes())

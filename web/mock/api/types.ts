@@ -8,10 +8,36 @@ export interface MockResponse {
 
 export type Scenario =
   | "default"
+  /** W3 Round-17 crash-loop held state: t-interrupted is held needs_person after repeated restarts (no automatic resume). */
+  | "crew-crash-loop"
+  /** Round-27 G13 fallback warning: valid `engine.warning` notice in the invoice turn, or a malformed one. */
+  | "crew-fallback"
+  | "crew-fallback-malformed"
+  /** Round-20 Plan E UI fixtures: K5-a skill inventory, K7-a context attempts, K3-a selection basis, provider compaction rows. */
+  | "crew-plan-e"
+  /** Round-24 G11 delegated-work completion fixtures: open mix, complete, none, unknown, queued/jobs. */
+  | "crew-g11"
+  | "crew-g11-complete"
+  | "crew-g11-none"
+  | "crew-g11-unknown"
+  | "crew-g11-queued-jobs"
+  | "crew-g11-waiting"
+  /** Round-21 K9-a restore-context fixtures: available, pending, applied, cancelled, unavailable, superseded, untrusted. */
+  | "crew-restore-context"
+  | "crew-restore-context-pending"
+  | "crew-restore-context-applied"
+  | "crew-restore-context-cancelled"
+  | "crew-restore-context-unavailable"
+  | "crew-restore-context-superseded"
+  | "crew-restore-context-untrusted"
   | "empty"
   | "first-run"
   | "no-skills"
   | "updates-unconfigured"
+  /** Round-32 no-channel packaged build: app `unconfigured:true` + exact blocked/error copy; engines/library current. */
+  | "update-unavailable"
+  /** R31 packaged shape replayed honestly: `unconfigured:false`, error `This build has no update channel.`, blocked `Orbyn is up to date.`. */
+  | "update-unavailable-legacy"
   | "remote"
   | "offline"
   | "reference"
@@ -76,6 +102,12 @@ export type Scenario =
   | "invoice-plan"
   | "invoice-jump"
   | "pulls-unreachable"
+  /** Usage acceptance scenarios: U4 cumulative snapshots + context + pagination, U5 two accounts + deduped import + model switch, U6 parent/worker inclusion + unreconciled overlap. */
+  | "usage-u4"
+  | "usage-u5"
+  | "usage-u6"
+  /** The Usage overview By agent section in its rich state: five named agents + Unattributed, EUR/USD, $0.00 measured zero, Unavailable, unknown/unpriced tokens and coverage notes. */
+  | "usage-agents"
   /** The Usage page's Limits tab: Claude Code reads Not reported, Codex reports its windows, and the other providers have no route. */
   | "limits"
   | "limits-claude"
@@ -83,6 +115,16 @@ export type Scenario =
   | "limits-reached"
   | "limits-signedout"
   | "limits-error"
+  /** Round-25 R16: durable direct rows for a dispatch failure and a run-admission failure. */
+  | "crew-direct-failed-start"
+  /** Round-25: GET /api/plugins fails with a service error so the hub/detail error states reproduce. */
+  | "plugins-overview-error"
+  /** Round-26 G11 dedicated Explain row: Builder w-build context.injection with a delegated_work source. */
+  | "crew-explain-delegated-work"
+  /** Round-28 synthetic-exact source fixture: two-pane usage counts, 10 plan / 8 shared tasks / 12 jobs, exact worker log. */
+  | "crew-exact-source"
+  /** Round-26 R16 code adoption: real W10 reason_code rows plus a legacy prefix row and free-form/removed rows. */
+  | "crew-direct-failed-start-code"
   | "limits-providers"
   | "limits-antigravity"
   /** Settings › Browser: named profiles (one in use, one with a very long name); "browser-profiles-empty" has none. */
@@ -95,7 +137,37 @@ export type Scenario =
   /** Transcript import: a project default engine, so the sheet can preview; `transcript-imported` adds a thread made from a file. */
   | "transcript-import"
   | "transcript-import-no-default"
-  | "transcript-imported";
+  | "transcript-imported"
+  /** Settings → Providers workspace: the six priority harnesses, a limited custom adapter and OpenCode accounts; "providers-repair" breaks the bundled DeepSeek runtime, "providers-antigravity-behavior" signs Antigravity in, "providers-variant" gives OpenCode's Work account a custom variant, "providers-binding" stores a secret key for the endpoint-binding confirmation and "providers-behavior" saves a valid DeepSeek effort. */
+  /** Computer Use consent & history demo with Figma computer approval on `t-approval`. */
+  | "computer-consent"
+  | "providers"
+  | "providers-repair"
+  | "providers-antigravity-behavior"
+  | "providers-variant"
+  | "providers-binding"
+  | "providers-behavior"
+  | "providers-config"
+  | "providers-config-conflict"
+  | "providers-config-previous"
+  | "providers-config-restore-conflict"
+  | "providers-config-restore-missing"
+  | "providers-config-restore-expired"
+  | "providers-config-restore-unreadable"
+  | "providers-config-restore-locked"
+  | "providers-config-restore-locks-unknown"
+  | "providers-codex-ownership"
+  | "providers-codex-ownership-readonly"
+  | "providers-codex-ownership-fallback"
+  | "providers-codex-ownership-isolated"
+  | "providers-codex-ownership-stale"
+  | "providers-usage-reported"
+  | "providers-behavior-stale"
+  | "providers-executable-missing"
+  | "providers-executable-conflict"
+  | "providers-role-defaults"
+  | "providers-setup-recovery"
+  | `providers${"" | `-${string}`}`;
 
 export type Subscriber = (event: WireThreadEvent) => void;
 

@@ -182,7 +182,10 @@ impl Core {
         if is_empty(&wanted) {
             return Ok(());
         }
-        check(&self.engines.models(&thread.engine, false).await?, &wanted)
+        let (catalog, _) = self
+            .engine_models_for(&thread.engine, &[wanted.model.as_deref()])
+            .await?;
+        check(&catalog, &wanted)
     }
 }
 
@@ -217,6 +220,8 @@ mod tests {
             custom: false,
             options,
             input_modalities: Vec::new(),
+            context_window: None,
+            supports_tools: None,
             upgrade: None,
         }
     }
@@ -243,6 +248,7 @@ mod tests {
             agents: Vec::new(),
             output_styles: Vec::new(),
             output_style: None,
+            favorites: Vec::new(),
             remembered: None,
         }
     }
@@ -280,6 +286,32 @@ mod tests {
             .unwrap_err()
             .code(),
             "unsupported_option"
+        );
+    }
+
+    #[test]
+    fn a_deepseek_engine_wide_effort_offer_is_checked_like_a_model_effort() {
+        let mut deepseek = catalog();
+        deepseek.models[0].options.clear();
+        deepseek.options = vec![
+            option(
+                EFFORT,
+                &[
+                    ("off", false),
+                    ("low", false),
+                    ("medium", true),
+                    ("high", false),
+                    ("max", false),
+                ],
+            ),
+            option(MODE, &[("plan", false)]),
+        ];
+        check(&deepseek, &pick(Some("big"), Some("high"), &[])).unwrap();
+        let refused = check(&deepseek, &pick(Some("big"), Some("xhigh"), &[])).unwrap_err();
+        assert_eq!(refused.code(), "unsupported_option");
+        assert!(
+            refused.to_string().contains("off, low, medium, high, max"),
+            "{refused}"
         );
     }
 

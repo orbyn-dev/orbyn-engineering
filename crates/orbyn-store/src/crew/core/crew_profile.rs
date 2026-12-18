@@ -3,19 +3,24 @@
 //! Every write records an audit row in the same SQLite transaction (`self.commit`).
 //! Malformed stored JSON fails closed with `CoreError::StoredDataDamaged`.
 
-use orbyn_contracts::{BotQueueItem, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile};
+use std::collections::HashSet;
+
+use orbyn_contracts::{
+    BotQueueItem, CrewExecutionPolicy, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile,
+};
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 
+use super::crew_selection::prune_crew_selections;
 use super::{AuditRecord, Store, insert_audit};
 use crate::error::{CoreError, Result};
 
-const GLOBAL_SETTINGS_KEY: &str = "crew_global_settings";
-const PROJECT_PROFILE_KEY: &str = "crew_profile";
+pub(super) const GLOBAL_SETTINGS_KEY: &str = "crew_global_settings";
+pub(super) const PROJECT_PROFILE_KEY: &str = "crew_profile";
 const THREAD_MODE_PREFIX: &str = "crew_thread_mode:";
 const CHANNEL_WAKE_STATE_KEY: &str = "crew_channel_wake_state";
 
-fn audit_source_for(actor: &str) -> &'static str {
+pub(super) fn audit_source_for(actor: &str) -> &'static str {
     if actor.starts_with("system:") {
         "system"
     } else {
@@ -23,18 +28,28 @@ fn audit_source_for(actor: &str) -> &'static str {
     }
 }
 
-fn parse_global_settings(raw: &str) -> Result<CrewGlobalSettings> {
+pub(super) fn parse_global_settings(raw: &str) -> Result<CrewGlobalSettings> {
     serde_json::from_str::<CrewGlobalSettings>(raw).map_err(|err| {
         CoreError::StoredDataDamaged(format!("corrupted crew_global_settings JSON: {err}"))
     })
 }
 
-fn parse_project_profile(project_id: &str, raw: &str) -> Result<ProjectCrewProfile> {
-    serde_json::from_str::<ProjectCrewProfile>(raw).map_err(|err| {
+pub(super) fn parse_project_profile(project_id: &str, raw: &str) -> Result<ProjectCrewProfile> {
+    let mut profile = serde_json::from_str::<ProjectCrewProfile>(raw).map_err(|err| {
         CoreError::StoredDataDamaged(format!(
             "corrupted crew_profile JSON for project '{project_id}': {err}"
         ))
-    })
+    })?;
+    // Resolve a legacy record once on decode: reads return the old effective cap
+    // (`turn_budget` when above zero, else 20) without rewriting the stored JSON.
+    profile.chief_wake_ceiling = Some(profile.effective_chief_wake_ceiling());
+    // Resolve only a missing execution policy: a legacy record reads as finite version 1
+    // without rewriting the stored JSON. An unknown stored version stays as written and is
+    // treated as finite by `effective_execution_policy`.
+    if profile.execution_policy.is_none() {
+        profile.execution_policy = Some(CrewExecutionPolicy::default());
+    }
+    Ok(profile)
 }
 
 impl Store {
@@ -55,7 +70,13 @@ impl Store {
     ) -> Result<()> {
         let encoded = serde_json::to_string(settings)?;
         let source = audit_source_for(actor);
+        let keep: HashSet<&str> = settings
+            .default_roster
+            .iter()
+            .map(|bot| bot.id.as_str())
+            .collect();
         self.commit(|tx, _| {
+            let selections_pruned = prune_crew_selections(tx, "global", Some(&keep))?;
             insert_audit(
                 tx,
                 &AuditRecord {
@@ -74,6 +95,7 @@ impl Store {
                         "turn_budget": settings.turn_budget,
                         "cleanup_worktrees": settings.cleanup_worktrees,
                         "roster_count": settings.default_roster.len(),
+                        "selections_pruned": selections_pruned,
                     }),
                 },
             )?;
@@ -126,12 +148,14 @@ impl Store {
     /// Returns whether a stored profile existed. The delete is audited in the same transaction.
     pub fn delete_project_crew_profile(&self, project_id: &str, actor: &str) -> Result<bool> {
         let source = audit_source_for(actor);
+        let subject = format!("project:{project_id}");
         self.commit(|tx, _| {
             let removed = tx.execute(
                 "DELETE FROM project_preferences WHERE project_id = ?1 AND key = ?2",
                 params![project_id, PROJECT_PROFILE_KEY],
             )?;
-            if removed > 0 {
+            let selections_pruned = prune_crew_selections(tx, &subject, None)?;
+            if removed > 0 || selections_pruned > 0 {
                 insert_audit(
                     tx,
                     &AuditRecord {
@@ -142,7 +166,10 @@ impl Store {
                         source: source.to_owned(),
                         thread_id: None,
                         run_id: None,
-                        detail: json!({ "deleted": removed }),
+                        detail: json!({
+                            "deleted": removed,
+                            "selections_pruned": selections_pruned,
+                        }),
                     },
                 )?;
             }
@@ -158,7 +185,10 @@ impl Store {
     ) -> Result<()> {
         let encoded = serde_json::to_string(profile)?;
         let source = audit_source_for(actor);
+        let subject = format!("project:{}", profile.project_id);
+        let keep: HashSet<&str> = profile.roster.iter().map(|bot| bot.id.as_str()).collect();
         self.commit(|tx, _| {
+            let selections_pruned = prune_crew_selections(tx, &subject, Some(&keep))?;
             insert_audit(
                 tx,
                 &AuditRecord {
@@ -175,7 +205,10 @@ impl Store {
                         "stale_reasons_count": profile.stale_reasons.len(),
                         "max_parallel_bots": profile.max_parallel_bots,
                         "turn_budget": profile.turn_budget,
+                        "chief_wake_ceiling": profile.chief_wake_ceiling,
+                        "execution_policy": profile.execution_policy,
                         "max_depth": profile.max_depth,
+                        "selections_pruned": selections_pruned,
                     }),
                 },
             )?;
@@ -216,6 +249,9 @@ impl Store {
             let (next, should_write) = f(current)?;
             if should_write {
                 let encoded = serde_json::to_string(&next)?;
+                let subject = format!("project:{}", next.project_id);
+                let keep: HashSet<&str> = next.roster.iter().map(|bot| bot.id.as_str()).collect();
+                let selections_pruned = prune_crew_selections(tx, &subject, Some(&keep))?;
                 insert_audit(
                     tx,
                     &AuditRecord {
@@ -232,7 +268,10 @@ impl Store {
                             "stale_reasons_count": next.stale_reasons.len(),
                             "max_parallel_bots": next.max_parallel_bots,
                             "turn_budget": next.turn_budget,
+                            "chief_wake_ceiling": next.chief_wake_ceiling,
+                            "execution_policy": next.execution_policy,
                             "max_depth": next.max_depth,
+                            "selections_pruned": selections_pruned,
                         }),
                     },
                 )?;
@@ -269,6 +308,20 @@ impl Store {
                 ],
             )?;
             Ok(())
+        })
+    }
+
+    /// Replaces one queued Region D channel bot task's persisted item while it is still waiting
+    /// (for example after its prompt was edited). Returns `false` when no queued row names
+    /// `item.task_id`, because the item already started or was removed.
+    pub fn update_crew_bot_queue_item(&self, item: &BotQueueItem) -> Result<bool> {
+        let encoded = serde_json::to_string(item)?;
+        self.commit(|tx, _| {
+            let changed = tx.execute(
+                "UPDATE crew_bot_queue SET item_json = ?2 WHERE task_id = ?1",
+                params![item.task_id, encoded],
+            )?;
+            Ok(changed == 1)
         })
     }
 

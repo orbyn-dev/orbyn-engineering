@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 exclude = ["desktop/src-tauri", "desktop/src-gpui"]
-members = ["crates/orbyn-contracts", "crates/orbyn-util", "crates/orbyn-host", "crates/orbyn-store", "crates/orbyn-redaction", "crates/orbyn-devices", "crates/orbyn-scm", "crates/orbyn-issues", "crates/orbyn-crew", "crates/orbyn-core", "crates/orbyn-code-sandbox", "crates/orbynd"]
+members = ["crates/orbyn-contracts", "crates/orbyn-util", "crates/orbyn-host", "crates/orbyn-store", "crates/orbyn-redaction", "crates/orbyn-devices", "crates/orbyn-scm", "crates/orbyn-issues", "crates/orbyn-crew", "crates/orbyn-core", "crates/orbyn-code-sandbox", "crates/orbyn-voice", "crates/orbyn-computer", "crates/orbynd"]
 
 [workspace.package]
 version = "0.1.0"
@@ -43,6 +43,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 ulid = "3"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }
+# Format-preserving TOML edits for a supported provider's own config file (comments and unknown fields survive).
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 
 # Keep exact file:line backtraces in dev/test while cutting DWARF debuginfo and link time.
 [profile.dev]

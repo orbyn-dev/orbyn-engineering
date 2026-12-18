@@ -63,7 +63,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (57, sql!("crew_background/crew_background_daily.sql")),
     (58, sql!("crew_merges/crew_escape_retention.sql")),
     (59, sql!("crew_background/crew_background_events.sql")),
-    (60, CREW_NOTES),
+    (60, sql!("crew_planning/deliverables/crew_notes.sql")),
     (61, sql!("threads/plan_mode_reset.sql")),
     (62, sql!("integrations/issues.sql")),
     (63, sql!("core/code_runs.sql")),
@@ -134,11 +134,43 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (125, sql!("threads/session_plan_continuations.sql")),
     (126, sql!("threads/step_watches.sql")),
     (127, sql!("private_security_reviews.sql")),
+    (128, sql!("crew_continuity.sql")),
+    (129, sql!("crew_always_on_and_grants.sql")),
+    (130, sql!("crew_reality.sql")),
+    (131, sql!("crew_routines_and_maintenance.sql")),
+    (132, sql!("crew_planning/crew_counterexamples.sql")),
+    (133, sql!("crew_planning/crew_counterexamples_reality.sql")),
+    // 128–131 Next-Gen; 132–133 Counterexamples; 134–140 reconciled stack; 141 plugins/voice/computer; 143 dispatch-intent index (renumbered; E2 holds 142).
+    (134, sql!("threads/usage_requests.sql")),
+    (135, sql!("crew_planning/direct/crew_direct_messages.sql")),
+    (
+        136,
+        sql!("crew_planning/direct/crew_skill_partial_read.sql"),
+    ),
+    (
+        137,
+        sql!("crew_planning/deliverables/crew_deliverables.sql"),
+    ),
+    (
+        138,
+        sql!("crew_planning/checkpoints/crew_checkpoint_requests.sql"),
+    ),
+    (
+        139,
+        sql!("crew_planning/direct/crew_direct_messages_attachments.sql"),
+    ),
+    (140, sql!("crew_planning/crew_workflows.sql")),
+    (141, sql!("core/plugins_and_computer_grants.sql")),
+    // 142 Order 4 E2 all-channel stall asks (existing checkpoint table extended); C #3685
+    // renumbered to 143 when E2 landed first (E1/E1t -> E2/E2t -> C/Ct).
+    (
+        142,
+        sql!("crew_planning/checkpoints/crew_checkpoint_requests_all_channel.sql"),
+    ),
+    (143, sql!("crew_background/crew_dispatch_intents.sql")),
 ];
 
-// What each install, update and removal of an engine did: when, whether it worked, why not, the
-// command shown to a person and the installer's last lines (already redacted). Bounded per engine
-// by the writer, which keeps the newest twenty. Nothing here is secret.
+// Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
 CREATE TABLE engine_installs (
     id TEXT PRIMARY KEY,
@@ -210,7 +242,6 @@ CREATE TABLE account_skipped (
     PRIMARY KEY (zone, field)
 );
 "#;
-
 // One row per firing of a task, kept to the last 50. How the run ended is read from
 // the run when listed, so nothing here goes stale. The link to the run is in 28.
 const TASK_RUNS: &str = r#"
@@ -226,7 +257,6 @@ CREATE TABLE task_runs (
 );
 CREATE INDEX task_runs_by_task ON task_runs(task_id, started_unix);
 "#;
-
 // A firing queues a message, and the run made from it carries that message's id, so
 // the history finds its own run even when many firings share one thread. A database
 // that ran 27 before these columns existed picks them up here.
@@ -236,9 +266,8 @@ ALTER TABLE runs ADD COLUMN queued_message_id TEXT;
 CREATE INDEX runs_by_queued_message ON runs(queued_message_id);
 "#;
 
-// Removing a project keeps its threads, archived. The project row stays as a hidden
-// tombstone so the restrictive thread FK holds, and each thread keeps the name its
-// project had.
+// Removing a project keeps its threads archived: the project stays as a hidden tombstone
+// so the restrictive thread FK holds, and each thread keeps its project name.
 const PROJECT_REMOVAL_KEEPS_THREADS: &str = r#"
 ALTER TABLE projects ADD COLUMN removed_at TEXT;
 ALTER TABLE threads ADD COLUMN removed_project_name TEXT;
@@ -403,7 +432,6 @@ GROUP BY body.thread_id, body.run_key, body.message_id;
 const STOP_REQUESTS: &str = r#"
 ALTER TABLE runs ADD COLUMN stop_requested INTEGER NOT NULL DEFAULT 0;
 "#;
-
 const MODEL_OPTIONS: &str = r#"
 ALTER TABLE threads ADD COLUMN options TEXT NOT NULL DEFAULT '{}';
 ALTER TABLE queued_messages ADD COLUMN model TEXT;
@@ -699,12 +727,3 @@ CREATE TABLE settings (
 // Which account the zone's local record belongs to, so a different account signing in on the same
 // data folder starts from nothing instead of inheriting the first one's changes.
 const ACCOUNT_OWNER: &str = "ALTER TABLE account_sync ADD COLUMN account TEXT;";
-
-// Crew asks its lead to read a task's result, a review, or a start it refused; the person asks the
-// lead to answer. A queued message keeps which one it was, because the run that starts from it is
-// judged by what the lead leaves behind rather than by what it says. The queued row is deleted when
-// the run starts, so the run keeps the answer too.
-const CREW_NOTES: &str = r#"
-ALTER TABLE queued_messages ADD COLUMN crew_note INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE runs ADD COLUMN crew_note INTEGER NOT NULL DEFAULT 0;
-"#;

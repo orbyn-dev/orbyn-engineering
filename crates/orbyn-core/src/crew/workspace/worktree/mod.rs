@@ -91,7 +91,9 @@ pub(crate) fn bot_worktree_purpose(
 
 /// Validates and extracts `<slug>` from an explicit `target_repo` argument (`"<slug>"` or
 /// `"repo/<slug>"`).
-fn parse_target_repo_slug(target_repo: &str) -> std::result::Result<String, String> {
+pub(in crate::crew) fn parse_target_repo_slug(
+    target_repo: &str,
+) -> std::result::Result<String, String> {
     let normalized = target_repo.trim().replace('\\', "/");
     let normalized = normalized.trim_start_matches("./");
     let normalized = normalized.strip_prefix("repo/").unwrap_or(normalized);

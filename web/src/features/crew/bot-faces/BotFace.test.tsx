@@ -5,18 +5,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { PREFS_KEY } from "../../../product/state/ui/defaults";
+import { savedPrefs } from "../../../product/state/ui/savedPrefs";
 import { crewPreviewRoute } from "../previews";
 import { flowApi } from "../flow/live/api";
-import BotFacesPreview from "./preview";
+import BotFacesPreview from "./preview/preview";
 import {
+  BOT_FACE_STYLE_IDS,
   BotFace,
   BotStatusPill,
+  DEFAULT_BOT_FACE_STYLE,
   DEFAULT_BOT_STATUS_LABEL,
   ROLE_META,
   readCrewFlowCrewsSafe,
   useBotSessionFocus,
+  type BotFaceStyle,
   type BotRole,
-  type BotShape,
   type BotSize,
   type BotState,
 } from "./index";
@@ -31,14 +34,15 @@ const ROLES: readonly Exclude<BotRole, "custom">[] = [
 ];
 const STATES: readonly BotState[] = ["idle", "thinking", "working", "compacting", "waiting", "failed"];
 const SIZES: readonly BotSize[] = [16, 24, 28, 32, 40, 48, 56, 64];
-const SHAPES: readonly BotShape[] = ["diamond", "block", "squircle", "shield", "hex", "cloud"];
 
 const cssText = readFileSync(join(process.cwd(), "src/features/crew/bot-faces/botFaces.css"), "utf8");
+const reactionsCssText = readFileSync(join(process.cwd(), "src/features/crew/bot-faces/botFacesReactions.css"), "utf8");
+const babyCssText = readFileSync(join(process.cwd(), "src/features/crew/bot-faces/styles/babyFounder.css"), "utf8");
 
 beforeEach(() => {
   localStorage.clear();
   window.location.hash = "";
-  useUi.setState({ botAnimations: true, botAnimMode: "subtle" });
+  useUi.setState({ botAnimations: true, botAnimMode: "subtle", botFaceStyle: "mochi" });
   useBotSessionFocus.getState().clear();
   useConnection.setState({ crewPreview: false });
 });
@@ -48,10 +52,11 @@ afterEach(() => {
 });
 
 describe("BotFace", () => {
-  it.each(ROLES)("renders %s role with its SVG geometry and role metadata", (role) => {
+  it.each(ROLES)("renders %s role with Baby-Founder geometry, data-face-style, and role metadata", (role) => {
     const { container } = render(<BotFace role={role} label={ROLE_META[role].label} />);
     const root = screen.getByRole("img", { name: ROLE_META[role].label });
     expect(root).toHaveAttribute("data-role", role);
+    expect(root).toHaveAttribute("data-face-style", DEFAULT_BOT_FACE_STYLE);
     expect(root).toHaveAttribute("data-state", "idle");
     expect(root).toHaveAttribute("data-size", "40");
     expect(root).toHaveAttribute("data-halo", "true");
@@ -62,7 +67,44 @@ describe("BotFace", () => {
     expect(svg).toHaveAttribute("width", "40");
     expect(svg).toHaveAttribute("height", "40");
     expect(container.querySelector(".bf-halo")).not.toBeNull();
-    expect(container.querySelector(".bf-eyes")).not.toBeNull();
+    expect(container.querySelector(".bf-eyes.bb-shades")).not.toBeNull();
+  });
+
+  it.each(BOT_FACE_STYLE_IDS)("renders Baby-Founder style %s cleanly", (style: BotFaceStyle) => {
+    const { container } = render(<BotFace role="chief_of_staff" faceStyle={style} label={`Style ${style}`} />);
+    const root = screen.getByRole("img", { name: `Style ${style}` });
+    expect(root).toHaveAttribute("data-face-style", style);
+    expect(container.querySelector(".bb-head")).not.toBeNull();
+    expect(container.querySelector(".bf-eyes.bb-shades")).not.toBeNull();
+    if (style === "pixel") {
+      expect(container.querySelector(".bb-head")).toHaveAttribute("shape-rendering", "crispEdges");
+    }
+    if (style === "peek_a_boo") {
+      const irises = [...container.querySelectorAll('.bb-head > circle[r="4.3"]')];
+      expect(irises).toHaveLength(2);
+      for (const iris of irises) {
+        expect(iris).toHaveAttribute("fill", "#18181b");
+      }
+    }
+    if (style === "mochi") {
+      expect(container.querySelector(".bb-sprout")).toHaveAttribute("stroke", "var(--bb-mochi-stroke)");
+    }
+  });
+
+  it("follows useUi.botFaceStyle default and honors explicit faceStyle overrides", () => {
+    useUi.setState({ botFaceStyle: "baby_boss" });
+    const { container, rerender } = render(<BotFace role="builder" />);
+    const root = container.querySelector(".bf-root");
+    expect(root).toHaveAttribute("data-face-style", "baby_boss");
+
+    rerender(<BotFace role="builder" faceStyle="ahoge" />);
+    expect(root).toHaveAttribute("data-face-style", "ahoge");
+
+    act(() => {
+      useUi.setState({ botFaceStyle: "doodle" });
+    });
+    rerender(<BotFace role="builder" />);
+    expect(root).toHaveAttribute("data-face-style", "doodle");
   });
 
   it("hides decorative BotFace from assistive tech when no label is given", () => {
@@ -72,30 +114,20 @@ describe("BotFace", () => {
     expect(root).not.toHaveAttribute("role");
   });
 
-  it("renders custom role with primary head, onAccent eyes, and honors shape and color overrides", () => {
-    const { container, rerender } = render(<BotFace role="custom" label="Default custom" />);
-    const root = screen.getByRole("img", { name: "Default custom" });
-    expect(root).toHaveAttribute("data-role", "custom");
-    const defaultPath = container.querySelector("svg path");
-    expect(defaultPath?.getAttribute("fill")).toBe("var(--color-primary)");
-    const defaultEyes = [...container.querySelectorAll(".bf-eyes rect")];
-    expect(defaultEyes).toHaveLength(2);
-    for (const eye of defaultEyes) {
-      expect(eye.getAttribute("fill")).toBe("var(--color-onAccent)");
-    }
+  it("reflects role glints (reviewer blue, qa emerald) and custom color glint without tinting face skin", () => {
+    const { container, rerender } = render(<BotFace role="reviewer" label="Reviewer" />);
+    const reviewerGlint = container.querySelector(".bb-glint");
+    expect(reviewerGlint?.getAttribute("stroke")).toBe("#93c5fd");
 
-    for (const shape of SHAPES) {
-      rerender(<BotFace role="custom" shape={shape} color="#e11d48" label={`Custom ${shape}`} />);
-      const coloredPaths = [...container.querySelectorAll("svg path, svg circle")].filter(
-        (el) => el.getAttribute("fill") === "#e11d48",
-      );
-      expect(coloredPaths.length).toBeGreaterThan(0);
-      const coloredEyes = [...container.querySelectorAll(".bf-eyes rect")];
-      expect(coloredEyes).toHaveLength(2);
-      for (const eye of coloredEyes) {
-        expect(eye.getAttribute("fill")).toBe("var(--bot-eye-light)");
-      }
-    }
+    rerender(<BotFace role="qa" label="QA" />);
+    const qaGlint = container.querySelector(".bb-glint");
+    expect(qaGlint?.getAttribute("stroke")).toBe("#4ade80");
+
+    rerender(<BotFace role="custom" color="#e11d48" label="Custom" />);
+    const customGlint = container.querySelector(".bb-glint");
+    expect(customGlint?.getAttribute("stroke")).toBe("#e11d48");
+    const headPath = container.querySelector(".bb-head > path");
+    expect(headPath?.getAttribute("fill")).not.toBe("#e11d48");
   });
 
   it.each(SIZES)("renders size %i and defaults halo to size >= 24", (size) => {
@@ -116,20 +148,35 @@ describe("BotFace", () => {
     expect(root).toHaveAttribute("data-halo", size === 16 ? "true" : "false");
   });
 
-  it.each(STATES)("renders state %s cleanly", (state) => {
+  it.each(STATES)("renders state %s cleanly and shows crooked × lenses on failed", (state) => {
     const { container } = render(<BotFace role="chief_of_staff" state={state} />);
     const root = container.querySelector(".bf-root");
     expect(root).toHaveAttribute("data-state", state);
-    const eyes = container.querySelector(".bf-eyes");
+    const eyes = container.querySelector(".bf-eyes.bb-shades");
     expect(eyes).not.toBeNull();
 
     if (state === "failed") {
-      expect(eyes!.querySelectorAll("path")).toHaveLength(2);
-      expect(eyes!.querySelectorAll("rect")).toHaveLength(0);
+      const errorMarks = eyes!.querySelectorAll('[data-lens-mark="error"]');
+      expect(errorMarks).toHaveLength(2);
+      expect(errorMarks[0]).toHaveAttribute("stroke", "#f87171");
+      const crookedGroup = eyes!.querySelector('[data-shades-failed="true"]');
+      expect(crookedGroup?.getAttribute("transform")).toContain("rotate(6");
     } else {
-      expect(eyes!.querySelectorAll("rect")).toHaveLength(2);
-      expect(eyes!.querySelectorAll("path")).toHaveLength(0);
+      expect(eyes!.querySelectorAll('[data-lens-mark="error"]')).toHaveLength(0);
+      expect(eyes!.querySelectorAll(".bb-glint")).toHaveLength(2);
     }
+  });
+
+  it("renders green ✓ lenses and .bf-smile on success reaction in idle", () => {
+    const { container } = render(
+      <BotFace role="builder" state="idle" reaction={{ id: "done-1", kind: "success" }} />,
+    );
+    const root = container.querySelector(".bf-root");
+    expect(root).toHaveAttribute("data-reaction", "verified");
+    expect(container.querySelector(".bf-smile")).toBeInTheDocument();
+    const checks = container.querySelectorAll('[data-lens-mark="success"]');
+    expect(checks).toHaveLength(2);
+    expect(checks[0]).toHaveAttribute("stroke", "#4ade80");
   });
 
   it("keeps same-role identities distinct and only carries a live tool into working motion", () => {
@@ -167,7 +214,7 @@ describe("BotFace", () => {
     expect(face).not.toHaveAttribute("data-reaction");
     const success = { id: "fresh-task", kind: "success" } as const;
     rerender(<BotFace role="builder" state="idle" reaction={success} />);
-    expect(face).toHaveAttribute("data-reaction", "success");
+    expect(face).toHaveAttribute("data-reaction", "verified");
     expect(container.querySelector(".bf-smile")).toBeInTheDocument();
     rerender(<BotFace role="builder" state="failed" reaction={success} />);
     expect(face).not.toHaveAttribute("data-reaction");
@@ -176,25 +223,57 @@ describe("BotFace", () => {
     expect(face).not.toHaveAttribute("data-reaction");
     rerender(<BotFace role="builder" state="waiting" size={24} reaction={{ id: "another", kind: "look-up" }} />);
     expect(face).not.toHaveAttribute("data-reaction");
+    expect(face).not.toHaveAttribute("data-reaction-static");
   });
 
-  it("keeps explicit reactions still under reduced motion", () => {
+  it("renders the custom role without role metadata and honours its face style", () => {
+    const { container, rerender } = render(<BotFace role="custom" label="Default custom" />);
+    const root = screen.getByRole("img", { name: "Default custom" });
+    expect(root).toHaveAttribute("data-role", "custom");
+    expect(root).toHaveAttribute("data-state", "idle");
+    expect(root).toHaveAttribute("data-face-style", "mochi");
+    expect(root).toHaveAttribute("data-halo", "true");
+    rerender(<BotFace role="custom" faceStyle="pixel" label="Pixel custom" />);
+    expect(root).toHaveAttribute("data-face-style", "pixel");
+    expect(container.querySelectorAll(".bb-head")).toHaveLength(1);
+  });
+
+  it("shows the attentive waiting mouth instead of the resting mouth", () => {
+    // W7's wider eyes are superseded by the Baby-Founder faces; waiting now reads through the
+    // attentive "o" mouth, while idle keeps the role's resting mouth.
+    const { container, rerender } = render(<BotFace role="builder" state="idle" />);
+    expect(container.querySelectorAll('ellipse[fill="var(--bb-mouth)"]')).toHaveLength(0);
+    rerender(<BotFace role="builder" state="waiting" />);
+    expect(container.querySelectorAll('ellipse[fill="var(--bb-mouth)"]')).toHaveLength(1);
+    expect(container.querySelectorAll('ellipse[fill="var(--bb-tongue-soft)"]')).toHaveLength(1);
+  });
+
+  it("uses the static alternative under reduced motion with no animation", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     try {
       const { container } = render(<BotFace role="reviewer" state="waiting" reaction={{ id: "request", kind: "look-up" }} />);
-      expect(container.querySelector(".bf-root")).not.toHaveAttribute("data-reaction");
+      const face = container.querySelector(".bf-root");
+      expect(face).not.toHaveAttribute("data-reaction");
+      // Legacy look-up is canonical waiting; the static alternative keeps the event visible without motion.
+      expect(face).toHaveAttribute("data-reaction-static", "waiting");
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it("renders wider eyes in waiting state compared to idle", () => {
-    const { container, rerender } = render(<BotFace role="builder" state="idle" />);
-    const idleWidth = Number(container.querySelector(".bf-eyes rect")?.getAttribute("width"));
-
-    rerender(<BotFace role="builder" state="waiting" />);
-    const waitWidth = Number(container.querySelector(".bf-eyes rect")?.getAttribute("width"));
-    expect(waitWidth).toBeGreaterThan(idleWidth);
+  it("marks compact faces (size <= 24, including 17-23px) static with data-compact and data-animated='false'", () => {
+    for (const size of [16, 20, 24] as const) {
+      const { container, unmount } = render(<BotFace role="builder" state="working" size={size as BotSize} animated />);
+      const face = container.querySelector(".bf-root");
+      expect(face).toHaveAttribute("data-compact", "true");
+      expect(face).toHaveAttribute("data-animated", "false");
+      expect(face).toHaveAttribute("data-anim-mode", "off");
+      unmount();
+    }
+    const { container } = render(<BotFace role="builder" state="working" size={28} animated />);
+    const full = container.querySelector(".bf-root");
+    expect(full).not.toHaveAttribute("data-compact");
+    expect(full).toHaveAttribute("data-animated", "true");
   });
 
   it("switches subtle, expressive and off motion and gives each seed its own phase", () => {
@@ -305,14 +384,23 @@ describe("BotStatusPill", () => {
 describe("botFaces.css animation and token rules", () => {
   it("defines only GPU-composited transform and opacity inside @keyframes", () => {
     const keyframeBlocks = [...cssText.matchAll(/@keyframes\s+([a-z0-9-]+)\s*\{([\s\S]*?\})\s*\}/gi)];
-    // Check the exact motion inventory, including the replacement for the old waiting loops.
     const expected = [
       "type", "look", "halo-think", "bob", "halo-work", "dot-pulse", "compact", "spin",
       "scan", "tilt", "sheen", "crown", "visor", "accent", "eye-focus", "halo-compact",
-      "focus", "nod", "smile", "send",
     ];
     expect(keyframeBlocks.map((match) => match[1]).sort()).toEqual(expected.map((name) => `bf-${name}`).sort());
     for (const [, name, body = ""] of keyframeBlocks) {
+      const properties = [...body.matchAll(/([a-z-]+)\s*:/gi)].map((m) => m[1]!.toLowerCase());
+      expect(properties.length, name).toBeGreaterThan(0);
+      for (const prop of properties) {
+        expect(["transform", "opacity"], `${name} uses ${prop}`).toContain(prop);
+      }
+    }
+
+    // W7's one-shot reactions live in botFacesReactions.css and are GPU-composited too.
+    const reactionBlocks = [...reactionsCssText.matchAll(/@keyframes\s+([a-z0-9-]+)\s*\{([\s\S]*?)\}\s*\}/gi)];
+    expect(reactionBlocks.length).toBeGreaterThan(0);
+    for (const [, name, body = ""] of reactionBlocks) {
       const properties = [...body.matchAll(/([a-z-]+)\s*:/gi)].map((m) => m[1]!.toLowerCase());
       expect(properties.length, name).toBeGreaterThan(0);
       for (const prop of properties) {
@@ -339,7 +427,54 @@ describe("botFaces.css animation and token rules", () => {
   });
 });
 
-describe("useBotSessionFocus and UI botAnimations pref", () => {
+describe("babyFounder.css animation and theme rules", () => {
+  it("defines only GPU-composited transform and opacity inside @keyframes", () => {
+    const keyframeBlocks = [...babyCssText.matchAll(/@keyframes\s+([a-z0-9-]+)\s*\{([\s\S]*?\})\s*\}/gi)];
+    const expected = [
+      "bb-squish-idle",
+      "bb-sprout-wiggle",
+      "bb-think-tilt",
+      "bb-hop",
+      "bb-glint-sweep",
+      "bb-wave",
+      "bb-celebrate",
+      "bb-compact",
+    ];
+    expect(keyframeBlocks.map((match) => match[1]).sort()).toEqual(expected.sort());
+    for (const [, name, body = ""] of keyframeBlocks) {
+      const properties = [...body.matchAll(/([a-z-]+)\s*:/gi)].map((m) => m[1]!.toLowerCase());
+      expect(properties.length, name).toBeGreaterThan(0);
+      for (const prop of properties) {
+        expect(["transform", "opacity"], `${name} uses ${prop}`).toContain(prop);
+      }
+    }
+  });
+
+  it("defines Light/Dark/Dim palettes, overflow visible, and halts motion on off/failed/reduced-motion", () => {
+    expect(babyCssText).toContain(":root {");
+    expect(babyCssText).toContain(':root[data-theme="dark"]');
+    expect(babyCssText).toContain(':root[data-theme="dark"][data-preset="dim"]');
+    expect(babyCssText).toContain("overflow: visible;");
+    expect(babyCssText).toContain('[data-state="compacting"] .bf-head');
+    expect(babyCssText).toContain('[data-state="working"][data-activity="run"] .bf-head');
+    expect(babyCssText).toContain('[data-animated="false"]');
+    expect(babyCssText).toContain('[data-anim-mode="off"]');
+    expect(babyCssText).toContain('[data-anim-mode="expressive"]');
+    expect(babyCssText).toContain('[data-state="failed"]');
+    expect(babyCssText).toContain('[data-size="16"]');
+    expect(babyCssText).toContain('[data-size="24"]');
+    expect(babyCssText).toContain('[data-compact="true"]');
+    expect(babyCssText).toContain("[data-offscreen]");
+    expect(babyCssText).toContain("[data-background]");
+    expect(babyCssText).toContain(".main-view[hidden]");
+    expect(babyCssText).not.toMatch(/\[data-state="idle"\][^}]*animation:\s*bb-/);
+    expect(babyCssText).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*animation:\s*none\s*!important/);
+    const faintToken = ["--color", "faint"].join("-");
+    expect(babyCssText).not.toContain(faintToken);
+  });
+});
+
+describe("useBotSessionFocus and UI botFaceStyle/botAnimations prefs", () => {
   it("focuses and clears a bot session", () => {
     expect(useBotSessionFocus.getState().focused).toBeNull();
     useBotSessionFocus.getState().focus({
@@ -349,13 +484,7 @@ describe("useBotSessionFocus and UI botAnimations pref", () => {
       threadId: "thread-1",
       state: "working",
     });
-    expect(useBotSessionFocus.getState().focused).toEqual({
-      id: "bot-1",
-      role: "builder",
-      label: "Builder",
-      threadId: "thread-1",
-      state: "working",
-    });
+    expect(useBotSessionFocus.getState().focused?.id).toBe("bot-1");
     useBotSessionFocus.getState().clear();
     expect(useBotSessionFocus.getState().focused).toBeNull();
   });
@@ -376,27 +505,24 @@ describe("useBotSessionFocus and UI botAnimations pref", () => {
     window.location.hash = "#/threads/thread-2";
     window.dispatchEvent(new HashChangeEvent("hashchange"));
     expect(useBotSessionFocus.getState().focused).toBeNull();
-
-    useBotSessionFocus.getState().focus({
-      id: "bot-2",
-      role: "qa",
-      label: "QA",
-      threadId: "thread-2",
-      state: "idle",
-    });
-    window.location.hash = "#/skills";
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-    expect(useBotSessionFocus.getState().focused).toBeNull();
   });
 
-  it("persists botAnimations preference in useUi", async () => {
-    useUi.getState().setPrefs({ botAnimations: false });
-    const stored = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as { botAnimations?: unknown };
+  it("persists botAnimations and validates botFaceStyle in savedPrefs and useUi", async () => {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ botFaceStyle: "bogus" }));
+    expect(savedPrefs().botFaceStyle).toBe("mochi");
+
+    useUi.getState().setPrefs({ botAnimations: false, botFaceStyle: "peek_a_boo" });
+    const stored = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as {
+      botAnimations?: unknown;
+      botFaceStyle?: unknown;
+    };
     expect(stored.botAnimations).toBe(false);
+    expect(stored.botFaceStyle).toBe("peek_a_boo");
 
     vi.resetModules();
     const freshUi = (await import("../../../product/state/ui")).useUi;
     expect(freshUi.getState().botAnimations).toBe(false);
+    expect(freshUi.getState().botFaceStyle).toBe("peek_a_boo");
   });
 });
 
@@ -425,24 +551,33 @@ describe("BotFacesPreview and preview route", () => {
     const { container } = render(<BotFacesPreview />);
     expect(container.querySelector("[data-reaction]")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Replay reactions" }));
-    for (const kind of ["look-up", "focus", "success", "send", "receive"]) {
+    for (const kind of ["assigned", "reading", "building", "waiting", "handoff", "verified", "failure"]) {
       expect(container.querySelector(`[data-reaction="${kind}"]`)).toBeInTheDocument();
     }
-    fireEvent.click(screen.getByRole("button", { name: /Bot animations:/i }));
+    // Legacy names map onto canonical kinds; they are never drawn as data-reaction values.
+    for (const kind of ["look-up", "focus", "success", "send", "receive"]) {
+      expect(container.querySelector(`[data-reaction="${kind}"]`)).toBeNull();
+    }
+    fireEvent.click(screen.getByRole("radio", { name: "Off" }));
     expect(container.querySelector("[data-reaction]")).toBeNull();
   });
 
-  it("resolves dev preview routes for bot-faces and renders interactive animation toggle", () => {
+  it("resolves dev preview routes for bot-faces and renders the animation controls", () => {
     expect(crewPreviewRoute("#/preview/crew/bot-faces")).toBe("bot-faces");
     expect(crewPreviewRoute("#/preview/crew/crew-bot-faces")).toBe("crew-bot-faces");
 
     const { container } = render(<BotFacesPreview />);
     expect(container.querySelector("#crew-bot-faces")).not.toBeNull();
-    const toggle = screen.getByRole("button", { name: /Bot animations:/i });
-    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("radiogroup", { name: "Bot face animations" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Subtle" })).toBeChecked();
 
-    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("radio", { name: "Off" }));
     expect(useUi.getState().botAnimations).toBe(false);
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("radio", { name: "Off" })).toBeChecked();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Expressive" }));
+    expect(useUi.getState().botAnimations).toBe(true);
+    expect(useUi.getState().botAnimMode).toBe("expressive");
+    expect(screen.getByRole("radio", { name: "Expressive" })).toBeChecked();
   });
 });

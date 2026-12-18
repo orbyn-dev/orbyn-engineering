@@ -12,13 +12,14 @@ use crate::crew::DELEGATE_TOOL;
 use crate::crew::autopilot::validate_channel_owned_path;
 use crate::crew::bot_drain::BotDrainScheduler;
 use crate::crew::channel_router::{DirectCaller, bot_matches_identifier};
+use crate::crew::dispatch_intent::{self, CandidateWork, DispatchKeyInputs};
 use crate::crew::guard::refuse_secret;
 use crate::crew::lifecycle;
 use crate::crew::profile::ProjectCrewStore;
 use crate::crew::tool::invalid;
 use crate::crew::worktree::resolve_nested_target_repo;
 use crate::tools::mcp::McpBinding;
-use crate::util::new_id;
+use crate::util::{new_id, unix_now};
 
 impl Core {
     /// Implements the `crew_delegate` MCP tool for Chief of Staff (`depth = 0`) and bounded
@@ -46,9 +47,11 @@ impl Core {
                 "owned_paths",
                 "parallel",
                 "target_repo",
+                "history",
                 "goal_id",
                 "step_id",
                 "reason",
+                "dispatch_key",
             ]
             .contains(&k.as_str())
         }) {
@@ -73,6 +76,10 @@ impl Core {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| invalid("prompt: required non-empty string"))?;
+        // Optional finished turns of the parent conversation, captured at dispatch.
+        let history_selection =
+            crate::crew::history_boundary::parse_selection(fields.get("history"))
+                .map_err(|error| invalid(error.public_message()))?;
         let owned_paths: Vec<String> = match fields.get("owned_paths") {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(items)) => items
@@ -159,6 +166,10 @@ impl Core {
         if !project.trusted {
             return Err(invalid("project folder is not trusted"));
         }
+        let history =
+            crate::crew::history_boundary::capture(&self.store, &thread, &history_selection)
+                .map_err(|error| invalid(error.public_message()))?;
+        let prompt_with_history = crate::crew::history_boundary::with_history(prompt, &history);
 
         if let Some(ref tr) = target_repo {
             self.resolve_verified_nested_target_repo(&thread.project_id, tr, &owned_paths)
@@ -184,6 +195,11 @@ impl Core {
             return Err(invalid(format!(
                 "Project Crew profile is not Ready ({detail}); configure it in Project Crew Setup."
             )));
+        }
+        if self.is_solo_thread(&thread) {
+            return Err(invalid(
+                "Crew delegation is disabled in Solo mode. Switch this thread to Team mode to delegate.",
+            ));
         }
 
         if bot_arg.eq_ignore_ascii_case("chief") {
@@ -279,12 +295,22 @@ impl Core {
         }
         // No await between slot selection and insertion. Concurrent tool calls must
         // see each other's queued identities before they claim a goal step.
+        let dispatch_key = dispatch_intent::parse_dispatch_key(args)?;
         let dispatch_guard = self
             .crew
             .bot_drain
             .dispatch_guard
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let requested_bot = bot_cfg;
+        let goal_id_arg = fields
+            .get("goal_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty());
+        let step_id_arg = fields
+            .get("step_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty());
         let allocated = if parallel {
             parallel::allocate(
                 &self.crew.bot_drain,
@@ -302,7 +328,80 @@ impl Core {
             format!("task-{}", new_id())
         };
         let bot_cfg = allocated.as_ref().unwrap_or(bot_cfg);
-        let goal_step = self.claim_goal_dispatch(binding, args, &thread, bot_cfg, &task_id)?;
+        let candidate = CandidateWork::new(
+            &target_parent_thread_id,
+            requested_bot,
+            &prompt_with_history,
+            &owned_paths,
+            target_repo.as_deref(),
+            parallel,
+        );
+        let goal_revision = match goal_id_arg {
+            Some(goal_id) => {
+                dispatch_intent::current_goal_revision(self.as_ref(), &thread.id, goal_id)?
+            }
+            None => None,
+        };
+        let key = dispatch_intent::dispatch_intent_key(&DispatchKeyInputs {
+            project_id: &project.id,
+            thread_id: &target_parent_thread_id,
+            goal_id: goal_id_arg,
+            goal_revision: goal_revision.as_deref(),
+            step_id: step_id_arg,
+            bot: requested_bot,
+            prompt,
+            owned_paths: &owned_paths,
+            parallel,
+            target_repo: target_repo.as_deref(),
+            history_run_ids: &history_selection,
+            run_id: &binding.scope.run_id,
+            dispatch_key: dispatch_key.as_deref(),
+        });
+        let now = unix_now();
+        let reservation = self
+            .store
+            .reserve_crew_dispatch(
+                &key,
+                &project.id,
+                &target_parent_thread_id,
+                &task_id,
+                goal_id_arg,
+                step_id_arg,
+                &requested_bot.id,
+                now,
+            )
+            .map_err(|error| {
+                tracing::warn!(%error, "could not reserve Crew dispatch intent");
+                dispatch_intent::dispatch_store_unavailable()
+            })?;
+        if let Some(response) = dispatch_intent::existing_or_recover_dispatch(
+            self.as_ref(),
+            &key,
+            &task_id,
+            &project.id,
+            &target_parent_thread_id,
+            goal_id_arg,
+            step_id_arg,
+            &requested_bot.id,
+            now,
+            reservation,
+            &candidate,
+        )? {
+            return Ok(response);
+        }
+        let goal_step = match self.claim_goal_dispatch(binding, args, &thread, bot_cfg, &task_id) {
+            Ok(goal_step) => goal_step,
+            Err(error) => {
+                dispatch_intent::release_dispatch(self.as_ref(), &key, &task_id);
+                return Err(error);
+            }
+        };
+        let overlap = dispatch_intent::dispatch_overlap_warnings(
+            self.as_ref(),
+            &project.id,
+            &candidate,
+            None,
+        );
         // Register before enqueuing into BotDrainScheduler so an in-flight drain pass that
         // immediately settles or fails this task never races ahead of wake registration.
         {
@@ -333,19 +432,22 @@ impl Core {
             DirectCaller::authenticated(self, binding, &target_parent_thread_id, &profile, bot_arg)
         });
         let is_cos_origin = matches!(origin, DelegationOrigin::ChiefOfStaff);
-        let (task_id, snap, _) = match self.crew.channels.dispatch_bot_delegation_with_id(
-            task_id.clone(),
-            &target_parent_thread_id,
-            &profile,
-            bot_cfg,
-            prompt,
-            owned_paths,
-            next_depth,
-            origin,
-            batch_run_id,
-            goal_step,
-            caller,
-        ) {
+        let (task_id, snap, _) = match self
+            .crew
+            .channels
+            .dispatch_bot_delegation_with_id_preserving_pause(
+                task_id.clone(),
+                &target_parent_thread_id,
+                &profile,
+                bot_cfg,
+                &prompt_with_history,
+                owned_paths,
+                next_depth,
+                origin,
+                batch_run_id,
+                goal_step,
+                caller,
+            ) {
             Ok(dispatched) => dispatched,
             Err(err) => {
                 {
@@ -370,6 +472,7 @@ impl Core {
                     );
                     self.crew.channels.notify_goal(&target_parent_thread_id);
                 }
+                dispatch_intent::release_dispatch(self.as_ref(), &key, &task_id);
                 return Err(invalid(err.public_message()));
             }
         };
@@ -396,6 +499,7 @@ impl Core {
 
         Ok(json!({
             "dispatched": true,
+            "existing": false,
             "task_id": task_id,
             "thread_id": target_parent_thread_id,
             "bot_id": bot_cfg.id,
@@ -403,6 +507,7 @@ impl Core {
             "state": snap.state,
             "depth": next_depth,
             "auto_wake": auto_wake,
+            "overlap": overlap,
             "next_step": next_step,
         }))
     }

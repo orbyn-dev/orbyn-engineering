@@ -34,6 +34,9 @@ impl RunManager {
             return Ok(StartResult::Completed);
         }
         let root = self.workspace.root()?;
+        // A published revision overrides the live library for normal project runs; a
+        // library thread keeps checking out the live library it is editing.
+        let overlay = self.skills.overlay_library();
         let library_thread = Path::new(&thread.cwd) == root;
         let checkout = if library_thread {
             root.clone()
@@ -44,6 +47,11 @@ impl RunManager {
             &descriptor.capabilities.skill_delivery,
             thread.skill_profile.as_deref(),
         )?;
+        // Pin the attempt's skills before anything is dispatched. An explicit profile
+        // selection must resolve in full, or this run stops here before any write.
+        let tool_skills = self.skills.tool_selection(&route)?;
+        self.skills
+            .pin_run(&scope.run_id, &tool_skills, route.limited)?;
         std::fs::create_dir_all(run_dir)?;
         // A native engine discovers the library's skills through its own route; the
         // approved device-local ones are laid out for it in the run's private folder,
@@ -105,7 +113,7 @@ impl RunManager {
             let binding = McpBinding {
                 scope: scope.clone(),
                 permission_prompt: driver.family() == "claude",
-                skills: self.skills.tool_selection(&route)?,
+                skills: tool_skills.clone(),
             };
             // A warm process already holds its token, which now answers for this run.
             let reused = warm
@@ -132,7 +140,13 @@ impl RunManager {
         if cancel.is_cancelled() {
             return Ok(StartResult::Cancelled);
         }
-        let (revision, dirty) = self.workspace.identity().await?;
+        let (workspace_revision, workspace_dirty) = self.workspace.identity().await?;
+        let (context_library, revision, dirty) =
+            if !library_thread && let Some((overlay_root, overlay_revision)) = overlay {
+                (overlay_root, overlay_revision, false)
+            } else {
+                (root.clone(), workspace_revision, workspace_dirty)
+            };
         let native = descriptor.tier == EngineTier::Native;
         let (mut start, mut at_checkout) =
             engine_start(driver.as_ref(), native, &root, &checkout, resume.as_deref());
@@ -150,17 +164,31 @@ impl RunManager {
             driver.as_ref(),
             &super::super::confine::Launch {
                 library: &root,
+                skill_library: &context_library,
                 checkout: &checkout,
                 start: &start,
                 run_dir,
                 resume: resume.as_deref(),
             },
         )?;
+        // An external OpenCode server cannot carry a confinement prefix, so a server-URL
+        // connection is refused before admission with a plain explanation rather than a
+        // generic host error after the worker starts.
+        let server_url = crate::agents::run_server_url(&self.store, &thread.engine)?;
+        crate::agents::refuse_confined_server_url(server_url.as_deref(), confine.is_some())?;
         // A process started ahead of this turn was not started under the restriction.
         let crew_task = self
             .store
             .crew_task_for_worker(&thread.id)?
             .map(|(task, _)| task.id);
+        // One revision-change notice per ordinary (Chief/person) thread when the
+        // inventory changed since that thread last ran. Workers keep their own pins.
+        if crew_task.is_none()
+            && let Some(change) = self.skills.note_inventory_change(&thread.id)
+        {
+            self.store
+                .note_thread_event(&thread.id, "skill.inventory", change)?;
+        }
         // A worker's identity is set when its process starts, which a process started ahead of the turn missed.
         let warm = if confine.is_some() || crew_task.is_some() {
             None
@@ -180,23 +208,28 @@ impl RunManager {
         // own folder; the person's file stays as uploaded (docs/attachments-transcripts.md).
         let files = self.masked_attachment_copies(&thread.project_id, &files, run_dir)?;
         let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
+        let use_kernel_context = crew
+            .as_ref()
+            .is_some_and(|core| core.kernel_context_selected());
         // What the engine reads is masked once, here, for every engine; the person's own
         // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
         let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
         let crew_context = if injects_crew_coordinator(&kind) {
-            crew.as_ref()
-                .and_then(|core| core.crew_turn_context(thread, &sent_prompt, &route.selection))
+            crate::Core::crew_ctx(crew.as_deref(), thread, &sent_prompt, &route.selection).await
         } else {
             None
         };
-        let mut context = run_context(&RunContext {
-            library: &root,
+        let target_root = target_root(&checkout).await;
+        let branch = branch_name(&checkout).await;
+        let checkout_rev = checkout_revision(&checkout).await;
+        let run_ctx = RunContext {
+            library: &context_library,
             revision: &revision,
             dirty,
-            target_root: &target_root(&checkout).await,
+            target_root: &target_root,
             checkout: &checkout,
-            branch: branch_name(&checkout).await.as_deref(),
-            checkout_revision: checkout_revision(&checkout).await.as_deref(),
+            branch: branch.as_deref(),
+            checkout_revision: checkout_rev.as_deref(),
             runs_at_library: !at_checkout,
             library_thread,
             route: &route,
@@ -205,7 +238,12 @@ impl RunManager {
             files: &files,
             handoff: handoff.as_deref(),
             crew_coordinator: crew_context.as_deref(),
-        });
+        };
+        let mut context = if use_kernel_context {
+            String::new()
+        } else {
+            run_context(&run_ctx)
+        };
         let sent_kind = if sent_prompt == prompt {
             kind.clone()
         } else {
@@ -239,10 +277,16 @@ impl RunManager {
         };
         // An app's note rides with the next ordinary turn only, and the timeline
         // records exactly what was sent before the engine sees it.
+        let mut app_note_block = None;
         if kind == RunKind::Turn
             && let Some(note) = self.take_app_note(&thread.id)
         {
-            context.push_str(&note.context_block());
+            let block = note.context_block();
+            if use_kernel_context {
+                app_note_block = Some(block);
+            } else {
+                context.push_str(&block);
+            }
             let sent = AgUiEvent::Custom {
                 name: "mcp_app.context".into(),
                 value: serde_json::json!({ "server": note.server, "text": note.text }),
@@ -274,14 +318,16 @@ impl RunManager {
             Some(core) if kind == RunKind::Turn => core.held_for_worker_turn(&thread.id)?,
             _ => None,
         };
-        if let Some(held) = &held {
-            context.push_str(&held.text());
+        let held_text = held.as_ref().map(|held| held.text());
+        if !use_kernel_context && let Some(text) = held_text.as_deref() {
+            context.push_str(text);
         }
         if cancel.is_cancelled() {
             return Ok(StartResult::Cancelled);
         }
         // A formal worker can receive one person-selected step, never the source
         // plan. The claim is the dispatch boundary. No driver retry can repeat it.
+        let mut accept_step_note = false;
         let sent_prompt = if let Some(task) = crew_task.as_deref()
             && sent_kind == RunKind::Turn
             && let Some(mut data) =
@@ -310,7 +356,11 @@ impl RunManager {
                 );
             }
             if mcp_url.is_some() {
-                context.push_str("\nIf you accept the assigned plan step, call crew_accept_step with no arguments before working on it. Do not acknowledge a step you cannot accept. This acknowledgment grants no permissions, changes no progress and does not replace crew_report.\n");
+                if use_kernel_context {
+                    accept_step_note = true;
+                } else {
+                    context.push_str("\nIf you accept the assigned plan step, call crew_accept_step with no arguments before working on it. Do not acknowledge a step you cannot accept. This acknowledgment grants no permissions, changes no progress and does not replace crew_report.\n");
+                }
             }
             let quoted = data
                 .to_string()
@@ -328,11 +378,166 @@ impl RunManager {
         let is_compact = sent_kind == RunKind::Compact;
         let codex_resumed = driver.family() == "codex" && resume.is_some();
         let driver_mode = self.coordinator_driver_mode(thread, driver.as_ref(), scope.mode);
+        // Record what Orbyn assembled for this attempt: resolved instruction files and
+        // their scopes/digests, the run context and brief digests, the selected skill
+        // inventory and provider confirmation (unknown on this path). Never content.
+        // K8-a: scope hints for this attempt come from the Crew task's brief write files,
+        // effective owned paths and live write leases when this is a Crew worker, plus
+        // observed changed paths from the thread's recent (already ended) runs for any run.
+        // The warm path still reaches this start; a prewarmed process carries no context.
+        let crew_task_for_hints = crew_task
+            .as_deref()
+            .and_then(|id| self.store.crew_task(id).ok().flatten());
+        let scope_hints = match crew.as_ref() {
+            Some(core) => core.scope_hints_for_run(thread, crew_task_for_hints.as_ref(), &checkout),
+            None => {
+                crate::crew::scope_hints::scope_hints_without_crew(&self.store, thread, &checkout)
+            }
+        };
+        let pin = self.skills.pinned(&scope.run_id);
+        let explicit_skills: Option<&[String]> =
+            route.limited.then_some(route.selection.as_slice());
+        let sender = if crew_task.is_some() {
+            "crew"
+        } else {
+            "person"
+        };
+        // Host-side instruction delivery for engines without documented native target
+        // instruction loading (Claude loads the checkout's own instructions). The block
+        // has its own budget, separate from optional skills discovery, and is never sent
+        // on a bare run kind such as /compact. The record below notes which files were
+        // included by Orbyn; provider confirmation stays unknown.
+        let mut injected_instructions = None;
+        if sent_kind != RunKind::Compact
+            && crate::project::instructions::delivery_for(driver.family().as_str())
+                == crate::project::instructions::InstructionDelivery::OrbynInjected
+        {
+            let discovery = crate::project::instructions::discover(&checkout, &scope_hints);
+            let injected = crate::project::instructions::render_injected(
+                &checkout,
+                &discovery,
+                crate::project::instructions::MAX_INJECTED_INSTRUCTION_BYTES,
+            );
+            if !use_kernel_context && !injected.is_empty() {
+                context.push_str(&injected.block);
+            }
+            injected_instructions = Some(injected);
+        }
+        let _provenance_guard = use_kernel_context.then(|| {
+            let inst = injected_instructions
+                .as_ref()
+                .and_then(|i| (!i.is_empty()).then_some(i.block.as_str()));
+            let out = super::context::assemble_turn_context(
+                &run_ctx,
+                driver.family().as_str(),
+                &descriptor.capabilities.skill_delivery,
+                sent_kind == RunKind::Compact,
+                inst,
+                pin.as_deref(),
+                (
+                    app_note_block.as_deref(),
+                    held_text.as_deref(),
+                    accept_step_note,
+                ),
+            );
+            context = out.text;
+            super::super::context_sources::provenance::stash(&scope.run_id, out.provenance)
+        });
+        // K5-a Phase 2: one bounded skill-library change note for the next Chief/person
+        // context. Workers, subagents, bare /compact runs and untrusted/scratch projects get
+        // none and record no shown state, so an unrelated run never consumes the change.
+        if let Err(error) = crate::crew::skill_inventory::attach_for_run(
+            &self.store,
+            thread,
+            &mut context,
+            &scope.run_id,
+            sent_kind == RunKind::Compact,
+        ) {
+            tracing::warn!(%error, "could not attach the skill inventory change");
+        }
+        // G11 Phase 2: one bounded delegated-work status note for Chief/person contexts while
+        // work remains or its state is unknown. Service-written shown event authenticates the
+        // matching context.injection source row; bare /compact, complete/none, untrusted/scratch
+        // and worker/subagent/channel-bot runs get none.
+        if let Some(core) = crew.as_ref()
+            && let Err(error) = core.attach_delegated_work_for_run(
+                thread,
+                &mut context,
+                &scope.run_id,
+                sent_kind == RunKind::Compact,
+            )
+        {
+            tracing::warn!(%error, "could not attach the delegated work status");
+        }
+        let previous_injection = self
+            .store
+            .latest_custom_event(Some(&thread.id), "context.injection", None)
+            .ok()
+            .flatten()
+            .map(|(_, value)| value);
+        let context_record = super::super::context_sources::record_for_run(
+            &self.store,
+            &scope.run_id,
+            &super::super::context_sources::Injection {
+                worker: &thread.id,
+                attempt: &scope.run_id,
+                task: crew_task.as_deref(),
+                engine: &thread.engine,
+                sender,
+                checkout: &checkout,
+                scope_hints: &scope_hints,
+                brief: &sent_prompt,
+                context: &context,
+                context_sent: sent_kind != RunKind::Compact,
+                skills: pin.as_deref(),
+                injected: injected_instructions.as_ref(),
+                explicit_skills,
+            },
+        )?;
+        // Slice 2 native reconciliation: after a compaction episode, the next run records which
+        // required sources it re-sent (or names the ones it honestly could not re-resolve).
+        if context_record
+            .get("after_compaction")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        {
+            let route = match self.engines.driver(&thread.engine) {
+                Ok(driver) => crate::agents::context_recovery::route_for(
+                    &self.store,
+                    &thread.engine,
+                    driver.as_ref(),
+                ),
+                Err(_) => crate::agents::context_recovery::CompactionRoute::unsupported(),
+            };
+            if let Err(error) = crate::agents::context_recovery::record_native_reconciliation(
+                &self.store,
+                thread,
+                &scope.run_id,
+                &route,
+                &context_record,
+                previous_injection.as_ref(),
+            ) {
+                tracing::warn!(%error, "could not record the native compaction reconciliation");
+            }
+        }
+        // Capture the resolved model now, so a later usage event is attributed to what actually
+        // ran rather than the thread's model at read time.
+        if let Err(error) = self.store.record_run_usage_context(
+            &scope.run_id,
+            &crate::store::RunUsageContext {
+                model: chosen.model.clone(),
+                backend: None,
+                endpoint: None,
+                runtime_version: None,
+            },
+        ) {
+            tracing::debug!(%error, "could not record run usage context");
+        }
         let spec = RunSpec {
             run_id: scope.run_id.clone(),
             thread_id: thread.id.clone(),
             cwd: start,
-            library: root,
+            library: context_library,
             local_skills,
             checkout,
             prompt: format!("{context}\n\n{sent_prompt}"),
@@ -345,6 +550,7 @@ impl RunManager {
             options: chosen.options.clone(),
             resume,
             mcp_url,
+            server_url,
             run_dir: run_dir.to_path_buf(),
             confine,
             crew_task,

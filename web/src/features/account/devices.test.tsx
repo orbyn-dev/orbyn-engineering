@@ -173,7 +173,7 @@ describe("sign out", () => {
     expect(dialog).toHaveTextContent("Other devices stay signed in.");
     await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
     expect(await screen.findByText("Signed out. Your threads, projects and settings are still on this computer.")).toBeVisible();
-    expect(screen.getByText("Use an account to sync your settings")).toBeVisible();
+    expect(screen.getByText("Sign in to sync settings")).toBeVisible();
   });
 
   it("with changes that have not synced, keeps them unless the person discards them", async () => {

@@ -1,0 +1,194 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { MockApi } from "../../../../../../mock/api";
+import { useConnection } from "../../../../../product/state/connection";
+import { favouritesLimitError, favouritesOf, nextModelFavourites, readFavouritesReadback, staleFavourites, useModelStore } from "../../../../../product/state/modelStore";
+import { useUi } from "../../../../../product/state/ui";
+import { useWorkspace } from "../../../../../product/state/workspace";
+import { installMockFetch } from "../../../../../test-support";
+import { wireWrites } from "../../../../../wire.test-support";
+import { ProvidersSection } from "../../Providers";
+
+/** Round-23 model favourites: Settings → Providers → Models only; per-account readback/write, stale kept, honest errors. */
+let mock: MockApi;
+beforeEach(async () => {
+  mock = installMockFetch();
+  useConnection.setState({ offline: false });
+  useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
+  useUi.setState({ modelHidden: [], modelOrder: [] });
+});
+afterEach(() => {
+  useConnection.setState({ offline: false });
+});
+
+const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  await screen.findByRole("table", { name: "Providers" });
+  await user.click(await screen.findByRole("button", { name }));
+  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+};
+
+async function show(scenario: string, provider: string, ids: string[]) {
+  mock.reset(scenario as never);
+  await useWorkspace.getState().refreshEngines();
+  // The model store is module-shared across tests; force a fresh read for this scenario's accounts.
+  for (const id of ids) await useModelStore.getState().reload(id);
+  const user = userEvent.setup();
+  render(<ProvidersSection />);
+  await openProvider(user, provider);
+  await user.click(await screen.findByRole("tab", { name: "Models" }));
+  return user;
+}
+
+const favouritesPuts = () => wireWrites().filter((call) => call.method === "PUT" && call.path.endsWith("/models/favorites"));
+const rowOf = (table: HTMLElement, id: string) => table.querySelector(`tr[data-model-id="${id}"]`) as HTMLElement;
+
+describe("model favourites", () => {
+  it("shows per-account favourites, custom and stale IDs; ordinary toggles write full ordered replace only", async () => {
+    const user = await show("providers-models-favourites", "Codex", ["codex"]);
+    const table = await screen.findByRole("table", { name: "Models for Codex" });
+    expect(within(rowOf(table, "gpt-6-astra")).getByText("Favourited")).toBeVisible();
+    expect(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove favourite" })).toHaveAttribute("data-favourite-state", "favourited");
+    expect(within(rowOf(table, "atlas-custom-1")).getByText("Custom")).toBeVisible();
+    expect(within(rowOf(table, "atlas-custom-1")).getByText("Favourited")).toBeVisible();
+    expect(within(rowOf(table, "gpt-6-mini")).getByRole("button", { name: "Favourite gpt-6-mini" })).toHaveAttribute("data-favourite-state", "not-favourited");
+    // A saved favourite that is not in the current list stays visible, labelled and removable.
+    const stale = rowOf(table, "custom:atlas-codex");
+    expect(within(stale).getByText("Not in the current list")).toBeVisible();
+    expect(within(stale).getByText("Favourited")).toBeVisible();
+    expect(within(stale).getByRole("button", { name: "Remove favourite" })).toBeVisible();
+    expect(screen.getByText("Saved favourites not in the current list are kept")).toBeVisible();
+    // Facts live inside the collapsed Accounts & defaults disclosure: count with IDs, stale count, existing model facts kept.
+    await user.click(screen.getByText("Accounts & defaults", { selector: "summary" }));
+    expect(screen.getByText("Favourites", { selector: "small" })).toBeVisible();
+    expect(screen.getByText("3 — gpt-6-astra, atlas-custom-1, custom:atlas-codex")).toBeVisible();
+    expect(screen.getByText("1 saved ID is not in the current list; kept and labelled Not in the current list")).toBeVisible();
+    expect(screen.queryByText("Empty state", { selector: "b" })).toBeNull();
+    // The browser-local Picker show/hide toggle stays separate from favourites: no favourites write.
+    expect(screen.getByRole("switch", { name: "Show gpt-6-mini" })).toBeVisible();
+
+    // Add one: full ordered list, appended, never filtered or reordered.
+    await user.click(screen.getByRole("button", { name: "Favourite gpt-6-mini" }));
+    await waitFor(() => expect(favouritesPuts()).toHaveLength(1));
+    expect(favouritesPuts()[0]?.body).toEqual({ favorites: ["gpt-6-astra", "atlas-custom-1", "custom:atlas-codex", "gpt-6-mini"] });
+    await waitFor(() => expect(within(rowOf(table, "gpt-6-mini")).getByText("Favourited")).toBeVisible());
+    expect(screen.getByText("4 — gpt-6-astra, atlas-custom-1, custom:atlas-codex, gpt-6-mini")).toBeVisible();
+
+    // Remove the first favourite: order of the rest is preserved.
+    await user.click(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove favourite" }));
+    await waitFor(() => expect(favouritesPuts()).toHaveLength(2));
+    expect(favouritesPuts()[1]?.body).toEqual({ favorites: ["atlas-custom-1", "custom:atlas-codex", "gpt-6-mini"] });
+
+    // Browser-local show/hide writes no favourites call and does not change favourites.
+    await user.click(screen.getByRole("switch", { name: "Show gpt-6-mini" }));
+    expect(useUi.getState().modelHidden).toContain("codex:gpt-6-mini");
+    expect(favouritesPuts()).toHaveLength(2);
+  });
+
+  it("empty state reads None yet and removing the last favourite leaves None yet without inventing a default", async () => {
+    const user = await show("providers-models-favourites-empty", "Codex", ["codex"]);
+    const table = await screen.findByRole("table", { name: "Models for Codex" });
+    await user.click(screen.getByText("Accounts & defaults", { selector: "summary" }));
+    expect(screen.getByText("None yet")).toBeVisible();
+    const defaultBefore = screen.getByText("Default model", { selector: "small" }).parentElement?.textContent;
+
+    await user.click(screen.getByRole("button", { name: "Favourite gpt-6-astra" }));
+    await waitFor(() => expect(favouritesPuts()).toHaveLength(1));
+    expect(favouritesPuts()[0]?.body).toEqual({ favorites: ["gpt-6-astra"] });
+    await waitFor(() => expect(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove favourite" })).toBeVisible());
+    expect(screen.getByText("1 — gpt-6-astra")).toBeVisible();
+
+    await user.click(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove favourite" }));
+    await waitFor(() => expect(favouritesPuts()).toHaveLength(2));
+    expect(favouritesPuts()[1]?.body).toEqual({ favorites: [] });
+    await waitFor(() => expect(screen.getByText("None yet")).toBeVisible());
+    expect(screen.getByText("Default model", { selector: "small" }).parentElement?.textContent).toBe(defaultBefore);
+  });
+
+  it("a refused save shows the service's limit error, changes nothing and re-enables the controls", async () => {
+    const user = await show("providers-models-favourites-error", "Codex", ["codex"]);
+    const table = await screen.findByRole("table", { name: "Models for Codex" });
+    await user.click(screen.getByText("Accounts & defaults", { selector: "summary" }));
+    expect(screen.getByText("1 — gpt-6-astra")).toBeVisible();
+    const add = screen.getByRole("button", { name: "Favourite gpt-6-mini" });
+    await user.click(add);
+    const error = await screen.findByRole("alert");
+    expect(error).toHaveTextContent("Keep at most 100 favourite models for one account.");
+    expect(error).toHaveAttribute("data-favourites-error");
+    expect(within(rowOf(table, "gpt-6-mini")).getByRole("button", { name: "Favourite gpt-6-mini" })).toBeEnabled();
+    expect(within(rowOf(table, "gpt-6-mini")).getByRole("button", { name: "Favourite gpt-6-mini" })).toHaveAttribute("data-favourite-state", "not-favourited");
+    expect(screen.getByText("1 — gpt-6-astra")).toBeVisible();
+    expect(favouritesPuts()).toHaveLength(1);
+    const readback = mock.handle("GET", "/api/engines/codex/models/favorites", undefined) as { body: { engine: string; favorites: string[] } };
+    expect(readback.body).toEqual({ engine: "codex", favorites: ["gpt-6-astra"] });
+  });
+
+  it("accounts keep their own favourites: switching accounts reads that account and writes only it", async () => {
+    const user = await show("providers-models-favourites-accounts", "OpenCode", ["opencode_work", "opencode_personal"]);
+    await screen.findByRole("table", { name: /Models for / });
+    const tabs = screen.getByRole("group", { name: "Account" });
+    expect(within(tabs).getByRole("button", { name: "Work" })).toBeVisible();
+    expect(within(tabs).getByRole("button", { name: "Personal" })).toBeVisible();
+    // Work starts with its own saved atlas-coder-2 (never Personal's atlas-mini).
+    const workTable = await screen.findByRole("table", { name: "Models for Work" });
+    await waitFor(() => expect(within(rowOf(workTable, "atlas-coder-2")).getByText("Favourited")).toBeVisible());
+    await user.click(screen.getByText("Accounts & defaults", { selector: "summary" }));
+    expect(screen.getByText("1 — atlas-coder-2")).toBeVisible();
+
+    await user.click(within(tabs).getByRole("button", { name: "Personal" }));
+    const personalTable = await screen.findByRole("table", { name: "Models for Personal" });
+    await waitFor(() => expect(within(rowOf(personalTable, "atlas-mini")).getByText("Favourited")).toBeVisible());
+    expect(screen.getByText("1 — atlas-mini")).toBeVisible();
+    expect(within(rowOf(personalTable, "atlas-coder-2")).getByRole("button", { name: "Favourite atlas-coder-2" })).toBeVisible();
+
+    // Add on Personal: the PUT names only the Personal account; Work's favourites stay untouched.
+    await user.click(within(rowOf(personalTable, "atlas-coder-2")).getByRole("button", { name: "Favourite atlas-coder-2" }));
+    await waitFor(() => expect(favouritesPuts()).toHaveLength(1));
+    expect(favouritesPuts()[0]?.path).toBe("/api/engines/opencode_personal/models/favorites");
+    expect(favouritesPuts()[0]?.body).toEqual({ favorites: ["atlas-mini", "atlas-coder-2"] });
+    await waitFor(() => expect(screen.getByText("2 — atlas-mini, atlas-coder-2")).toBeVisible());
+    const workReadback = mock.handle("GET", "/api/engines/opencode_work/models/favorites", undefined) as { body: { favorites: string[] } };
+    expect(workReadback.body.favorites).toEqual(["atlas-coder-2"]);
+
+    await user.click(within(tabs).getByRole("button", { name: "Work" }));
+    const workAgain = await screen.findByRole("table", { name: "Models for Work" });
+    await waitFor(() => expect(within(rowOf(workAgain, "atlas-coder-2")).getByText("Favourited")).toBeVisible());
+    expect(screen.getByText("1 — atlas-coder-2")).toBeVisible();
+  });
+
+  it("existing providers Codex keeps None yet and its Picker show/hide; no favourites are invented", async () => {
+    mock.reset("providers");
+    await useWorkspace.getState().refreshEngines();
+    await useModelStore.getState().reload("codex");
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await user.click(await screen.findByRole("tab", { name: "Models" }));
+    await screen.findByRole("table", { name: "Models for Codex" });
+    await user.click(screen.getByText("Accounts & defaults", { selector: "summary" }));
+    expect(screen.getByText("None yet")).toBeVisible();
+    expect(screen.queryByText("Stale favourite", { selector: "small" })).toBeNull();
+    expect(screen.getByRole("switch", { name: "Show gpt-6-mini" })).toBeVisible();
+    expect(favouritesPuts()).toEqual([]);
+  });
+});
+
+describe("model favourites helpers", () => {
+  it("caps at 100, rejects empty/over-long/control IDs and parses readbacks without inventing zero", () => {
+    expect(favouritesOf(null)).toBeNull();
+    expect(favouritesOf({ engine: "codex", source: "engine", models: [], error: null, checked_at: "x" } as never)).toEqual([]);
+    expect(favouritesOf({ engine: "codex", source: "engine", models: [], error: null, checked_at: "x", favorites: [] } as never)).toEqual([]);
+    expect(nextModelFavourites(["a"], "b", true)).toEqual(["a", "b"]);
+    expect(nextModelFavourites(["a", "b"], "a", false)).toEqual(["b"]);
+    expect(nextModelFavourites(["a"], "a", true)).toEqual(["a"]);
+    expect(staleFavourites(["a", "stale", "b"], [{ id: "a" }, { id: "b" }] as never)).toEqual(["stale"]);
+    expect(favouritesLimitError(Array.from({ length: 100 }, (_, i) => `m${i}`))).toBeNull();
+    expect(favouritesLimitError(Array.from({ length: 101 }, (_, i) => `m${i}`))).toBe("Keep at most 100 favourite models for one account.");
+    expect(favouritesLimitError([""])).toBe("A favourite model ID cannot be empty.");
+    expect(favouritesLimitError(["x".repeat(201)])).toBe("A favourite model ID can be at most 200 characters.");
+    expect(favouritesLimitError(["bad\u0007id"])).toBe("A favourite model ID cannot contain control characters.");
+    expect(readFavouritesReadback({ engine: "codex", favorites: ["a"] }, [])).toEqual({ favorites: ["a"], models: null });
+    expect(readFavouritesReadback({ engine: "codex", favorites: [], models: [] }, ["a"])).toEqual({ favorites: [], models: [] });
+    expect(readFavouritesReadback("bad", ["a"])).toEqual({ favorites: null, models: null });
+  });
+});

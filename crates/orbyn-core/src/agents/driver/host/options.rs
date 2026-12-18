@@ -6,7 +6,8 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use super::acp::HostAcpAgent;
-use crate::agents::driver::{MCP_SERVER_NAME, RunSpec};
+use crate::agents::driver::{InstanceEnv, MCP_SERVER_NAME, RunSpec};
+use crate::agents::engines::instances::is_endpoint_env_key;
 use crate::error::Result;
 
 /// Per-instance Claude account and router options for SDK spawns.
@@ -17,8 +18,12 @@ pub struct ClaudeAccountOptions<'a> {
     /// Router auth token (`ANTHROPIC_AUTH_TOKEN`); injected into `sdk.env` only
     /// for unconfined runs and never serialized into `settings.json` or logs.
     pub router_token: Option<&'a str>,
+    /// The named connection's non-secret environment and bound keychain secrets (for example
+    /// `ANTHROPIC_API_KEY`); injected into `sdk.env` only, never into profile files or logs.
+    pub extra_env: &'a [(String, String)],
+    /// The named connection's bound keychain secrets; withheld from confined runs.
+    pub extra_secrets: &'a [(String, String)],
 }
-
 /// Claude: the Agent SDK's `query()` options under `sdk`, and the person's own `claude` path.
 /// The permission mode is `"auto"` only when `PermissionMode::Auto` is requested and Claude's
 /// settings have not disabled auto mode; otherwise `"default"`.
@@ -32,7 +37,6 @@ pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
         ClaudeAccountOptions::default(),
     )
 }
-
 /// Full Claude SDK options builder with host-configured task tools, auto-compact window,
 /// and optional per-instance Claude account/router configuration.
 pub fn claude_with(
@@ -142,6 +146,31 @@ pub fn claude_with(
             env.insert("ANTHROPIC_AUTH_TOKEN".into(), token.to_owned());
         }
     }
+    // The connection's own environment and bound keychain secrets come after the account
+    // defaults, so an explicit instance secret (for example ANTHROPIC_API_KEY) reaches the
+    // SDK child process. Orbyn's own runtime variables below stay authoritative.
+    for (name, value) in account.extra_env {
+        // Endpoint variables never override the declared endpoint. A confined run also
+        // withholds secret-like legacy plain values (for example ANTHROPIC_AUTH_TOKEN),
+        // matching the bound-secret rule.
+        if is_endpoint_env_key(name)
+            || (spec.confine.is_some()
+                && crate::agents::engines::instances::is_secret_like_env_key(name))
+        {
+            continue;
+        }
+        env.insert(name.clone(), value.clone());
+    }
+    // Bound secrets never reach a confined worker's process; its router token is withheld
+    // above for the same reason.
+    if spec.confine.is_none() {
+        for (name, value) in account.extra_secrets {
+            if is_endpoint_env_key(name) {
+                continue;
+            }
+            env.insert(name.clone(), value.clone());
+        }
+    }
     for (name, value) in crate::agents::agent_access::env(spec) {
         env.insert(name, value);
     }
@@ -155,16 +184,44 @@ pub fn claude_with(
     }
     Value::Object(options)
 }
-
+/// Filters a named instance's environment and bound keychain secrets for a hosted engine
+/// spawn, enforcing endpoint binding and confinement isolation:
+/// - Endpoint-override keys (`*_BASE_URL`, `*_API_URL`, `*_API_BASE`, `*_ENDPOINT`, etc.)
+///   are always stripped.
+/// - Confined runs (`spec.confine.is_some()`) withhold both `instance_env.secrets` and any
+///   secret-like legacy keys in `instance_env.plain`.
+pub(super) fn filtered_instance_env(
+    spec: &RunSpec,
+    instance_env: &InstanceEnv,
+) -> std::collections::BTreeMap<String, String> {
+    let confined = spec.confine.is_some();
+    let mut env = std::collections::BTreeMap::new();
+    for (name, value) in &instance_env.plain {
+        if is_endpoint_env_key(name)
+            || (confined && crate::agents::engines::instances::is_secret_like_env_key(name))
+        {
+            continue;
+        }
+        env.insert(name.clone(), value.clone());
+    }
+    if !confined {
+        for (name, value) in &instance_env.secrets {
+            if is_endpoint_env_key(name) {
+                continue;
+            }
+            env.insert(name.clone(), value.clone());
+        }
+    }
+    env
+}
 /// Cursor: delegates to `cursor::open_options` (`mode`, `runtimeMode`, `autoReview`,
 /// Windows-safe sandbox, workspace MCP expansion, and per-instance auth state).
-pub fn cursor(spec: &RunSpec) -> Value {
-    super::cursor::open_options(spec, None, None)
+pub fn cursor(spec: &RunSpec, env: &InstanceEnv) -> Value {
+    super::cursor::open_options(spec, None, None, env)
 }
-
 /// Muse Code: model, effort, approval mode (`supervised`, `auto`, `full-access`),
 /// sandbox override (`disableSandbox` for full-access), and the run's MCP endpoint.
-pub fn muse(spec: &RunSpec) -> Value {
+pub fn muse(spec: &RunSpec, env: &InstanceEnv) -> Value {
     use orbyn_contracts::PermissionMode;
 
     let mut options = Map::new();
@@ -189,13 +246,57 @@ pub fn muse(spec: &RunSpec) -> Value {
     if let Some(url) = &spec.mcp_url {
         options.insert("mcpUrl".into(), json!(url));
     }
+    let filtered = filtered_instance_env(spec, env);
+    if !filtered.is_empty() {
+        options.insert("env".into(), json!(filtered));
+    }
     Value::Object(options)
 }
-
 /// OpenCode: model, effort, the run's MCP endpoint, optional `disabledSkills`,
 /// and `disableBackgroundCompaction` (on by default unless explicitly set to `false`/`0`).
-pub fn opencode(spec: &RunSpec) -> Value {
+pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
     let mut options = Map::new();
+    // A connection that declares a server URL attaches to that running server; an unbound
+    // connection leaves this out so the host starts OpenCode's own local server.
+    if let Some(url) = spec
+        .server_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+    {
+        options.insert("serverUrl".into(), json!(url));
+        // An external server's password lives in the keychain bound to this URL; it reaches
+        // the host only as this option, never as environment or logs. Confined runs are
+        // refused before a server-URL connection starts, so no secret leaves here for them.
+        if spec.confine.is_none() {
+            let password = env
+                .secrets
+                .iter()
+                .filter(|(key, _)| {
+                    matches!(
+                        key.as_str(),
+                        "OPENCODE_SERVER_PASSWORD" | "OPENCODE_PASSWORD"
+                    )
+                })
+                .map(|(_, value)| value.as_str())
+                .find(|value| !value.is_empty());
+            if let Some(password) = password {
+                options.insert("serverPassword".into(), json!(password));
+            }
+        }
+    } else {
+        // Local `opencode serve` spawns a child process that needs the connection's filtered
+        // plain env and (when unconfined) bound provider secrets; server passwords stay
+        // host-generated so they are never forwarded via `options.env`.
+        let mut filtered = filtered_instance_env(spec, env);
+        filtered.retain(|k, _| {
+            !k.eq_ignore_ascii_case("OPENCODE_SERVER_PASSWORD")
+                && !k.eq_ignore_ascii_case("OPENCODE_PASSWORD")
+        });
+        if !filtered.is_empty() {
+            options.insert("env".into(), json!(filtered));
+        }
+    }
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!(model));
     }
@@ -234,7 +335,6 @@ pub fn opencode(spec: &RunSpec) -> Value {
     );
     Value::Object(options)
 }
-
 /// Base Pi `open` options without per-run selection or MCP extension fields, used when
 /// opening an ephemeral Pi session for idle control requests (`rollback`, `fork`).
 pub fn pi_launch(program: &str, args: &[String]) -> Result<Value> {
@@ -247,13 +347,12 @@ pub fn pi_launch(program: &str, args: &[String]) -> Result<Value> {
     }
     Ok(Value::Object(options))
 }
-
 /// Pi: the person's own `pi` program, runtime approval mode, optional service tier, and the
 /// model (`provider/model`) and thinking level its session applies. A run with an MCP endpoint
 /// also carries Orbyn's own extension (`pi_extension`): its path, the hash the host checks
 /// before every launch, and the path of the file that holds the endpoint. Failing to write them
 /// fails the run: Pi would otherwise lack the tools the run's prompt names.
-pub fn pi(spec: &RunSpec, program: &str, args: &[String]) -> Result<Value> {
+pub fn pi(spec: &RunSpec, program: &str, args: &[String], env: &InstanceEnv) -> Result<Value> {
     let Value::Object(mut options) = pi_launch(program, args)? else {
         unreachable!("pi_launch always returns an object");
     };
@@ -275,9 +374,12 @@ pub fn pi(spec: &RunSpec, program: &str, args: &[String]) -> Result<Value> {
     if let Value::Object(fields) = extension.fields() {
         options.extend(fields);
     }
+    let filtered = filtered_instance_env(spec, env);
+    if !filtered.is_empty() {
+        options.insert("env".into(), json!(filtered));
+    }
     Ok(Value::Object(options))
 }
-
 /// ACP: the agent the core resolved, the turn's model, effort and mode, and the run's MCP
 /// servers. Policy stays in Rust: no autopilot value is ever sent, and the host's own
 /// session rules decide the rest.
@@ -296,7 +398,9 @@ pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
     }
     crate::agents::agent_access::merge_env(&mut agent.env, crate::agents::agent_access::env(spec));
     let mut options = Map::new();
-    options.insert("agent".into(), agent.json()?);
+    // A confined worker's ACP agent receives plain settings only; bound secrets were
+    // moved to the agent's secret environment and are omitted here.
+    options.insert("agent".into(), agent.json_for(spec.confine.is_none())?);
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!(model));
     }
@@ -320,43 +424,26 @@ pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
     }
     options.insert(
         "mcpServers".into(),
-        crate::agents::driver::acp::host_mcp_servers(spec.mcp_url.as_deref(), &spec.run_dir),
+        host_mcp_servers(spec.mcp_url.as_deref(), &spec.run_dir),
     );
     Ok(Value::Object(options))
 }
-
+/// The MCP servers an ACP `open` over the engine host carries (stdio bridge, else HTTP fallback).
+fn host_mcp_servers(url: Option<&str>, run_dir: &std::path::Path) -> Value {
+    let Some(url) = url else {
+        return json!([]);
+    };
+    if let Some(program) = crate::agents::acp_mcp_bridge::bridge_program()
+        && let Ok(file) = crate::agents::acp_mcp_bridge::write_endpoint(run_dir, url)
+    {
+        return json!([crate::agents::acp_mcp_bridge::stdio_server(&program, &file)]);
+    }
+    let name = crate::agents::driver::MCP_SERVER_NAME;
+    json!([{"type":"http","name":name,"url":url,"headers":[]}])
+}
 #[cfg(test)]
 #[path = "options_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-mod antigravity_host_tests {
-    use orbyn_contracts::PermissionMode;
-
-    use super::acp;
-    use crate::agents::driver::host::HostAcpAgent;
-    use crate::agents::driver::host::support::run_spec;
-    use crate::agents::engines::known::known_engine;
-
-    #[test]
-    fn antigravity_host_options_never_send_yolo_or_auto_edit() {
-        let known = known_engine("antigravity").unwrap();
-        let mut engine = known.as_custom();
-        engine.target = std::env::current_exe()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        let agent = HostAcpAgent::for_engine(&engine, Some(known));
-        let mut spec = run_spec();
-        spec.mode = PermissionMode::FullAccess;
-        spec.options.insert("mode".into(), "yolo".into());
-        assert_eq!(acp(&spec, &agent).unwrap()["mode"], "default");
-        spec.options.clear();
-        spec.mode = PermissionMode::Auto;
-        assert_eq!(acp(&spec, &agent).unwrap()["mode"], "auto");
-    }
-}
-
 #[cfg(test)]
 mod claude_parity_tests {
     use std::path::PathBuf;
@@ -422,7 +509,7 @@ mod claude_parity_tests {
     }
 
     #[test]
-    fn claude_with_normalizes_ultracode_and_omits_ultrathink_effort() {
+    fn claude_with_keeps_ultracode_native_and_omits_ultrathink_effort() {
         let dir = crate::testing::TempDir::new();
         let mut spec = run_spec();
         spec.cwd = dir.path().to_path_buf();
@@ -438,7 +525,10 @@ mod claude_parity_tests {
                 ..Default::default()
             },
         );
-        assert_eq!(opts["sdk"]["effort"], "xhigh");
+        assert_eq!(
+            opts["sdk"]["effort"], "ultracode",
+            "ultracode stays a native effort value; it is never silently mapped to xhigh"
+        );
 
         spec.effort = Some("ultrathink".into());
         let opts = claude_with(

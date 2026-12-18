@@ -46,12 +46,13 @@ it("s-x-threads-settle: the settling rows, the browser row and Continue threads 
   expect(screen.getByText("Resume threads the update interrupted")).toBeVisible();
 });
 
-it("s-x-threads-titles: Title instructions, Title model and the Snooze presets with their Name, Minutes and Add fields", async () => {
+it("s-x-threads-titles: Title instructions, Text generators and the Snooze presets with their Name, Minutes and Add fields", async () => {
   const user = userEvent.setup();
   render(page());
   expect(await screen.findByText("Title instructions")).toBeVisible();
   expect(screen.getByText("How a thread’s name is written")).toBeVisible();
-  expect(await screen.findByRole("button", { name: "Title model" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Title model" })).toBeNull();
+  expect(await screen.findByRole("heading", { name: "Text generators" })).toBeVisible();
   expect(screen.getByText("Snooze presets")).toBeVisible();
   const name = screen.getByRole("textbox", { name: "Preset name" });
   expect(name).toHaveAttribute("placeholder", "Name");

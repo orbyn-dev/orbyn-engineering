@@ -1,0 +1,43 @@
+name: PR UI evidence
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: ui-evidence-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  evidence:
+    name: UI screenshots
+    # A skipped job satisfies branch protection without reserving a runner.
+    # Leave precise classification to Python when any signal is present.
+    if: >-
+      github.event.pull_request.draft == false &&
+      (contains(github.event.pull_request.body, '[x] Visible UI change') ||
+       (contains(github.event.pull_request.body, 'Frames built:') &&
+        !contains(github.event.pull_request.body, 'Frames built: none')) ||
+       (contains(github.event.pull_request.body, 'Before / After (UI/UX)') &&
+        !contains(github.event.pull_request.body, 'n/a (no UI changes')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/check_ui_evidence.py
+            /scripts/ci/test_check_ui_evidence.py
+      - name: Verify the validator
+        run: python3 -m unittest discover -s scripts/ci -p test_check_ui_evidence.py
+      - name: Check the saved PR description
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -o pipefail
+          gh api -H 'Accept: application/vnd.github.full+json' \
+            "repos/$GITHUB_REPOSITORY/pulls/$PR" | python3 scripts/ci/check_ui_evidence.py

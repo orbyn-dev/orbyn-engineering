@@ -1,4 +1,5 @@
 import type { ThemeColors } from "../../../styles/themes";
+import type { BotFaceStyle } from "../../../generated/BotFaceStyle";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 
 export type ThemeChoice = "system" | "light" | "dark";
@@ -31,7 +32,10 @@ export type BuiltinTab =
 export type FileTabId = `file:${string}`;
 /** A Crew bot session tab's id: `bot:` and the bot's id. */
 export type BotTab = `bot:${string}`;
-export type RightTab = BuiltinTab | FileTabId | BotTab;
+/** The thread-scoped session panel tab, opened from the thread header while Crew Preview is on. */
+export type SessionTab = "session-panel";
+export const SESSION_TAB: SessionTab = "session-panel";
+export type RightTab = BuiltinTab | FileTabId | BotTab | SessionTab;
 /** The panel's surfaces in their default order, the launcher's order: primary tabs first, then secondary tabs. */
 export const RIGHT_TAB_IDS: readonly BuiltinTab[] = [
   "diff", "terminal", "browser", "review", "activity", "tools", "crew", "devices",
@@ -41,7 +45,8 @@ export const isFileTab = (id: unknown): id is FileTabId => typeof id === "string
 export const isBotTab = (id: unknown): id is BotTab => typeof id === "string" && id.length > 4 && id.startsWith("bot:");
 export const botTabId = (botId: string): BotTab => `bot:${botId}`;
 export const parseBotTab = (id: string): string | null => (isBotTab(id) ? id.slice(4) : null);
-export const isDynamicTab = (id: unknown): id is FileTabId | BotTab => isFileTab(id) || isBotTab(id);
+export const isSessionTab = (id: unknown): id is SessionTab => id === SESSION_TAB;
+export const isDynamicTab = (id: unknown): id is FileTabId | BotTab | SessionTab => isFileTab(id) || isBotTab(id) || isSessionTab(id);
 export const isPanelTab = (id: unknown): id is RightTab => isDynamicTab(id) || RIGHT_TAB_IDS.includes(id as BuiltinTab);
 
 /**
@@ -192,6 +197,8 @@ export interface Prefs {
   botAnimations: boolean;
   /** Motion level the Crew setting asks for; `off` also turns `botAnimations` off. */
   botAnimMode: "subtle" | "expressive" | "off";
+  /** Default Baby-Founder avatar style family for Crew bot faces. */
+  botFaceStyle: BotFaceStyle;
   confirmUnpin: boolean;
   confirmArchive: boolean;
   confirmDelete: boolean;

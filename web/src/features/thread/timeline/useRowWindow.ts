@@ -352,5 +352,20 @@ export function useRowWindow({
     return index >= 0 && index < now.length - 1 ? now[index]! + contentTop.current : null;
   }, []);
 
-  return { segments, rowRef, onScroll, stickToEnd, scrollToIndex, offsetOfRow, anchor: () => anchor.current, rev };
+  /**
+   * Puts the reader's recorded row back at its recorded offset after a layout-caused scroll
+   * (panel/disclosure/composer reflow), without capturing a new anchor or pinning the view.
+   * Returns true when it moved scrollTop.
+   */
+  const restoreAnchor = useCallback((): boolean => {
+    const element = scroller.current;
+    const at = anchor.current ? latest.current.indexByKey.get(anchor.current.key) : undefined;
+    if (!element || !anchor.current || at === undefined) return false;
+    const want = latest.current.offsets[at]! + contentTop.current - anchor.current.offset;
+    if (Math.abs(want - element.scrollTop) <= 0.5) return false;
+    element.scrollTop = Math.max(0, want);
+    return true;
+  }, [scroller]);
+
+  return { segments, rowRef, onScroll, stickToEnd, scrollToIndex, offsetOfRow, restoreAnchor, targeting: () => goal.current !== null, anchor: () => anchor.current, rev };
 }

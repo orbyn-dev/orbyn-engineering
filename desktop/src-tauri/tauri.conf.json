@@ -28,7 +28,8 @@
         "main",
         "main-macos",
         "main-windows",
-        "shell-windows"
+        "shell-windows",
+        "computer-overlay"
       ]
     }
   },
@@ -49,7 +50,9 @@
     "resources": {
       "../../build/ui": "ui",
       "../../build/library": "library",
-      "../../build/sdk": "sdk"
+      "../../build/sdk": "sdk",
+      "../../build/deepseek": "deepseek",
+      "../../build/models": "models"
     },
     "icon": [
       "icons/32x32.png",
@@ -68,7 +71,8 @@
         "silent": true
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "nsis-hooks/deterministic.nsh"
       }
     }
   },

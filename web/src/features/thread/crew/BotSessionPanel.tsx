@@ -1,9 +1,27 @@
 import { FileDiff, Info, Square } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useModelStore } from "../../../product/state/modelStore";
+import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { IconButton } from "../../../ui/controls";
-import { BotFace, formatCrewModelLabel, toWireProvider, useCrewProfiles } from "../../crew";
+import { Button, IconButton } from "../../../ui/controls";
+import { BotFace, DEFAULT_BOT_FACE_STYLE, formatCrewModelLabel, resolveEffectiveRoles, toWireProvider, useCrewProfiles } from "../../crew";
+import { addToChiefDraft } from "./direct/chiefDraft";
+import { quoteReplyToBot } from "./direct/directQuote";
+import { DirectComposer } from "./direct/DirectComposer";
+import { newClientMessageId } from "./direct/directModel";
+import { postDirectBotMessage } from "./session/sessionViewApi";
+import { useUi } from "../../../product/state/ui";
+import { WorkerStats } from "./direct/WorkerStats";
+import { ExplainPanel } from "./explain/ExplainPanel";
+import { sessionSkillInventoryOf } from "./explain/planE/skillInventory";
+import { RestoreContextAction } from "./restoreContext/RestoreContextAction";
+import { restoreSummaryFor } from "./restoreContext/restoreContext";
+import { useSessionReactions } from "./session/sessionMotion";
+import { useThreadSessionView } from "./session/useThreadSessionView";
+import { questionsForWorker } from "./questions/questionOutline";
+import { roleLabelOf } from "./session/sessionFormat";
+import { ToDoDock } from "./todos/ToDoDock";
+import { TodoRunStatus } from "./todos/TodoRunStatus";
 import {
   botDotClassOf,
   botFaceRoleOf,
@@ -21,6 +39,8 @@ import {
   type DelegatedBotSummaryExt,
 } from "./botSessionTypes";
 import { useBotSessionTranscript } from "./useBotSessionTranscript";
+import { DirectStopNotice } from "./continuity/DirectStopNotice";
+import { clearLiveHumanStop } from "./continuity/liveStop";
 import "./crewThread.css";
 
 export type { BotSessionPanelProps, BotToolCallItem, DelegatedBotSummaryExt };
@@ -37,22 +57,120 @@ export function BotSessionPanel({
   helpers,
   toolCalls,
   onStop,
+  onRefreshBots,
   onViewDiff,
+  goalActive = false,
 }: BotSessionPanelProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [todoContinuing, setTodoContinuing] = useState(false);
   const profile = useCrewProfiles((state) => state.projects[projectId]);
-  const globalRoles = useCrewProfiles((state) => state.global.roles);
-  const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
-  const roleConfig = (profile?.roles ?? globalRoles).find(
+  const global = useCrewProfiles((state) => state.global);
+  const animated = global.botAnimations !== "off";
+  const roleConfig = resolveEffectiveRoles(global, profile).find(
     (entry) => entry.id === bot.bot_id || entry.name.toLowerCase() === bot.bot_name.toLowerCase(),
   );
 
   const transcript = useBotSessionTranscript(bot, toolCalls);
+  const [quoteNotice, setQuoteNotice] = useState<string | null>(null);
 
   const resolvedThreadId = threadId ?? bot.thread_id;
+  const parentId = resolvedThreadId ?? "";
+  // A bot state change refreshes the session view so its attempt/approval/failure ids can drive motion.
+  const session = useThreadSessionView(parentId, bot.state + ":" + (bot.active_task_id ?? "") + ":" + (bot.worker_thread_id ?? ""));
+  const threadSkillInventory = sessionSkillInventoryOf(session.view?.skill_inventory);
+  const sessionReactions = useSessionReactions(parentId, session.view);
+
+  // The selected worker's own row and attempt key the direct draft and its statistics.
+  const worker = useMemo(() => {
+    const workers = session.view?.workers ?? [];
+    return workers.find((entry) =>
+      entry.bot_id === bot.bot_id
+      || Boolean(bot.worker_thread_id && entry.worker_thread_id === bot.worker_thread_id)) ?? null;
+  }, [session.view, bot.bot_id, bot.worker_thread_id]);
+  const workerThreadId = bot.worker_thread_id ?? worker?.worker_thread_id ?? null;
+  const workerRestore = useMemo(
+    () => restoreSummaryFor(worker, transcript.evidenceEvents, workerThreadId),
+    [worker, transcript.evidenceEvents, workerThreadId],
+  );
+  const attemptId = useMemo(() => {
+    if (worker?.attempt_id) return worker.attempt_id;
+    const tasks = session.view?.shared_tasks ?? [];
+    for (const task of tasks) {
+      const attempt = [...task.attempts].reverse().find((entry) =>
+        !entry.superseded
+        && (entry.bot_id === bot.bot_id || Boolean(bot.worker_thread_id && entry.worker_thread_id === bot.worker_thread_id)));
+      if (attempt) return attempt.task_id;
+    }
+    return bot.active_task_id ?? null;
+  }, [worker, session.view, bot.bot_id, bot.worker_thread_id, bot.active_task_id]);
+  const canQuote = useWorkspace((state) => {
+    const parent = state.threads[parentId];
+    if (!parent || state.missingThreads[parentId] || parent.project_removed || parent.lifecycle?.archived_at) return false;
+    if (["side", "subagent", "crew"].includes(parent.lifecycle?.relation ?? "")) return false;
+    return parent.project_id === projectId;
+  });
+  // Context evidence is shown only for a trusted, non-imported, non-scratch parent thread.
+  const parentThread = useWorkspace((state) => state.threads[parentId]);
+  const evidenceAllowed = (session.view ? session.view.environment.trusted : true)
+    && parentThread?.imported_at === undefined
+    && !parentThread?.scratch
+    && !parentThread?.project_removed;
+  // The newest bot reply and its own timestamp, so a quote to this bot names the reply it came from.
+  const lastReply = useMemo(() => {
+    for (let index = transcript.items.length - 1; index >= 0; index -= 1) {
+      const item = transcript.items[index];
+      if (item?.kind === "message" && item.role === "assistant" && item.text.trim()) return { text: item.text, at: item.ts };
+    }
+    return transcript.lastAssistantText?.trim() ? { text: transcript.lastAssistantText, at: "" } : null;
+  }, [transcript.items, transcript.lastAssistantText]);
+  const quoteToChief = () => {
+    const assistant = transcript.lastAssistantText;
+    if (!assistant) return;
+    const excerpt = assistant.replace(/\s+/g, " ").trim().slice(0, 120);
+    addToChiefDraft({
+      parentThreadId: parentId,
+      projectId,
+      botName: bot.bot_name,
+      workerThreadId: bot.worker_thread_id,
+      citation: bot.bot_name + " · “" + excerpt + "”",
+    });
+  };
+  // Quote this bot's reply into this bot's own direct draft; the Chief draft and other bots stay untouched.
+  const quoteToThisBot = () => {
+    if (!lastReply) return;
+    const roleText = roleLabelOf(bot.role);
+    // The worker row may carry the person's short name ("U2") while the bot summary names the role ("Builder");
+    // the quote chip and action use the worker's name beside its role, e.g. "U2 · Builder".
+    const targetName = worker?.bot_name?.trim() || bot.bot_name;
+    const result = quoteReplyToBot({
+      projectId,
+      parentThreadId: parentId,
+      targetBotId: bot.bot_id,
+      targetBotName: targetName,
+      targetRole: roleText,
+      targetAvailable: bot.state !== "retired",
+      reply: {
+        text: lastReply.text,
+        at: lastReply.at,
+        authorId: bot.bot_id,
+        authorName: targetName,
+        authorRole: roleText,
+      },
+    });
+    setQuoteNotice(result.ok ? null : result.message);
+  };
+  // The worker's own to-do list comes from the session view's worker plan when the service reports
+  // it; the transcript's latest plan activity is the fallback for older payloads.
+  const workerPlan = worker?.plan ?? [];
+  const todoSteps = (workerPlan.length > 0 ? workerPlan : transcript.planSteps).map((step) => ({ text: step.text, status: step.status ?? null }));
+  // Explain's Questions tab shows only this worker's recorded questions; the selected thread's own
+  // questions stay in the session panel and are never attributed to a worker by guessing.
+  const questionThreadId = bot.worker_thread_id ?? worker?.worker_thread_id ?? null;
+  const workerQuestions = questionsForWorker(session.view?.questions, questionThreadId);
 
   useEffect(() => {
     setDetailsOpen(false);
+    setQuoteNotice(null);
   }, [resolvedThreadId, bot.bot_id]);
   const role = botFaceRoleOf(bot.role, bot.bot_id);
   const state = botFaceStateOf(bot);
@@ -100,6 +218,24 @@ export function BotSessionPanel({
   const stripContextChip =
     pct !== null ? `Context ${pct}%` : waitingToStart ? "Waiting to start" : null;
   const canStop = Boolean(onStop && isBotActiveState(bot.state));
+  const continueTodo = () => {
+    if (todoContinuing || !parentId || !bot.bot_id || !worker?.worker_thread_id) return;
+    clearLiveHumanStop(parentId, bot.bot_id);
+    setTodoContinuing(true);
+    void postDirectBotMessage(parentId, bot.bot_id, {
+      project_id: projectId,
+      client_message_id: newClientMessageId(),
+      text: "",
+      action: "continue",
+    })
+      .then((res) => {
+        if (res.message.status === "declined") useUi.getState().pushToast(res.message.reason ?? "Continue was declined.");
+        onRefreshBots?.();
+        session.refresh();
+      })
+      .catch(() => useUi.getState().pushToast("Couldn’t continue " + bot.bot_name + ". Try again."))
+      .finally(() => setTodoContinuing(false));
+  };
   const resolvedSubagents = subagents !== undefined ? subagents : (bot.subagents ?? null);
   const resolvedHelpers = helpers !== undefined ? helpers : bot.helpers;
 
@@ -107,8 +243,9 @@ export function BotSessionPanel({
     <div className="crew-bpanel" role="region" aria-label={`${bot.bot_name} bot session`}>
       <div className="crew-dhd">
         <div className="crew-dhd-main">
-          <BotFace role={role} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id}
-            activity={bot.active_tool_calls?.find((tool) => tool.running)?.kind} />
+          <BotFace role={role} faceStyle={bot.face_style ?? roleConfig?.faceStyle ?? DEFAULT_BOT_FACE_STYLE} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id}
+            activity={bot.active_tool_calls?.find((tool) => tool.running)?.kind}
+            reaction={sessionReactions[bot.bot_id]} />
           <span className="crew-dhd-name">{bot.bot_name}</span>
           <span className={pillClass}>
             <i className={botDotClassOf(role, bot)} aria-hidden="true" />
@@ -159,6 +296,25 @@ export function BotSessionPanel({
           </>
         ) : null}
       </div>
+
+      <DirectStopNotice
+        threadId={parentId}
+        botId={bot.bot_id}
+        statusLabel={statusLabel}
+        botState={bot.state}
+        stopCode={worker?.stop_code ?? null}
+        policy={session.view?.policy ?? null}
+        worker={worker}
+        contextPercent={pct}
+      />
+
+      <RestoreContextAction
+        threadId={parentId}
+        worker={worker}
+        trusted={evidenceAllowed}
+        onChanged={session.refresh}
+        className="crew-restore-inline"
+      />
 
       {detailsOpen ? (
         <div className="crew-ddetails">
@@ -219,9 +375,82 @@ export function BotSessionPanel({
         fallbackError={transcript.fallbackError}
       />
 
-      <AskChief projectId={projectId} threadId={resolvedThreadId} label={bot.bot_name}
-        detail={bot.active_task_id ?? bot.last_summary ?? bot.status_label} sourceId={bot.worker_thread_id}
+      <ExplainPanel
+        botName={bot.bot_name}
+        items={transcript.items}
+        evidenceEvents={transcript.evidenceEvents}
+        entries={transcript.entries}
+        live={transcript.live}
+        cancelled={transcript.threadMeta?.last_run_state === "cancelled" || transcript.threadMeta?.last_run_state === "interrupted"}
+        trusted={evidenceAllowed}
+        workerThreadId={workerThreadId}
+        sessionContext={worker?.context ?? null}
+        contextRestore={workerRestore}
+        threadSkillInventory={threadSkillInventory}
+        questions={workerQuestions}
       />
+
+      <ToDoDock
+        steps={todoSteps}
+        title="To-dos"
+        runStatus={(expanded) => (
+          <TodoRunStatus
+            expanded={expanded}
+            name={bot.bot_name}
+            worker={worker}
+            policy={session.view?.policy ?? null}
+            statusLabel={statusLabel}
+            active={isBotActiveState(bot.state)}
+            goalActive={goalActive}
+            onContinue={continueTodo}
+            onStop={onStop ? () => onStop(bot.bot_id) : undefined}
+            continuing={todoContinuing}
+          />
+        )}
+      />
+
+      <DirectComposer
+        threadId={parentId}
+        projectId={projectId}
+        botId={bot.bot_id}
+        botName={bot.bot_name}
+        botState={bot.state}
+        hasSession={Boolean(bot.worker_thread_id || worker?.worker_thread_id)}
+        workerThreadId={bot.worker_thread_id ?? worker?.worker_thread_id ?? null}
+        attemptId={attemptId}
+        onStop={onStop}
+        onRefreshBots={onRefreshBots}
+        onSent={transcript.addOptimisticMessage}
+      />
+
+      <WorkerStats
+        botName={bot.bot_name}
+        worker={worker}
+        fallbackContextPercent={contextPercent ?? bot.context_percent ?? null}
+        turns={transcript.turnCount}
+      />
+
+      <div className="crew-direct-footer-actions">
+        {transcript.lastAssistantText ? (
+          <Button small tone="quiet" disabled={!canQuote} title={canQuote ? "Quote the latest reply in your Chief draft" : "Parent chat unavailable"} onClick={quoteToChief}>
+            Quote to Chief
+          </Button>
+        ) : null}
+        {lastReply ? (
+          <Button
+            small
+            tone="quiet"
+            title={"Quote this reply in " + (worker?.bot_name?.trim() || bot.bot_name) + "'s own direct draft"}
+            onClick={quoteToThisBot}
+          >
+            Quote to {worker?.bot_name?.trim() || bot.bot_name}
+          </Button>
+        ) : null}
+        <AskChief projectId={projectId} threadId={resolvedThreadId} label={bot.bot_name}
+          detail={bot.active_task_id ?? bot.last_summary ?? bot.status_label} sourceId={bot.worker_thread_id}
+        />
+      </div>
+      {quoteNotice ? <p className="crew-quote-error" role="alert">{quoteNotice}</p> : null}
     </div>
   );
 }

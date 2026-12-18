@@ -6,8 +6,11 @@ const HASH = /^[0-9a-f]{7,64}$/i;
 /** Heads are drawn as the seven characters a person types and the forge shows. */
 export const shortHead = (head: string): string => head.slice(0, 7).toLowerCase();
 
+/** Whether a value is a head the page can compare: seven to sixty-four hex digits. */
+export const isHead = (value: unknown): value is string => typeof value === "string" && HASH.test(value);
+
 /** Two heads are the same commit when both are hashes and one is a prefix of the other (a short head against a full one). */
-const same = (a: string, b: string): boolean => {
+export const sameHead = (a: string, b: string): boolean => {
   const x = a.toLowerCase();
   const y = b.toLowerCase();
   return x.startsWith(y) || y.startsWith(x);
@@ -28,8 +31,8 @@ export interface Stale {
  */
 export function staleOf(pull: RunPagePull | null, current: string | null | undefined): Stale | null {
   const proof = pull?.head ?? null;
-  if (proof === null || typeof current !== "string" || !HASH.test(proof) || !HASH.test(current)) return null;
-  if (same(proof, current)) return null;
+  if (proof === null || typeof current !== "string" || !isHead(proof) || !isHead(current)) return null;
+  if (sameHead(proof, current)) return null;
   return { proof: shortHead(proof), now: shortHead(current) };
 }
 
@@ -40,6 +43,6 @@ export function staleOf(pull: RunPagePull | null, current: string | null | undef
  */
 export function provedOf(pull: RunPagePull | null, current: string | null | undefined): RunPageProof | null {
   const proof = pull?.proof ?? null;
-  if (proof === null || typeof current !== "string" || !HASH.test(current) || !HASH.test(proof.head)) return null;
-  return same(proof.head, current) ? proof : null;
+  if (proof === null || typeof current !== "string" || !isHead(current) || !isHead(proof.head)) return null;
+  return sameHead(proof.head, current) ? proof : null;
 }

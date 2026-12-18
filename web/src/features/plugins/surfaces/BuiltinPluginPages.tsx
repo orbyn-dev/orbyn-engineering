@@ -1,0 +1,416 @@
+import { RefreshCw } from "lucide-react";
+import { useEffect } from "react";
+import type { PluginDescriptor } from "../../../api/types";
+import { useAsync } from "../../../lib/useAsync";
+import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
+import { ErrorState, Loading } from "../../../product/ui/states";
+import { Button } from "../../../ui/controls";
+import { StatusPill, ToggleSwitch } from "../../../ui/native";
+import { CodeModeSetting } from "../../codemode";
+import { SnapshotSettingsSection, useSnapshot } from "../../snapshot";
+import { api, deviceTools } from "../api";
+import { usePluginsStore } from "../state/pluginsStore";
+import { PluginDetailChrome } from "../ui/PluginDetailChrome";
+import { BrowserProfilesPanel } from "./BrowserProfilesPanel";
+import { SemStatusPanel } from "./SemStatusPanel";
+
+interface SurfaceProps {
+  descriptor?: PluginDescriptor | null;
+}
+
+function usePluginToggle(
+  pluginId: string,
+  descriptor: PluginDescriptor | null | undefined,
+  fallbackEnabled: boolean,
+) {
+  const togglePlugin = usePluginsStore((state) => state.togglePlugin);
+  const overviewLoaded = usePluginsStore((state) => state.overview !== null);
+  const saving = usePluginsStore((state) => state.savingIds[pluginId] === true);
+  const storeError = usePluginsStore((state) => state.error);
+  const loadOverview = usePluginsStore((state) => state.loadOverview);
+  const enabled = descriptor?.enabled ?? fallbackEnabled;
+  return {
+    enabled,
+    saving: saving || !overviewLoaded,
+    storeError,
+    retryOverview: () => void loadOverview(),
+    onToggle: (next: boolean) => {
+      void togglePlugin(pluginId, next);
+    },
+  };
+}
+
+function StoreErrorBanner({
+  message,
+  onRetry,
+}: {
+  message?: string | null;
+  onRetry: () => void;
+}) {
+  if (!message) return null;
+  return (
+    <div className="plugins-banner plugins-banner-err" role="alert" data-plugins-error="detail">
+      <span>{message}</span>
+      <Button small onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  );
+}
+
+export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
+  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
+    "snap_shot",
+    descriptor,
+    true,
+  );
+  const snapshotStatus = useSnapshot((state) => state.status);
+  const snapshotState = useSnapshot((state) => state.state);
+
+  return (
+    <PluginDetailChrome
+      pluginId="snap_shot"
+      title={descriptor?.name ?? "Snap Shot"}
+      description={
+        descriptor?.description ?? "Instant region & window screenshot capture into chat."
+      }
+      badge="Built-in"
+      descriptor={descriptor}
+      enabled={enabled}
+      saving={saving}
+      onToggle={onToggle}
+    >
+      <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
+      {snapshotStatus === "hidden" || (snapshotStatus === "ready" && !snapshotState?.supported) ? (
+        <div className="plugins-banner" role="status">
+          <span>
+            Snap Shot desktop capture requires the Orbyn desktop app. Open this page in the desktop
+            app to configure global shortcuts and OS permissions.
+          </span>
+        </div>
+      ) : null}
+      <SnapshotSettingsSection />
+    </PluginDetailChrome>
+  );
+}
+
+export function BrowserPluginPage({ descriptor }: SurfaceProps) {
+  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
+    "browser",
+    descriptor,
+    true,
+  );
+  const computerStatus = useAsync(
+    "plugins-browser-status",
+    (signal) => api.computerStatus(signal),
+    { keep: true },
+  );
+  const data = computerStatus.data;
+
+  return (
+    <PluginDetailChrome
+      pluginId="browser"
+      title={descriptor?.name ?? "Browser & Page Checks"}
+      description={
+        descriptor?.description ??
+        "Governed browser profiles, CDP inspection, and page checks."
+      }
+      badge="Built-in"
+      descriptor={descriptor}
+      enabled={enabled}
+      saving={saving}
+      onToggle={onToggle}
+    >
+      <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
+      <section className="plugins-detail-card" aria-label="Browser control status">
+        <div className="plugins-card-head">
+          <h2>Browser &amp; CDP status</h2>
+          <Button
+            small
+            icon={<RefreshCw size={13} aria-hidden />}
+            onClick={() => computerStatus.reload()}
+          >
+            Refresh
+          </Button>
+        </div>
+        {computerStatus.status === "loading" ? (
+          <Loading label="Checking browser control status" rows={1} />
+        ) : computerStatus.status === "error" ? (
+          <ErrorState
+            title="Could not check browser control status"
+            failure={computerStatus.error}
+            onRetry={computerStatus.reload}
+            compact
+          />
+        ) : (
+          <div className="plugins-kv-grid">
+            <div className="plugins-kv-item">
+              <span>Browser automation</span>
+              <strong>{data?.browser_control ? "Available" : "Unavailable"}</strong>
+            </div>
+            <div className="plugins-kv-item">
+              <span>Desktop control</span>
+              <strong>{data?.desktop_control ? "Available" : "Unavailable"}</strong>
+            </div>
+            <div className="plugins-kv-item">
+              <span>Browser path</span>
+              <strong>{data?.browser_path ?? "Managed / system default"}</strong>
+            </div>
+          </div>
+        )}
+        {data?.problem ? (
+          <div className="plugins-banner plugins-banner-err" role="alert">
+            <span>{data.problem}</span>
+          </div>
+        ) : null}
+      </section>
+
+      <section className="plugins-detail-card" aria-label="Browser profiles">
+        <h2>Browser profiles</h2>
+        <BrowserProfilesPanel />
+      </section>
+    </PluginDetailChrome>
+  );
+}
+
+export function SemPluginPage({ descriptor }: SurfaceProps) {
+  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
+    "sem",
+    descriptor,
+    true,
+  );
+
+  return (
+    <PluginDetailChrome
+      pluginId="sem"
+      title={descriptor?.name ?? "Semantic Code (sem)"}
+      description={
+        descriptor?.description ??
+        "Structural code entity search, semantic diffs, and impact analysis."
+      }
+      badge="Built-in"
+      descriptor={descriptor}
+      enabled={enabled}
+      saving={saving}
+      onToggle={onToggle}
+    >
+      <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
+      <SemStatusPanel descriptor={descriptor} />
+    </PluginDetailChrome>
+  );
+}
+
+export function CodeModePluginPage({ descriptor }: SurfaceProps) {
+  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
+    "code_mode",
+    descriptor,
+    false,
+  );
+  const enginesState = useWorkspace((state) => state.engines);
+  const refreshEngines = useWorkspace((state) => state.refreshEngines);
+
+  useEffect(() => {
+    if (!enginesState.data && !enginesState.loading && !enginesState.error) {
+      void refreshEngines();
+    }
+  }, [enginesState.data, enginesState.loading, enginesState.error, refreshEngines]);
+
+  const capableEngines = (enginesState.data ?? []).filter(
+    (engine) => engine.installed && (engine.instance_of ?? engine.id) !== "opencode",
+  );
+
+  return (
+    <PluginDetailChrome
+      pluginId="code_mode"
+      title={descriptor?.name ?? "Code Mode (PTC)"}
+      description={
+        descriptor?.description ?? "Programmatic tool calling script execution sandbox."
+      }
+      badge="Built-in"
+      descriptor={descriptor}
+      enabled={enabled}
+      saving={saving}
+      onToggle={onToggle}
+    >
+      <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
+      <div className="plugins-banner">
+        <span>Run short sandboxed scripts across Orbyn tools in supported engines.</span>
+      </div>
+
+      {enginesState.loading && !enginesState.data ? (
+        <Loading label="Loading installed engines" rows={2} />
+      ) : enginesState.error && !enginesState.data ? (
+        <div className="plugins-banner plugins-banner-err" role="alert">
+          <span>{enginesState.error.message}</span>
+          <Button small onClick={() => void refreshEngines()}>
+            Retry
+          </Button>
+        </div>
+      ) : capableEngines.length === 0 ? (
+        <div className="plugins-empty">
+          <strong>No installed engines support Code Mode</strong>
+          <span>Install a supported engine under Settings → Providers to configure Code Mode.</span>
+        </div>
+      ) : (
+        capableEngines.map((engine) => (
+          <section
+            key={engine.id}
+            className="plugins-detail-card"
+            aria-label={`${engine.name} Code Mode`}
+          >
+            <h2>{engine.name}</h2>
+            <CodeModeSetting engine={engine} />
+          </section>
+        ))
+      )}
+    </PluginDetailChrome>
+  );
+}
+
+export function DevicesPluginPage({ descriptor }: SurfaceProps) {
+  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
+    "devices",
+    descriptor,
+    true,
+  );
+  const tools = useAsync("plugins-device-tools", (signal) => deviceTools(signal), { keep: true });
+
+  return (
+    <PluginDetailChrome
+      pluginId="devices"
+      title={descriptor?.name ?? "Devices & Simulators"}
+      description={
+        descriptor?.description ?? "iOS Simulator and Android emulator automation and previews."
+      }
+      badge="Built-in"
+      descriptor={descriptor}
+      enabled={enabled}
+      saving={saving}
+      onToggle={onToggle}
+    >
+      <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
+      <section className="plugins-detail-card" aria-label="Device toolchain status">
+        <div className="plugins-card-head">
+          <h2>Platform &amp; agent-device toolchain</h2>
+          <Button
+            small
+            icon={<RefreshCw size={13} aria-hidden />}
+            onClick={() => tools.reload()}
+          >
+            Refresh
+          </Button>
+        </div>
+
+        {tools.status === "loading" ? (
+          <Loading label="Checking device tools" rows={3} />
+        ) : tools.status === "error" ? (
+          <ErrorState
+            title="Couldn’t check device tools"
+            failure={tools.error}
+            onRetry={tools.reload}
+            compact
+          />
+        ) : tools.data.tools.length === 0 ? (
+          <div className="plugins-empty">
+            <strong>No device tools reported</strong>
+            <span>Check that the Orbyn service is running on a supported host.</span>
+          </div>
+        ) : (
+          <div className="set-tbl" role="table" aria-label="Device tools">
+            <div
+              role="row"
+              className="set-tr h"
+              style={{ gridTemplateColumns: "1.4fr 0.8fr 1fr 1.6fr" }}
+            >
+              <span role="columnheader">Tool</span>
+              <span role="columnheader">Role</span>
+              <span role="columnheader">Status</span>
+              <span role="columnheader">Details</span>
+            </div>
+            {tools.data.tools.map((row) => (
+              <div
+                key={row.id}
+                role="row"
+                className="set-tr"
+                style={{ gridTemplateColumns: "1.4fr 0.8fr 1fr 1.6fr" }}
+              >
+                <span role="cell">
+                  <strong>{row.name}</strong>
+                </span>
+                <span role="cell" className="t3">
+                  {row.required ? "Required" : "Optional"}
+                </span>
+                <span role="cell">
+                  <StatusPill
+                    tone={
+                      row.state === "ready"
+                        ? "done"
+                        : row.state === "failed"
+                          ? "failed"
+                          : "waiting"
+                    }
+                    label={
+                      row.state === "ready"
+                        ? row.version
+                          ? `Ready · v${row.version}`
+                          : "Ready"
+                        : row.state === "failed"
+                          ? "Failed"
+                          : "Missing"
+                    }
+                  />
+                </span>
+                <span role="cell" className="t3">
+                  {row.note ?? (row.state === "ready" ? "Installed" : "Not installed")}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </PluginDetailChrome>
+  );
+}
+
+export function LabsPluginPage({ descriptor }: SurfaceProps) {
+  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
+    "labs",
+    descriptor,
+    false,
+  );
+  const contextMeter = useUi((state) => state.contextMeter);
+  const setPrefs = useUi((state) => state.setPrefs);
+
+  return (
+    <PluginDetailChrome
+      pluginId="labs"
+      title={descriptor?.name ?? "Labs"}
+      description={
+        descriptor?.description ?? "Experimental opt-in capabilities and preview workflows."
+      }
+      badge="Beta"
+      beta
+      descriptor={descriptor}
+      enabled={enabled}
+      saving={saving}
+      onToggle={onToggle}
+    >
+      <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
+      <section className="plugins-detail-card" aria-label="Experimental options">
+        <h2>Experimental options</h2>
+        <div className="setting-list">
+          <div className="setting-line">
+            <ToggleSwitch
+              className="pg-toggle-row"
+              label="Context window indicator"
+              description="Shows how full the context is, as a circle in the composer."
+              checked={contextMeter}
+              onChange={(checked) => setPrefs({ contextMeter: checked })}
+            />
+          </div>
+        </div>
+      </section>
+    </PluginDetailChrome>
+  );
+}

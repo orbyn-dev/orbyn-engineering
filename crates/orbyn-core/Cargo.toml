@@ -24,6 +24,7 @@ engine-client = ["dep:orbyn-device-client", "dep:chacha20poly1305", "dep:securit
 
 [dependencies]
 orbyn-contracts = { path = "../orbyn-contracts" }
+orbyn-computer = { path = "../orbyn-computer" }
 orbyn-util = { path = "../orbyn-util" }
 orbyn-host = { path = "../orbyn-host" }
 orbyn-store = { path = "../orbyn-store" }
@@ -32,6 +33,7 @@ orbyn-devices = { path = "../orbyn-devices" }
 orbyn-scm = { path = "../orbyn-scm" }
 orbyn-issues = { path = "../orbyn-issues" }
 orbyn-crew = { path = "../orbyn-crew" }
+orbyn-voice = { path = "../orbyn-voice" }
 orbyn-code-sandbox = { path = "../orbyn-code-sandbox", default-features = false }
 # The Engine's device client, by immutable revision: the one Engine crate the app names (docs/account.md, "Engine pin").
 orbyn-device-client = { git = "https://github.com/orbyn-dev/orbyn-engine", rev = "194ddb75f1169c424ab40087dda370ce3aa3dfe3", optional = true }
@@ -71,6 +73,10 @@ unicode-segmentation = "=1.13.3"
 # The agent-device tarball: gzip, then tar (docs/devices.md, H21).
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
+# Reads the current DSH session log (Zstandard frames by default) for DeepSeek
+# compaction counts; the runtime writes only this Orbyn-owned log.
+zstd = "=0.14.0"
+toml_edit.workspace = true
 
 # The macOS keychain behind the Engine adapter (docs/account.md, "The device and its keys"): the
 # maintained, MIT or Apache-2.0 binding the rustls platform verifier already pulls into the desktop

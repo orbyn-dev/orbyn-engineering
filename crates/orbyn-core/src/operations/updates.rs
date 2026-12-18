@@ -56,7 +56,8 @@ struct Known {
     update_error: Option<String>,
     failed_phase: Option<AppUpdatePhase>,
     failed_version: Option<String>,
-    unconfigured: bool,
+    /// The shell's answer about whether this desktop build has a channel; None before any answer.
+    channel: Option<bool>,
     downloaded: Option<u64>,
     total: Option<u64>,
     /// The latest version each engine last reported, kept across failed lookups.
@@ -91,6 +92,8 @@ pub struct UpdateCenter {
     engines: Arc<EngineManager>,
     http: reqwest::Client,
     manifest_url: Option<String>,
+    /// Whether this build has an update channel at compile time; a shell answer can override it.
+    channel: bool,
     /// ORBYN_OFFLINE: no automatic request at all.
     offline: bool,
     known: Mutex<Known>,
@@ -110,6 +113,23 @@ struct ReleaseManifest {
     notes: Option<String>,
 }
 
+/// Whether an update channel is configured at compile time: a non-empty pubkey and an http(s) endpoint.
+/// The desktop shell reads the same two variables; empty repository-variable values count as unset.
+pub fn compiled_channel() -> bool {
+    channel_configured(
+        option_env!("ORBYN_UPDATE_PUBKEY"),
+        option_env!("ORBYN_UPDATE_ENDPOINT"),
+    )
+}
+
+pub(crate) fn channel_configured(pubkey: Option<&str>, endpoint: Option<&str>) -> bool {
+    let pubkey = pubkey.map(str::trim).is_some_and(|value| !value.is_empty());
+    let endpoint = endpoint.map(str::trim).is_some_and(|value| {
+        !value.is_empty() && (value.starts_with("http://") || value.starts_with("https://"))
+    });
+    pubkey && endpoint
+}
+
 impl UpdateCenter {
     pub fn new(
         store: Arc<Store>,
@@ -118,6 +138,7 @@ impl UpdateCenter {
         http: reqwest::Client,
         manifest_url: Option<String>,
         offline: bool,
+        channel: bool,
     ) -> Self {
         Self {
             store,
@@ -126,6 +147,7 @@ impl UpdateCenter {
             http,
             manifest_url,
             offline,
+            channel,
             known: Mutex::new(Known::default()),
             shell: Mutex::new(None),
             changes: watch::channel(0).0,
@@ -234,6 +256,10 @@ impl UpdateCenter {
             let mut known = lock(&self.known);
             match message.get("type").and_then(Value::as_str) {
                 Some("app_update_available") => {
+                    if known.channel == Some(false) {
+                        // A build without a channel only reports unconfigured; ignore stale events.
+                        return;
+                    }
                     let Some(release_id) = text("release_id") else {
                         return;
                     };
@@ -256,9 +282,12 @@ impl UpdateCenter {
                     ) {
                         known.phase = AppUpdatePhase::Available;
                     }
-                    known.unconfigured = false;
+                    known.channel = Some(true);
                 }
                 Some("app_update_none") => {
+                    if known.channel == Some(false) {
+                        return;
+                    }
                     if let Some(operation) = message.get("operation").and_then(Value::as_u64) {
                         if operation != u64::from(known.operation)
                             || text("release_id") != known.operation_release
@@ -290,11 +319,16 @@ impl UpdateCenter {
                     if known.phase == AppUpdatePhase::Available {
                         known.phase = AppUpdatePhase::Idle;
                     }
-                    known.unconfigured = false;
+                    known.channel = Some(true);
                 }
                 Some("app_update_unconfigured") => {
+                    known.channel = Some(false);
                     known.app_latest = None;
-                    known.unconfigured = true;
+                    known.app_notes = None;
+                    known.release_id = None;
+                    if known.phase == AppUpdatePhase::Available {
+                        known.phase = AppUpdatePhase::Idle;
+                    }
                 }
                 Some("app_update_check_failed") => {
                     known.error = text("message");
@@ -305,6 +339,9 @@ impl UpdateCenter {
                     | "app_update_ready"
                     | "app_update_failed"),
                 ) => {
+                    if known.channel == Some(false) {
+                        return;
+                    }
                     // A replaced transfer or a different release cannot change this operation.
                     if message.get("operation").and_then(Value::as_u64)
                         != Some(u64::from(known.operation))
@@ -491,7 +528,6 @@ impl UpdateCenter {
 
     async fn check_manifest(&self) -> std::result::Result<(), String> {
         let Some(url) = &self.manifest_url else {
-            lock(&self.known).unconfigured = true;
             return Ok(());
         };
         let response = self
@@ -509,7 +545,6 @@ impl UpdateCenter {
             .await
             .map_err(|_| "The release manifest is malformed.".to_owned())?;
         let mut known = lock(&self.known);
-        known.unconfigured = false;
         known.app_notes = manifest.notes;
         known.app_latest = Some(manifest.version);
         Ok(())
@@ -631,6 +666,11 @@ impl UpdateCenter {
         engines
     }
 
+    /// Whether the desktop shell has an update channel: its answer once known, else this build's channel.
+    fn channel_enabled(&self, known: &Known) -> bool {
+        known.channel.unwrap_or(self.channel)
+    }
+
     fn app_status(
         &self,
         known: &Known,
@@ -638,18 +678,24 @@ impl UpdateCenter {
         track: Option<orbyn_contracts::UpdateTrack>,
     ) -> AppUpdateStatus {
         let mode = self.mode();
+        // Desktop: a build with no compiled channel is never configured, and a shell that says
+        // unconfigured keeps it so. Server: only --update-manifest configures a release source.
+        let unconfigured = match mode {
+            AppMode::Desktop => !self.channel_enabled(known),
+            AppMode::Server => self.manifest_url.is_none(),
+        };
         let newer = known
             .app_latest
             .as_deref()
             .is_some_and(|latest| is_newer(latest, APP_VERSION));
         let blocked_reason = match mode {
-            AppMode::Server => Some(if known.unconfigured {
+            AppMode::Server => Some(if unconfigured {
                 "No release manifest is configured. Set --update-manifest to check for releases."
                     .to_owned()
             } else {
                 "A server cannot replace itself. Install the new release and restart it.".to_owned()
             }),
-            AppMode::Desktop if known.unconfigured => {
+            AppMode::Desktop if unconfigured => {
                 Some("This build has no update channel.".to_owned())
             }
             AppMode::Desktop if !newer && known.phase != AppUpdatePhase::Ready => {
@@ -695,7 +741,7 @@ impl UpdateCenter {
             mode,
             can_apply: blocked_reason.is_none(),
             blocked_reason,
-            unconfigured: known.unconfigured,
+            unconfigured,
             phase: known.phase,
             release_id: if matches!(
                 known.phase,

@@ -260,6 +260,8 @@ async fn reusing_worker_thread_with_bot_effort_default_clears_stale_persisted_ef
             ],
         }],
         input_modalities: vec!["text".into()],
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
     };
 
@@ -316,7 +318,9 @@ async fn reusing_worker_thread_with_bot_effort_default_clears_stale_persisted_ef
     core.engines.models("alpha", false).await.unwrap();
 
     // 1. First run with BotEffort::ExtraHigh persists "xhigh" onto the child thread.
-    let bot_xhigh = test_bot(BotEffort::ExtraHigh);
+    let mut bot_xhigh = test_bot(BotEffort::ExtraHigh);
+    // The resolver matches legacy effort labels against the exact model's advertised options.
+    bot_xhigh.model = "alpha-big".into();
     let profile_xhigh = core
         .crew_save_project_profile(&project.id, test_profile(&project.id, bot_xhigh.clone()))
         .await
@@ -358,7 +362,8 @@ async fn reusing_worker_thread_with_bot_effort_default_clears_stale_persisted_ef
     );
 
     // 2. Switch bot to BotEffort::Default and dispatch on the same reused worker thread.
-    let bot_default = test_bot(BotEffort::Default);
+    let mut bot_default = test_bot(BotEffort::Default);
+    bot_default.model = "alpha-big".into();
     let profile_default = core
         .crew_save_project_profile(&project.id, test_profile(&project.id, bot_default.clone()))
         .await

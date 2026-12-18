@@ -93,6 +93,24 @@ export function mockApi(): Plugin {
           return;
         }
 
+        if ((req.method === "GET" || !req.method) && /^\/api\/voice\/stream(?:$|\?)/.test(url)) {
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            Connection: "keep-alive",
+          });
+          res.write(`event: status\ndata: ${JSON.stringify(mock.plugins.voiceSnapshot())}\n\n`);
+          const stop = mock.plugins.subscribeVoice((frame) => {
+            res.write(`event: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`);
+          });
+          streams.add(res);
+          req.on("close", () => {
+            stop();
+            streams.delete(res);
+          });
+          return;
+        }
+
         const crewStream = /^\/api\/crew\/threads\/([^/?]+)\/channel\/stream/.exec(url);
         if (crewStream) {
           const threadId = decodeURIComponent(crewStream[1] ?? "");

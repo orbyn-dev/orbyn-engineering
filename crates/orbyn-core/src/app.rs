@@ -3,6 +3,7 @@
 mod config;
 mod crew_runtime;
 mod facade;
+pub(crate) mod kernel;
 mod owner_lock;
 mod threads;
 
@@ -30,7 +31,9 @@ use crate::tools::mcp::McpService;
 use crate::tools::skills::SkillService;
 use crate::util::new_id;
 
-pub use config::{CoreConfig, DEFAULT_APPROVAL_TIMEOUT, default_data_dir};
+pub use config::{
+    CoreConfig, DEFAULT_APPROVAL_TIMEOUT, default_data_dir, remove_service_handle_if_owned,
+};
 
 use crew_runtime::CrewRuntime;
 use owner_lock::{OwnerLock, clean_stale_run_dirs, restrict_data_dir, take_owner_lock};
@@ -45,6 +48,7 @@ pub struct Core {
     pub workspace: Arc<Workspace>,
     pub skills: Arc<SkillService>,
     pub computer: Arc<ComputerGateway>,
+    pub voice: Arc<crate::plugins::voice::VoiceService>,
     pub mcp: Arc<McpService>,
     pub runs: Arc<RunManager>,
     pub terminals: Arc<TerminalManager>,
@@ -94,6 +98,9 @@ pub struct Core {
     /// instance is a new driver on every lookup.
     pub(crate) tool_probes:
         Mutex<std::collections::HashMap<String, Arc<crate::agents::tools_report::ToolsProbe>>>,
+    /// Shared provider readiness records: one probe in flight per engine, late account answers
+    /// discarded. Served to every picker and Crew setup from the same answer.
+    pub(crate) readiness: Mutex<crate::agents::readiness::ReadinessLedger>,
     /// Fences a cleanup pass (write) from thread creation that makes a worktree (read).
     /// Lock order: creation takes the read side and never awaits the write side; a pass
     /// takes the write side for its whole pass and never creates a thread.
@@ -103,6 +110,11 @@ pub struct Core {
     pub(crate) workspace_restores: tokio::sync::Mutex<()>,
     /// Crew Preview runtime locks, schedulers, channel state, and test hooks (`app::crew_runtime`).
     pub(crate) crew: CrewRuntime,
+    /// Compiled Kernel registry (pilot): registered read queries activated lazily on first use;
+    /// the original implementations remain the fallback (`app::kernel`).
+    pub(crate) kernel: crate::plugins::kernel::Registry,
+    /// Compiled Kernel integration adapter registry (default-off `Legacy`, rollback-safe).
+    pub(crate) integrations: Arc<crate::plugins::kernel::IntegrationRegistry>,
     /// Code Mode: the live and finished script runs (`tools::mcp::code`).
     pub(crate) code_runs: crate::tools::mcp::code::CodeRuns,
     /// Issue trackers: the keychain tokens, the sources and a short read cache (`issues`).
@@ -170,7 +182,11 @@ impl Core {
                 http.clone(),
                 engine_config,
             )
-            .with_credentials(credentials.clone()),
+            .with_credentials(credentials.clone())
+            .with_instance_secrets(crate::credentials::InstanceSecrets::new(
+                credentials.backend().clone(),
+                crate::credentials::default_instance_env_service(),
+            )),
         );
         let workspace = Arc::new(Workspace::new(
             store.clone(),
@@ -183,7 +199,12 @@ impl Core {
             workspace.clone(),
             config.data_dir.clone(),
         ));
-        let computer = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
+        let integrations = Arc::new(kernel::build_integrations(&config.kernel_integrations));
+        let computer = Arc::new(
+            ComputerGateway::new(store.clone(), gate.clone(), backend)
+                .with_integrations(integrations.clone()),
+        );
+        let voice = Arc::new(crate::plugins::voice::VoiceService::new(&config.data_dir));
         let mcp = Arc::new(McpService::new(
             gate.clone(),
             questions.clone(),
@@ -220,6 +241,9 @@ impl Core {
             http.clone(),
             config.update_manifest.clone(),
             !config.engines.lookup_latest,
+            config
+                .update_channel
+                .unwrap_or_else(crate::operations::updates::compiled_channel),
         ));
         let keybinding_writer = Arc::new(Mutex::new(()));
         #[cfg(debug_assertions)]
@@ -238,6 +262,17 @@ impl Core {
         ));
         account.set_host_id(usage.host_id());
         let crew = CrewRuntime::open(&store)?;
+        // Counterexamples executes only through an explicitly configured, capability-verified
+        // runner. `ORBYN_COUNTEREXAMPLES_RUNNER` is the service's way to name one; no default is
+        // chosen and a missing runner can never produce a pass.
+        let counterexamples_runner = config.counterexamples_runner.clone().or_else(|| {
+            std::env::var("ORBYN_COUNTEREXAMPLES_RUNNER")
+                .ok()
+                .and_then(|value| {
+                    crate::crew::counterexamples::CounterexampleRunnerConfig::from_env_value(&value)
+                })
+        });
+        crew.counterexamples.configure(counterexamples_runner);
         let environment_theme_tx = tokio::sync::watch::channel(
             crate::settings::environment::read_environment_theme(&store)
                 .ok()
@@ -251,6 +286,7 @@ impl Core {
             credentials.clone(),
             http.clone(),
         ));
+        let kernel = kernel::build(&config.kernel_reads);
         let core = Self {
             config,
             timings,
@@ -261,6 +297,7 @@ impl Core {
             workspace,
             skills,
             computer,
+            voice,
             mcp,
             runs,
             terminals,
@@ -317,9 +354,12 @@ impl Core {
             }),
             tool_lists: Mutex::new(Default::default()),
             tool_probes: Mutex::new(Default::default()),
+            readiness: Mutex::new(Default::default()),
             cleanup_policy_gate: tokio::sync::RwLock::new(()),
             workspace_restores: tokio::sync::Mutex::new(()),
             crew,
+            kernel,
+            integrations,
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
             issues: crate::issues::IssueDesk::new(Self::issue_credentials()),
             repos: crate::repos::RepoDesk::default(),
@@ -393,6 +433,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         Ok(self
             .codex_auth
             .status(
@@ -400,6 +441,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
             )
             .await)
     }
@@ -411,6 +453,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         let status = self
             .codex_auth
             .start(
@@ -418,6 +461,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
                 req,
             )
             .await?;
@@ -431,6 +475,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         let status = self
             .codex_auth
             .cancel(
@@ -438,6 +483,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
             )
             .await?;
         self.refresh_codex_statuses().await;
@@ -450,6 +496,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         let status = self
             .codex_auth
             .logout(
@@ -457,6 +504,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
             )
             .await?;
         self.refresh_codex_statuses().await;
@@ -470,11 +518,13 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexMcpOauthResponse> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         self.codex_auth
             .start_mcp_oauth(
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
                 req,
             )
             .await

@@ -389,3 +389,199 @@ async fn code_requires_exact_task_membership_even_when_git_still_lists_the_check
         }
     }
 }
+
+struct AlphaChiefDriver;
+
+#[async_trait::async_trait]
+impl crate::agents::driver::EngineDriver for AlphaChiefDriver {
+    fn descriptor(&self) -> crate::agents::driver::EngineDescriptor {
+        crate::agents::driver::EngineDescriptor {
+            id: "alpha".into(),
+            name: "Alpha".into(),
+            tier: orbyn_contracts::EngineTier::Acp,
+            capabilities: orbyn_contracts::EngineCapabilities {
+                streaming: true,
+                approvals: true,
+                resume: true,
+                mcp: true,
+                sandbox: true,
+                managed: true,
+                skill_delivery: Vec::new(),
+                permission_modes: orbyn_contracts::PermissionMode::ALL.to_vec(),
+                ..Default::default()
+            },
+        }
+    }
+
+    async fn probe(&self) -> crate::agents::driver::EngineProbe {
+        Default::default()
+    }
+
+    async fn models(&self) -> crate::error::Result<Option<crate::agents::driver::ModelCatalog>> {
+        let opt_val = |id: &str, label: &str, default| orbyn_contracts::ModelOptionValue {
+            id: id.into(),
+            label: label.into(),
+            default,
+            description: None,
+        };
+        let options = vec![
+            orbyn_contracts::ModelOption {
+                id: "effort".into(),
+                label: "Effort".into(),
+                values: vec![
+                    opt_val("low", "Low", false),
+                    opt_val("xhigh", "Extra high", true),
+                ],
+            },
+            orbyn_contracts::ModelOption {
+                id: "service_tier".into(),
+                label: "Service tier".into(),
+                values: vec![
+                    opt_val("default", "Default", true),
+                    opt_val("priority", "Priority", false),
+                ],
+            },
+        ];
+        let model = |id: &str, is_default| orbyn_contracts::ModelInfo {
+            id: id.into(),
+            label: id.into(),
+            description: None,
+            is_default,
+            custom: false,
+            options: options.clone(),
+            input_modalities: Vec::new(),
+            context_window: None,
+            supports_tools: None,
+            upgrade: None,
+        };
+        Ok(Some(crate::agents::driver::ModelCatalog::engine(vec![
+            model("alpha-big", true),
+            model("alpha-small", false),
+        ])))
+    }
+
+    async fn start_run(
+        &self,
+        _: crate::agents::driver::RunSpec,
+        _: tokio::sync::mpsc::Sender<crate::agents::driver::EngineEvent>,
+    ) -> crate::error::Result<crate::agents::driver::RunHandle> {
+        Err(CoreError::Invalid("unexpected run start".into()))
+    }
+}
+
+#[tokio::test]
+async fn start_repo_thread_honors_explicit_effort_options_and_engine_override_against_chief() {
+    let dir = TempDir::new();
+    let root = library(&dir.path().join("library"));
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.multi_repo = true;
+    config.crew_preview = true;
+    let core = Arc::new(Core::open(config).unwrap());
+    core.engines.register(Arc::new(AlphaChiefDriver));
+    core.workspace
+        .setup(WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+
+    let (main, other) = two_repos(&dir);
+    let project = core.add_project(&path_text(&main)).await.unwrap().id;
+    core.store.trust_project(&project, "user").unwrap();
+    let added = core
+        .add_repo_folder(
+            &project,
+            AddRepoFolder {
+                path: path_text(&other),
+            },
+        )
+        .await
+        .unwrap();
+    core.trust_repo(&project, &added.id).await.unwrap();
+
+    let chief = orbyn_contracts::CrewBotConfig {
+        id: "chief".into(),
+        name: "Chief of Staff".into(),
+        role: orbyn_contracts::CrewBotRole::Custom,
+        face_shape: orbyn_contracts::BotFaceShape::Squircle,
+        face_style: Default::default(),
+        face_color: "#4F8EF7".into(),
+        provider: "alpha".into(),
+        model: "alpha-big".into(),
+        effort: orbyn_contracts::BotEffort::ExtraHigh,
+        worktree_isolated: false,
+        enabled: true,
+        skill_profile: None,
+    };
+    let profile = orbyn_contracts::ProjectCrewProfile {
+        project_id: project.clone(),
+        state: orbyn_contracts::ProjectCrewProfileState::Ready,
+        stale_reasons: Vec::new(),
+        default_thread_mode: Some(orbyn_contracts::CrewThreadMode::Team),
+        work_mode: orbyn_contracts::CrewWorkMode::Isolated,
+        roster: vec![chief],
+        max_parallel_bots: 4,
+        turn_budget: 20,
+        chief_wake_ceiling: None,
+        execution_policy: None,
+        cleanup_worktrees: true,
+        max_depth: 1,
+        checks: Vec::new(),
+        detected_stack: Vec::new(),
+        updated_at: None,
+    };
+    core.store
+        .save_project_crew_profile(&profile, "test")
+        .unwrap();
+    core.save_crew_bot_selection(
+        Some(&project),
+        "chief",
+        Some(&orbyn_contracts::SelectionRecord {
+            version: orbyn_contracts::SELECTION_RECORD_VERSION,
+            provider: "alpha".into(),
+            model: "alpha-big".into(),
+            effort: Some(orbyn_contracts::SelectionValue {
+                id: "xhigh".into(),
+                label: None,
+            }),
+            options: [("service_tier".to_owned(), "priority".to_owned())]
+                .into_iter()
+                .collect(),
+            identity: None,
+            legacy_original: None,
+        }),
+    )
+    .unwrap();
+
+    // 1. Same engine with explicit model, effort, and options overrides Chief defaults.
+    let mut overridden = start_input(&[(&project, "main"), (&added.id, "main")]);
+    overridden.engine = "alpha".into();
+    overridden.model = Some("alpha-small".into());
+    overridden.effort = Some("low".into());
+    overridden
+        .options
+        .insert("service_tier".into(), "default".into());
+    overridden.branch_name = Some("feature/override-chief".into());
+    let thread = core.start_repo_thread(&project, overridden).await.unwrap();
+    assert_eq!(thread.engine, "alpha");
+    assert_eq!(thread.model.as_deref(), Some("alpha-small"));
+    assert_eq!(thread.effort.as_deref(), Some("low"));
+    assert_eq!(
+        thread.options.get("service_tier").map(String::as_str),
+        Some("default")
+    );
+
+    // 2. Different engine ("claude") bypasses the Alpha Chief's model, effort, and options.
+    let mut other_engine = start_input(&[(&project, "main"), (&added.id, "main")]);
+    other_engine.branch_name = Some("feature/other-engine".into());
+    let claude_thread = core
+        .start_repo_thread(&project, other_engine)
+        .await
+        .unwrap();
+    assert_eq!(claude_thread.engine, "claude");
+    assert_ne!(claude_thread.model.as_deref(), Some("alpha-big"));
+    assert_ne!(claude_thread.effort.as_deref(), Some("xhigh"));
+    assert!(!claude_thread.options.contains_key("service_tier"));
+}

@@ -5,8 +5,10 @@
 #   orbyn-engine-host (a Node single executable): may carry only allow-jit, allow-unsigned-executable-memory and
 #     disable-library-validation. V8 needs the first two to run; the third lets the injected Node runtime load its own
 #     code. Without them the host crashes at start (engine-host/README.md).
+#   the bundled DeepSeek runtime's Node executable (Contents/Resources/deepseek/node/bin/node) is the second V8
+#     host and may carry the same three keys. The native modules beside it are resources and take none.
 #   every other Mach-O (orbynd, orbyn, the app executable, frameworks, and the native files of the engine SDKs under
-#     Contents/Resources/sdk): no entitlement at all. Above all not
+#     Contents/Resources/sdk and the bundled DeepSeek runtime): no entitlement at all. Above all not
 #     get-task-allow or disable-library-validation, which would let a same-user process read orbynd's memory.
 #   get-task-allow: never, on any binary.
 #
@@ -24,6 +26,7 @@ app="${1:-}"
 [ -d "$app" ] || { echo "usage: $0 [--release] <App.app>" >&2; exit 2; }
 
 host_allowed="com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigned-executable-memory com.apple.security.cs.disable-library-validation"
+deepseek_node="$app/Contents/Resources/deepseek/node/bin/node"
 failures=0
 checked=0
 
@@ -50,7 +53,9 @@ while IFS= read -r -d '' file; do
   checked=$((checked + 1))
   name="$(basename "$file")"
   allowed=""
-  [ "$name" = "orbyn-engine-host" ] && allowed="$host_allowed"
+  if [ "$name" = "orbyn-engine-host" ] || [ "$file" = "$deepseek_node" ]; then
+    allowed="$host_allowed"
+  fi
   while IFS= read -r key; do
     [ -n "$key" ] || continue
     if [ "$key" = "com.apple.security.get-task-allow" ]; then
@@ -65,7 +70,7 @@ while IFS= read -r -d '' file; do
     grep -Eq 'flags=0x[0-9a-f]+\(([a-z,]*,)?runtime(,[a-z,]*)?\)' <<<"$details" \
       || fail "$name has no hardened runtime flag"
   fi
-done < <(find "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources/sdk" -type f -print0 2>/dev/null)
+done < <(find "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources/sdk" "$app/Contents/Resources/deepseek" "$app/Contents/Resources/models" -type f -print0 2>/dev/null)
 
 # Control 7: the bundle's signature must verify as a whole, so a replaced or edited binary fails. Where the app sits
 # (not a folder a process of the same user can rewrite) is the OS's rule, App Management, and is not checked here.

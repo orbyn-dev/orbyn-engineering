@@ -3,13 +3,39 @@ use std::sync::Arc;
 use orbyn_contracts::{RunState, ThreadChannelState};
 
 use crate::app::Core;
+use crate::crew::channel_runner::wake_observation::{PendingWakeObservation, edge_for_ready_wake};
 use crate::crew::channel_wake::{
     BotWakeOutcome, DEFAULT_MAX_CONSECUTIVE_WAKES, WakeTransition, save_wake_snapshot,
 };
 use crate::crew::profile::ProjectCrewStore;
 use crate::error::CoreError;
 
+/// Serializes the Chief-of-Staff wake settlement path. Two bots in a batch can settle
+/// concurrently on separate tasks; the batch decision (pending results, goal-progress wake,
+/// or an idle-goal follow-up) and the enqueue it decides on must not interleave, or an idle
+/// follow-up can be enqueued before the batch's own results note is queued.
+static WAKE_SETTLE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl Core {
+    /// Order 4 F1: enqueues a pre-observed CI-recheck wake. The caller already ran the gate probe
+    /// and set the closed suppression decision on `observation`; this commits that exact
+    /// observation once instead of probing a second time. Other edges keep `enqueue_for_lead_wake`.
+    pub(in crate::crew) fn enqueue_for_lead_wake_observed(
+        &self,
+        lead_thread_id: &str,
+        text: &str,
+        observation: PendingWakeObservation,
+    ) -> crate::error::Result<()> {
+        if self.crew_background_lead(lead_thread_id) {
+            return Err(CoreError::CrewTaskBusy(
+                "A background run's lead thread takes no messages.".into(),
+            ));
+        }
+        let result = self.runs.enqueue_crew_note(lead_thread_id, text, &[]);
+        self.commit_wake_observation(observation, result.is_ok());
+        result.map(|_| ())
+    }
+
     pub(super) fn persist_crew_wake_state(&self) {
         let _persist = self
             .crew
@@ -31,7 +57,7 @@ impl Core {
         ProjectCrewStore::new(self.store.clone())
             .profile(project_id)
             .ok()
-            .map(|p| p.turn_budget)
+            .map(|p| p.effective_chief_wake_ceiling())
             .filter(|b| *b > 0)
             .unwrap_or(DEFAULT_MAX_CONSECUTIVE_WAKES)
     }
@@ -42,6 +68,15 @@ impl Core {
         transition: WakeTransition,
     ) {
         if let Some(ready) = transition.ready {
+            if self
+                .store
+                .thread(parent_thread_id)
+                .ok()
+                .is_some_and(|t| self.is_solo_thread(&t))
+            {
+                self.persist_crew_wake_state();
+                return;
+            }
             // A pause holds the next wave. The durable attempt history already has
             // these results, and a person's Resume will give the lead a fresh turn.
             let mut goal_prompt = None;
@@ -70,11 +105,15 @@ impl Core {
             if ready.partial {
                 self.persist_crew_wake_state();
             }
-            if let Err(err) = self.runs.enqueue_crew_note(
+            let observation =
+                self.observe_wake_before(parent_thread_id, edge_for_ready_wake(&ready));
+            let enqueue_result = self.runs.enqueue_crew_note(
                 parent_thread_id,
                 goal_prompt.as_deref().unwrap_or(&ready.prompt),
                 &[],
-            ) {
+            );
+            self.commit_wake_observation(observation, enqueue_result.is_ok());
+            if let Err(err) = enqueue_result {
                 tracing::warn!(
                     %err,
                     parent = %parent_thread_id,
@@ -125,6 +164,9 @@ impl Core {
         project_id: &str,
         outcome: BotWakeOutcome,
     ) {
+        let _settle = WAKE_SETTLE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if outcome.status != "Done" {
             let state = if outcome.status == "Stopped" {
                 "cancelled"
@@ -178,6 +220,9 @@ impl Core {
         }) {
             self.crew.channels.notify_goal(thread_id);
         }
+        let _settle = WAKE_SETTLE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let state = self.store.run(run_id).map_or(RunState::Failed, |r| r.state);
         let cap = self.max_consecutive_wakes_for_project(&thread.project_id);
         let mut transition = {
@@ -233,7 +278,7 @@ impl Core {
     /// Clears pending Chief-of-Staff (and nested Task Lead helper) auto-wake batches when the
     /// parent thread is stopped/cancelled.
     pub(crate) fn clear_crew_channel_wakes(&self, thread_id: &str) {
-        let changed = {
+        let (changed, child_ids) = {
             let mut reg = self
                 .crew
                 .channel_runs
@@ -246,11 +291,12 @@ impl Core {
                 .filter(|((parent, _), _)| parent == thread_id)
                 .map(|(_, child)| child.clone())
                 .collect();
-            for child_id in child_ids {
-                changed |= reg.wake.clear_thread(&child_id);
+            for child_id in &child_ids {
+                changed |= reg.wake.clear_thread(child_id);
             }
-            changed
+            (changed, child_ids)
         };
+        self.invalidate_wake_baselines(thread_id, &child_ids);
         if changed {
             self.persist_crew_wake_state();
         }
@@ -264,10 +310,12 @@ impl Core {
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.goal_reminders.remove(thread_id);
+            reg.goal_idle_rounds.remove(thread_id);
             reg.goal_ci_rechecks.remove(thread_id);
+            crate::crew::stall::clear_parent(&mut reg, thread_id);
             reg.wake.on_human_message(thread_id)
         };
+        self.note_wake_guidance(thread_id);
         if changed {
             self.persist_crew_wake_state();
         }

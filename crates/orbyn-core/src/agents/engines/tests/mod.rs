@@ -3,9 +3,13 @@ use crate::store::{Admission, NewProject, NewThread};
 use crate::testing::TempDir;
 use orbyn_contracts::VersionSupport;
 
+mod claude_cursor_factory;
+mod codex_factory;
 mod discovery;
 mod gemini;
+mod known_custom_factories;
 mod probe_and_install;
+mod runtime_env;
 mod updates;
 
 #[test]
@@ -314,6 +318,8 @@ impl EngineDriver for KeyedDriver {
                 custom: false,
                 options: Vec::new(),
                 input_modalities: Vec::new(),
+                context_window: None,
+                supports_tools: None,
                 upgrade: None,
             },
         ])))

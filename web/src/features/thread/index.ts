@@ -8,6 +8,7 @@ export { sizeComposerField, toolbarModel, toolbarEffort } from "./composer/compo
 export { ModelPickerTrigger } from "./composer/models/ModelPicker";
 export { SessionPlanDialog } from "./session-plan/SessionPlanDialog";
 export { ThreadView } from "./ThreadView";
+export { ThreadModeToggle } from "./crew/mode/ThreadModeToggle";
 export { TranscriptImportHost } from "./transcriptFile/TranscriptImportHost";
 export {
   CREW_THREAD_MODES_STORAGE_KEY,

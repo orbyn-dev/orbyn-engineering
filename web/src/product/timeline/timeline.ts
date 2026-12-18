@@ -91,11 +91,14 @@ const staysVisible = (item: ThreadItem): boolean => {
     case "approval":
       return item.approval.state === "pending";
     case "notice":
-      return item.tone === "error" || item.code === "run_stopped" || isCompactionNoticeCode(item.code) || isBackgroundTaskNoticeCode(item.code);
+      return item.tone === "error" || item.code === "run_stopped" || item.code === "engine_warning" || isCompactionNoticeCode(item.code) || isBackgroundTaskNoticeCode(item.code);
     case "activity":
       return item.activityType === "context-compaction";
     case "diff":
       return true;
+    // Counterexample cards are findings and questions that stay readable after the turn.
+    case "counterexample_finding":
+    case "counterexample_comparison":
     case "stopped":
     case "bot_result":
       return true;

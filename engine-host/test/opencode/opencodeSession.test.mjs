@@ -309,3 +309,94 @@ test("closeSession and close stop the servers they started", async () => {
   assert.equal(h.stops.count, 1);
 });
 
+// ---- compaction event forwarding (captured @opencode/client@2.3.2 shape) ----
+
+function compactionHost() {
+  const queue = new AsyncQueue();
+  queue.push({ type: "server.connected", data: {} });
+  const summarizeCalls = [];
+  const client = {
+    event: { subscribe: () => queue },
+    server: { info: async () => ({}) },
+    session: {
+      create: async () => ({ id: "ses_oc_1" }),
+      get: async (input) => ({ id: input.sessionID }),
+      prompt: async () => ({ id: "turn_prompt" }),
+      summarize: async (params) => { summarizeCalls.push(params); return { id: "turn_compact" }; },
+      interrupt: async () => ({ interrupted: true }),
+    },
+    model: {
+      list: async () => ({ location: { directory: "/work" }, data: [] }),
+      default: async () => ({ location: { directory: "/work" }, data: null }),
+    },
+  };
+  return { h: boot({ client }), queue, summarizeCalls };
+}
+
+const compactionDeltas = (h, sendId) =>
+  h.all.filter((frame) => frame.type === "delta" && frame.sendId === sendId && frame.update.type.startsWith("session.compaction.")).map((frame) => frame.update);
+
+test("opencode: forwards full-shape manual compaction events unchanged and completes the compact run", async () => {
+  const { h, queue, summarizeCalls } = compactionHost();
+  await handshake(h);
+  await open(h);
+  h.send({ id: 4, type: "send", sessionId: "s", message: "/compact" });
+  assert.equal((await h.next((frame) => frame.id === 4)).ok, true);
+  assert.equal(summarizeCalls.length, 1);
+  assert.equal(summarizeCalls[0].auto, false);
+
+  const started = { type: "session.compaction.started", data: { sessionID: "ses_oc_1", reason: "manual", inputID: "msg_in" } };
+  const delta = { type: "session.compaction.delta", data: { sessionID: "ses_oc_1", text: "partial " } };
+  const ended = {
+    type: "session.compaction.ended",
+    data: {
+      sessionID: "ses_oc_1",
+      reason: "manual",
+      model: { id: "deepseek-v4.1-flash-free", providerID: "opencode", variant: "high" },
+      native: { coveredItems: 99, coveredTokens: 1234, note: "untyped upstream bag" },
+      text: "Compacted summary.",
+      cost: 0.0123,
+      tokens: { input: 1200, output: 300, reasoning: 40, cache: { read: 800, write: 100 } },
+    },
+  };
+  queue.push(started);
+  queue.push(delta);
+  queue.push(ended);
+  queue.push({ type: "session.execution.started", data: { sessionID: "ses_oc_1" } });
+  queue.push({ type: "session.execution.succeeded", data: { sessionID: "ses_oc_1" } });
+  const done = await h.next((frame) => frame.type === "runDone" && frame.sendId === 4);
+  assert.equal(done.ok, true);
+  assert.equal(done.result.reason, "completed");
+
+  const deltas = compactionDeltas(h, 4);
+  assert.deepEqual(deltas, [started, delta, ended], "raw event names, sessionID, native and usage fields are untouched");
+  for (const update of deltas) assert.equal(update.data.sessionID, "ses_oc_1");
+});
+
+test("opencode: forwards a full-shape failed compaction and fails the compact run honestly", async () => {
+  const { h, queue } = compactionHost();
+  await handshake(h);
+  await open(h);
+  h.send({ id: 5, type: "send", sessionId: "s", message: "/compact" });
+  assert.equal((await h.next((frame) => frame.id === 5)).ok, true);
+
+  const started = { type: "session.compaction.started", data: { sessionID: "ses_oc_1", reason: "auto" } };
+  const failed = {
+    type: "session.compaction.failed",
+    data: {
+      sessionID: "ses_oc_1",
+      reason: "auto",
+      error: { type: "provider", message: "context overflow", status: 413, response: { body: "too large" } },
+      inputID: "msg_2",
+      cost: 0.01,
+      tokens: { input: 900, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
+  };
+  queue.push(started);
+  queue.push(failed);
+  const done = await h.next((frame) => frame.type === "runDone" && frame.sendId === 5);
+  assert.equal(done.ok, false);
+  assert.equal(done.result.reason, "failed");
+  assert.match(done.error.cause.message, /context overflow/);
+  assert.deepEqual(compactionDeltas(h, 5), [started, failed], "the failure follows its start unchanged");
+});

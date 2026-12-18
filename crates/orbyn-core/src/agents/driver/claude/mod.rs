@@ -1,13 +1,13 @@
-//! Claude Code through its own CLI in `-p` stream-json mode. The CLI keeps its
-//! own login, so no authentication environment is touched and `--bare`, which
-//! ignores OAuth, is never passed. Permissions reach Orbyn through the per-run
-//! MCP `approve` tool, not through this process's stdio.
+//! Claude Code through its own CLI in `-p` stream-json mode. It keeps its own login, so
+//! no authentication environment is touched and `--bare` (which ignores OAuth) is never
+//! passed. Permissions reach Orbyn through the per-run MCP approve tool.
 
 pub mod account;
 mod approval;
 pub(crate) mod args;
 mod catalog;
 mod events;
+mod instances;
 mod mcp;
 pub(crate) mod parity;
 mod plan;
@@ -16,6 +16,7 @@ mod sdk;
 pub(crate) mod settings;
 mod usage;
 mod workflows;
+mod write_text;
 
 pub use args::{capability_args, console_args, run_args, session_cwd};
 pub use catalog::parse_capabilities;
@@ -36,13 +37,13 @@ use tokio_util::codec::{FramedRead, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
 use super::pipes::{
-    EngineProcess, one_shot_at, resolve_engine, spawn_engine_confined, spawn_engine_with,
-    track_worker_tree,
+    EngineProcess, resolve_engine, spawn_engine_confined, spawn_engine_with, track_worker_tree,
 };
 use super::worker_identity::{with_identity, worker_env};
 use super::{
-    EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, MCP_SERVER_NAME, ModelCatalog,
-    ProbeDir, RunHandle, RunSpec, UpdatePlan, WarmProcess,
+    CompactionRoute, EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, InstanceEnv,
+    MCP_SERVER_NAME, ModelCatalog, ProbeDir, RunHandle, RunSpec, UpdatePlan, WarmProcess,
+    claude_route,
 };
 use crate::agents::console::{ConsoleCommand, ConsoleSpec};
 use crate::agents::engines::maintenance;
@@ -92,6 +93,11 @@ pub struct ClaudeDriver {
     task_tools: bool,
     /// The service's approval timeout; the run's MCP tool timeout is this plus a margin.
     approval_timeout: Duration,
+    /// The named connection's non-secret environment and bound keychain secrets for its
+    /// CLI process. Empty for the base engine; never printed or logged.
+    launch_env: Vec<(String, String)>,
+    /// The named connection's bound keychain secrets; withheld from confined runs.
+    launch_secrets: Vec<(String, String)>,
 }
 
 impl ClaudeDriver {
@@ -104,6 +110,8 @@ impl ClaudeDriver {
             base_url: None,
             task_tools: false,
             approval_timeout,
+            launch_env: Vec::new(),
+            launch_secrets: Vec::new(),
         }
     }
 
@@ -111,20 +119,6 @@ impl ClaudeDriver {
     pub fn with_task_tools(mut self, enabled: bool) -> Self {
         self.task_tools = enabled;
         self
-    }
-
-    fn instance_id(&self) -> &str {
-        self.named.as_ref().map_or("claude", |(id, _)| id.as_str())
-    }
-
-    fn instance_env(&self, confined: bool) -> Vec<(&'static str, zeroize::Zeroizing<String>)> {
-        instance_env_for_spawn(
-            self.instance_id(),
-            self.config_dir.as_deref(),
-            self.base_url.as_deref(),
-            confined,
-            None,
-        )
     }
 }
 
@@ -185,22 +179,20 @@ impl EngineDriver for ClaudeDriver {
         "claude".into()
     }
 
+    fn compaction_route(&self) -> CompactionRoute {
+        claude_route()
+    }
+
     fn instance(&self, instance: &ProviderInstance) -> Option<Arc<dyn EngineDriver>> {
-        Some(Arc::new(Self {
-            program: instance.program.clone().unwrap_or(self.program.clone()),
-            named: Some((
-                instance.id.clone(),
-                instance.name.clone().unwrap_or(instance.id.clone()),
-            )),
-            auto_compact_window: instance
-                .auto_compact_window
-                .as_deref()
-                .and_then(|window| window.parse().ok()),
-            config_dir: instance.config_dir.clone(),
-            base_url: instance.base_url.clone(),
-            task_tools: self.task_tools,
-            approval_timeout: self.approval_timeout,
-        }))
+        self.instance_with_env(instance, InstanceEnv::default())
+    }
+
+    fn instance_with_env(
+        &self,
+        instance: &ProviderInstance,
+        env: InstanceEnv,
+    ) -> Option<Arc<dyn EngineDriver>> {
+        Some(Arc::new(self.named(instance, env)))
     }
 
     fn start_dir(&self, root: &Path, checkout: &Path, session: Option<&str>) -> Option<PathBuf> {
@@ -312,40 +304,7 @@ impl EngineDriver for ClaudeDriver {
     }
 
     async fn write_text(&self, prompt: &str, model: Option<&str>) -> Result<String> {
-        let dir = ProbeDir::new()?;
-        let mcp = dir.path().join("mcp.json");
-        let settings = dir.path().join("settings.json");
-        write_private(&mcp, br#"{"mcpServers":{}}"#)?;
-        write_private(&settings, br#"{"disableAllHooks":true}"#)?;
-        let mcp = mcp
-            .to_str()
-            .ok_or_else(|| CoreError::Invalid("Unsupported temporary path.".into()))?;
-        let settings = settings
-            .to_str()
-            .ok_or_else(|| CoreError::Invalid("Unsupported temporary path.".into()))?;
-        let mut args = vec![
-            "-p",
-            "--output-format",
-            "text",
-            "--tools",
-            "",
-            "--no-session-persistence",
-            "--strict-mcp-config",
-            "--mcp-config",
-            mcp,
-            "--settings",
-            settings,
-            "--disable-slash-commands",
-            "--permission-mode",
-            "dontAsk",
-        ];
-        if let Some(model) = model {
-            args.extend(["--model", model]);
-        }
-        let extra = self.instance_env(false);
-        let mut env = CAPABILITY_ENV.to_vec();
-        env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
-        one_shot_at(&self.program, &args, prompt, dir.path(), &env).await
+        write_text::write_text(self, prompt, model).await
     }
 
     fn supports_writing(&self) -> bool {
@@ -489,6 +448,7 @@ pub(super) fn mcp_config(url: Option<&str>, approval_timeout: Duration) -> Value
 impl ClaudeDriver {
     /// Writes a run's files into its folder and starts the CLI on them.
     fn launch(&self, spec: &RunSpec) -> Result<EngineProcess> {
+        args::check_effort(spec.effort.as_deref())?;
         let command = resolve_engine(&self.program)?;
         let mcp_path = spec.run_dir.join("mcp.json");
         let servers = mcp_config(spec.mcp_url.as_deref(), self.approval_timeout);
@@ -515,6 +475,14 @@ impl ClaudeDriver {
                 .map(|(name, value)| (name.as_str(), value.as_str())),
         );
         env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
+        // The connection's own environment (for example an explicit instance ANTHROPIC_API_KEY)
+        // comes last; confined workers keep plain settings and withhold every bound secret.
+        let connection_env = self.instance_spawn_env(spec.confine.is_some());
+        env.extend(
+            connection_env
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
         let process =
             spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())?;
         track_worker_tree(spec, &process);
@@ -544,6 +512,16 @@ impl ClaudeDriver {
         let extra = self.instance_env(false);
         let mut env = CAPABILITY_ENV.to_vec();
         env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
+        env.extend(
+            self.launch_env
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
+        env.extend(
+            self.launch_secrets
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
         let mut process = spawn_engine_with(&command, &args, dir.path(), &env)?;
         let mut stream = FramedRead::new(
             process.stdout,

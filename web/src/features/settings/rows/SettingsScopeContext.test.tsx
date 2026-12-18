@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { navigate, useRoute } from "../../../product/state/route";
 import { installMockFetch } from "../../../test-support";
-import { SettingsScopeProvider, useSettingsScope } from "./SettingsScopeContext";
+import { SCOPE_LINE_SECTIONS, SettingsScopeProvider, useSettingsScope } from "./SettingsScopeContext";
 import { ScopeSentence } from "./ScopeSentence";
 
 /** The service's three projects, and the worktree of the app that "settings-checkouts" adds to the first of them. */
@@ -37,7 +37,7 @@ function Harness() {
 it("s-x-scope: selects a logical project and physical checkout, retaining IDs across device pages", async () => {
   mock.reset("settings-checkouts"); window.location.hash = "#/settings/worktrees";
   const user = userEvent.setup(); render(<Harness />);
-  expect(await screen.findByText("Test computer")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Device scope" })).toBeNull();
   await user.click(await screen.findByRole("button", { name: "Project scope: All projects" }));
   await user.click(screen.getByRole("menuitemradio", { name: "orbyn-engineering-app" }));
   await user.click(screen.getByRole("button", { name: "Open physical checkout" }));
@@ -149,4 +149,8 @@ it("does not label a missing physical checkout as its logical group", async () =
   expect(await screen.findByRole("button", { name: "Project scope: Unavailable project" })).toBeEnabled();
   expect(screen.getByTestId("query")).toHaveTextContent('"project_id":"removed"');
   expect(window.location.hash).toContain("checkout=removed");
+});
+
+it("shows the scope line only on the projects section", () => {
+  expect([...SCOPE_LINE_SECTIONS]).toEqual(["projects"]);
 });

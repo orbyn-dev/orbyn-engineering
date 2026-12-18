@@ -5,6 +5,7 @@
 use crate::support;
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::Value;
 use support::{Options, Service, TempDir};
@@ -68,6 +69,22 @@ fn calls(dir: &TempDir) -> String {
     std::fs::read_to_string(dir.path().join("calls.ndjson")).unwrap_or_default()
 }
 
+/// The fake emulator records its argv as a child process after the start response; wait for the
+/// records to land instead of racing the node start under full-suite load.
+async fn calls_until(dir: &TempDir, expected: &[&str]) -> String {
+    support::poll_until(Duration::from_secs(10), || {
+        let log = calls(dir);
+        std::future::ready(
+            expected
+                .iter()
+                .all(|needle| log.contains(needle))
+                .then_some(log),
+        )
+    })
+    .await
+    .unwrap_or_else(|| panic!("the fake tool never logged {expected:?}: {}", calls(dir)))
+}
+
 async fn call(service: &Service, path: &str, keyed: bool) -> (u16, Value) {
     let mut request = service.post(path);
     if keyed {
@@ -106,7 +123,7 @@ async fn start_spawns_the_emulator_and_answers_the_row_with_one_audit_row() {
     assert_eq!(body["platform"], "android");
     assert_eq!(body["state"], "booting", "{body}");
     assert!(body.get("device").is_none(), "{body}");
-    assert!(calls(&dir).contains(r#""args":["-avd","Pixel_8","-no-snapshot-save"]"#));
+    calls_until(&dir, &[r#""args":["-avd","Pixel_8","-no-snapshot-save"]"#]).await;
 
     let rows = audit_rows(&service, "devices.start").await;
     assert_eq!(rows.len(), 1, "{rows:?}");
@@ -143,7 +160,14 @@ async fn restart_stops_through_emu_kill_then_spawns_and_is_audited() {
         matches!(body["state"].as_str(), Some("booting" | "booted")),
         "{body}"
     );
-    let log = calls(&dir);
+    let log = calls_until(
+        &dir,
+        &[
+            r#""args":["-s","emulator-5554","emu","kill"]"#,
+            r#""args":["-avd","Pixel_8","-no-snapshot-save"]"#,
+        ],
+    )
+    .await;
     let kill = log
         .find(r#""args":["-s","emulator-5554","emu","kill"]"#)
         .unwrap();

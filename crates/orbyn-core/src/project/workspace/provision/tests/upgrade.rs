@@ -481,3 +481,77 @@ async fn startup_provision_and_snapshot_upgrade_self_heal_missing_skill_links() 
     assert!(!library.dirty, "{:?}", library.dirty_files);
     assert!(library.native_skills);
 }
+
+#[tokio::test]
+async fn corrupt_bundle_fails_install_snapshot_without_installing_workspace() {
+    type Entry<'a> = (&'a str, Option<&'a str>, &'a str);
+    let cat = r#"{"skills":[{"name":"one","category":"Engineering practice"}]}"#;
+    let a: Entry<'_> = ("AGENTS.md", None, "# L\n");
+    let c: Entry<'_> = ("skills/catalog.json", None, cat);
+    let bad: &[Entry<'_>] = &[a, ("skills/catalog.json", None, "{")];
+    let sym: &[Entry<'_>] = &[
+        a,
+        c,
+        ("skills/one/SKILL.md", None, "---\nname: one\n---\n"),
+        ("skills/one/leak.md", Some("../../AGENTS.md"), ""),
+    ];
+    for (label, entries) in [
+        ("corrupt-tar", None),
+        ("bad-catalog", Some(bad)),
+        ("missing-skill", Some(&[a, c][..])),
+        ("symlink-in-skills", Some(sym)),
+    ] {
+        let dir = TempDir::new();
+        let bdir = dir.path().join("bundle");
+        std::fs::create_dir_all(&bdir).unwrap();
+        std::fs::write(bdir.join("REVISION"), "abc123\n").unwrap();
+        if let Some(entries) = entries {
+            tar_for_tests(&bdir.join("library.tar"), entries);
+        } else {
+            std::fs::write(bdir.join("library.tar"), b"not a tar").unwrap();
+        }
+        let ws = workspace(&dir, &offline_url(&dir), Some(bdir));
+        let data = dir.path().join("data");
+        assert!(
+            ws.provision().await.is_err()
+                && !data.join("workspace").exists()
+                && ws.current().is_none()
+                && Workspace::leftovers(&data).is_empty(),
+            "{label}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn dirty_or_busy_upgrade_refusal_leaves_overlay_untouched() {
+    let dir = TempDir::new();
+    let upstream = library(&dir.path().join("upstream"));
+    let ws = workspace(&dir, &upstream.to_string_lossy(), Some(bundle(&dir)));
+    ws.provision().await.unwrap();
+    let root = ws.root().unwrap();
+    let req = crate::tools::skills_refresh::SkillLibraryRefresh::directory(&upstream, "rev-old");
+    ws.skill_library().refresh(req).await.unwrap();
+    let rev = || ws.skill_library_current_revision();
+
+    *ws.moving_lock() = true;
+    let busy = ws.upgrade_snapshot(false).await;
+    *ws.moving_lock() = false;
+    assert!(matches!(busy, Err(CoreError::RunsActive)) && rev().as_deref() == Some("rev-old"));
+
+    let reader = ws.library_access.read().await;
+    let mut upgrade = std::pin::pin!(ws.upgrade_snapshot(false));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::select! {
+            () = ws.replacement_ready.notified() => {},
+            res = &mut upgrade => panic!("upgrade passed live reader: {res:?}"),
+        }
+    })
+    .await
+    .expect("clone never reached replacement");
+    std::fs::write(root.join("AGENTS.md"), "local edit").unwrap();
+    drop(reader);
+
+    assert!(matches!(upgrade.await, Err(CoreError::LibraryDirty(_))));
+    let edited = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
+    assert!(rev().as_deref() == Some("rev-old") && edited == "local edit");
+}

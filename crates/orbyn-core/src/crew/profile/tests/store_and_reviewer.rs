@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    AuthState, BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewGlobalSettings,
-    CrewThreadMode, CrewWorkMode, ProjectCrewProfile, ProjectCrewProfileState,
+    AuthState, BotEffort, BotFaceShape, BotFaceStyle, CrewBotConfig, CrewBotRole,
+    CrewGlobalSettings, CrewThreadMode, CrewWorkMode, ProjectCrewProfile, ProjectCrewProfileState,
 };
 
 use super::super::{
@@ -262,12 +262,14 @@ fn save_profile_rejects_empty_ready_roster_mismatched_project_id_and_corrupted_j
             name: "CustomBuilder".to_owned(),
             role: CrewBotRole::Builder,
             face_shape: BotFaceShape::Diamond,
+            face_style: Default::default(),
             face_color: "#112233".to_owned(),
             provider: "missing-provider".to_owned(),
             model: "default".to_owned(),
             effort: BotEffort::Max,
             worktree_isolated: true,
             enabled: true,
+            skill_profile: None,
         }],
         ..CrewGlobalSettings::default()
     };
@@ -311,12 +313,14 @@ fn save_profile_with_models_refuses_ready_with_unrecognized_model_and_normalizes
         name: "Builder".to_owned(),
         role: CrewBotRole::Builder,
         face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
         face_color: "#4F8EF7".to_owned(),
         provider: "codex".to_owned(),
         model: model.to_owned(),
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let ready_profile = |model: &str| ProjectCrewProfile {
         project_id: project.id.clone(),
@@ -327,6 +331,8 @@ fn save_profile_with_models_refuses_ready_with_unrecognized_model_and_normalizes
         roster: vec![bot_with_model(model)],
         max_parallel_bots: 4,
         turn_budget: 20,
+        chief_wake_ceiling: None,
+        execution_policy: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),
@@ -374,4 +380,82 @@ fn save_profile_with_models_refuses_ready_with_unrecognized_model_and_normalizes
         .unwrap();
     assert_eq!(saved_custom.state, ProjectCrewProfileState::Ready);
     assert_eq!(saved_custom.roster[0].model, "gone");
+}
+
+#[test]
+fn store_round_trips_bot_face_styles_and_defaults_legacy_sqlite_json_to_mochi() {
+    let dir = crate::testing::TempDir::new();
+    let store = Arc::new(Store::open(&dir.path().join("state.db"), "test-epoch").unwrap());
+    let project = store
+        .add_project(crate::store::NewProject {
+            path: &dir.path().to_string_lossy(),
+            name: "StyleCompat",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+
+    // 1. Legacy global settings & project profile JSON saved without face_style/default_face_style read as Mochi.
+    store
+        .set_setting(
+            "crew_global_settings",
+            r#"{"default_thread_mode":"team","default_roster":[{"id":"b1","name":"B1","provider":"codex"}]}"#,
+        )
+        .unwrap();
+    let legacy_global = store.crew_global_settings().unwrap();
+    assert_eq!(legacy_global.default_face_style, BotFaceStyle::Mochi);
+    assert_eq!(
+        legacy_global.default_roster[0].face_style,
+        BotFaceStyle::Mochi
+    );
+
+    store
+        .save_project_crew_profile(
+            &serde_json::from_str::<ProjectCrewProfile>(&format!(
+                r#"{{"project_id":"{}","state":"ready","roster":[{{"id":"b1","name":"B1","provider":"codex"}}]}}"#,
+                project.id
+            ))
+            .unwrap(),
+            "test",
+        )
+        .unwrap();
+    let legacy_profile = store.project_crew_profile(&project.id).unwrap().unwrap();
+    assert_eq!(legacy_profile.roster[0].face_style, BotFaceStyle::Mochi);
+
+    // 2. Every BotFaceStyle variant round-trips through Store::save_crew_global_settings / crew_global_settings.
+    let all_styles = [
+        BotFaceStyle::Mochi,
+        BotFaceStyle::BabyBoss,
+        BotFaceStyle::PeekABoo,
+        BotFaceStyle::CapBaby,
+        BotFaceStyle::CoffeeHoodie,
+        BotFaceStyle::Doodle,
+        BotFaceStyle::Pixel,
+        BotFaceStyle::Ahoge,
+    ];
+    for style in all_styles {
+        let settings = CrewGlobalSettings {
+            default_face_style: style,
+            default_roster: vec![CrewBotConfig {
+                id: "builder".to_owned(),
+                name: "Builder".to_owned(),
+                role: CrewBotRole::Builder,
+                face_shape: BotFaceShape::Squircle,
+                face_style: style,
+                face_color: "#4F8EF7".to_owned(),
+                provider: "codex".to_owned(),
+                model: "default".to_owned(),
+                effort: BotEffort::Medium,
+                worktree_isolated: true,
+                enabled: true,
+                skill_profile: None,
+            }],
+            ..CrewGlobalSettings::default()
+        };
+        store.save_crew_global_settings(&settings, "test").unwrap();
+        let loaded = store.crew_global_settings().unwrap();
+        assert_eq!(loaded.default_face_style, style);
+        assert_eq!(loaded.default_roster[0].face_style, style);
+    }
 }

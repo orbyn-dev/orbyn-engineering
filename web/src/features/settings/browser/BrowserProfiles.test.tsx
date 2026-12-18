@@ -228,4 +228,20 @@ describe("Settings › Browser", () => {
     expect(await screen.findByText("Work")).toBeVisible();
     expect(screen.getAllByRole("row")).toHaveLength(2);
   });
+
+
+  it("serves an honest empty list in the default mock while keeping the seeded and empty scenarios", () => {
+    mock.reset("default");
+    expect(mock.handle("GET", "/api/browser-profiles")).toEqual({ status: 200, body: [] });
+    mock.reset("browser-profiles");
+    const seeded = mock.handle("GET", "/api/browser-profiles");
+    expect(seeded.status).toBe(200);
+    expect((seeded.body as BrowserProfile[]).map((row) => row.name)).toEqual([
+      "Work",
+      "Personal sign-ins",
+      "Staging environment for the checkout flow with the long customer name",
+    ]);
+    mock.reset("browser-profiles-empty");
+    expect(mock.handle("GET", "/api/browser-profiles")).toEqual({ status: 200, body: [] });
+  });
 });

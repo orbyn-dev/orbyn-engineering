@@ -1,9 +1,10 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    BotQueueItem, BotSessionState, CrewBotConfig, CrewBotRole, DelegateTask, FlowSubagents,
-    ModelSelection, ProjectCrewProfile, RunState, Thread, ThreadChannelState, UpdateThread,
-    Worktree,
+    BotQueueItem, BotSessionState, CrewBotConfig, CrewBotRole, DelegateTask,
+    DirectBotMessageStatus, FlowSubagents, ModelSelection, ProjectCrewProfile, RunState, Thread,
+    ThreadChannelState, UpdateThread, Worktree,
 };
 
 use super::super::prompts::build_worker_prompt;
@@ -17,7 +18,9 @@ use crate::crew::channel_wake::BotWakeOutcome;
 use crate::crew::flow::helpers::NativeSubagentTracker;
 use crate::crew::flow::map::reports_subagents;
 use crate::crew::guard::redact;
-use crate::crew::profile::bot_effort_wire;
+use crate::crew::ops::channel_api::direct::attachments::{
+    stage_worker_attachments, unavailable_block,
+};
 use crate::error::Result as CoreResult;
 
 pub(super) struct AcquiredBotLaunch<'a> {
@@ -30,6 +33,11 @@ pub(super) struct AcquiredBotLaunch<'a> {
     pub(super) provider: &'a str,
     pub(super) driver: &'a Arc<dyn EngineDriver>,
     pub(super) resolved_model: Option<String>,
+    /// The saved selection's effort id; `None` is the engine default, not the lead's effort.
+    pub(super) effort: Option<String>,
+    /// The saved selection's other model-scoped options (for example a service tier), forwarded to
+    /// the engine launch and merged over any options an inherited child thread or lead carried.
+    pub(super) options: BTreeMap<String, String>,
     pub(super) parent_thread: &'a Thread,
     pub(super) caller_thread_id: Option<String>,
     pub(super) worktree_path: Option<String>,
@@ -50,6 +58,8 @@ impl Core {
             provider,
             driver,
             resolved_model,
+            effort,
+            options,
             parent_thread,
             caller_thread_id,
             worktree_path,
@@ -69,15 +79,23 @@ impl Core {
                 return;
             }
         };
-        {
+        // A direct human message reaches its bot session: the run slot is confirmed accepted.
+        let _ = self.store.ack_direct_bot_messages_for_task(
+            &item.task_id,
+            DirectBotMessageStatus::Accepted,
+            None,
+            None,
+        );
+        let target_repo = {
             let mut reg = self
                 .crew
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.task_target_repo.remove(&item.task_id);
+            let target_repo = reg.task_target_repo.remove(&item.task_id);
             reg.helper_caller_by_task.remove(&item.task_id);
-        }
+            target_repo
+        };
 
         let turns_used = self
             .crew
@@ -86,8 +104,8 @@ impl Core {
 
         let wanted = ModelSelection {
             model: resolved_model.clone(),
-            effort: bot_effort_wire(item.effort.unwrap_or(bot_cfg.effort)).map(str::to_owned),
-            options: Default::default(),
+            effort: effort.clone(),
+            options: options.clone(),
         };
 
         let mut worker_prompt =
@@ -97,6 +115,50 @@ impl Core {
             && let Some((id, _)) = self.crew.channels.review_scope(thread_id)
         {
             worker_prompt.push_str(&verification::instructions(&id));
+        }
+        // A direct human message's attachments ride with its worker launch: text becomes a masked
+        // copy under this task's worker folder, binary/image paths stay as stored, and a bounded
+        // escaped block tells the worker what it has. Native images are also handed to the run.
+        let mut worker_native_files = Vec::new();
+        let direct_attachments = self
+            .store
+            .direct_bot_message_for_task(&item.task_id)
+            .ok()
+            .flatten()
+            .filter(|message| {
+                message.thread_id == thread_id
+                    && message.bot_id.eq_ignore_ascii_case(bot_id)
+                    && message.status != DirectBotMessageStatus::Declined
+                    && !message.attachments.is_empty()
+            })
+            .map(|message| message.attachments)
+            .unwrap_or_default();
+        if !direct_attachments.is_empty() {
+            let images_supported = self
+                .direct_target_takes_images(provider, resolved_model.as_deref())
+                .await;
+            match stage_worker_attachments(
+                &self.store,
+                &self.config.data_dir,
+                project_id,
+                thread_id,
+                &item.task_id,
+                &direct_attachments,
+                images_supported,
+            ) {
+                Ok(staged) => {
+                    worker_native_files = staged.native_files;
+                    if let Some(block) = staged.block {
+                        worker_prompt.push_str("\n\n");
+                        worker_prompt.push_str(&block);
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not prepare direct-message attachments for the worker");
+                    worker_prompt.push_str("\n\n");
+                    worker_prompt.push_str(&unavailable_block(&direct_attachments));
+                }
+            }
         }
         let desired_mode = inherited_bot_permission_mode(
             parent_thread,
@@ -137,6 +199,7 @@ impl Core {
             reports_subagents,
             native_subagents: NativeSubagentTracker::default(),
             waiting_approval: false,
+            execution_policy: profile.effective_execution_policy(),
             turn_budget: profile.turn_budget,
             turns_used,
             step_count: 0,
@@ -144,7 +207,20 @@ impl Core {
         };
 
         let reusable_child =
-            self.find_reusable_child_thread(thread_id, bot_id, provider, &expected_cwd);
+            self.find_reusable_bot_child(parent_thread, bot_cfg, provider, &expected_cwd);
+        // Order 4 Slice D: build the bounded brief at launch from current records and append it
+        // after the existing task, instructions and attachments. It never replaces them, and it
+        // is rebuilt for every launch (new run, retry, continue).
+        let brief = super::super::worker_brief::launch_brief(
+            self,
+            parent_thread,
+            &active_entry,
+            bot_cfg,
+            reusable_child.as_ref(),
+            target_repo.as_deref(),
+        );
+        worker_prompt.push_str("\n\n");
+        worker_prompt.push_str(&brief);
 
         let start_result: CoreResult<String> = if let Err(error) = self
             .start_goal_attempt(
@@ -165,12 +241,15 @@ impl Core {
                 .as_ref()
                 .is_none_or(|l| l.permission_mode != desired_mode);
             let clear_effort = wanted.effort.is_none() && child_thread.effort.is_some();
-            let prep = if needs_mode || clear_effort {
+            let model_change =
+                selection_model_change(&resolved_model, child_thread.model.as_deref());
+            let prep = if needs_mode || clear_effort || model_change.is_some() {
                 self.store
                     .update_thread(
                         &child_id,
                         &UpdateThread {
                             permission_mode: needs_mode.then_some(desired_mode),
+                            model: model_change,
                             effort: clear_effort.then(String::new),
                             ..Default::default()
                         },
@@ -202,6 +281,7 @@ impl Core {
                             .channel_runs
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        reg.clear_last_launch_turns(&active_entry.task_id);
                         reg.active_by_child
                             .insert(child_id.clone(), active_entry.clone());
                         reg.last_owned_paths_by_child
@@ -220,12 +300,20 @@ impl Core {
                             FlowSubagents::NotReported
                         }),
                     );
+                    // The reused child keeps its old options map; clear every key this selection no
+                    // longer carries so the run sends exactly the resolved record's options.
+                    let mut queued = wanted.clone();
+                    queued.options =
+                        selection_options_with_clears(&options, child_thread.options.keys());
+                    self.runs
+                        .register_worker_files(&child_id, worker_native_files.clone());
                     match self
                         .runs
-                        .enqueue_delegated(&child_id, &worker_prompt, &wanted)
+                        .enqueue_delegated(&child_id, &worker_prompt, &queued)
                     {
                         Ok(_) => Ok(child_id),
                         Err(err) => {
+                            self.runs.clear_worker_files(&child_id);
                             let mut reg = self
                                 .crew
                                 .channel_runs
@@ -239,27 +327,40 @@ impl Core {
                 Err(err) => Err(err),
             }
         } else {
+            // A new child inherits a same-engine lead's options inside delegate_then; clear every
+            // key this selection does not name so only the resolved record's options reach the run.
+            let delegate_options =
+                selection_options_with_clears(&options, parent_thread.options.keys());
             let delegate_task = DelegateTask {
                 prompt: worker_prompt,
                 title: Some(format!("Crew @{}", bot_cfg.id)),
                 engine: Some(provider.to_owned()),
-                model: resolved_model,
+                model: resolved_model.clone(),
                 // Pass `Some("")` when `BotEffort::Default` is configured (`wanted.effort` is
                 // `None`) so `delegation.rs` / `selection::merged` / `apply_selection` use the
                 // engine/model default instead of inheriting the lead thread's effort.
                 effort: Some(wanted.effort.clone().unwrap_or_default()),
-                options: Default::default(),
+                options: delegate_options,
+                skill_profile: bot_cfg.skill_profile.clone(),
             };
             let before_start = |child: &Thread| -> CoreResult<()> {
-                if child
+                if !worker_native_files.is_empty() {
+                    self.runs
+                        .register_worker_files(&child.id, worker_native_files.clone());
+                }
+                let needs_mode = child
                     .lifecycle
                     .as_ref()
-                    .is_none_or(|l| l.permission_mode != desired_mode)
-                {
+                    .is_none_or(|l| l.permission_mode != desired_mode);
+                // A new child inherits the lead's model when the selection names none; clear it so
+                // the engine default applies instead of a silent model change.
+                let model_change = selection_model_change(&resolved_model, child.model.as_deref());
+                if needs_mode || model_change.is_some() {
                     self.store.update_thread(
                         &child.id,
                         &UpdateThread {
-                            permission_mode: Some(desired_mode),
+                            permission_mode: needs_mode.then_some(desired_mode),
+                            model: model_change,
                             ..Default::default()
                         },
                         "crew",
@@ -271,6 +372,7 @@ impl Core {
                         .channel_runs
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    reg.clear_last_launch_turns(&active_entry.task_id);
                     reg.active_by_child
                         .insert(child.id.clone(), active_entry.clone());
                     reg.last_owned_paths_by_child
@@ -334,6 +436,26 @@ impl Core {
             }
         };
 
+        match &start_result {
+            Ok(child) => {
+                // The worker run was admitted for the message: delivery is acknowledged.
+                let _ = self.store.ack_direct_bot_messages_for_task(
+                    &item.task_id,
+                    DirectBotMessageStatus::Delivered,
+                    Some(child.as_str()),
+                    None,
+                );
+            }
+            Err(_) => {
+                // The run admission failed; the message may or may not have reached the engine.
+                let _ = self.store.ack_direct_bot_messages_for_task(
+                    &item.task_id,
+                    DirectBotMessageStatus::Uncertain,
+                    None,
+                    Some(orbyn_contracts::DIRECT_RUN_UNCONFIRMED_REASON),
+                );
+            }
+        }
         if let Err(err) = start_result {
             self.crew
                 .channel_runs
@@ -425,4 +547,29 @@ impl Core {
             );
         }
     }
+}
+
+/// The model update a child thread needs so the resolved selection's model (or the engine default)
+/// applies instead of the model it inherited from an earlier turn or the lead.
+fn selection_model_change(selected: &Option<String>, current: Option<&str>) -> Option<String> {
+    match (selected, current) {
+        (Some(new), current) if current != Some(new.as_str()) => Some(new.clone()),
+        (None, Some(current)) if !current.trim().is_empty() => Some(String::new()),
+        _ => None,
+    }
+}
+
+/// The resolved selection's options plus an empty value for each option the base map carries and
+/// the selection does not, because `merge_options` removes a key set to an empty value.
+fn selection_options_with_clears<'a>(
+    selected: &BTreeMap<String, String>,
+    inherited: impl Iterator<Item = &'a String>,
+) -> BTreeMap<String, String> {
+    let mut options = selected.clone();
+    for key in inherited {
+        if !options.contains_key(key) {
+            options.insert(key.clone(), String::new());
+        }
+    }
+    options
 }

@@ -1,22 +1,13 @@
-import { PreparationRetryButton, ResendButton } from "../banners/ThreadBanners";
+import { failedEngineOf, formatFailureCopy, isErrorBannerMounted, PreparationRetryButton, ResendButton, subscribeErrorBannerState } from "../banners/ThreadBanners";
+import { navigate } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { MessageActions } from "../messages/MessageActions";
+import type { CrewQuoteAction } from "../crew/direct/quoteContext";
 import { isHistoricalRecord } from "../crew/AskChief";
 import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { failureWantsResend } from "../prompts/runFailures";
-import {
-  Brain,
-  Check,
-  ChevronRight,
-  Loader2,
-  Clock,
-  FileDiff as FileDiffIcon,
-  OctagonAlert,
-  Terminal,
-  Users,
-} from "lucide-react";
-import { memo, useMemo, useState } from "react";
-import { Square } from "lucide-react";
+import { Brain, Check, ChevronRight, Loader2, Clock, FileDiff as FileDiffIcon, OctagonAlert, Square, Terminal, Users } from "lucide-react";
+import { memo, useMemo, useState, useSyncExternalStore } from "react";
 import { clockTime, elapsed } from "../../../lib/format";
 import { useNow } from "../../../lib/useNow";
 import { EngineGlyph } from "../../../product/ui/badges";
@@ -30,13 +21,7 @@ import { Markdown } from "../../content";
 import { PlanCard } from "../plan/PlanCard";
 import { proposedPlanIn, textAroundPlan } from "../plan/proposedPlan";
 import { SentFiles } from "../messages/SentFiles";
-import {
-  type TimelineEntry,
-  type TurnFold,
-  type WorkGroup,
-  type WorkingRow,
-  type WorkItem,
-} from "../../../product/timeline/timeline";
+import type { TimelineEntry, TurnFold, WorkGroup, WorkingRow, WorkItem } from "../../../product/timeline/timeline";
 import { CompactionDivider, compactionActivityProps } from "../session/CompactionDivider";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { traceTool } from "../../../product/timeline/toolTrace";
@@ -45,6 +30,7 @@ import { PlanRow } from "../trail/PlanRow";
 import { TrailRun, trailKeys } from "../trail/ToolTrail";
 import { useThreadOfTimeline, useTimelineRuns } from "./timelineThread";
 import { BotResultRow } from "../crew/BotResultRow";
+import { ComparisonCard, InlineFindingCard } from "../../crew";
 import { ClaudeHostActions, useHostFor } from "../../enginehost";
 import { isClaudeEngine, useClaudeEnginePath } from "../../../product/engines/claudePath";
 import type { ActivityItem, ApprovalItem, DiffSummaryItem, MessageItem, NoticeItem, ReasoningItem, StoppedItem, StoppedTask, ToolItem } from "../../../product/timeline/types";
@@ -67,7 +53,7 @@ function SteerMark({ state }: { state: NonNullable<MessageItem["steer"]> }) {
   );
 }
 
-function Message({ item, live }: { item: MessageItem; live: boolean }) {
+function Message({ item, live, quoteToBot }: { item: MessageItem; live: boolean; quoteToBot?: CrewQuoteAction }) {
   if (item.role === "user") {
     return (
       <div className="msg-user" data-minimap={item.key} data-message-key={item.key}>
@@ -75,7 +61,7 @@ function Message({ item, live }: { item: MessageItem; live: boolean }) {
         <p className="msg-bubble">{item.text}</p>
         <SentFiles attachments={item.attachments} text={item.text} />
         {item.steer ? <SteerMark state={item.steer} /> : null}
-        <MessageActions text={item.text} runId={item.runId} role="user"
+        <MessageActions text={item.text} runId={item.runId} role="user" at={item.ts}
           done={item.done && (!item.steer || item.steer === "delivered")} />
       </div>
     );
@@ -92,7 +78,7 @@ function Message({ item, live }: { item: MessageItem; live: boolean }) {
         <Markdown text={item.text} />
       )}
       {item.done ? (
-        <MessageActions text={item.text} runId={item.runId} role="assistant" done={item.role === "assistant" && item.done} />
+        <MessageActions text={item.text} runId={item.runId} role="assistant" at={item.ts} done={item.role === "assistant" && item.done} quoteToBot={quoteToBot} />
       ) : live ? (
         <div className="msg-streaming" aria-hidden><span className="caret" /></div>
       ) : null}
@@ -156,6 +142,7 @@ function DiffSummary({ item }: { item: DiffSummaryItem }) {
         <FileDiffIcon size={16} aria-hidden />
         <button type="button" className="diff-count" aria-expanded={open} onClick={() => setOpen(!open)}>
           {item.files.length === 1 ? "1 file changed" : `${item.files.length} files changed`}
+          <ChevronRight size={13} aria-hidden />
         </button>
         <span className="diff-add">+{added}</span>
         <span className="diff-del">-{removed}</span>
@@ -208,14 +195,14 @@ function Activity({ item }: { item: ActivityItem }) {
 const CLAUDE_HOST_FAILURES = new Set(["engine_unavailable", "engine_host_stopped"]);
 
 /** The Claude host's two ways out, with the failed run itself and without sending anything. */
-function ClaudeHostFailureActions({ threadId, code }: { threadId: string; code: string | null }) {
+function ClaudeHostFailureActions({ threadId, code, failedEngineId }: { threadId: string; code: string | null; failedEngineId: string | null }) {
   const thread = useWorkspace((state) => state.threads[threadId]);
-  const engine = useWorkspace((state) => (thread ? state.engines.data?.find((entry) => entry.id === thread.engine) : undefined));
+  const engine = useWorkspace((state) => (failedEngineId ? state.engines.data?.find((e) => e.id === failedEngineId) : undefined));
   const { path } = useClaudeEnginePath();
-  const hostFor = engine?.instance_of ?? thread?.engine ?? null;
+  const hostFor = engine?.instance_of ?? failedEngineId ?? thread?.engine ?? null;
   const host = useHostFor(hostFor);
   const [error, setError] = useState<string | null>(null);
-  if (!thread || !isClaudeEngine(thread.engine, engine?.instance_of) || path !== "sdk" || !CLAUDE_HOST_FAILURES.has(code ?? "")) return null;
+  if (!thread || !isClaudeEngine(failedEngineId ?? thread.engine, engine?.instance_of) || path !== "sdk" || !CLAUDE_HOST_FAILURES.has(code ?? "")) return null;
   return (
     <div className="notice-actions">
       <ClaudeHostActions host={host} hostId={host?.id ?? hostFor} onError={setError} showUpdate={false} alwaysRetry />
@@ -228,62 +215,59 @@ function Notice({ item }: { item: NoticeItem }) {
   const threadId = useThreadOfTimeline();
   const timestampFormat = useUi((state) => state.timestampFormat);
   const thread = useWorkspace((state) => (threadId ? state.threads[threadId] : undefined));
-  const engine = useWorkspace((state) => (thread ? state.engines.data?.find((entry) => entry.id === thread.engine) : undefined));
+  const engines = useWorkspace((state) => state.engines.data);
+  const failedEngineId = failedEngineOf(item, thread?.engine);
+  const failedEngine = failedEngineId ? engines?.find((entry) => entry.id === failedEngineId) : undefined;
+  const bannerMounted = useSyncExternalStore(subscribeErrorBannerState, () => isErrorBannerMounted(threadId, item.key));
   const preparation = item.code === "workspace_preparation_failed" || item.code === "workspace_preparation_unavailable";
   // Preserve the history and provider reason without offering a direct send.
   const sideQuestion = thread?.lifecycle?.relation === "side";
   const record = isHistoricalRecord(thread);
   const quota = usageLimitCopy(item.text);
   const resendable = !record && !quota && failureWantsResend(item.text);
-  const hostFailure = !!threadId && CLAUDE_HOST_FAILURES.has(item.code ?? "") && !!thread && isClaudeEngine(thread.engine, engine?.instance_of);
+  const hostFailure = !!threadId && CLAUDE_HOST_FAILURES.has(item.code ?? "") && !!thread && isClaudeEngine(failedEngineId ?? thread.engine, failedEngine?.instance_of);
   if (item.code === "run_stopped") {
     return (
       <div className="stop-mark" data-minimap={item.key}>
-        <span aria-hidden />
-        <Square size={12} aria-hidden />
-        <span>
-          {item.text}
-          <span data-find-skip> · {clockTime(item.ts, timestampFormat)}</span>
-        </span>
+        <span aria-hidden /><Square size={12} aria-hidden />
+        <span>{item.text}<span data-find-skip> · {clockTime(item.ts, timestampFormat)}</span></span>
         <span aria-hidden />
       </div>
     );
   }
-  if (item.code === "context.compacted" || item.code === "context.compaction_stopped") {
-    return <CompactionDivider text={item.text} minimapKey={item.key} tone="neutral" />;
-  }
-  if (item.code === "context.compaction_failed") {
-    return <CompactionDivider text={item.text} minimapKey={item.key} tone="error" />;
-  }
+  if (item.code === "context.compacted" || item.code === "context.compaction_stopped") return <CompactionDivider text={item.text} minimapKey={item.key} tone="neutral" />;
+  if (item.code === "context.compaction_failed") return <CompactionDivider text={item.text} minimapKey={item.key} tone="error" />;
   if (item.code === "background.task.failed") {
     return (
       <div className="notice-error" role="alert" data-minimap={item.key}>
         <OctagonAlert size={16} aria-hidden />
-        <div>
-          <strong>Background task failed</strong>
-          <p>{item.text}</p>
-        </div>
+        <div><strong>Background task failed</strong><p>{item.text}</p></div>
       </div>
     );
   }
-  if (item.tone === "neutral") {
-    return <p className="notice">{item.text}</p>;
+  if (item.tone === "neutral") return <p className="notice">{item.text}</p>;
+  const copy = formatFailureCopy(item, thread?.engine, engines);
+  // When ThreadErrorBanner is actively showing this failure above the composer, keep the
+  // transcript entry as a concise marker so the user never sees two identical error cards.
+  if (bannerMounted && !hostFailure && !preparation && !record) {
+    return <p className="notice" data-minimap={item.key}>{copy.failedEngineLabel ? `Run failed · ${copy.failedEngineLabel}` : "Run failed"}</p>;
   }
+  const heading = sideQuestion ? "Couldn’t answer" : copy.switchedEngine && copy.failedEngineLabel ? `${copy.failedEngineLabel} failed` : "Run failed";
   return (
     <div className="notice-error" role="alert" data-minimap={item.key}>
       <OctagonAlert size={16} aria-hidden />
       <div>
-        <strong>{sideQuestion ? "Couldn’t answer" : "Run failed"}</strong>
-        <p>{quota ?? item.text}</p>
-        {!record && !quota && item.code && !preparation && !resendable && !hostFailure ? <Pill>{item.code}</Pill> : null}
-        {resendable && threadId ? (
+        <strong>{heading}</strong>
+        <p>{copy.switchedEngine ? copy.text.replace(`${copy.failedEngineLabel} failed: `, "") : copy.text}</p>
+        {!record && !quota && item.code && !preparation && !resendable && !hostFailure && !item.signIn ? <Pill>{item.code}</Pill> : null}
+        {!record && copy.bundledSignIn ? (
           <div className="notice-actions">
-            <ResendButton threadId={threadId} seq={item.seq} label="Resend" />
+            <Button small tone="primary" onClick={() => navigate({ name: "settings", section: "providers" })}>Open connection settings</Button>
           </div>
         ) : null}
-        {!record && hostFailure && threadId ? <ClaudeHostFailureActions threadId={threadId} code={item.code} /> : null}
-        {!record && threadId && item.runId && item.code === "workspace_preparation_failed"
-          ? <PreparationRetryButton threadId={threadId} runId={item.runId} /> : null}
+        {resendable && threadId ? <div className="notice-actions"><ResendButton threadId={threadId} seq={item.seq} label="Resend" /></div> : null}
+        {!record && hostFailure && threadId ? <ClaudeHostFailureActions threadId={threadId} code={item.code} failedEngineId={failedEngineId} /> : null}
+        {!record && threadId && item.runId && item.code === "workspace_preparation_failed" ? <PreparationRetryButton threadId={threadId} runId={item.runId} /> : null}
       </div>
     </div>
   );
@@ -541,7 +525,7 @@ function foldTools(entries: readonly TimelineEntry[]): WorkItem[] {
   );
 }
 
-export function TimelineRow({ entry, live, tools }: { entry: TimelineEntry; live: boolean; tools: ToolItem[] }) {
+export function TimelineRow({ entry, live, tools, quoteToBot }: { entry: TimelineEntry; live: boolean; tools: ToolItem[]; quoteToBot?: CrewQuoteAction }) {
   switch (entry.kind) {
     case "work":
       return <WorkGroupView group={entry} live={live} />;
@@ -550,18 +534,18 @@ export function TimelineRow({ entry, live, tools }: { entry: TimelineEntry; live
     case "working":
       return <Working row={entry} tools={tools} />;
     default:
-      return <ThreadItemView item={entry} live={live} />;
+      return <ThreadItemView item={entry} live={live} quoteToBot={quoteToBot} />;
   }
 }
 
-function ItemView({ item, live }: { item: Exclude<TimelineEntry, WorkGroup | TurnFold | WorkingRow>; live: boolean }) {
+function ItemView({ item, live, quoteToBot }: { item: Exclude<TimelineEntry, WorkGroup | TurnFold | WorkingRow>; live: boolean; quoteToBot?: CrewQuoteAction }) {
   switch (item.kind) {
     case "message":
       // What a message's Markdown and plan card remember is keyed by the message, so two messages
       // with the same <details> summary, or a revised plan, never share a state.
       return (
         <OpenStatePrefix value={item.key}>
-          <Message item={item} live={live} />
+          <Message item={item} live={live} quoteToBot={quoteToBot} />
         </OpenStatePrefix>
       );
     case "approval":
@@ -583,6 +567,10 @@ function ItemView({ item, live }: { item: Exclude<TimelineEntry, WorkGroup | Tur
       return <Stopped item={item} />;
     case "bot_result":
       return <BotResultRow item={item} />;
+    case "counterexample_finding":
+      return <InlineFindingCard item={item} />;
+    case "counterexample_comparison":
+      return <ComparisonCard item={item} />;
   }
 }
 

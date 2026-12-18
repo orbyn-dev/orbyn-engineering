@@ -22,14 +22,22 @@ impl Core {
             tracing::warn!(%err, %thread_id, "could not close archived Crew goal");
         }
         let retired = self.crew.channels.retire_thread(thread_id);
-        let active_children: Vec<String> = {
+        if let Err(error) = self.settle_orphaned_direct_messages_for_thread(
+            thread_id,
+            "Archived before this message started.",
+            "Archived before the run was confirmed.",
+        ) {
+            tracing::warn!(%error, %thread_id, "could not settle archived direct messages");
+        }
+        let (active_children, cleared): (Vec<String>, Vec<String>) = {
             let mut reg = self
                 .crew
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut children = Vec::new();
-            reg.goal_reminders.remove(thread_id);
+            reg.goal_idle_rounds.remove(thread_id);
+            crate::crew::stall::clear_parent(&mut reg, thread_id);
             let ChannelRunRegistry {
                 active_by_child,
                 goal_proofs,
@@ -44,11 +52,21 @@ impl Core {
                     true
                 }
             });
-            reg.persistent_child
-                .retain(|(parent, _), _| parent != thread_id);
+            let mut persisted_children = Vec::new();
+            reg.persistent_child.retain(|(parent, _), child| {
+                if parent == thread_id {
+                    persisted_children.push(child.clone());
+                    false
+                } else {
+                    true
+                }
+            });
             reg.wake.clear_thread(thread_id);
-            children
+            let mut cleared = children.clone();
+            cleared.extend(persisted_children);
+            (children, cleared)
         };
+        self.invalidate_wake_baselines(thread_id, &cleared);
         for child_id in active_children {
             if let Ok(stale_queued) = self.store.list_queue(&child_id) {
                 for queued in stale_queued {
@@ -147,8 +165,9 @@ impl Core {
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.goal_reminders.remove(&thread.id);
+            reg.goal_idle_rounds.remove(&thread.id);
             reg.goal_ci_rechecks.remove(&thread.id);
+            crate::crew::stall::clear_parent(&mut reg, &thread.id);
             reg.wake.discard_goal_tasks(&thread.id, &ids);
             for task in &ids {
                 reg.goal_proofs.remove(*task);
@@ -338,6 +357,16 @@ impl Core {
             self.kick_channel_drain(snap.project_id);
         }
 
+        // A queued direct message whose waiting item this stop dropped is settled honestly; a
+        // message still waiting behind a paused item or already delivered is left alone.
+        if let Err(error) = self.settle_orphaned_direct_messages_for_thread(
+            thread_id,
+            "Stopped before this message started.",
+            "Stopped before the run was confirmed.",
+        ) {
+            tracing::warn!(%error, %thread_id, "could not settle stopped direct messages");
+        }
+
         Ok(self.crew.channels.thread_bots(thread_id))
     }
 
@@ -355,7 +384,8 @@ impl Core {
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.goal_reminders.remove(thread_id);
+            reg.goal_idle_rounds.remove(thread_id);
+            crate::crew::stall::clear_parent(&mut reg, thread_id);
             reg.wake.clear_thread(thread_id);
             let active_keys: Vec<String> = reg
                 .active_by_child
@@ -378,6 +408,10 @@ impl Core {
                 .collect();
             (removed, persistent)
         };
+
+        let mut cleared: Vec<String> = persistent_children.clone();
+        cleared.extend(stopped_runs.iter().map(|(child_id, _)| child_id.clone()));
+        self.invalidate_wake_baselines(thread_id, &cleared);
 
         let mut affected_projects: BTreeSet<String> = self
             .crew
@@ -439,6 +473,15 @@ impl Core {
 
         for project_id in affected_projects {
             self.kick_channel_drain(project_id);
+        }
+        // Stop All clears every queued item; queued direct messages become declined and rows whose
+        // slot was granted but whose run never confirmed become uncertain, never stuck queued.
+        if let Err(error) = self.settle_orphaned_direct_messages_for_thread(
+            thread_id,
+            "Stopped all bots before this message started.",
+            "Stopped all bots before the run was confirmed.",
+        ) {
+            tracing::warn!(%error, %thread_id, "could not settle stopped direct messages");
         }
 
         Ok(self.crew.channels.thread_bots(thread_id))

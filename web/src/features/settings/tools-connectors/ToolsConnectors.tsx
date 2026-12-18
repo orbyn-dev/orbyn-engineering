@@ -8,6 +8,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Loading } from "../../../product/ui/states";
 import { tabKeys } from "../../../ui/tabKeys";
+import { PluginAliasBanner } from "../../plugins";
 import { ToolsList } from "../../tools";
 
 const clock = (iso: string | null | undefined) => {
@@ -59,13 +60,7 @@ function EnginePanel({ engine, name }: { engine: string; name: string }) {
       ) : null}
       {data ? (
         <div className={failed ? "tg-stale" : undefined} aria-disabled={failed || undefined}>
-          <p className="tg-note tg-lead">
-            {data.source === "run"
-              ? `Read from ${name} on each run; projects may differ. Read-only; configure in ${name}.`
-              : data.source === "check+run"
-                ? `Servers and connectors are read from ${name} when this page opens; tools and skills on each run. Read-only; configure in ${name}.`
-                : `Read from ${name} when this page opens. Read-only; configure in ${name}.`}
-          </p>
+          <p className="tg-note tg-lead">Read-only from {name}</p>
           <ToolsList tools={data} engineName={name} mode="settings" />
         </div>
       ) : null}
@@ -83,6 +78,10 @@ export function ToolsConnectorsSection() {
   const current = engines.find((one) => one.id === picked) ?? engines[0];
   return (
     <>
+      <PluginAliasBanner
+        route={{ name: "plugins", plugin: "mcp" }}
+        label="MCP & Connectors"
+      />
       {current ? (
         <>
           <div role="tablist" aria-label="Engine" className="set-tabs" onKeyDown={(event) => tabKeys(event, (at) => setPicked(engines[at]?.id ?? null))}>

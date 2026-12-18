@@ -1,9 +1,17 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
-import type { AgUiEvent, JsonValue, WireThreadEvent } from "../../../api/types";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgUiEvent, JsonValue, Thread, WireThreadEvent } from "../../../api/types";
+import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
+import { useComposerChips } from "../../../product/state/composerChipStore";
+import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
+import { TimelineThread } from "../timeline/timelineThread";
 import { BotResultRow } from "./BotResultRow";
+import { getDirectDraft, getDirectQuote, setDirectDraft, clearDirectStoreForTest } from "./direct/directStore";
+import { directQuoteKey, quoteChipHeader } from "./direct/directQuote";
+import { CrewQuoteContext, type CrewQuoteContextValue } from "./direct/quoteContext";
 
 const rawReview = '{"verdict":"approve","summary":"Looks good."}';
 const fallback = "Fallback assistant message";
@@ -96,5 +104,129 @@ describe("Team review in the projected bot result", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Build interrupted.");
     expect(screen.getByRole("status", {name: "Unverified"})).toHaveTextContent(warning);
     expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+const parentThread: Thread = {
+  id: "t", project_id: "p1", title: "Crew", engine: "claude", model: null, cwd: "/repo",
+  worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: null,
+  created_at: "2026-12-16T09:00:00Z", updated_at: "2026-12-16T10:00:00Z",
+};
+
+function liveBot(botId: string, overrides: Partial<DelegatedBotSummary> = {}): DelegatedBotSummary {
+  return {
+    thread_id: "t", bot_id: botId, bot_name: botId, role: "builder", face_shape: "squircle",
+    face_color: "blue", state: "dormant", status_label: "Done", queue_depth: 0, ...overrides,
+  };
+}
+
+function projectedResult(fields: Record<string, JsonValue>) {
+  const event = (seq: number, event: AgUiEvent): WireThreadEvent => ({
+    seq, thread_id: "t", run_id: "r", ts: "2026-12-13T10:41:00Z", event,
+  });
+  const initial = applyEvents("t", emptyLog, [event(1, {
+    type: "CUSTOM", name: "crew.bot_result",
+    value: {
+      messageId: "crew-bot-fallback", taskId: "task1", botId: "U2", role: "builder", botName: "U2",
+      status: "Done", summary: "The keyboard check passes after the dialog fix. The trace is attached.", ...fields,
+    },
+  })]);
+  const log = applyEvents("t", initial, [event(2, { type: "TEXT_MESSAGE_START", messageId: "crew-bot-fallback", role: "assistant" })]);
+  const result = log.items[0];
+  if (result?.kind !== "bot_result") throw new Error("Missing projected result.");
+  return result;
+}
+
+function renderQuotable(
+  fields: Record<string, JsonValue>,
+  options: { bots: DelegatedBotSummary[]; chosenBot?: CrewQuoteContextValue["chosenBot"] },
+) {
+  const result = projectedResult(fields);
+  const value: CrewQuoteContextValue = {
+    threadId: "t", projectId: "p1", bots: options.bots,
+    chosenBot: options.chosenBot ?? null, openBotTab: vi.fn(),
+  };
+  render(
+    <TimelineThread value="t">
+      <CrewQuoteContext.Provider value={value}>
+        <BotResultRow item={result} />
+      </CrewQuoteContext.Provider>
+    </TimelineThread>,
+  );
+  return { result, value };
+}
+
+describe("Quote to {bot} from a bot result in the Chief transcript", () => {
+  const fetchSpy = vi.fn();
+  beforeEach(() => {
+    clearDirectStoreForTest();
+    useComposerChips.setState({ chips: {} });
+    useUi.setState({ panelOpen: true, panelTab: "bot:U2", drafts: { t: "Chief draft stays" } });
+    useWorkspace.setState({ threads: { t: parentThread }, missingThreads: {} });
+    fetchSpy.mockReset();
+    vi.stubGlobal("fetch", fetchSpy);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearDirectStoreForTest();
+  });
+
+  it("opens/focuses that bot's pane and quotes only that bot's own direct draft, preserving text and the Chief draft", async () => {
+    const user = userEvent.setup();
+    const existingDraftKey = "p1|t|direct|U2|worker-1|task-1";
+    const u3DraftKey = "p1|t|direct|U3|worker-3|task-3";
+    setDirectDraft(existingDraftKey, "Existing typed text stays");
+    setDirectDraft(u3DraftKey, "U3 text stays");
+    useComposerChips.setState({ chips: { t: [{ id: "c1", kind: "citation", threadId: "t", text: "Chief citation stays" }] } });
+    useUi.setState({ panelOpen: false, panelTab: null, drafts: { t: "Chief draft stays" } });
+    renderQuotable({}, { bots: [liveBot("U2"), liveBot("U3")] });
+
+    const quoteButton = screen.getByRole("button", { name: "Quote to U2" });
+    expect(quoteButton).toBeVisible();
+    await user.click(quoteButton);
+
+    const key = directQuoteKey({ projectId: "p1", parentThreadId: "t", recipient: "direct", botId: "U2" });
+    const quote = getDirectQuote(key);
+    expect(quote).toMatchObject({
+      authorId: "U2", authorName: "U2", authorRole: "Builder", at: "2026-12-13T10:41:00Z",
+      text: "The keyboard check passes after the dialog fix. The trace is attached.",
+    });
+    expect(getDirectQuote(directQuoteKey({ projectId: "p1", parentThreadId: "t", recipient: "direct", botId: "U3" }))).toBeNull();
+    expect(getDirectDraft(existingDraftKey)).toBe("Existing typed text stays");
+    expect(getDirectDraft(u3DraftKey)).toBe("U3 text stays");
+    expect(useUi.getState().panelOpen).toBe(true);
+    expect(useUi.getState().panelTab).toBe("bot:U2");
+    expect(useUi.getState().drafts.t).toBe("Chief draft stays");
+    expect(useComposerChips.getState().chips.t).toEqual([
+      { id: "c1", kind: "citation", threadId: "t", text: "Chief citation stays" },
+    ]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("uses the reply's visible result and timestamp for the quote chip", async () => {
+    const user = userEvent.setup();
+    renderQuotable({ summary: "The keyboard check passes after the dialog fix." }, { bots: [liveBot("U2")] });
+    await user.click(screen.getByRole("button", { name: "Quote to U2" }));
+    const quote = getDirectQuote(directQuoteKey({ projectId: "p1", parentThreadId: "t", recipient: "direct", botId: "U2" }));
+    expect(quote?.text).toBe("The keyboard check passes after the dialog fix.");
+    expect(quoteChipHeader(quote!)).toContain("U2 · Builder · ");
+  });
+
+  it.each([
+    ["missing from the conversation", [liveBot("U2")]],
+    ["retired and read-only", [liveBot("U2"), liveBot("U4", { state: "retired" })]],
+  ])("refuses honestly when U4 is %s: no pane opens, nothing is inserted, drafts stay", async (_label, bots) => {
+    const user = userEvent.setup();
+    setDirectDraft("p1|t|direct|U4|worker-4|task-4", "U4 draft stays");
+    useUi.setState({ panelOpen: true, panelTab: "bot:U2", drafts: { t: "Chief draft stays" } });
+    renderQuotable({ botId: "U4", botName: "U4", summary: "U4's reply text." }, { bots });
+    await user.click(screen.getByRole("button", { name: "Quote to U4" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn’t quote to U4: this bot isn’t available in this conversation. Your draft was not changed.",
+    );
+    expect(getDirectQuote(directQuoteKey({ projectId: "p1", parentThreadId: "t", recipient: "direct", botId: "U4" }))).toBeNull();
+    expect(getDirectDraft("p1|t|direct|U4|worker-4|task-4")).toBe("U4 draft stays");
+    expect(useUi.getState().panelTab).toBe("bot:U2");
+    expect(useUi.getState().drafts.t).toBe("Chief draft stays");
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

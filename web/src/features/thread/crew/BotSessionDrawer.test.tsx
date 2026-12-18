@@ -77,8 +77,8 @@ describe("Interactive BotSessionPanel", () => {
 
     const panel = screen.getByRole("region", { name: "Builder bot session" });
     expect(container.querySelector(".crew-drawer-scrim")).toBeNull();
-    expect(within(panel).queryByRole("textbox")).toBeNull();
-    expect(within(panel).getByRole("button", {name: "Ask Chief of Staff"})).toBeDisabled();
+    expect(within(panel).getByRole("radio", { name: "Message Builder directly" })).toHaveAttribute("aria-checked", "true"); expect(within(panel).getByRole("radio", { name: "Ask Chief about Builder" })).toHaveAttribute("aria-checked", "false");
+    expect(within(panel).getByRole("textbox", { name: "Message Builder" })).toBeInTheDocument(); expect(within(panel).getByRole("button", {name: "Ask Chief of Staff"})).toBeDisabled();
     expect(within(panel).queryByRole("button", { name: "Close drawer" })).toBeNull();
 
     const infoBtn = within(panel).getByRole("button", { name: "Toggle session details" });
@@ -794,12 +794,12 @@ describe("Interactive BotSessionPanel", () => {
       projects: {
         ...state.projects,
         "proj-logo": {
-          ...state.getProjectProfile("proj-logo"),
+          ...state.getProjectProfile("proj-logo"), useGlobalDefaults: false,
           roles: [
             {
               id: "builder",
               name: "Builder",
-              role: "build",
+              role: "build", faceStyle: "mochi",
               responsibility: "Implements assigned changes",
               provider: "Codex",
               model: "gpt-5.2-codex",
@@ -847,12 +847,12 @@ describe("Interactive BotSessionPanel", () => {
       projects: {
         ...state.projects,
         "proj-default-model": {
-          ...state.getProjectProfile("proj-default-model"),
+          ...state.getProjectProfile("proj-default-model"), useGlobalDefaults: false,
           roles: [
             {
               id: "builder",
               name: "Builder",
-              role: "build",
+              role: "build", faceStyle: "mochi",
               responsibility: "Implements assigned changes",
               provider: "Claude SDK",
               model: crewFeature.DEFAULT_CREW_MODEL,
@@ -863,12 +863,12 @@ describe("Interactive BotSessionPanel", () => {
           ],
         },
         "proj-live-model": {
-          ...state.getProjectProfile("proj-live-model"),
+          ...state.getProjectProfile("proj-live-model"), useGlobalDefaults: false,
           roles: [
             {
               id: "builder",
               name: "Builder",
-              role: "build",
+              role: "build", faceStyle: "mochi",
               responsibility: "Implements assigned changes",
               provider: "Codex",
               model: "gpt-5.2-codex",
@@ -884,6 +884,7 @@ describe("Interactive BotSessionPanel", () => {
       byEngine: {
         ...prevByEngine,
         codex: {
+          favorites: [],
           engine: "codex",
           models: [
             {
@@ -944,12 +945,12 @@ describe("Interactive BotSessionPanel", () => {
       projects: {
         ...state.projects,
         "proj-deepseek": {
-          ...state.getProjectProfile("proj-deepseek"),
+          ...state.getProjectProfile("proj-deepseek"), useGlobalDefaults: false,
           roles: [
             {
               id: "builder",
               name: "Builder",
-              role: "build",
+              role: "build", faceStyle: "mochi",
               responsibility: "Implements assigned changes",
               provider: "DeepSeek",
               model: "deepseek-reasoner",

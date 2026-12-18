@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang='en'>
+  <head>
+    <meta charset='utf-8' />
+    <title>Counterexamples - hand-authored Reviews fixture</title>
+    <style>
+      :root { color-scheme: light; font-family: system-ui, sans-serif; }
+      body { margin: 0; background: #f6f7f9; color: #1c2024; }
+      .pulls-page { display: grid; grid-template-columns: 320px minmax(0, 1fr); min-height: 100vh; }
+      .pulls-rail { border-right: 1px solid #d9dde3; background: #fff; padding: 16px; }
+      .pulls-rail-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+      .pulls-rail-item { padding: 10px 12px; border: 1px solid #d9dde3; border-radius: 8px; cursor: pointer; }
+      .pulls-rail-item[aria-selected='true'] { border-color: #2563eb; box-shadow: 0 0 0 1px #2563eb; background: #eef4ff; }
+      .pulls-rail-title { display: block; font-weight: 600; }
+      .pulls-rail-meta { display: block; font-size: 12px; color: #5b6470; margin-top: 2px; }
+      .pulls-workspace-detail { padding: 24px; }
+      .pull-page { background: #fff; border: 1px solid #d9dde3; border-radius: 12px; padding: 20px; max-width: 900px; }
+      .page-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+      .crumbs h1 { margin: 0; font-size: 22px; }
+      .pull-sub-meta { display: block; font-size: 13px; color: #5b6470; margin-top: 4px; }
+      .page-actions { display: flex; gap: 8px; align-items: center; }
+      .btn, button { border: 1px solid #c9ced6; background: #fff; border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; color: inherit; text-decoration: none; }
+      .pull-page-body { margin-top: 20px; }
+      .pull-summary { border: 1px solid #e3e6ea; border-radius: 10px; padding: 14px; }
+      .pull-summary b { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: #5b6470; margin-bottom: 8px; }
+      .pull-summary p { margin: 0; }
+      .pull-title-skel { display: inline-block; width: 240px; height: 22px; border-radius: 6px; background: #e7eaee; }
+      [data-fx-status] { margin-top: 12px; color: #5b6470; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div class='pulls-page'>
+      <aside class='pulls-rail' role='region' aria-label='Pull requests list'>
+        <ul class='pulls-rail-list' role='listbox' aria-label='Pull requests'>
+          <li class='pulls-rail-item' role='option' aria-selected='true' data-fx-option='41' tabindex='0'>
+            <span class='pulls-rail-title'>First review</span>
+            <span class='pulls-rail-meta'><span class='pulls-rail-num'>#41</span> · o/r</span>
+          </li>
+          <li class='pulls-rail-item' role='option' aria-selected='false' data-fx-option='42' tabindex='-1'>
+            <span class='pulls-rail-title'>Second review</span>
+            <span class='pulls-rail-meta'><span class='pulls-rail-num'>#42</span> · o/r</span>
+          </li>
+        </ul>
+      </aside>
+      <div class='pulls-workspace-detail'>
+        <article class='pull-page' aria-label='First review'>
+          <header class='topbar page-bar'>
+            <div class='crumbs'>
+              <h1 data-page-title>First review</h1>
+              <span class='pull-sub-meta'>#41 · o/r</span>
+            </div>
+            <div class='page-actions' data-fx-actions>
+              <a class='btn pull-forge' id='forge-link' href='https://github.com/o/r/pull/41' aria-label='Open on GitHub'>Open on GitHub</a>
+              <button id='approve' type='button' data-pr-target='41'>Approve</button>
+            </div>
+          </header>
+          <div class='pull-page-body'>
+            <div class='pull-card pull-summary'>
+              <b>Summary</b>
+              <div class='md' id='summary'><p>Synthetic review body PR-41.</p></div>
+            </div>
+            <div data-fx-status role='status' hidden></div>
+          </div>
+        </article>
+      </div>
+    </div>
+    <script>
+      (() => {
+        const params = new URLSearchParams(location.search);
+        const rawMode = params.get('mode');
+        const mode = rawMode === 'blank' || rawMode === 'labeled' || rawMode === 'labeled-actions' ? rawMode : 'broken';
+        const hold = params.get('hold') === '1';
+        const transientMs = Number(params.get('ms') || 500);
+        const rows = Array.from(document.querySelectorAll('[data-fx-option]'));
+        const article = document.querySelector('article.pull-page');
+        const title = article.querySelector('[data-page-title]');
+        const meta = article.querySelector('.pull-sub-meta');
+        const summary = document.getElementById('summary');
+        const actions = article.querySelector('[data-fx-actions]');
+        const status = article.querySelector('[data-fx-status]');
+        const forge = document.getElementById('forge-link');
+        const approve = document.getElementById('approve');
+        const reviews = {
+          '41': { title: 'First review', body: 'Synthetic review body PR-41.' },
+          '42': { title: 'Second review', body: 'Synthetic review body PR-42.' },
+        };
+        let pendingRelease = null;
+        let selected = '41';
+        let transient = false;
+        let finalised = true;
+        const renderHeader = (id) => {
+          const review = reviews[id];
+          article.setAttribute('aria-label', review.title);
+          title.textContent = review.title;
+          meta.textContent = '#' + id + ' · o/r';
+        };
+        const renderSkeletonHeader = (id) => {
+          article.setAttribute('aria-label', 'Pull request #' + id);
+          const skel = document.createElement('i');
+          skel.className = 'pull-title-skel';
+          skel.setAttribute('aria-hidden', 'true');
+          title.replaceChildren(skel);
+          meta.textContent = '#' + id + ' · o/r';
+        };
+        const renderBody = (id) => {
+          summary.replaceChildren();
+          const paragraph = document.createElement('p');
+          paragraph.textContent = reviews[id].body;
+          summary.append(paragraph);
+        };
+        const renderActions = (id) => {
+          forge.setAttribute('href', 'https://github.com/o/r/pull/' + id);
+          approve.setAttribute('data-pr-target', id);
+          actions.hidden = false;
+        };
+        const finish = (id) => {
+          renderHeader(id);
+          renderBody(id);
+          renderActions(id);
+          status.hidden = true;
+          status.textContent = '';
+          transient = false;
+          finalised = true;
+        };
+        const after = (id) => {
+          if (hold) {
+            pendingRelease = () => finish(id);
+            return;
+          }
+          setTimeout(() => finish(id), transientMs);
+        };
+        const choose = (id) => {
+          if (id === selected && finalised) return;
+          selected = id;
+          for (const row of rows) row.setAttribute('aria-selected', row.getAttribute('data-fx-option') === id ? 'true' : 'false');
+          finalised = false;
+          transient = true;
+          if (mode === 'broken') {
+            // Deliberate defect: the heading and title name the new selection, while the visible
+            // body and the enabled review actions still belong to the previous pull request.
+            renderHeader(id);
+            after(id);
+            return;
+          }
+          if (mode === 'blank') {
+            // Legitimate loading: a blank/skeleton panel names no item and shows no body or action.
+            renderSkeletonHeader(id);
+            summary.replaceChildren();
+            actions.hidden = true;
+            status.hidden = false;
+            status.textContent = 'Checking for updates…';
+            after(id);
+            return;
+          }
+          if (mode === 'labeled-actions') {
+            // Deliberately invalid loading: the previous review remains labelled, but its enabled
+            // review actions stay live while the new row is selected. The identity rule must reject it.
+            status.hidden = false;
+            status.textContent = 'Checking for updates…';
+            after(id);
+            return;
+          }
+          // mode === 'labeled': legitimate loading that keeps the previous review, clearly
+          // labelled with its own number, while the newly selected row waits for its reply.
+          actions.hidden = true;
+          status.hidden = false;
+          status.textContent = 'Checking for updates…';
+          after(id);
+        };
+        for (const row of rows) row.addEventListener('click', () => choose(row.getAttribute('data-fx-option')));
+        window.__fixture = {
+          release() {
+            if (pendingRelease) {
+              const done = pendingRelease;
+              pendingRelease = null;
+              done();
+            }
+          },
+          state() {
+            return { selected, mode, hold, transientMs, transient, finalised };
+          },
+        };
+      })();
+    </script>
+  </body>
+</html>

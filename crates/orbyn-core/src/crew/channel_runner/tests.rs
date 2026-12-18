@@ -1,8 +1,15 @@
+mod continuity_replay;
 mod delegation;
+mod dispatch_intent;
 mod drain_failures;
+mod e2_stall;
+mod execution_policy;
+mod goal_outcome;
 mod goals;
 mod handoff;
+mod owner_recovery;
 mod parallel;
+mod policy_read;
 mod prompts;
 mod recursion;
 mod retire;
@@ -10,9 +17,17 @@ mod reuse_effort;
 mod reuse_recovery;
 mod review_gate;
 mod session_plan_sync;
+mod solo_mode;
+mod stall;
 mod wake_batches;
+mod wake_ceiling;
+mod wake_observation;
+mod wake_observation_safety;
 mod wake_parent;
 mod wake_settlement;
+mod wake_suppression;
+mod worker_brief;
+mod workflows;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,6 +50,8 @@ pub(super) use crate::store::{NewProject, NewThread};
 pub(super) use crate::testing::TempDir;
 
 struct StubDriver {
+    id: String,
+    family: Option<String>,
     models: Vec<ModelInfo>,
 }
 
@@ -42,8 +59,8 @@ struct StubDriver {
 impl EngineDriver for StubDriver {
     fn descriptor(&self) -> EngineDescriptor {
         EngineDescriptor {
-            id: "alpha".into(),
-            name: "Alpha".into(),
+            id: self.id.clone(),
+            name: self.id.clone(),
             tier: EngineTier::Acp,
             capabilities: EngineCapabilities {
                 streaming: true,
@@ -57,6 +74,10 @@ impl EngineDriver for StubDriver {
                 ..Default::default()
             },
         }
+    }
+
+    fn family(&self) -> String {
+        self.family.clone().unwrap_or_else(|| self.id.clone())
     }
 
     async fn probe(&self) -> EngineProbe {
@@ -86,9 +107,26 @@ pub(super) fn stub_core(dir: &TempDir, models: Vec<ModelInfo>) -> Arc<Core> {
     config.crew_preview = true;
     config.crew_confine_workers = false;
     let core = Arc::new(Core::open(config).unwrap());
-    core.engines.register(Arc::new(StubDriver { models }));
+    register_stub_engine(&core, "alpha", models);
     core.runs.ensure_crew_bound(&core);
     core
+}
+
+pub(super) fn register_stub_engine(core: &Core, id: &str, models: Vec<ModelInfo>) {
+    register_stub_family(core, id, None, models);
+}
+
+pub(super) fn register_stub_family(
+    core: &Core,
+    id: &str,
+    family: Option<&str>,
+    models: Vec<ModelInfo>,
+) {
+    core.engines.register(Arc::new(StubDriver {
+        id: id.to_owned(),
+        family: family.map(str::to_owned),
+        models,
+    }));
 }
 
 pub(super) fn test_bot(effort: BotEffort) -> CrewBotConfig {
@@ -97,12 +135,14 @@ pub(super) fn test_bot(effort: BotEffort) -> CrewBotConfig {
         name: "Builder".into(),
         role: CrewBotRole::Builder,
         face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
         face_color: "#4F8EF7".into(),
         provider: "alpha".into(),
         model: "default".into(),
         effort,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     }
 }
 
@@ -116,6 +156,8 @@ pub(super) fn test_profile(project_id: &str, bot: CrewBotConfig) -> ProjectCrewP
         roster: vec![bot],
         max_parallel_bots: 4,
         turn_budget: 20,
+        chief_wake_ceiling: None,
+        execution_policy: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),

@@ -13,6 +13,7 @@ export function QueuedMessages({
   items,
   running,
   canSteer = false,
+  heldByTask = false,
   onChange,
   onEdit,
 }: {
@@ -21,6 +22,8 @@ export function QueuedMessages({
   running: boolean;
   /** True only when the thread's engine advertises mid-turn steering (`capabilities.steer`). */
   canSteer?: boolean;
+  /** True when the session view shows the thread's task held needs_person: the prompt cannot resume past it. */
+  heldByTask?: boolean;
   onChange(): void;
   /** Takes the text back into the composer once it has left the queue. */
   onEdit(prompt: string): void;
@@ -75,9 +78,11 @@ export function QueuedMessages({
               >
                 <Pencil size={14} aria-hidden />
               </IconButton>
-              <IconButton label={`Send now: ${item.prompt}`} onClick={() => act(api.sendQueuedNow(item.id))}>
-                <Send size={14} aria-hidden />
-              </IconButton>
+              {heldByTask ? null : (
+                <IconButton label={`Send now: ${item.prompt}`} onClick={() => act(api.sendQueuedNow(item.id))}>
+                  <Send size={14} aria-hidden />
+                </IconButton>
+              )}
               <IconButton label={`Remove: ${item.prompt}`} onClick={() => act(api.removeQueued(item.id))}>
                 <X size={14} aria-hidden />
               </IconButton>
@@ -86,12 +91,18 @@ export function QueuedMessages({
         ),
       )}
       {held ? (
-        <div className="queue-row">
-          <span className="queue-text muted">Held after the last run stopped.</span>
-          <Button small onClick={() => act(api.resumeQueue(threadId))}>
-            Resume
-          </Button>
-        </div>
+        heldByTask ? (
+          <div className="queue-row" data-held-by-task="true">
+            <span className="queue-text muted">Held while the task needs a person. Resume the task first; this queued prompt stays held.</span>
+          </div>
+        ) : (
+          <div className="queue-row">
+            <span className="queue-text muted">Held after the last run stopped.</span>
+            <Button small onClick={() => act(api.resumeQueue(threadId))}>
+              Resume
+            </Button>
+          </div>
+        )
       ) : null}
       {error ? (
         <p className="field-error" role="alert">

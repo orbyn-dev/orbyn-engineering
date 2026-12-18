@@ -17,6 +17,8 @@ export function matchedReviewHead(detail: Detail, reviewed: string | undefined) 
 export const hostName = (detail: Detail) => detail?.forge === "azure" ? "Azure DevOps"
   : detail?.forge === "forgejo" ? "Forgejo" : forgeName(detail?.pull.url);
 
+export const openHostLabel = (forge: string) => (forge === "The host" ? "Open in browser" : `Open on ${forge}`);
+
 // Existing GitHub and GitLab services predate the capabilities response.
 export function allows(detail: Detail, action: string) {
   if (scopedHost(detail) && !detail?.head_sha && ["review", "comment", "reply", "merge"].includes(action)) return false;

@@ -83,18 +83,20 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
     );
 
     // 3. Saving Ready transitions SetupGate -> Routing on waiting thread!
-    let builder = test_bot(BotEffort::Medium);
+    let builder = test_bot(BotEffort::Default);
     let reviewer = CrewBotConfig {
         id: "reviewer".into(),
         name: "Reviewer".into(),
         role: CrewBotRole::Reviewer,
         face_shape: BotFaceShape::Hex,
+        face_style: Default::default(),
         face_color: "#22C55E".into(),
         provider: "alpha".into(),
         model: "default".into(),
-        effort: BotEffort::Medium,
+        effort: BotEffort::Default,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let mut profile = test_profile(&project.id, builder.clone());
     profile.roster.push(reviewer.clone());
@@ -217,6 +219,7 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
                 native_subagents: Default::default(),
                 waiting_approval: false,
                 turn_budget: 1,
+                execution_policy: Default::default(),
                 turns_used: 1,
                 step_count: 0,
                 turn_budget_hit: false,
@@ -301,6 +304,7 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
                 native_subagents: Default::default(),
                 waiting_approval: false,
                 turn_budget: 1,
+                execution_policy: Default::default(),
                 turns_used: 1,
                 step_count: 0,
                 turn_budget_hit: false,

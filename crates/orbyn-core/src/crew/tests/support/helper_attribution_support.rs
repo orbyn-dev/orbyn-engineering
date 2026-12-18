@@ -191,12 +191,14 @@ pub(super) fn bot_cfg(id: &str, name: &str, role: CrewBotRole, provider: &str) -
         name: name.to_owned(),
         role,
         face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
         face_color: "#4F8EF7".to_owned(),
         provider: provider.to_owned(),
         model: "default".to_owned(),
         effort: BotEffort::Default,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     }
 }
 
@@ -211,6 +213,8 @@ pub(super) fn save_team_profile(core: &Core, project_id: &str, roster: Vec<CrewB
                 work_mode: CrewWorkMode::Isolated,
                 max_parallel_bots: 4,
                 turn_budget: 20,
+                chief_wake_ceiling: None,
+                execution_policy: None,
                 cleanup_worktrees: true,
                 max_depth: 1,
                 checks: Vec::new(),

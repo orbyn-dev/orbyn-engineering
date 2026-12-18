@@ -44,7 +44,6 @@ fn scripted(id: &'static str, starts: &Arc<AtomicUsize>) -> Scripted {
         starts: starts.clone(),
     }
 }
-
 #[async_trait]
 impl EngineDriver for Scripted {
     fn descriptor(&self) -> EngineDescriptor {
@@ -754,7 +753,6 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
             vec![scripted("alpha", starts), opencode]
         })
     }
-
     fn opencode_profile(project_id: &str, mode: CrewThreadMode) -> ProjectCrewProfile {
         ProjectCrewProfile {
             project_id: project_id.to_owned(),
@@ -772,8 +770,7 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
                     provider: "opencode".into(),
                     model: "deepseek-v4.1-flash-free".into(),
                     effort: BotEffort::Medium,
-                    worktree_isolated: false,
-                    enabled: true,
+                    ..Default::default()
                 },
                 CrewBotConfig {
                     id: "research".into(),
@@ -784,8 +781,7 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
                     provider: "opencode".into(),
                     model: "deepseek-v4.1-flash-free".into(),
                     effort: BotEffort::Medium,
-                    worktree_isolated: false,
-                    enabled: true,
+                    ..Default::default()
                 },
                 CrewBotConfig {
                     id: "build".into(),
@@ -797,11 +793,13 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
                     model: "deepseek-v4.1-flash-free".into(),
                     effort: BotEffort::Medium,
                     worktree_isolated: true,
-                    enabled: true,
+                    ..Default::default()
                 },
             ],
             max_parallel_bots: 4,
             turn_budget: 20,
+            chief_wake_ceiling: None,
+            execution_policy: None,
             cleanup_worktrees: true,
             max_depth: 1,
             checks: Vec::new(),

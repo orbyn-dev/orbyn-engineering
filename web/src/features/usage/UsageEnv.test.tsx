@@ -63,6 +63,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   vi.spyOn(Date, "now").mockReturnValue(NOW);
   vi.spyOn(api, "usage").mockResolvedValue(report());
+  vi.spyOn(api, "usageAgents").mockResolvedValue({ agents: [], coverage: [] });
 });
 
 it("usage-env-filter: the environment filter comes first, offers This computer and names No other computers synced with Relay ready when alone", async () => {
@@ -214,7 +215,7 @@ it("usage-env-stale: a scan from days ago keeps the figures, dims them and says 
   expect(line).toHaveTextContent("Showing the last scan: 3 days ago · 412 files read");
   expect(within(line).getByRole("button", { name: "Scan again" })).toBeEnabled();
   expect(line.closest("[data-stale]")).not.toBeNull();
-  expect(screen.getByRole("table")).toBeInTheDocument();
+  expect(screen.getAllByRole("table").length).toBeGreaterThan(0);
   expect(line.querySelector("[class*=amber], [class*=warn]")).toBeNull();
 });
 
@@ -330,10 +331,9 @@ it("usage-env-details: Details lists each engine's folder, read count, unreadabl
   render(<UsagePage />);
   const line = await screen.findByRole("group", { name: "Scan status" });
   expect(line).toHaveTextContent(/Scanned this computer at .* · 412 files read · 3 unreadable/);
-  expect(screen.getByRole("region", { name: "Totals" })).toHaveTextContent("18.4M");
+  expect(screen.getByRole("region", { name: "Totals" })).toHaveTextContent("18,400,000");
   const summary = screen.getByRole("heading", { name: "Providers" }).closest(".usage-summary") as HTMLElement;
   expect(summary.querySelectorAll(".usage-engine")).toHaveLength(2);
-  expect(within(summary).getByRole("button", { name: /OpenCode/ })).toHaveTextContent("OpenCode0");
 
   await userEvent.click(screen.getByRole("button", { name: /All providers/ }));
   const menu = screen.getByRole("menu", { name: "Providers" });

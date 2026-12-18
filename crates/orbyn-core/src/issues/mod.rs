@@ -5,6 +5,7 @@
 //! first message; issue text going in travels as a field value, never as an argument.
 
 mod connect;
+pub(crate) mod kernel;
 mod read;
 mod shared;
 mod write;
@@ -29,6 +30,13 @@ pub(in crate::issues) use shared::frame;
 pub(in crate::issues) use shared::query;
 
 impl crate::app::Core {
+    pub(in crate::issues) fn require_issues_enabled(&self) -> crate::error::Result<()> {
+        self.config
+            .issues
+            .then_some(())
+            .ok_or_else(|| crate::error::CoreError::NotFound("issues".into()))
+    }
+
     /// An issue body for an agent tool: the framing markers are removed and the text is cut at
     /// [`frame::MAX_BODY_BYTES`], so the tracker's text can only ever be a JSON string value.
     pub(crate) fn issue_body_for_tool(&self, body: &str) -> String {
@@ -50,5 +58,7 @@ use {
     std::sync::{Arc, Mutex},
 };
 
+#[cfg(test)]
+mod kernel_tests;
 #[cfg(test)]
 mod tests;

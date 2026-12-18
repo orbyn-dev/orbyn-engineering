@@ -1,6 +1,8 @@
 import { engineEndpoints } from "./endpoints/engines.ts";
+import { pluginEndpoints } from "./endpoints/plugins.ts";
 import { projectEndpoints } from "./endpoints/projects.ts";
 import { threadEndpoints } from "./endpoints/threads.ts";
+import { voiceEndpoints } from "./endpoints/voice.ts";
 import type { JsonValue } from "./types";
 
 export {
@@ -19,6 +21,8 @@ export const api = {
   ...threadEndpoints,
   ...projectEndpoints,
   ...engineEndpoints,
+  ...pluginEndpoints,
+  ...voiceEndpoints,
 };
 
 export type { JsonValue };

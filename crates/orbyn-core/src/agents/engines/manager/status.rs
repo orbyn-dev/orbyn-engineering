@@ -159,6 +159,7 @@ impl EngineManager {
         // An engine added, removed or updated: its old model list no longer holds.
         self.model_reads.invalidate_all();
         self.model_reads.announce("models");
+        lock(&self.variant_probes).clear();
         self.changes.send_modify(|count| *count += 1);
     }
 
@@ -249,6 +250,18 @@ impl EngineManager {
             .as_ref()
             .map_or_else(|| driver.family(), |one| one.driver.clone());
         let mut probe = driver.probe().await;
+        // A saved executable override that is missing or cannot run is explained here, so
+        // the provider list says why the chosen program failed instead of only that the
+        // engine was not found.
+        if let Ok(Some(override_path)) = self.executable_override_for(&descriptor.id, &family) {
+            let (validation, explanation) =
+                crate::agents::providers::executable::validate_executable(&override_path);
+            if validation != orbyn_contracts::ExecutableValidation::Ok
+                && let Some(explanation) = explanation
+            {
+                probe.problem = Some(explanation);
+            }
+        }
         if let Some(path) = probe
             .path
             .as_ref()
@@ -258,15 +271,7 @@ impl EngineManager {
             let program = path.to_string_lossy();
             if matches!(
                 family.as_str(),
-                "opencode"
-                    | "kiro"
-                    | "fx"
-                    | "antigravity"
-                    | "muse"
-                    | "pi"
-                    | "grok"
-                    | "gemini"
-                    | "deepseek"
+                "opencode" | "kiro" | "fx" | "antigravity" | "muse" | "pi" | "grok" | "gemini"
             ) && probe.version.is_none()
             {
                 probe.version = probe::probe_cli(&program, &["--version"]).await.version;

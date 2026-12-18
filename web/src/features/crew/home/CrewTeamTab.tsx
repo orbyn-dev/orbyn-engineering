@@ -121,6 +121,7 @@ export function CrewTeamTab({
                   <div className="ch-bot-identity">
                     <BotFace
                       role={canonical}
+                      faceStyle={role.faceStyle}
                       state={state}
                       size={32}
                       reaction={team.reactions[canonical]}
@@ -185,6 +186,7 @@ export function CrewTeamTab({
         >
           <BotFace
             role="chief_of_staff"
+            faceStyle={resolvedRoles.find((r) => r.role === "chief")?.faceStyle}
             phaseSeed="chief"
             state={bannerStatus === "probing" ? "thinking" : "idle"}
             size={28}

@@ -28,7 +28,7 @@ fn modes_and_config_options_are_listed_and_the_current_ones_marked() {
     assert_eq!(models[0].id, "a");
     assert!(models[1].is_default);
     assert_eq!(models[1].description.as_deref(), Some("Big"));
-    let options = parse_session_options(&session);
+    let options = parse_session_options(&session, "");
     assert_eq!(options.len(), 2, "{options:?}");
     assert_eq!(options[0].id, "mode");
     assert!(options[0].values[0].default);
@@ -303,6 +303,7 @@ async fn a_program_that_is_another_cli_is_never_launched() {
         options: std::collections::BTreeMap::new(),
         resume: None,
         mcp_url: None,
+        server_url: None,
         run_dir: dir.path().join("run"),
         confine: None,
         crew_task: None,

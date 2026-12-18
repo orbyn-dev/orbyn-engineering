@@ -1,4 +1,4 @@
-import { GitBranch, PanelRight } from "lucide-react";
+import { GitBranch, ListChecks, PanelRight } from "lucide-react";
 import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { isWide, useLayoutWidth } from "../../../lib/useLayout";
@@ -7,13 +7,13 @@ import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { NarrowBack } from "../../../product/ui/states";
 import { IconButton } from "../../../ui/controls";
+import { useCrewFlag } from "../../crew";
 import { FamilyChip, FamilyLine } from "../../family";
 import { IssueChip } from "../../issues";
 import { ReposChip } from "../../repos";
 import { useThreadBranch } from "../../workspace";
 import { useThreadChip } from "../ThreadStates";
 import { ConnectionStatus } from "../banners/ConnectionStatus";
-import { ImportedThreadPill } from "../banners/ThreadBanners";
 import { ThreadEngineMarks } from "../banners/ThreadEngineMarks";
 import { BranchShortcut, GitActions } from "../header/GitControl";
 import { PullChip } from "../header/PullChip";
@@ -29,6 +29,9 @@ export function TopBar({
   ideIntegrated,
   onToggleDetails,
   onTogglePanel,
+  onToggleSession,
+  onToggleTerminal,
+  sessionShown,
   bots,
 }: {
   thread: Thread;
@@ -38,12 +41,17 @@ export function TopBar({
   ideIntegrated?: boolean;
   onToggleDetails(): void;
   onTogglePanel(): void;
+  /** Opens the thread-scoped session panel (Crew Preview on). */
+  onToggleSession?: () => void;
+  onToggleTerminal?: () => void;
+  sessionShown?: boolean;
   bots?: readonly DelegatedBotSummary[];
 }) {
   const layout = useLayoutWidth();
   const ideIntegratedState = useUi((state) => state.ideIntegrated);
   const inIde = ideIntegrated ?? ideIntegratedState;
   const togglePanel = useUi((state) => state.togglePanel);
+  const crewPreview = useCrewFlag();
   const projectBranch = useWorkspace(
     (state) => state.managed.data?.targets.find((t) => t.project_id === thread.project_id)?.branch ?? null,
   );
@@ -74,7 +82,6 @@ export function TopBar({
           ) : null}
           <RedactionOffChip projectId={thread.project_id} />
           <ThreadEngineMarks thread={thread} />
-          <ImportedThreadPill thread={thread} />
           <FamilyLine thread={thread} />
           {connection ? (
             <ConnectionStatus />
@@ -89,8 +96,20 @@ export function TopBar({
       </div>
       <GitActions thread={thread} />
       {branch ? <BranchShortcut thread={thread} /> : null}
-      <SessionButton threadId={thread.id} bots={bots} showButton={isWide(layout)} />
+      {crewPreview && onToggleSession ? null : (
+        <SessionButton threadId={thread.id} bots={bots} showButton={isWide(layout)} />
+      )}
       <div className="layout-toggles" role="group" aria-label="Layout">
+        {crewPreview && onToggleSession ? (
+          <IconButton
+            label="Session"
+            data-crew-session-trigger
+            pressed={sessionShown}
+            onClick={onToggleSession}
+          >
+            <ListChecks size={16} aria-hidden />
+          </IconButton>
+        ) : null}
         {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
         {inIde ? null : (
           <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>
@@ -98,11 +117,11 @@ export function TopBar({
           </IconButton>
         )}
         <ThreadHeaderMenu
-          sessionHint={narrow ? follow : null}
+          sessionHint={layout === "phone" || layout === "small" ? follow : null}
           bots={bots}
           thread={thread}
           onToggleDetails={onToggleDetails}
-          onToggleTerminal={() => togglePanel("terminal")}
+          onToggleTerminal={onToggleTerminal ?? (() => togglePanel("terminal"))}
           onOpenMemory={() => navigate({ name: "memory" })}
         />
       </div>

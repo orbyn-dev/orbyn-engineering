@@ -18,7 +18,7 @@ const capabilities = (
       ? "steer,fork,rollback,models"
       : family === "cursor"
         ? "steer,models,usage"
-        : "steer,stopTask,background")
+        : "steer,stopTask,background,usage")
 ).split(",").filter(Boolean);
 
 const hello = () =>
@@ -600,10 +600,8 @@ function piPlay(sendId, text, engineSessionId) {
   write({ type: "session", sendId, engineSessionId: moved, turnId: "pi-entry-1" });
   done(sendId, { reason: "completed", threadDisposition: "reusable", usage: { inputTokens: 7, outputTokens: 3 } });
 }
-
 // The session each Pi `open` chose, by sessionId: `send` carries only the sessionId.
 const piSessions = new Map();
-
 const handlers = {
   init: (r) => {
     if (r.protocol !== Number(env.STANDIN_PROTOCOL ?? 1)) throw Object.assign(new Error("protocol"), { name: "ProtocolMismatch" });
@@ -655,6 +653,7 @@ const handlers = {
     runs.set(r.id, { cancelled: false, text, session: r.sessionId, uuid: r.messageId });
     setImmediate(() => {
       write({ type: "session", sendId: r.id, engineSessionId: `eng-${r.sessionId}`, turnId: `turn-${r.id}` });
+      if (text.includes("[opencode-usage]")) write({ type: "delta", sendId: r.id, update: { type: "session.usage.updated", data: { tokens: { input: 100, output: 20, reasoning: 0, cache: { read: 10, write: 0 } }, cost: 0.01 } } });
       void play(r.id, String(r.message));
     });
     return { runId: `run-${r.id}`, engineSessionId: `eng-${r.sessionId}`, turnId: `turn-${r.id}`, messageId: r.messageId };
@@ -704,6 +703,8 @@ const handlers = {
     }
     throw Object.assign(new Error("unsupported models"), { name: "UnsupportedRequest", kind: "unsupported" });
   },
+  // OpenCode's real usage RPC: token totals plus the model's context window.
+  usage: () => ({ input: 100, output: 20, reasoning: 0, cache: { read: 10, write: 0 }, costUsd: 0.01, context: { usedTokens: 130, maxTokens: 200000 } }),
   cancel: (r) => {
     const run = runs.get(r.sendId);
     if (!run) return { cancelled: false };
@@ -757,7 +758,6 @@ const handlers = {
     return null;
   },
 };
-
 createInterface({ input: process.stdin }).on("line", (line) => {
   if (env.STANDIN_LOG) appendFileSync(`${env.STANDIN_LOG}.raw`, `${line}\n`);
   if (stalled) return;

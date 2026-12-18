@@ -106,7 +106,7 @@ export function ClaudeResetCredits({ engineId = "claude", onRedeemed }: ClaudeRe
   }
 
   return (
-    <div className="claude-reset-credits" role="region" aria-label="Reset credits">
+    <div role="region" aria-label="Reset credits">
       {options.map((option) => (
         <div key={option.credit_id} className="limit-win limit-win-plain">
           <div>

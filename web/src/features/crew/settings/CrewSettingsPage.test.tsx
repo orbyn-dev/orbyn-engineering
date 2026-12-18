@@ -7,6 +7,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { toWireGlobalSettings, toWireProjectProfile } from "../home/crewProfileCodec";
+import * as channel from "../home/crewChannelApi";
 import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles, useCrewProfileWrites } from "../home/crewProfileStore";
 import { auditA11y } from "../shared/a11yAudit.test-support";
 import { CrewSettingsPage } from "./CrewSettingsPage";
@@ -281,7 +282,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(screen.getByRole("link", { name: "Customize" })).toHaveAttribute("href", "#/crew/setup?project=p-global");
 
     expect(screen.getByText("Needs re-check")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Re-probe" })).toHaveAttribute("href", "#/crew/setup?project=p-stale");
+    expect(screen.getByRole("link", { name: "Re-scan" })).toHaveAttribute("href", "#/crew/setup?project=p-stale");
 
     expect(screen.getByText("Not set up yet")).toBeVisible();
     expect(screen.getByRole("link", { name: "Set up with Chief of Staff" })).toHaveAttribute(
@@ -290,7 +291,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     );
   });
 
-  it("toggles Advanced and updates Max parallel bots, Turn limit, Clean up bot worktrees, and shows 1-level lock", async () => {
+  it("toggles Advanced and updates Max parallel bots, Turn limit, and Clean up bot worktrees", async () => {
     const user = userEvent.setup();
     render(<CrewSettingsPage />);
 
@@ -313,11 +314,10 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     await user.click(screen.getByRole("option", { name: "Manually" }));
     expect(useCrewProfiles.getState().global.worktreeCleanup).toBe("manual");
 
-    expect(screen.getByText("1 level (Chief of Staff only)")).toBeVisible();
     expect(document.getElementById("crew-advanced")).not.toBeNull();
   });
 
-  it("shows only the 4 active Advanced controls and does not mount retired legacy doors", async () => {
+  it("shows the active Advanced controls at global scope, including read-only Sub-bot delegation, and does not mount retired legacy doors", async () => {
     const user = userEvent.setup();
     render(<CrewSettingsPage />);
 
@@ -326,7 +326,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(screen.getByRole("group", { name: "Max parallel bots" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Turn limit per task" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Clean up bot worktrees" })).toBeVisible();
-    expect(screen.getByText("1 level (Chief of Staff only)")).toBeVisible();
+    expect(screen.getByText("Sub-bot delegation")).toBeVisible(); expect(screen.getByText("1 level (Chief of Staff only)")).toBeVisible();
 
     expect(screen.queryByRole("region", { name: "Review capacity" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Escapes" })).toBeNull();
@@ -341,6 +341,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
   it("renders Provider default, live engine model IDs, unrecognized options, and picks Claude Sonnet 4.6 via cross-provider picker", async () => {
     const user = userEvent.setup();
     const claudeCatalog: EngineModels = {
+      favorites: [],
       engine: "claude",
       source: "engine",
       fallback: false,
@@ -352,6 +353,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       ],
     };
     const codexCatalog: EngineModels = {
+      favorites: [],
       engine: "codex",
       source: "engine",
       fallback: false,
@@ -407,6 +409,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
   it("renders aligned template headers and model-aware effort options across Claude, Codex, and OpenCode", async () => {
     const user = userEvent.setup();
     const claudeCatalog: EngineModels = {
+      favorites: [],
       engine: "claude",
       source: "engine",
       fallback: false,
@@ -435,6 +438,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       ],
     };
     const codexCatalog: EngineModels = {
+      favorites: [],
       engine: "codex",
       source: "engine",
       fallback: false,
@@ -463,6 +467,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       ],
     };
     const opencodeCatalog: EngineModels = {
+      favorites: [],
       engine: "opencode",
       source: "engine",
       fallback: false,
@@ -480,7 +485,18 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       loading: {},
       errors: {},
     });
-    useCrewProfiles.getState().updateGlobalRole("research", { effort: "High" });
+    // Seed the service's default roster with the persisted unsupported OpenCode effort, so the v2
+    // selection view and the role edit agree before the screen hydrates.
+    mock.crewChannel.handle(
+      "PUT",
+      "/api/crew/settings",
+      toWireGlobalSettings({
+        ...DEFAULT_CREW_GLOBAL,
+        roles: DEFAULT_CREW_GLOBAL.roles.map((entry) =>
+          entry.id === "research" ? { ...entry, effort: "High" as const } : { ...entry },
+        ),
+      }),
+    );
 
     render(<CrewSettingsPage />);
 
@@ -511,21 +527,21 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
 
     const chiefEffort = screen.getByRole("button", { name: "Effort for Chief of Staff" });
     await user.click(chiefEffort);
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Default", "Low", "Medium", "High", "Max"]);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Provider default", "Low", "Medium", "High", "Max"]);
     await user.click(screen.getByRole("option", { name: "Max" }));
-    expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "chief")?.effort).toBe("Max");
+    await waitFor(() => expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "chief")?.effort).toBe("Max"));
 
     const builderEffort = screen.getByRole("button", { name: "Effort for Builder" });
     await user.click(builderEffort);
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Default", "Low", "Medium", "High", "Extra high"]);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Provider default", "Low", "Medium", "High", "Extra high"]);
     await user.click(screen.getByRole("option", { name: "Extra high" }));
-    expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")?.effort).toBe("Extra high");
+    await waitFor(() => expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")?.effort).toBe("Extra high"));
 
     // Persisted unsupported effort on OpenCode is preserved with "(unsupported)" label until edited
     const researcherEffort = screen.getByRole("button", { name: "Effort for Researcher" });
     expect(researcherEffort).toHaveTextContent("High (unsupported)");
     await user.click(researcherEffort);
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["High (unsupported)", "Default"]);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Provider default", "High (unsupported)"]);
     await user.keyboard("{Escape}");
 
     // Switching Reviewer from Claude High to OpenCode resets effort to Default and updates ProviderLogo
@@ -693,9 +709,10 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(table).not.toHaveAttribute("data-has-removable");
   });
 
-  it("supports selecting DeepSeek as a Crew provider with its ProviderLogo and config:reasoning_effort options", async () => {
+  it("supports selecting DeepSeek as a Crew provider with its ProviderLogo and live v2 effort options", async () => {
     const user = userEvent.setup();
     const deepseekCatalog: EngineModels = {
+      favorites: [],
       engine: "deepseek",
       source: "engine",
       fallback: false,
@@ -713,7 +730,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       ],
       options: [
         {
-          id: "config:reasoning_effort",
+          id: "effort",
           label: "Reasoning effort",
           values: [
             { id: "low", label: "Low", default: false },
@@ -742,9 +759,20 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const logos = Array.from(table.querySelectorAll<SVGSVGElement>(".crew-model-combo svg.provider-logo"));
     expect(logos[3]).toHaveAttribute("data-provider", "deepseek");
 
+    const putGlobal = vi.spyOn(channel, "putGlobalBotSelection");
     const researcherEffort = screen.getByRole("button", { name: "Effort for Researcher" });
     await user.click(researcherEffort);
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Default", "Low", "Medium", "High"]);
-    await user.keyboard("{Escape}");
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Provider default", "Low", "Medium", "High"]);
+    await user.click(screen.getByRole("option", { name: "High" }));
+    await waitFor(() => expect(putGlobal).toHaveBeenCalled());
+    const researchCall = putGlobal.mock.calls.find(([botId]) => botId === "research");
+    expect(researchCall?.[1]).toMatchObject({
+      version: 2,
+      provider: "deepseek",
+      model: "deepseek-reasoner",
+      effort: { id: "high", label: "High" },
+    });
+    expect(researchCall?.[1].identity).toBeUndefined();
+    expect(researchCall?.[1].legacy_original).toBeUndefined();
   });
 });
