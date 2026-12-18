@@ -317,9 +317,29 @@ fn usage_update_and_result_usage_fallback_respect_saw_usage_update() {
                 && usage.context_window == Some(200_000)
     ));
     live.note_result_usage(Some(&json!({ "inputTokens": 9999, "outputTokens": 500 })));
+    let closed = live.close();
     assert!(
-        live.close().is_empty(),
-        "prompt-end usage must not override live usage_update"
+        matches!(
+            closed.as_slice(),
+            [EngineEvent::Usage(usage)]
+                if usage.total_tokens == Some(10_499)
+                    && usage.raw["inputTokens"] == 9999
+                    && usage.raw["outputTokens"] == 500
+        ),
+        "context-only usage_update must not suppress billable result_usage: {closed:?}"
+    );
+
+    let mut billable_live = UpdateMapper::default();
+    let _ = billable_live.on_update(&json!({
+        "sessionUpdate": "usage_update",
+        "inputTokens": 1200,
+        "outputTokens": 300,
+    }));
+    assert!(billable_live.saw_usage_update);
+    billable_live.note_result_usage(Some(&json!({ "inputTokens": 9999, "outputTokens": 500 })));
+    assert!(
+        billable_live.close().is_empty(),
+        "billable live usage_update must not be duplicated by prompt-end result_usage"
     );
 
     let mut fallback = UpdateMapper::default();

@@ -27,7 +27,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-use orbyn_contracts::AgUiEvent;
+use orbyn_contracts::{AgUiEvent, ThreadUsage};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -75,11 +75,53 @@ impl CompactionCounts {
     }
 }
 
-/// One readable DSH session log: the highest event seq and its committed compactions.
+/// Per-turn billable token usage recorded in a DSH durable session log row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TurnUsage {
+    pub seq: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: Option<u64>,
+    pub cache_write_tokens: Option<u64>,
+    pub reasoning_tokens: Option<u64>,
+    pub total_tokens: u64,
+    pub model: Option<String>,
+}
+
+impl TurnUsage {
+    pub(crate) fn to_thread_usage(&self) -> ThreadUsage {
+        let mut raw = serde_json::Map::new();
+        raw.insert("inputTokens".into(), json!(self.input_tokens));
+        raw.insert("outputTokens".into(), json!(self.output_tokens));
+        raw.insert("totalTokens".into(), json!(self.total_tokens));
+        raw.insert("tokens".into(), json!(self.total_tokens));
+        if let Some(read) = self.cache_read_tokens {
+            raw.insert("cacheReadTokens".into(), json!(read));
+        }
+        if let Some(write) = self.cache_write_tokens {
+            raw.insert("cacheWriteTokens".into(), json!(write));
+        }
+        if let Some(reasoning) = self.reasoning_tokens {
+            raw.insert("reasoningTokens".into(), json!(reasoning));
+        }
+        if let Some(model) = &self.model {
+            raw.insert("model".into(), json!(model));
+        }
+        ThreadUsage {
+            total_tokens: Some(self.total_tokens),
+            context_window: None,
+            raw: Value::Object(raw),
+        }
+    }
+}
+
+/// One readable DSH session log: the highest event seq, its committed compactions,
+/// and per-turn billable token usage rows.
 #[derive(Debug, Default)]
 pub(crate) struct SessionLog {
     pub last_seq: Option<u64>,
     pub compactions: Vec<CompactionCounts>,
+    pub usages: Vec<TurnUsage>,
 }
 
 /// Reads the current generation of one DSH session log. None when the session
@@ -117,6 +159,7 @@ pub(crate) fn watch(
     tokio::spawn(async move {
         let mut session: Option<String> = None;
         let mut since: Option<u64> = None;
+        let mut saw_billable_usage = false;
         while let Some(event) = receiver.recv().await {
             let finished = matches!(&event, EngineEvent::Finished(_));
             if let EngineEvent::Session(id) = &event
@@ -124,6 +167,11 @@ pub(crate) fn watch(
             {
                 since = read_session_log(&dsh_home, &cwd, id).and_then(|log| log.last_seq);
                 session = Some(id.clone());
+            }
+            if let EngineEvent::Usage(usage) = &event
+                && !crate::agents::usage::provider_usage::is_context_reading(&usage.raw)
+            {
+                saw_billable_usage = true;
             }
             if finished
                 && let Some(id) = &session
@@ -140,6 +188,21 @@ pub(crate) fn watch(
                     });
                     if events.send(event).await.is_err() {
                         return;
+                    }
+                }
+                if !saw_billable_usage {
+                    for usage in log
+                        .usages
+                        .into_iter()
+                        .filter(|usage| since.is_none_or(|since| usage.seq > since))
+                    {
+                        if events
+                            .send(EngineEvent::Usage(usage.to_thread_usage()))
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
                     }
                 }
             }
@@ -351,8 +414,93 @@ fn read_generation(path: &Path, compressed: bool, session_id: &str) -> Option<Se
             }
             _ => {}
         }
+        if let Some(usage) = turn_usage(&row, seq) {
+            log.usages.push(usage);
+        }
     }
     Some(log)
+}
+
+fn usage_count(usage: &Value, keys: &[&str]) -> Option<u64> {
+    keys.iter()
+        .find_map(|key| usage.get(*key).and_then(Value::as_u64))
+}
+
+fn turn_usage(row: &Value, seq: Option<u64>) -> Option<TurnUsage> {
+    let seq = seq?;
+    let data = row.get("data")?.as_object()?;
+    let usage = data
+        .get("usage")
+        .or_else(|| data.get("message").and_then(|msg| msg.get("usage")))
+        .filter(|value| value.is_object())?;
+    let input = usage_count(
+        usage,
+        &[
+            "inputTokens",
+            "input_tokens",
+            "promptTokens",
+            "prompt_tokens",
+        ],
+    );
+    let output = usage_count(
+        usage,
+        &[
+            "outputTokens",
+            "output_tokens",
+            "completionTokens",
+            "completion_tokens",
+        ],
+    );
+    if input.is_none() && output.is_none() {
+        return None;
+    }
+    let input_tokens = input.unwrap_or(0);
+    let output_tokens = output.unwrap_or(0);
+    let cache_read_tokens = usage_count(
+        usage,
+        &[
+            "cacheReadTokens",
+            "cachedInputTokens",
+            "cachedReadTokens",
+            "cache_read_tokens",
+            "prompt_cache_hit_tokens",
+        ],
+    );
+    let cache_write_tokens = usage_count(
+        usage,
+        &[
+            "cacheWriteTokens",
+            "cacheCreationTokens",
+            "cachedWriteTokens",
+            "cache_write_tokens",
+        ],
+    );
+    let reasoning_tokens = usage_count(
+        usage,
+        &["reasoningTokens", "thoughtTokens", "reasoning_tokens"],
+    );
+    let total_tokens = usage_count(usage, &["totalTokens", "total_tokens"])
+        .unwrap_or_else(|| input_tokens.saturating_add(output_tokens));
+    if total_tokens == 0 && input_tokens == 0 && output_tokens == 0 {
+        return None;
+    }
+    let model = data
+        .get("model")
+        .or_else(|| usage.get("model"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    Some(TurnUsage {
+        seq,
+        input_tokens,
+        output_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+        reasoning_tokens,
+        total_tokens,
+        model,
+    })
 }
 
 fn compaction_counts(row: &Value, seq: Option<u64>, prune: bool) -> Option<CompactionCounts> {
@@ -444,3 +592,5 @@ fn encode_segment(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod usage_tests;

@@ -128,9 +128,24 @@ fn latest_rate<'a>(
         })
 }
 
+/// Extracts the model name from a JSON 2-tuple model ID emitted by DeepSeek ACP
+/// (e.g. `["deepseek-official","deepseek-v4-flash"]` -> `deepseek-v4-flash`).
+pub(crate) fn normalize_deepseek_tuple_model(model: &str) -> Option<String> {
+    let trimmed = model.trim();
+    if !trimmed.starts_with('[') || !trimmed.ends_with(']') {
+        return None;
+    }
+    let items: Vec<String> = serde_json::from_str(trimmed).ok()?;
+    if items.len() != 2 {
+        return None;
+    }
+    let name = items[1].trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 /// Chooses the rate for `model` and `tier` on `day`: an exact user rate, the normalized
-/// Antigravity model, a provider-prefixed model's rate model, then the built-in Antigravity
-/// rates. Another tier never borrows the standard rate.
+/// DeepSeek tuple or Antigravity model, a provider-prefixed model's rate model, then the
+/// built-in Antigravity rates. Another tier never borrows the standard rate.
 pub(super) fn select_rate(
     settings: &ServerSettings,
     engine: &str,
@@ -138,16 +153,21 @@ pub(super) fn select_rate(
     tier: &str,
     day: &str,
 ) -> Option<AppliedRate> {
-    if engine == "opencode" && is_free_model(model) {
+    let deepseek_model = normalize_deepseek_tuple_model(model);
+    let base_model = deepseek_model.as_deref().unwrap_or(model);
+    if engine == "opencode" && is_free_model(base_model) {
         let price = zero_price();
         return Some(AppliedRate::from_price(&price, "free", "free".to_owned()));
     }
-    let normalized = antigravity_rate_model(model);
+    let normalized = antigravity_rate_model(base_model);
     let mut candidates: Vec<&str> = vec![model];
-    if normalized != model {
+    if let Some(ref ds) = deepseek_model {
+        candidates.push(ds.as_str());
+    }
+    if normalized != base_model {
         candidates.push(&normalized);
     }
-    if let Some((_, rate_model)) = model.split_once('/') {
+    if let Some((_, rate_model)) = base_model.split_once('/') {
         candidates.push(rate_model);
     }
     for name in candidates {
@@ -325,4 +345,57 @@ pub(super) fn price_for(
     day: &str,
 ) -> Option<AppliedRate> {
     select_rate(settings, engine, model, tier, day)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_deepseek_acp_tuple_model_ids() {
+        assert_eq!(
+            normalize_deepseek_tuple_model(r#"["deepseek-official","deepseek-v4-flash"]"#),
+            Some("deepseek-v4-flash".to_owned())
+        );
+        assert_eq!(normalize_deepseek_tuple_model("deepseek-v4-flash"), None);
+        assert_eq!(normalize_deepseek_tuple_model(r#"["only-one"]"#), None);
+        assert_eq!(normalize_deepseek_tuple_model(r#"["a","b","c"]"#), None);
+        assert_eq!(normalize_deepseek_tuple_model(r#"["a",""]"#), None);
+    }
+
+    #[test]
+    fn select_rate_matches_deepseek_tuple_against_configured_rate_and_leaves_unconfigured_unpriced()
+    {
+        let mut settings = crate::store::default_settings();
+        assert!(
+            select_rate(
+                &settings,
+                "deepseek",
+                r#"["deepseek-official","deepseek-v4-flash"]"#,
+                "standard",
+                "2026-12-18",
+            )
+            .is_none(),
+            "unconfigured DeepSeek model must stay honestly unpriced"
+        );
+        settings.model_prices.push(ModelPrice {
+            model: "deepseek-v4-flash".to_owned(),
+            input: 0.27,
+            output: 1.10,
+            cache_read: 0.07,
+            cache_write: 0.0,
+            ..ModelPrice::default()
+        });
+        let rate = select_rate(
+            &settings,
+            "deepseek",
+            r#"["deepseek-official","deepseek-v4-flash"]"#,
+            "standard",
+            "2026-12-18",
+        )
+        .expect("configured DeepSeek rate should match tuple model id");
+        assert_eq!(rate.source, "rate_card");
+        assert!((rate.input - 0.27).abs() < 1e-9);
+        assert!((rate.cache_read - 0.07).abs() < 1e-9);
+    }
 }

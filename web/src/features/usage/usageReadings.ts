@@ -55,8 +55,8 @@ export function formatCost(value: number | null | undefined, currency = "USD"): 
 
 /** Cache hit = cache reads ÷ (uncached input + cache reads + cache writes); null when unknown. */
 export function cacheHitOf(uncached: number | null, cacheRead: number | null, cacheWrite: number | null): number | null {
-  if (uncached === null || cacheRead === null || cacheWrite === null) return null;
-  const input = uncached + cacheRead + cacheWrite;
+  if (uncached === null || cacheRead === null) return null;
+  const input = uncached + cacheRead + (cacheWrite ?? 0);
   return input > 0 ? cacheRead / input : null;
 }
 

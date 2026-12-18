@@ -39,6 +39,7 @@ pub(crate) struct UpdateMapper {
     shown: HashMap<String, String>,
     /// True once a live `usage_update` (or Kiro `context_usage`) arrived during the run.
     pub(crate) saw_usage_update: bool,
+    saw_billable_usage: bool,
     /// Accumulated `compaction_summary_chunk` deltas keyed by `compactionId`.
     compaction_summaries: HashMap<String, String>,
     /// True once `context.compacted` was emitted for the current compaction.
@@ -57,9 +58,8 @@ impl UpdateMapper {
         }
     }
 
-    /// Records prompt/run-end usage as a fallback when no live `usage_update` arrived.
     pub(crate) fn note_result_usage(&mut self, usage: Option<&Value>) {
-        if !self.saw_usage_update
+        if !self.saw_billable_usage
             && let Some(usage) = usage
         {
             self.result_usage = Some(usage.clone());
@@ -371,12 +371,12 @@ impl UpdateMapper {
                 );
             }
             Some("usage_update") => {
-                let used = update.get("used").and_then(Value::as_u64);
-                let size = update.get("size").and_then(Value::as_u64);
                 self.saw_usage_update = true;
+                self.saw_billable_usage |=
+                    !crate::agents::usage::provider_usage::is_context_reading(update);
                 events.push(EngineEvent::Usage(ThreadUsage {
-                    total_tokens: used,
-                    context_window: size,
+                    total_tokens: update.get("used").and_then(Value::as_u64),
+                    context_window: update.get("size").and_then(Value::as_u64),
                     raw: update.clone(),
                 }));
             }
@@ -600,7 +600,7 @@ impl UpdateMapper {
         for id in self.tools.drain() {
             events.push(AgUiEvent::ToolCallEnd { tool_call_id: id }.into());
         }
-        if !self.saw_usage_update
+        if !self.saw_billable_usage
             && let Some(usage) = self.result_usage.take()
             && let Some(parsed) = acp_result_usage(&usage)
         {

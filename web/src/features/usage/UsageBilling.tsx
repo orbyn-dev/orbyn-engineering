@@ -62,8 +62,26 @@ export function UsageBilling({
       ? ` Account read covers ${readWindow} and does not cover the full selected window, so reported events are partial.`
       : ` Account read covers ${readWindow}.`
     : "";
-  const localCost = primary?.reported ?? primary?.estimated ?? null;
-  const localKind = primary?.reported !== null && primary?.reported !== undefined ? "reported" : "estimated";
+  const reportedCost = primary?.reported ?? null;
+  const estimatedCost = primary?.estimated ?? null;
+  const hasReported = reportedCost !== null;
+  const hasEstimated = estimatedCost !== null;
+  const isMixed = hasReported && hasEstimated;
+  const localCost = isMixed
+    ? reportedCost + estimatedCost
+    : (reportedCost ?? estimatedCost);
+  const localKind = isMixed ? "reported + estimated" : hasReported ? "reported" : "estimated";
+  const localCostSummary = isMixed
+    ? `${formatCost(reportedCost, currency)} reported + ${formatCost(estimatedCost, currency)} estimated`
+    : `${localKind} cost ${formatCost(localCost, currency)}`;
+  const localAmountText = isMixed
+    ? `${formatCost(reportedCost, currency)} reported + ${formatCost(estimatedCost, currency)} estimated`
+    : formatCost(localCost, currency);
+  const localHandling = isMixed
+    ? "Includes both provider-reported charges (for requests that reported one) and rate-card estimates (for requests without a reported charge)."
+    : hasReported
+      ? "Provider-reported charges replace the estimate for those requests."
+      : "Estimated from the rate card; no reported charge in this window.";
 
   return (
     <div className="usage-reading">
@@ -77,7 +95,7 @@ export function UsageBilling({
         <ReadingCard
           label="Local measured"
           value={formatCount(totals.tokens)}
-          note={`${localKind} cost ${formatCost(localCost, currency)} · from request-level evidence, history and imports`}
+          note={`${localCostSummary} · from request-level evidence, history and imports`}
         />
         <ReadingCard
           label="Account billing"
@@ -92,8 +110,8 @@ export function UsageBilling({
         <tbody>
           <tr>
             <td><b>Local measured requests</b></td>
-            <td>{formatCost(localCost, currency)} <small>{formatCount(totals.tokens)} tokens</small></td>
-            <td>From this device, local history and imported devices. {localKind === "reported" ? "Provider-reported charges replace the estimate for those requests." : "Estimated from the rate card; no reported charge in this window."}</td>
+            <td>{localAmountText} <small>{formatCount(totals.tokens)} tokens</small></td>
+            <td>From this device, local history and imported devices. {localHandling}</td>
           </tr>
           {billed.length > 0 ? (
             billed.map((engine) => {
