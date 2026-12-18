@@ -219,11 +219,11 @@ async fn ci_only_wait_wakes_with_no_useful_work() {
     core.set_wake_suppression_enabled(true);
     let (project, thread) = setup(&core, &dir, vec!["check".into()]).await;
     core.store
-        .insert_crew_goal_record(
-            &thread,
-            None,
-            goal(vec![work_succeeded(), ci_attempt()], vec!["check"]),
-        )
+        .insert_crew_goal_record(&thread, None, {
+            let mut attempts = done_steps();
+            attempts.push(ci_attempt());
+            goal(attempts, vec!["check"])
+        })
         .unwrap();
     seed_ci_baseline(&core, &thread).await;
     core.schedule_goal_ci_recheck(&thread, "run1");
@@ -295,11 +295,11 @@ async fn pending_batch_is_useful_work_and_is_not_popped_by_a_skip() {
     core.set_wake_suppression_enabled(true);
     let (project, thread) = setup(&core, &dir, vec!["check".into()]).await;
     core.store
-        .insert_crew_goal_record(
-            &thread,
-            None,
-            goal(vec![work_succeeded(), ci_attempt()], vec!["check"]),
-        )
+        .insert_crew_goal_record(&thread, None, {
+            let mut attempts = done_steps();
+            attempts.push(ci_attempt());
+            goal(attempts, vec!["check"])
+        })
         .unwrap();
     {
         let mut reg = core.crew.channel_runs.lock().unwrap();
