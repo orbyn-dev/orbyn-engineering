@@ -32,7 +32,7 @@ const readRun = (body: ReturnType<typeof runPage>) => vi.stubGlobal("fetch", vi.
 /** The commands of the checks, in the order the page draws them (a finding's `code` is its place, so only `pnpm` ones count). */
 const drawnCommands = (container: HTMLElement) => [...container.querySelectorAll(".rp-sec li code")].map((one) => one.textContent ?? "").filter((text) => text.startsWith("pnpm"));
 
-it("runpage: a crew's Run page draws the header, the actions, the brief, the checks, the findings, what was not verified and the signed proof", async () => {
+it("runpage: a crew's Run page draws the header, the actions, the brief, the checks, the findings, what was not verified and the run proof", async () => {
   readRun(runPage({ checks: THREE }));
   const { container } = render(<RunPage detail={taskDetail()} pull={142} />);
   await screen.findByText("pnpm lint");
@@ -43,8 +43,8 @@ it("runpage: a crew's Run page draws the header, the actions, the brief, the che
   expect(screen.getByRole("button", { name: "Save as file" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Copy PR comment" })).toBeEnabled();
   // The sections, in the order the page draws them, with the signed proof last.
-  expect([...container.querySelectorAll(".rp-sec > h3")].map((heading) => heading.textContent)).toEqual([
-    "Brief", "Checks", "Not verified", "Commit and pull request", "Findings", "Gates", "Merge", "Signed proof",
+  expect([...container.querySelectorAll(".rp-sec h3")].map((heading) => heading.textContent)).toEqual([
+    "Brief", "Checks", "Not verified", "Commit and pull request", "Findings", "Gates", "Merge", "Run proof · Use next in the auth redirect",
   ]);
   expect(screen.getByRole("heading", { name: "Prompt" })).toBeVisible();
   expect(screen.getByText("Return people to the page they came from. Add tests.")).toBeVisible();
@@ -52,7 +52,7 @@ it("runpage: a crew's Run page draws the header, the actions, the brief, the che
   expect(screen.getByText("The mobile app’s redirect: no check covers it.")).toBeVisible();
   expect(screen.getByText("#142")).toBeVisible();
   expect(screen.getByText("crew/task-redirect")).toBeVisible();
-  // The signed proof section offers Verify and carries no example value.
+  // The Run proof section offers Verify and carries no example value.
   expect(screen.getByText("This page is a snapshot of this device’s records.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
   expect(container.textContent).not.toMatch(/7F3A|crew-result/);
