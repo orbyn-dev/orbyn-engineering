@@ -23,6 +23,7 @@
 .crew-sp-title {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-width: 0;
 }
 .crew-sp-title b {
@@ -39,8 +40,15 @@
 .crew-sp-head-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   flex: none;
+}
+.crew-sp-plan-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  white-space: nowrap;
 }
 .crew-sp-scroll {
   flex: 1;
