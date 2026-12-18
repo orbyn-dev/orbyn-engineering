@@ -1,6 +1,7 @@
 //! Order 4 Slice F1 acceptance fixtures: opt-in CI-recheck wake suppression, live guards,
 //! cadence/budget non-consumption, durable skip event and rollback identity. Deterministic; all
 //! timer tests use Tokio paused time and explicit advances (no real sleeps).
+mod defensive;
 mod guards;
 mod matrix;
 mod runtime;
