@@ -28,7 +28,6 @@ pub enum EnginePath {
     Sdk,
     Cli,
 }
-
 impl EnginePath {
     /// The `claude_engine_path` setting's value.
     pub fn from_preference(value: &Value) -> Result<Self> {
@@ -41,7 +40,6 @@ impl EnginePath {
         }
     }
 }
-
 /// Read at the start of every run, so a change applies to the next run with no restart. An error
 /// fails the run: an unreadable choice never becomes the other path.
 pub type PathSetting = Arc<dyn Fn() -> Result<EnginePath> + Send + Sync>;
@@ -92,7 +90,6 @@ pub struct HostDriver {
     #[cfg(test)]
     pub(super) history_root: Option<PathBuf>,
 }
-
 impl HostDriver {
     fn has_cursor_browser_auth(&self) -> bool {
         let instance_id = self.instance_id.as_deref();

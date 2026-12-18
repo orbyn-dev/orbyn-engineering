@@ -17,14 +17,12 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
   // Frames for a run wait until the send response is written, so a fast engine never lets a delta or runDone overtake the
   // response that announces the run.
   const emit = (run, frame) => (run.open ? ctx.send(frame) : run.buffer.push(frame));
-
   const sessionOf = (id) => {
     const session = sessions.get(id);
     if (!session) throw hostError("UnknownSession", "unknown session", "invalid_request");
     return session;
   };
   const runOf = (sendId) => [...sessions.values()].find((s) => s.run?.sendId === sendId);
-
   // ---- wire ---------------------------------------------------------------------------------------------------------
   const failPending = (session, error) => {
     for (const [, p] of session.pending) {
