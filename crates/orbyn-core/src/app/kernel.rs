@@ -23,6 +23,7 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::conversation::plan_kernel::register_kernel(builder)?;
         crate::crew::maintenance::kernel::register_kernel(builder)?;
         crate::crew::always_on::kernel::register_kernel(builder)?;
+        crate::crew::roster_kernel::register_kernel(builder)?;
         crate::source_control::scm::watch_kernel::register_kernel(builder)
     })
 }
@@ -126,7 +127,7 @@ mod tests {
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
         let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 5);
+        assert_eq!(registry.plugins().len(), 6);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible
@@ -141,6 +142,12 @@ mod tests {
         );
         assert_eq!(
             registry.read_availability::<AlwaysOnReadQuery>().state,
+            AvailabilityState::Eligible
+        );
+        assert_eq!(
+            registry
+                .read_availability::<crate::crew::roster_kernel::ThreadBotsReadQuery>()
+                .state,
             AvailabilityState::Eligible
         );
         assert_eq!(

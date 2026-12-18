@@ -31,7 +31,7 @@ pub mod history_boundary;
 pub mod maintenance;
 mod ops;
 
-pub(crate) use ops::channel_api::settle_after_restart;
+pub(crate) use ops::channel_api::{roster_kernel, settle_after_restart};
 pub mod oracle;
 pub mod profile;
 pub mod reality;
