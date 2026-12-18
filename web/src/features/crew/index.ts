@@ -111,3 +111,5 @@ export { StepWatchCard } from "./stepWatch/StepWatchCard";
 export { StepWatchSetup } from "./stepWatch/StepWatchSetup";
 export { useStepWatches } from "./stepWatch/useStepWatches";
 export { WorkflowPlanActions } from "./workflows/WorkflowPlanActions";
+
+export { markLiveHumanStop, markAllLiveHumanStops, clearLiveHumanStop, clearLiveHumanStopsForThread, liveHumanStopOf, subscribeLiveHumanStops, clearLiveHumanStopsForTest, useLiveHumanStop } from "./shared/liveStop";
