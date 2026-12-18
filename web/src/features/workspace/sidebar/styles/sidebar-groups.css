@@ -56,15 +56,10 @@ li[data-highlight] .thread-row {
   display: flex;
   align-items: center;
   margin-top: 2px;
+  padding-inline-end: 34px;
 }
 .folder-head:first-child {
   margin-top: 0;
-}
-/* Reserve right space for the new-chat button only when it is visible. */
-.folder-head[data-empty],
-.folder-head:hover,
-.folder-head:focus-within {
-  padding-inline-end: 34px;
 }
 .folder-toggle {
   position: relative;
