@@ -14,7 +14,7 @@ use super::session_monitoring::SessionMonitoringRecord;
 use super::session_plan_recovery::SessionPlanRecovery;
 use super::session_skill_inventory::SessionSkillInventory;
 use super::session_stats::{SessionDurableProgress, SessionStats};
-use crate::crew::profile::CrewBotRole;
+use crate::crew::profile::{CrewBotRole, CrewPolicyRead};
 
 wire! {
 /// One thread-scoped session view. Sections are independent lists; counts are never summed across
@@ -75,6 +75,11 @@ pub struct ThreadSessionView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub stats: Option<SessionStats>,
+    /// Read-only project policy projection (saved/effective/fallback/turn limit/wake ceiling).
+    /// Absent when the project profile could not be read; never inferred from a worker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub policy: Option<CrewPolicyRead>,
 }
 }
 

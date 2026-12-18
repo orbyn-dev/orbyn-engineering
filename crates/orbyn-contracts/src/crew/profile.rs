@@ -411,6 +411,45 @@ impl ProjectCrewProfile {
 }
 
 wire! {
+/// Read-only policy projection for Crew UI reads (Order 5 P0). Built from the project profile
+/// already read by the session/channel paths; never persisted and never changes a run.
+pub struct CrewPolicyRead {
+    /// The exact saved policy value, preserving an unsupported/unknown version or mode and
+    /// `None` for a legacy profile that never stored one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub saved_policy: Option<CrewExecutionPolicy>,
+    /// The policy this build actually runs: a known `finite` or `continuous` version.
+    pub effective_policy: CrewExecutionPolicy,
+    /// True only when a saved policy is present but unsupported, so the effective policy fell
+    /// back to finite. Missing/legacy and supported saved policies are not fallbacks.
+    pub fallback: bool,
+    /// The effective saved per-task turn window; not a sentinel and never inferred from usage.
+    pub turn_budget: u32,
+    /// Effective consecutive Chief-of-Staff wake ceiling (explicit positive value, else the
+    /// legacy effective cap, else the default).
+    pub chief_wake_ceiling: u32,
+}
+}
+
+impl ProjectCrewProfile {
+    /// Projects the read-only policy fields from this profile. Unknown saved values are
+    /// preserved exactly; only `effective_policy` fails safe to finite.
+    pub fn policy_read(&self) -> CrewPolicyRead {
+        CrewPolicyRead {
+            saved_policy: self.execution_policy.clone(),
+            effective_policy: self.effective_execution_policy(),
+            fallback: self
+                .execution_policy
+                .as_ref()
+                .is_some_and(|policy| !policy.is_supported()),
+            turn_budget: self.turn_budget,
+            chief_wake_ceiling: self.effective_chief_wake_ceiling(),
+        }
+    }
+}
+
+wire! {
 /// Result of `SetupProber`: a proposed profile in `proposed` state plus detected facts.
 pub struct SetupProbeProposal {
     pub profile: ProjectCrewProfile,
@@ -422,6 +461,49 @@ pub struct SetupProbeProposal {
     pub detected_checks: Vec<String>,
     #[serde(default)]
     pub warnings: Vec<String>,
+}
+}
+
+// ---- Read-only goal status and closed stop/pause codes (Order 5 P0) ----
+
+wire_enum! {
+/// Closed stop/pause causes the read model can honestly distinguish. Unknown is represented by
+/// `None`, never a fabricated human stop or generic code.
+pub enum CrewStopCode {
+    TurnBudget,
+    RepeatedFailure,
+    UnacknowledgedStall,
+    WriteOutcomeUnknown,
+    Stalled,
+    StoppedByYou,
+    RestartInterrupted,
+    /// Reserved for a later checkpoint-status read; P0 never emits it (unknown stays `None`).
+    PausedForOwner,
+    Failed,
+    Stopped,
+    WakeCeilingReached,
+    NoProgressAfterCorrectiveTurn,
+    InvalidPlan,
+    AttemptBudgetExhausted,
+    StaleWait,
+    MissingWakeCondition,
+}
+}
+
+wire! {
+/// Read-only goal state with closed pause/stop codes where the stored facts distinguish them.
+/// The free-text `CrewGoal.summary`/attempt evidence remains the authoritative detail; a code is
+/// `None` when the read cannot classify it honestly.
+pub struct CrewGoalStatusRead {
+    /// The stored goal state (`planning` | `plan_failed` | `exhausted` | `active` | `paused`
+    /// | `stopped` | `completed`).
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub pause_code: Option<CrewStopCode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub stop_code: Option<CrewStopCode>,
 }
 }
 
