@@ -112,6 +112,11 @@ use `Frames built: none` and `n/a (no UI changes)`. Keep a visible change in
 draft until the images render. Edit the description to retry. Reviewers still
 verify the classification, image contents and coverage.
 
+If an older PR's merge snapshot predates the workflow, editing its description
+may leave the required check pending. After edits, run the
+[UI evidence backfill](.github/workflows/ui-evidence-backfill.yml) from `main`
+to recheck open PR descriptions without updating contributor branches.
+
 ## Credit
 
 A person who writes or amends the commits on a branch is an author of that change,
