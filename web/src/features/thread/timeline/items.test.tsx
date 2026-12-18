@@ -137,21 +137,21 @@ function viewWithLine(item: ReturnType<typeof failedLog>) {
 
 function expectRunFailed(message: string) {
   viewWithLine(failedLog(message));
-  const card = screen.getByRole("alert");
-  expect(within(card).getByText("Run failed")).toBeVisible();
-  expect(within(card).getByText(message)).toBeVisible();
-  expect(within(card).getByRole("button", { name: "Resend" })).toBeEnabled();
-  expect(screen.getAllByText(message)).toHaveLength(2);
+  // Active ThreadErrorBanner owns the single recovery bar (message + Resend + Dismiss error);
+  // the transcript Notice collapses to a compact marker so the message never renders twice.
+  expect(screen.getByText("Run failed")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Resend" })).toBeEnabled();
+  expect(screen.getAllByText(message)).toHaveLength(1);
   expect(screen.getByRole("button", { name: "Dismiss error" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(screen.queryByText("engine_failed")).toBeNull();
 }
 
-it("thread-run-no-reply, thread-run-no-reply-narrow: the run card says Run failed with the core's no-reply sentence and Resend, the line above the composer repeats it with Dismiss error, and neither has Retry or an error-code pill", () => {
+it("thread-run-no-reply, thread-run-no-reply-narrow: renders the failure message and Resend once without duplicate card + banner text", () => {
   expectRunFailed(NO_REPLY);
 });
 
-it("thread-run-session-lost, thread-run-session-lost-narrow: the run card says Run failed with the lost-conversation sentence and Resend, the line above the composer repeats it with Dismiss error, and neither has Retry or an error-code pill", () => {
+it("thread-run-session-lost, thread-run-session-lost-narrow: renders the lost-conversation message and Resend once without duplicate card + banner text", () => {
   expectRunFailed(LOST);
 });
 
@@ -161,6 +161,49 @@ it("offers 1-click Resend on a network/transport failure and drops the error-cod
   expectRunFailed(NETWORK_FAILURE);
   await user.click(screen.getByRole("button", { name: "Resend" }));
   expect(run).toHaveBeenCalledExactlyOnceWith("t", "Find out why login sends people back to /home.");
+});
+
+it("deduplicates bundled DeepSeek auth errors when Notice and ThreadErrorBanner render together and restores Notice after dismiss", async () => {
+  const user = userEvent.setup();
+  const deepseekMsg =
+    "DeepSeek isn't connected. Open connection settings to sign in or check your API key, then try again.";
+  useWorkspace.setState({
+    engines: {
+      data: [{ id: "deepseek", name: "DeepSeek", installed: true, capabilities: {} }] as never,
+      error: null,
+      loading: false,
+    },
+  });
+  const log = applyEvents("t", emptyLog, [
+    ...prompt,
+    wire(8, {
+      type: "CUSTOM",
+      name: "engine.sign_in_required",
+      value: { command: null, engine: "deepseek", bundled: true },
+    }),
+    wire(9, { type: "RUN_ERROR", message: deepseekMsg, code: "engine_failed" }),
+  ]);
+  useThreadLogs.setState({ logs: { t: log } });
+  const failure = log.items.findLast((item) => item.kind === "notice");
+  if (!failure) throw new Error("no failure item");
+
+  render(
+    <>
+      <TimelineThread value="t">
+        <ThreadItemView item={failure} live={false} />
+      </TimelineThread>
+      <ThreadErrorBanner thread={{ ...failedThread, engine: "deepseek" }} />
+    </>,
+  );
+
+  expect(screen.getAllByText(deepseekMsg)).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "Open connection settings" })).toHaveLength(1);
+  expect(screen.getByText("Run failed · DeepSeek")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Dismiss error" }));
+  expect(screen.getAllByText(deepseekMsg)).toHaveLength(1);
+  expect(screen.getByRole("alert")).toBeVisible();
+  useWorkspace.setState({ threads: {}, engines: { data: null, error: null, loading: false } });
 });
 
 it("x-side-error: preserves the provider failure in read-only history without another send", () => {
