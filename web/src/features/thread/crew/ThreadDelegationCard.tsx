@@ -107,6 +107,7 @@ export function ThreadDelegationCard({
       policy={policy ?? sessionRead.view?.policy ?? null}
       workers={sessionRead.view?.workers ?? []}
       goalState={goalState}
+      live={live > 0}
       onContinue={onContinueBot ?? ((worker) => { if (worker.bot_id) onSelectBot(worker.bot_id); })}
       onStop={onStopBot ? (worker) => { if (worker.bot_id) void onStopBot(worker.bot_id); } : undefined}
       onReviewChanges={() => openPanelTab("diff")}

@@ -27,13 +27,16 @@ export function DirectStopNotice({
   contextPercent?: number | null;
 }) {
   const live = useLiveHumanStop(threadId, botId);
+  // The real P0 paused-at-budget label is "Stopped · turn budget": it is a paused run state, not a
+  // stopped bot, so it must not render this notice even though it starts with Stopped.
+  const turnBudgetLabel = statusLabel.trim() === "Stopped · turn budget";
   // A live observation only counts while the bot is actually stopped/retired/failed; a running,
   // waiting or paused-at-budget bot is not a stopped bot (a later automatic stop must not be human).
-  const liveStopped = live && (botState === "retired" || /^(Stopped|Failed|Retired)/.test(statusLabel));
+  const liveStopped = live && !turnBudgetLabel && (botState === "retired" || /^(Stopped|Failed|Retired)/.test(statusLabel));
   const label = stopLabelOf(stopCode ?? null, { statusLabel, liveHumanStop: liveStopped });
   // turn_budget is a paused-at-budget run state (RunStateCard/todos), not a stopped bot; only an
   // observed human stop, a non-budget closed stop code, or an exact legacy stop/fail label counts.
-  const observed = liveStopped || (stopCode != null && stopCode !== "turn_budget") || /^Stopped|^Failed/.test(statusLabel);
+  const observed = liveStopped || (stopCode != null && stopCode !== "turn_budget") || (!turnBudgetLabel && /^Stopped|^Failed/.test(statusLabel));
   if (!observed) return null;
   const pv = policyView(policy);
   const closedHuman = label.code === "stopped_by_you";
