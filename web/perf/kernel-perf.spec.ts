@@ -1,7 +1,10 @@
 import { chromium, expect, test, type Page } from "@playwright/test";
-import { writeFileSync } from "node:fs";
-import { startService, type Service } from "../e2e/real/service";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FAKE_ENGINE, startService, type Service } from "../e2e/real/service";
 import { browserTreeMemory, clearResources, daemonRssMb, journey, quietFrames, readResources, round, stats, twoFrames, type Journey, type Stats } from "./harness";
+import { measureInboxChatWarm, seedWorkerInboxThread, verifyInboxChatRoundTrip, type InboxThreadSeed } from "./inboxFixture";
 
 /**
  * Kernel pilot release UI performance matrix (maintainer harness; one candidate per run).
@@ -15,9 +18,11 @@ import { browserTreeMemory, clearResources, daemonRssMb, journey, quietFrames, r
  *
  * Labels: `cold` startup is a fresh Chromium against a warm daemon (web cold load); daemon/app cold
  * start is measured separately. `chat-list` is the home/sidebar Inbox; the Crew Inbox (`#/crew/inbox`)
- * is measured separately with a low-disk Needs-you row (it has no thread, so Crew Inbox -> chat is not
- * claimed). Journey timings are page-side pointerdown -> sentinel on rAF (Node wall time secondary).
- * Memory probes are Linux `/proc` (daemon RSS; headless-shell tree RSS/PSS).
+ * is measured with both a live low-disk row and a real worker-capable `task_needs_person` row tied to
+ * a 2-turn Codex lead thread (`ORBYN_CLAUDE_BIN=orbyn-fake-engine`), exercising full Crew Inbox <-> chat
+ * state preservation, request deduplication, and warm round-trip timing. Journey timings are page-side
+ * pointerdown -> sentinel on rAF (Node wall time secondary). Memory probes are Linux `/proc` (daemon
+ * RSS; headless-shell tree RSS/PSS).
  */
 const MODES = ["legacy", "registered", "default"] as const;
 type Mode = (typeof MODES)[number];
@@ -39,6 +44,8 @@ let engine = "";
 let threadA = "";
 let threadB = "";
 let threadLong = "";
+let inboxThreadSeed: InboxThreadSeed;
+const originalTmpdir = process.env.TMPDIR;
 const pageErrors: string[] = [];
 const report: Record<string, unknown> = { mode: MODE, selection_env: selectionEnv, counts: { cold: COLD, warm: WARM, activity: ACT, long_turns: LONG_TURNS, long_opens: LONG_OPENS } };
 
@@ -137,34 +144,16 @@ async function seedBriefing() {
 
 async function seedCrewInbox() {
   // A 500 GB floor is above the remote /tmp tmpfs, so the trusted project raises a live low-disk
-  // Needs-you row. It has no thread; the Crew Inbox is measured separately from chat-list navigation.
+  // Needs-you row alongside the worker-backed task_needs_person row.
   await api("PUT", "/api/preferences", { values: { crew_min_free_gb: 500 } });
   let items: { kind: string; thread_id?: string | null; name?: string }[] = [];
   for (let attempt = 0; attempt < 50; attempt++) {
     const list = await api<{ items: { kind: string; thread_id?: string | null; name?: string }[] }>("GET", "/api/crew/needs-you");
     items = list.items;
-    if (items.length > 0) break;
+    if (items.some((item) => item.kind === "could_not_start")) break;
     await api("GET", "/api/crew/needs-you");
   }
   return { count: items.length, kinds: [...new Set(items.map((item) => item.kind))], thread_rows: items.filter((item) => item.thread_id).length };
-}
-
-async function seedInboxThread() {
-  // Try a person-started Crew task; an engine that cannot start it leaves a could_not_start row whose
-  // lead thread makes Crew Inbox -> chat measurable. If the fixture does not produce a thread row,
-  // the report records that and the gate stays open.
-  try {
-    const task = await api<{ task_id: string }>("POST", "/api/crew/tasks", { project: projectId, goal: "Review the Kernel pilot", brief: "Review the compiled Kernel read path in the pilot.", plan_step: null, evidence: null, profile: null, ack_grants: [], seen_revision: null });
-    for (let attempt = 0; attempt < 80; attempt++) {
-      const list = await api<{ items: { id: string; kind: string; thread_id?: string | null; name?: string }[] }>("GET", "/api/crew/needs-you");
-      const item = list.items.find((one) => one.thread_id);
-      if (item) return { task_id: task.task_id, thread_id: item.thread_id, kind: item.kind, name: item.name ?? null };
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    }
-    return { task_id: task.task_id, thread_id: null, kind: null, name: null };
-  } catch (error) {
-    return { error: String(error), thread_id: null };
-  }
 }
 
 async function openThread(page: Page, id: string, title: string, checkMarker = true): Promise<Journey> {
@@ -181,7 +170,10 @@ const raw = (journeys: Journey[]) => ({ page_ms: journeys.map((j) => j.page_ms),
 
 test.beforeAll(async () => {
   test.setTimeout(3_600_000);
-  service = await startService({ scenes: true, builtUi: true, parentStdin: true, env: selectionEnv });
+  // Worker confinement resolves paths without symlinks (e.g. macOS /var -> /private/var).
+  process.env.TMPDIR = realpathSync(tmpdir());
+  service = await startService({ scenes: true, builtUi: true, parentStdin: true, env: { ...selectionEnv, ORBYN_CLAUDE_BIN: FAKE_ENGINE } });
+  for (const name of ["claude", "codex"]) mkdirSync(join(service.dataDir, "..", name), { recursive: true });
   token = new URL(service.page).searchParams.get("token") ?? "";
   if (!token || !service.personKey) throw new Error("release service did not expose a token/person key");
   const workspace = await api<{ library?: { snapshot?: boolean } }>("GET", "/api/workspace");
@@ -191,7 +183,7 @@ test.beforeAll(async () => {
   await api("POST", `/api/projects/${projectId}/trust`);
   const engines = await api<{ id: string; name: string }[]>("GET", "/api/engines");
   engine = engines.find((e) => /codex/i.test(e.id) || /codex/i.test(e.name))?.id ?? engines[0]!.id;
-  report.service = { mode: MODE, selection_env: selectionEnv, platform: process.platform, release_bin: process.env.ORBYN_BIN ?? null, parent_stdin_person_key: true, fixture: "protocol-double scenes; synthetic trusted project in /tmp" };
+  report.service = { mode: MODE, selection_env: selectionEnv, platform: process.platform, release_bin: process.env.ORBYN_BIN ?? null, parent_stdin_person_key: true, worker_capable_claude: true, fixture: "protocol-double scenes + worker-capable fake Claude; synthetic trusted project in /tmp" };
   const seedStarted = performance.now();
   threadA = await makeThread("Kernel thread A", 2);
   threadB = await makeThread("Kernel thread B", 2);
@@ -200,11 +192,12 @@ test.beforeAll(async () => {
   threadLong = await makeThread("Kernel long thread", LONG_TURNS);
   report.seed = { short_turns: 2, long_turns: LONG_TURNS, items_per_turn: 50, long_items: LONG_TURNS * 50, plan_steps: PLAN_STEPS, seed_ms: Math.round(performance.now() - seedStarted) };
   report.briefing_seed = await seedBriefing();
-  // Seed a thread-backed Crew task first (the 500 GB low-disk floor would otherwise refuse it), then
-  // raise the floor for the guaranteed low-disk Needs-you row.
-  report.crew_inbox_thread_seed = await seedInboxThread();
+  // Seed the worker-backed Crew task first (the 500 GB low-disk floor would otherwise refuse it),
+  // then raise the floor for the low-disk Needs-you row.
+  inboxThreadSeed = await seedWorkerInboxThread(api, makeThread, attachPlan, settled);
+  report.crew_inbox_thread_seed = inboxThreadSeed;
   report.crew_inbox_seed = await seedCrewInbox();
-  if ((report.crew_inbox_seed as { count: number }).count === 0) throw new Error("low-disk Needs-you row was not seeded; Crew Inbox cannot be measured on this host");
+  if ((report.crew_inbox_seed as { thread_rows: number }).thread_rows < 1) throw new Error("worker-backed Needs-you thread row missing from GET /api/crew/needs-you");
 });
 
 test.afterAll(async () => {
@@ -213,6 +206,8 @@ test.afterAll(async () => {
   report.memory_end = { daemon_rss_mb: daemonRssMb(service.dataDir), browser_tree: browserTreeMemory() };
   writeFileSync(OUT, JSON.stringify(report, null, 2));
   await service.stop();
+  if (originalTmpdir === undefined) delete process.env.TMPDIR;
+  else process.env.TMPDIR = originalTmpdir;
   expect(pageErrors, "no page errors during the journey matrix").toEqual([]);
 });
 
@@ -406,19 +401,14 @@ test("Crew Inbox opening (Needs-you row) and session plan loading", async () => 
       await page.evaluate(() => { window.location.hash = "#/crew/team"; });
       await expect(page.getByRole("heading", { name: "Project Crew", exact: true })).toBeVisible({ timeout: 30_000 });
     }
-    const threadSeed = report.crew_inbox_thread_seed as { thread_id?: string | null; kind?: string | null };
-    let inboxChat: Journey | null = null;
-    if (threadSeed.thread_id) {
-      await inboxNav.click();
-      await expect(page.locator(".ny-root")).toBeVisible({ timeout: 30_000 });
-      const openButton = page.getByRole("button", { name: /^(Open thread|Open chat)$/ }).first();
-      if ((await openButton.count()) > 0) {
-        inboxChat = await journey(page, () => openButton.click(), { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: threadSeed.thread_id ?? undefined }, 30_000);
-      }
-      await page.evaluate(() => { window.location.hash = "#/crew/team"; });
-      await expect(page.getByRole("heading", { name: "Project Crew", exact: true })).toBeVisible({ timeout: 30_000 });
-    }
-    report.crew_inbox = { open: { page_ms: mean(inbox, "page_ms"), wall_ms: mean(inbox, "wall_ms"), raw: raw(inbox) }, seed: report.crew_inbox_seed, thread_seed: report.crew_inbox_thread_seed, open_thread_to_chat: inboxChat, label: "Crew Inbox via sidebar; low-disk Needs-you row always present. A thread-backed Needs-you row could not be seeded in this fixture (crew task start refused: Codex cannot run Crew workers), so Crew Inbox -> chat is an OPEN gate; chat-list (sidebar Inbox) <-> chat is measured separately." };
+    await inboxNav.click();
+    await expect(page.locator(".ny-root")).toBeVisible({ timeout: 30_000 });
+    const openButton = page.locator(`li[data-request-id="${inboxThreadSeed.row_id}"]`).getByRole("button", { name: /^Open thread\b/ });
+    await expect(openButton).toBeVisible({ timeout: 30_000 });
+    const inboxChat = await journey(page, () => openButton.click(), { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: inboxThreadSeed.thread_id }, 30_000);
+    await page.evaluate(() => { window.location.hash = "#/crew/team"; });
+    await expect(page.getByRole("heading", { name: "Project Crew", exact: true })).toBeVisible({ timeout: 30_000 });
+    report.crew_inbox = { open: { page_ms: mean(inbox, "page_ms"), wall_ms: mean(inbox, "wall_ms"), raw: raw(inbox) }, seed: report.crew_inbox_seed, thread_seed: report.crew_inbox_thread_seed, open_thread_to_chat: inboxChat, label: "Crew Inbox via sidebar; seeded with a worker-capable task_needs_person row tied to a 2-turn Codex lead thread plus the low-disk Needs-you row." };
     // Session plan: full thread open (transcript + plan dock), with the session-plan request measured.
     await page.goto(service.page);
     await expect(page.locator("li[data-thread-item]").first()).toBeVisible({ timeout: 30_000 });
@@ -443,6 +433,29 @@ test("Crew Inbox opening (Needs-you row) and session plan loading", async () => 
     expect(planResources.every((r) => r.count >= 1), "at least one GET /session-plan per thread open").toBe(true);
   } finally {
     await browser.close();
+  }
+});
+
+test("Crew Inbox <-> chat round-trip: state preservation, request dedup and timing", async () => {
+  test.setTimeout(900_000);
+  const verifyCtx = await fresh();
+  let roundTrip: Awaited<ReturnType<typeof verifyInboxChatRoundTrip>>;
+  try {
+    roundTrip = await verifyInboxChatRoundTrip(verifyCtx.page, service.page, inboxThreadSeed);
+  } finally {
+    await verifyCtx.browser.close();
+  }
+  const warmCtx = await fresh();
+  try {
+    const timing = await measureInboxChatWarm(warmCtx.page, service.page, inboxThreadSeed, WARM);
+    report.crew_inbox_chat = {
+      label: "Worker-capable Crew Inbox (task_needs_person Open thread) <-> chat round-trip: full state preservation, request deduplication, and warm timing",
+      seed: inboxThreadSeed,
+      round_trip: roundTrip,
+      ...timing,
+    };
+  } finally {
+    await warmCtx.browser.close();
   }
 });
 
