@@ -1,6 +1,7 @@
 mod continuity_replay;
 mod delegation;
 mod drain_failures;
+mod execution_policy;
 mod goals;
 mod handoff;
 mod parallel;
