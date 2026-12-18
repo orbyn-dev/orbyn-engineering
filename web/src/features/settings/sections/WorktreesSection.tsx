@@ -2,6 +2,7 @@ import { settingsLabel } from "../settingsSearch";
 import { useEffect, useState } from "react";
 import { Segmented } from "../../../ui/Segmented";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
+import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { DeleteWorktreesRow } from "../maintenance/DeleteWorktrees";
 import { WorktreeCleanup } from "../maintenance/WorktreeCleanup";
@@ -71,7 +72,9 @@ export function WorktreesSection() {
           },
         ]}
       />
-      <WorktreeCleanup />
+      <AdvancedGroup id="worktrees-cleanup" label="Automatic worktree cleanup">
+        <WorktreeCleanup />
+      </AdvancedGroup>
       <DeleteWorktreesRow />
     </>
   );

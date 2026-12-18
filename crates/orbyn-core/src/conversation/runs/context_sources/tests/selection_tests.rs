@@ -20,6 +20,7 @@ fn the_selected_skills_source_carries_pin_time_bases_and_no_content() {
         body_digest: "b".repeat(64),
         body_bytes: 10,
         referenced_files: Vec::new(),
+        readiness: crate::tools::skills_pin::SkillReadiness::default(),
     };
     let mut skills = BTreeMap::new();
     skills.insert(

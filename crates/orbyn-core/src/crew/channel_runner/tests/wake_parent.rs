@@ -107,6 +107,7 @@ async fn channel_run_ended_records_wake_even_when_drain_settle_errors_and_rolls_
                 native_subagents: Default::default(),
                 waiting_approval: false,
                 turn_budget: 20,
+                execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
                 turn_budget_hit: false,

@@ -1,4 +1,3 @@
-import { Info } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { EngineStatus } from "../../../api/types";
@@ -15,7 +14,7 @@ import { InstanceEditor, useProviderInstances } from "./ProviderInstances";
 import { AcpRegistryView } from "./AcpRegistry";
 import { AddProviderView } from "./AddEngineView";
 import { HistoryImportView } from "./ProviderViews";
-import { ProviderListActions, useProviderList } from "./ProviderTable";
+import { useProviderList } from "./ProviderTable";
 import { ProviderWorkspace } from "./workspace/ProviderWorkspace";
 import { clearProviderDrafts } from "./workspace/state/providerDrafts";
 import { SettingsBanner } from "../rows/SettingsBanner";
@@ -266,6 +265,7 @@ export function ProvidersSection() {
           offline={offline}
           checking={refreshing}
           onAddProvider={() => openView({ page: "add-provider" })}
+          onRecheck={recheck}
           onReloadCatalog={async () => { await reloadCatalog(); }}
           onEditInstance={setEditing}
           onAddAccount={(driver) => {
@@ -276,26 +276,18 @@ export function ProvidersSection() {
               title: `Add ${chosen?.name ?? driver} account`,
             });
           }}
-          note={(
-            <SettingsBanner role="note" tone="info" icon={<Info size={16} aria-hidden />}>
-              Installed providers appear below. Badges show verified features; “Not verified” isn’t confirmed yet.
-            </SettingsBanner>
-          )}
           footer={(
-            <>
-              <ProviderListActions onAdd={() => openView({ page: "add-provider" })} onRecheck={() => void recheck()} checking={refreshing} />
-              <AdvancedGroup id="providers-advanced" label="Advanced" summary="History import, ACP registry, engine host, and key storage">
-                <SettingRow title="Agent history import" description="Import past local agent sessions without changing original files.">
-                  <NativeButton size="sm" onClick={() => openView({ page: "history" })}>Import…</NativeButton>
-                </SettingRow>
-                <NativeSessionsRow engines={engines.data} onReview={() => openView({ page: "history" })} />
-                <SettingRow title="ACP registry" description="Install extra agents that support the Agent Client Protocol.">
-                  <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>Browse</NativeButton>
-                </SettingRow>
-                <EngineHostGroup />
-                <KeyStorageGroup />
-              </AdvancedGroup>
-            </>
+            <AdvancedGroup id="providers-advanced" label="Advanced" summary="History import, ACP registry, engine host, and key storage">
+              <SettingRow title="Agent history import" description="Import past local agent sessions without changing original files.">
+                <NativeButton size="sm" onClick={() => openView({ page: "history" })}>Import…</NativeButton>
+              </SettingRow>
+              <NativeSessionsRow engines={engines.data} onReview={() => openView({ page: "history" })} />
+              <SettingRow title="ACP registry" description="Install extra agents that support the Agent Client Protocol.">
+                <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>Browse</NativeButton>
+              </SettingRow>
+              <EngineHostGroup />
+              <KeyStorageGroup />
+            </AdvancedGroup>
           )}
         />
       )}

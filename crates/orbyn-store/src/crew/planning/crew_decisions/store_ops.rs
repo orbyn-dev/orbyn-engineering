@@ -1,40 +1,39 @@
 use super::*;
 
+fn list_decisions_conn(conn: &Connection, project_id: &str) -> Result<Vec<CrewDecision>> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM crew_decisions
+         WHERE project_id = ?1 AND deleted_at IS NULL
+         ORDER BY updated_at DESC, id DESC",
+    )?;
+    let ids: Vec<String> = stmt
+        .query_map([project_id], |row| row.get::<_, String>(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        out.push(load_decision(conn, project_id, &id)?);
+    }
+    Ok(out)
+}
+
 impl Store {
     pub fn list_decisions(&self, project_id: &str) -> Result<Vec<CrewDecision>> {
         let conn = self.reader();
-        let mut stmt = conn.prepare(
-            "SELECT id FROM crew_decisions
-             WHERE project_id = ?1 AND deleted_at IS NULL
-             ORDER BY updated_at DESC, id DESC",
-        )?;
-        let ids: Vec<String> = stmt
-            .query_map([project_id], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<_, _>>()?;
-        let mut out = Vec::with_capacity(ids.len());
-        for id in ids {
-            out.push(load_decision(&conn, project_id, &id)?);
-        }
-        Ok(out)
+        check_trusted_conn(&conn, project_id)?;
+        list_decisions_conn(&conn, project_id)
     }
 
     /// Fail-closed read for deterministic task resolution: returns empty when the project
     /// does not exist, was removed, or is untrusted.
     pub fn list_active_decisions_if_trusted(&self, project_id: &str) -> Result<Vec<CrewDecision>> {
         let conn = self.reader();
-        let trusted: Option<(i64, Option<String>)> = conn
-            .query_row(
-                "SELECT trusted, removed_at FROM projects WHERE id = ?1",
-                [project_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        match trusted {
-            Some((1, None)) => {}
-            _ => return Ok(Vec::new()),
+        match check_trusted_conn(&conn, project_id) {
+            Ok(()) => list_decisions_conn(&conn, project_id),
+            Err(
+                CoreError::FolderUntrusted | CoreError::NotFound(_) | CoreError::ProjectRemoved(_),
+            ) => Ok(Vec::new()),
+            Err(err) => Err(err),
         }
-        drop(conn);
-        self.list_decisions(project_id)
     }
 
     pub fn record_decision(
@@ -266,5 +265,104 @@ impl Store {
             )?;
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NewProject;
+    use crate::testing::TempDir;
+
+    fn sample_decision() -> RecordDecisionRequest {
+        RecordDecisionRequest {
+            domain: "settings".into(),
+            setting_key: Some("notifications".into()),
+            title: "Preserve user notification choice".into(),
+            rule_summary: "Keep explicit user notification choice across default updates.".into(),
+            choice_kind: "preserve".into(),
+            rationale: None,
+            assumptions: None,
+            invalidation_conditions: None,
+            source_kind: None,
+            source_ref_id: None,
+            origin_revision: Some("rev-1".into()),
+            scopes: None,
+        }
+    }
+
+    #[test]
+    fn list_decisions_enforces_project_trust_and_liveness() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();
+        let project = store
+            .add_project(NewProject {
+                path: &dir.path().join("repo").to_string_lossy(),
+                name: "DecisionsTrust",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+
+        assert!(matches!(
+            store.list_decisions(&project.id),
+            Err(CoreError::FolderUntrusted)
+        ));
+        assert!(
+            store
+                .list_active_decisions_if_trusted(&project.id)
+                .unwrap()
+                .is_empty()
+        );
+
+        assert!(matches!(
+            store.list_decisions("missing-project-id"),
+            Err(CoreError::NotFound(_))
+        ));
+        assert!(
+            store
+                .list_active_decisions_if_trusted("missing-project-id")
+                .unwrap()
+                .is_empty()
+        );
+
+        store.trust_project(&project.id, "test").unwrap();
+        let recorded = store
+            .record_decision(&project.id, &sample_decision(), "person")
+            .unwrap();
+        let listed = store.list_decisions(&project.id).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, recorded.id);
+        let active = store.list_active_decisions_if_trusted(&project.id).unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, recorded.id);
+
+        store.untrust_project_for_test(&project.id);
+        assert!(matches!(
+            store.list_decisions(&project.id),
+            Err(CoreError::FolderUntrusted)
+        ));
+        assert!(
+            store
+                .list_active_decisions_if_trusted(&project.id)
+                .unwrap()
+                .is_empty()
+        );
+
+        store.trust_project(&project.id, "test").unwrap();
+        store
+            .remove_project_keeping_threads(&project.id, "test")
+            .unwrap();
+        assert!(matches!(
+            store.list_decisions(&project.id),
+            Err(CoreError::ProjectRemoved(_))
+        ));
+        assert!(
+            store
+                .list_active_decisions_if_trusted(&project.id)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

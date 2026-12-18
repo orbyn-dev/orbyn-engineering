@@ -5,6 +5,7 @@ import type { MockApi } from "../../../../mock/api";
 import { api } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import { installMockFetch } from "../../../test-support";
+import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as actions from "../../workspace/sidebar/threadActions";
 import * as clipboard from "../../../product/ui/copyText";
@@ -93,6 +94,18 @@ describe("the thread header menu", () => {
     expect(names).toEqual(["Session", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread"]);
     for (const absent of ["Copy link", "Open in new window", "Pin", "Fork", "Move to worktree", "Open in terminal"]) {
       expect(within(menu).queryByRole("menuitem", { name: absent })).toBeNull();
+    }
+  });
+
+  it("labels the menu entry Session plan when Crew Preview is enabled", async () => {
+    useConnection.setState({ crewPreview: true });
+    try {
+      const { menu } = await open(base);
+      const names = within(menu).getAllByRole("menuitem").map((item) => item.textContent?.trim());
+      expect(names[0]).toBe("Session plan");
+      expect(names).not.toContain("Session");
+    } finally {
+      useConnection.setState({ crewPreview: false });
     }
   });
 

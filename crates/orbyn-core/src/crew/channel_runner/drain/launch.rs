@@ -198,6 +198,7 @@ impl Core {
             reports_subagents,
             native_subagents: NativeSubagentTracker::default(),
             waiting_approval: false,
+            execution_policy: profile.effective_execution_policy(),
             turn_budget: profile.turn_budget,
             turns_used,
             step_count: 0,

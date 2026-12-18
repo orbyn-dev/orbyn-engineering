@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use super::*;
 use crate::goal::{Claim, claim, control, plan};
 
+mod rework;
+
 fn patch_steps() -> Value {
     json!([
         {"id":"dates","title":"Correct dates","kind":"work","depends_on":[]},

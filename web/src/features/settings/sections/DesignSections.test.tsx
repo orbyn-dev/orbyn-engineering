@@ -123,29 +123,33 @@ it("turns whitespace-only changes out of the diff from Settings, the same switch
   useUi.getState().setPrefs({ diffIgnoreWhitespace: false });
 });
 
-it("shows Font smoothing on a Mac client", () => {
+it("shows Font smoothing on a Mac client", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   render(<AppearanceSection />);
+  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
   expect(screen.getByRole("switch", { name: "Font smoothing" })).toBeInTheDocument();
 });
 
-it("leaves Font smoothing out on a Windows client", () => {
+it("leaves Font smoothing out on a Windows client", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
   render(<AppearanceSection />);
+  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
   expect(screen.queryByRole("switch", { name: "Font smoothing" })).toBeNull();
 });
 
-it("shows Font smoothing through a Mac user agent when navigator.platform is empty", () => {
+it("shows Font smoothing through a Mac user agent when navigator.platform is empty", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("");
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X)");
   render(<AppearanceSection />);
+  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
   expect(screen.getByRole("switch", { name: "Font smoothing" })).toBeInTheDocument();
 });
 
-it("leaves Font smoothing out for an iPhone user agent that says like Mac OS X", () => {
+it("leaves Font smoothing out for an iPhone user agent that says like Mac OS X", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("");
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)");
   render(<AppearanceSection />);
+  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
   expect(screen.queryByRole("switch", { name: "Font smoothing" })).toBeNull();
 });
 

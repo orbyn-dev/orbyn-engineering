@@ -1,9 +1,11 @@
 import { useEffect, useState, type JSX, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import { crewNextGenApi } from "./api";
 import { ContinuityCard } from "./ContinuityCard";
 import { FeatureHealthCard } from "./FeatureHealthCard";
 import { RealityCompareCard } from "./RealityCompareCard";
 import { WorkspacesCard } from "./WorkspacesCard";
+import "./nextgen.css";
 
 type Write = (action: () => Promise<unknown>) => void;
 
@@ -41,21 +43,28 @@ export function RecordSection<T extends { projectId: string }>({
   };
 
   return (
-    <details onToggle={(event) => {
+    <details className="cng-record" onToggle={(event) => {
       setOpen(event.currentTarget.open);
       setData(null);
       setError(false);
     }}>
-      <summary>{title}</summary>
-      {open && (error ? (
-        <div role="alert">
-          Could not refresh {title.toLowerCase()}.{" "}
-          <button type="button" onClick={() => {
-            setError(false);
-            setVersion((v) => v + 1);
-          }}>Retry</button>
+      <summary className="cng-record-summary">
+        <ChevronRight size={14} className="cng-record-chevron" aria-hidden="true" />
+        <span>{title}</span>
+      </summary>
+      {open && (
+        <div className="cng-record-body">
+          {error ? (
+            <div role="alert">
+              Could not refresh {title.toLowerCase()}.{" "}
+              <button type="button" onClick={() => {
+                setError(false);
+                setVersion((v) => v + 1);
+              }}>Retry</button>
+            </div>
+          ) : data?.projectId === projectId ? children(data, write, pending > 0) : <p role="status">Loading…</p>}
         </div>
-      ) : data?.projectId === projectId ? children(data, write, pending > 0) : <p role="status">Loading…</p>)}
+      )}
     </details>
   );
 }
@@ -69,7 +78,7 @@ const maintenance = (id: string, signal: AbortSignal) => crewNextGenApi(id).getM
 export function ActivityRecords({ projectId }: { projectId: string }): JSX.Element {
   const api = crewNextGenApi(projectId);
   return (
-    <section aria-label="Crew records">
+    <section className="cng-records" aria-label="Crew records">
       <RecordSection title="Continuity" projectId={projectId} load={continuity}>
         {(state, write, busy) => <ContinuityCard state={state} disabled={busy}
           onResumeCheckpoint={(c) => write(() => api.resumeCheckpoint(c.id))}

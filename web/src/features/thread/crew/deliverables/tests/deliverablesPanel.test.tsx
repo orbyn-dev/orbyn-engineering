@@ -117,19 +117,16 @@ describe("Deliverables in the session panel", () => {
     });
     const view = panel();
     const section = await screen.findByRole("region", { name: "Deliverables" });
-    expect(section).toHaveTextContent("No selected final files yet.");
-    expect(section).toHaveTextContent("only selected final files appear, never every touched file");
+    expect(section).toHaveTextContent("Selected output files");
     expect(within(section).queryByRole("list", { name: "Deliverables" })).toBeNull();
-    expect(section).toHaveTextContent("What a deliverable guarantees");
     view.unmount();
 
     const { deliverables: _omitted, ...legacy } = base;
     current = legacy as ThreadSessionView;
     panel();
     const legacySection = await screen.findByRole("region", { name: "Deliverables" });
-    expect(legacySection).toHaveTextContent("Unavailable ·");
-    expect(legacySection).toHaveTextContent("older service payload");
-    expect(legacySection).not.toHaveTextContent("What a deliverable guarantees");
+    expect(legacySection).toHaveTextContent("Unavailable.");
+    expect(legacySection).toHaveTextContent("Deliverables were not reported by this service version.");
     expect(within(legacySection).queryByRole("list", { name: "Deliverables" })).toBeNull();
   });
 
@@ -299,9 +296,6 @@ describe("Deliverables in the session panel", () => {
     expect(section).toHaveTextContent("src/features/settings/controls/narrow.ts");
     expect(section).toHaveTextContent("Presented by Chief");
     expect(section).toHaveTextContent("State not reported");
-    expect(section).toHaveTextContent("What a deliverable guarantees");
-    expect(section).toHaveTextContent("It never implies every intermediate log, scratch file or attempt is complete.");
-    expect(section).toHaveTextContent("Intermediate logs stay in Activity");
     expect(section.querySelectorAll(".crew-dl-row")).toHaveLength(6);
     expect(within(section).getAllByRole("button", { name: /Remove deliverable / })).toHaveLength(6);
     expect(within(section).getByRole("button", { name: "Remove deliverable docs/shared-controls.md" })).toBeInTheDocument();

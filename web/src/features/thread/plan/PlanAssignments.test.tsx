@@ -45,7 +45,7 @@ it.each([
   render(<SessionPlanDialog threadId="t-done" onClose={close} />);
   const rows = within(await screen.findByRole("region", { name: "Crew handoffs" }));
   expect(rows.getByText(message, { exact: false })).toBeVisible();
-  expect(rows.getByText(/doesn’t confirm worker acceptance/)).toBeVisible();
+  expect(rows.getByText(/Dispatch and acceptance don’t mark a step verified/)).toBeVisible();
   expect(rows.getByText("Worker acceptance unconfirmed")).toBeVisible();
   expect(screen.getByText("0 of 2 complete")).toBeVisible();
   const user = userEvent.setup();
@@ -69,11 +69,11 @@ it("keeps earlier active assignments through edits and detach without relabellin
   render(<SessionPlanDialog threadId="t-done" onClose={vi.fn()} />);
   const rows = await screen.findByRole("region", { name: "Crew handoffs" });
   expect(rows).toHaveTextContent("Earlier handoff · Revision 1");
-  expect(rows).toHaveTextContent("New dispatch is blocked");
+  expect(rows).toHaveTextContent("Outdated revision; new dispatch is blocked.");
   expect(rows).not.toHaveTextContent("Changed title");
   expect(screen.queryByRole("button", { name: "Hand off to Crew" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Detach plan" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("1 active Crew task is linked");
+  expect(await screen.findByRole("alert")).toHaveTextContent("1 active Crew task linked");
   await user.click(screen.getByRole("button", { name: "Detach plan" }));
   expect(await screen.findByText("No plan attached")).toBeVisible();
   expect(await screen.findByRole("region", { name: "Crew handoffs" })).toHaveTextContent("Earlier handoff · Revision 1");

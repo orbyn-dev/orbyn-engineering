@@ -151,9 +151,7 @@ it("lists a skill approved from lessons under Added from lessons, as Personal", 
   const group = screen.getByRole("heading", { name: /^Added from lessons/ }).closest(".skills-group") as HTMLElement;
   expect(within(group).getByText("1")).toBeInTheDocument();
   expect(
-    within(group).getByText(
-      "Available to threads on the Default profile through Orbyn's skills tools. Saved in skills-local on this device, not in your repository.",
-    ),
+    within(group).getByText("Approved from project lessons on this device."),
   ).toBeInTheDocument();
   expect(within(group).getByRole("link", { name: "redirect-checks" })).toHaveAttribute("href", "#/skills/redirect-checks");
   expect(within(group).getByText("Personal")).toBeInTheDocument();
@@ -163,15 +161,11 @@ it("lists a skill approved from lessons under Added from lessons, as Personal", 
   expect(screen.getByRole("heading", { name: /^Built in/ })).toBeInTheDocument();
 });
 
-it("says where an approved skill will be listed while none is, and draws no Added heading", async () => {
+it("draws no Added heading or empty note when no skills are proposed or added", async () => {
   answers.proposals = { status: 200, body: { proposals: [] } };
   render(<SkillsPage />);
   expect(await screen.findByRole("heading", { name: /^Built in/ })).toBeInTheDocument();
-  expect(
-    screen.getByText(
-      "Nothing added from lessons yet. A skill you approve from a Crew proposal is listed here, above Built in, as Personal.",
-    ),
-  ).toBeInTheDocument();
+  expect(screen.queryByText(/Skills you approve from Crew lessons/)).toBeNull();
   expect(screen.queryByRole("heading", { name: /^Added from lessons/ })).toBeNull();
   expect(screen.getByText("3 built in")).toBeInTheDocument();
 });
@@ -302,14 +296,14 @@ it("lists no added skill when the proposal carries none", async () => {
   render(<SkillsPage />);
   expect(await screen.findByRole("heading", { name: /^Built in/ })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: /^Added from lessons/ })).toBeNull();
-  expect(screen.getByText(/Nothing added from lessons yet\./)).toBeInTheDocument();
+  expect(screen.queryByText(/Skills you approve from Crew lessons/)).toBeNull();
 });
 
 it("draws no added-skill line while a proposal waits", async () => {
   answers.proposals = { status: 200, body: { proposals: [proposal()] } };
   render(<SkillsPage />);
   expect(await screen.findByRole("heading", { name: /^Proposed/ })).toBeInTheDocument();
-  expect(screen.queryByText(/Nothing added from lessons yet\./)).toBeNull();
+  expect(screen.queryByText(/Skills you approve from Crew lessons/)).toBeNull();
 });
 
 it("defines the 6 persistent Crew Bot roles in canonical order with labels", () => {

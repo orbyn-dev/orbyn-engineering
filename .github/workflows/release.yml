@@ -31,6 +31,12 @@ jobs:
             runner: macos-15-intel
     env:
       ORBYN_TARGET: ${{ matrix.target }}
+      # Reproducible app binaries and archives: a fixed revision and timestamp. macOS keeps
+      # LC_UUID: dyld aborts arm64 binaries without it (R33b regression from -Wl,-no_uuid);
+      # the UUID changes per link and remains a residual, so macOS app/CLI bytes are not
+      # byte-reproducible. The release runner path and toolchain stay fixed within a target.
+      ORBYN_SOURCE_REVISION: ${{ github.sha }}
+      SOURCE_DATE_EPOCH: "315532800"
       ORBYN_UPDATE_PUBKEY: ${{ vars.ORBYN_UPDATE_PUBKEY }}
       ORBYN_UPDATE_ENDPOINT: ${{ vars.ORBYN_UPDATE_ENDPOINT }}
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -213,11 +219,15 @@ jobs:
         if: env.ORBYN_UPDATE_PUBKEY != '' && env.TAURI_SIGNING_PRIVATE_KEY != ''
         shell: bash
         run: |
+          set -euo pipefail
+          export COPYFILE_DISABLE=1
           bundle="desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
           version="$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")"
           for app in "$bundle"/macos/*.app; do
             archive="${app}.tar.gz"
-            tar -czf "$archive" -C "$(dirname "$app")" "$(basename "$app")"
+            # The archive writer records mtimes, so pin them and suppress the gzip timestamp.
+            node scripts/release/pin-mtimes.mjs "$app"
+            tar -cf - -C "$(dirname "$app")" "$(basename "$app")" | gzip -n > "$archive"
             (cd desktop && npx tauri signer sign --app-version "$version" "../$archive")
           done
       - name: Clean up temporary signing keychain
@@ -318,6 +328,14 @@ jobs:
             runner: windows-11-arm
     env:
       ORBYN_TARGET: ${{ matrix.target }}
+      # Reproducible app binaries and archives: a fixed revision and timestamp; /Brepro makes
+      # PE timestamps and PDB GUIDs content hashes. The job RUSTFLAGS replace
+      # desktop/src-tauri/.cargo/config.toml, so keep +crt-static here. NSIS does not read
+      # SOURCE_DATE_EPOCH when compiling installers (see the hook comment); installer bytes
+      # remain a known residual.
+      ORBYN_SOURCE_REVISION: ${{ github.sha }}
+      SOURCE_DATE_EPOCH: "315532800"
+      RUSTFLAGS: "-C link-arg=/Brepro -C target-feature=+crt-static"
       ORBYN_UPDATE_PUBKEY: ${{ vars.ORBYN_UPDATE_PUBKEY }}
       ORBYN_UPDATE_ENDPOINT: ${{ vars.ORBYN_UPDATE_ENDPOINT }}
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

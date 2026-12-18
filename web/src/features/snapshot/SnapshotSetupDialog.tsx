@@ -34,7 +34,6 @@ export function SnapshotSetupDialog() {
   const close = useSnapshot((state) => state.closeSetup);
   const refresh = useSnapshot((state) => state.refreshState);
   const chord = useUi((user) => user.snapshotShortcut);
-  const includeText = useUi((user) => user.snapshotIncludeAccessibility);
   const setPrefs = useUi((user) => user.setPrefs);
   const platform = state?.platform;
   const screenRecording = state?.permissions.screen_recording ?? false;
@@ -74,11 +73,7 @@ export function SnapshotSetupDialog() {
         </>
       )}
     >
-      <p className="snapshot-setup-intro">
-        {mac
-          ? "Snap Shot captures the window in front of Orbyn and adds it to your draft. macOS has to allow Screen Recording; Orbyn only opens System Settings and checks the answer."
-          : "Snap Shot captures the window in front of Orbyn and adds it to your draft."}
-      </p>
+      <p className="snapshot-setup-intro">Snap Shot captures the window in front of Orbyn and adds it to your draft.</p>
       {mac ? (
         <>
           <Row
@@ -86,8 +81,8 @@ export function SnapshotSetupDialog() {
             description={screenRecording
               ? "Granted by macOS"
               : waitingForScreen
-                ? "System Settings is open. Turn Orbyn on under Privacy & Security, then come back. Orbyn checks again when you do."
-                : "Not granted."}
+                ? "Enable Orbyn in System Settings › Privacy & Security."
+                : "Required to capture windows."}
           >
             {screenRecording ? <StatusPill tone="done" label="Granted" /> : waitingForScreen ? <Waiting /> : (
               <>
@@ -102,10 +97,8 @@ export function SnapshotSetupDialog() {
               description={accessibility
                 ? "Granted by macOS"
                 : waitingForAccess
-                  ? "System Settings is open. Turn Orbyn on under Accessibility, then come back."
-                  : includeText
-                    ? "Include accessibility text is on, but macOS has not allowed Accessibility. Without it captures work and carry no text."
-                    : "Optional. Only for Include accessibility text, which is off."}
+                  ? "Enable Orbyn in System Settings › Accessibility."
+                  : "Optional — includes window text."}
             >
               {accessibility ? <StatusPill tone="done" label="Granted" /> : waitingForAccess ? <Waiting /> : (
                 <>
@@ -125,27 +118,27 @@ export function SnapshotSetupDialog() {
               ? "Capture worked. Review the image before attaching it."
               : testBlocked
                 ? "Available once Screen Recording is allowed."
-                : "Captures the window behind Orbyn once to check that it works. The image is a draft, not sent."}
+                : "Captures the window behind Orbyn as a draft."}
           >
             {worked ? <SnapshotWorks /> : null}
             <NativeButton size="sm" disabled={testBlocked} onClick={() => void test()}>{worked ? "Test again" : "Test capture"}</NativeButton>
           </Row>
           {!screenRecording ? (
-            <p className="snapshot-setup-note">After you allow Screen Recording in System Settings, restart Orbyn. macOS usually needs that before a capture works.</p>
+            <p className="snapshot-setup-note">Restart Orbyn after enabling in System Settings.</p>
           ) : null}
         </>
       ) : (
         <>
-          <Row title="Permission" description="Windows asks for no permission for Snap Shot."><StatusPill tone="idle" label="Not verified" /></Row>
-          <Row title="Capture border" description="Windows may draw a border around the window while it is captured. Orbyn does not hide it." />
+          <Row title="Permission" description="No permission required on Windows."><StatusPill tone="idle" label="Not verified" /></Row>
+          <Row title="Capture border" description="Windows may draw a capture border." />
           <Row title="Shortcut" description={state.shortcut_registered ? `${shortcutText(chord, state.platform)} is registered.` : state.shortcut_message ?? "The shortcut is not registered."}>
             <span className="pb-keys">{keys.map((key) => <kbd key={`${key.aria}-${key.label}`}>{key.label}</kbd>)}</span>
             {!state.shortcut_registered ? <NativeButton size="sm" onClick={() => void action("retry_shortcut")}>Try again</NativeButton> : null}
           </Row>
-          <Row title="Accessibility text" description="Unavailable on Windows. Captures carry the image only." />
+          <Row title="Accessibility text" description="Unavailable on Windows — image only." />
           <Row
             title="Test capture"
-            description={worked ? "Capture worked. Review the image before attaching it." : "Captures the window behind Orbyn once to check that it works. The image is a draft, not sent."}
+            description={worked ? "Capture worked. Review the image before attaching it." : "Captures the window behind Orbyn as a draft."}
           >
             {worked ? <SnapshotWorks /> : null}
             <NativeButton size="sm" onClick={() => void test()}>{worked ? "Test again" : "Test capture"}</NativeButton>

@@ -56,7 +56,7 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
   it("rings nothing for a row the page does not have, or a name that is only a property name", async () => {
     for (const row of ["no-such-row", "constructor", "search-engine-x"]) {
       const { unmount } = render(<SettingsPage section="chat" row={row} onClose={() => undefined} />);
-      await screen.findByRole("navigation", { name: "Breadcrumb" });
+      await screen.findByRole("heading", { level: 1 });
       await act(async () => {
         await Promise.resolve();
         await Promise.resolve();
@@ -70,7 +70,7 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
 
   it("does not ring a row of another page", async () => {
     render(<SettingsPage section="general" row="search-engine" onClose={() => undefined} />);
-    await screen.findByRole("navigation", { name: "Breadcrumb" });
+    await screen.findByRole("heading", { level: 1 });
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();

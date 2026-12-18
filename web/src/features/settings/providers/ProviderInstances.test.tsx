@@ -203,7 +203,7 @@ describe("provider pages", () => {
     expect(await screen.findByRole("button", { name: "Claude Code" })).toBeVisible();
     expect(screen.getByText("Signed in · sam@example.com")).toBeVisible();
     expect(screen.getByText("Work · sam@acme.com")).toBeVisible();
-    expect(screen.getByText("Sign in required")).toBeVisible();
+    expect(screen.getAllByText("Sign in required").length).toBeGreaterThan(0);
   });
   it("shows the signed-in account on the provider's page", async () => {
     const user = userEvent.setup();

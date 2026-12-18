@@ -52,13 +52,6 @@ it("changes nothing on a detail page while no host is reported", () => {
   expect(screen.queryByText("API key storage")).toBeNull();
 });
 
-it("draws the provider-list banner, which is a note rather than a live status", async () => {
-  render(<ProvidersSection />);
-  const banner = await screen.findByText(/Installed providers appear below\./);
-  expect(banner.closest("[role=note]")).not.toBeNull();
-  expect(banner.closest("[role=status]")).toBeNull();
-});
-
 it("resolves a named engine instance to its family host card and banner, and lets stopped OpenCode serve Start", async () => {
   const hostMock = createEngineHostMock({
     hosts: [{ id: "opencode", name: "OpenCode", state: "stopped", can_retry: false }],

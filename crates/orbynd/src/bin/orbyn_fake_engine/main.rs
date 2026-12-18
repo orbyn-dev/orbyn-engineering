@@ -5,7 +5,7 @@
 //!
 //! Prompts carry scenario tags:
 //! `[approve]`, `[crash-in-approval]`, `[hang]`, `[late]`, `[fail]`,
-//! `[unknown-request]`, `[mcp-tools]`, `[question]`. In the core's own Crew worker
+//! `[unknown-request]`, `[mcp-tools]`, `[question]`, `[auto-compact]`. In the core's own Crew worker
 //! prompt, `[crew-worker:<file>:<summary>]` writes, commits and reports a file. With
 //! `ORBYN_FAKE_LOSE_SESSION` set, Claude and Codex refuse every resume.
 //!
