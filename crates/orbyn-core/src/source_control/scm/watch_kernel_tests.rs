@@ -21,7 +21,7 @@ use crate::plugins::kernel::{
 use crate::store::{project_repos::RepoRecord, thread_repos::ThreadRepoRecord};
 use crate::tools::mcp::McpBinding;
 
-fn open_core(reads: &[&str]) -> (Core, crate::testing::TempDir) {
+pub(super) fn open_core(reads: &[&str]) -> (Core, crate::testing::TempDir) {
     let dir = crate::testing::TempDir::new();
     let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
     cfg.multi_repo = true;
@@ -30,7 +30,10 @@ fn open_core(reads: &[&str]) -> (Core, crate::testing::TempDir) {
     (Core::open(cfg).unwrap(), dir)
 }
 
-fn seed_watches(core: &Core, dir: &crate::testing::TempDir) -> (String, String, String, String) {
+pub(super) fn seed_watches(
+    core: &Core,
+    dir: &crate::testing::TempDir,
+) -> (String, String, String, String) {
     let (main_path, other_path) = (dir.path().join("main"), dir.path().join("other"));
     let project_id = fixtures::project(core, &main_path.to_string_lossy(), "WatchProj", true).id;
     core.store.trust_project(&project_id, "test").unwrap();

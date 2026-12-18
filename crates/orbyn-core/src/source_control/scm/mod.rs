@@ -10,6 +10,7 @@ pub mod read_cache;
 mod review;
 mod stack;
 mod step_watch;
+pub(crate) mod step_watch_kernel;
 mod watch;
 pub(crate) mod watch_kernel;
 pub(crate) mod writing;
@@ -464,6 +465,8 @@ fn check_opaque(id: &str) -> Result<()> {
     }
 }
 
+#[cfg(test)]
+mod step_watch_kernel_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
