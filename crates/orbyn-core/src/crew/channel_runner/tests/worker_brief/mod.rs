@@ -380,6 +380,7 @@ async fn changed_dependency_rebuilds_the_brief_and_emits_one_stale_line_on_conte
                 reports_subagents: false,
                 native_subagents: Default::default(),
                 waiting_approval: false,
+                execution_policy: Default::default(),
                 turn_budget: 20,
                 turns_used: 1,
                 step_count: 0,
