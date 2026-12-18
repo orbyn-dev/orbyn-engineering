@@ -202,12 +202,11 @@ impl Core {
     /// is the question for the item, and whether the scan hid it: when it did, the reason is not given either, because the
     /// text around a hidden secret is still part of it.
     pub(in crate::crew) fn needs_you_reason(
-        &self,
+        store: &crate::store::Store,
         facts: &Facts,
         scrub: &Scrub,
     ) -> Result<(Option<String>, Option<String>, bool, bool)> {
-        let Some(result) = self
-            .store
+        let Some(result) = store
             .crew_results(&facts.task.id)?
             .into_iter()
             .rev()
