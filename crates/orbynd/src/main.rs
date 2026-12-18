@@ -14,8 +14,8 @@ use clap::{Args, Parser, Subcommand};
 #[cfg(any(test, debug_assertions))]
 use config_env::dev_background_watch_interval;
 use config_env::{
-    background_watch_interval, crew_merge_config, env_flag, env_flag_default_on,
-    kernel_reads_from_env, known_engine_ids,
+    apply_kernel_env, background_watch_interval, crew_merge_config, env_flag, env_flag_default_on,
+    known_engine_ids,
 };
 use http::AppState;
 use http::access::Access;
@@ -188,9 +188,7 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     config.code_mode = env_flag_default_on("ORBYN_CODE_MODE");
     config.issues = env_flag_default_on("ORBYN_ISSUES");
     config.multi_repo = env_flag_default_on("ORBYN_MULTI_REPO");
-    if let Some(reads) = kernel_reads_from_env() {
-        config.kernel_reads = reads;
-    }
+    apply_kernel_env(&mut config);
     (
         config.crew_merge_required_checks,
         config.crew_merge_watch_interval,

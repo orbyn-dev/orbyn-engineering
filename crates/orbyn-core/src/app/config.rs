@@ -89,6 +89,9 @@ pub struct CoreConfig {
     /// at service start (`legacy`/`0`/`false`/`off` clears it; `registered`/`1`/`true`/`on`/`*` selects all;
     /// a comma list selects exact keys) is the trusted local recovery control, not a user setting.
     pub kernel_reads: Vec<String>,
+    /// Stable Kernel integration adapter keys selected via `ORBYN_KERNEL_INTEGRATIONS` at service
+    /// start. Default is empty (`Legacy` — never auto-enables any integration adapter).
+    pub kernel_integrations: Vec<String>,
     /// Debug builds only: whether the test seam `POST /api/crew/dev/seed-proposal` is registered
     /// (`ORBYN_DEV_SEED_PROPOSALS` at service start). A release build has no field and no route.
     #[cfg(debug_assertions)]
@@ -175,6 +178,7 @@ impl CoreConfig {
                 "crew.briefing.read.v1".to_owned(),
                 "thread.plan.read.v1".to_owned(),
             ],
+            kernel_integrations: Vec::new(),
             #[cfg(debug_assertions)]
             dev_seed_proposals: false,
             #[cfg(debug_assertions)]

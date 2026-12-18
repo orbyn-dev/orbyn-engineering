@@ -7,7 +7,10 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::app::Core;
-use crate::plugins::kernel::{KernelError, ReadQuery, Registry, RegistryBuilder};
+use crate::plugins::kernel::{
+    IntegrationRegistry, KernelError, KernelIntegrationSelector, ReadQuery, Registry,
+    RegistryBuilder,
+};
 
 pub(crate) const CONTEXT_ASSEMBLE_KEY: &str = "context.assemble.v1";
 
@@ -25,6 +28,10 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::crew::always_on::kernel::register_kernel(builder)?;
         crate::source_control::scm::watch_kernel::register_kernel(builder)
     })
+}
+
+pub(super) fn build_integrations(kernel_integrations: &[String]) -> IntegrationRegistry {
+    IntegrationRegistry::new(KernelIntegrationSelector::from_keys(kernel_integrations))
 }
 
 /// Registers the compiled pilot plugins through `register` and builds the registry. A defect in
@@ -82,6 +89,19 @@ impl Core {
     /// contributors (`context.assemble.v1`). Default stays legacy until promoted.
     pub(crate) fn kernel_context_selected(&self) -> bool {
         self.kernel_read_selected(CONTEXT_ASSEMBLE_KEY)
+    }
+
+    /// Whether the compiled Kernel integration adapter `key` is active (registered, selected,
+    /// not forced legacy, and not shut down).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn kernel_integration_selected(&self, key: &str) -> bool {
+        self.integrations.is_active(key)
+    }
+
+    /// Compiled Kernel integration adapter registry.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn integration_registry(&self) -> &IntegrationRegistry {
+        &self.integrations
     }
 
     /// Invokes registered read `Q`; surfaces refusals and falls back to `original` once-logged.
@@ -218,6 +238,8 @@ mod tests {
             AvailabilityState::Eligible
         );
         core.shutdown().await;
+        assert!(core.integration_registry().is_shutdown());
+        assert!(!core.kernel_integration_selected("browser.adapter.v1"));
         assert_eq!(
             core.kernel.read_availability::<BriefingQuery>().state,
             AvailabilityState::Stopped
