@@ -33,8 +33,8 @@ const page = () => document.body.textContent ?? "";
 const expectPage = (...texts: string[]) => waitFor(() => { for (const text of texts) expect(page()).toContain(text); }, { timeout: 2000 });
 const count = (text: string) => page().split(text).length - 1;
 
-const RESTART_NOTE = "After you allow Screen Recording in System Settings, restart Orbyn. macOS usually needs that before a capture works.";
-const WAITING = "System Settings is open. Turn Orbyn on under Privacy & Security, then come back. Orbyn checks again when you do.";
+const RESTART_NOTE = "Restart Orbyn after enabling in System Settings.";
+const WAITING = "Enable Orbyn in System Settings › Privacy & Security.";
 const TEST_BLOCKED = "Available once Screen Recording is allowed.";
 
 describe("the on settings frame", () => {
@@ -127,7 +127,7 @@ describe("the three macOS setup frames", () => {
     draw(frame);
     const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
     expect(document.title).toBe(`Snap Shot preview · ${frame}`);
-    expect(within(dialog).getByText("Not granted.")).toBeVisible();
+    expect(within(dialog).getByText("Required to capture windows.")).toBeVisible();
     expect(within(dialog).getByText("Not granted")).toBeVisible();
     expect(within(dialog).getByRole("button", { name: "Allow Screen Recording" })).toBeVisible();
     expect(within(dialog).getByText(TEST_BLOCKED)).toBeVisible();
@@ -142,7 +142,7 @@ describe("the three macOS setup frames", () => {
     const user = userEvent.setup();
     draw("snapshot-setup-asked");
     const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
-    expect(within(dialog).getByText("Not granted.")).toBeVisible();
+    expect(within(dialog).getByText("Required to capture windows.")).toBeVisible();
     expect(within(dialog).queryByText(WAITING)).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "Allow Screen Recording" }));
     expect(await within(dialog).findByText(WAITING)).toBeVisible();
