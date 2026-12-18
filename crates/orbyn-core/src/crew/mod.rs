@@ -19,6 +19,7 @@ pub mod continuity;
 pub mod counterexamples;
 pub mod decisions;
 mod deliverables;
+mod dispatch_intent;
 pub mod escapes;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;

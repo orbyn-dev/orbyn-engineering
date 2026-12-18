@@ -340,6 +340,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_deliveries",
             "crew_digest_claims",
             "crew_direct_messages",
+            "crew_dispatch_intents",
             "crew_escape_check_tasks",
             "crew_escape_checks",
             "crew_escape_events",
@@ -430,10 +431,10 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
 #[test]
 fn migration_30_is_the_crew_migration_and_numbering_has_no_gap() {
     let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
-    // The reconciled ledger ends with plugins/voice/computer Phase 0 at 141, after the usage/selection stack at
+    // The reconciled ledger ends with plugins/voice/computer Phase 0 at 141 and the Slice C dispatch-intent index at 142, after the usage/selection stack at
     // 134–140 (139 direct-message attachment snapshot, 140 reusable workflows), main's Next-Gen (128–131) and
     // Counterexamples (132–133); 133 depends on Reality at 130.
-    assert_eq!(versions.last(), Some(&141));
+    assert_eq!(versions.last(), Some(&142));
     assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
     assert!(versions.contains(&30) && versions.contains(&31) && versions.contains(&32));
     let sql = migrations::MIGRATIONS
