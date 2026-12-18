@@ -38,10 +38,16 @@ export function UsageBilling({
   const models = engines.flatMap((engine) => engine.models);
   const totals = usageTotals(engines, days, new Date(now));
   const currencies = costByCurrency(models);
-  const localCosts = currencies.flatMap(({ currency, reported, estimated }) => [
+  const localCostEntries = currencies.flatMap(({ currency, reported, estimated }) => [
     ...(reported === null ? [] : [currency + " reported " + formatCost(reported, currency)]),
     ...(estimated === null ? [] : [currency + " estimated " + formatCost(estimated, currency)]),
-  ]).join(" · ") || "No local cost data";
+  ]);
+  const localCosts = localCostEntries.join(" · ") || "Unavailable";
+  const localCostNote = `${localCosts} · from request-level evidence, history and imports`;
+  const localCostHandling =
+    localCostEntries.length > 0
+      ? "A reported charge replaces the estimate for the same request and is never added. Each currency is shown separately."
+      : "No rate card or reported charge in this window; costs read Unavailable and unpriced tokens are never $0.00.";
   const billed = engines.filter((engine) => typeof engine.billed_cents === "number" || engine.billed_read != null);
   const billedCents = billed.reduce((sum, engine) => sum + (engine.billed_cents ?? 0), 0);
   const read = billed.map((engine) => engine.billed_read).find((entry) => entry != null) ?? null;
@@ -66,7 +72,7 @@ export function UsageBilling({
         <ReadingCard
           label="Local measured"
           value={formatCount(totals.tokens)}
-          note={`${localCosts} · from request-level evidence, history and imports`}
+          note={localCostNote}
         />
         <ReadingCard
           label="Account billing"
@@ -82,7 +88,7 @@ export function UsageBilling({
           <tr>
             <td><b>Local measured requests</b></td>
             <td>{localCosts} <small>{formatCount(totals.tokens)} tokens</small></td>
-            <td>From this device, local history and imported devices. Reported charges and estimates may overlap. Each currency is shown separately.</td>
+            <td>From this device, local history and imported devices. {localCostHandling}</td>
           </tr>
           {billed.length > 0 ? (
             billed.map((engine) => {
