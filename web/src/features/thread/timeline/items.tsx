@@ -217,7 +217,7 @@ function Notice({ item }: { item: NoticeItem }) {
   const engines = useWorkspace((state) => state.engines.data);
   const failedEngineId = failedEngineOf(item, thread?.engine);
   const failedEngine = failedEngineId ? engines?.find((entry) => entry.id === failedEngineId) : undefined;
-  const bannerMounted = useSyncExternalStore(subscribeErrorBannerState, () => isErrorBannerMounted(item.key));
+  const bannerMounted = useSyncExternalStore(subscribeErrorBannerState, () => isErrorBannerMounted(threadId, item.key));
   const preparation = item.code === "workspace_preparation_failed" || item.code === "workspace_preparation_unavailable";
   // Preserve the history and provider reason without offering a direct send.
   const sideQuestion = thread?.lifecycle?.relation === "side";

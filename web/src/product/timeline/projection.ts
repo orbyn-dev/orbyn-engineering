@@ -155,6 +155,9 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       fold.toolHeartbeat = null;
       const outcome = outcomeType(event.outcome);
       endRun(outcome === "cancelled" ? "cancelled" : "success");
+      const runKey = wire.run_id ?? "";
+      attribution.runEngineByRun.delete(runKey);
+      attribution.signInByRun.delete(runKey);
       if (outcome === "cancelled") {
         put(fold, { ...base, key: `notice:${wire.seq}`, kind: "notice", tone: "neutral", text: "Stopped", code: "run_stopped" });
       }

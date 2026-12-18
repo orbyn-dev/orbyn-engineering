@@ -104,6 +104,7 @@ describe("Provider error attribution, bundled recovery, and attachment-preservin
 
     render(<ThreadErrorBanner thread={{ ...failed, engine: "deepseek" }} />);
     expect(start).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(deepseekMsg);
     expect(screen.getByText(deepseekMsg)).toBeVisible();
     const settingsBtn = screen.getByRole("button", { name: "Open connection settings" });
     expect(settingsBtn).toBeVisible();
@@ -239,5 +240,25 @@ describe("Provider error attribution, bundled recovery, and attachment-preservin
       "Find out why login sends people back to /home.",
       ["att-net"],
     );
+  });
+
+  it("treats pre-3a legacy sign-in payloads ({ command: null }) on a deepseek thread as bundled recovery", () => {
+    useThreadLogs.setState({
+      logs: {
+        t: applyEvents("t", emptyLog, [
+          ...prompt,
+          wire(8, { type: "CUSTOM", name: "engine.sign_in_required", value: { command: null } }),
+          wire(9, {
+            type: "RUN_ERROR",
+            message: "This engine is not signed in. Sign in through its own CLI, then try again.",
+            code: "engine_failed",
+          }),
+        ]),
+      },
+    });
+    render(<ThreadErrorBanner thread={{ ...failed, engine: "deepseek" }} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(deepseekMsg);
+    expect(screen.getByRole("button", { name: "Open connection settings" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open provider settings" })).toBeNull();
   });
 });

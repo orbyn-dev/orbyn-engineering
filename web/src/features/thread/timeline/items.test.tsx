@@ -198,6 +198,7 @@ it("deduplicates bundled DeepSeek auth errors when Notice and ThreadErrorBanner 
 
   expect(screen.getAllByText(deepseekMsg)).toHaveLength(1);
   expect(screen.getAllByRole("button", { name: "Open connection settings" })).toHaveLength(1);
+  expect(screen.getByRole("alert")).toHaveTextContent(deepseekMsg);
   expect(screen.getByText("Run failed · DeepSeek")).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "Dismiss error" }));
@@ -248,4 +249,35 @@ it("Resend skips <crew-bot-results> wake prompts and resends the human prompt", 
   view(failure);
   await user.click(screen.getByRole("button", { name: "Resend" }));
   expect(run).toHaveBeenCalledExactlyOnceWith("t", "Find out why login sends people back to /home.");
+});
+
+it("scopes error-banner deduplication and dismissal per threadId so same-seq notices across threads do not collide", () => {
+  const logA = applyEvents("t-a", emptyLog, [
+    ...prompt,
+    { ...wire(9, { type: "RUN_ERROR", message: "Thread A failed.", code: "engine_failed" }), thread_id: "t-a" },
+  ]);
+  const logB = applyEvents("t-b", emptyLog, [
+    ...prompt,
+    { ...wire(9, { type: "RUN_ERROR", message: "Thread B failed.", code: "engine_failed" }), thread_id: "t-b" },
+  ]);
+  useThreadLogs.setState({ logs: { "t-a": logA, "t-b": logB } });
+  const failureA = logA.items.findLast((item) => item.kind === "notice")!;
+  const failureB = logB.items.findLast((item) => item.kind === "notice")!;
+  expect(failureA.key).toBe(failureB.key);
+
+  render(
+    <>
+      <TimelineThread value="t-a">
+        <ThreadItemView item={failureA} live={false} />
+      </TimelineThread>
+      <ThreadErrorBanner thread={{ ...failedThread, id: "t-a" }} />
+      <TimelineThread value="t-b">
+        <ThreadItemView item={failureB} live={false} />
+      </TimelineThread>
+    </>,
+  );
+
+  // Thread A's banner is active (Notice collapsed), while Thread B's same-seq Notice stays expanded.
+  expect(screen.getByText("Thread A failed.")).toBeVisible();
+  expect(screen.getByText("Thread B failed.")).toBeVisible();
 });

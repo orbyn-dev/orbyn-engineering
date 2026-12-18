@@ -37,8 +37,12 @@ export function subscribeErrorBannerState(listener: () => void): () => void {
   };
 }
 
-export function isErrorBannerMounted(key: string): boolean {
-  return (activeFailureKeys.get(key) ?? 0) > 0 && !dismissed.has(key);
+const bannerKey = (threadId: string, key: string): string => `${threadId}:${key}`;
+
+export function isErrorBannerMounted(threadId: string | null, key: string): boolean {
+  if (!threadId) return false;
+  const scopedKey = bannerKey(threadId, key);
+  return (activeFailureKeys.get(scopedKey) ?? 0) > 0 && !dismissed.has(scopedKey);
 }
 
 export const BUNDLED_DEEPSEEK_AUTH_MESSAGE =
@@ -74,7 +78,9 @@ export function displayEngineName(engineId: string | null | undefined, engines?:
 }
 
 export function isBundledSignInFailure(failure: NoticeItem, failedEngineId: string | null): boolean {
-  if (failure.signIn) return failure.signIn.bundled;
+  if (failure.signIn) {
+    return failure.signIn.bundled || (!failure.signIn.engine && isBundledEngineId(failedEngineId));
+  }
   if (!isBundledEngineId(failedEngineId)) return false;
   return /isn['’]t connected\. open connection settings|not logged in|not signed in|authentication required|invalid api key|unauthorized|401/i.test(failure.text);
 }
@@ -322,13 +328,14 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   const sessionBusy = Boolean(failure) && !isHistoricalRecord(thread) && (failedEngineId === "codex" || failedEngine?.instance_of === "codex")
     && failure?.code === "engine_failed" && (failure.text.startsWith("Codex session busy: ")
       || /^thread [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} already has an active writer$/i.test(failure.text));
+  const scopedFailureKey = failure ? bannerKey(thread.id, failure.key) : null;
   const busyDismissKey = sessionBusy && failure?.runId ? `${thread.id}:${failure.runId}` : null;
   const claudeHostOwned = Boolean(failure) && isClaudeEngine(failedEngineId ?? thread.engine, failedEngine?.instance_of)
     && (failure?.code === "engine_unavailable" || failure?.code === "engine_host_stopped");
   const preparationOwned = failure?.code === "workspace_preparation_failed" || failure?.code === "workspace_preparation_unavailable";
   const bannerHidden = !failure || (sessionBusy ? Boolean(busyDismissKey && dismissed.has(busyDismissKey))
-    : dismissed.has(failure.key) || claudeHostOwned || preparationOwned);
-  const activeKey = bannerHidden ? null : failure.key;
+    : Boolean(scopedFailureKey && dismissed.has(scopedFailureKey)) || claudeHostOwned || preparationOwned);
+  const activeKey = bannerHidden ? null : scopedFailureKey;
 
   useEffect(() => {
     if (!activeKey) return;
@@ -380,7 +387,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   };
   const showExternalSettings = Boolean(failure.signIn && !copy.bundledSignIn && !failure.signIn.command);
   return (
-    <div className="thread-error">
+    <div className="thread-error" role="alert">
       <CircleAlert size={14} aria-hidden />
       <span>{copy.text}</span>
       {copy.bundledSignIn ? <Button small tone="primary" onClick={() => navigate({ name: "settings", section: "providers" })}>Open connection settings</Button> : null}
@@ -389,7 +396,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
       {!isHistoricalRecord(thread) && prompt && !resend && !refusal ? (
         <Button small tone="quiet" disabled={retrying} icon={<RotateCcw size={12} aria-hidden />} onClick={retry}>Retry</Button>
       ) : null}
-      <IconButton label="Dismiss error" onClick={() => { dismissed.add(failure.key); notifyBannerListeners(); redraw((c) => c + 1); }}>
+      <IconButton label="Dismiss error" onClick={() => { if (scopedFailureKey) dismissed.add(scopedFailureKey); notifyBannerListeners(); redraw((c) => c + 1); }}>
         <X size={14} aria-hidden />
       </IconButton>
     </div>
