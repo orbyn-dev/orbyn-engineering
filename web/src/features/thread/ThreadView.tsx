@@ -32,8 +32,7 @@ import { Composer } from "./composer/Composer";
 import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard";
 import { isDelegatedBotLive } from "./crew/botMapping";
 import { SessionPanel } from "./crew/session/SessionPanel";
-import { KernelView } from "../../product/kernel/contributions";
-import { CHIEF_PLAN_VIEW_ID, ChiefPlanDock } from "./crew/todos/ChiefPlanDock";
+import { ChiefPlanDock } from "./crew/todos/ChiefPlanDock";
 import { CrewQuoteContext, liveBotTarget, quoteToBotAction } from "./crew/direct/quoteContext";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
@@ -384,7 +383,7 @@ export function ThreadView({ id }: { id: string }) {
                 <TerminalAttention threadId={id} onOpen={(target) => void openAttentionTerminal(target)} />
                 <div ref={anchor}>
                   {!record && !hero && !thread.lifecycle?.archived_at ? (
-                    <KernelView id={CHIEF_PLAN_VIEW_ID} fallback={ChiefPlanDock} threadId={id} />
+                    <ChiefPlanDock threadId={id} />
                   ) : null}
                   {record ? (
                     <>
