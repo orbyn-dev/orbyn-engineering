@@ -211,7 +211,7 @@ fn synthetic_scale_matrix() {
     let factory = |_deps: &ServiceAccess<'_>| {
         Ok(SynthService {
             id: 0,
-            deps: Vec::new(),
+            _deps: Vec::new(),
             drops: None,
         })
     };
@@ -319,7 +319,7 @@ fn synthetic_scale_matrix() {
                 RELEASE.wait();
                 Ok(SynthService {
                     id: 0,
-                    deps: Vec::new(),
+                    _deps: Vec::new(),
                     drops: None,
                 })
             },

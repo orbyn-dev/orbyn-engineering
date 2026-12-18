@@ -2,7 +2,7 @@
 //! The matrix and assertions live in `scale.rs`; synthetic plugins exist only in these test files.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -12,7 +12,7 @@ use crate::plugins::kernel::{
 
 pub(crate) struct SynthService {
     pub(crate) id: usize,
-    pub(crate) deps: Vec<Arc<SynthService>>,
+    pub(crate) _deps: Vec<Arc<SynthService>>,
     pub(crate) drops: Option<Arc<Mutex<Vec<usize>>>>,
 }
 
@@ -49,11 +49,6 @@ impl QueryHandler<ScaleQuery> for ScaleHandler {
 pub(crate) enum Fail {
     None,
     At(usize),
-    Block {
-        at: usize,
-        entered: &'static Barrier,
-        release: &'static Barrier,
-    },
 }
 
 /// Synthetic graph: `n` service plugins `scale.plugin.{i}` with dependency edges, plus `scale.root`
@@ -177,21 +172,10 @@ pub(crate) fn build_graph(graph: &Graph, fail: Fail, record_drops: bool) -> Buil
         let failed_once = Arc::clone(&failed_once);
         let factory = move |deps: &ServiceAccess<'_>| {
             count.fetch_add(1, Ordering::SeqCst);
-            match fail {
-                Fail::At(at) if at == index => {
-                    if !failed_once.swap(true, Ordering::SeqCst) {
-                        return Err(format!("injected factory failure at {index}"));
-                    }
-                }
-                Fail::Block {
-                    at,
-                    entered,
-                    release,
-                } if at == index => {
-                    entered.wait();
-                    release.wait();
-                }
-                _ => {}
+            if matches!(fail, Fail::At(at) if at == index)
+                && !failed_once.swap(true, Ordering::SeqCst)
+            {
+                return Err(format!("injected factory failure at {index}"));
             }
             let mut held = Vec::with_capacity(dep_caps.len());
             for cap in &dep_caps {
@@ -200,7 +184,7 @@ pub(crate) fn build_graph(graph: &Graph, fail: Fail, record_drops: bool) -> Buil
             }
             Ok(SynthService {
                 id: index,
-                deps: held,
+                _deps: held,
                 drops: if record_drops {
                     Some(Arc::clone(&drop_log))
                 } else {

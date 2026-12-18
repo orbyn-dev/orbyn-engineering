@@ -211,6 +211,7 @@ impl KernelError {
 }
 
 /// Effective availability of one plugin, separate from authorization for a specific call.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AvailabilityState {
     /// No registered plugin provides the capability.
@@ -233,12 +234,14 @@ pub(crate) enum AvailabilityState {
 
 /// Availability with a short redacted reason. A plugin being registered never grants permission to
 /// call it: the host checks authority before issuing a scope.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Availability {
     pub(crate) state: AvailabilityState,
     pub(crate) reason: Option<String>,
 }
 
+#[cfg(test)]
 impl Availability {
     pub(crate) fn new(state: AvailabilityState, reason: Option<String>) -> Self {
         Self { state, reason }
@@ -282,18 +285,19 @@ impl Outcome {
 
 /// One bounded observation: plugin id, version, query key, scope, duration, outcome and a redacted
 /// cause class. Never a payload, prompt, file path or credential.
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct Observation {
     pub(crate) plugin_id: &'static str,
     pub(crate) plugin_version: &'static str,
     pub(crate) query_key: &'static str,
     pub(crate) scope: ScopeKind,
-    pub(crate) duration_micros: u64,
     pub(crate) outcome: Outcome,
     pub(crate) cause: Option<String>,
 }
 
 /// Inventory row for diagnostics: descriptor and effective availability.
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct KernelPluginReport {
     pub(crate) descriptor: KernelPluginDescriptor,

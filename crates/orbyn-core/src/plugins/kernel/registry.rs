@@ -3,21 +3,25 @@
 //! Activation, cancellation and disposal live in [`super::lifecycle`].
 
 use std::any::Any;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
+#[cfg(test)]
+use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
-use crate::error::CoreError;
-
 use super::access::{InFlight, ServiceAccess, failure_class, refusal_class};
+#[cfg(test)]
+use super::contract::{Availability, AvailabilityState, KernelPluginReport, Observation};
 use super::contract::{
-    Availability, AvailabilityState, BuildResult, Call, CancelToken, KernelError,
-    KernelPluginDescriptor, KernelPluginKind, KernelPluginReport, Observation, Outcome,
+    BuildResult, Call, CancelToken, KernelError, KernelPluginDescriptor, KernelPluginKind, Outcome,
     QueryHandler, ReadQuery, RequestScope, ScopeKind,
 };
 
+#[cfg(test)]
 const OBSERVATION_CAPACITY: usize = 64;
 
 pub(super) type Factory =
@@ -26,11 +30,14 @@ pub(super) type Factory =
 pub(super) struct QueryHandlerBox<Q: ReadQuery>(pub(super) Box<dyn QueryHandler<Q>>);
 
 pub(super) enum Lifecycle {
+    #[cfg(test)]
     Disabled,
     Registered,
     Starting,
     Ready(Arc<dyn Any + Send + Sync>),
-    Failed { cause: String },
+    Failed {
+        cause: String,
+    },
     Stopped,
 }
 
@@ -47,12 +54,14 @@ pub(crate) struct Registry {
     pub(super) records: Vec<PluginRecord>,
     pub(super) capabilities: HashMap<&'static str, usize>,
     pub(super) disposal_order: Vec<usize>,
+    #[cfg(test)]
     observations: Mutex<VecDeque<Observation>>,
     pub(super) active_calls: Mutex<HashMap<u64, CancelToken>>,
     pub(super) next_call: AtomicU64,
     pub(super) closed: AtomicBool,
     pub(super) condvar: Condvar,
     /// Queued waiters per plugin index, test-visible so tests observe real queuing.
+    #[cfg(test)]
     pub(super) waiters: Vec<AtomicUsize>,
 }
 
@@ -62,16 +71,19 @@ impl Registry {
         capabilities: HashMap<&'static str, usize>,
         disposal_order: Vec<usize>,
     ) -> Self {
+        #[cfg(test)]
         let waiters = (0..records.len()).map(|_| AtomicUsize::new(0)).collect();
         Self {
             records,
             capabilities,
             disposal_order,
+            #[cfg(test)]
             observations: Mutex::new(VecDeque::with_capacity(OBSERVATION_CAPACITY)),
             active_calls: Mutex::new(HashMap::new()),
             next_call: AtomicU64::new(0),
             closed: AtomicBool::new(false),
             condvar: Condvar::new(),
+            #[cfg(test)]
             waiters,
         }
     }
@@ -84,16 +96,19 @@ impl Registry {
             records: Vec::new(),
             capabilities: HashMap::new(),
             disposal_order: Vec::new(),
+            #[cfg(test)]
             observations: Mutex::new(VecDeque::new()),
             active_calls: Mutex::new(HashMap::new()),
             next_call: AtomicU64::new(0),
             closed: AtomicBool::new(false),
             condvar: Condvar::new(),
+            #[cfg(test)]
             waiters: Vec::new(),
         }
     }
 
     /// Effective availability of a registered plugin, or `None` when the id is unknown.
+    #[cfg(test)]
     pub(crate) fn plugin_availability(&self, plugin_id: &str) -> Option<Availability> {
         self.records
             .iter()
@@ -103,6 +118,7 @@ impl Registry {
 
     /// Effective availability of the plugin that provides `Q`. A key provided by a service plugin
     /// or by nothing is `Unavailable`: services never satisfy a read query.
+    #[cfg(test)]
     pub(crate) fn read_availability<Q: ReadQuery>(&self) -> Availability {
         match self.capabilities.get(Q::KEY) {
             Some(&index) if self.records[index].kind == KernelPluginKind::Query => {
@@ -113,6 +129,7 @@ impl Registry {
     }
 
     /// Every registration with its effective availability, in registration order.
+    #[cfg(test)]
     pub(crate) fn plugins(&self) -> Vec<KernelPluginReport> {
         self.records
             .iter()
@@ -125,6 +142,7 @@ impl Registry {
     }
 
     /// The most recent observations, oldest first, capped at 64.
+    #[cfg(test)]
     pub(crate) fn observations(&self) -> Vec<Observation> {
         self.observations
             .lock()
@@ -153,7 +171,7 @@ impl Registry {
         reader: &Q::Reader,
         input: Q::Input,
     ) -> std::result::Result<Q::Output, KernelError> {
-        let started = Instant::now();
+        let started = (cfg!(test) || tracing::enabled!(tracing::Level::DEBUG)).then(Instant::now);
         let Some(&index) = self.capabilities.get(Q::KEY) else {
             return Err(KernelError::Unavailable {
                 plugin: Q::KEY,
@@ -243,7 +261,9 @@ impl Registry {
                 cause: "the handler panicked".into(),
             },
             Ok(Ok(value)) => {
-                self.record(record, scope.kind(), started, Outcome::Ok, None);
+                if let Some(started) = started {
+                    self.record(record, scope.kind(), started, Outcome::Ok, None);
+                }
                 return Ok(value);
             }
             Ok(Err(error)) => KernelError::Failed {
@@ -269,6 +289,7 @@ impl Registry {
         self.condvar.notify_all();
     }
 
+    #[cfg(test)]
     fn availability_of(&self, index: usize) -> Availability {
         let record = &self.records[index];
         let state = record
@@ -332,9 +353,12 @@ impl Registry {
         &self,
         record: &PluginRecord,
         scope: ScopeKind,
-        started: Instant,
+        started: Option<Instant>,
         error: &KernelError,
     ) {
+        let Some(started) = started else {
+            return;
+        };
         let (outcome, cause) = match error {
             KernelError::Unavailable { reason, .. } => (Outcome::Unavailable, Some(reason.clone())),
             KernelError::Failed { cause, .. } => (Outcome::Failed, Some(cause.clone())),
@@ -355,15 +379,7 @@ impl Registry {
         cause: Option<String>,
     ) {
         let duration_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-        let observation = Observation {
-            plugin_id: record.descriptor.id,
-            plugin_version: record.descriptor.version,
-            query_key: record.descriptor.provides,
-            scope,
-            duration_micros,
-            outcome,
-            cause,
-        };
+        #[cfg(test)]
         {
             let mut queue = self
                 .observations
@@ -372,16 +388,23 @@ impl Registry {
             if queue.len() == OBSERVATION_CAPACITY {
                 queue.pop_front();
             }
-            queue.push_back(observation.clone());
+            queue.push_back(Observation {
+                plugin_id: record.descriptor.id,
+                plugin_version: record.descriptor.version,
+                query_key: record.descriptor.provides,
+                scope,
+                outcome,
+                cause: cause.clone(),
+            });
         }
         tracing::debug!(
-            plugin = observation.plugin_id,
-            version = observation.plugin_version,
-            query = observation.query_key,
-            scope = observation.scope.as_str(),
-            duration_micros = observation.duration_micros,
-            outcome = observation.outcome.as_str(),
-            cause = observation.cause.as_deref().unwrap_or(""),
+            plugin = record.descriptor.id,
+            version = record.descriptor.version,
+            query = record.descriptor.provides,
+            scope = scope.as_str(),
+            duration_micros,
+            outcome = outcome.as_str(),
+            cause = cause.as_deref().unwrap_or(""),
             "kernel read query"
         );
     }

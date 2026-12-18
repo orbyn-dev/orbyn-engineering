@@ -32,6 +32,7 @@ pub(crate) struct RegistryBuilder {
     // Indexes keep registration linear as the capability count grows (the plain scans were O(N^2)).
     ids: HashMap<&'static str, ()>,
     providers: HashMap<&'static str, &'static str>,
+    #[cfg(test)]
     disabled: Vec<&'static str>,
 }
 
@@ -105,6 +106,7 @@ impl RegistryBuilder {
 
     /// Disables a registered plugin for this Kernel generation. Its dependents are blocked (never
     /// started) while other plugins continue normally. Validated at build.
+    #[cfg(test)]
     pub(crate) fn disable(&mut self, plugin_id: &'static str) {
         self.disabled.push(plugin_id);
     }
@@ -180,7 +182,9 @@ impl RegistryBuilder {
             .map(|plugin| plugin.descriptor.id)
             .collect();
         let order = topological_order(&names, &dependencies)?;
+        #[cfg(test)]
         let mut disabled = vec![false; self.plugins.len()];
+        #[cfg(test)]
         for &id in &self.disabled {
             let Some(index) = names.iter().position(|name| *name == id) else {
                 return Err(format!("cannot disable unknown plugin `{id}`"));
@@ -192,11 +196,14 @@ impl RegistryBuilder {
             .into_iter()
             .enumerate()
             .map(|(index, plugin)| {
+                #[cfg(test)]
                 let state = if disabled[index] {
                     Lifecycle::Disabled
                 } else {
                     Lifecycle::Registered
                 };
+                #[cfg(not(test))]
+                let state = Lifecycle::Registered;
                 PluginRecord {
                     descriptor: plugin.descriptor,
                     build: plugin.build,

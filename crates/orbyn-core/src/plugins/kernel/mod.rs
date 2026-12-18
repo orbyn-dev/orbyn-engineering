@@ -23,7 +23,6 @@
 //! The host consumers (Return Briefing and thread session plan) register into the same API; adding a
 //! further first-party read should not modify the generic dispatch, validation or lifecycle code.
 //! See `docs/kernel-plugins.md` for the developer guide.
-#![allow(dead_code, unused_imports)]
 
 mod access;
 mod builder;
@@ -36,9 +35,10 @@ mod tests;
 
 pub(crate) use access::ServiceAccess;
 pub(crate) use builder::RegistryBuilder;
+#[cfg(test)]
+pub(crate) use contract::{AvailabilityState, Outcome};
 pub(crate) use contract::{
-    Availability, AvailabilityState, BuildResult, Call, CancelToken, HOST_API, KernelError,
-    KernelPluginDescriptor, KernelPluginReport, Observation, Outcome, QueryHandler, ReadQuery,
-    RequestScope, ScopeKind, ServiceKey,
+    BuildResult, Call, CancelToken, HOST_API, KernelError, KernelPluginDescriptor, QueryHandler,
+    ReadQuery, RequestScope, ScopeKind, ServiceKey,
 };
 pub(crate) use registry::Registry;
