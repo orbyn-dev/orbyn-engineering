@@ -17,8 +17,15 @@ const PROJECT_HASH = `#/settings/threads?project=${PROJECT_GROUP}&checkout=${PRO
 let mock: MockApi;
 const rowOf = (title: string) =>
   screen.getByText(title, { selector: ".setting-line-title" }).closest(".setting-line") as HTMLElement;
-const findRowTitle = (title: string) =>
-  screen.findByText(title, { selector: ".setting-line-title" });
+const openOverrides = async (user = userEvent.setup()) => {
+  const toggle = await screen.findByRole("button", { name: "Per-provider overrides" });
+  if (toggle.getAttribute("aria-expanded") !== "true") await user.click(toggle);
+  return toggle;
+};
+const findRowTitle = async (title: string, user = userEvent.setup()) => {
+  await openOverrides(user);
+  return screen.findByText(title, { selector: ".setting-line-title" });
+};
 
 /** Saves the per-engine map the service stores, at the device or for one project. */
 const store = (map: Record<string, string>, project?: string) =>
@@ -42,11 +49,15 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("Settings › Threads › Text generators", () => {
-  it("draws one row per engine with the frame's strings and what Automatic resolves to", async () => {
+  it("draws one row per engine inside Per-provider overrides with the frame's strings and what Automatic resolves to", async () => {
+    const user = userEvent.setup();
     mock.handle("PUT", "/api/preferences", { values: { text_generation_model: "haiku-5-5", disabled_engines: ["kimi"] } });
     render(<TextGenerators />);
     expect(await screen.findByRole("heading", { name: "Text generators" })).toBeVisible();
     expect(screen.getByText("Generates thread titles and commit/PR text. Automatic uses each engine’s small model.")).toBeVisible();
+    const toggle = await screen.findByRole("button", { name: "Per-provider overrides" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle);
 
     const claudeRow = rowOf("Claude Code");
     expect(within(claudeRow).getByText("Haiku 5.5 · from Title model")).toBeVisible();

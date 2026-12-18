@@ -9,9 +9,12 @@ use std::time::SystemTime;
 use serde::Deserialize;
 
 use crate::error::Result;
-use crate::tools::local_skills::{LocalSkills, MAX_SKILL_BYTES};
+use crate::tools::local_skills::{LocalSkills, MAX_SKILL_BYTES as MAX_DEVICE_SKILL_BYTES};
 use crate::tools::skills::parse_frontmatter;
-use crate::tools::skills_refresh::{MAX_LIBRARY_BYTES, MAX_LIBRARY_FILES, MAX_REFERENCED_BYTES};
+use crate::tools::skills_refresh::{
+    MAX_LIBRARY_BYTES, MAX_LIBRARY_FILES, MAX_REFERENCED_BYTES,
+    MAX_SKILL_BYTES as MAX_LIBRARY_SKILL_BYTES,
+};
 use crate::util::sha256_hex;
 
 use super::types::{IndexedSkill, SkillFileDigest, SkillIndex, SkillOmission, SkillOrigin};
@@ -59,14 +62,22 @@ impl ReferenceBudget {
 const MAX_NAME_BYTES: usize = 255;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileStamp {
+    is_dir: bool,
     len: u64,
     modified: Option<SystemTime>,
 }
 
 fn stamp(path: &Path) -> Option<FileStamp> {
     let metadata = std::fs::metadata(path).ok()?;
+    let is_dir = metadata.is_dir();
+    let len = if is_dir {
+        std::fs::read_dir(path).ok()?.filter_map(Result::ok).count() as u64
+    } else {
+        metadata.len()
+    };
     Some(FileStamp {
-        len: metadata.len(),
+        is_dir,
+        len,
         modified: metadata.modified().ok(),
     })
 }
@@ -180,6 +191,26 @@ fn slash_path(path: &Path) -> String {
         .join("/")
 }
 
+fn read_bounded_body(path: &Path, limit: u64) -> std::result::Result<Vec<u8>, &'static str> {
+    let err = |_| "unreadable";
+    let meta = std::fs::symlink_metadata(path).map_err(err)?;
+    if !meta.file_type().is_file() {
+        return Err("unreadable");
+    }
+    if meta.len() > limit {
+        return Err("too_large");
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(err)?
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(err)?;
+    (bytes.len() as u64 <= limit)
+        .then_some(bytes)
+        .ok_or("too_large")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn scan_skill(
     origin: SkillOrigin,
@@ -192,11 +223,12 @@ fn scan_skill(
     budget: &mut ReferenceBudget,
 ) -> std::result::Result<ScannedSkill, &'static str> {
     fingerprint_files.push((skill_file.to_path_buf(), stamp(skill_file)));
-    let bytes = std::fs::read(skill_file).map_err(|_| "unreadable")?;
+    let limit = match origin {
+        SkillOrigin::Library => MAX_LIBRARY_SKILL_BYTES,
+        SkillOrigin::Device => MAX_DEVICE_SKILL_BYTES as u64,
+    };
+    let bytes = read_bounded_body(skill_file, limit)?;
     *body_reads += 1;
-    if origin == SkillOrigin::Device && bytes.len() > MAX_SKILL_BYTES {
-        return Err("too_large");
-    }
     let text = String::from_utf8(bytes).map_err(|_| "not_utf8")?;
     let (parsed_name, description) = parse_frontmatter(&text).ok_or("invalid_frontmatter")?;
     if parsed_name != name {
@@ -246,16 +278,20 @@ fn walk_referenced(
     budget: &mut ReferenceBudget,
 ) {
     let Ok(entries) = std::fs::read_dir(at) else {
+        fingerprint_files.push((at.to_path_buf(), None));
         *omitted += 1;
         return;
     };
+    fingerprint_files.push((at.to_path_buf(), stamp(at)));
     let mut entries: Vec<_> = entries.filter_map(std::result::Result::ok).collect();
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
         let Ok(kind) = entry.file_type() else {
+            *omitted += 1;
             continue;
         };
         if kind.is_symlink() {
+            *omitted += 1;
             continue;
         }
         let path = entry.path();

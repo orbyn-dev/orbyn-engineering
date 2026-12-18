@@ -18,9 +18,9 @@ const PULL_WATCH_TICKS: u32 = 2;
 /// Automatic pull runs every 30 minutes.
 const AUTO_PULL_TICKS: u32 = 30;
 
-const LIMIT_CONTINUATION: &str = "Continue where you left off.";
+pub(crate) const LIMIT_CONTINUATION: &str = "Continue where you left off.";
 /// Automatic continuations after a restart or a limit reset before a thread waits for you.
-const MAX_RESUME_TRIES: i64 = 3;
+pub(crate) const MAX_RESUME_TRIES: i64 = 3;
 
 impl Core {
     pub fn update_thread(&self, id: &str, patch: &UpdateThread, actor: &str) -> Result<Thread> {
@@ -146,35 +146,11 @@ impl Core {
         }
     }
 
-    /// Picks up threads a restart interrupted, unless the setting is off. A thread that
+    /// Picks up threads a restart interrupted, unless the setting is off or the thread is a
+    /// channel-bot child (which pauses with a checkpoint for explicit Continue). A thread that
     /// keeps dying stops after a few tries, and your own message resets the count.
     pub fn continue_interrupted(&self) {
-        for id in &self.recovery.interrupted_threads {
-            if self.recovery.uncertain_threads.contains(id) {
-                tracing::info!(
-                    thread = %id,
-                    "skipping automatic restart continuation for thread with uncertain in-flight tool effects"
-                );
-                continue;
-            }
-            let enabled = self.store.thread(id).ok().is_some_and(|thread| {
-                self.preference("continue_threads_after_update", Some(&thread.project_id))
-                    .is_ok_and(|on| on == serde_json::json!(true))
-            });
-            if !enabled {
-                continue;
-            }
-            if !self
-                .store
-                .take_resume_try(id, MAX_RESUME_TRIES)
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            if let Err(error) = self.runs.admit(id, LIMIT_CONTINUATION, "system:restart") {
-                tracing::debug!(%error, "a thread did not continue after the restart");
-            }
-        }
+        self.reconcile_restart();
     }
 
     /// Runs the periodic rules until `stop` fires.

@@ -24,8 +24,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use orbyn_contracts::{
-    AuthState, EngineCapabilities, EngineFeedbackReceipt, EngineFeedbackRequest, EngineTier,
-    ProviderInstance, SkillDelivery,
+    EngineCapabilities, EngineFeedbackReceipt, EngineFeedbackRequest, EngineTier, ProviderInstance,
+    SkillDelivery,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -34,14 +34,17 @@ use tokio_util::sync::CancellationToken;
 use super::pipes::{spawn_engine_confined, track_worker_tree};
 use super::worker_identity::{with_identity, worker_env};
 use super::{
-    EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, InstanceEnv,
-    ModelCatalog, RunHandle, RunSpec, UpdatePlan,
+    CompactionRoute, EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe,
+    InstanceEnv, ModelCatalog, RunHandle, RunSpec, UpdatePlan, codex_route,
 };
 use crate::agents::console::{ConsoleCommand, ConsoleSpec};
 use crate::agents::engines::maintenance;
 use crate::agents::engines::probe::probe_cli;
 use crate::error::{CoreError, Result};
 use limits::limit_fields;
+use one_shot::parse_login;
+#[cfg(test)]
+use orbyn_contracts::AuthState;
 pub(crate) use protocol::is_invalid_encrypted_content;
 use protocol::{feedback_params, feedback_receipt};
 use runtime::{
@@ -186,6 +189,10 @@ impl EngineDriver for CodexDriver {
 
     fn family(&self) -> String {
         "codex".into()
+    }
+
+    fn compaction_route(&self) -> CompactionRoute {
+        codex_route()
     }
 
     fn instance(&self, instance: &ProviderInstance) -> Option<Arc<dyn EngineDriver>> {
@@ -505,16 +512,6 @@ fn confined_home(spec: &RunSpec, codex_workers_allowed: bool) -> Result<Option<&
         ));
     }
     confinement.codex_home().map(Some)
-}
-
-fn parse_login(status: i32, stdout: &str) -> AuthState {
-    if status == 0 && stdout.to_ascii_lowercase().contains("logged in") {
-        AuthState::LoggedIn
-    } else if status != 0 || stdout.to_ascii_lowercase().contains("not logged in") {
-        AuthState::LoggedOut
-    } else {
-        AuthState::Unknown
-    }
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {

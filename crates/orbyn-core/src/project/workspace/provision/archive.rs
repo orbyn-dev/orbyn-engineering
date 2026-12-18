@@ -184,7 +184,11 @@ pub(super) fn unpack(archive: &Path, into: &Path) -> Result<()> {
         }
         if kind.is_symlink() {
             let target = entry.link_name()?.ok_or_else(damaged)?.into_owned();
-            if !link_stays_inside(into, &path, &target) {
+            if !link_stays_inside(into, &path, &target)
+                || path
+                    .strip_prefix(into)
+                    .is_ok_and(|rel| rel.starts_with("skills"))
+            {
                 return Err(damaged());
             }
             links.push((path, target));

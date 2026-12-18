@@ -1,5 +1,6 @@
 //! Types of the skills index: origin, versioned identity and the snapshot shape.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::tools::local_skills::LocalSkills;
@@ -110,6 +111,11 @@ pub struct SkillIndex {
     /// Valid library names in catalog order, including entries that failed to scan:
     /// a same-named device skill never shadows one of these.
     pub(super) listed_library: Vec<String>,
+    pub(super) listed_library_set: HashSet<String>,
+    /// O(1) name lookup into `entries` (library wins over device).
+    pub(super) by_name: HashMap<String, usize>,
+    /// Precomputed inventory digest for O(1) `inventory_digest()` calls.
+    pub(super) cached_digest: String,
     pub omitted: Vec<SkillOmission>,
     /// Scans started for this store, cumulative.
     pub scans: u64,
@@ -121,22 +127,35 @@ pub struct SkillIndex {
 }
 
 impl SkillIndex {
+    pub(super) fn build_lookups(
+        entries: &[IndexedSkill],
+        listed_library: &[String],
+    ) -> (HashMap<String, usize>, HashSet<String>, String) {
+        let mut by_name: HashMap<String, usize> = HashMap::with_capacity(entries.len());
+        for (idx, entry) in entries.iter().enumerate() {
+            let replace = by_name.get(&entry.name).is_none_or(|&prev| {
+                entry.origin == SkillOrigin::Library && entries[prev].origin != SkillOrigin::Library
+            });
+            if replace {
+                by_name.insert(entry.name.clone(), idx);
+            }
+        }
+        (
+            by_name,
+            listed_library.iter().cloned().collect(),
+            Self::compute_digest(entries),
+        )
+    }
+
     /// The one entry for name: a library entry always wins over a device entry.
     pub fn find(&self, name: &str) -> Option<&IndexedSkill> {
-        self.entries
-            .iter()
-            .find(|entry| entry.origin == SkillOrigin::Library && entry.name == name)
-            .or_else(|| {
-                self.entries
-                    .iter()
-                    .find(|entry| entry.origin == SkillOrigin::Device && entry.name == name)
-            })
+        self.by_name.get(name).map(|&idx| &self.entries[idx])
     }
 
     /// Whether the library catalog currently lists name, even when its files could
     /// not be read in this scan.
     pub fn library_listed(&self, name: &str) -> bool {
-        self.listed_library.iter().any(|listed| listed == name)
+        self.listed_library_set.contains(name)
     }
 
     /// Every library name the catalog lists, in catalog order.
@@ -147,8 +166,12 @@ impl SkillIndex {
     /// A digest of the whole current inventory, for comparing assignments and showing a
     /// revision change once.
     pub fn inventory_digest(&self) -> String {
+        self.cached_digest.clone()
+    }
+
+    fn compute_digest(entries: &[IndexedSkill]) -> String {
         let mut text = String::new();
-        for entry in &self.entries {
+        for entry in entries {
             text.push_str(&entry.identity());
             text.push(':');
             text.push_str(&entry.body_digest);

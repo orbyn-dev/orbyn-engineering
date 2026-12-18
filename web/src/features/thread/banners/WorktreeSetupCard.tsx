@@ -1,5 +1,6 @@
 import { CircleCheck, CircleX, LoaderCircle, Square, SquareTerminal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import "./ThreadBanners.css";
 import { api, listTerminals } from "../api";
 import { followSetup } from "../../../api/setupTopic";
 import type { Thread } from "../../../api/types";
@@ -16,13 +17,17 @@ const live = (setup: ThreadSetup | null | undefined) => setup?.phase === "prepar
 function describe(setup: ThreadSetup): string {
   switch (setup.phase) {
     case "preparing":
-      return `Starting setup: ${setup.name}`;
+      return `Setting up worktree (${setup.name})…`;
     case "running":
-      return setup.blocking ? `Running setup: ${setup.name}. The first turn waits for it.` : `Running setup: ${setup.name}`;
+      return setup.blocking
+        ? `Setting up worktree (${setup.name})… · First turn waits`
+        : `Setting up worktree (${setup.name})…`;
     case "finished":
-      return setup.exit_code === 0 ? `Setup ${setup.name} finished` : `Setup ${setup.name} exited with code ${setup.exit_code ?? "?"}`;
+      return setup.exit_code === 0
+        ? `Worktree setup (${setup.name}) finished`
+        : `Worktree setup (${setup.name}) exited with code ${setup.exit_code ?? "?"}`;
     case "stopped":
-      return `Setup ${setup.name} stopped before it finished`;
+      return `Worktree setup (${setup.name}) stopped`;
   }
 }
 
@@ -84,24 +89,15 @@ export function WorktreeSetupCard({ thread }: { thread: Thread }) {
   const failed = setup.phase === "stopped" || (setup.phase === "finished" && setup.exit_code !== 0);
   const Icon = going ? LoaderCircle : failed ? CircleX : CircleCheck;
   return (
-    <div className={`setup-card${failed ? " failed" : ""}`} role="status" aria-label="Worktree setup">
-      <p className="setup-title">
-        <Icon size={14} aria-hidden className={going ? "spin" : undefined} />
-        Working in a new worktree
-      </p>
-      <p className="setup-kv">
-        <span>Path</span>
-        <b className="mono" title={thread.worktree.path}>
-          {thread.worktree.path}
-        </b>
-      </p>
-      <p className="setup-kv">
-        <span>Branch</span>
-        <b className="mono">{thread.worktree.branch}</b>
-      </p>
-      <div className="setup-kv">
-        <span>Setup</span>
-        <b>{describe(setup)}</b>
+    <div
+      className={`setup-card setup-bar${failed ? " failed" : ""}`}
+      role="status"
+      aria-label="Worktree setup"
+      title={thread.worktree.path}
+    >
+      <Icon size={14} aria-hidden className={going ? "spin" : undefined} />
+      <span className="setup-bar-text">{describe(setup)}</span>
+      <span className="setup-bar-actions">
         {setup.terminal_id ? (
           <Button small tone="quiet" icon={<SquareTerminal size={12} aria-hidden />} onClick={showOutput}>
             Output
@@ -109,10 +105,10 @@ export function WorktreeSetupCard({ thread }: { thread: Thread }) {
         ) : null}
         {setup.cancellable ? (
           <Button small tone="quiet" disabled={cancelling} icon={<Square size={12} aria-hidden />} onClick={cancel}>
-            Cancel setup
+            Cancel
           </Button>
         ) : null}
-      </div>
+      </span>
     </div>
   );
 }

@@ -61,7 +61,7 @@ export function PlanImport({ draft, pinned, onChange }: {
     <div><Button small disabled={reading} onClick={() => picker.current?.click()}>
       {reading ? "Reading file…" : pinned !== undefined ? "Refresh from Markdown…" : "Import Markdown…"}
     </Button></div>
-    <p className="sp-note">Choose a local file to preview a copy. The saved plan never follows file changes automatically.</p>
+    <p className="sp-note">Imports a one-time copy of a local Markdown file.</p>
     {error && <p role="alert">{error}</p>}
     {preview && <section className="sp-stack" aria-label="Markdown preview">
       <strong>{preview.name}</strong>
@@ -76,13 +76,13 @@ export function PlanImport({ draft, pinned, onChange }: {
           <ol>{fork.steps.map((step, i) => <li key={i}>{step.title}
             {step.acceptance && <div className="sp-source">Acceptance check · {step.acceptance}</div>}
             {!!step.depends_on?.length && <p className="sp-note">{dependencyLabel(fork.steps, step)}</p>}</li>)}</ol>
-          <p className="sp-note">All steps start open. Review the draft before attaching it.</p>
+          <p className="sp-note">All steps start open; review before saving.</p>
           <div><Button onClick={() => {
             onChange({ ...fork, steps: freshForkSteps(fork.steps) });
             setPreview(null);
           }}>Use fork with checklist</Button></div>
         </section>}
-        <p className="sp-note">{fork ? "Use file in draft copies only the Markdown." : "Only Markdown changes."} The checklist and constraints stay as written.</p>
+        <p className="sp-note">{fork ? "Use file in draft copies only the Markdown; checklist and constraints stay unchanged." : "Replaces only the Markdown; checklist and constraints stay unchanged."}</p>
         <div><Button onClick={() => {
           onChange({ ...draft, title: draft.title.trim() || planTitle(preview.text) || preview.name.replace(/\.[^.]+$/, ""), markdown: preview.text });
           setPreview(null);

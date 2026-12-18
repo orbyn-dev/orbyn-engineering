@@ -15,3 +15,7 @@
 .limit-group-head + .limit-prow {
   border-top: 0;
 }
+
+.limits > .usage-disclosure { margin-top: 16px; }
+.limits .usage-disclosure-body { gap: 0; padding: 0 13px 4px; }
+.limits .usage-disclosure-body > .limit-prow:first-child { border-top: 0; }

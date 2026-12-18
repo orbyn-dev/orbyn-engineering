@@ -40,9 +40,9 @@ it("answers Check again with the unavailable sentence when the service has no to
   setDevicesApi({ ...createDevicesMock(), tools: async () => { throw new ApiFailure("not_found", "No such route.", 404); } });
   const user = userEvent.setup();
   render(page(2, "android"));
-  expect(await screen.findByText(/Tool checks and setup are not available on this service yet/)).toBeVisible();
+  expect(await screen.findByText(/Tool checks aren’t available on this service yet/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Check again" }));
-  expect(await screen.findByText("Tool checks are not available on this service yet.")).toBeVisible();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Tool checks aren’t available on this service yet.");
   expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 });
 

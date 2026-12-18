@@ -66,9 +66,9 @@ it("eng2-plan-receipt: explains adapter startup without showing the plan or impl
   const list = within(screen.getByRole("list"));
   await user.click(list.getAllByText("Plan receipt")[0]!);
   expect(list.getByText("Attempt 2 · Constraints masked")).toBeVisible();
-  expect(list.getByText(/The adapter started with this plan revision/)).toHaveTextContent("does not confirm model understanding or verification");
+  expect(list.getByText("Sent to engine.")).toBeVisible();
   await user.click(list.getAllByText("Plan receipt")[1]!);
-  expect(list.getByText(/No adapter start is confirmed/)).toBeVisible();
+  expect(list.getByText("Prepared (start not recorded).")).toBeVisible();
   expect(list.getByText("No constraints masked")).toBeVisible();
   expect(document.body).not.toHaveTextContent(/never display this|private-plan-id|run-a/);
   act(() => useWorkspace.setState({ projects: { data: projects.map((project) => ({ ...project, trusted: false })), error: null, loading: false } }));

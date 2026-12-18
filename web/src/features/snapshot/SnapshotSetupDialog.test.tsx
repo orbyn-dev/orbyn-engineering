@@ -18,7 +18,7 @@ vi.mock("./types", async (original) => {
 
 let mock: ReturnType<typeof createSnapshotMock>;
 
-const RESTART_NOTE = "After you allow Screen Recording in System Settings, restart Orbyn. macOS usually needs that before a capture works.";
+const RESTART_NOTE = "Restart Orbyn after enabling in System Settings.";
 
 const view = () => render(<><SnapshotRuntime /><SnapshotSettingsSection /></>);
 
@@ -41,7 +41,7 @@ describe("the setup dialog", () => {
     view();
     await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
     const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
-    expect(within(dialog).getByText("Not granted.")).toBeVisible();
+    expect(within(dialog).getByText("Required to capture windows.")).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Allow Screen Recording" }));
     await waitFor(() => expect(mock.calls).toContainEqual({ command: "snapshot_setup", args: { action: "allow_screen_recording" } }));
     expect(within(dialog).queryByText("Granted")).toBeNull();
@@ -155,9 +155,9 @@ describe("the setup dialog", () => {
     view();
     await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
     const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
-    expect(within(dialog).getByText("Windows asks for no permission for Snap Shot.")).toBeVisible();
+    expect(within(dialog).getByText("No permission required on Windows.")).toBeVisible();
     expect(within(dialog).getByText("Capture border")).toBeVisible();
-    expect(within(dialog).getByText("Unavailable on Windows. Captures carry the image only.")).toBeVisible();
+    expect(within(dialog).getByText("Unavailable on Windows — image only.")).toBeVisible();
     expect(within(dialog).queryByText("Planned")).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.getByRole("switch", { name: "Include accessibility text" })).toBeDisabled();

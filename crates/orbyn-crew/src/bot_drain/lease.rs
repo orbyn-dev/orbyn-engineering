@@ -13,7 +13,7 @@ use orbyn_util::error::{CoreError, Result};
 /// - resolves `.` and `..` segments
 /// - strips glob wildcards (`/**`, `/*`, trailing `*`) so `crates/crew/**` overlaps `crates/crew/profile.rs`
 /// - maps empty / repo-root (`""`, `"."`, `"./"`, `"*"`, `"**"`) to `"."` (repo-wide write lease).
-fn normalize_lease_path(raw: &str) -> String {
+pub fn normalize_lease_path(raw: &str) -> String {
     let mut s = raw.trim().replace('\\', "/");
     // Lowercase Windows drive letter prefix like `C:/...`
     if s.len() >= 2 && s.as_bytes()[0].is_ascii_alphabetic() && s.as_bytes()[1] == b':' {

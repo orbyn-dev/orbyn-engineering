@@ -19,7 +19,7 @@ const MAX_NAME_BYTES: usize = 255;
 
 /// Root instruction files kept in the validated manifest. `AGENTS.md` is required;
 /// the others are included when present, matching the workspace's instruction list.
-const KEPT_ROOT_FILES: &[&str] = &[
+pub(super) const KEPT_ROOT_FILES: &[&str] = &[
     "AGENTS.md",
     "AGENT.md",
     "CLAUDE.md",
@@ -370,7 +370,7 @@ impl TreeWalk<'_> {
 
 /// Validate a staged library tree. Returns the tracked files, their tree digest and the
 /// listed skills. Never follows a symlink.
-pub(super) fn validate_library_tree(root: &Path) -> Result<ValidatedLibrary> {
+pub(crate) fn validate_library_tree(root: &Path) -> Result<ValidatedLibrary> {
     let meta =
         std::fs::symlink_metadata(root).map_err(|_| refused("the staged folder is missing"))?;
     if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
@@ -447,6 +447,7 @@ pub(super) fn validate_library_tree(root: &Path) -> Result<ValidatedLibrary> {
     // Walk the rest of the tree for unsafe names, unlisted folders and escaping links.
     walk.entries += 1;
     walk.walk_root(&root, Path::new(""))?;
+    let closure = super::validate::validate_library_closure(&root, &listed)?;
     walk.files.sort_by(|left, right| left.path.cmp(&right.path));
     let digest = tree_digest(&walk.files);
     Ok(ValidatedLibrary {
@@ -454,6 +455,7 @@ pub(super) fn validate_library_tree(root: &Path) -> Result<ValidatedLibrary> {
         tree_digest: digest,
         skills,
         bytes: walk.bytes,
+        closure,
     })
 }
 

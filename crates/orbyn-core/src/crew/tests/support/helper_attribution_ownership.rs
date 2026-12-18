@@ -242,7 +242,6 @@ async fn confirmed_child_appears_once_under_right_owner_after_reload() {
         "sibling bot must not inherit builder helpers"
     );
 }
-
 #[tokio::test]
 async fn reused_worker_thread_across_attempts_never_leaks_earlier_helpers() {
     let dir = TempDir::new();
@@ -721,6 +720,7 @@ async fn duplicate_and_late_events_are_idempotent_and_unlinked_events_are_ignore
                 native_subagents: NativeSubagentTracker::default(),
                 waiting_approval: false,
                 turn_budget: 20,
+                execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
                 turn_budget_hit: false,

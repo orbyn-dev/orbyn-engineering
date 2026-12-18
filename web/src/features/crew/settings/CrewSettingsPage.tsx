@@ -1,5 +1,4 @@
 import { readProjects } from "../../../lib/async/readProjects";
-import { Lock } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useModelStore } from "../../../product/state/modelStore";
 import { routeHref } from "../../../product/state/route";
@@ -133,7 +132,7 @@ export function CrewSettingsPage() {
   const modeOverridden = hasProjectOverride && scopedProfile?.defaultThreadMode != null;
   const modeScope = selectedProject
     ? `${selectedProject.name} · ${activeDefaultThreadMode === "team" ? "Team" : "Solo"} · ${modeOverridden ? "Project override" : "Inherited"}`
-    : "Applies to projects without a mode override";
+    : undefined;
   const activeTurnLimit =
     hasProjectOverride && scopedProfile?.turnLimit
       ? scopedProfile.turnLimit
@@ -324,7 +323,7 @@ export function CrewSettingsPage() {
           />
         </SettingLine>
 
-        <SettingLine id="crew-auto-setup-new-projects" title="Auto-setup new projects" scope="Applies to all new projects" description="Let Chief of Staff detect installed providers and propose a team when a project isn't set up yet.">
+        <SettingLine id="crew-auto-setup-new-projects" title="Auto-setup new projects" scope={hasProjectOverride ? "Applies to all new projects" : undefined} description="Let Chief of Staff detect installed providers and propose a team when a project isn't set up yet.">
           <div className="crew-switch-wrap">
             <span className="crew-switch-label">{global.autoSetupProjects ? "On" : "Off"}</span>
             <ToggleSwitch
@@ -336,7 +335,7 @@ export function CrewSettingsPage() {
           </div>
         </SettingLine>
 
-        <SettingLine id="crew-bot-face-animations" title="Bot face animations" scope="Applies to all projects" description="Always respects your system Reduced Motion setting.">
+        <SettingLine id="crew-bot-face-animations" title="Bot face animations" scope={hasProjectOverride ? "Applies to all projects" : undefined} description="Always respects your system Reduced Motion setting.">
           <CrewSegmented<BotAnimMode>
             label="Bot face animations"
             value={global.botAnimations}
@@ -349,7 +348,7 @@ export function CrewSettingsPage() {
           id="crew-default-bot-face-style"
           layout="stacked"
           title="Default bot face style"
-          scope="Applies to all projects"
+          scope={hasProjectOverride ? "Applies to all projects" : undefined}
           description="Applied to new bots and default-style faces. Customize individual bots below."
         >
           <FaceStylePicker
@@ -433,7 +432,7 @@ export function CrewSettingsPage() {
                       <StatusPill tone="waiting" label="Needs re-check" />
                     </div>
                     <div className="crew-project-cta">
-                      <LinkButton small href={setupHref}>Re-probe</LinkButton>
+                      <LinkButton small href={setupHref}>Re-scan</LinkButton>
                     </div>
                   </div>
                 );
@@ -491,7 +490,7 @@ export function CrewSettingsPage() {
         )}
       </section>
 
-      <CrewAdvancedGroup id="crew-advanced" label="Advanced" summary="Concurrency, turn limits, worktree cleanup, and delegation depth">
+      <CrewAdvancedGroup id="crew-advanced" label="Advanced" summary="Concurrency, turn limits, and worktree cleanup">
         <div className="crew-basics-list">
           <SettingLine id="crew-max-parallel-bots" title="Max parallel bots" description="How many bots can work at the same time in one repository.">
             <div className="crew-stepper" role="group" aria-label="Max parallel bots">
@@ -525,13 +524,6 @@ export function CrewSettingsPage() {
                 else setGlobal({ worktreeCleanup: next });
               }}
             />
-          </SettingLine>
-
-          <SettingLine id="crew-sub-bot-delegation" title="Sub-bot delegation" description="Workers finish their assigned slice and never spawn nested teams.">
-            <span className="crew-lock-badge">
-              <Lock size={12} aria-hidden />
-              <span>1 level (Chief of Staff only)</span>
-            </span>
           </SettingLine>
         </div>
       </CrewAdvancedGroup>

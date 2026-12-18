@@ -429,3 +429,56 @@ async fn compact_gates_acp_commands_and_kiro_extension() {
         "{calls:?}"
     );
 }
+
+#[tokio::test]
+async fn static_unsupported_acp_route_fails_before_dispatch() {
+    use crate::agents::context_recovery::{CompactionOwner, UNSUPPORTED_COMPACT_MESSAGE};
+    use crate::agents::driver::{EngineDriver, RunKind, RunSpec};
+    use crate::agents::engines::known::known_engine;
+    use orbyn_contracts::PermissionMode;
+    use std::collections::BTreeMap;
+
+    let known = known_engine("fx").unwrap();
+    let mut custom = known.as_custom();
+    custom.id = "fx-static-route-test".into();
+    let driver = AcpDriver::known(custom, known);
+    let route = driver.compaction_route();
+    assert_eq!(route.owner, CompactionOwner::Unsupported);
+    assert!(route.refuses_compact());
+
+    let cwd = std::path::PathBuf::from("/nonexistent/order3-slice1");
+    let spec = RunSpec {
+        run_id: "run".into(),
+        thread_id: "thread".into(),
+        cwd: cwd.clone(),
+        checkout: cwd.clone(),
+        library: cwd.clone(),
+        local_skills: None,
+        prompt: "SYSTEM CONTEXT\n\n/compact".into(),
+        user_prompt: "/compact".into(),
+        context: "SYSTEM CONTEXT".into(),
+        kind: RunKind::Compact,
+        mode: PermissionMode::NoApprovals,
+        model: None,
+        effort: None,
+        options: BTreeMap::new(),
+        resume: None,
+        mcp_url: None,
+        server_url: None,
+        run_dir: cwd.join("run"),
+        confine: None,
+        crew_task: None,
+        result_schema: None,
+        attachments: Vec::new(),
+    };
+    let (events, _receiver) = tokio::sync::mpsc::channel(4);
+    let error = driver
+        .start_run(spec, events)
+        .await
+        .err()
+        .expect("statically unsupported route must not start");
+    assert!(
+        matches!(error, crate::error::CoreError::Unsupported(ref message) if message == UNSUPPORTED_COMPACT_MESSAGE),
+        "{error:?}"
+    );
+}

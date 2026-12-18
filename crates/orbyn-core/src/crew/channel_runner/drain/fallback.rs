@@ -5,6 +5,9 @@ use orbyn_contracts::{
 };
 
 use super::{Core, resolve_explicit_model};
+use crate::agents::context_recovery::{
+    RecoveryCode, RecoveryExtras, current_generation, drops_compaction_capability, write_recovery,
+};
 use crate::crew::continuity::{InterruptionContext, TargetCapabilities};
 
 impl Core {
@@ -57,6 +60,10 @@ impl Core {
             .iter()
             .find(|s| s.id == provider)
             .ok_or_else(blocked)?;
+        // Q5: an authorized fallback may not silently drop native/host compaction capability.
+        // Refuse a target that routes Unsupported when the source route can compact, and leave a
+        // closed recovery record on the parent thread instead of switching.
+        let source_route = self.recovery_route_for(provider);
         let mut available = Vec::new();
         for target in &policy.ordered_targets {
             let Some(status) = statuses.iter().find(|s| s.id == target.provider) else {
@@ -93,6 +100,27 @@ impl Core {
             {
                 continue;
             }
+            let target_route = self.recovery_route_for(&target.provider);
+            if drops_compaction_capability(&source_route, &target_route) {
+                if let Ok(thread) = self.store.thread(&item.thread_id) {
+                    let generation = current_generation(&self.store, &thread.id, None);
+                    if let Err(error) = write_recovery(
+                        &self.store,
+                        &thread,
+                        None,
+                        &target_route,
+                        &generation,
+                        RecoveryCode::UnsupportedRoute,
+                        &RecoveryExtras {
+                            skip_owner_selected: true,
+                            ..Default::default()
+                        },
+                    ) {
+                        tracing::warn!(%error, "could not record a refused fallback route");
+                    }
+                }
+                continue;
+            }
             available.push(TargetCapabilities {
                 provider: target.provider.clone(),
                 model: target.model.clone(),
@@ -105,7 +133,8 @@ impl Core {
                 project_id: project.into(),
                 bot_id: bot.id.clone(),
                 run_id: None,
-                thread_id: None,
+                // Link the fallback audit to the parent conversation whose item switched.
+                thread_id: Some(item.thread_id.clone()),
                 replay_safety: ReplaySafetyClass::BeforeAccept,
                 turn_acted: false,
                 interruption_reason: Some(hold.reason),

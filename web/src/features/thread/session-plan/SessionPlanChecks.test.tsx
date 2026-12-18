@@ -40,7 +40,7 @@ it("requires a nonblank note for a checked requirement and keeps notes private i
   expect(screen.getByText("Reviewed locally")).not.toBeVisible();
   await user.click(screen.getByLabelText("Step details for Inspect CSV"));
   expect(screen.getByText("Reviewed locally")).toBeVisible();
-  expect(screen.getByText(/doesn’t prove verification/)).toBeVisible();
+  expect(screen.getByText("Private note for this session only.")).toBeVisible();
 });
 
 it("requires explicit reopen or fresh evidence after a requirement changes", async () => {

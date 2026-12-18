@@ -3,9 +3,10 @@
 //! unresolved blockers, decisions needing attention, discovered regressions,
 //! paused checkpoints, and recommended next actions from durable local state.
 //!
-//! `kernel` registers the snapshot-provider service and the typed `crew.briefing.read.v1` query;
+//! `kernel` registers the typed `crew.briefing.read.v1` query;
 //! `read` holds the pure snapshot/aggregation; the original end-to-end implementation below stays
-//! intact as the independent fallback selected by `CoreConfig::kernel_reads`.
+//! intact as the independent fallback (the compiled default selects the registered query;
+//! `ORBYN_KERNEL_READS=legacy` restores the original path).
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -16,7 +17,6 @@ use orbyn_contracts::{
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::plugins::kernel::{KernelError, RequestScope};
 use crate::util::now;
 
 pub(crate) mod kernel;
@@ -52,31 +52,14 @@ impl Core {
         if !owner.trusted {
             return Err(CoreError::FolderUntrusted);
         }
-        let reader = kernel::BriefingReader::for_project(self.store.clone(), project_id.to_owned());
-        let scope = RequestScope::project(project_id)?;
+        let reader = kernel::BriefingReader::for_project(&self.store, project_id)?;
         let input = kernel::BriefingInput {
             generated_at: now(),
         };
-        match self
-            .kernel
-            .invoke::<kernel::BriefingQuery>(&scope, &reader, input)
-        {
-            Ok(briefing) => Ok(briefing),
-            Err(KernelError::Refused(error)) => Err(error),
-            Err(error) => {
-                debug_assert!(error.may_fall_back());
-                // Warn once per process so a sticky failure is visible without flooding logs; shutdown
-                // cancellations also land here and repeat on every request until the process exits.
-                static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
-                FALLBACK_WARNED.call_once(|| {
-                    tracing::warn!(
-                        plugin = error.plugin(),
-                        "the registered briefing read is unavailable; falling back to the original implementation (later fallbacks are not logged)"
-                    );
-                });
-                self.crew_return_briefing_original(project_id)
-            }
-        }
+        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
+        self.invoke_or_original::<kernel::BriefingQuery>(reader, input, &FALLBACK_WARNED, || {
+            self.crew_return_briefing_original(project_id)
+        })
     }
 
     /// The original end-to-end Return Briefing implementation, kept as the independent fallback

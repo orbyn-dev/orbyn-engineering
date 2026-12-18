@@ -2,7 +2,7 @@ import type { usePullChecks } from "./usePullChecks";
 import { allows, PullHost, scopedHost } from "./pullHost";
 import { ProviderNotice } from "./ProviderNotice";
 import { Check, CircleDashed, ExternalLink, Pencil, Plus, X } from "lucide-react";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { PullCheck, PullRequest, PullRequestDetail } from "../../../api/types";
 import { topics } from "../../../lib/dataRefresh";
 import { pullChanged } from "../model/pullTopics";
@@ -312,16 +312,19 @@ export function People({
 export function Description({
   detail,
   projectId,
+  heading,
   onSave,
 }: {
   detail: PullRequestDetail;
   projectId: string;
+  heading?: ReactNode;
   onSave(body: string): Promise<void>;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   if (draft !== null) {
     return (
       <div className="pull-section">
+        {heading ? <div className="pull-summary-header">{heading}</div> : null}
         <textarea aria-label="Description" rows={6} value={draft} onChange={(event) => setDraft(event.target.value)} />
         <div className="pull-form-actions">
           <Button small onClick={() => setDraft(null)}>
@@ -334,12 +337,26 @@ export function Description({
       </div>
     );
   }
+  const edit = (
+    <IconButton label="Edit description" onClick={() => setDraft(detail.body)}>
+      <Pencil size={14} aria-hidden />
+    </IconButton>
+  );
+  if (heading !== undefined) {
+    return (
+      <>
+        <div className="pull-summary-header">
+          {heading}
+          {edit}
+        </div>
+        {detail.body ? <Markdown text={detail.body} projectId={projectId} /> : <p className="muted">No description provided.</p>}
+      </>
+    );
+  }
   return (
     <>
       {detail.body ? <Markdown text={detail.body} projectId={projectId} /> : <p className="muted">No description provided.</p>}
-      <IconButton label="Edit description" onClick={() => setDraft(detail.body)}>
-        <Pencil size={14} aria-hidden />
-      </IconButton>
+      {edit}
     </>
   );
 }

@@ -283,7 +283,7 @@ it("draws the Planned note on step 3 when the service has no agent-access route"
 it("says the setup is Planned and keeps Continue shut when the service has no tool route either", async () => {
   setDevicesApi({ ...devices, tools: async () => { throw new ApiFailure("not_found", "No such route.", 404); } });
   render(page(2, "android"));
-  expect(await screen.findByText(/Tool checks and setup are not available on this service yet/)).toBeVisible();
+  expect(await screen.findByText(/Tool checks aren’t available on this service yet/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 });
 
@@ -296,7 +296,7 @@ it("takes the platform's tool rows from the service when the Planned client answ
   expect(within(list).getByText("adb")).toBeVisible();
   expect(within(list).getByText("emulator")).toBeVisible();
   expect(within(list).queryByText("xcrun")).toBeNull();
-  expect(screen.queryByText(/Tool checks and setup are not available on this service yet/)).toBeNull();
+  expect(screen.queryByText(/Tool checks aren’t available on this service yet/)).toBeNull();
   const next = screen.getByRole("button", { name: "Continue" });
   await waitFor(() => expect(next).toBeEnabled());
   await user.click(next);
@@ -361,7 +361,7 @@ it("says tool versions are Planned without drawing rows when the service has no 
   setDevicesApi(null);
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { code: "not_found", message: "Not found." } }), { status: 404, headers: { "content-type": "application/json" } })));
   render(<ToolVersions onBack={() => {}} />);
-  expect(await screen.findByText(/Tool versions are not available on this service yet/)).toBeVisible();
+  expect(await screen.findByText(/Tool versions aren’t available on this service yet/)).toBeVisible();
   expect(screen.queryByRole("list", { name: "Tool versions" })).toBeNull();
   expect(screen.getByRole("button", { name: "Check now" })).toBeDisabled();
 });
@@ -383,7 +383,7 @@ it("draws the installed versions the service reports, with no comparison or upda
   expect(screen.queryByText(/Update available/)).toBeNull();
   expect(screen.queryByText(/latest/i)).toBeNull();
   expect(screen.queryByText(/tested with/)).toBeNull();
-  expect(screen.queryByText(/Tool versions are not available/)).toBeNull();
+  expect(screen.queryByText(/Tool versions aren’t available/)).toBeNull();
   expect(screen.getByText(/^Checked \d\d:\d\d$/)).toBeVisible();
   expect(reads).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole("button", { name: "Check again" }));

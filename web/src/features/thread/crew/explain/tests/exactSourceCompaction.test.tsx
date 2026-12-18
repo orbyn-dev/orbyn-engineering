@@ -44,10 +44,6 @@ describe("Synthetic-exact compaction payload matrix (#3574)", () => {
     expect(card).not.toHaveAttribute("data-engine");
     expect(within(card).getByText("Conversation compacted · 120,000 → 4,500 tokens")).toBeInTheDocument();
     expect(within(card).getByText("Affected history items: Not reported by this provider.")).toBeInTheDocument();
-    expect(within(card).getByText(/Claude's compact boundary reports before\/after tokens and kept-message UUIDs but no covered count/)).toBeInTheDocument();
-    expect(within(card).getByText(/Codex's contextCompaction item carries no count or before\/after tokens/)).toBeInTheDocument();
-    expect(within(card).getByText(/ACP, Antigravity and other agents send no covered count/)).toBeInTheDocument();
-    expect(within(card).getByText(/Before\/after tokens appear only when the provider sends them; unavailable is never shown as 0/)).toBeInTheDocument();
     expect(within(card).queryByText("Covered tokens")).toBeNull();
     expect(within(card).queryByText(/covered tokens/i)).toBeNull();
   });
@@ -81,10 +77,8 @@ describe("Synthetic-exact compaction payload matrix (#3574)", () => {
     expect(within(card).getByText("Covered tokens")).toBeInTheDocument();
     expect(within(card).getAllByText("Unavailable")).toHaveLength(2);
     const usage = card.querySelector("[data-summarize-usage]") as HTMLElement;
-    expect(usage).toHaveTextContent("Summarize call: 1,020 tokens · $0.0042 — the summarize call's own usage, not covered history or a saving.");
+    expect(usage).toHaveTextContent("Summarize call: 1,020 tokens · $0.0042");
     expect(usage).toHaveAttribute("title", "Summarize model: opencode/big-pickle");
-    expect(within(card).getByText(/OpenCode reports no covered item\/token counts/)).toBeInTheDocument();
-    expect(within(card).getByText(/never shown as covered counts or savings/)).toBeInTheDocument();
     expect(within(card).queryByText(/2,440|18,100|10,420/)).toBeNull();
     cleanup();
   });
@@ -121,7 +115,7 @@ describe("Synthetic-exact compaction payload matrix (#3574)", () => {
     expect(within(card).getByText("exact · DSH local session log")).toBeInTheDocument();
     expect(within(card).getByText("~4,210 tokens")).toBeInTheDocument();
     expect(within(card).getByText("estimated from DSH shadow price · not provider-reported; not a saving")).toBeInTheDocument();
-    expect(within(card).getByText(/not forwarded over ACP/)).toBeInTheDocument();
+    expect(within(card).getByText("Counts read from local session log; covered tokens are estimated.")).toBeInTheDocument();
     cleanup();
 
     const prunePanel = await openCompaction([
@@ -133,7 +127,7 @@ describe("Synthetic-exact compaction payload matrix (#3574)", () => {
     expect(within(pruneCard).getByText("DeepSeek · Automatic · checkpoint 10:50 · tool results pruned · DSH local session log")).toBeInTheDocument();
     expect(within(pruneCard).getByText("~210 tokens")).toBeInTheDocument();
     expect(within(pruneCard).queryByText("Checkpoint summary")).toBeNull();
-    expect(within(pruneCard).getByText(/Tool results were pruned; no summary text was copied\./)).toBeInTheDocument();
+    expect(within(pruneCard).getByText("Tool results pruned; counts read from local session log.")).toBeInTheDocument();
     cleanup();
   });
 
@@ -148,7 +142,6 @@ describe("Synthetic-exact compaction payload matrix (#3574)", () => {
     expect(within(card).getByText("3 history items")).toBeInTheDocument();
     expect(within(card).queryByText("Covered tokens")).toBeNull();
     expect(within(card).queryByText(/8,806/)).toBeNull();
-    expect(within(card).getByText(/replay fixture fields are not live telemetry/)).toBeInTheDocument();
     cleanup();
   });
 });

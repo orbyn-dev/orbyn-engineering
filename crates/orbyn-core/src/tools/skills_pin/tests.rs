@@ -573,3 +573,27 @@ async fn skill_search_pages_the_bounded_catalog_and_stays_within_the_attempt_pin
     let later_b = search(&f.core, &token_b, json!({"query": "late-skill"})).await;
     assert_eq!(later_b["total"].as_u64(), Some(1), "{later_b}");
 }
+
+#[tokio::test]
+async fn missing_helper_runtime_isolates_to_the_affected_pinned_skill() {
+    let f = fixture().await;
+    let body = "---\nname: sibling\ndescription: \"Sibling\"\n---\n";
+    add_library_skill(&f.lib_root, "sibling", "Engineering practice", body);
+    let scripts = f.lib_root.join("skills/how/scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join("check.py"), "print('ok')\n").unwrap();
+    let (_thread, run) = thread_and_run(&f, None).await;
+    let allowed = allowed_for(&f, None);
+    let empty = Some(std::ffi::OsStr::new(""));
+    f.core
+        .skills
+        .pin_with_path(&run.id, &allowed, empty)
+        .unwrap();
+    let pin = f.core.skills.pinned(&run.id).unwrap();
+    let (how, sib) = (pin.get("how").unwrap(), pin.get("sibling").unwrap());
+    assert_eq!(how.readiness.status, SkillReadinessStatus::RuntimeMissing);
+    assert_eq!(how.readiness.missing_runtimes, vec!["python3"]);
+    assert_eq!(sib.readiness.status, SkillReadinessStatus::Ready);
+    let s = pin.readiness_summary();
+    assert_eq!((s.runtime_missing, s.ready), (1, s.total - 1));
+}
