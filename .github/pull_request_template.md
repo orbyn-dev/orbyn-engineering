@@ -25,16 +25,20 @@ Frames built:
 
 ## Before / After (UI/UX)
 
-**UI/UX changes require embedded screenshots of the running app.** Descriptions and links alone do not count.
+**Keep visible changes in Draft until both screenshots render here.**
+Paste or drop sanitized running-app captures into the PR editor. Automatic previews are disabled.
+Put measurements below the images. Local paths, design links and text cannot replace either image.
 
 <!-- Desktop and Web/PWA: replace each cell with the full image markup GitHub generates when
 you paste or drop a screenshot. Use one row per changed screen or state. Match window size,
-theme and sample data. For a new screen, show the previous entry point. Check Preview.
+theme and sample data. For a new screen, show the previous entry point. Check Preview, then reopen the saved PR.
 Only for a PR with no visible changes, replace this section’s contents with "n/a (no UI changes)". -->
 
 | Before | After |
 | :---: | :---: |
-| Paste base screenshot here | Paste PR screenshot here |
+| Base app screenshot required | Changed app screenshot required |
+
+<!-- If upload fails, keep the draft and describe the blocker here. -->
 
 ## Testing
 
@@ -59,7 +63,7 @@ workflow is disabled on GitHub. Tick "Written by hand", or fill every line from 
 
 ## Checklist
 
-- [ ] Every UI/UX change has visible before and after screenshots in the PR preview, or this PR has no visible changes.
+- [ ] I reopened the saved PR and saw both images in every row, or this change has no visible effect.
 - [ ] Works on Windows and macOS (and Linux for `orbynd` / `orbyn-confine` changes)
 - [ ] `web/src/generated` with any contract change; `docs/architecture.md` with any rule change
 - [ ] No copied source, secrets, credentials or personal data; no AI attribution in commits, title or branch
