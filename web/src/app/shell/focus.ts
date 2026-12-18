@@ -154,6 +154,9 @@ export function useRouteFocus(
     first.current = false;
     owed.current = false;
     (target ?? root).focus({ preventScroll: true });
-    root.scrollTop = 0;
+    const preserveInboxScroll =
+      (routeKey === "#/crew/inbox" || routeKey.startsWith("#/crew/inbox?")) &&
+      root.hasAttribute("data-inbox-scroll-restored");
+    if (!preserveInboxScroll) root.scrollTop = 0;
   }, [routeKey, routeName, ready, main, coveredKey]);
 }

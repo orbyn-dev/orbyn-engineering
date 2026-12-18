@@ -1,7 +1,8 @@
 /* Settings → Providers area content: tables, index rows, accounts, stats, config radio, shared cards and the narrow reflow. Imported with providerWorkspace.css from ProviderWorkspace.tsx. */
 .pw-table-wrap {
   overflow-x: auto;
-  margin: 0 -2px;
+  max-width: 100%;
+  margin: 0;
 }
 .pw-table {
   width: 100%;
@@ -45,7 +46,7 @@
   overflow-wrap: anywhere;
 }
 .pw-row-provider {
-  min-width: 190px;
+  min-width: 132px;
 }
 .pw-row-open,
 .pw-row-static {
@@ -472,23 +473,21 @@
   gap: 6px;
 }
 
-/* The index table keeps its version, account and default-model columns readable before it scrolls. */
+/* The index table keeps its columns readable and fits within 1280px without clipping IN USE. */
+.pw-table[aria-label="Providers"] :is(th[scope="col"], td, th[scope="row"]),
+.pw-table[aria-label="Other providers"] :is(th[scope="col"], td, th[scope="row"]) { padding-inline: 6px; }
+.pw-table[aria-label="Providers"] :is(th[scope="col"], td, th[scope="row"]):first-child,
+.pw-table[aria-label="Other providers"] :is(th[scope="col"], td, th[scope="row"]):first-child { padding-left: 0; }
+.pw-table[aria-label="Providers"] :is(th[scope="col"], td, th[scope="row"]):last-child,
+.pw-table[aria-label="Other providers"] :is(th[scope="col"], td, th[scope="row"]):last-child { padding-right: 0; }
 .pw-table[aria-label="Providers"] td:nth-child(2),
-.pw-table[aria-label="Other providers"] td:nth-child(2) {
-  white-space: nowrap;
-}
+.pw-table[aria-label="Other providers"] td:nth-child(2) { white-space: nowrap; }
 .pw-table[aria-label="Providers"] td:nth-child(4),
-.pw-table[aria-label="Other providers"] td:nth-child(4) {
-  min-width: 150px;
-}
+.pw-table[aria-label="Other providers"] td:nth-child(4) { min-width: 108px; }
 .pw-table[aria-label="Providers"] td:nth-child(5),
-.pw-table[aria-label="Other providers"] td:nth-child(5) {
-  min-width: 140px;
-}
+.pw-table[aria-label="Other providers"] td:nth-child(5) { min-width: 108px; }
 .pw-table[aria-label="Providers"] td:nth-child(6),
-.pw-table[aria-label="Other providers"] td:nth-child(6) {
-  width: 64px;
-}
+.pw-table[aria-label="Other providers"] td:nth-child(6) { width: 56px; white-space: nowrap; }
 
 
 .pw-link-button {
