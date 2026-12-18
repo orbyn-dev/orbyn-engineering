@@ -1,4 +1,8 @@
 import { useState } from "react";
+import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
+import { useUi } from "../../../../product/state/ui";
+import { newClientMessageId } from "../direct/directModel";
+import { postDirectBotMessage } from "./sessionViewApi";
 import { todoSummary } from "../todos/ToDoDock";
 import {
   checkpointDetailLines,
@@ -10,6 +14,7 @@ import {
 import { planRecoveryDetailLines, planRecoveryRowLine } from "./sessionNotices";
 import { durableProgressCopy } from "./progress/sessionProgress";
 import { SessionStatsGrid } from "./progress/SessionStatsGrid";
+import { WorkerRunDetail } from "./progress/WorkerRunDetail";
 import { RestoreContextAction } from "../restoreContext/RestoreContextAction";
 import { digestPrefix, restoreBytesText, restoreStateLine, restoreSummaryOf } from "../restoreContext/restoreContext";
 import type { WorkerRow } from "./sessionRows";
@@ -54,6 +59,8 @@ export function WorkerSection({
   threadId = null,
   trusted = false,
   onRefresh,
+  policy = null,
+  projectId = null,
 }: {
   rows: readonly WorkerRow[];
   onOpenBot: (botId: string) => void;
@@ -61,10 +68,31 @@ export function WorkerSection({
   threadId?: string | null;
   trusted?: boolean;
   onRefresh?: () => void;
+  /** P0 A thread policy; a worker's launch policy wins when it is present. */
+  policy?: CrewPolicyRead | null;
+  projectId?: string | null;
 }) {
   const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [continuingId, setContinuingId] = useState<string | null>(null);
   const focused = rows.find((row) => row.worker.bot_id === focusedId) ?? null;
   const restoreDetail = focused ? restoreSummaryOf(focused.worker) : null;
+  const continueWorker = (row: WorkerRow) => {
+    const botId = row.worker.bot_id;
+    if (!threadId || !projectId || !row.worker.worker_thread_id || continuingId !== null) return;
+    setContinuingId(botId);
+    void postDirectBotMessage(threadId, botId, {
+      project_id: projectId,
+      client_message_id: newClientMessageId(),
+      text: "",
+      action: "continue",
+    })
+      .then((res) => {
+        if (res.message.status === "declined") useUi.getState().pushToast(res.message.reason ?? "Continue was declined.");
+        onRefresh?.();
+      })
+      .catch(() => useUi.getState().pushToast("Couldn’t continue " + row.name + ". Try again."))
+      .finally(() => setContinuingId(null));
+  };
   return (
     <>
       <div className="crew-sp-rows" role="list" aria-label="Workers">
@@ -148,6 +176,12 @@ export function WorkerSection({
                 ? "Not verified for the current candidate"
                 : "Verification unknown for this worker"}
           </small>
+          <WorkerRunDetail
+            row={focused}
+            sessionPolicy={policy}
+            onContinue={() => continueWorker(focused)}
+            continuing={continuingId === focused.worker.bot_id}
+          />
           <WorkerProgressStats row={focused} />
           <small>
             {focused.lastKnownAt

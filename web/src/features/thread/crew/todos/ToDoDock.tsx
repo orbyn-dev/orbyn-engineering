@@ -50,10 +50,13 @@ export function ToDoDock({
   steps,
   title = "To-dos",
   actions,
+  runStatus,
 }: {
   steps: readonly TodoStep[];
   title?: string;
   actions?: ReactNode;
+  /** Pass 642: run-state line/details for the dock (collapsed vs expanded); omitted for the Chief plan. */
+  runStatus?: (expanded: boolean) => ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [openDetails, setOpenDetails] = useState<ReadonlySet<string>>(() => new Set());
@@ -94,6 +97,7 @@ export function ToDoDock({
         </button>
         {actions}
       </div>
+      {runStatus ? runStatus(expanded) : null}
       {expanded ? (
         <ul id={listId} className="crew-todo-list" aria-label={title + " in source order"}>
           {steps.map((step, index) => {

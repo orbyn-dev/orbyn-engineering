@@ -60,6 +60,12 @@ describe("Order 5 S2 direct stopped labels", () => {
     expect(screen.queryByRole("status", { name: "Stopped bot" })).toBeNull();
   });
 
+
+  it("does not show the stopped-bot notice for a paused-at-turn-budget worker", () => {
+    render(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Paused" stopCode="turn_budget" policy={continuous()} />);
+    expect(screen.queryByRole("status", { name: "Stopped bot" })).toBeNull();
+  });
+
   it("shows Failed with its danger heading only for a failed stop", () => {
     render(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Failed" stopCode="failed" policy={continuous()} />);
     const note = screen.getByRole("status", { name: "Stopped bot" });

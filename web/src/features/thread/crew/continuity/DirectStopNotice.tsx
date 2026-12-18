@@ -25,7 +25,9 @@ export function DirectStopNotice({
 }) {
   const live = useLiveHumanStop(threadId, botId);
   const label = stopLabelOf(stopCode ?? null, { statusLabel, liveHumanStop: live });
-  const observed = live || stopCode != null || /^Stopped|^Failed/.test(statusLabel);
+  // turn_budget is a paused-at-budget run state (RunStateCard/todos), not a stopped bot; only an
+  // observed human stop, a non-budget closed stop code, or an exact legacy stop/fail label counts.
+  const observed = live || (stopCode != null && stopCode !== "turn_budget") || /^Stopped|^Failed/.test(statusLabel);
   if (!observed) return null;
   const pv = policyView(policy);
   const caveat = label.liveHumanStop
