@@ -420,6 +420,41 @@ fn two_trusted_projects_read_their_own_registered_briefing() {
     assert_eq!(core.kernel.observations().len(), 2);
 }
 
+#[test]
+fn legacy_selection_keeps_the_original_preview_missing_and_untrusted_gates() {
+    // Preview off on the explicit legacy path: the original gate answers NotFound.
+    let (core, dir) = open_with_preview(&[], false);
+    let project = fixtures::project(
+        &core,
+        &dir.path().to_string_lossy(),
+        "BriefingLegacyPreviewOff",
+        false,
+    );
+    core.store.trust_project(&project.id, "test").unwrap();
+    assert!(matches!(
+        core.crew_return_briefing(&project.id),
+        Err(CoreError::NotFound(_))
+    ));
+
+    // Untrusted and missing projects keep their original refusals on the legacy path.
+    let (core, dir) = open_with(&[]);
+    let project = fixtures::project(
+        &core,
+        &dir.path().to_string_lossy(),
+        "BriefingLegacyUntrusted",
+        false,
+    );
+    assert!(matches!(
+        core.crew_return_briefing(&project.id),
+        Err(CoreError::FolderUntrusted)
+    ));
+    assert!(matches!(
+        core.crew_return_briefing("missing-project"),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(core.kernel.observations().is_empty());
+}
+
 fn seed_decision(core: &Core, project_id: &str) {
     core.crew_record_decision(
         project_id,

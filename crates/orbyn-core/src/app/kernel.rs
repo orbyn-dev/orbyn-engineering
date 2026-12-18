@@ -101,7 +101,7 @@ mod tests {
     use crate::app::CoreConfig;
     use crate::conversation::plan_kernel::PlanQuery;
     use crate::crew::briefing::kernel::BriefingQuery;
-    use crate::plugins::kernel::AvailabilityState;
+    use crate::plugins::kernel::{AvailabilityState, Outcome};
 
     fn test_selection() -> Vec<String> {
         vec![
@@ -205,5 +205,96 @@ mod tests {
             core.session_plan("missing-thread-after-shutdown"),
             Err(crate::CoreError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn the_default_configuration_routes_both_pilot_reads_through_the_registry() {
+        use orbyn_contracts::{
+            AlwaysOnObservationKind, RecordObservationRequest, SessionPlan, SessionPlanStep,
+            UpdateSessionPlan,
+        };
+
+        use crate::crew::fixtures;
+
+        let dir = crate::testing::TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        assert_eq!(
+            config.kernel_reads,
+            vec![
+                "crew.briefing.read.v1".to_owned(),
+                "thread.plan.read.v1".to_owned()
+            ]
+        );
+        config.crew_preview = true;
+        config.crew_confine_workers = false;
+        let mut core = Core::open(config).unwrap();
+        let path = dir.path().join("default-project");
+        let project = fixtures::project(&core, &path.to_string_lossy(), "DefaultKernel", false);
+        core.store.trust_project(&project.id, "test").unwrap();
+        core.record_always_on_observation(
+            &project.id,
+            RecordObservationRequest {
+                kind: AlwaysOnObservationKind::CiFailure,
+                source_key: "github:ci".into(),
+                revision: "rev-2".into(),
+                dedup_key: "ci:main:unit".into(),
+                summary: "Unit suite failed".into(),
+                owned_paths: vec![],
+                evidence_uri: None,
+                status: None,
+            },
+            None,
+        )
+        .unwrap();
+        let thread = fixtures::thread(
+            &core,
+            fixtures::ThreadSeed::new(&project.id, "Chief", "codex", &path.to_string_lossy()),
+        )
+        .id;
+        core.update_session_plan(
+            &thread,
+            &UpdateSessionPlan {
+                expected_revision: 0,
+                plan: Some(SessionPlan {
+                    id: String::new(),
+                    title: "Default plan".into(),
+                    markdown: String::new(),
+                    constraints: String::new(),
+                    steps: vec![SessionPlanStep {
+                        id: "s1".into(),
+                        title: "Step".into(),
+                        completed: false,
+                        ..Default::default()
+                    }],
+                }),
+            },
+        )
+        .unwrap();
+
+        let briefing = core.crew_return_briefing(&project.id).unwrap();
+        let plan = core.session_plan(&thread).unwrap();
+        let observations = core.kernel.observations();
+        assert_eq!(observations.len(), 2);
+        assert_eq!(observations[0].query_key, "crew.briefing.read.v1");
+        assert_eq!(observations[0].outcome, Outcome::Ok);
+        assert_eq!(observations[1].query_key, "thread.plan.read.v1");
+        assert_eq!(observations[1].outcome, Outcome::Ok);
+        assert_eq!(briefing.project_id, project.id);
+        assert_eq!(plan.plan.as_ref().unwrap().title, "Default plan");
+
+        // Trusted local rollback: clearing the selection restores the original implementations
+        // without touching the kernel.
+        core.config.kernel_reads.clear();
+        let mut registered_briefing = briefing;
+        registered_briefing.generated_at.clear();
+        let mut rolled_briefing = core.crew_return_briefing(&project.id).unwrap();
+        rolled_briefing.generated_at.clear();
+        assert_eq!(rolled_briefing, registered_briefing);
+        assert_eq!(core.session_plan(&thread).unwrap(), plan);
+        assert_eq!(
+            core.kernel.observations().len(),
+            2,
+            "the legacy rollback must not call the kernel"
+        );
     }
 }

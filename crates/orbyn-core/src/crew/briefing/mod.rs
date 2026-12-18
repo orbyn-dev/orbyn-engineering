@@ -5,7 +5,8 @@
 //!
 //! `kernel` registers the typed `crew.briefing.read.v1` query;
 //! `read` holds the pure snapshot/aggregation; the original end-to-end implementation below stays
-//! intact as the independent fallback selected by `CoreConfig::kernel_reads`.
+//! intact as the independent fallback (the compiled default selects the registered query;
+//! `ORBYN_KERNEL_READS=legacy` restores the original path).
 
 use std::collections::{BTreeSet, HashSet};
 
