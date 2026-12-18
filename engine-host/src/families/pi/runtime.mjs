@@ -1,6 +1,6 @@
 import { lstat, open as openFile, readFile, realpath, stat, unlink } from "node:fs/promises";
 import { basename, dirname, extname } from "node:path";
-import { resolveWindowsLaunch as piLaunch } from "../shared.mjs";
+import { mergeOptionEnv, resolveWindowsLaunch as piLaunch } from "../shared.mjs";
 import {
   EXTENSION_PATH_ENV, IMAGE_TYPES, MAX_ATTACHMENTS, MAX_IMAGE_BYTES, NATIVE_IMAGES, PROBE_ATTEMPTS, PROBE_RETRY_MS,
   COMPACTION_POINT_COMMAND, PREPARED_COMPACTION_COMMAND, RUNTIME_MODE_COMMAND, RUNTIME_MODE_ENV, SERVICE_TIER_COMMAND,
@@ -351,6 +351,8 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     const fromCore = confinement?.env !== undefined;
     const env = {};
     for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) if (typeof value === "string") env[name] = value;
+    const added = mergeOptionEnv(env, request.options?.env, { makeError: hostError });
+    if (added.length > 0) ctx.log({ type: "envAdded", keys: added });
     // The extension's own variables (endpoint file, path, runtime mode); a fork or ephemeral process runs no extension.
     if (!forking && !session.ephemeral) {
       Object.assign(env, launched.extensionEnv);

@@ -12,7 +12,7 @@ fn spec_in(dir: &Path) -> crate::agents::driver::RunSpec {
 #[test]
 fn the_extension_file_is_the_built_in_source_with_its_own_hash_and_never_holds_the_token() {
     let dir = TempDir::new();
-    let options = options::pi(&spec_in(dir.path()), "pi", &[]).unwrap();
+    let options = options::pi(&spec_in(dir.path()), "pi", &[], &Default::default()).unwrap();
     let path = PathBuf::from(options["extensionPath"].as_str().unwrap());
     assert_eq!(path, dir.path().join("orbyn-mcp.mjs"));
     let written = std::fs::read(&path).unwrap();
@@ -24,7 +24,7 @@ fn the_extension_file_is_the_built_in_source_with_its_own_hash_and_never_holds_t
 #[test]
 fn the_token_is_only_in_the_owner_only_endpoint_file_and_never_in_the_options() {
     let dir = TempDir::new();
-    let options = options::pi(&spec_in(dir.path()), "pi", &[]).unwrap();
+    let options = options::pi(&spec_in(dir.path()), "pi", &[], &Default::default()).unwrap();
     assert!(!options.to_string().contains("secret-token"));
     let file = PathBuf::from(
         options["extensionEnv"]["ORBYN_PI_MCP_ENDPOINT_FILE"]
@@ -50,7 +50,7 @@ fn a_run_without_an_mcp_endpoint_still_installs_the_extension_without_an_endpoin
     let dir = TempDir::new();
     let mut spec = spec_in(dir.path());
     spec.mcp_url = None;
-    let options = options::pi(&spec, "pi", &[]).unwrap();
+    let options = options::pi(&spec, "pi", &[], &Default::default()).unwrap();
     let path = PathBuf::from(options["extensionPath"].as_str().unwrap());
     assert_eq!(path, dir.path().join("orbyn-mcp.mjs"));
     assert_eq!(
@@ -67,7 +67,7 @@ fn an_extension_that_cannot_be_written_fails_the_run_instead_of_dropping_the_too
     let blocker = dir.path().join("file");
     std::fs::write(&blocker, b"x").unwrap();
     // The run folder is a file, so nothing can be written inside it.
-    let error = options::pi(&spec_in(&blocker), "pi", &[]).unwrap_err();
+    let error = options::pi(&spec_in(&blocker), "pi", &[], &Default::default()).unwrap_err();
     assert!(
         error
             .to_string()
@@ -111,7 +111,7 @@ fn pi_options_forward_runtime_mode_and_service_tier() {
         spec.mcp_url = None;
         spec.mode = mode;
         spec.options.insert("serviceTier".into(), "priority".into());
-        let opts = options::pi(&spec, "pi", &[]).unwrap();
+        let opts = options::pi(&spec, "pi", &[], &Default::default()).unwrap();
         assert_eq!(opts["runtimeMode"], expected, "mode={mode:?}");
         assert_eq!(opts["serviceTier"], "priority");
     }

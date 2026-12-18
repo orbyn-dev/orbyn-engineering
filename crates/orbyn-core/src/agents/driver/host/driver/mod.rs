@@ -123,9 +123,10 @@ impl HostDriver {
                 spec,
                 Some(instance_id),
                 state_dir.as_deref(),
+                &self.instance_env,
             )
         } else {
-            crate::agents::driver::host::options::cursor(spec)
+            crate::agents::driver::host::options::cursor(spec, &self.instance_env)
         }
     }
 
@@ -391,10 +392,11 @@ impl HostDriver {
     }
 
     /// Wraps a named Cursor `ProviderInstance` in a `HostDriver` sharing this family's pool
-    /// while carrying its `instance_id`, `cursor_auth_dir`, program, and arguments.
-    pub(super) fn cursor_instance(
+    /// while carrying its `instance_id`, `cursor_auth_dir`, program, arguments, and filtered env.
+    pub(super) fn cursor_instance_with_env(
         &self,
         instance: &orbyn_contracts::ProviderInstance,
+        env: InstanceEnv,
     ) -> Arc<dyn EngineDriver> {
         let known = crate::agents::engines::known::known_engine("cursor");
         let base_name = self.inner.descriptor().name;
@@ -422,7 +424,8 @@ impl HostDriver {
         };
         let mut driver = HostDriver::new(inner, self.pool.clone(), program)
             .with_path(self.path.clone())
-            .with_instance_id(Some(instance.id.clone()));
+            .with_instance_id(Some(instance.id.clone()))
+            .with_instance_env(env);
         if let Some(has_saved_key) = &self.has_saved_key {
             driver = driver.with_saved_key(has_saved_key.clone());
         }
@@ -430,6 +433,56 @@ impl HostDriver {
             driver = driver.with_cursor_auth_dir(dir.clone());
         }
         Arc::new(driver)
+    }
+
+    /// Wraps a named `pi`, `muse`, or `opencode` `ProviderInstance` in a `HostDriver` sharing
+    /// this family's pool while carrying its program, arguments, `instance_id`, and `InstanceEnv`.
+    pub(super) fn hosted_family_instance(
+        &self,
+        family: &str,
+        instance: &orbyn_contracts::ProviderInstance,
+        env: InstanceEnv,
+    ) -> Arc<dyn EngineDriver> {
+        let program = instance
+            .program
+            .clone()
+            .unwrap_or_else(|| self.program.clone());
+        let mut args = self.args.clone();
+        args.extend(instance.args.iter().cloned());
+        args.extend(instance.launch_args.iter().cloned());
+        let inner = self
+            .inner
+            .instance_with_env(instance, env.clone())
+            .unwrap_or_else(|| {
+                let known = crate::agents::engines::known::known_engine(family);
+                let base_name = self.inner.descriptor().name;
+                let mut custom = known.map_or_else(
+                    || orbyn_contracts::CustomEngine {
+                        id: instance.id.clone(),
+                        name: base_name.clone(),
+                        tier: orbyn_contracts::EngineTier::Acp,
+                        target: program.clone(),
+                        args: self.args.clone(),
+                    },
+                    |known| known.as_custom_for(&program),
+                );
+                custom.id.clone_from(&instance.id);
+                custom.name = instance.name.clone().unwrap_or(base_name);
+                custom.args.extend(instance.args.iter().cloned());
+                custom.args.extend(instance.launch_args.iter().cloned());
+                let acp = match known {
+                    Some(known) => crate::agents::driver::acp::AcpDriver::known(custom, known),
+                    None => crate::agents::driver::acp::AcpDriver::new(custom),
+                };
+                Arc::new(acp.with_launch_env(env.plain.clone()))
+            });
+        Arc::new(
+            HostDriver::new(inner, self.pool.clone(), program)
+                .with_args(args)
+                .with_path(self.path.clone())
+                .with_instance_id(Some(instance.id.clone()))
+                .with_instance_env(env),
+        )
     }
 
     /// Sets per-instance Claude account and router configuration for SDK runs.

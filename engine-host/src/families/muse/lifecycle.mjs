@@ -1,5 +1,5 @@
 import { spawn as childProcessSpawn } from "node:child_process";
-import { resolveWindowsLaunch as museLaunch } from "../shared.mjs";
+import { mergeOptionEnv, resolveWindowsLaunch as museLaunch } from "../shared.mjs";
 import {
   START_TIMEOUT_MS,
   hostError,
@@ -27,9 +27,13 @@ export function buildMuseLaunchSpec({ cwd, options = {}, confinement, readOnly =
     if (!fromCore && k.toUpperCase() === "META_API_KEY") continue; // the core, not this host, supplies credentials
     env[k] = v;
   }
+  const added = mergeOptionEnv(env, options.env, { makeError: hostError });
   if (env.MUSE_NO_AUTO_UPDATE === undefined) {
     env.MUSE_NO_AUTO_UPDATE = "1";
-    log?.({ type: "envAdded", keys: ["MUSE_NO_AUTO_UPDATE"] });
+    added.push("MUSE_NO_AUTO_UPDATE");
+  }
+  if (added.length > 0) {
+    log?.({ type: "envAdded", keys: added });
   }
   const serve = museServeArgs({
     readOnly,
