@@ -137,3 +137,19 @@ export function relaunchUserEnv(environment) {
   }
   return set;
 }
+
+/** The snapshot must outlive setup, the case and every cleanup step. */
+export async function withRelaunchEnvironment(read, replace, sandbox, run) {
+  const original = read();
+  try {
+    replace(sandbox);
+    return await run();
+  } finally {
+    replace(original);
+    const restored = read();
+    if (Object.keys(restored).length !== Object.keys(original).length ||
+        Object.keys(original).some(key => restored[key] !== original[key])) {
+      throw new Error("Relaunch environment restoration failed");
+    }
+  }
+}

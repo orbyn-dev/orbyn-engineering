@@ -253,7 +253,7 @@
     "desktop/src-tauri/src/snap_overlay.rs": 1157,
     "desktop/src-tauri/src/snapshot/accessible.rs": 689,
     "scripts/updater-e2e-macos.mjs": 605,
-    "scripts/updater-e2e-windows.mjs": 970,
+    "scripts/updater-e2e-windows.mjs": 968,
     "web/e2e/real/crew-needs-you-mac.spec.ts": 692,
     "web/e2e/real/crew-prove-head.spec.ts": 613,
     "web/e2e/real/crew-restart-history.spec.ts": 695,
