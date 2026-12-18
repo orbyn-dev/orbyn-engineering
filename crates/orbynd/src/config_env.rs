@@ -175,9 +175,41 @@ pub(crate) fn kernel_reads_from_env() -> Option<Vec<String>> {
     )
 }
 
+/// Pure Kernel integration-selector parser (`ORBYN_KERNEL_INTEGRATIONS`). Unset, empty, or
+/// `legacy`/`0`/`false`/`off` returns an empty list (never auto-enables anything);
+/// `registered`/`1`/`true`/`on`/`*` selects all (`["*"]`); a comma-separated list selects
+/// trimmed, lowercased integration adapter keys.
+pub(crate) fn parse_kernel_integrations(raw: Option<&str>) -> Vec<String> {
+    let Some(trimmed) = raw.map(str::trim) else {
+        return Vec::new();
+    };
+    match trimmed.to_ascii_lowercase().as_str() {
+        "" | "legacy" | "0" | "false" | "off" => Vec::new(),
+        "registered" | "1" | "true" | "on" | "*" => vec!["*".to_owned()],
+        _ => trimmed
+            .split(',')
+            .map(|key| key.trim().to_ascii_lowercase())
+            .filter(|key| !key.is_empty())
+            .collect(),
+    }
+}
+
+/// Reads the trusted local Kernel integration selector from `ORBYN_KERNEL_INTEGRATIONS`.
+pub(crate) fn kernel_integrations_from_env() -> Vec<String> {
+    parse_kernel_integrations(std::env::var("ORBYN_KERNEL_INTEGRATIONS").ok().as_deref())
+}
+
+/// Applies trusted local Kernel read, context, and integration selectors to `CoreConfig`.
+pub(crate) fn apply_kernel_env(config: &mut orbyn_core::CoreConfig) {
+    if let Some(reads) = kernel_reads_from_env() {
+        config.kernel_reads = reads;
+    }
+    config.kernel_integrations = kernel_integrations_from_env();
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{parse_kernel_reads, parse_kernel_reads_with_context};
+    use super::{parse_kernel_integrations, parse_kernel_reads, parse_kernel_reads_with_context};
 
     #[test]
     fn kernel_read_selector_parses_every_documented_form() {
@@ -243,5 +275,20 @@ mod tests {
         assert_eq!(p(Some("legacy"), Some("contributors")), one(k));
         assert_eq!(p(Some("a,context.assemble.v1"), Some("off")), one("a"));
         assert_eq!(p(Some("*"), Some("legacy")), Some(def));
+    }
+
+    #[test]
+    fn kernel_integration_selector_defaults_legacy_and_normalizes_keys() {
+        assert_eq!(parse_kernel_integrations(None), Vec::<String>::new());
+        for raw in ["", "   ", "legacy", " LEGACY ", "off", "OFF", "0", "false"] {
+            assert_eq!(parse_kernel_integrations(Some(raw)), Vec::<String>::new());
+        }
+        for raw in ["registered", "1", "true", "on", "*", " * "] {
+            assert_eq!(parse_kernel_integrations(Some(raw)), vec!["*".to_owned()]);
+        }
+        assert_eq!(
+            parse_kernel_integrations(Some(" Browser.Adapter.V1 ,  VOICE.ADAPTER.V1 , ")),
+            vec!["browser.adapter.v1", "voice.adapter.v1"]
+        );
     }
 }
