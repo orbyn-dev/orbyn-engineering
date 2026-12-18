@@ -23,8 +23,8 @@ afterEach(() => {
   useConnection.setState({ offline: false });
 });
 
-/** POST reads (preference queries, config preview) are not writes. */
-const mutations = () => wireWrites().filter((call) => !call.path.endsWith("/preferences/query") && !call.path.endsWith("/config/preview"));
+/** POST reads (preference queries, config preview, engine refresh) are not draft/settings writes. */
+const mutations = () => wireWrites().filter((call) => !call.path.endsWith("/preferences/query") && !call.path.endsWith("/config/preview") && call.path !== "/api/engines/refresh");
 const providerNav = () => screen.getByRole("navigation", { name: "Providers" });
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
   await screen.findByRole("table", { name: "Providers" });
@@ -43,9 +43,10 @@ const refocus = async () => {
 };
 const recheckAll = async (user: ReturnType<typeof userEvent.setup>) => {
   const before = wire().filter((call) => call.path.includes("/readiness") && call.path.includes("refresh=true")).length;
-  await user.click(screen.getByRole("button", { name: "Recheck all" }));
+  const actions = document.querySelector("[data-pw-index-actions]") as HTMLElement;
+  await user.click(within(actions).getByRole("button", { name: "Recheck" }));
   await waitFor(() => expect(wire().filter((call) => call.path.includes("/readiness") && call.path.includes("refresh=true")).length).toBeGreaterThan(before));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Recheck all" })).toBeEnabled());
+  await waitFor(() => expect(within(actions).getByRole("button", { name: "Recheck" })).toBeEnabled());
 };
 const recheckHeader = async (user: ReturnType<typeof userEvent.setup>) => {
   const before = wire().filter((call) => call.path.includes("/readiness") && call.path.includes("refresh=true")).length;

@@ -10,11 +10,11 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { NativeButton, ToggleSwitch } from "../../../../ui/native";
 import { useProvidersInUse } from "../ProviderTable";
 import {
-  PRIORITY_PROVIDERS, SETUP_ACTION_LABEL, STEP_LABELS, authText, baseEngineFor, defaultModelSummary, familyOf, formatProbeTime,
-  instancesOf, isCustomAdapter, priorityFamilyOf, readinessStatus, setupFailure, shortenHome, stageOf, useReadiness,
+  PRIORITY_PROVIDERS, STEP_LABELS, authText, baseEngineFor, defaultModelSummary, familyOf, formatProbeTime,
+  isCustomAdapter, priorityFamilyOf, readinessStatus, setupFailure, stageOf, useReadiness,
   type ProviderOpenOptions,
 } from "./providerWorkspaceData";
-import { Callout, Mark, TonePill } from "./providerReadinessUi";
+import { Mark, TonePill } from "./providerReadinessUi";
 import type { ProviderInstanceRecord } from "../providerInstanceData";
 
 type Openable = { onOpen(id: string, options?: ProviderOpenOptions): void };
@@ -184,30 +184,19 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
   // A manual Recheck is never disabled by another probe in flight: clicking it starts a fresh probe that supersedes the old one.
   const checkingNote = checking && !rechecking ? <span className="pw-muted" role="status">Checking…</span> : null;
   const failureNote = failure ? (
-    <Callout title={`Couldn’t recheck ${engine.name}`} tone="alert" role="alert">
-      <p>{failure} Showing the last known record; nothing was installed or changed. Try Recheck again.</p>
-    </Callout>
+    <span className="pw-setup-error" role="alert">Couldn’t recheck {engine.name}: {failure}</span>
   ) : null;
   if (setup && record) {
     const stage = stageOf(record, setup.step);
     const detail = (stage?.detail ?? (stage?.status === "unknown" ? "not verified" : "not ready")).replace(/\.+$/, "");
-    const fix = setup.action
-      ? `Use ${SETUP_ACTION_LABEL[setup.action]} to fix it here, or Recheck once another window has finished`
-      : "Recheck once another window has finished";
     return (
       <section className="pw-setup-card" aria-label={`${engine.name} setup`} data-pw-setup={engine.id}>
-        <div className="pw-account-head">
-          <h3>{engine.name} setup</h3>
-          <TonePill tone="wait" label="Needs recheck" />
-          <span className="pw-grow" />
-          <TonePill tone="muted" label={STEP_LABELS[setup.step]} />
+        <div className="pw-setup-summary">
+          <strong>{engine.name}</strong>
+          <span className="pw-setup-sep" aria-hidden="true">·</span>
+          <span className="pw-setup-reason">{STEP_LABELS[setup.step]}: {detail}</span>
         </div>
-        <p>
-          Another window may finish setting up {engine.name}. {STEP_LABELS[setup.step]} is failing: {detail}. {fix}; your unsent
-          draft is kept and no second installation is started.
-        </p>
-        {failureNote}
-        <div className="pw-controls">
+        <div className="pw-setup-actions">
           {checkingNote}
           {setup.action === "sign_in" ? (
             <NativeButton size="sm" variant="primary" onClick={() => onOpen(engine.id, { tab: "Connections", signIn: true })}>Sign in</NativeButton>
@@ -220,6 +209,7 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
           ) : null}
           <NativeButton size="sm" busy={rechecking} onClick={() => void recheck()}>Recheck</NativeButton>
         </div>
+        {failureNote}
       </section>
     );
   }
@@ -227,25 +217,21 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
   const status = readinessStatus(record, { limited: false, engine });
   return (
     <section className="pw-setup-card" data-pw-setup={engine.id} data-pw-setup-done="true" aria-label={`${engine.name} setup`}>
-      <div className="pw-account-head">
-        <h3>{engine.name} setup</h3>
+      <div className="pw-setup-summary">
+        <strong>{engine.name}</strong>
         <TonePill tone={status.tone} label={status.label} />
+        <span className="pw-setup-reason">{STEP_LABELS[seen]} completed at {formatProbeTime(record.probed_at)}</span>
       </div>
-      <p>
-        Another window finished setting up {engine.name}. {STEP_LABELS[seen]} completed at {formatProbeTime(record.probed_at)}. The
-        existing provider actions are enabled; open or use {engine.name} from the list. Your unsent draft is kept and no second
-        installation is started.
-      </p>
-      {failureNote}
-      <div className="pw-controls">
+      <div className="pw-setup-actions">
         {checkingNote}
         <NativeButton size="sm" busy={rechecking} onClick={() => void recheck()}>Recheck</NativeButton>
       </div>
+      {failureNote}
     </section>
   );
 }
 
-/** One card per base provider whose first failing step is install/executable/sign-in. Instances share their base provider. */
+/** One strip per base provider whose first failing step is install/executable/sign-in. Instances share their base provider. */
 function SetupCards({ engines, epoch, onOpen, onRecheckProvider }: {
   engines: readonly EngineStatus[];
   epoch: number;
@@ -261,57 +247,7 @@ function SetupCards({ engines, epoch, onOpen, onRecheckProvider }: {
   );
 }
 
-/** The frame's "Installed is not usable" callout: names the first provider that is installed but failing, when there is one. */
-function InstalledNotUsable({ engines, onOpen, onOpenStates, epoch }: {
-  engines: readonly EngineStatus[];
-  onOpen(id: string): void;
-  onOpenStates(): void;
-  epoch: number;
-}) {
-  const candidates = engines.filter((engine) => engine.installed && !engine.instance_of
-    && (engine.auth === "logged_out" || engine.start_issue || engine.problem));
-  const candidate = candidates.find((engine) => priorityFamilyOf(engine) || isCustomAdapter(engine)) ?? null;
-  const { record } = useReadiness(candidate, epoch);
-  const instances = candidate ? instancesOf(engines, familyOf(candidate)) : [];
-  // The setup card owns recovery while install/executable/sign-in fails; the callout must not offer an enabled Open the rows wait on.
-  const setup = setupFailure(record, candidate, candidate ? isCustomAdapter(candidate) : false);
-  if (!candidate || !record) {
-    return (
-      <Callout
-        title="Installed is not usable"
-        tone="warn"
-        actions={<NativeButton size="sm" onClick={onOpenStates}>Readiness states</NativeButton>}
-      >
-        <p>
-          An installed app or executable is not a usable provider. Orbyn cannot authenticate, list models or start a session
-          until the failing step passes. Installed, reachable, authenticated, model available and able to start a session are
-          separate steps; each row shows its first failing step.
-        </p>
-      </Callout>
-    );
-  }
-  const status = readinessStatus(record, { limited: isCustomAdapter(candidate), engine: candidate });
-  const action = record.actions.includes("sign_in") ? "Sign in" : record.actions.includes("repair") ? "Repair Orbyn" : "Recheck";
-  const account = authText(candidate, record);
-  return (
-    <Callout
-      title="Installed is not usable"
-      tone="warn"
-      actions={<>
-        <NativeButton size="sm" variant="primary" disabled={setup !== null} onClick={() => onOpen(candidate.id)}>Open {candidate.name}</NativeButton>
-        <NativeButton size="sm" onClick={onOpenStates}>Readiness states</NativeButton>
-      </>}
-    >
-      <p>
-        {candidate.name}’s app and executable exist{record.runtime.path ? ` at ${shortenHome(record.runtime.path)}` : ""} on this Mac,
-        but Orbyn cannot authenticate, list models or start a session. Its row shows the first failing step ({status.failing ?? "not verified"})
-        and the {action} action. Account: {account}.{instances.length > 0 ? ` ${instances.length} named account${instances.length === 1 ? "" : "s"} kept.` : ""}
-      </p>
-    </Callout>
-  );
-}
-
-export function ProviderIndex({ engines, catalog, instances, offline, checking, epoch, onOpen, onAddProvider, onRecheckAll, onRecheckProvider, onOpenStates, onOpenShared, note, footer }: {
+export function ProviderIndex({ engines, catalog, instances, offline, checking, epoch, onOpen, onAddProvider, onRecheckAll, onRecheckProvider, note, footer }: {
   engines: readonly EngineStatus[];
   catalog: ProviderList | null;
   instances: readonly ProviderInstanceRecord[];
@@ -323,8 +259,6 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
   onRecheckAll(): Promise<void>;
   /** Recheck one provider: read engines again, then refresh the shared readiness records. */
   onRecheckProvider(id: string): Promise<void>;
-  onOpenStates(): void;
-  onOpenShared(): void;
   note?: ReactNode;
   footer?: ReactNode;
 } & Openable) {
@@ -434,10 +368,17 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
   return (
     <div className="pw-index">
       {inUse.error ? <p className="pw-error" role="alert">{inUse.error}</p> : null}
-      <p className="pw-subtitle">
-        Choose a provider to configure its runtime, connections, models, behavior and usage. One readiness record per executable,
-        profile, account and host is shared by Settings, Crew setup and the chat picker.
-      </p>
+      <div className="pw-index-head">
+        <p className="pw-subtitle">Connect and manage your AI coding providers.</p>
+        <div className="pw-head-actions" data-pw-index-actions="">
+          <NativeButton size="sm" busy={busy} icon={!busy ? <RefreshCw size={13} strokeWidth={1.5} aria-hidden /> : undefined} onClick={() => void recheck()}>
+            Recheck
+          </NativeButton>
+          <NativeButton size="sm" variant="primary" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} onClick={onAddProvider}>
+            Add provider
+          </NativeButton>
+        </div>
+      </div>
       {note}
       {offline ? <p className="pw-muted">Showing the last known readiness and model lists while offline.</p> : null}
       <SetupCards engines={engines} epoch={epoch} onOpen={onOpen} onRecheckProvider={onRecheckProvider} />
@@ -475,24 +416,6 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
           </div>
         </>
       ) : null}
-      <Callout
-        title="Readiness is shared"
-        actions={<NativeButton size="sm" onClick={onOpenShared}>See the shared record</NativeButton>}
-      >
-        <p>
-          Settings, Crew setup and the chat picker show the same steps, first failing step and last probe. Locate executable
-          appears only for external providers; DeepSeek Harness is bundled and offers Repair Orbyn instead.
-        </p>
-      </Callout>
-      <InstalledNotUsable engines={engines} onOpen={onOpen} onOpenStates={onOpenStates} epoch={epoch} />
-      <div className="pw-controls">
-        <NativeButton size="sm" variant="primary" busy={busy} icon={!busy ? <RefreshCw size={13} strokeWidth={1.5} aria-hidden /> : undefined} onClick={() => void recheck()}>
-          Recheck all
-        </NativeButton>
-        <NativeButton size="sm" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} onClick={onAddProvider}>
-          Add custom adapter
-        </NativeButton>
-      </div>
       {footer}
     </div>
   );
