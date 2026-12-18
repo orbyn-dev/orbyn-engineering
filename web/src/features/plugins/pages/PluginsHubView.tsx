@@ -182,9 +182,6 @@ export function PluginsHubView() {
             <h1 data-page-title tabIndex={-1}>
               Plugins
             </h1>
-            <p className="plugins-subtitle">
-              Manage built-in capabilities, experimental beta features, and installed extensions.
-            </p>
           </div>
         </div>
 
@@ -339,14 +336,7 @@ export function PluginsHubView() {
                     <PluginCard key={plugin.id} plugin={plugin} />
                   ))}
                 </div>
-              ) : (
-                <div className="plugins-empty" role="status">
-                  <strong>No installed extensions</strong>
-                  <span>
-                    Configure MCP servers, connectors, or provider plugins using the links above.
-                  </span>
-                </div>
-              )}
+              ) : null}
             </section>
           ) : null}
 

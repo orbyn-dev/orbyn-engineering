@@ -283,7 +283,7 @@
     "web/src/features/crew/settings/crewSettings.css": 638,
     "web/src/features/issues/IssueDetail.test.tsx": 861,
     "web/src/features/issues/IssueEdit.test.tsx": 676,
-    "web/src/features/library/LibraryPanel.test.tsx": 618,
+    "web/src/features/library/LibraryPanel.test.tsx": 616,
     "web/src/features/onboarding/onboarding.css": 767,
     "web/src/features/panels/PanelHost.tabs.test.tsx": 1377,
     "web/src/features/panels/diff/DiffPanel.test.tsx": 1059,
