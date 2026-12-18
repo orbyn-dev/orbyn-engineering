@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { parseCompactCommand, withTimeout } from "../shared.mjs";
+import { mergeOptionEnv, optionEnvDigest, parseCompactCommand, withTimeout } from "../shared.mjs";
 import {
   ASK_EVERYTHING,
   HISTORY_BUDGET_BYTES,
@@ -72,9 +72,11 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
         const password = randomBytes(32).toString("base64url");
         const base = confinement?.env ?? process.env;
         const env = {};
-        for (const [k, v] of Object.entries(base)) if (typeof v === "string" && k !== "OPENCODE_SERVER_PASSWORD" && k !== "OPENCODE_PASSWORD") env[k] = v;
+        const skipPasswordKeys = new Set(["OPENCODE_SERVER_PASSWORD", "OPENCODE_PASSWORD"]);
+        for (const [k, v] of Object.entries(base)) if (typeof v === "string" && !skipPasswordKeys.has(k.toUpperCase())) env[k] = v;
+        const addedKeys = mergeOptionEnv(env, options.env, { skipKeys: skipPasswordKeys, makeError: hostError });
         env.OPENCODE_PASSWORD = password;
-        const addedKeys = ["OPENCODE_PASSWORD"];
+        addedKeys.push("OPENCODE_PASSWORD");
         if (options.disableBackgroundCompaction && mergeDisableBackgroundCompactionEnv(env)) {
           addedKeys.push("OPENCODE_CONFIG_CONTENT");
         }
@@ -154,19 +156,22 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
         return server;
       };
 
+      const skipPasswordKeys = new Set(["OPENCODE_SERVER_PASSWORD", "OPENCODE_PASSWORD"]);
       const serverKeyFor = (confinement, options) =>
         options.serverUrl !== undefined
           ? JSON.stringify(["external", String(options.serverUrl).trim(), options.serverPassword ?? ""])
-          : JSON.stringify([confinement?.argvPrefix, confinement?.env, confinement?.cwd, options.opencodePath, Boolean(options.disableBackgroundCompaction)]);
+          : JSON.stringify([confinement?.argvPrefix, confinement?.env, confinement?.cwd, options.opencodePath, Boolean(options.disableBackgroundCompaction), optionEnvDigest(options.env, { skipKeys: skipPasswordKeys, makeError: hostError })]);
 
       const serverFor = (confinement, options = {}, cwd) => {
         if (options.serverUrl !== undefined && confinement?.argvPrefix !== undefined) {
           throw hostError("UnsupportedServer", "Attaching to a running OpenCode server cannot carry a confinement prefix.", "unsupported");
         }
+        const envDigest = options.serverUrl === undefined ? optionEnvDigest(options.env, { skipKeys: skipPasswordKeys, makeError: hostError }) : undefined;
         const key = serverKeyFor(confinement, options);
         let promise = servers.get(key);
         if (!promise) {
           promise = options.serverUrl !== undefined ? attachExternalServer(key, options) : startServer(key, confinement, options, cwd);
+          promise.envIsolated = envDigest !== undefined;
           servers.set(key, promise);
           promise.catch(() => servers.delete(key));
         }
@@ -192,7 +197,7 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
           ...(request.serverUrl !== undefined ? { serverUrl: request.serverUrl } : {}),
           ...(request.serverPassword !== undefined ? { serverPassword: request.serverPassword } : {}),
         };
-        const own = request.confinement !== undefined || options.opencodePath !== undefined || options.serverUrl !== undefined;
+        const own = request.confinement !== undefined || options.opencodePath !== undefined || options.serverUrl !== undefined || options.env !== undefined;
         let server;
         let temporary = false;
         if (own) {
@@ -200,7 +205,7 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
           temporary = !servers.has(key) && options.serverUrl === undefined;
           server = await serverFor(request.confinement, options, request.cwd);
         } else {
-          const live = [...servers.values()][0];
+          const live = [...servers.values()].find((p) => !p.envIsolated);
           temporary = live === undefined;
           server = await (live ?? serverFor(undefined, options, request.cwd));
         }

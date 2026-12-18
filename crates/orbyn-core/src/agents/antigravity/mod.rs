@@ -261,7 +261,9 @@ pub(crate) fn prepare_engine_launch(
 
     let config = auth::load_instance_auth_config(store, &engine.id);
     let profile = profile::prepare_profile(data_dir, &engine.id, &config)?;
-    if !engine.args.iter().any(|arg| arg == "--gemini-dir") {
+    if crate::agents::engines::known::is_agy_cli(&engine.target)
+        && !engine.args.iter().any(|arg| arg == "--gemini-dir")
+    {
         engine.args.push("--gemini-dir".into());
         engine
             .args
