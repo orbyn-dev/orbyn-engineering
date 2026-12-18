@@ -25,11 +25,29 @@ pub(super) fn find_retry_step_index(
 }
 
 fn normalize_title(title: &str) -> String {
-    title
+    let collapsed = title
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-        .to_ascii_lowercase()
+        .to_ascii_lowercase();
+    let mut s = collapsed.as_str();
+    while let Some(rest) = s.strip_prefix("retry:") {
+        s = rest.trim_start();
+    }
+    loop {
+        let trimmed = s.trim_end();
+        if let Some(open) = trimmed.rfind("(retry #") {
+            let suffix = &trimmed[open + "(retry #".len()..];
+            if let Some(digits) = suffix.strip_suffix(')')
+                && !digits.is_empty()
+                && digits.bytes().all(|b| b.is_ascii_digit())
+            {
+                s = trimmed[..open].trim_end();
+                continue;
+            }
+        }
+        return trimmed.to_owned();
+    }
 }
 
 fn strip_markdown_prefix(mut line: &str) -> &str {
@@ -164,23 +182,25 @@ fn truncate_word_boundary(text: &str, max_chars: usize) -> String {
     format!("{cut}…")
 }
 
-pub(super) fn derive_step_title(prompt: &str, bot_id: &str) -> String {
-    let raw_line = prompt
+fn first_cleaned_line(prompt: &str) -> Option<String> {
+    prompt
         .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default();
-    let cleaned = clean_first_line(raw_line);
-    if cleaned.is_empty() {
-        truncate_word_boundary(&format!("Delegate to @{bot_id}"), MAX_STEP_TITLE_CHARS)
-    } else {
-        truncate_word_boundary(&cleaned, MAX_STEP_TITLE_CHARS)
+        .map(clean_first_line)
+        .find(|cleaned| !cleaned.is_empty())
+}
+
+pub(super) fn derive_step_title(prompt: &str, bot_id: &str) -> String {
+    match first_cleaned_line(prompt) {
+        Some(cleaned) => truncate_word_boundary(&cleaned, MAX_STEP_TITLE_CHARS),
+        None => truncate_word_boundary(&format!("Delegate to @{bot_id}"), MAX_STEP_TITLE_CHARS),
     }
 }
 
 pub(super) fn derive_step_detail(prompt: &str, derived_title: &str) -> Option<String> {
+    first_cleaned_line(prompt)?;
     let trimmed = prompt.trim();
-    if trimmed.is_empty() || trimmed == derived_title {
+    let collapsed = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() || collapsed == derived_title {
         None
     } else {
         Some(truncate_bytes(trimmed, MAX_FIELD_BYTES))
