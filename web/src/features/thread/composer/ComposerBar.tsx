@@ -25,6 +25,9 @@ export function ComposerBar({
   stashes,
   stashOpen,
   narrowBar,
+  foldCrew = false,
+  showOverflow = narrowBar,
+  overflowOpen = false,
   contextMeter,
   showContext,
   access,
@@ -56,6 +59,9 @@ export function ComposerBar({
   stashes: StashedPrompt[];
   stashOpen: boolean;
   narrowBar: boolean;
+  foldCrew?: boolean;
+  showOverflow?: boolean;
+  overflowOpen?: boolean;
   contextMeter: boolean;
   showContext: boolean;
   access: PermissionMode;
@@ -81,7 +87,7 @@ export function ComposerBar({
   const AccessIcon = ACCESS[access].icon;
   const unmanaged = isUnmanaged(engine);
   return (
-    <div ref={bar} className="composer-bar">
+    <div ref={bar} className="composer-bar" data-fold-crew={foldCrew || undefined}>
       <AttachFilesButton filePicker={filePicker} onPick={upload} />
       {snapshotButton}
       {voiceButton}
@@ -99,8 +105,13 @@ export function ComposerBar({
       ) : null}
       <span className="composer-spacer" />
       {contextMeter ? <ContextMeter threadId={thread.id} disabled={busy} /> : null}
-      {narrowBar ? (
-        <IconButton label="Composer controls" aria-haspopup="menu" onClick={(event) => openOverflow(event.currentTarget)}>
+      {showOverflow ? (
+        <IconButton
+          label="Composer controls"
+          aria-haspopup="menu"
+          aria-expanded={overflowOpen}
+          onClick={(event) => openOverflow(event.currentTarget)}
+        >
           <SlidersHorizontal size={16} aria-hidden />
         </IconButton>
       ) : null}

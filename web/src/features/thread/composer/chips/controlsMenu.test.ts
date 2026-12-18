@@ -70,7 +70,7 @@ describe("controlsMenuItems", () => {
     expect(items.map((item) => item.label)).not.toContain("Profile");
   });
 
-  it("includes Explore consequences and Counterexamples when folded at tight widths", () => {
+  it("includes Explore consequences and Counterexamples when folded at tight widths, and omits primary items when includePrimary is false", () => {
     const items = controlsMenuItems({
       ...baseInput(),
       hasFutures: true,
@@ -82,5 +82,32 @@ describe("controlsMenuItems", () => {
       "Explore consequences",
       "Counterexamples",
     ]);
+
+    const bar = document.createElement("div");
+    const futuresBtn = document.createElement("button");
+    futuresBtn.setAttribute("aria-label", "Explore consequences");
+    const futuresClick = vi.fn();
+    futuresBtn.addEventListener("click", futuresClick);
+    const ceBtn = document.createElement("button");
+    ceBtn.setAttribute("aria-label", "Counterexamples");
+    const ceClick = vi.fn();
+    ceBtn.addEventListener("click", ceClick);
+    bar.append(futuresBtn, ceBtn);
+
+    const crewOnly = controlsMenuItems({
+      ...baseInput(),
+      includePrimary: false,
+      hasFutures: true,
+      hasCounterexamples: true,
+      container: bar,
+    });
+    expect(crewOnly.map((item) => item.label)).toEqual([
+      "Explore consequences",
+      "Counterexamples",
+    ]);
+    crewOnly[0]?.onSelect?.();
+    crewOnly[1]?.onSelect?.();
+    expect(futuresClick).toHaveBeenCalledTimes(1);
+    expect(ceClick).toHaveBeenCalledTimes(1);
   });
 });

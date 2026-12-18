@@ -338,6 +338,9 @@ export function Composer({
               stashes={stashes}
               stashOpen={stashOpen}
               narrowBar={controls.narrowBar}
+              foldCrew={controls.foldCrew}
+              showOverflow={controls.showOverflow}
+              overflowOpen={controls.overflow !== null}
               contextMeter={contextMeter}
               showContext={showContext}
               access={controls.access}
