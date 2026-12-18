@@ -1,4 +1,6 @@
 import type { ApplyAllResult, JsonValue, Project, UpdateStatus, WorkspaceStatus } from "../../src/api/types.ts";
+import type { ThreadFamily } from "../../src/generated/ThreadFamily.ts";
+import type { Thread } from "../../src/generated/Thread.ts";
 import type { ProjectScopeCatalog } from "../../src/generated/ProjectScopeCatalog.ts";
 import type { ProjectScopesQuery } from "../../src/generated/ProjectScopesQuery.ts";
 import type { ScopedPreferencesResult } from "../../src/generated/ScopedPreferencesResult.ts";
@@ -183,3 +185,20 @@ export function writePreferences(ctx: MockContext, projectId: string | null, val
         ? { ...kept, ...value } : value;
     }
   }
+
+/** Return the same parent-first tree from any member of the family. */
+export function threadFamily(ctx: MockContext, thread: Thread): ThreadFamily {
+  let root = thread;
+  const seen = new Set<string>();
+  while (root.lifecycle?.parent_thread_id && !seen.has(root.id)) {
+    seen.add(root.id);
+    const parent = ctx.threads.find((t) => t.id === root.lifecycle?.parent_thread_id);
+    if (!parent) break;
+    root = parent;
+  }
+  const threads = [root];
+  for (const current of threads) {
+    threads.push(...ctx.threads.filter((t) => t.lifecycle?.parent_thread_id === current.id && !threads.includes(t)));
+  }
+  return { thread_id: thread.id, root_thread_id: root.id, threads };
+}

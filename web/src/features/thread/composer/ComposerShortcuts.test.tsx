@@ -24,6 +24,8 @@ const DEFAULTS = [
   ["mod+shift+x", "composer.workspace"],
   ["mod+shift+l", "composer.previousWorktree"],
   ["mod+s", "composer.stash"],
+  ["mod+alt+enter", "composer.sendAndNewThread"],
+  ["alt+arrowup", "thread.editQueuedMessage"],
   ["mod+shift+y", "composer.increaseEffort"],
   ["mod+shift+u", "composer.decreaseEffort"],
 ].map(([key, command]) => ({ key, command, when: "!terminalFocus", remove: false }));
@@ -225,6 +227,24 @@ describe("composer menu shortcuts (K41)", () => {
     expect(box).not.toHaveFocus();
     act(() => void runHandlers("composer.focus"));
     expect(box).toHaveFocus();
+  });
+
+  it("keeps page shortcuts out of the focused side composer", async () => {
+    const user = userEvent.setup();
+    const main = await openThread("t-done");
+    await user.type(main, "Unsent main draft");
+    render(<div data-side-chat><form className="composer"><textarea aria-label="Side question" /></form></div>);
+    const side = screen.getByRole("textbox", { name: "Side question" });
+    await user.type(side, "Separate draft");
+    await user.keyboard("{Control>}{Alt>}{Enter}{/Alt}{/Control}");
+    await chord(user, "s", false);
+    await user.keyboard("{Alt>}{ArrowUp}{/Alt}");
+    await chord(user, "m");
+    expect(main).toHaveValue("Unsent main draft");
+    expect(side).toHaveValue("Separate draft");
+    expect(useUi.getState().stashes["t-done"] ?? []).toEqual([]);
+    expect(screen.queryByRole("dialog", { name: "Choose a model" })).toBeNull();
+    expect(window.location.hash).toBe("#/threads/t-done");
   });
 
   it("composer.stash stashes the draft, then restores it", async () => {

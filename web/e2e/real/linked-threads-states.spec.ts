@@ -35,9 +35,7 @@ const fresh = async (page: Page, prompt: string) => {
 test("the Linked threads tab lists the family and drops a member that is deleted", async ({ page }) => {
   const id = await fresh(page, "[scene:usage] root");
   await settled(service, id);
-  // New side chats are blocked. Seed the historical relation in this disposable service, as in side-chats.spec.ts.
-  await expect(service.api("POST", `/api/threads/${id}/fork`, { title: "The member", side: true }))
-    .rejects.toThrow("Side chats are read-only");
+  // Seed a historical side chat to exercise legacy navigation.
   const fork = await service.api<Listed>("POST", `/api/threads/${id}/fork`, { title: "The member" });
   const db = new DatabaseSync(join(service.dataDir, "orbyn.sqlite3"));
   try {

@@ -176,7 +176,7 @@ export function Transcript({
   // record as the Session panel, only on a trusted Chief thread in Crew preview (never a worker/side thread).
   const crewPreview = useCrewFlag();
   const relation = thread?.lifecycle?.relation ?? null;
-  const chiefThread = Boolean(crewPreview && thread && thread.imported_at === undefined && !thread.scratch && !thread.project_removed && relation !== "crew" && relation !== "subagent" && relation !== "side");
+  const chiefThread = Boolean(crewPreview && thread && thread.imported_at === undefined && !thread.scratch && !thread.project_removed && relation !== "crew" && relation !== "subagent" && relation !== "side" && relation !== "side_chat");
   const lastTranscriptMessage = items.length > 0 ? [...items].reverse().find((item) => item.kind === "message") : undefined;
   const completionToken = [active ? "active" : "idle", activeRunId ?? "", stream?.status ?? "", thread?.active_run?.state ?? "", thread?.lifecycle?.settled_at ?? "", crewRefreshToken ?? "", lastTranscriptMessage?.key ?? "", lastTranscriptMessage?.done === true ? "done" : "pending"].join("|");
   const completionRead = useThreadSessionView(chiefThread ? threadId : "", completionToken);

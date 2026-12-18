@@ -38,7 +38,7 @@ export { PanelResizer };
 /** The strip's side padding (8 px each side), and the width of the "..." menu. */
 const STRIP_PAD = 16;
 const MORE_MENU_WIDTH = 190;
-const SECONDARY_ORDER: readonly BuiltinTab[] = ["activity", "tools"];
+const SECONDARY_ORDER: readonly BuiltinTab[] = ["activity", "tools", "side-chat"];
 
 /**
  * How the panel sits in the window: "docked" beside the thread, "overlay" over its right side under
@@ -59,6 +59,7 @@ export function PanelHost({
   maximized,
   botTabMeta,
   renderBotTab,
+  renderSideChat,
   renderSessionPanel,
   activitySections,
   onToggleMaximize,
@@ -72,6 +73,7 @@ export function PanelHost({
   maximized: boolean;
   botTabMeta?: (botId: string) => { label: string; icon: ReactNode } | null;
   renderBotTab?: (botId: string) => ReactNode;
+  renderSideChat?: () => ReactNode;
   renderSessionPanel?: () => ReactNode;
   activitySections?: ActivitySections;
   onToggleMaximize(): void;
@@ -562,6 +564,7 @@ export function PanelHost({
               thread={thread}
               renderBotTab={renderBotTab}
               renderSessionPanel={renderSessionPanel}
+              renderSideChat={renderSideChat}
               activitySections={activitySections}
               repoName={target?.kind === "thread" && target.repoId !== undefined ? threadRepos?.find((repo) => repo.repo_id === target.repoId)?.name : undefined}
               onCloseTab={closeWithFocus}

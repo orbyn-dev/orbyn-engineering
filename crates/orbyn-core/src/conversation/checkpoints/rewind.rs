@@ -214,9 +214,30 @@ impl Core {
     pub async fn fork_thread(&self, id: &str, request: &ForkThread, actor: &str) -> Result<Thread> {
         let parent = self.store.thread(id)?;
         if request.side {
-            return Err(CoreError::Invalid(
-                "Side chats are read-only. Message the Chief of Staff in the parent thread.".into(),
-            ));
+            crate::conversation::runs::check_person_thread(&parent)?;
+            if parent
+                .lifecycle
+                .as_ref()
+                .and_then(|l| l.relation.as_deref())
+                == Some("side_chat")
+                || self.store.background_run(id)?.is_some()
+            {
+                return Err(CoreError::Invalid(
+                    "Open a side chat from the main conversation.".into(),
+                ));
+            }
+            if request.run_id.is_some() || request.before {
+                return Err(CoreError::Invalid(
+                    "A side chat starts from the current conversation.".into(),
+                ));
+            }
+            if !self.store.project(&parent.project_id)?.trusted {
+                return Err(CoreError::FolderUntrusted);
+            }
+            self.audit_thread(actor, "thread.fork", id, json!({ "relation": "side_chat" }))?;
+            return self
+                .store
+                .create_side_chat(&parent, request.title.as_deref().unwrap_or("Side chat"));
         }
         if parent.active_run.is_some() && request.run_id.is_none() {
             return Err(CoreError::ThreadBusy);
@@ -308,7 +329,19 @@ impl Core {
         }
         self.engines.driver(&request.engine)?;
         let through = self.store.latest_seq(id)?;
-        let handoff = self.store.handoff_text(id, through)?;
+        // A failed or cancelled turn leaves the side chat's snapshot pending.
+        // Only a completed turn consumes it, even across provider changes.
+        let handoff = if thread
+            .lifecycle
+            .as_ref()
+            .and_then(|l| l.relation.as_deref())
+            == Some("side_chat")
+            && let Some(snapshot) = self.store.pending_handoff(id)?
+        {
+            snapshot
+        } else {
+            self.store.handoff_text(id, through)?
+        };
         self.audit_thread(
             actor,
             "thread.switch_engine",

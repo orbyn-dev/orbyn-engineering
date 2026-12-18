@@ -47,7 +47,7 @@ export function sectionOf(
     const age = now - new Date(thread.updated_at).getTime();
     return unresolved || age < DAY_MS ? "active" : "settled";
   }
-  if (lifecycle.archived_at || lifecycle.relation === "side") return null;
+  if (lifecycle.archived_at || (lifecycle.relation === "side" || lifecycle.relation === "side_chat")) return null;
   if (lifecycle.settled_at) return "settled";
   if (isSnoozed(thread, now)) return "snoozed";
   if (lifecycle.pinned_at) return "pinned";

@@ -123,6 +123,13 @@ export function useGlobalKeys(route: Route) {
           const action = actionIdFromCommand(rule.command) !== null;
           if ((!modified && !action) || (action && !actionAllowed())) continue;
           if (rule.remove || !ruleMatches(rule.key, event, inDesktopApp()) || !whenHolds(rule.when, context)) continue;
+          // Main composer commands are bound to the page thread, even when a side draft has focus.
+          if (document.activeElement?.closest("[data-side-chat]") &&
+              (rule.command.startsWith("composer.") || rule.command === "modelPicker.toggle" ||
+                rule.command === "thread.editQueuedMessage" || rule.command === "thread.steerQueuedMessage")) {
+            event.preventDefault();
+            return;
+          }
           if (runHandlers(rule.command) || (action && runHandlers("projectActions.pending", rule.command)) || runShellCommand(rule.command, route)) {
             event.preventDefault();
             return;

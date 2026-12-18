@@ -104,8 +104,8 @@ export function useComposerSend({
       return false;
     }
     if (runLocal(typed)) return false;
-    if (side || /^\/(?:side|btw)(?:\s|$)/.test(typed.trim())) {
-      setError("Side chats are read-only. Ask Chief of Staff in the parent chat. Your draft is kept.");
+    if ((side && thread.lifecycle?.relation !== "side_chat") || /^\/(?:side|btw)(?:\s|$)/.test(typed.trim())) {
+      setError("Open Side chat from the panel’s + menu. Your draft is kept.");
       return false;
     }
     if ((hasTerminalContext || hasReviewContext) && pendingHere.length > 0) {

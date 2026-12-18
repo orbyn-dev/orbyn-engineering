@@ -1,19 +1,23 @@
+import "../../../styles/side-chat.css";
 import { CornerUpLeft, Trash2, X } from "lucide-react";
-import { useState } from "react";
-import { api } from "../api";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { ApiFailure, api } from "../api";
 import type { Thread } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { navigate, parseRoute } from "../../../product/state/route";
 import { useThreadStream } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
-import { useWorkspace } from "../../../product/state/workspace";
+import { engineById, useWorkspace } from "../../../product/state/workspace";
 import { Button, IconButton } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Empty } from "../../../product/ui/states";
+import { ThreadErrorBanner } from "../banners/ThreadBanners";
 import { AskChief } from "../crew/AskChief";
 import { ThreadScope } from "../messages/MessageActions";
 import { Transcript } from "../Transcript";
-import { closeSideChat, showSideChat, sideChatsOf } from "./sideChat";
+import { readFamily, useFamily } from "../../family";
+import { Composer } from "../composer/Composer";
+import { canStartSide, closeSideChat, createSideChat, isSideOf, showSideChat, sideChatsOf } from "./sideChat";
 
 export function SideThreadActions({ side }: { side: Thread }) {
   const parentId = side.lifecycle?.parent_thread_id;
@@ -26,7 +30,7 @@ export function SideThreadActions({ side }: { side: Thread }) {
   return <SideChatActions side={side} parent={parent} leave={leave} />;
 }
 
-function SideChatActions({ side, parent, leave }: { side: Thread; parent: Thread; leave?: () => void }) {
+function SideChatActions({ side, parent, launch, leave }: { side: Thread; parent: Thread; launch?: ReactNode; leave?: () => void }) {
   const dropThread = useWorkspace((state) => state.dropThread);
   const pushToast = useUi((state) => state.pushToast);
   const [deleting, setDeleting] = useState(false);
@@ -40,7 +44,8 @@ function SideChatActions({ side, parent, leave }: { side: Thread; parent: Thread
   return (
     <>
       <div className="side-chat-head" role="group" aria-label="Side chat actions">
-        <Button
+        {launch}
+        {side.lifecycle?.relation === "side" && <Button
           small
           tone="quiet"
           icon={<CornerUpLeft size={14} aria-hidden />}
@@ -49,7 +54,7 @@ function SideChatActions({ side, parent, leave }: { side: Thread; parent: Thread
           onClick={bringBack}
         >
           Bring back
-        </Button>
+        </Button>}
         <Button small tone="quiet" icon={<Trash2 size={14} aria-hidden />} onClick={() => setDeleting(true)}>
           Delete
         </Button>
@@ -70,27 +75,42 @@ function SideChatActions({ side, parent, leave }: { side: Thread; parent: Thread
           tone="danger"
           onClose={() => setDeleting(false)}
           onConfirm={async () => {
+            if (side.lifecycle?.relation === "side_chat") {
+              const family = await readFamily(side.id);
+              if (family.thread_id !== side.id || !family.threads.some((entry) => isSideOf(entry, parent) && entry.id === side.id)) {
+                throw new ApiFailure("unexpected", "Couldn’t verify this side chat. Reload and try again.", 0);
+              }
+              if (family.threads.some((entry) => entry.lifecycle?.parent_thread_id === side.id)) {
+                throw new ApiFailure("conflict", "This side chat has linked threads. Close it to keep those threads.", 409);
+              }
+            }
             await api.deleteThread(side.id);
             leave?.();
             dropThread(side);
-            useUi.getState().setPrefs({ sideChat: null });
+            if (useUi.getState().sideChat === side.id) closeSideChat();
           }}
         >
-          <p>Its messages are removed. The thread is not changed.</p>
+          <p>Deleting this side chat removes its messages and checkpoints. The main chat and worktree changes stay.</p>
         </ConfirmDialog>
       ) : null}
     </>
   );
 }
 
-function SideChat({ side, parent }: { side: Thread; parent: Thread }) {
-  useThreadStream(side.id);
+function SideChat({ side, parent, launch }: { side: Thread; parent: Thread; launch: ReactNode }) {
+  useThreadStream(side.id, side.active_run?.id ?? null);
+  const engines = useWorkspace((state) => state.engines.data);
   return (
     <ThreadScope.Provider value={side.id}>
       <div className="side-chat" data-side-chat>
-        <SideChatActions side={side} parent={parent} />
+        <SideChatActions side={side} parent={parent} launch={launch} />
         <Transcript threadId={side.id} active={side.active_run !== null} activeRunId={side.active_run?.id ?? null} />
-        <AskChief threadId={parent.id} sourceId={side.id} label="Side chat" detail={side.title} />
+        {side.lifecycle?.relation === "side_chat" && !side.lifecycle.archived_at ? (
+          <>
+            {side.last_run_state === "failed" && <ThreadErrorBanner thread={side} />}
+            <Composer thread={side} engine={engineById(engines, side.engine)} showContext={false} side keepSession />
+          </>
+        ) : <AskChief threadId={parent.id} sourceId={side.id} label="Side chat" detail={side.title} />}
       </div>
     </ThreadScope.Provider>
   );
@@ -99,7 +119,7 @@ function SideChat({ side, parent }: { side: Thread; parent: Thread }) {
 /** One chip per side chat of this thread, each opening it. */
 function SideChatChips({ parent, shown }: { parent: Thread; shown: string | null }) {
   const threads = useWorkspace((state) => state.threads);
-  const chats = sideChatsOf(threads, parent.id);
+  const chats = sideChatsOf(threads, parent.id).filter((chat) => chat.project_id === parent.project_id);
   if (chats.length === 0) return null;
   return (
     <div className="chips" role="group" aria-label="Side chats">
@@ -112,7 +132,7 @@ function SideChatChips({ parent, shown }: { parent: Thread; shown: string | null
           title={chat.title}
           onClick={() => showSideChat(chat.id)}
         >
-          {chat.title.trim() || `Side chat ${chats.length - at}`}
+          {(chat.title !== "Side chat: " + parent.title && chat.title.trim().toLowerCase() !== "side chat" && chat.title.trim()) || `Side chat ${chats.length - at}`}
         </button>
       ))}
     </div>
@@ -122,21 +142,56 @@ function SideChatChips({ parent, shown }: { parent: Thread; shown: string | null
 export function SideChatPanel({ parent }: { parent: Thread }) {
   const id = useUi((state) => state.sideChat);
   const side = useWorkspace((state) => (id ? state.threads[id] : undefined));
-  const chips = <SideChatChips parent={parent} shown={side && side.lifecycle?.parent_thread_id === parent.id ? side.id : null} />;
-  if (!side || side.lifecycle?.relation !== "side" || side.lifecycle.parent_thread_id !== parent.id || side.project_id !== parent.project_id) {
-    return (
-      <div className="side-chat-panel">
-        {chips}
-        <Empty title="No side chat open">
-          Previous side chats are read-only. Ask Chief of Staff in the parent chat.
-        </Empty>
-      </div>
-    );
-  }
+  const family = useFamily(parent.id);
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const { id: parentId, project_id: projectId } = parent;
+  useEffect(() => () => request.current?.abort(), [parent.id]);
+  useEffect(() => {
+    // Recover persisted chats missing from the main list. Never replace fresher live state.
+    if (family.family?.thread_id !== parentId) return;
+    for (const chat of family.family.threads) {
+      const workspace = useWorkspace.getState();
+      if (isSideOf(chat, { id: parentId, project_id: projectId }) && !workspace.threads[chat.id] && !workspace.missingThreads[chat.id]) {
+        workspace.putThread(chat);
+      }
+    }
+  }, [family.family, parentId, projectId]);
+  const start = async () => {
+    if (request.current) return;
+    const ticket = new AbortController();
+    request.current = ticket;
+    setStarting(true);
+    setError(null);
+    try {
+      const chat = await createSideChat(parent);
+      if (!ticket.signal.aborted && useUi.getState().sideChat === id) showSideChat(chat.id);
+    } catch (failure) {
+      if (!ticket.signal.aborted) setError(toFailure(failure).message);
+    } finally {
+      request.current = null;
+      if (!ticket.signal.aborted) setStarting(false);
+    }
+  };
+  const shown = side && isSideOf(side, parent) ? side : null;
+  const launch = canStartSide(parent) && (
+    <Button small className="side-chat-start" tone={shown ? "quiet" : "primary"} disabled={starting} onClick={() => void start()}>
+      {starting ? "Starting…" : shown ? "New side chat" : "Start a side chat"}
+    </Button>
+  );
   return (
     <div className="side-chat-panel">
-      {chips}
-      <SideChat key={side.id} side={side} parent={parent} />
+      <SideChatChips parent={parent} shown={shown?.id ?? null} />
+      {error && <p role="alert">{error}</p>}
+      {family.status === "error" && <Button small tone="quiet" onClick={family.reload}>Retry loading side chats</Button>}
+      {shown ? (
+        <SideChat key={shown.id} side={shown} parent={parent} launch={launch} />
+      ) : (
+        <Empty title="No side chat open">
+          {launch ? <>Ask a separate question using this chat’s context. Only answers you choose go into your main draft.{launch}</> : "Open an active main chat to start a side chat."}
+        </Empty>
+      )}
     </div>
   );
 }

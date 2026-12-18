@@ -18,6 +18,7 @@ export const PanelBody = memo(function PanelBody({
   tab,
   thread,
   renderBotTab,
+  renderSideChat,
   renderSessionPanel,
   activitySections,
   repoName,
@@ -27,6 +28,7 @@ export const PanelBody = memo(function PanelBody({
   thread: Thread;
   renderBotTab?: (botId: string) => ReactNode;
   /** The thread-scoped session panel (ThreadView owns it so panels need not import thread). */
+  renderSideChat?: () => ReactNode;
   renderSessionPanel?: () => ReactNode;
   activitySections?: ActivitySections;
   /** The repository's name for a tab of another repository's file. */
@@ -38,6 +40,7 @@ export const PanelBody = memo(function PanelBody({
   const bookmark = useRef<DiffBookmark | null>(null);
   const botId = parseBotTab(tab);
   if (botId !== null) return renderBotTab?.(botId) ?? null;
+  if (tab === "side-chat") return renderSideChat?.() ?? null;
   if (isSessionTab(tab)) return renderSessionPanel?.() ?? null;
   if (tab === "browser") return <BrowserPanel key={thread.id} threadId={thread.id} selection={preview} />;
   if (tab === "diff") return <DiffPanel key={thread.id} threadId={thread.id} bookmark={bookmark} />;

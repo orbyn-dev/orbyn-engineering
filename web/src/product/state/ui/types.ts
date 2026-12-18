@@ -26,6 +26,7 @@ export type BuiltinTab =
   | "review"
   | "activity"
   | "tools"
+  | "side-chat"
   | "crew"
   | "devices";
 /** A file tab's id: `file:` and an encoded target (see `features/panels/files/fileTab.ts`). */
@@ -38,7 +39,7 @@ export const SESSION_TAB: SessionTab = "session-panel";
 export type RightTab = BuiltinTab | FileTabId | BotTab | SessionTab;
 /** The panel's surfaces in their default order, the launcher's order: primary tabs first, then secondary tabs. */
 export const RIGHT_TAB_IDS: readonly BuiltinTab[] = [
-  "diff", "terminal", "browser", "review", "activity", "tools", "crew", "devices",
+  "diff", "terminal", "browser", "review", "activity", "tools", "side-chat", "crew", "devices",
 ];
 
 export const isFileTab = (id: unknown): id is FileTabId => typeof id === "string" && id.length > 5 && id.startsWith("file:");

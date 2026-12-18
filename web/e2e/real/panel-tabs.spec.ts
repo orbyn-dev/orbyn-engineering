@@ -35,12 +35,12 @@ test("the + launcher lists every surface and opens each one as a selected tab", 
   const menu = page.getByRole("menu", { name: "Open a tab" });
   await expect(menu).toBeVisible();
   const names = await menu.getByRole("menuitem").allInnerTexts();
-  const tabs = ["Changes", "Terminal", "Browser", "Review", "Activity", "Tools"];
+  const tabs = ["Changes", "Terminal", "Browser", "Review", "Activity", "Tools", "Side chat"];
   for (const label of [...tabs, "Open file"]) {
     expect(names.some((name) => name.startsWith(label)), `${label} is in the launcher: ${names.join(" | ")}`).toBe(true);
   }
   // Memory lives in Settings, and Details and Linked threads share Activity.
-  for (const label of ["Memory", "Details", "Side chat", "Linked threads"]) {
+  for (const label of ["Memory", "Details", "Linked threads"]) {
     await expect(menu.getByRole("menuitem", { name: label, exact: true })).toHaveCount(0);
   }
   await page.keyboard.press("Escape");

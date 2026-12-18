@@ -56,6 +56,23 @@ const sendPath = (mode: string) =>
   mode === "queue" ? "/api/threads/t1/queue" : mode === "steer" ? "/api/threads/t1/steer" : "/api/threads/t1/runs";
 
 describe("Composer", () => {
+  it("sends a live side question only to its own run endpoint", async () => {
+    const chat: Thread = {
+      ...thread,
+      lifecycle: {
+        pinned_at: null, archived_at: null, settled_at: null, snoozed_until: null, unread: false,
+        auto_settle: null, position: 0, parent_thread_id: "main", relation: "side_chat", permission_mode: "supervised",
+      },
+    };
+    transport.threads.t1 = chat;
+    useUi.setState({ drafts: { t1: "Why?", main: "Keep this" } });
+    render(<Composer thread={chat} engine={null} showContext={false} side keepSession />);
+    await userEvent.type(box(), "{Enter}");
+    await waitFor(() => expect(transport.requestsFor("POST", sendPath("send"))).toHaveLength(1));
+    expect(transport.requestsFor("POST", "/api/threads/main/runs")).toHaveLength(0);
+    expect(useUi.getState().drafts.main).toBe("Keep this");
+  });
+
   it.each(["send", "queue", "steer"])("keeps an unsaved review detail draft after late %s success", async (mode) => {
     const path = sendPath(mode);
     const pending = transport.defer("POST", path);
@@ -136,7 +153,7 @@ describe("Composer", () => {
     withTerminalChip();
     const view = setup();
     await userEvent.type(box(), "/side explain{Enter}");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Side chats are read-only");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Open Side chat from the panel");
     expect(box()).toHaveValue("/side explain");
     expect(useComposerChips.getState().chips.t1).toHaveLength(1);
 
