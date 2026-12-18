@@ -82,15 +82,6 @@ export function priorityDisplays(engine: EngineStatus): { title: string; kind: s
   return { title: engine.name, kind: engine.tier === "terminal" ? "Terminal" : "External service" };
 }
 
-/** A two-letter mark like the frames: DSH, AG, CX, CC, PI, OC, AC. */
-export function providerInitials(engine: Pick<EngineStatus, "id" | "name" | "instance_of">): string {
-  const family = familyOf(engine);
-  const marks: Record<string, string> = { deepseek: "DSH", antigravity: "AG", codex: "CX", claude: "CC", pi: "PI", opencode: "OC", gemini: "GM", cursor: "CU" };
-  if (marks[family]) return marks[family];
-  const letters = (engine.name.match(/[A-Za-z0-9]/g) ?? []).slice(0, 2).join("").toUpperCase();
-  return letters || "AC";
-}
-
 export function shortenHome(path: string): string {
   return path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
 }

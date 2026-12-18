@@ -121,7 +121,7 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
       <td>{runtimeCell(engine, record)}</td>
       <td>
         <TonePill tone={status.tone} label={status.label} />
-        {limited && record ? <small className="pw-cell-note">Truthful limited UI · no undeclared controls</small> : null}
+        {limited && record ? <small className="pw-cell-note">Limited support</small> : null}
       </td>
       <td>{account.map((line, index) => <span key={index} className="pw-account-line" title={line}>{line}</span>)}</td>
       <td><b>{model.main}</b><small>{model.small}</small></td>
