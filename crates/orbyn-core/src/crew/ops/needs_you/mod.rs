@@ -38,6 +38,9 @@ use crate::crew::settle::UNDECIDED_CHECKS;
 use crate::crew::{valid_id, wire_name};
 mod items_other;
 mod items_tasks;
+pub(crate) mod kernel;
+#[cfg(test)]
+mod kernel_tests;
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -224,13 +227,15 @@ impl Core {
             undecided,
         ))
     }
+}
 
+impl kernel::NeedsYouReader<'_> {
     /// The title of an item whose task is known: the brief's outcome line, scrubbed with the crew's scrub like every other text
     /// here, on one line. Never the task's id: a task with no brief, or an outcome the scan emptied, has no title and the item
     /// sends none, so a window words it itself instead of drawing an id.
     pub(super) fn needs_you_title(
         &self,
-        person: &Arc<Redactor>,
+        _person: &Arc<Redactor>,
         scrubs: &mut BTreeMap<String, Scrub>,
         task_id: &str,
         crew_id: &str,
@@ -240,7 +245,7 @@ impl Core {
         };
         let scrub = match scrubs.entry(crew_id.to_owned()) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(Scrub::of_crew(self, person, crew_id)?),
+            Entry::Vacant(entry) => entry.insert(self.scrub(crew_id)?),
         };
         Ok(line(scrub.text(&brief.outcome, REASON_MAX)))
     }
@@ -248,21 +253,31 @@ impl Core {
     /// Every item in `scope`, dismissed or not, before the cap and the order. The first rule for an id wins. The scope narrows
     /// each store read to its crew or repository, and is asked again per item before any facts, results or scrubs are loaded,
     /// so a read for one crew never pays for another's.
-    fn needs_you_items(&self, scope: Scope<'_>) -> Result<Vec<wire::NeedsYouItem>> {
-        let person = self.display_redactor()?;
+    pub(super) fn needs_you_items(
+        &self,
+        scope: Scope<'_>,
+        cancel: Option<crate::plugins::kernel::CallCancel<'_>>,
+    ) -> Result<Vec<wire::NeedsYouItem>> {
         let mut scrubs: BTreeMap<String, Scrub> = BTreeMap::new();
         let mut seen = BTreeSet::new();
         let mut items = Vec::new();
         let mut stopped = Vec::new();
         self.collect_task_needs_you(
-            scope,
-            &person,
+            (scope, cancel),
+            &self.person,
             &mut scrubs,
             &mut seen,
             &mut items,
             &mut stopped,
         )?;
-        self.collect_other_needs_you(scope, &person, &mut scrubs, &mut seen, &mut items, &stopped)?;
+        self.collect_other_needs_you(
+            (scope, cancel),
+            &self.person,
+            &mut scrubs,
+            &mut seen,
+            &mut items,
+            &stopped,
+        )?;
         Ok(items)
     }
 
@@ -270,11 +285,13 @@ impl Core {
     /// crew or one repository (the Taskboard, the dashboard) take this, so another crew's newer waits can never push this
     /// one's out of its own count; a presentation cap belongs after that scoping. The Inbox and the Review queue read every
     /// crew (`Scope::Device`).
-    pub(in crate::crew) fn needs_you_all(
+    pub(super) fn needs_you_all(
         &self,
         scope: Scope<'_>,
+        cancel: Option<crate::plugins::kernel::CallCancel<'_>>,
     ) -> Result<Vec<wire::NeedsYouItem>> {
-        let mut items = self.needs_you_items(scope)?;
+        let mut items = self.needs_you_items(scope, cancel)?;
+        kernel::check_cancelled(cancel)?;
         let mut dismissed: BTreeMap<(String, String), String> = BTreeMap::new();
         for row in self.store.crew_needs_you_dismissals()? {
             dismissed.insert((row.kind, row.id), row.since);
@@ -294,6 +311,28 @@ impl Core {
         });
         Ok(items)
     }
+}
+
+impl Core {
+    pub(super) fn needs_you_reader(&self) -> Result<kernel::NeedsYouReader<'_>> {
+        let now = crate::util::unix_now();
+        let root = self.workspace.root().ok().map(|p| p.display().to_string());
+        Ok(kernel::NeedsYouReader::for_device(
+            &self.store,
+            self.display_redactor()?,
+            self.held_waiting(now),
+            self.crew_min_free_gb(),
+            root,
+            now,
+        ))
+    }
+
+    pub(in crate::crew) fn needs_you_all(
+        &self,
+        scope: Scope<'_>,
+    ) -> Result<Vec<wire::NeedsYouItem>> {
+        self.needs_you_reader()?.needs_you_all(scope, None)
+    }
 
     /// The items the Inbox shows: `needs_you_all` for the whole device, at most 200.
     fn needs_you_list(&self) -> Result<Vec<wire::NeedsYouItem>> {
@@ -304,6 +343,19 @@ impl Core {
 
     /// Everything that waits for the person, across every crew: newest first, ties by id, at most 200.
     pub fn crew_needs_you(&self) -> Result<wire::NeedsYouList> {
+        if !self.kernel_read_selected(kernel::QUERY_KEY) {
+            return self.crew_needs_you_original();
+        }
+        self.crew_preview_only()?;
+        let reader = self.needs_you_reader()?;
+        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
+        self.invoke_or_original::<kernel::NeedsYouReadQuery>(reader, (), &FALLBACK_WARNED, || {
+            self.crew_needs_you_original()
+        })
+    }
+
+    /// Original end-to-end needs-you read, kept intact as the independent fallback.
+    pub(crate) fn crew_needs_you_original(&self) -> Result<wire::NeedsYouList> {
         self.crew_preview_only()?;
         let items = self.needs_you_list()?;
         Ok(wire::NeedsYouList {
@@ -329,7 +381,8 @@ impl Core {
         }
         valid_id(id)?;
         let item = self
-            .needs_you_items(Scope::Device)?
+            .needs_you_reader()?
+            .needs_you_items(Scope::Device, None)?
             .into_iter()
             .find(|item| item.kind == kind && item.id == id)
             .ok_or_else(|| CoreError::NotFound(format!("needs you item {id}")))?;

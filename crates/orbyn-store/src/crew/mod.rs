@@ -270,7 +270,7 @@ pub use crew_manual_checks::{ManualCheck, ManualCheckState, NOTE_MAX as MANUAL_C
 pub use crew_merge_corrections::ForgeCorrection;
 pub use crew_merge_forge::{ForgeMerge, ForgePhase, ForgeResolution, usable_pull_url};
 pub use crew_merges::{MergeEntry, MergeRecord, MergeStateMove, OPEN_MERGE_STATES};
-pub use crew_needs_you::{NeedsYouDismissal, NeedsYouTask};
+pub use crew_needs_you::*;
 pub use crew_oracle::{OracleRunRecord, StoredOracleCheck, StoredOracleSurvivor};
 pub use crew_paused_starts::{PAUSED_STARTS_PER_PROJECT, PausedStartRow};
 pub use crew_provenance::StoredHunk;
