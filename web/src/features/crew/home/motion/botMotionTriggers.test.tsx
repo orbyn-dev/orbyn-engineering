@@ -45,7 +45,7 @@ const session: LiveTeamSession = {
 
 const LAST_KNOWN = "Showing last activity from 10:41.";
 const OFFLINE_SECONDARY = "Showing last activity from 10:41. Sessions refresh automatically when the device reconnects.";
-const DISCONNECTED_SECONDARY = "Can’t reach the Orbyn service. Showing last activity from 10:41. “Check again” probes the service now; sessions refresh when it answers.";
+const DISCONNECTED_SECONDARY = "Can’t reach Orbyn. Last updated 10:41.";
 
 function teamSnapshot(overrides: Partial<TeamSnapshot> = {}): TeamSnapshot {
   return {

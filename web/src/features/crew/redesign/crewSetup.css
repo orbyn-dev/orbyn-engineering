@@ -11,7 +11,8 @@
   border: 0;
 }
 .ch-setup .ch-setup-table { container: roles / inline-size; }
-.ch-setup .ch-proposal-banner { flex: none; }
+.ch-setup .ch-proposal-banner { flex: none; font-size: var(--text-small); }
+.ch-setup .ch-banner-line { flex: 1 1 16rem; min-width: 0; color: var(--color-text); overflow-wrap: anywhere; }
 .ch-setup .ch-crumbs span, .ch-setup .ch-banner-copy { overflow-wrap: anywhere; }
 
 @container roles (width < 788px) {
