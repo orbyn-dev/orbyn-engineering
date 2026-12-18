@@ -23,6 +23,7 @@ import { SettingsBanner, SettingsEmpty } from "../rows/SettingsBanner";
 import { useConnection } from "../../../product/state/connection";
 import { FallbackNotice, Library } from "../projects/Projects";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
+import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { useEngineHostCrashes } from "../../enginehost";
 import { PluginAliasBanner } from "../../plugins";
 import { useHostProcesses } from "../engineHost/HostProcesses";
@@ -325,7 +326,11 @@ function DiagnosticsGroup() {
       {offline ? <SettingsBanner>You’re offline. These figures are from this computer and are still current.</SettingsBanner> : null}
       <div className="set-facts" role="group" aria-label="Service">
         <div className="set-facts-head"><b>Orbyn service</b><NativeButton size="sm" variant="ghost" icon={<Copy size={14} strokeWidth={1.5} aria-hidden />} onClick={copy}>Copy report</NativeButton></div>
-        {facts.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}
+        {facts.map(([label, value]) => (
+          <div key={label} id={label === "Database" ? "maintenance-database" : undefined} tabIndex={label === "Database" ? -1 : undefined}>
+            <span>{label}</span><b>{value}</b>
+          </div>
+        ))}
         <div className="set-facts-foot"><NativeButton size="sm" onClick={() => setRepairing(true)}>Repair database</NativeButton></div>
       </div>
       {repairing ? <ConfirmDialog title="Repair the database?" confirmLabel="Repair database" cancelFocus onClose={() => setRepairing(false)}
@@ -425,13 +430,6 @@ export function MaintenanceSection() {
 
   return (
     <>
-      <DiagnosticsGroup />
-      <CrewDiskGuard />
-      <CleanupGroup />
-      <TelemetryGroup />
-      {library?.native_skills === false && !library.problem ? <FallbackNotice /> : null}
-      {library ? <Library library={library} /> : null}
-      <LibraryChoice />
       <SettingGroup title="App updates" dataUpdateState={noChannel ? "unavailable" : "configured"}>
         {!noChannel && offline && !available ? <SettingsBanner>You’re offline. Updates are checked when you’re back.</SettingsBanner> : null}
         {!noChannel && failure ? <SettingsBanner tone="err" actions={<NativeButton size="sm" icon={<RefreshCw size={14} strokeWidth={1.5} aria-hidden />} disabled={checking} onClick={() => void check()}>Retry</NativeButton>}>
@@ -473,7 +471,6 @@ export function MaintenanceSection() {
         <SettingRow
           title={settingsLabel("maintenance-background-checks")}
           description="Look for updates while the app runs"
-          note={noChannel ? `${backgroundChecks ? "On" : "Off"}; with no update channel no check runs and no update is offered.` : undefined}
         >
           <ToggleSwitch
             checked={backgroundChecks}
@@ -489,14 +486,29 @@ export function MaintenanceSection() {
           />
         </SettingRow>
       </SettingGroup>
-      <SettingGroup title="Semantic Code">
-        <SemStatusCard />
-        <PluginAliasBanner
-          route={{ name: "plugins", plugin: "sem" }}
-          label="Semantic Code (sem)"
-          prefix="Open in Plugins"
-        />
-      </SettingGroup>
+      <CrewDiskGuard />
+      <CleanupGroup />
+      <AdvancedGroup id="maintenance-diagnostics" label="Diagnostics & processes" summary="Service status, recent problems, running processes, and recent requests">
+        <DiagnosticsGroup />
+      </AdvancedGroup>
+      <AdvancedGroup id="maintenance-telemetry" label="OpenTelemetry export" summary="Traces, metrics, and logs OTLP endpoints">
+        <TelemetryGroup />
+      </AdvancedGroup>
+      <AdvancedGroup id="maintenance-skills-library" label="Skills library" summary="Bundled skills source and library updates">
+        {library?.native_skills === false && !library.problem ? <FallbackNotice /> : null}
+        {library ? <Library library={library} /> : null}
+        <LibraryChoice />
+      </AdvancedGroup>
+      <AdvancedGroup id="maintenance-semantic-code" label="Semantic Code (sem)" summary="Local semantic diff and impact engine">
+        <SettingGroup title="Semantic Code">
+          <SemStatusCard />
+          <PluginAliasBanner
+            route={{ name: "plugins", plugin: "sem" }}
+            label="Semantic Code (sem)"
+            prefix="Open in Plugins"
+          />
+        </SettingGroup>
+      </AdvancedGroup>
       <ResetAppGroup />
     </>
   );
