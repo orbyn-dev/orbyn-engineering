@@ -1,7 +1,7 @@
 //! The Return Briefing read model: one bounded snapshot of the six durable record groups,
 //! and the pure aggregation that turns it into the wire contract.
 //!
-//! Loading and aggregation are separate on purpose: the Kernel snapshot plugin (`kernel::load_snapshot`)
+//! Loading and aggregation are separate on purpose: `kernel::load_snapshot`
 //! makes the bounded store reads and takes the single host timestamp; `aggregate` turns the
 //! resulting snapshot into the wire value and takes no clock, database or environment of its own.
 //! The original `Core::crew_return_briefing_original` keeps its own inline reads and aggregation as

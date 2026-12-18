@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use orbyn_contracts::{AlwaysOnObservationKind, CrewReturnBriefing, RecordObservationRequest};
 
 use super::super::kernel::{
-    BriefingInput, BriefingQuery, BriefingReader, BriefingSnapshots, register_briefing_query,
-    register_kernel, register_snapshot_provider,
+    BRIEFING_PLUGIN, BriefingInput, BriefingQuery, BriefingReader, load_snapshot, register_kernel,
+    register_kernel_with_loader,
 };
 use super::super::read::BriefingSnapshot;
 use crate::app::{Core, CoreConfig};
@@ -96,17 +96,13 @@ fn the_shipped_briefing_registrations_build_and_report_availability() {
     register_kernel(&mut builder).unwrap();
     let registry = builder.build().unwrap();
     let plugins = registry.plugins();
-    assert_eq!(plugins.len(), 2);
-    let snapshot = plugins
-        .iter()
-        .find(|report| report.descriptor.id == "orbyn.crew.briefing-snapshot")
-        .unwrap();
-    assert_eq!(snapshot.availability.state, AvailabilityState::Eligible);
+    assert_eq!(plugins.len(), 1);
     let query = plugins
         .iter()
         .find(|report| report.descriptor.id == "orbyn.crew.return-briefing")
         .unwrap();
     assert_eq!(query.availability.state, AvailabilityState::Eligible);
+    assert!(query.descriptor.requires.is_empty());
     assert_eq!(
         query.descriptor.client_view,
         Some("crew.return-briefing.v1")
@@ -162,11 +158,7 @@ fn a_failing_snapshot_loader_falls_back_to_the_original() {
     let (mut core, dir) = open_with(&["crew.briefing.read.v1"]);
     let project_id = trusted_project_with_record(&core, &dir);
     core.kernel = installed_registry(|builder| {
-        register_snapshot_provider(builder, |_| {
-            Ok(BriefingSnapshots::with_loader(failing_snapshot))
-        })
-        .unwrap();
-        register_briefing_query(builder).unwrap();
+        register_kernel_with_loader(builder, failing_snapshot).unwrap();
     });
 
     let expected = normalized(core.crew_return_briefing_original(&project_id).unwrap());
@@ -180,13 +172,15 @@ fn a_failing_snapshot_loader_falls_back_to_the_original() {
 }
 
 #[test]
-fn a_blocked_snapshot_provider_falls_back_to_the_original() {
+fn a_failing_briefing_factory_falls_back_to_the_original() {
     let (mut core, dir) = open_with(&["crew.briefing.read.v1"]);
     let project_id = trusted_project_with_record(&core, &dir);
     core.kernel = installed_registry(|builder| {
-        register_snapshot_provider(builder, |_| Err("snapshot provider unavailable".into()))
+        builder
+            .register_query::<BriefingQuery>(BRIEFING_PLUGIN, |_| {
+                Err("briefing factory unavailable".into())
+            })
             .unwrap();
-        register_briefing_query(builder).unwrap();
     });
 
     let expected = normalized(core.crew_return_briefing_original(&project_id).unwrap());
@@ -194,29 +188,35 @@ fn a_blocked_snapshot_provider_falls_back_to_the_original() {
     assert_eq!(normalized(actual), expected);
     let observations = core.kernel.observations();
     assert_eq!(observations.len(), 1);
-    assert_eq!(observations[0].outcome, Outcome::Unavailable);
+    assert_eq!(observations[0].outcome, Outcome::Failed);
     assert!(
         observations[0]
             .cause
             .as_deref()
-            .is_some_and(|reason| reason.contains("snapshot provider unavailable")),
+            .is_some_and(|reason| reason.contains("briefing factory unavailable")),
         "{:?}",
         observations[0].cause
-    );
-    assert_eq!(
-        core.kernel
-            .plugin_availability("orbyn.crew.briefing-snapshot")
-            .unwrap()
-            .state,
-        AvailabilityState::Failed
     );
     assert_eq!(
         core.kernel
             .plugin_availability("orbyn.crew.return-briefing")
             .unwrap()
             .state,
-        AvailabilityState::Blocked
+        AvailabilityState::Failed
     );
+}
+
+#[test]
+fn load_snapshot_stops_when_cancelled() {
+    let (core, dir) = open_with(&["crew.briefing.read.v1"]);
+    let project_id = trusted_project_with_record(&core, &dir);
+    let reader = BriefingReader::for_project(core.store.clone(), project_id);
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    assert!(matches!(
+        load_snapshot(&reader, "2026-12-17T00:00:00Z", &cancel),
+        Err(CoreError::Internal(_))
+    ));
 }
 
 struct ScriptedHandler {
@@ -240,9 +240,8 @@ fn refusals_never_fall_back_but_a_registered_result_is_used() {
     let calls = Arc::new(AtomicUsize::new(0));
     let scripted = Arc::clone(&calls);
     core.kernel = installed_registry(|builder| {
-        register_snapshot_provider(builder, |_| Ok(BriefingSnapshots::new())).unwrap();
         builder
-            .register_query::<BriefingQuery>(super::super::kernel::BRIEFING_PLUGIN, move |_deps| {
+            .register_query::<BriefingQuery>(BRIEFING_PLUGIN, move |_deps| {
                 Ok(Box::new(ScriptedHandler {
                     calls: Arc::clone(&scripted),
                 }) as Box<dyn QueryHandler<BriefingQuery>>)
