@@ -36,7 +36,7 @@ impl Core {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut children = Vec::new();
-            reg.goal_reminders.remove(thread_id);
+            reg.goal_idle_rounds.remove(thread_id);
             let ChannelRunRegistry {
                 active_by_child,
                 goal_proofs,
@@ -164,7 +164,7 @@ impl Core {
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.goal_reminders.remove(&thread.id);
+            reg.goal_idle_rounds.remove(&thread.id);
             reg.goal_ci_rechecks.remove(&thread.id);
             reg.wake.discard_goal_tasks(&thread.id, &ids);
             for task in &ids {
@@ -382,7 +382,7 @@ impl Core {
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.goal_reminders.remove(thread_id);
+            reg.goal_idle_rounds.remove(thread_id);
             reg.wake.clear_thread(thread_id);
             let active_keys: Vec<String> = reg
                 .active_by_child

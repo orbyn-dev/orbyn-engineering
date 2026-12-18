@@ -128,8 +128,8 @@ pub(crate) struct ChannelRunRegistry {
     pub wake: ChannelWakeCoordinator,
     /// Verification signals for the current attempt only, keyed by its unique task ID.
     goal_proofs: HashMap<String, goals::GoalProof>,
-    /// At most one reminder per distinct goal progress point, also subject to the wake cap.
-    goal_reminders: HashMap<String, (String, usize)>,
+    /// At most one corrective idle reminder per (goal ID, progress key), subject to the wake ceiling.
+    goal_idle_rounds: HashMap<String, (String, String)>,
     goal_ci_rechecks: HashMap<String, (String, usize)>,
 }
 
