@@ -136,6 +136,7 @@ impl Core {
             if run.project_id != thread.project_id {
                 return None;
             }
+            super::worker_brief::note_stale_brief(self, &mut context, run, prompt);
             let paths = run.owned_paths.iter().take(32).cloned().collect();
             let (_, task) = prompt.split_once("\n\nTask:\n")?;
             (Some(run.role), paths, task)
