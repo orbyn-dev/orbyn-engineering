@@ -204,6 +204,40 @@
   overflow: auto;
   width: min(100%, 840px);
   margin-inline: auto;
-  padding: 60px clamp(16px, 4vw, 40px) 40px;
+  padding: calc(var(--titlebar-h) + 12px) clamp(16px, 4vw, 40px) 40px;
 }
-.archive-history h1 { font-size: 20px; margin: 0 0 24px; }
+.shell[data-layout="phone"] .archive-history {
+  padding-top: 20px;
+}
+.archive-history-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 24px;
+}
+.archive-history h1 {
+  font-size: var(--text-page);
+  font-weight: 500;
+  line-height: 28px;
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+.archive-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 24px 0;
+}
+.archive-empty-icon {
+  color: var(--color-faint);
+}
+.archive-empty .empty {
+  padding: 0;
+  gap: 4px;
+}
+.archive-empty .empty p:not(.empty-title) {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--color-muted);
+}

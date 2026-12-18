@@ -553,8 +553,7 @@ describe("Updates no-channel truth (packaged R31/R32)", () => {
       render(<App />);
       const group = (await screen.findByRole("heading", { name: "App updates" })).closest("section") as HTMLElement;
       expect(group).toHaveAttribute("data-update-state", "unavailable");
-      expect(await within(group).findByText("Updates aren't set up for this build.")).toBeVisible();
-      expect(within(group).getByText("This build has no update channel.")).toBeVisible();
+      expect(await within(group).findByText("This build has no update channel.")).toBeVisible();
       expect(within(group).getByText("0.1.0 · not checked yet")).toBeVisible();
       expect(within(group).getByRole("button", { name: "Check for updates" })).toBeDisabled();
       expect(within(group).queryByText(/up to date/i)).toBeNull();

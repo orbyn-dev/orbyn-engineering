@@ -1,3 +1,4 @@
+import { Archive } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { Thread } from "../../../api/types";
@@ -64,7 +65,12 @@ export function ArchiveSection() {
       {error && !threads ? null : !threads || !projects ? (
         <Loading label="Loading archived threads" rows={3} />
       ) : groups.length === 0 ? (
-        <Empty title="No archived threads" />
+        <div className="archive-empty">
+          <Archive className="archive-empty-icon" size={20} strokeWidth={1.5} aria-hidden />
+          <Empty title="No archived chats">
+            <p>Chats you archive from the sidebar appear here.</p>
+          </Empty>
+        </div>
       ) : (
         <>
           {groups.map((group) => (
