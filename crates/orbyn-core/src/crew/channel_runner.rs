@@ -25,6 +25,7 @@ mod session_plan_sync;
 mod verification;
 mod wake;
 pub(crate) mod wake_observation;
+pub(crate) mod worker_brief;
 
 #[cfg(test)]
 mod tests;
