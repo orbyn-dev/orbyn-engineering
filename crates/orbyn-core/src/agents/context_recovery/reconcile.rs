@@ -29,6 +29,8 @@ pub struct RecoveryExtras<'a> {
     /// When set, records the route change (`from` -> `to`) on the record.
     pub route_change: Option<(&'a CompactionRoute, &'a CompactionRoute)>,
     pub after_compaction: Option<bool>,
+    /// Explicit attempt counter (`0` or `1`); defaults to `0`.
+    pub compaction: Option<u8>,
     /// Skip `owner_selected`; used when the record is about another provider candidate, not
     /// this thread's own generation.
     pub skip_owner_selected: bool,
@@ -69,7 +71,7 @@ fn build_record(
         route,
         owner: owner_label_for(code, route),
         code,
-        compaction: 0,
+        compaction: extras.compaction.unwrap_or(0),
     });
     if let Some(after) = extras.after_compaction {
         value["afterCompaction"] = json!(after);

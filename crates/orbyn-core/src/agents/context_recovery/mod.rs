@@ -5,9 +5,11 @@
 //! refusals and stale observations). It neither triggers nor retries compaction, changes no
 //! provider default, and adds no scheduler, ledger, table or compactor.
 
+mod code;
 mod reconcile;
 mod record;
 mod route;
+mod trigger;
 
 pub use reconcile::{
     PRIVATE_HISTORY_NOTE, RESTART_INTERRUPTED_REASON, RecoveryExtras, RecoverySummary,
@@ -26,6 +28,14 @@ pub use route::{
     CompactionOwner, CompactionRoute, OpenCodeHandshake, acp_route, claude_route, codex_route,
     default_route, host_route,
 };
+pub use trigger::{
+    ContextRejection, HOST_TRIGGER_RESERVE_CAP_TOKENS, HOST_TRIGGER_RESERVE_PERCENT,
+    HostTriggerDecision, HostTriggerInputs, RetryDecision, classify_context_rejection,
+    decide_host_trigger, decide_retry, effective_capacity, fallback_order_rank, host_attempt_spent,
+    is_channel_bot_child, read_occupancy, reserve_for, retry_used, run_had_native_reduction,
+    run_turn_acted, threshold_for,
+};
+pub(crate) use trigger::{HostTriggerRun, PendingRetry};
 
 use crate::agents::driver::{EngineDriver, RunKind};
 use crate::error::{CoreError, Result};

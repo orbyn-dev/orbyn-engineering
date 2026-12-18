@@ -186,6 +186,21 @@ impl PumpState {
                     RecoveryCode::NativeCompacted,
                     &value,
                 );
+                if let Ok(Some(seq)) = runs
+                    .store
+                    .latest_custom_event_seq(&thread.id, "context.compacted")
+                    && let Err(error) = crate::agents::usage::record_compaction_usage(
+                        &runs.store,
+                        thread,
+                        &scope.run_id,
+                        &scope.engine,
+                        &scope.family,
+                        seq,
+                        &value,
+                    )
+                {
+                    tracing::debug!(%error, "could not record compaction-call usage");
+                }
                 let next_usage = after_tokens.map(|tokens| ThreadUsage {
                     total_tokens: Some(tokens),
                     context_window: self.last_context_window,
@@ -227,6 +242,21 @@ impl PumpState {
                     RecoveryCode::NativeCompactionFailed,
                     &value,
                 );
+                if let Ok(Some(seq)) = runs
+                    .store
+                    .latest_custom_event_seq(&thread.id, "context.compaction_failed")
+                    && let Err(error) = crate::agents::usage::record_compaction_usage(
+                        &runs.store,
+                        thread,
+                        &scope.run_id,
+                        &scope.engine,
+                        &scope.family,
+                        seq,
+                        &value,
+                    )
+                {
+                    tracing::debug!(%error, "could not record failed compaction-call usage");
+                }
                 None
             }
             _ => runs.write_events(scope, self.shaper.push(event)),

@@ -104,6 +104,8 @@ const DEFINITIONS: &[Definition] = defs![
     "response_streaming_mode" Kind::OneOf(STREAMING), "paragraph", false;
     "enable_provider_update_checks" Kind::Bool, true, false;
     "continue_threads_after_update" Kind::Bool, true, true;
+    // Order 3 Slice 3: opt-in automatic host-triggered compaction. Default OFF; per project or global.
+    "context_recovery_host_trigger" Kind::Bool, false, true;
     "enable_agent_browser_access" Kind::Bool, true, true;
     "preview_zoom" Kind::Number, 1, false;
     "preview_appearance" Kind::OneOf(&["system", "light", "dark"]), "system", false;

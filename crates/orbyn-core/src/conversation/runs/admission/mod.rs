@@ -323,6 +323,7 @@ impl RunManager {
         let task = tokio::spawn({
             let run_id = run.id.clone();
             async move {
+                let recovery_prompt = prompt.clone();
                 let supervised = {
                     let manager = manager.clone();
                     let run_id = run_id.clone();
@@ -345,6 +346,11 @@ impl RunManager {
                 manager.drain(&thread_id);
                 manager.report_to_parent(&thread_id, &run_id);
                 manager.crew_run_ended(&thread_id, &run_id);
+                // Slice 3: bounded host trigger / rejection retry after the run is closed and
+                // drained. Runs directly on the manager; no Core handle or scheduler is needed.
+                manager
+                    .recovery_after_run(&thread_id, &run_id, &recovery_prompt)
+                    .await;
             }
         });
         if let Some(active) = self.lock().get_mut(&run.id) {
