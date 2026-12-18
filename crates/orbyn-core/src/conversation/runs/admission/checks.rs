@@ -93,13 +93,19 @@ impl RunManager {
             return Err(CoreError::Invalid("/compact takes no attachments.".into()));
         }
         let driver = self.engines.driver(&thread.engine)?;
-        let descriptor = driver.descriptor();
-        if driver.family() == "fx"
-            || thread.engine == "fx"
-            || matches!(descriptor.tier, EngineTier::Agui | EngineTier::Terminal)
-        {
+        let route = crate::agents::context_recovery::route_for(
+            &self.store,
+            &thread.engine,
+            driver.as_ref(),
+        );
+        if route.refuses_compact() {
+            if let Err(error) =
+                crate::agents::context_recovery::record_unsupported(&self.store, thread, &route)
+            {
+                tracing::debug!(%error, "could not record an unsupported compaction route");
+            }
             return Err(CoreError::Unsupported(
-                "This provider does not support /compact. Start a new thread to continue with a fresh context.".into(),
+                crate::agents::context_recovery::UNSUPPORTED_COMPACT_MESSAGE.into(),
             ));
         }
         let has_history = self.store.has_compactable_history(&thread.id)?

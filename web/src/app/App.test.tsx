@@ -543,7 +543,7 @@ describe("App against the mock API", () => {
     const user = userEvent.setup();
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Open a project" })).toBeInTheDocument();
-    await user.click(await screen.findByRole("link", { name: "Skill library settings" }));
+    await user.click(await screen.findByRole("link", { name: "Skill library settings" })); await user.click(await screen.findByRole("button", { name: "Skills library" }));
     await user.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't be reached/);
     await user.click(screen.getByRole("button", { name: "Try again" }));
@@ -553,7 +553,7 @@ describe("App against the mock API", () => {
 
   it("adopts another library from Settings", async () => {
     const user = userEvent.setup();
-    renderSettings("maintenance");
+    renderSettings("maintenance"); await user.click(await screen.findByRole("button", { name: "Skills library" }));
     await screen.findByRole("button", { name: "Review update" });
     const advanced = await screen.findAllByText("Advanced");
     await user.click(advanced.at(-1)!);
@@ -565,7 +565,7 @@ describe("App against the mock API", () => {
   it("reviews incoming commits before updating the library", async () => {
     for (const thread of mock.threads) thread.active_run = null;
     const user = userEvent.setup();
-    renderSettings("maintenance");
+    renderSettings("maintenance"); await user.click(await screen.findByRole("button", { name: "Skills library" }));
     await user.click(await screen.findByRole("button", { name: "Review update" }));
     const dialog = await screen.findByRole("dialog", { name: "Update the library?" });
     expect(within(dialog).getByText("Add statechart review guidance")).toBeInTheDocument();
@@ -575,7 +575,7 @@ describe("App against the mock API", () => {
   });
 
   it("disables library updates while runs are active", async () => {
-    renderSettings("maintenance");
+    renderSettings("maintenance"); await userEvent.setup().click(await screen.findByRole("button", { name: "Skills library" }));
     expect(await screen.findByText(/runs are active/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review update" })).toBeDisabled();
   });
@@ -584,7 +584,7 @@ describe("App against the mock API", () => {
     mock.patchWorkspace({
       library: { ...mock.workspace.library!, dirty: true, dirty_files: ["skills/a.md"] },
     });
-    renderSettings("maintenance");
+    renderSettings("maintenance"); await userEvent.setup().click(await screen.findByRole("button", { name: "Skills library" }));
     expect(await screen.findByText(/local changes/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review update" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Roll back" })).toBeDisabled();
@@ -1026,7 +1026,7 @@ describe("App against the mock API", () => {
   });
 
   it("sets the panel animation duration from Appearance", async () => {
-    renderSettings("appearance");
+    renderSettings("appearance"); await userEvent.setup().click(await screen.findByRole("button", { name: "More appearance" }));
     const slider = await screen.findByRole("spinbutton", { name: /Panel animations/ });
     expect(slider).toHaveValue(300);
     fireEvent.change(slider, { target: { value: "240" } });
@@ -1069,7 +1069,7 @@ describe("App against the mock API", () => {
     const nav = screen.getByRole("navigation", { name: "Workspace" });
     await user.click(nav.querySelector<HTMLAnchorElement>('a[href="#/settings"]')!);
     const settingsRegion = await screen.findByRole("region", { name: "Settings" });
-    await user.click(within(settingsRegion).getByRole("link", { name: "Appearance" }));
+    await user.click(within(settingsRegion).getByRole("link", { name: "Appearance" })); await user.click(await screen.findByRole("button", { name: "More appearance" }));
     await user.click(await screen.findByRole("button", { name: "Edit…" }));
     await user.click(await screen.findByRole("button", { name: "Inspect" }));
 

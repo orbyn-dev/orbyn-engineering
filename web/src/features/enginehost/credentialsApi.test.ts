@@ -48,16 +48,25 @@ it("hides the section when the status is 404, and on any other failure", async (
   const api = createCredentialsApi();
   serve(notFound(), notFound());
   expect(await api.storage()).toBeNull();
-  serve(failure(503, "keychain_failed", "x"));
+  serve(failure(503, "keychain_failed", "x"), notFound());
   await expect(api.storage()).rejects.toMatchObject({ code: "keychain_failed" });
 });
 
 it("an answer that is not a status is no row", async () => {
   const api = createCredentialsApi();
-  serve(json({ catalog: {}, rows: [] }));
+  serve(json({ catalog: {}, rows: [] }), notFound());
   await expect(api.storage()).rejects.toMatchObject({ code: "bad_answer" });
-  serve(json(status({ state: "toString" })));
+  serve(json(status({ state: "toString" })), notFound());
   await expect(api.storage()).rejects.toMatchObject({ code: "bad_answer" });
+});
+
+it("isolates per-engine errors in storage() so a failure from deepseek never hides cursor's row", async () => {
+  const api = createCredentialsApi();
+  serve(
+    json(status({ engine: "cursor", opted_in: true, present: true, state: "saved" })),
+    failure(503, "keychain_failed", "deepseek keychain unavailable"),
+  );
+  expect(await api.storage()).toEqual([{ engine_id: "cursor", name: "Cursor", choice: "saved" }]);
 });
 
 it("saving a key opts in first (once), then sends the key in the PUT body only, both with the person header", async () => {

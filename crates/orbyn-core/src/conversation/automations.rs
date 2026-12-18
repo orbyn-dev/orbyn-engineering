@@ -19,6 +19,7 @@ use crate::error::{CoreError, Result};
 use crate::store::AuditRecord;
 use crate::util::{hex, new_id, now, parse_time, random_bytes, random_token, sha256_hex, unix_now};
 
+pub(crate) mod kernel;
 mod schedule;
 pub use schedule::{next_after_fire, next_run};
 
@@ -238,6 +239,11 @@ pub enum Refusal {
 
 impl Core {
     pub fn tasks(&self) -> Result<Vec<ScheduledTask>> {
+        self.tasks_routed()
+    }
+
+    /// Original scheduled-tasks read, kept intact as the independent fallback.
+    pub(crate) fn tasks_original(&self) -> Result<Vec<ScheduledTask>> {
         self.store.tasks()
     }
 
@@ -428,22 +434,16 @@ impl Core {
 
     /// Whether the address takes requests, and the part of it that is not secret.
     pub fn webhook_address(&self, id: &str) -> Result<WebhookAddress> {
-        let (digest, _) = self.store.task_keys(id)?;
-        Ok(WebhookAddress {
-            configured: digest.is_some(),
-            path_prefix: format!("/hooks/{id}/"),
-        })
+        self.webhook_address_routed(id)
     }
 
     /// The task's last 50 firings, newest first.
     pub fn task_runs(&self, id: &str) -> Result<Vec<TaskRun>> {
-        self.store.task(id)?;
-        self.store.task_runs(id)
+        self.task_runs_routed(id)
     }
 
     pub fn deliveries(&self, id: &str) -> Result<Vec<WebhookDelivery>> {
-        self.store.task(id)?;
-        self.store.deliveries(id)
+        self.deliveries_routed(id)
     }
 
     /// Starts a task: in its thread, or in a new thread with its own engine.
@@ -478,9 +478,16 @@ impl Core {
     /// still ahead; at or after a due slot it moves to the next aligned slot.
     pub async fn run_task(&self, id: &str) -> Result<String> {
         let task = self.store.task(id)?;
-        let prompt = task.prompt.clone();
-        self.fire_recorded(task, &prompt, "manual", None, unix_now())
-            .await
+        let now = unix_now();
+        if task.enabled
+            && let Some(due) = task.next_run_at.as_deref().and_then(parse_time)
+            && due <= now
+        {
+            let next = next_after_fire(&task.schedule, due, now)?;
+            // A simultaneous clock claim already moved the slot. Never overwrite it.
+            self.store.claim_task_slot(id, due, next)?;
+        }
+        self.fire_recorded(&task, &task.prompt, "manual").await
     }
 
     /// Whether a clock-fired task should wait: the preference is on and the task's
@@ -500,53 +507,29 @@ impl Core {
             })
     }
 
-    /// A firing from the clock, which `task_skip_near_limit` may put off to the next one. The
-    /// clock path already claimed this slot (`next_run_at` was moved to `claimed_next`), so both
-    /// the skip and the firing keep that next slot instead of rescheduling from now.
-    async fn fire_scheduled(
-        &self,
-        mut task: ScheduledTask,
-        source: &str,
-        claimed_next: Option<i64>,
-        now: i64,
-    ) -> Result<()> {
-        if self.near_limit(&task).await {
-            "skipped: near the usage limit".clone_into(&mut task.last_status);
-            let next = if task.enabled { claimed_next } else { None };
-            task.next_run_at = next.and_then(rfc3339);
-            self.store.save_task(&task, next, None)?;
+    /// Clock and follow-up claims have already been persisted before this first await.
+    async fn fire_scheduled(&self, task: &ScheduledTask, source: &str) -> Result<()> {
+        if self.near_limit(task).await {
+            self.store
+                .record_task_status(&task.id, "skipped: near the usage limit", None)?;
             return self
                 .store
                 .record_task_run(&task.id, source, None, "skipped", None);
         }
-        let prompt = task.prompt.clone();
-        self.fire_recorded(task, &prompt, source, claimed_next, now)
+        self.fire_recorded(task, &task.prompt, source)
             .await
             .map(|_| ())
     }
 
     async fn fire_recorded(
         &self,
-        mut task: ScheduledTask,
+        task: &ScheduledTask,
         prompt: &str,
         source: &str,
-        claimed_next: Option<i64>,
-        now: i64,
     ) -> Result<String> {
-        // Compute the next slot before firing: a claimed clock slot already moved `next_run_at`
-        // in the database; a manual/webhook firing keeps the anchor of the slot still ahead.
-        let next = if !task.enabled {
-            None
-        } else if claimed_next.is_some() {
-            claimed_next
-        } else if let Some(previous) = task.next_run_at.as_deref().and_then(parse_time) {
-            next_after_fire(&task.schedule, previous, now)?
-        } else {
-            next_run(&task.schedule, now)?
-        };
         // Noted first: the run `fire` queues must not be older than its history row.
         let began = self.store.begin_task_run(&task.id, source);
-        let fired = self.fire(&task, prompt).await;
+        let fired = self.fire(task, prompt).await;
         let (status, thread, queued, error) = match &fired {
             Ok((thread, queued)) => (
                 "started",
@@ -563,13 +546,11 @@ impl Core {
         if let Err(error) = settled {
             tracing::warn!(%error, "could not record a task run");
         }
-        task.last_run_at = Some(crate::util::now());
-        task.last_status = match &fired {
-            Ok(_) => "started".to_owned(),
-            Err(error) => error.public_message(),
-        };
-        task.next_run_at = next.and_then(rfc3339);
-        self.store.save_task(&task, next, None)?;
+        self.store.record_task_status(
+            &task.id,
+            error.as_deref().unwrap_or("started"),
+            Some(&crate::util::now()),
+        )?;
         fired.map(|(thread, _)| thread)
     }
 
@@ -597,7 +578,7 @@ impl Core {
                     continue;
                 }
             }
-            if let Err(error) = self.fire_scheduled(task, "schedule", next, now).await {
+            if let Err(error) = self.fire_scheduled(&task, "schedule").await {
                 tracing::debug!(%error, "a scheduled task did not start");
             }
         }
@@ -613,7 +594,7 @@ impl Core {
 
     /// Fires once for each run of the followed thread that ended. The run is marked
     /// answered first, so a failed firing does not repeat, as with any other task.
-    async fn answer_finished_run(&self, mut task: ScheduledTask) -> Result<()> {
+    async fn answer_finished_run(&self, task: ScheduledTask) -> Result<()> {
         let Some(target) = task.schedule.after_thread.clone() else {
             return Ok(());
         };
@@ -623,12 +604,12 @@ impl Core {
         if !run.state.is_terminal() || task.after_run.as_deref() == Some(run.id.as_str()) {
             return Ok(());
         }
-        task.after_run = Some(run.id);
-        if task.schedule.only_on_success && run.state != orbyn_contracts::RunState::Completed {
-            return self.store.save_task(&task, None, None);
+        if !self.store.claim_follow_up(&task, &run.id)?
+            || (task.schedule.only_on_success && run.state != orbyn_contracts::RunState::Completed)
+        {
+            return Ok(());
         }
-        self.fire_scheduled(task, "after_thread", None, unix_now())
-            .await
+        self.fire_scheduled(&task, "after_thread").await
     }
 
     /// Handles a webhook request. A wrong token looks exactly like an unknown task;
@@ -678,10 +659,7 @@ impl Core {
         if status == "accepted" {
             let tag = random_bytes::<8>().map_or_else(|_| new_id(), |bytes| hex(&bytes));
             let prompt = render(&task.prompt, headers, &body, &format!("webhook-data-{tag}"));
-            match self
-                .fire_recorded(task, &prompt, "webhook", None, received)
-                .await
-            {
+            match self.fire_recorded(&task, &prompt, "webhook").await {
                 Ok(thread) => delivery.thread_id = Some(thread),
                 Err(error) => {
                     tracing::debug!(%error, "a webhook did not start its task");

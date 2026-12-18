@@ -11,8 +11,8 @@ export type SessionRestoreCandidate = {
  */
 id: string, kind: string, source: string, 
 /**
- * Recorded reference: `message:<id>`, `tool:<id>`, `decision:<id>`, `compaction:<seq>` or a
- * checkout-relative instruction path.
+ * Recorded reference: `message:<id>`, `tool:<id>`, `decision:<id>`, `approval:<id>`,
+ * `evidence:<id>`, `compaction:<seq>` or a checkout-relative instruction path.
  */
 ref: string, label?: string | null, 
 /**

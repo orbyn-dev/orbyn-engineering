@@ -7,6 +7,7 @@ use crate::util::new_id;
 use orbyn_contracts::BrowserProfile;
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::Once;
 
 pub(super) const PROFILE_NAME_LIMIT: usize = 64;
 
@@ -64,6 +65,21 @@ impl Core {
     }
 
     pub fn browser_profiles(&self) -> Result<Vec<BrowserProfile>> {
+        if self.kernel_read_selected(super::kernel::BROWSER_PREVIEWS_QUERY_KEY) {
+            static WARNED: Once = Once::new();
+            let reader =
+                super::kernel::BrowserPreviewsReader::for_device(&self.store, &self.previews);
+            return self.invoke_or_original::<super::kernel::BrowserPreviewsReadQuery>(
+                reader,
+                (),
+                &WARNED,
+                || self.browser_profiles_original(),
+            );
+        }
+        self.browser_profiles_original()
+    }
+
+    pub(crate) fn browser_profiles_original(&self) -> Result<Vec<BrowserProfile>> {
         Ok(self
             .stored_profiles()?
             .into_iter()

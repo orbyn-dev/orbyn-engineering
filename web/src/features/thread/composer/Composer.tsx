@@ -1,5 +1,4 @@
-import { BotFace, resolveConfiguredFaceStyle, useCrewProfiles } from "../../crew";
-import { ComposerVoiceButton, ComposerVoiceTray } from "../../voice";
+import { ComposerVoiceTray } from "../../voice";
 import {
   useEffect,
   useLayoutEffect,
@@ -14,6 +13,7 @@ import type { EngineStatus, Thread } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { charactersOver, promptWithChips } from "../../../product/composer/composerContext";
+import type { ContributionEntry } from "../../../product/contributions/registry";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useConnectionKind } from "../../../product/state/connection";
 import { useDraftStore } from "../../../product/state/draftStore";
@@ -30,6 +30,10 @@ import { useCrewGoalEntry } from "../crew/useCrewGoalEntry";
 import { ComposerBar } from "./ComposerBar";
 import { ComposerContext } from "./ComposerContext";
 import { ComposerField } from "./ComposerField";
+import {
+  ComposerActionContributions,
+  type ComposerActionContributionProps,
+} from "./contributions/composerActionContributions";
 import { useAttachments } from "./attachments/useAttachments";
 import { useComposerSnapshot } from "./attachments/useComposerSnapshot";
 import { NO_CHIPS, NO_STASHES, STYLED_CHARS, sizeComposerField } from "./composerConstants";
@@ -61,6 +65,7 @@ export function Composer({
   side = false,
   keepSession = false,
   fieldRef,
+  actionContributions,
 }: {
   thread: Thread;
   engine: EngineStatus | null;
@@ -74,6 +79,8 @@ export function Composer({
   /** Main Chat unmounts when entering Code. Keep unsent files and the editing range in memory. */
   keepSession?: boolean;
   fieldRef?: RefObject<HTMLTextAreaElement | null>;
+  /** Optional override for composer bar action contributions (primarily for tests). */
+  actionContributions?: readonly ContributionEntry<ComposerActionContributionProps>[];
 }) {
   const draft = useUi((state) => state.drafts[thread.id] ?? "");
   const setDraft = useUi((state) => state.setDraft);
@@ -81,9 +88,6 @@ export function Composer({
   const sendShortcut = useUi((state) => state.sendShortcut);
   const persistentContext = useUi((state) => state.persistentComposerContext);
   const contextMeter = useUi((state) => state.contextMeter);
-  const chiefFaceStyle = useCrewProfiles((state) =>
-    resolveConfiguredFaceStyle(state.global, state.projects[thread.project_id], "chief_of_staff"),
-  );
   const stashes = useUi((state) => state.stashes[thread.id] ?? NO_STASHES);
   const layout = useLayoutWidth();
   const ownField = useRef<HTMLTextAreaElement>(null);
@@ -238,6 +242,18 @@ export function Composer({
     setError,
   });
 
+  const actionProps = useMemo<ComposerActionContributionProps>(
+    () => ({
+      threadId: thread.id,
+      projectId: thread.project_id,
+      busy,
+      serviceDown,
+      snapshotButton: snapshot.button,
+      crewModeToggle: crew.modeToggle,
+    }),
+    [thread.id, thread.project_id, busy, serviceDown, snapshot.button, crew.modeToggle],
+  );
+
   return (
     <>
       <form
@@ -354,14 +370,13 @@ export function Composer({
               openOverflow={controls.openOverflow}
               pickModel={controls.pickModel}
               stop={stop}
-              snapshotButton={snapshot.button}
-              voiceButton={<ComposerVoiceButton threadId={thread.id} disabled={serviceDown} />}
-              modeToggle={<>
-                <span title="Chief of Staff" className="composer-chief">
-                  <BotFace role="chief_of_staff" faceStyle={chiefFaceStyle} size={28} label="Chief of Staff" animated={serviceDown ? false : undefined} state={busy ? "working" : "idle"} />
-                </span>
-                {crew.modeToggle}
-              </>}
+              optionalActions={
+                <ComposerActionContributions
+                  props={actionProps}
+                  resetKey={thread.id}
+                  entries={actionContributions}
+                />
+              }
             />
           </div>
           <ComposerContext

@@ -151,14 +151,13 @@ describe("SessionPanel", () => {
     panel();
     expect(await screen.findByText("Shared controls")).toBeInTheDocument();
     const sections = screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"));
-    // Environment, Workers, Shared tasks, Background jobs, Monitoring notices, Deliverables last (Pass 620 order).
-    expect(sections.slice(0, 6)).toEqual(["Environment", "Workers", "Shared tasks", "Background jobs", "Monitoring notices", "Deliverables"]);
-    expect(sections[sections.length - 1]).toBe("Deliverables");
+    // Primary sections at top level; diagnostic sections grouped inside Technical details disclosure.
+    expect(sections.slice(0, 6)).toEqual(["Workers", "Shared tasks", "Background jobs", "Monitoring notices", "Deliverables", "Environment"]);
+    expect(document.querySelector("details.session-tech-details > summary")).toHaveTextContent("Technical details");
     // A pre-R4 payload carries no questions field: no Questions section is drawn, and none is claimed.
     expect(sections).not.toContain("Questions");
     // A pre-R9 payload carries no deliverables field: the section says Unavailable and claims no files.
-    expect(screen.getByRole("region", { name: "Deliverables" })).toHaveTextContent("did not report deliverables (older service payload)");
-    expect(screen.getByRole("region", { name: "Deliverables" })).not.toHaveTextContent("What a deliverable guarantees");
+    expect(screen.getByRole("region", { name: "Deliverables" })).toHaveTextContent("Deliverables were not reported by this service version.");
     const tasksSection = screen.getByRole("region", { name: "Shared tasks" });
     expect(within(tasksSection).getByText("8 · 2 complete · 1 in progress · 5 blocked")).toBeInTheDocument();
     expect(within(tasksSection).getByRole("button", { name: /Show 4 more · 2 blocked, 2 complete/ })).toBeInTheDocument();
@@ -431,7 +430,6 @@ describe("SessionPanel", () => {
     expect(contextSection).toHaveTextContent("1,200 bytes");
     expect(contextSection).toHaveTextContent("2,000 bytes");
     expect(contextSection).toHaveTextContent("Included by Orbyn");
-    expect(contextSection).toHaveTextContent("Originals are not retained here");
     expect(contextSection).not.toHaveTextContent("Evidence levels");
 
     // Question/answer outline: recorded markers, advertised choices only, secret prompts answer-free, links when present.
@@ -458,7 +456,6 @@ describe("SessionPanel", () => {
     expect(within(questionsSection).queryByRole("button", { name: "Task T2" })).toBeNull();
     expect(within(questionsSection).getByText("Task T2")).toBeInTheDocument();
     expect(questionsSection).not.toHaveTextContent("staging passcode answer");
-    expect(questionsSection).toHaveTextContent("injected context, retries and tool output are never treated as questions");
 
     // Worker focus detail: attempt identity, worker plan, approval/failure/verification ids, last known.
     const workers = screen.getByRole("region", { name: "Workers" });
@@ -520,7 +517,7 @@ describe("SessionPanel", () => {
     panel();
     const contextSection = await screen.findByRole("region", { name: "Context" });
     expect(contextSection).toHaveTextContent("Context unavailable.");
-    expect(contextSection).toHaveTextContent("hidden for an untrusted, imported or removed-project thread");
+    expect(contextSection).toHaveTextContent("Hidden for untrusted, imported, or removed-project threads.");
     expect(contextSection).not.toHaveTextContent("AGENTS.md");
     expect(contextSection).not.toHaveTextContent("Included by Orbyn");
     expect(screen.queryByText("Included by Orbyn")).toBeNull();

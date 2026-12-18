@@ -133,44 +133,6 @@
   color: var(--color-muted);
   font-size: var(--text-small);
 }
-.setup-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-  color: var(--color-text);
-  font-weight: 500;
-}
-.setup-kv {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 28px;
-}
-.setup-kv > span {
-  flex: none;
-  min-width: 56px;
-}
-.setup-kv > b {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--color-text);
-  font-weight: 400;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.setup-kv > b.mono {
-  font-family: var(--font-mono);
-  font-size: var(--text-label);
-}
-.setup-card.failed .setup-title svg {
-  color: var(--color-danger);
-}
-.setup-card.failed .setup-kv:last-child > b {
-  color: var(--color-danger);
-}
 .subagent-bar {
   display: flex;
   align-items: center;

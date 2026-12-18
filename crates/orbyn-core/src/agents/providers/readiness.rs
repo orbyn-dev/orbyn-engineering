@@ -6,13 +6,16 @@
 use std::collections::HashMap;
 
 use orbyn_contracts::{
-    AuthState, CompatibilityStatus, EngineCapabilities, EngineControlMatrix, EngineModels,
-    EngineStartIssue, EngineStartIssueKind, EngineStatus, EngineTier, ProviderReadiness,
-    ReadinessAction, ReadinessEvidence, ReadinessRoleCapabilities, ReadinessRuntime,
-    ReadinessStage, ReadinessStageStatus, ReadinessStep, RuntimeSource,
+    AuthState, CompatibilityStatus, EngineCapabilities, EngineModels, EngineStartIssue,
+    EngineStartIssueKind, EngineStatus, EngineTier, ProviderReadiness, ReadinessAction,
+    ReadinessEvidence, ReadinessRoleCapabilities, ReadinessRuntime, ReadinessStage,
+    ReadinessStageStatus, ReadinessStep, RuntimeSource,
 };
 
 use crate::agents::engines::known::known_engine;
+pub use crate::agents::providers::adapter::{
+    provider_readiness_with_registry, runtime_source_with_registry,
+};
 use crate::app::Core;
 use crate::error::Result;
 
@@ -70,7 +73,7 @@ pub fn role_capabilities(capabilities: &EngineCapabilities) -> ReadinessRoleCapa
     }
 }
 
-fn actions_for(
+pub(crate) fn actions_for(
     source: RuntimeSource,
     first: Option<ReadinessStep>,
     status: &EngineStatus,
@@ -115,7 +118,7 @@ fn actions_for(
     actions
 }
 
-fn record_key(
+pub(crate) fn record_key(
     engine: &str,
     runtime: &ReadinessRuntime,
     host: &str,
@@ -233,9 +236,14 @@ pub fn provider_readiness_with(
     });
 
     // 4. Model available. Discovery runs no prompt: it reads the model list only.
-    let authenticated_ready =
-        stage_status(&stages, ReadinessStep::Authenticated) == ReadinessStageStatus::Ready;
-    stages.push(if !authenticated_ready {
+    // When sign-in status is Unknown (the CLI cannot confirm login without a live probe),
+    // still evaluate live fetched models instead of forcing NotChecked.
+    let auth_status = stage_status(&stages, ReadinessStep::Authenticated);
+    let check_models = matches!(
+        auth_status,
+        ReadinessStageStatus::Ready | ReadinessStageStatus::Unknown
+    );
+    stages.push(if !check_models {
         not_checked(ReadinessStep::ModelAvailable)
     } else {
         match models {
@@ -327,7 +335,11 @@ pub fn provider_readiness_with(
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_owned);
-    let connection: Option<String> = None;
+    let connection: Option<String> = if status.instance_of.is_some() {
+        Some(status.id.clone())
+    } else {
+        None
+    };
     let key = record_key(
         &status.id,
         &runtime,
@@ -341,11 +353,14 @@ pub fn provider_readiness_with(
         Some(_) => ReadinessEvidence::Cached,
         None => ReadinessEvidence::Unverified,
     };
-    // A good probe is a live answer with no failed stage; only a good probe sets last_good_at.
+    // A good probe is a live answer with no failed stage and confirmed auth + models;
+    // Unknown/NotChecked auth or model stages must not masquerade as a last-good check.
     let good = evidence == ReadinessEvidence::Live
         && stages
             .iter()
-            .all(|stage| stage.status != ReadinessStageStatus::Failed);
+            .all(|stage| stage.status != ReadinessStageStatus::Failed)
+        && stage_status(&stages, ReadinessStep::Authenticated) == ReadinessStageStatus::Ready
+        && stage_status(&stages, ReadinessStep::ModelAvailable) == ReadinessStageStatus::Ready;
     let last_good_at = good.then(|| probed_at.to_owned());
     ProviderReadiness {
         engine: status.id.clone(),
@@ -509,13 +524,6 @@ fn lock_ledger(
 }
 
 impl Core {
-    /// The capability matrix for the live registry plus the known engine catalog. Read-only;
-    /// never starts a process or sends a prompt.
-    pub async fn engine_capabilities(&self) -> Result<EngineControlMatrix> {
-        let statuses = self.engines.statuses(false).await?;
-        Ok(crate::agents::capabilities::capability_matrix(&statuses))
-    }
-
     /// The shared readiness record for one engine. One probe is in flight per engine; a late
     /// probe for an older account generation is discarded by the ledger. Discovery uses the
     /// existing status and model list only, so it sends no prompt and no paid model traffic.
@@ -566,13 +574,14 @@ impl Core {
         let probed_at = crate::util::now();
         let issue = status.start_issue.clone();
         Ok((
-            provider_readiness_with(
+            provider_readiness_with_registry(
                 &status,
                 models.as_ref(),
                 started,
                 generation,
                 "local",
                 &probed_at,
+                self.engines.provider_registry(),
             ),
             issue,
         ))

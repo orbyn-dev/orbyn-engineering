@@ -1,5 +1,6 @@
 import { Lock } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { PluginDescriptor } from "../../../api/types";
 import type { SemBinarySource } from "../../../generated/SemBinarySource";
 import type { SemStatus } from "../../../generated/SemStatus";
 import { Button } from "../../../ui/controls";
@@ -44,6 +45,7 @@ function unavailableBadgeLabel(status: SemStatus): string {
 export interface SemStatusPanelProps {
   title?: string;
   id?: string;
+  descriptor?: PluginDescriptor | null;
   readStatus?: (signal?: AbortSignal) => Promise<SemStatus>;
 }
 
@@ -54,6 +56,7 @@ export interface SemStatusPanelProps {
 export function SemStatusPanel({
   title = "Semantic VCS (sem)",
   id,
+  descriptor: _descriptor,
   readStatus = semStatus,
 }: SemStatusPanelProps) {
   const [status, setStatus] = useState<SemStatus | null>(null);

@@ -17,19 +17,7 @@ use crate::error::Result;
 #[async_trait]
 impl EngineDriver for HostDriver {
     fn descriptor(&self) -> EngineDescriptor {
-        let mut descriptor = self.inner.descriptor();
-        // The Cursor SDK has no approval request: the one mode is No approvals, whatever the Rust driver offered.
-        if self.pool.family == "cursor" {
-            descriptor.capabilities.permission_modes =
-                vec![orbyn_contracts::PermissionMode::NoApprovals];
-        }
-        // When configured for the CLI path, the wrapped Rust driver runs and owns its capabilities.
-        let cli_path = (self.path)().is_ok_and(|path| path == EnginePath::Cli);
-        if !cli_path {
-            apply_host_family_capabilities(&self.pool.family, &mut descriptor.capabilities);
-        }
-        // Pi reaches Orbyn's MCP tools (skill tools included) through Orbyn's own extension (`pi_extension`).
-        descriptor
+        self.host_descriptor()
     }
     fn supports_approval(&self) -> bool {
         self.inner.supports_approval()
@@ -106,19 +94,15 @@ impl EngineDriver for HostDriver {
         self.inner.family()
     }
 
+    fn compaction_route(&self) -> CompactionRoute {
+        self.host_compaction_route()
+    }
+
     fn instance(
         &self,
         instance: &orbyn_contracts::ProviderInstance,
     ) -> Option<Arc<dyn EngineDriver>> {
-        if self.pool.family == "cursor" {
-            return Some(self.cursor_instance(instance));
-        }
-        let inner = self.inner.instance(instance)?;
-        if self.pool.family == "claude" {
-            return Some(self.claude_instance(inner, instance));
-        }
-        // Non-Claude named instances keep the Rust driver: the host is one process per family.
-        Some(inner)
+        self.instance_with_env(instance, self.instance_env.clone())
     }
 
     fn instance_with_env(
@@ -126,14 +110,18 @@ impl EngineDriver for HostDriver {
         instance: &orbyn_contracts::ProviderInstance,
         env: InstanceEnv,
     ) -> Option<Arc<dyn EngineDriver>> {
-        if self.pool.family == "cursor" {
-            return Some(self.cursor_instance(instance));
+        match self.pool.family.as_str() {
+            "cursor" => return Some(self.cursor_instance_with_env(instance, env)),
+            "pi" | "muse" | "opencode" => {
+                return Some(self.hosted_family_instance(&self.pool.family, instance, env));
+            }
+            _ => {}
         }
         let inner = self.inner.instance_with_env(instance, env.clone())?;
         if self.pool.family == "claude" {
             return Some(self.claude_instance_with_env(inner, instance, env));
         }
-        // Non-Claude named instances keep the Rust driver: the host is one process per family.
+        // Other named instances keep the Rust driver: the host is one process per family.
         Some(inner)
     }
 
@@ -225,9 +213,9 @@ impl EngineDriver for HostDriver {
         let options = match family.as_str() {
             "claude" => self.claude_options(&spec, claude_path.as_deref(), &engine),
             "cursor" => self.cursor_open_options(&spec),
-            "muse" => options::muse(&spec),
+            "muse" => options::muse(&spec, &self.instance_env),
             "opencode" => options::opencode(&spec, &self.instance_env),
-            "pi" => options::pi(&spec, &self.program, &self.args)?,
+            "pi" => options::pi(&spec, &self.program, &self.args, &self.instance_env)?,
             "acp" => match self.acp.as_ref() {
                 Some(agent) => options::acp(&spec, agent)?,
                 None => {
@@ -238,10 +226,13 @@ impl EngineDriver for HostDriver {
             },
             _ => json!({}),
         };
-        // Cursor's model and mode are per-send overrides as well as per-agent options; the
-        // host hands them to `agent.send`. Muse takes the effort the same way.
         let send_options = if matches!(family.as_str(), "cursor" | "muse" | "opencode" | "pi") {
-            options.clone()
+            let mut cloned = options.clone();
+            if let Some(obj) = cloned.as_object_mut() {
+                obj.remove("env");
+                obj.remove("serverPassword");
+            }
+            cloned
         } else {
             json!({})
         };
@@ -283,6 +274,7 @@ impl EngineDriver for HostDriver {
                 return Err(error);
             }
         };
+        self.note_opencode_handshake(&family, &opened);
         let open_session = opened
             .get("engineSessionId")
             .and_then(Value::as_str)

@@ -167,4 +167,37 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
     await user.click(screen.getByRole("button", { name: "Named account" }));
     expect(onAddAccount).toHaveBeenCalledExactlyOnceWith("deepseek");
   });
+
+  it("handles 404 from engine-credentials/deepseek without promising a keychain row below", async () => {
+    setEngineHostApi(createEngineHostMock({ storage: [] }));
+    const onAddAccount = vi.fn();
+    const user = userEvent.setup();
+    const engine = baseDeepSeek({ auth: "logged_out" });
+
+    render(
+      <ConnectionsArea
+        engine={engine}
+        engines={[engine]}
+        instances={[]}
+        store={emptyStore}
+        limited={false}
+        offline={false}
+        focusSignInToken={0}
+        onRecheck={() => undefined}
+        onEditInstance={() => undefined}
+        onAddAccount={onAddAccount}
+        onAddProvider={() => undefined}
+        onOpenShared={() => undefined}
+        onOpenStates={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByText("API key required")).toBeVisible();
+    expect(screen.getByText(/in your environment/i)).toBeVisible();
+    expect(screen.queryByText(/system keychain below/i)).toBeNull();
+    expect(screen.queryByText("API key", { selector: ".setting-line-title" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "API key" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Named account" }));
+    expect(onAddAccount).toHaveBeenCalledExactlyOnceWith("deepseek");
+  });
 });

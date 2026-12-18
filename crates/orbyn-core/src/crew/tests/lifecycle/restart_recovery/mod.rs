@@ -198,8 +198,8 @@ async fn a_held_task_shows_the_last_durable_progress_it_actually_had() {
         .record_crew_checkpoint_request(&crate::store::NewCrewCheckpointRequest {
             parent_thread_id: &w.lead,
             project_id: &lead.project_id,
-            goal_id: "goal-progress",
-            step_id: "step-progress",
+            goal_id: Some("goal-progress"),
+            step_id: Some("step-progress"),
             task_id: &id,
             bot_id: "worker-progress",
             worker_thread_id: &first,

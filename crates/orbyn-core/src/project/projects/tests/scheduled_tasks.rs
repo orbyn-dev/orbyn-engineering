@@ -414,3 +414,59 @@ async fn a_due_task_fires_near_a_limit_when_the_preference_is_off() {
 
     assert_eq!(core.task_runs(&task.id).unwrap()[0].outcome, "refused");
 }
+
+#[tokio::test]
+async fn a_late_manual_completion_cannot_restore_a_claimed_paused_or_deleted_task() {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let project = core.new_project("app", false, None).await.unwrap();
+    let task = core.save_task(interval_task(&project.id), "user").unwrap();
+    let due = crate::util::parse_time(task.next_run_at.as_deref().unwrap()).unwrap();
+    let next = due + 300;
+    // Model the ordering at the await in fire_recorded: the manual firing has started,
+    // then the clock advances and completes before the manual firing can settle.
+    assert!(
+        core.store
+            .claim_task_slot(&task.id, due, Some(next))
+            .unwrap()
+    );
+    let at = crate::util::now();
+    core.store
+        .record_task_status(&task.id, "started", Some(&at))
+        .unwrap();
+    core.store
+        .record_task_status(&task.id, "manual finished", Some(&at))
+        .unwrap();
+    let stored = core.store.task(&task.id).unwrap();
+    assert_eq!(stored.last_status, "manual finished");
+    assert_eq!(
+        stored
+            .next_run_at
+            .as_deref()
+            .and_then(crate::util::parse_time),
+        Some(next)
+    );
+    assert!(
+        !core
+            .store
+            .claim_task_slot(&task.id, due, Some(next))
+            .unwrap()
+    );
+
+    core.set_task_enabled(&task.id, false).unwrap();
+    core.store
+        .record_task_status(&task.id, "skipped", None)
+        .unwrap();
+    let paused = core.store.task(&task.id).unwrap();
+    assert!(!paused.enabled);
+    assert_eq!(paused.last_run_at, Some(at));
+    assert!(paused.next_run_at.is_none());
+    core.store.delete_task(&task.id).unwrap();
+    core.store
+        .record_task_status(&task.id, "late", None)
+        .unwrap();
+    assert!(matches!(
+        core.store.task(&task.id),
+        Err(CoreError::NotFound(_))
+    ));
+}

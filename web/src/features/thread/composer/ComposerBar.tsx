@@ -43,6 +43,7 @@ export function ComposerBar({
   openOverflow,
   pickModel,
   stop,
+  optionalActions,
   snapshotButton,
   voiceButton,
   modeToggle,
@@ -77,6 +78,8 @@ export function ComposerBar({
   openOverflow(element: HTMLElement): void;
   pickModel(next: { engine: string; model: string | null }): Promise<void>;
   stop(): Promise<void>;
+  /** Optional bar action contributions rendered after Attach. */
+  optionalActions?: ReactNode;
   /** The Snap Shot button, present only when the shell supports the feature and the setting is on. */
   snapshotButton?: ReactNode;
   /** The Streaming Voice mic button for Talk to Chief of Staff. */
@@ -89,6 +92,7 @@ export function ComposerBar({
   return (
     <div ref={bar} className="composer-bar" data-fold-crew={foldCrew || undefined}>
       <AttachFilesButton filePicker={filePicker} onPick={upload} />
+      {optionalActions}
       {snapshotButton}
       {voiceButton}
       {modeToggle}

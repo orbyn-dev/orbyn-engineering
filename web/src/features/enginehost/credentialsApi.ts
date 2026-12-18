@@ -98,16 +98,19 @@ export function createCredentialsApi(): CredentialsApi {
   return {
     async storage(signal) {
       const rows: KeyStorage[] = [];
+      let firstError: unknown = null;
       for (const offered of OFFERED) {
         try {
           rows.push(row(offered.engine_id, await request<EngineCredentialsStatus>("GET", path(offered.engine_id), undefined, signal)));
         } catch (failure) {
           // 404: this service does not keep a key for the engine, and the screens draw nothing for it.
           if (failure instanceof ApiFailure && failure.status === 404) continue;
-          throw failure;
+          if (firstError === null) firstError = failure;
         }
       }
-      return rows.length === 0 ? null : rows;
+      if (rows.length > 0) return rows;
+      if (firstError !== null) throw firstError;
+      return null;
     },
     async decline(engine) {
       declined.add(engine);

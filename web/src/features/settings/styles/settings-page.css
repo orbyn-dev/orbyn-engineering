@@ -485,3 +485,48 @@ p.settings-scope {
 @media (min-width: 641px) {
   .settings-page .settings-search-menu { top: calc(var(--titlebar-h) + 48px); }
 }
+
+/* The wide side panel: every page under its group heading. At 640px and below the six group chips in settings-extras.css
+   take its place. */
+@media (min-width: 641px) {
+  .settings-page { --settings-side-w: clamp(224px, 22vw, 248px); }
+  .settings-page .settings-side .preferences-back {
+    width: 100%;
+    height: 32px;
+    margin: 0;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 0 9px;
+    border-radius: var(--radius-md);
+    font-size: var(--text-panel);
+    font-weight: 400;
+  }
+  .settings-page .settings-search {
+    gap: 10px;
+    margin: 6px 0 8px;
+    /* 9px and the 1px border line the icon up with the rows. */
+    padding: 0 9px;
+    border-color: transparent;
+    border-radius: var(--radius-md);
+  }
+  .settings-page .settings-search input { font-size: var(--text-panel); }
+  .settings-nav,
+  .settings-group-list { gap: 0; }
+  .settings-group {
+    padding: 12px 10px 4px;
+    font-size: var(--text-meta);
+    font-weight: 500;
+    line-height: 17px;
+  }
+  .settings-group-list:first-child > .settings-group { padding-top: 4px; }
+  .settings-nav a {
+    min-height: 29px;
+    padding: 0 10px;
+    border-radius: var(--radius-md);
+    font-size: var(--text-panel);
+  }
+  .settings-nav a[aria-current="page"] { font-weight: 500; }
+  /* The list clips what it scrolls, so the focus ring is drawn inside the row. */
+  .settings-nav a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+  .settings-leaves { margin-left: auto; }
+}

@@ -553,12 +553,6 @@ function importedDate(at: string): string {
   return `${Number(match[3])} ${MONTHS[Number(match[2]) - 1] ?? ""}`.trim();
 }
 
-/** The header's small Imported pill on a thread made from a transcript file. */
-export function ImportedThreadPill({ thread }: { thread: Thread }) {
-  if (thread.source !== "orbyn-transcript") return null;
-  return <span className="page-sub-item transcript-imported-pill">Imported</span>;
-}
-
 /** The one line after imported history: when it came in, and that the next message starts a fresh session. */
 export function ImportedThreadMarker({ thread }: { thread: Thread }) {
   if (thread.source !== "orbyn-transcript" || !thread.imported_at) return null;

@@ -8,6 +8,6 @@ test("settings search icon retains its square size", async ({ page }) => {
   await expect(icon).toBeVisible();
   const bounds = await icon.boundingBox();
   expect(bounds).not.toBeNull();
-  expect(bounds!.width).toBeCloseTo(14, 1);
-  expect(bounds!.height).toBeCloseTo(14, 1);
+  expect(bounds!.width).toBeCloseTo(16, 1);
+  expect(bounds!.height).toBeCloseTo(16, 1);
 });

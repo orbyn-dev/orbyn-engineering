@@ -28,7 +28,10 @@ struct RecordingBackend {
 impl ComputerBackend for RecordingBackend {
     async fn resolve(&self, action: &ComputerAction) -> Result<ResolvedAction> {
         Ok(ResolvedAction {
-            kind: ActionKind::Browser,
+            kind: match action.action.as_str() {
+                "desktop.list-apps" => ActionKind::Computer,
+                _ => ActionKind::Browser,
+            },
             target: action.target.clone(),
             summary: "x".into(),
             command: ComputerCommand::BrowserText,
@@ -120,10 +123,9 @@ fn fixture() -> Fixture {
 }
 
 fn action() -> ComputerAction {
-    let (a, t) = ("browser.text".into(), "https://example.com".into());
     ComputerAction {
-        action: a,
-        target: t,
+        action: "browser.text".into(),
+        target: "https://example.com".into(),
         args: Value::Null,
     }
 }
@@ -185,6 +187,9 @@ async fn default_is_ask_and_a_person_decides_before_any_effect() {
     assert!(acting.await.unwrap().is_err());
     assert_eq!(f.backend.performed.load(Ordering::SeqCst), 0);
 }
+
+#[path = "pause_test.rs"]
+mod pause_test;
 
 #[tokio::test]
 async fn direct_call_cannot_wait_so_ask_refuses_and_audits() {

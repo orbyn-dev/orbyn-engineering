@@ -9,6 +9,7 @@ import {
   namesVersion,
   readPlistString,
   relaunchUserEnv,
+  withRelaunchEnvironment,
   serviceVersion,
   shortVersion,
   windowsBundle,
@@ -162,4 +163,29 @@ test("relaunchUserEnv carries only the sandbox ORBYN_* variables for an elevated
     ORBYN_DATA_DIR: "/sandbox/data",
     ORBYN_DEV_DISABLE_PERSON_KEY: "1",
   });
+});
+
+test("restores the profile even when setup or cleanup throws", async () => {
+  for (const failure of ["setup", "uninstall", "restore"]) {
+    const original = { ORBYN_DATA_DIR: "original" };
+    const sandbox = { ORBYN_DATA_DIR: "sandbox" };
+    let profile = original;
+    const replace = (next) => {
+      profile = next;
+      if (failure === "setup" && next === sandbox) throw new Error("setup");
+      if (failure === "restore" && next === original) throw new Error("restore");
+    };
+    await assert.rejects(withRelaunchEnvironment(() => profile, replace, sandbox, async () => {
+      assert.equal(profile, sandbox);
+      if (failure === "uninstall") throw new Error("uninstall");
+    }), { message: failure });
+    assert.equal(profile, original);
+  }
+});
+
+test("silently incomplete restoration fails without printing profile values", async () => {
+  let profile = { ORBYN_TEST: "private" };
+  await assert.rejects(withRelaunchEnvironment(() => profile, next => {
+    if (!next.ORBYN_TEST) profile = next;
+  }, {}, async () => {}), { message: "Relaunch environment restoration failed" });
 });

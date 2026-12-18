@@ -35,7 +35,8 @@ describe("recoverable setup card", () => {
     render(<ProvidersSection />);
     const waiting = await card("Antigravity");
     expect(within(waiting).getByText("Antigravity")).toBeVisible();
-    expect(within(waiting).getByText(/Installed: Antigravity was not found/)).toBeVisible();
+    expect(within(waiting).getByText(/Antigravity was not found/)).toBeVisible();
+    expect(within(waiting).queryByText(/Installed:/)).toBeNull();
     expect(within(waiting).getByRole("button", { name: "Locate executable" })).toBeVisible();
     expect(within(waiting).getByRole("button", { name: "Recheck" })).toBeVisible();
     // Existing row actions wait for the provider to be usable.
@@ -72,7 +73,8 @@ describe("recoverable setup card", () => {
     await useWorkspace.getState().refreshEngines();
     render(<ProvidersSection />);
     const signIn = await card("Antigravity");
-    await waitFor(() => expect(within(signIn).getByText(/Authenticated:/)).toBeVisible());
+    await waitFor(() => expect(within(signIn).getByText("Sign in required")).toBeVisible());
+    expect(within(signIn).queryByText(/Authenticated:/)).toBeNull();
     expect(within(signIn).queryByRole("button", { name: "Locate executable" })).toBeNull();
     expect(within(signIn).getByRole("button", { name: "Sign in" })).toBeVisible();
     expect(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" })).toBeDisabled();
@@ -93,7 +95,8 @@ describe("recoverable setup card", () => {
     await useWorkspace.getState().refreshEngines();
     render(<ProvidersSection />);
     const repair = await card("DeepSeek Harness");
-    await waitFor(() => expect(within(repair).getByText(/Installed:/)).toBeVisible());
+    await waitFor(() => expect(within(repair).getByText(/bundled DeepSeek runtime is missing/)).toBeVisible());
+    expect(within(repair).queryByText(/Installed:/)).toBeNull();
     expect(within(repair).queryByRole("button", { name: "Locate executable" })).toBeNull();
     await user.click(within(repair).getByRole("button", { name: "Repair Orbyn" }));
     await waitFor(() => expect(screen.getByRole("dialog", { name: "Repair Orbyn" })).toBeVisible());
@@ -126,7 +129,7 @@ describe("recoverable setup card", () => {
     await user.click(within(waiting).getByRole("button", { name: "Recheck" }));
     const alert = await within(waiting).findByRole("alert");
     expect(alert).toHaveTextContent("Couldn’t recheck Antigravity");
-    expect(waiting).toHaveTextContent("Installed: Antigravity was not found");
+    expect(waiting).toHaveTextContent("Antigravity was not found");
     expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeDisabled();
     expect(writes()).toEqual([]);
 

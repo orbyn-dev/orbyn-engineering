@@ -3,9 +3,7 @@
 use orbyn_contracts::{AgUiEvent, Thread};
 use serde_json::{Value, json};
 
-use super::{
-    block::render_selected_block, event_items, inject::restored_block, item_string, restore_event,
-};
+use super::{block::render_selected_block, event_items, item_string, restore_event};
 use crate::app::Core;
 use crate::crew::plan_restore::{self, plan_before, restore_state};
 use crate::error::Result;
@@ -84,37 +82,24 @@ fn selection_items(event: &Value, collected: &super::Collected) -> Vec<Value> {
     items
 }
 
-fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<String>) -> bool {
-    let Ok(events) = core.store.thread_event_tail(&thread.id, 5_000) else {
-        return false;
-    };
+/// Prepare text privately. The caller holds the worker's restore lock through the audit write.
+fn prepare_selection(core: &Core, thread: &Thread) -> Option<(Value, Option<String>)> {
     if !core.is_crew_worker_thread(&thread.id) {
-        return false;
+        return None;
     }
-    let Some(latest_seq) = super::latest_completed_compaction(&events) else {
-        return false;
-    };
-    // A pending selection whose episode is no longer current becomes superseded, never applied.
-    let latest = events.iter().rev().find_map(|row| {
-        let value = restore_event(row)?;
-        Some((row, value))
-    });
-    let Some((_row, request)) =
-        latest.filter(|(_, value)| value.get("state").and_then(Value::as_str) == Some("requested"))
-    else {
-        return false;
-    };
+    let events = core.store.thread_event_tail(&thread.id, 5_000).ok()?;
+    let latest_seq = super::latest_completed_compaction(&events)?;
+    let request = events
+        .iter()
+        .rev()
+        .find_map(restore_event)
+        .filter(|value| value.get("state").and_then(Value::as_str) == Some("requested"))?;
     let actor = super::event_actor(request);
-    let Some(selection_id) = request.get("selection_id").and_then(Value::as_str) else {
-        return false;
-    };
-    let Some(requested_episode) = request
+    let selection_id = request.get("selection_id").and_then(Value::as_str)?;
+    let requested_episode = request
         .get("episode")
         .and_then(Value::as_str)
-        .and_then(super::parse_episode)
-    else {
-        return false;
-    };
+        .and_then(super::parse_episode)?;
     let at = now();
     let requested_items = event_items(request);
     let requested_bytes = request.get("bytes").and_then(Value::as_u64).unwrap_or(0);
@@ -136,10 +121,10 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                 },
             ),
         );
-        return true;
+        return None;
     }
     let Ok(collected) = super::collect(core, thread, &thread.id, latest_seq, &events) else {
-        return false;
+        return None;
     };
     let items = selection_items(request, &collected);
     // Re-verify every selected item against the re-read recorded text; any failure is atomic.
@@ -174,7 +159,7 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     },
                 ),
             );
-            return true;
+            return None;
         };
         let candidate = &record.candidate;
         if candidate.source_digest != digest
@@ -199,7 +184,7 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     },
                 ),
             );
-            return true;
+            return None;
         }
         if candidate.reason.as_deref() == Some("too_large") {
             let _ = write_event(
@@ -219,7 +204,7 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     },
                 ),
             );
-            return true;
+            return None;
         }
         if candidate.reason.as_deref() == Some("already_restored") {
             let _ = write_event(
@@ -239,7 +224,7 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     },
                 ),
             );
-            return true;
+            return None;
         }
         if kind == "plan_snapshot" {
             plan_selected = true;
@@ -295,7 +280,9 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
             );
         }
     }
-    if !text_items.is_empty() {
+    let text = if text_items.is_empty() {
+        None
+    } else {
         let Some(block) = render_selected_block(&text_items, &at, latest_seq, actor) else {
             let _ = write_event(
                 core,
@@ -314,43 +301,41 @@ fn attach_selected_block(core: &Core, thread: &Thread, context: &mut Option<Stri
                     },
                 ),
             );
-            return true;
+            return None;
         };
-        let text = context.get_or_insert_with(String::new);
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(&block);
-    }
-    true
+        Some(block)
+    };
+    Some((request.clone(), text))
 }
 
-fn finish_selected_apply(core: &Core, thread: &Thread, context: &Option<String>) {
+fn finish_selected_apply(
+    core: &Core,
+    thread: &Thread,
+    request: &Value,
+    block: Option<&str>,
+) -> bool {
     let Ok(events) = core.store.thread_event_tail(&thread.id, 5_000) else {
-        return;
+        return false;
     };
     let Some(latest_seq) = super::latest_completed_compaction(&events) else {
-        return;
+        return false;
     };
-    let latest = events.iter().rev().find_map(restore_event);
-    let Some(request) =
-        latest.filter(|value| value.get("state").and_then(Value::as_str) == Some("requested"))
-    else {
-        return;
-    };
+    if events.iter().rev().find_map(restore_event) != Some(request) {
+        return false;
+    }
     let actor = super::event_actor(request);
     let Some(selection_id) = request.get("selection_id").and_then(Value::as_str) else {
-        return;
+        return false;
     };
     let Some(requested_episode) = request
         .get("episode")
         .and_then(Value::as_str)
         .and_then(super::parse_episode)
     else {
-        return;
+        return false;
     };
     if requested_episode != latest_seq {
-        return;
+        return false;
     }
     let at = now();
     let entries = event_items(request);
@@ -361,7 +346,6 @@ fn finish_selected_apply(core: &Core, thread: &Thread, context: &Option<String>)
     let has_text = entries
         .iter()
         .any(|item| item_string(item, "kind").as_deref() != Some("plan_snapshot"));
-    let block = context.as_deref().and_then(restored_block);
     let plan_applied = events.iter().rev().find_map(|row| {
         let AgUiEvent::Custom { name, value } = &row.event else {
             return None;
@@ -389,7 +373,7 @@ fn finish_selected_apply(core: &Core, thread: &Thread, context: &Option<String>)
                 },
             ),
         );
-        return;
+        return false;
     }
     let (block_digest, plan_bytes) = match (block, plan_applied) {
         (Some(block), plan) => (
@@ -404,13 +388,13 @@ fn finish_selected_apply(core: &Core, thread: &Thread, context: &Option<String>)
                 .to_owned(),
             plan.get("block_bytes").and_then(Value::as_u64).unwrap_or(0),
         ),
-        (None, None) => return,
+        (None, None) => return false,
     };
     if block_digest.is_empty() {
-        return;
+        return false;
     }
     let bytes = block.map(|block| block.len() as u64).unwrap_or(0) + plan_bytes;
-    let _ = write_event(
+    write_event(
         core,
         &thread.id,
         state_event(
@@ -426,10 +410,11 @@ fn finish_selected_apply(core: &Core, thread: &Thread, context: &Option<String>)
                 block_digest: Some(&block_digest),
             },
         ),
-    );
+    )
+    .is_ok()
 }
 
-/// Orcherates the run-start attaches used by `crew_turn_context_inner`: Chief monitoring, K9
+/// Coordinates the run-start attaches used by `crew_turn_context_inner`: Chief monitoring, K9
 /// restored context (skipped for a bare `/compact`), F5 restored plan, K9 apply finish, checkpoint.
 impl Core {
     pub(crate) fn attach_turn_restores(
@@ -443,13 +428,35 @@ impl Core {
             crate::agents::driver::RunKind::parse(prompt),
             crate::agents::driver::RunKind::Compact
         );
-        if !bare_compact {
-            let _ = attach_selected_block(self, thread, context);
-        }
-        self.attach_restored_plan_context(thread, context);
-        if !bare_compact {
-            finish_selected_apply(self, thread, context);
+        {
+            // The same guard covers selection and cancellation. A cancellation that wins
+            // prevents delivery; one that loses sees the applied record and is refused.
+            let _claim = self.crew.lock_restore(&thread.id);
+            let selected = if bare_compact {
+                None
+            } else {
+                prepare_selection(self, thread)
+            };
+            let mut plan = None;
+            self.attach_restored_plan_context(thread, &mut plan);
+            if let Some((request, text)) = selected
+                && finish_selected_apply(self, thread, &request, text.as_deref())
+                && let Some(block) = text
+            {
+                append_block(context, &block);
+            }
+            if let Some(block) = plan {
+                append_block(context, &block);
+            }
         }
         self.attach_checkpoint_context(thread, context, prompt);
     }
+}
+
+fn append_block(context: &mut Option<String>, block: &str) {
+    let text = context.get_or_insert_with(String::new);
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    text.push_str(block);
 }

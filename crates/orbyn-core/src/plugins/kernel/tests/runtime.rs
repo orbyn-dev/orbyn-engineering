@@ -469,3 +469,39 @@ fn observations_are_bounded_and_never_carry_payloads() {
     assert!(!debug.contains("payload-value"));
     assert!(!debug.contains("p-observations"));
 }
+
+#[test]
+fn device_scope_query_registers_and_invokes_through_kernel() {
+    struct DeviceQuery;
+    impl ReadQuery for DeviceQuery {
+        const KEY: &'static str = "test.device.v1";
+        const SCOPE: ScopeKind = ScopeKind::Device;
+        type Input = ();
+        type Output = String;
+        type Reader<'a> = RequestScope<'a>;
+    }
+    let mut builder = RegistryBuilder::new();
+    let d = KernelPluginDescriptor {
+        scope: ScopeKind::Device,
+        ..desc("test.device", DeviceQuery::KEY, &[])
+    };
+    builder
+        .register_query::<DeviceQuery>(
+            d,
+            factory(|call: &Call<'_, DeviceQuery>| {
+                Ok(format!(
+                    "{}:{}",
+                    call.reader.scope().kind().as_str(),
+                    call.reader.scope().id()
+                ))
+            }),
+        )
+        .unwrap();
+    let registry = builder.build().unwrap();
+    let scope = RequestScope::device();
+    assert_eq!(
+        registry.invoke::<DeviceQuery>(scope, ()).unwrap(),
+        "device:device"
+    );
+    assert_eq!(registry.observations()[0].scope, ScopeKind::Device);
+}

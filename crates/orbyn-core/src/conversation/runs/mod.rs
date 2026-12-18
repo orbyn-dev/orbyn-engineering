@@ -4,6 +4,7 @@
 
 pub(crate) mod context_sources;
 pub(crate) mod link_scan;
+mod recovery_trigger;
 mod shape;
 
 use std::collections::{HashMap, HashSet};
@@ -337,6 +338,13 @@ pub struct RunManager {
     /// Spawned `crew_worker_run_ended` follow-up tasks, drained on shutdown so their
     /// `Arc<Core>` handles do not outlive teardown.
     crew_end_tasks: Mutex<Vec<JoinHandle<()>>>,
+    /// Slice 3: host-triggered compact runs in flight, by run id. The durable attempt marker is
+    /// the `host_compaction_requested` event; this only carries the retry prompt for the run.
+    pub(crate) host_trigger_runs:
+        Mutex<HashMap<String, crate::agents::context_recovery::HostTriggerRun>>,
+    /// Slice 3: a context-rejected run waiting for its one reduction before the single retry.
+    pub(crate) pending_retries:
+        Mutex<HashMap<String, crate::agents::context_recovery::PendingRetry>>,
 }
 
 /// Keeps runs off a thread while it is rewound; dropping it lets them in again.
@@ -463,6 +471,8 @@ impl RunManager {
             rewinding: Mutex::new(HashSet::new()),
             crew: OnceLock::new(),
             crew_end_tasks: Mutex::new(Vec::new()),
+            host_trigger_runs: Mutex::new(HashMap::new()),
+            pending_retries: Mutex::new(HashMap::new()),
         }
     }
 

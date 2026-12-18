@@ -4,28 +4,30 @@ use std::sync::Arc;
 
 use orbyn_contracts as wire;
 
+use super::kernel::{NeedsYouReader, check_cancelled};
 use super::{
     CAP, QUESTION_MAX, REASON_MAX, Scope, WORKER_STOPPED_TWICE, dismissible, fixed_reason, line,
     self_stop, stop_words,
 };
-use crate::app::Core;
 use crate::crew::flow::scrub::Scrub;
 use crate::crew::{valid_id, wire_name};
 use crate::error::Result;
+use crate::plugins::kernel::CallCancel;
 use crate::redaction::Redactor;
 use crate::store::NeedsYouTask;
 use crate::util::format_unix;
 
-impl Core {
+impl NeedsYouReader<'_> {
     pub(super) fn collect_other_needs_you(
         &self,
-        scope: Scope<'_>,
+        (scope, cancel): (Scope<'_>, Option<CallCancel<'_>>),
         person: &Arc<Redactor>,
         scrubs: &mut BTreeMap<String, Scrub>,
         seen: &mut BTreeSet<String>,
         items: &mut Vec<wire::NeedsYouItem>,
         stopped: &[NeedsYouTask],
     ) -> Result<()> {
+        check_cancelled(cancel)?;
         // A merge the queue holds for the person before it lands (`waiting`), which is not a merge that already landed and
         // waits for review: the person's release is what moves it, and it is the queue's own row.
         let gate = self
@@ -72,6 +74,7 @@ impl Core {
         // (`CouldNotStop`, `AskUserQuestion`, `CouldNotStart`, `ManualCheck`, `UNDECIDED_CHECKS`, merge waits) ensures an older
         // unanswered `crew_ask` never masks a task's blocking wait or Board card, while still surfacing every open question on
         // active non-blocking tasks so the person can reply inline and wake any paused `crew_ask` call.
+        check_cancelled(cancel)?;
         let mut bus_question_tasks = BTreeSet::new();
         let mut seen_questions = BTreeSet::new();
         for wait in self
@@ -90,9 +93,7 @@ impl Core {
             let name = self.needs_you_title(person, scrubs, &wait.task.id, &wait.task.crew_id)?;
             let scrub = match scrubs.entry(wait.task.crew_id.clone()) {
                 Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => {
-                    entry.insert(Scrub::of_crew(self, person, &wait.task.crew_id)?)
-                }
+                Entry::Vacant(entry) => entry.insert(self.scrub(&wait.task.crew_id)?),
             };
             // The scan decides for the whole text: when it hides a secret neither the question nor the reason is given.
             let (question, hidden) = scrub.marked(asked, QUESTION_MAX);
@@ -152,6 +153,7 @@ impl Core {
         }
         seen.extend(bus_question_tasks);
 
+        check_cancelled(cancel)?;
         for review in self
             .store
             .background_reviews(scope.crew(), scope.project())?
@@ -193,6 +195,7 @@ impl Core {
 
         // A watch beside them: one that turned failing and asked for the person, and one whose last three checks in a row could
         // not run. Both resolve themselves on a check that runs again, so neither is dismissible.
+        check_cancelled(cancel)?;
         for watch in self.store.watch_raised(scope.crew(), scope.project())? {
             if !scope.keeps(Some(&watch.project_id), &watch.crew_id)
                 || !seen.insert(watch.crew_id.clone())
@@ -251,12 +254,13 @@ impl Core {
             });
         }
 
+        check_cancelled(cancel)?;
         let tripwire = self.store.crew_tasks_with_autopilot_event(
             "tripwire",
             scope.crew(),
             scope.project(),
         )?;
-        let now = crate::util::unix_now();
+        let now = self.now();
         for place in stopped {
             if !(tripwire.contains(&place.task.id) || self_stop(&place.task, now))
                 || !seen.insert(place.task.id.clone())
@@ -322,6 +326,7 @@ impl Core {
         // Live low-disk pause: surface any scoped project whose volume is below crew_min_free_gb
         // so the Inbox and Dashboard warn immediately even before a start fails. Not dismissible:
         // it clears once disk space meets the floor.
+        check_cancelled(cancel)?;
         if scope.crew().is_none() {
             let floor_gb = self.crew_min_free_gb();
             for project in self

@@ -12,7 +12,7 @@
 //! same field the Inbox and the dashboard do, not necessarily the same count. A card's
 //! Working line comes from the one `working` function (`crew/working.rs`), never from a copy of its truth table.
 
-use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use orbyn_contracts as wire;
 use orbyn_contracts::FlowColumnId as Column;
@@ -113,7 +113,7 @@ impl Core {
     /// field does not name, because its dismissible wait was dismissed here, has no kind but keeps the task's own refusal sentence:
     /// it sits on the Stopped rail and says why it never ran.
     fn board_card(
-        &self,
+        store: &crate::store::Store,
         facts: &Facts,
         scrub: &Scrub,
         wait: Option<&wire::NeedsYouItem>,
@@ -124,7 +124,7 @@ impl Core {
         let reason = match wait {
             Some(item) => item.reason.clone(),
             None if task.state == "needs_person" && facts.could_not_start() => {
-                self.needs_you_reason(facts, scrub)?.0
+                Self::needs_you_reason(store, facts, scrub)?.0
             }
             None => None,
         };
@@ -141,7 +141,7 @@ impl Core {
         let can_reassign = facts
             .run
             .as_ref()
-            .is_some_and(|r| !self.crew_background_lead(&r.lead_thread_id))
+            .is_some_and(|r| !matches!(store.background_run(&r.lead_thread_id), Ok(Some(_))))
             && (could_not_start || !crate::crew::lifecycle::is_final(&task.state));
         Ok((
             overdue || high,
@@ -211,12 +211,10 @@ impl Core {
             .needs_you_all(Scope::Crew(&facts.task.crew_id))?
             .into_iter()
             .find(|item| item.id == facts.task.id);
-        let (_, card) = self.board_card(&facts, &scrub, wait.as_ref())?;
+        let (_, card) = Self::board_card(&self.store, &facts, &scrub, wait.as_ref())?;
         Ok(card)
     }
 
-    /// One crew's work tasks as the seven columns. `per_column` (1 to 50, default 8) caps the cards of each; with `column` set only
-    /// that column is returned, paged by `page`. `engine`, `kind` and `q` narrow the cards; the header counts are not narrowed.
     #[allow(clippy::too_many_arguments)]
     pub fn crew_flow_board(
         &self,
@@ -227,6 +225,37 @@ impl Core {
         column: Option<&str>,
         per_column: Option<u32>,
         page: Page,
+    ) -> Result<wire::FlowBoard> {
+        let k = self.kernel_read_selected(super::kernel::FLOW_BOARD_QUERY_KEY);
+        self.crew_flow_board_inner(crew, engine, kind, q, column, per_column, page, k)
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn crew_flow_board_original(
+        &self,
+        crew: &str,
+        engine: Option<&str>,
+        kind: Option<&str>,
+        q: Option<&str>,
+        column: Option<&str>,
+        per_column: Option<u32>,
+        page: Page,
+    ) -> Result<wire::FlowBoard> {
+        self.crew_flow_board_inner(crew, engine, kind, q, column, per_column, page, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn crew_flow_board_inner(
+        &self,
+        crew: &str,
+        engine: Option<&str>,
+        kind: Option<&str>,
+        q: Option<&str>,
+        column: Option<&str>,
+        per_column: Option<u32>,
+        page: Page,
+        use_kernel: bool,
     ) -> Result<wire::FlowBoard> {
         self.crew_preview_only()?;
         valid_id(crew)?;
@@ -254,17 +283,40 @@ impl Core {
                 "the search is at most {QUERY_MAX} characters"
             )));
         }
-        let person = self.display_redactor()?;
-        let scrub = Scrub::of_crew(self, &person, crew)?;
-        // KC3: the one needs-you field. A card sits in Needs you because the field names it, not because of its run state: a
-        // passed task whose merge waits and a stopped task whose trip wire stopped it are cards there too, and a dismissed
-        // stop is not. A background run's wait has no task and no card; the same read serves the Inbox and the dashboard.
-        let waits: BTreeMap<String, wire::NeedsYouItem> = self
-            .needs_you_all(Scope::Crew(crew))?
-            .into_iter()
-            .map(|item| (item.id.clone(), item))
-            .collect();
-        let mut tasks = self.store.crew_work_tasks(crew, SCAN_MAX + 1)?;
+        let waits = Arc::new(
+            self.needs_you_all(Scope::Crew(crew))?
+                .into_iter()
+                .map(|i| (i.id.clone(), i))
+                .collect(),
+        );
+        let f = [engine.map(str::to_owned), kind.map(str::to_owned), needle];
+        let input = (crew.to_owned(), f, only, per_column, page, waits);
+        if !use_kernel {
+            return Self::flow_board_from_store(&self.store, &input, None);
+        }
+        let fb = input.clone();
+        static WARN: std::sync::Once = std::sync::Once::new();
+        self.invoke_or_original::<super::kernel::FlowBoardReadQuery>(
+            super::kernel::FlowBoardReader::for_device(&self.store),
+            input,
+            &WARN,
+            || Self::flow_board_from_store(&self.store, &fb, None),
+        )
+    }
+
+    pub(super) fn flow_board_from_store(
+        store: &crate::store::Store,
+        i: &super::kernel::FlowBoardInput,
+        cancel: Option<crate::plugins::kernel::CallCancel<'_>>,
+    ) -> Result<wire::FlowBoard> {
+        let (crew, engine, kind, needle) =
+            (i.0.as_str(), i.1[0].as_deref(), i.1[1].as_deref(), &i.1[2]);
+        let (only, per_column, page, waits) = (i.2, i.3, i.4, &i.5);
+        super::kernel::check_cancel(cancel)?;
+        let person = orbyn_redaction::display_redactor(store)?;
+        let scrub = Scrub::of_crew(store, &person, crew)?;
+        super::kernel::check_cancel(cancel)?;
+        let mut tasks = store.crew_work_tasks(crew, SCAN_MAX + 1)?;
         let truncated = tasks.len() > SCAN_MAX as usize;
         tasks.truncate(SCAN_MAX as usize);
 
@@ -274,9 +326,10 @@ impl Core {
         let mut grouped: Vec<Vec<(bool, wire::FlowCard)>> =
             COLUMNS.iter().map(|_| Vec::new()).collect();
         for task in tasks {
-            let facts = self.flow_facts(task)?;
+            super::kernel::check_cancel(cancel)?;
+            let facts = Facts::from_store(store, task, serde_json::Value::Null)?;
             let wait = waits.get(&facts.task.id);
-            let (urgent, card) = self.board_card(&facts, &scrub, wait)?;
+            let (urgent, card) = Self::board_card(store, &facts, &scrub, wait)?;
             if let Some(name) = &card.engine {
                 *engines.entry(name.clone()).or_insert(0u32) += 1;
             }

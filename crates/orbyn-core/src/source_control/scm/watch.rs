@@ -131,6 +131,29 @@ impl Core {
 
     /// The watches of the repository the caller's scope names: the thread's primary repository when none does.
     pub fn thread_watches(&self, id: &str) -> Result<Vec<PullWatch>> {
+        if !self.kernel_read_selected(super::watch_kernel::QUERY_KEY) {
+            return self.thread_watches_original(id);
+        }
+        let thread = self.scoped_thread(id)?;
+        let repo_id = self.pull_repo(id)?;
+        let Ok(reader) = super::watch_kernel::PullWatchReader::for_thread(&self.store, id) else {
+            return self.thread_watches_original(id);
+        };
+        let input = super::watch_kernel::PullWatchInput {
+            project_id: thread.project_id,
+            repo_id,
+        };
+        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
+        self.invoke_or_original::<super::watch_kernel::PullWatchQuery>(
+            reader,
+            input,
+            &FALLBACK_WARNED,
+            || self.thread_watches_original(id),
+        )
+    }
+
+    /// The original thread pull-watch read, kept as the fallback while `scm.thread_watches.read.v1` proves parity.
+    pub(crate) fn thread_watches_original(&self, id: &str) -> Result<Vec<PullWatch>> {
         self.scoped_thread(id)?;
         let repo = self.pull_repo(id)?;
         Ok(self

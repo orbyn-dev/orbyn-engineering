@@ -22,22 +22,18 @@ const flushMicrotasks = async () => {
 const crumbs = () => screen.getByRole("navigation", { name: "Breadcrumb" });
 
 describe("the Settings breadcrumb (K55)", () => {
-  it("names the open page under Settings, the current page marked and not a link", async () => {
+  it("omits the breadcrumb on a top-level page and keeps the section navigation landmark", async () => {
     render(<SettingsPage section="chat" onClose={() => undefined} />);
-    const nav = await screen.findByRole("navigation", { name: "Breadcrumb" });
-    const settings = within(nav).getByRole("link", { name: "Settings" });
-    expect(settings).toHaveAttribute("href", "#/settings/general");
-    const here = within(nav).getByText("Chat");
-    expect(here).toHaveAttribute("aria-current", "page");
-    expect(within(nav).queryByRole("link", { name: "Chat" })).toBeNull();
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("Chat");
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
     // The section list keeps its own landmark and its own current page.
     expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("is a reachable link by keyboard and goes to the first page", async () => {
+  it("is a reachable link by keyboard on a sub-page and goes to the first page", async () => {
     const user = userEvent.setup();
-    render(<SettingsPage section="chat" onClose={() => undefined} />);
+    render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
     const link = within(await screen.findByRole("navigation", { name: "Breadcrumb" })).getByRole("link", { name: "Settings" });
     link.focus();
     expect(link).toHaveFocus();
@@ -59,7 +55,8 @@ describe("the Settings breadcrumb (K55)", () => {
   it("opens the Theme editor from the Appearance row and leaves it through the breadcrumb", async () => {
     const user = userEvent.setup();
     const { rerender } = render(<SettingsPage section="appearance" onClose={() => undefined} />);
-    expect(within(await screen.findByRole("navigation", { name: "Breadcrumb" })).getByText("Appearance")).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^More appearance/ }));
     await user.click(await screen.findByRole("button", { name: "Edit…" }));
     expect(window.location.hash).toBe("#/settings/appearance/theme-editor");
     rerender(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
@@ -106,12 +103,13 @@ describe("the Settings breadcrumb (K55)", () => {
 });
 
 describe("an address Settings does not have (K55)", () => {
-  it("opens General with a note that names the page, and the breadcrumb names General", async () => {
+  it("opens General with a note that names the page, and the heading names General", async () => {
     render(<SettingsPage section={null} unknown="voice" onClose={() => undefined} />);
     const note = await screen.findByRole("status");
     expect(note).toHaveTextContent("There is no setting called “voice” in this app. Showing General instead.");
-    expect(within(crumbs()).getByText("General")).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("General");
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
   });
 
   it("is not left empty, and Dismiss only closes the note", async () => {
@@ -119,7 +117,7 @@ describe("an address Settings does not have (K55)", () => {
     render(<SettingsPage section={null} unknown="voice" onClose={() => undefined} />);
     await user.click(await screen.findByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(/There is no setting called/)).toBeNull();
-    expect(screen.getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
   });
 
   it("draws a hostile or long page name as plain, shortened text", async () => {
@@ -132,7 +130,7 @@ describe("an address Settings does not have (K55)", () => {
 
   it("shows no note for the bare Settings address", async () => {
     render(<SettingsPage section={null} onClose={() => undefined} />);
-    await screen.findByRole("navigation", { name: "Breadcrumb" });
+    await screen.findByRole("heading", { level: 1 });
     expect(screen.queryByText(/There is no setting called/)).toBeNull();
   });
 });
@@ -143,7 +141,7 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     const note = await screen.findByRole("status");
     expect(note).toHaveTextContent("That page is off on this device: “Crew”. Showing General instead.");
     expect(screen.queryByText(/There is no setting called/)).toBeNull();
-    expect(within(crumbs()).getByText("General")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("General");
     expect(screen.queryByRole("link", { name: "Crew" })).toBeNull();
   });
 
@@ -161,12 +159,12 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     expect(await screen.findByRole("status")).toHaveTextContent("That page is off on this device: “Account”.");
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(/That page is off/)).toBeNull();
-    expect(screen.getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
   });
 
   it("shows no note for a page that is on", async () => {
     render(<SettingsPage section="chat" onClose={() => undefined} />);
-    await screen.findByRole("navigation", { name: "Breadcrumb" });
+    await screen.findByRole("heading", { level: 1 });
     expect(screen.queryByText(/off on this device/)).toBeNull();
   });
 
@@ -176,7 +174,7 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     useConnection.setState({ remote: false, crewPreview: false });
     const info = holdFetch("GET", "/api/info");
     render(<SettingsPage section="crew" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     await waitFor(() => expect(info.signals.length).toBeGreaterThan(0));
     // Nothing says the page is off while the connection info is in flight.
     expect(screen.queryByText(/off on this device/)).toBeNull();
@@ -193,7 +191,7 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     installMockFetch();
     const account = holdFetch("GET", "/api/account");
     render(<SettingsPage section="account" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     await waitFor(() => expect(account.signals.length).toBeGreaterThan(0));
     // Nothing says the page is off while the account read is in flight: its gate may be on.
     expect(screen.queryByText(/off on this device/)).toBeNull();
@@ -226,7 +224,7 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     writeKept("account", mock.handle("GET", "/api/account").body as AccountView);
     const account = holdFetch("GET", "/api/account");
     render(<SettingsPage section="account" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     await waitFor(() => expect(account.signals.length).toBeGreaterThan(0));
     expect(screen.queryByText(/off on this device/)).toBeNull();
     expect(screen.queryByText(/There is no setting called/)).toBeNull();
@@ -243,7 +241,7 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     writeKept("account", mock.handle("GET", "/api/account").body as AccountView);
     mock.fail("/api/account", 1, 503, "account_offline");
     render(<SettingsPage section="account" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === "/api/account").length;
     await waitFor(() => expect(reads()).toBeGreaterThan(0));
     await act(async () => { await flushMicrotasks(); });
@@ -258,7 +256,7 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     useConnection.setState({ remote: false, crewPreview: false });
     const info = holdFetch("GET", "/api/info");
     render(<SettingsPage section="crew" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     await waitFor(() => expect(info.signals.length).toBeGreaterThan(0));
     expect(screen.queryByText(/off on this device/)).toBeNull();
     await act(async () => {

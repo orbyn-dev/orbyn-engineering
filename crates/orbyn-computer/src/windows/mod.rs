@@ -187,7 +187,7 @@ impl DesktopDriver for WindowsDriver {
         run_blocking(move || {
             let window = apps::find_window_by_id(window_id)?;
             input::activate_window(&window)?;
-            input::perform_key(&action)
+            input::perform_key(&window, &action)
         })
         .await
     }

@@ -5,6 +5,7 @@
 mod browser_stderr;
 pub mod cdp;
 pub mod desktop;
+pub(crate) mod kernel;
 pub mod native;
 mod overlay;
 pub mod policy;
@@ -13,22 +14,25 @@ mod redact;
 #[cfg(test)]
 mod gateway_tests;
 #[cfg(test)]
+mod kernel_tests;
+#[cfg(test)]
 mod policy_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use orbyn_computer::DesktopDriver;
 use orbyn_contracts::{
     ActionKind, ComputerAction, ComputerResult, ComputerStatus, ComputerUseConfig,
-    DesktopOverlayCommand,
 };
-use serde_json::{Value, json};
-use tokio::sync::Mutex;
+use serde_json::Value;
+use tokio::sync::{Mutex, Notify};
 
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::{ApprovalGate, RunScope, Verdict};
+use crate::plugins::kernel::{CallCancel, IntegrationRegistry};
 use crate::store::Store;
 use cdp::{BrowserSession, LaunchOptions};
 
@@ -102,6 +106,24 @@ pub struct ComputerGateway {
     store: Arc<Store>,
     gate: Arc<ApprovalGate>,
     backend: Arc<dyn ComputerBackend>,
+    integrations: Option<Arc<IntegrationRegistry>>,
+    /// Actions that have passed their final gate and may still dispatch input.
+    in_flight: AtomicUsize,
+    /// Wakes waiters when `in_flight` reaches zero.
+    idle: Notify,
+}
+
+/// Keeps an action counted until its dispatch and result audit finish.
+struct InFlightGuard<'a> {
+    gateway: &'a ComputerGateway,
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        if self.gateway.in_flight.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.gateway.idle.notify_waiters();
+        }
+    }
 }
 
 /// Who is acting. A run can wait for a person; a direct call cannot.
@@ -120,7 +142,15 @@ impl ComputerGateway {
             store,
             gate,
             backend,
+            integrations: None,
+            in_flight: AtomicUsize::new(0),
+            idle: Notify::new(),
         }
+    }
+
+    pub(crate) fn with_integrations(mut self, integrations: Arc<IntegrationRegistry>) -> Self {
+        self.integrations = Some(integrations);
+        self
     }
 
     pub fn status(&self) -> ComputerStatus {
@@ -135,30 +165,74 @@ impl ComputerGateway {
         self.backend.shutdown().await;
     }
 
+    /// Counts an action before its final gate check so a disabling config write can wait for
+    /// every dispatch that could still inject input to finish before confirming a pause.
+    fn begin_action(&self) -> InFlightGuard<'_> {
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        InFlightGuard { gateway: self }
+    }
+
+    /// Waits until no action that already passed its final gate can still be dispatching.
+    /// Call this after persisting a disabled config, before reporting a pause as confirmed.
+    pub async fn wait_for_idle(&self) {
+        loop {
+            let notified = self.idle.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.in_flight.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            notified.await;
+        }
+    }
+
     pub async fn act(&self, caller: Caller<'_>, action: ComputerAction) -> Result<ComputerResult> {
+        self.act_with_cancel(caller, action, CallCancel::default())
+            .await
+    }
+
+    pub(crate) async fn act_with_cancel(
+        &self,
+        caller: Caller<'_>,
+        action: ComputerAction,
+        cancel: CallCancel<'_>,
+    ) -> Result<ComputerResult> {
+        let check_cancel = || {
+            (!cancel.is_cancelled())
+                .then_some(())
+                .ok_or_else(|| CoreError::Internal("Computer action cancelled.".into()))
+        };
+        check_cancel()?;
         let resolved = self.backend.resolve(&action).await?;
         let resolved_target = self.backend.resolve_target(&action).await?;
-        let initial = policy::check_computer_gate(
+        let initial = kernel::dispatch_policy_gate(
             &self.store,
             &caller,
             &action,
             &resolved,
             resolved_target.as_ref(),
+            (self.integrations.as_deref(), cancel),
         )?;
         let redacted_target = policy::redact_target(&action.action, &resolved.target);
         let redacted_args = policy::redact_args(&action.action, &action.args);
         let ask = policy::build_ask(&action, &resolved, &redacted_target, &redacted_args);
-        let (thread_id, run_id, actor, gate_decision) = match &caller {
+        let (thread_id, run_id, actor, gate_decision, _in_flight) = match &caller {
             Caller::Run(scope) => {
+                check_cancel()?;
                 if let Verdict::Deny(reason) = self.gate.request(scope, ask).await {
                     return Err(CoreError::PolicyDenied(reason));
                 }
-                let gate_decision = policy::check_computer_gate(
+                // Register before the final gate check: pause writes disabled config first
+                // and then waits for in-flight actions, so an action that passes this check
+                // either finishes before pause confirms or sees the disabled config here.
+                let in_flight = self.begin_action();
+                let gate_decision = kernel::dispatch_policy_gate(
                     &self.store,
                     &caller,
                     &action,
                     &resolved,
                     resolved_target.as_ref(),
+                    (self.integrations.as_deref(), cancel),
                 )?;
                 if initial.consume_allow_once.is_some() && gate_decision.app_consent == Some("ask")
                 {
@@ -169,13 +243,31 @@ impl ComputerGateway {
                     Some(scope.run_id.clone()),
                     format!("engine:{}", scope.engine),
                     gate_decision,
+                    in_flight,
                 )
             }
             Caller::Direct { thread_id, actor } => {
+                check_cancel()?;
                 policy::check_direct(&self.store, thread_id, actor, &ask)?;
-                ((*thread_id).to_owned(), None, (*actor).to_owned(), initial)
+                let in_flight = self.begin_action();
+                let gate_decision = kernel::dispatch_policy_gate(
+                    &self.store,
+                    &caller,
+                    &action,
+                    &resolved,
+                    resolved_target.as_ref(),
+                    (self.integrations.as_deref(), cancel),
+                )?;
+                (
+                    (*thread_id).to_owned(),
+                    None,
+                    (*actor).to_owned(),
+                    gate_decision,
+                    in_flight,
+                )
             }
         };
+        check_cancel()?;
         if let Some(ref id) = gate_decision.consume_allow_once
             && !self.store.consume_allow_once_grant(id)?
         {
@@ -434,32 +526,16 @@ impl ComputerBackend for LocalBackend {
                     .ok_or_else(|| CoreError::Computer("agent-desktop is not installed.".into()))?;
                 desktop::run(&sidecar, command, args).await
             }
-            ComputerCommand::DesktopOverlay { command, payload } => match command.as_str() {
-                "overlay.annotate" => {
-                    let validated = native::validate_overlay_command(payload)?;
-                    Ok(json!({ "overlay": true, "command": validated }))
+            ComputerCommand::DesktopOverlay { command, payload } => {
+                if command == "overlay.annotate" {
+                    native::validate_overlay_command(payload)?;
                 }
-                "overlay.stop" => Ok(json!({
-                    "overlay": true,
-                    "stopped": true,
-                    "command": DesktopOverlayCommand::Clear,
-                })),
-                "overlay.clear" => {
-                    if payload.get("stopped").and_then(Value::as_bool) == Some(true) {
-                        Ok(json!({
-                            "overlay": true,
-                            "stopped": true,
-                            "command": DesktopOverlayCommand::Clear,
-                        }))
-                    } else {
-                        Ok(json!({
-                            "overlay": true,
-                            "command": DesktopOverlayCommand::Clear,
-                        }))
-                    }
-                }
-                _ => Ok(json!({ "overlay": true, "command": command, "payload": payload })),
-            },
+                // Validation alone cannot confirm that a separate desktop shell
+                // rendered or cleared anything. Never manufacture a successful result.
+                Err(CoreError::Computer(
+                    "Desktop overlay dispatch is unavailable in this service.".into(),
+                ))
+            }
         }
     }
 

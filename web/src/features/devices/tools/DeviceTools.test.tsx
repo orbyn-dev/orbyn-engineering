@@ -50,7 +50,7 @@ it("draws the unavailable note and marks the trigger unavailable when the read i
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Device tools" }));
   const drawer = await screen.findByRole("region", { name: "Device tools" });
-  expect(await within(drawer).findByText(/Device tools are not available on this service yet/)).toBeVisible();
+  expect(await within(drawer).findByText("Device tools aren’t available on this service yet.")).toBeVisible();
   expect(within(drawer).queryByText("Planned")).toBeNull();
   expect(within(drawer).queryByText("Not seen on a real device yet")).toBeNull();
   expect(within(drawer).queryByRole("switch")).toBeNull();

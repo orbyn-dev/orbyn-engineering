@@ -19,7 +19,7 @@ describe("the Crew category of Settings", () => {
     mock.reset("crew");
     useConnection.setState({ crewPreview: true });
     render(<SettingsPage section={null} onClose={() => undefined} />);
-    const link = await screen.findByRole("link", { name: "Crew & automation" });
+    const link = await screen.findByRole("link", { name: "Crew" });
     expect(link).toHaveAttribute("href", "#/settings/crew");
   });
 
@@ -39,7 +39,7 @@ describe("the Crew category of Settings", () => {
   it("falls back to General when Crew is opened while it is off", async () => {
     mock.reset("default");
     render(<SettingsPage section="crew" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Overview" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Default team template" })).toBeNull();
   });
 });
