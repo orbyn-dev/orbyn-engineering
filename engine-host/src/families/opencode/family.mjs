@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { parseCompactCommand, withTimeout } from "../shared.mjs";
+import { mergeOptionEnv, optionEnvDigest, parseCompactCommand, withTimeout } from "../shared.mjs";
 import {
   ASK_EVERYTHING,
   HISTORY_BUDGET_BYTES,
@@ -72,9 +72,11 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
         const password = randomBytes(32).toString("base64url");
         const base = confinement?.env ?? process.env;
         const env = {};
-        for (const [k, v] of Object.entries(base)) if (typeof v === "string" && k !== "OPENCODE_SERVER_PASSWORD" && k !== "OPENCODE_PASSWORD") env[k] = v;
+        const skipPasswordKeys = new Set(["OPENCODE_SERVER_PASSWORD", "OPENCODE_PASSWORD"]);
+        for (const [k, v] of Object.entries(base)) if (typeof v === "string" && !skipPasswordKeys.has(k)) env[k] = v;
+        const addedKeys = mergeOptionEnv(env, options.env, { skipKeys: skipPasswordKeys, makeError: hostError });
         env.OPENCODE_PASSWORD = password;
-        const addedKeys = ["OPENCODE_PASSWORD"];
+        addedKeys.push("OPENCODE_PASSWORD");
         if (options.disableBackgroundCompaction && mergeDisableBackgroundCompactionEnv(env)) {
           addedKeys.push("OPENCODE_CONFIG_CONTENT");
         }
@@ -154,10 +156,11 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
         return server;
       };
 
+      const skipPasswordKeys = new Set(["OPENCODE_SERVER_PASSWORD", "OPENCODE_PASSWORD"]);
       const serverKeyFor = (confinement, options) =>
         options.serverUrl !== undefined
           ? JSON.stringify(["external", String(options.serverUrl).trim(), options.serverPassword ?? ""])
-          : JSON.stringify([confinement?.argvPrefix, confinement?.env, confinement?.cwd, options.opencodePath, Boolean(options.disableBackgroundCompaction)]);
+          : JSON.stringify([confinement?.argvPrefix, confinement?.env, confinement?.cwd, options.opencodePath, Boolean(options.disableBackgroundCompaction), optionEnvDigest(options.env, { skipKeys: skipPasswordKeys })]);
 
       const serverFor = (confinement, options = {}, cwd) => {
         if (options.serverUrl !== undefined && confinement?.argvPrefix !== undefined) {

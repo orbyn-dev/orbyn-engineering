@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { win32 } from "node:path";
 
@@ -52,4 +53,34 @@ export function parseCompactCommand(value) {
 export function withTimeout(promise, ms, make) {
   let timer;
   return Promise.race([promise, new Promise((_, reject) => (timer = setTimeout(() => reject(make()), ms)))]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Validates and merges a request's `options.env` map into `env` without logging values.
+ * Returns the list of added/changed key names.
+ */
+export function mergeOptionEnv(env, additions, { skipKeys, makeError } = {}) {
+  const added = [];
+  if (additions === undefined) return added;
+  const fail = (message) =>
+    makeError ? makeError("InvalidEnv", message, "invalid_request") : Object.assign(new Error(message), { name: "InvalidEnv", kind: "invalid_request" });
+  if (typeof additions !== "object" || additions === null || Array.isArray(additions)) {
+    throw fail("options.env must be an object of strings.");
+  }
+  for (const [name, value] of Object.entries(additions)) {
+    if (typeof value !== "string") throw fail("options.env values must be strings.");
+    if (skipKeys?.has(name)) continue;
+    if (env[name] !== value) added.push(name);
+    env[name] = value;
+  }
+  return added;
+}
+
+/** Stable SHA-256 digest of canonicalized `options.env` entries so pooled processes isolate by env without storing secrets in keys. */
+export function optionEnvDigest(additions, { skipKeys } = {}) {
+  if (additions === undefined || typeof additions !== "object" || additions === null || Array.isArray(additions)) return undefined;
+  const entries = Object.entries(additions)
+    .filter(([k, v]) => typeof v === "string" && !skipKeys?.has(k))
+    .sort(([a], [b]) => a.localeCompare(b));
+  return entries.length === 0 ? undefined : createHash("sha256").update(JSON.stringify(entries)).digest("hex");
 }

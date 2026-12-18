@@ -21,7 +21,7 @@ import {
   runCursorOneShot,
   sanitizeDeltaUpdate,
 } from "./cursor/runtime.mjs";
-import { parseCompactCommand } from "./shared.mjs";
+import { mergeOptionEnv, parseCompactCommand } from "./shared.mjs";
 
 export { parseCompactCommand };
 
@@ -264,21 +264,37 @@ export function cursorFamily({
               if (request.operation === "resume" && !request.engineSessionId) throw protocolError("InvalidRequest", "resume needs engineSessionId", "invalid_request");
 
               const policy = resolveCursorAgentPolicy(options, platform);
-              const activeKey = await resolveKey({ instanceId: options.instanceId, stateDir: options.stateDir });
               const {
                 runtimeMode: _rm,
                 autoReview: _ar,
                 instanceId: _iid,
                 stateDir: _sd,
                 expandWorkspaceMcp,
+                env: optionEnv,
                 ...sdkOptions
               } = options;
+
+              const sessionEnv = { ...env };
+              const addedEnv = mergeOptionEnv(sessionEnv, optionEnv, { makeError: protocolError });
+              if (typeof optionEnv?.CURSOR_API_KEY === "string" && optionEnv.CURSOR_API_KEY !== "") {
+                trackSecret(optionEnv.CURSOR_API_KEY);
+              }
+              if (typeof optionEnv?.CURSOR_AUTH_TOKEN === "string" && optionEnv.CURSOR_AUTH_TOKEN !== "") {
+                trackSecret(optionEnv.CURSOR_AUTH_TOKEN);
+              }
+              if (addedEnv.length > 0) ctx.log({ type: "envAdded", keys: addedEnv });
+
+              const optionApiKey =
+                typeof optionEnv?.CURSOR_API_KEY === "string" && optionEnv.CURSOR_API_KEY.trim() !== ""
+                  ? trackSecret(optionEnv.CURSOR_API_KEY.trim())
+                  : undefined;
+              const activeKey = optionApiKey ?? (await resolveKey({ instanceId: options.instanceId, stateDir: options.stateDir }));
 
               let mergedMcp = sdkOptions.mcpServers;
               if (expandWorkspaceMcp !== false && cwd) {
                 const expanded = await loadWorkspaceMcpServers({
                   cwd,
-                  env,
+                  env: sessionEnv,
                   includeProject: policy.includeProjectConfig,
                   homeDir,
                 });
@@ -287,9 +303,12 @@ export function cursorFamily({
                 }
               }
 
+              const mergedLocalEnv =
+                optionEnv !== undefined ? { ...(sdkOptions.local?.env ?? {}), ...optionEnv } : sdkOptions.local?.env;
               const localOptions = {
                 enableAgentRetries: true,
                 ...sdkOptions.local,
+                ...(mergedLocalEnv !== undefined ? { env: mergedLocalEnv } : {}),
                 ...(policy.autoReview !== undefined ? { autoReview: policy.autoReview } : {}),
                 sandboxOptions: { ...(sdkOptions.local?.sandboxOptions ?? {}), enabled: policy.sandboxEnabled },
                 ...(cwd ? { cwd } : {}),
