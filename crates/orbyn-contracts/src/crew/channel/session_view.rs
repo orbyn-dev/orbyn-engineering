@@ -14,7 +14,7 @@ use super::session_monitoring::SessionMonitoringRecord;
 use super::session_plan_recovery::SessionPlanRecovery;
 use super::session_skill_inventory::SessionSkillInventory;
 use super::session_stats::{SessionDurableProgress, SessionStats};
-use crate::crew::profile::CrewBotRole;
+use crate::crew::profile::{CrewBotRole, CrewPolicyRead};
 
 wire! {
 /// One thread-scoped session view. Sections are independent lists; counts are never summed across
@@ -75,6 +75,52 @@ pub struct ThreadSessionView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub stats: Option<SessionStats>,
+    /// Read-only project policy projection (saved/effective/fallback/turn limit/wake ceiling).
+    /// Absent when the project profile could not be read; never inferred from a worker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub policy: Option<CrewPolicyRead>,
+}
+}
+
+wire_enum! {
+/// Closed stop/pause causes the read model can honestly distinguish. Unknown is represented by
+/// `None`, never a fabricated human stop or generic code.
+pub enum CrewStopCode {
+    TurnBudget,
+    RepeatedFailure,
+    UnacknowledgedStall,
+    WriteOutcomeUnknown,
+    Stalled,
+    StoppedByYou,
+    RestartInterrupted,
+    /// Reserved for a later checkpoint-status read; P0 never emits it (unknown stays `None`).
+    PausedForOwner,
+    Failed,
+    Stopped,
+    WakeCeilingReached,
+    NoProgressAfterCorrectiveTurn,
+    InvalidPlan,
+    AttemptBudgetExhausted,
+    StaleWait,
+    MissingWakeCondition,
+}
+}
+
+wire! {
+/// Read-only goal state with closed pause/stop codes where the stored facts distinguish them.
+/// The free-text `CrewGoal.summary`/attempt evidence remains the authoritative detail; a code is
+/// `None` when the read cannot classify it honestly.
+pub struct CrewGoalStatusRead {
+    /// The stored goal state (`planning` | `plan_failed` | `exhausted` | `active` | `paused`
+    /// | `stopped` | `completed`).
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub pause_code: Option<CrewStopCode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub stop_code: Option<CrewStopCode>,
 }
 }
 

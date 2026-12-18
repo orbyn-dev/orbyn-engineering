@@ -12,6 +12,7 @@ use super::{
 };
 use crate::app::Core;
 use crate::crew::guard::redact;
+use crate::crew::policy_read::goal_status_read;
 use crate::error::Result;
 
 impl Core {
@@ -387,6 +388,13 @@ impl Core {
             .merge_persisted_bots(thread_id, persisted);
         self.attach_bot_helpers(thread_id, &mut snapshot.bots)?;
         snapshot.goal = self.crew_goal_snapshot(thread_id)?;
+        let profile = self
+            .store
+            .thread(thread_id)
+            .ok()
+            .and_then(|thread| self.project_crew_store().profile(&thread.project_id).ok());
+        snapshot.policy = profile.as_ref().map(|profile| profile.policy_read());
+        snapshot.goal_status = snapshot.goal.as_ref().map(goal_status_read);
         Ok(snapshot)
     }
 

@@ -30,6 +30,7 @@ pub(crate) mod goal_delivery;
 pub mod history_boundary;
 pub mod maintenance;
 mod ops;
+pub(crate) mod policy_read;
 
 pub(crate) use ops::channel_api::{roster_kernel, settle_after_restart};
 pub(crate) use ops::needs_you::kernel as needs_you_kernel;

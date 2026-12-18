@@ -16,6 +16,7 @@ use orbyn_contracts::{
 
 use crate::app::Core;
 use crate::crew::channel_runner::checkpoint::session_checkpoint;
+use crate::crew::policy_read::project_policy;
 use crate::crew::profile::ProjectCrewStore;
 use crate::error::{CoreError, Result};
 use crate::util::now;
@@ -350,6 +351,7 @@ impl Core {
             monitoring: (!monitoring.is_empty()).then_some(monitoring),
             skill_inventory: skills::latest_skill_inventory(selected_events),
             stats,
+            policy: profile.as_ref().map(project_policy),
         })
     }
 }

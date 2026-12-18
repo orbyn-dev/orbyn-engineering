@@ -104,12 +104,16 @@ impl ThreadChannelService {
         match threads.get(thread_id) {
             Some(rec) => ThreadBotsResponse {
                 goal: None,
+                policy: None,
+                goal_status: None,
                 thread_id: thread_id.to_owned(),
                 state: rec.state,
                 bots: rec.sorted_bots(),
             },
             None => ThreadBotsResponse {
                 goal: None,
+                policy: None,
+                goal_status: None,
                 thread_id: thread_id.to_owned(),
                 state: ThreadChannelState::Idle,
                 bots: Vec::new(),
@@ -152,6 +156,8 @@ impl ThreadChannelService {
         }
         ThreadBotsResponse {
             goal: None,
+            policy: None,
+            goal_status: None,
             thread_id: thread_id.to_owned(),
             state: rec.state,
             bots: rec.sorted_bots(),
