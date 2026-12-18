@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
 import type { SessionWorker } from "../../../../../generated/SessionWorker";
 import { PROJECTION_NOTE } from "../../continuity/continuityCopy";
+import { auditA11y } from "../../../../crew/shared/a11yAudit.test-support";
 import { buildWorkerRows } from "../sessionRows";
 import { WorkerRunDetail } from "../progress/WorkerRunDetail";
 
@@ -34,7 +35,7 @@ const rowOf = (w: SessionWorker) => buildWorkerRows([w], [], Date.parse("2026-12
 
 describe("Order 5 S2 session worker run detail", () => {
   it("shows continuous policy/readings and no stop reason while running", () => {
-    render(<WorkerRunDetail row={rowOf(worker({ policy: continuous(), turns_used: 24 }))} sessionPolicy={continuous()} />);
+    const { container } = render(<WorkerRunDetail row={rowOf(worker({ policy: continuous(), turns_used: 24 }))} sessionPolicy={continuous()} />);
     const block = document.querySelector(".cng-session-run") as HTMLElement;
     expect(block).toHaveAttribute("data-session-run", "running");
     expect(block).toHaveAttribute("data-execution-policy", "continuous");
@@ -48,12 +49,13 @@ describe("Order 5 S2 session worker run detail", () => {
     expect(block).toHaveTextContent("Turns: Turns 24 of 20");
     expect(screen.queryByRole("button", { name: /Continue/ })).toBeNull();
     expect(block).not.toHaveTextContent("Verified on this device");
+    expect(auditA11y(container)).toEqual([]);
   });
 
   it("shows the stopped-at-budget pills, stop label, turns and explicit Continue", () => {
     const onContinue = vi.fn();
     const w = worker({ group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20, policy: finite() });
-    render(<WorkerRunDetail row={rowOf(w)} sessionPolicy={finite()} onContinue={onContinue} />);
+    render(<WorkerRunDetail row={rowOf(w)} sessionPolicy={finite()} goalActive onContinue={onContinue} />);
     const block = document.querySelector(".cng-session-run") as HTMLElement;
     expect(block).toHaveAttribute("data-session-run", "paused-turn-budget");
     expect(block).toHaveAttribute("data-stop-label", "turn_budget");
@@ -78,6 +80,41 @@ describe("Order 5 S2 session worker run detail", () => {
     expect(block).toHaveTextContent("Finite fallback · 20 turns");
     expect(block).toHaveTextContent("no automatic replacement attempt is started; the saved policy stays version 2.");
     expect(screen.queryByRole("button", { name: /rewrite.*Finite/i })).toBeNull();
+  });
+
+  it("omits the goal-stays-Active phrase when the goal is not explicitly active", () => {
+    const w = worker({ group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20, policy: finite() });
+    render(<WorkerRunDetail row={rowOf(w)} sessionPolicy={finite()} onContinue={() => {}} />);
+    const block = document.querySelector(".cng-session-run") as HTMLElement;
+    expect(block).toHaveTextContent("starts another 20-turn window explicitly.");
+    expect(block).not.toHaveTextContent(/goal stays Active/i);
+  });
+
+  it("hides Continue for Failed and E1/E2 exhausted or stalled stops but keeps it for human stops", () => {
+    const cases: { label: string; code: SessionWorker["stop_code"]; expectContinue: boolean }[] = [
+      { label: "Failed", code: "failed", expectContinue: false },
+      { label: "Stopped · repeated failure", code: "repeated_failure", expectContinue: false },
+      { label: "Stopped · unacknowledged stall", code: "unacknowledged_stall", expectContinue: false },
+      { label: "Stopped · write outcome unknown", code: "write_outcome_unknown", expectContinue: false },
+      { label: "Stopped · stalled", code: "stalled", expectContinue: false },
+      { label: "Stopped · Stopped by you", code: "stopped_by_you", expectContinue: true },
+      { label: "Stopped", code: "stopped", expectContinue: true },
+    ];
+    for (const entry of cases) {
+      const w = worker({ group: "waiting", status_label: entry.label, stop_code: entry.code, turns_used: 20, policy: finite() });
+      const { unmount } = render(<WorkerRunDetail row={rowOf(w)} sessionPolicy={finite()} goalActive={false} onContinue={() => {}} />);
+      expect(Boolean(screen.queryByRole("button", { name: /Continue/ }))).toBe(entry.expectContinue);
+      unmount();
+    }
+  });
+
+  it("uses the actual saved fallback version, not a hardcoded 2", () => {
+    const v3 = finite({ saved_policy: { mode: "finite", version: 3 }, turn_budget: 20, fallback: true });
+    const w = worker({ group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20, policy: v3 });
+    render(<WorkerRunDetail row={rowOf(w)} sessionPolicy={v3} goalActive onContinue={() => {}} />);
+    const block = document.querySelector(".cng-session-run") as HTMLElement;
+    expect(block).toHaveTextContent("the saved policy stays version 3.");
+    expect(block).not.toHaveTextContent("stays version 2");
   });
 
   it("renders Held reason for restart_interrupted with no automatic resume and no Continue", () => {

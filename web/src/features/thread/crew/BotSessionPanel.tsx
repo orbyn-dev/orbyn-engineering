@@ -40,6 +40,7 @@ import {
 } from "./botSessionTypes";
 import { useBotSessionTranscript } from "./useBotSessionTranscript";
 import { DirectStopNotice } from "./continuity/DirectStopNotice";
+import { clearLiveHumanStop } from "./continuity/liveStop";
 import "./crewThread.css";
 
 export type { BotSessionPanelProps, BotToolCallItem, DelegatedBotSummaryExt };
@@ -58,6 +59,7 @@ export function BotSessionPanel({
   onStop,
   onRefreshBots,
   onViewDiff,
+  goalActive = false,
 }: BotSessionPanelProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [todoContinuing, setTodoContinuing] = useState(false);
@@ -218,6 +220,7 @@ export function BotSessionPanel({
   const canStop = Boolean(onStop && isBotActiveState(bot.state));
   const continueTodo = () => {
     if (todoContinuing || !parentId || !bot.bot_id || !worker?.worker_thread_id) return;
+    clearLiveHumanStop(parentId, bot.bot_id);
     setTodoContinuing(true);
     void postDirectBotMessage(parentId, bot.bot_id, {
       project_id: projectId,
@@ -398,6 +401,7 @@ export function BotSessionPanel({
             policy={session.view?.policy ?? null}
             statusLabel={statusLabel}
             active={isBotActiveState(bot.state)}
+            goalActive={goalActive}
             onContinue={continueTodo}
             onStop={onStop ? () => onStop(bot.bot_id) : undefined}
             continuing={todoContinuing}

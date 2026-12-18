@@ -104,11 +104,14 @@ export function SessionPanel({
   goal,
   bots,
   refreshToken,
+  goalActive: goalActiveProp,
 }: {
   thread: Thread;
   goal: CrewGoal | null;
   bots?: readonly DelegatedBotSummary[];
   refreshToken?: string | number;
+  /** Explicit goal-active signal from the thread channel; omitted falls back to view/goal state. */
+  goalActive?: boolean;
 }) {
   const { view, status, error, lastUpdatedAt, refreshing, refresh } = useThreadSessionView(thread.id, refreshToken);
   // W5's optional Chief monitoring delivery/clear record; absent on older payloads / worker threads.
@@ -189,6 +192,7 @@ export function SessionPanel({
   const lastRead = lastUpdatedAt ? shortClock(new Date(lastUpdatedAt).toISOString()) : null;
   const env = view?.environment;
 
+  const goalActive = goalActiveProp ?? (goal?.state === "active" || view?.environment.goal_state === "active");
   return (
     <aside className="crew-session-panel" role="complementary" aria-label="Session panel">
       <div className="crew-sp-bar">
@@ -257,7 +261,7 @@ export function SessionPanel({
           <>
             {view.workers.length > 0 ? (
               <SpSection label="Workers" count={String(view.workers.length)}>
-                <WorkerSection rows={fold.workers.rows} onOpenBot={openBot} threadId={thread.id} trusted={contextTrusted} onRefresh={refresh} policy={view.policy ?? null} projectId={thread.project_id} />
+                <WorkerSection rows={fold.workers.rows} onOpenBot={openBot} threadId={thread.id} trusted={contextTrusted} onRefresh={refresh} policy={view.policy ?? null} projectId={thread.project_id} goalActive={goalActive} />
                 <FoldControl
                   folded={fold.workers.folded}
                   hiddenCount={fold.workers.hiddenCount}

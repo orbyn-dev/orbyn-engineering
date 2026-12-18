@@ -210,6 +210,7 @@ export function useThreadBotPanelTabs({
   onRefreshThread,
   onRefreshBots,
   onStopBot,
+  goalActive = false,
 }: {
   threadId: string;
   thread: Thread | undefined;
@@ -217,6 +218,7 @@ export function useThreadBotPanelTabs({
   onRefreshThread: (id: string) => Promise<void>;
   onRefreshBots?: () => void;
   onStopBot?: (botId: string) => Promise<unknown> | void;
+  goalActive?: boolean;
 }) {
   const panelOpen = useUi((state) => state.panelOpen);
   const panelTab = useUi((state) => state.panelTab);
@@ -391,10 +393,11 @@ export function useThreadBotPanelTabs({
           }}
           onRefreshBots={onRefreshBots}
           onViewDiff={() => openPanelTab("diff")}
+          goalActive={goalActive}
         />
       );
     },
-    [resolveBotForTab, thread, onStopBot, onRefreshBots, onRefreshThread, openPanelTab],
+    [resolveBotForTab, thread, onStopBot, onRefreshBots, onRefreshThread, openPanelTab, goalActive],
   );
 
   return {

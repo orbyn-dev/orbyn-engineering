@@ -5,6 +5,7 @@ import {
   PROJECTION_CHIP,
   PROJECTION_NOTE,
   continueCopy,
+  currentStepOf,
   policyView,
   stopLabelOf,
   turnWindowView,
@@ -12,14 +13,6 @@ import {
 import type { WorkerRow } from "../sessionRows";
 import "../../continuity/continuity.css";
 import "./runDetail.css";
-
-function currentStepOf(row: WorkerRow): string {
-  const plan = row.plan;
-  const active = plan.find((item) => item.status === "in_progress" || item.status === "in-progress" || item.status === "active");
-  const next = active ?? plan.find((item) => item.status !== "completed" && item.status !== "done") ?? plan[0];
-  const text = next?.text?.trim();
-  return text ? text : "Unknown";
-}
 
 /**
  * Pass 642 session/worker detail additions: Policy + saved-limit/projection chips, stop label, turns,
@@ -29,11 +22,14 @@ function currentStepOf(row: WorkerRow): string {
 export function WorkerRunDetail({
   row,
   sessionPolicy,
+  goalActive = false,
   onContinue,
   continuing = false,
 }: {
   row: WorkerRow;
   sessionPolicy?: CrewPolicyRead | null;
+  /** True only when the goal is explicitly active; otherwise neutral run copy (no goal claim). */
+  goalActive?: boolean;
   onContinue?: () => void;
   continuing?: boolean;
 }) {
@@ -46,15 +42,18 @@ export function WorkerRunDetail({
   const observedStop = worker.stop_code != null || /^(Stopped|Failed|Restart interrupted|Paused for owner)\b/.test(statusText);
   const stop = stopLabelOf(worker.stop_code, { statusLabel: statusText });
   const running = row.group === "running";
-  const pausedAtBudget = stop.label === "Stopped · turn budget" && !running;
+  const pausedAtBudget = observedStop && stop.label === "Stopped · turn budget" && !running;
   const held = observedStop && (stop.label === "Restart interrupted" || stop.label === "Paused for owner");
   const stopped = observedStop && stoppedLabel(stop.label) && !held && !running;
   const budget = policy?.turn_budget ?? null;
   const turns = turnWindowView({ turnsUsed: worker.turns_used, turnBudget: budget });
   const budgetKnown = turns.turnBudget;
   const name = row.name;
-  const cont = continueCopy(name, budgetKnown);
+  const cont = continueCopy(name, budgetKnown, { goalActive, savedVersion: pv.savedVersion });
   const continueEligible = Boolean(worker.worker_thread_id) && row.group !== "settled";
+  // Design shows Continue only for paused-at-budget / stopped-by-you / generic stopped rows; Failed and
+  // E1/E2 exhausted/stalled rows stay explicit-stop only (no Continue).
+  const continueAllowed = observedStop && (pausedAtBudget || stop.label === "Stopped" || stop.label === "Stopped · Stopped by you");
   const lastActivity = shortClock(row.lastActivityAt ?? row.lastKnownAt) ?? "Unknown";
   const context = row.contextPercent !== null ? row.contextPercent + "%" : "Unknown";
   const cumulative = row.tokens !== null ? formatCount(row.tokens) + " tokens" : "Unknown";
@@ -92,12 +91,12 @@ export function WorkerRunDetail({
         <p className="cng-session-running">No stop reason is recorded while running.</p>
       ) : null}
       {turns.known && !stopNote ? <p className="cng-session-turns"><b>Turns:</b> {turns.label} <small>{turns.note}</small></p> : null}
-      <p className="cng-session-step"><b>Current step:</b> {currentStepOf(row)}</p>
+      <p className="cng-session-step"><b>Current step:</b> {currentStepOf(row.plan)}</p>
       <p className="cng-session-readings">
         Last activity {lastActivity} · Context {context} · Cumulative usage {cumulative}
         <small>Worker-session readings; never parent or attempt totals.</small>
       </p>
-      {pausedAtBudget || stopped ? (
+      {continueAllowed ? (
         <>
           <p className="cng-session-note">
             No automatic replacement attempt is started.

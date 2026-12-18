@@ -3,6 +3,7 @@ import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import { useUi } from "../../../../product/state/ui";
 import { newClientMessageId } from "../direct/directModel";
 import { postDirectBotMessage } from "./sessionViewApi";
+import { clearLiveHumanStop } from "../continuity/liveStop";
 import { todoSummary } from "../todos/ToDoDock";
 import {
   checkpointDetailLines,
@@ -61,6 +62,7 @@ export function WorkerSection({
   onRefresh,
   policy = null,
   projectId = null,
+  goalActive = false,
 }: {
   rows: readonly WorkerRow[];
   onOpenBot: (botId: string) => void;
@@ -71,6 +73,8 @@ export function WorkerSection({
   /** P0 A thread policy; a worker's launch policy wins when it is present. */
   policy?: CrewPolicyRead | null;
   projectId?: string | null;
+  /** True only when the goal is explicitly active; otherwise no goal-Active copy. */
+  goalActive?: boolean;
 }) {
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [continuingId, setContinuingId] = useState<string | null>(null);
@@ -79,6 +83,7 @@ export function WorkerSection({
   const continueWorker = (row: WorkerRow) => {
     const botId = row.worker.bot_id;
     if (!threadId || !projectId || !row.worker.worker_thread_id || continuingId !== null) return;
+    clearLiveHumanStop(threadId, botId);
     setContinuingId(botId);
     void postDirectBotMessage(threadId, botId, {
       project_id: projectId,
@@ -179,6 +184,7 @@ export function WorkerSection({
           <WorkerRunDetail
             row={focused}
             sessionPolicy={policy}
+            goalActive={goalActive}
             onContinue={() => continueWorker(focused)}
             continuing={continuingId === focused.worker.bot_id}
           />

@@ -99,6 +99,7 @@ export function RunStateCard({
     turnBudget: budget,
     turnsUsed: paused.turns_used ?? null,
     fallback,
+    savedVersion: pv.savedVersion,
   }) : null;
   const runningWorker = workers.find((worker) => worker.group === "running" || /^(Running|Working)/i.test(worker.status_label ?? "")) ?? null;
   const runningBudget = runningWorker ? (runningWorker.policy?.turn_budget ?? pv.turnBudget) : null;

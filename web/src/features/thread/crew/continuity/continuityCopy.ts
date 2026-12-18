@@ -314,16 +314,18 @@ export interface ContinueCopy {
   savedLimit: string | null;
 }
 
-export function continueCopy(target: string, turnBudget: number | null, options: { goalActive?: boolean } = {}): ContinueCopy {
+export function continueCopy(target: string, turnBudget: number | null, options: { goalActive?: boolean; savedVersion?: number | null } = {}): ContinueCopy {
   const name = clean(target, 40) || "the task";
   const budget = finite(turnBudget) && turnBudget >= 1 ? Math.round(turnBudget) : null;
   const window = budget === null ? "another turn window" : `another ${budget}-turn window`;
   const goalActive = options.goalActive !== false;
+  const goalPhrase = goalActive ? "; the goal stays Active" : "";
+  const savedPolicy = options.savedVersion != null ? `the saved policy stays version ${options.savedVersion}` : "the saved policy stays preserved";
   return {
     label: `Continue ${name}`,
     runLimit: `Continue ${name} resets this task’s turn window (turns_used) and gives ${window} explicitly. If it hits the budget again, it pauses for you.`,
-    fallback: `Continue ${name} resets this task’s turn window (turns_used) and starts ${window} explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays version 2.`,
-    explicit: `Continue ${name} resets this task’s turn window (turns_used) and starts ${window} explicitly; the goal stays Active.`,
+    fallback: `Continue ${name} resets this task’s turn window (turns_used) and starts ${window} explicitly${goalPhrase}; no automatic replacement attempt is started; ${savedPolicy}.`,
+    explicit: `Continue ${name} resets this task’s turn window (turns_used) and starts ${window} explicitly${goalPhrase}.`,
     direct: `Continue ${name} resumes the same eligible session explicitly; one-shot children stay read-only.`,
     todo: `Continue ${name} resets task_turns_used; explicit new window.`,
     noSilent: goalActive ? `${NO_SILENT_RERUN} ${GOAL_STAYS_ACTIVE}` : NO_SILENT_RERUN,
@@ -343,7 +345,7 @@ export interface RunLimitView {
 }
 
 /** `crew-run-limit-paused` / `crew-run-policy-finite-fallback` copy from the same P0 policy + worker readings. */
-export function runLimitView(input: { targetName?: string | null; turnBudget?: number | null; turnsUsed?: number | null; fallback?: boolean }): RunLimitView {
+export function runLimitView(input: { targetName?: string | null; turnBudget?: number | null; turnsUsed?: number | null; fallback?: boolean; savedVersion?: number | null }): RunLimitView {
   const budget = finite(input.turnBudget) && input.turnBudget >= 1 ? Math.round(input.turnBudget) : null;
   const target = clean(input.targetName, 40) || "Builder";
   const fallback = input.fallback === true;
@@ -358,11 +360,12 @@ export function runLimitView(input: { targetName?: string | null; turnBudget?: n
     : budget === null
       ? `${target} reached the turn budget for this task.`
       : `${target} reached the ${budget}-turn budget for this task.`;
-  const cont = continueCopy(target, budget);
+  const cont = continueCopy(target, budget, { savedVersion: input.savedVersion });
+  const savedPolicy = input.savedVersion != null ? `the saved policy stays version ${input.savedVersion}` : "the saved policy stays preserved";
   const noSilent = fallback
     ? budget === null
-      ? `Stop and Continue stay usable. Continue ${target} resets this task’s turn window (turns_used) and starts another turn window explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays version 2.`
-      : `Stop and Continue stay usable. Continue ${target} resets this task’s turn window (turns_used) and starts another ${budget}-turn window explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays version 2.`
+      ? `Stop and Continue stay usable. Continue ${target} resets this task’s turn window (turns_used) and starts another turn window explicitly; the goal stays Active; no automatic replacement attempt is started; ${savedPolicy}.`
+      : `Stop and Continue stay usable. Continue ${target} resets this task’s turn window (turns_used) and starts another ${budget}-turn window explicitly; the goal stays Active; no automatic replacement attempt is started; ${savedPolicy}.`
     : `${NO_SILENT_RERUN} ${GOAL_STAYS_ACTIVE} ${cont.savedLimit ?? ""} ${cont.runLimit}`.replace(/\s+/g, " " ).trim();
   return {
     pauseChip: "Paused",

@@ -1,6 +1,7 @@
 import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import type { SessionWorker } from "../../../../generated/SessionWorker";
 import { Button } from "../../../../ui/controls";
+import { shortClock } from "../session/sessionFormat";
 import {
   PROJECTION_CHIP,
   PROJECTION_NOTE,
@@ -28,6 +29,7 @@ export function TodoRunStatus({
   policy,
   statusLabel = "",
   active = false,
+  goalActive = false,
   onContinue,
   onStop,
   continuing = false,
@@ -38,6 +40,8 @@ export function TodoRunStatus({
   policy?: CrewPolicyRead | null;
   statusLabel?: string;
   active?: boolean;
+  /** True only when the goal is explicitly active; otherwise no goal-Active copy. */
+  goalActive?: boolean;
   onContinue?: () => void;
   onStop?: () => void;
   continuing?: boolean;
@@ -49,7 +53,7 @@ export function TodoRunStatus({
   const held = stop.label === "Restart interrupted" || stop.label === "Paused for owner";
   const budget = (worker?.policy ?? policy)?.turn_budget ?? null;
   const turns = turnWindowView({ turnsUsed: worker?.turns_used ?? null, turnBudget: budget });
-  const cont = continueCopy(name, budget);
+  const cont = continueCopy(name, budget, { goalActive, savedVersion: pv.savedVersion });
   const eligible = Boolean(worker?.worker_thread_id) && !running && worker?.group !== "settled";
   const policyText = pv.known ? pv.policyLine.replace(/^Policy: /, "") : "Unknown";
   const policyLine = (
@@ -71,6 +75,10 @@ export function TodoRunStatus({
         ) : held ? (
           <p className="cng-todo-running"><b>Held reason:</b> {stop.label}</p>
         ) : null}
+        <div className="cng-todo-collapsed-row">
+          <span>Last activity {shortClock(worker?.last_activity_at) ?? "Unknown"}</span>
+          {onStop && running ? <Button small tone="secondary" onClick={onStop}>Stop {name}</Button> : null}
+        </div>
       </div>
     );
   }
@@ -90,8 +98,8 @@ export function TodoRunStatus({
           <p className="cng-todo-turns">{todoTurnsNote(turns)}</p>
           <p className="cng-todo-note">
             {turns.known
-              ? `Paused at the turn budget (${stop.label}; effective window ${turns.turnsUsed} of ${turns.turnBudget}, pauses at step ${turns.turnBudget! + 1}); the goal stays Active; nothing re-runs automatically.`
-              : `Paused at the turn budget (${stop.label}); the goal stays Active; nothing re-runs automatically.`}
+              ? `Paused at the turn budget (${stop.label}; effective window ${turns.turnsUsed} of ${turns.turnBudget}, pauses at step ${turns.turnBudget! + 1}); ${goalActive ? "the goal stays Active; " : ""}nothing re-runs automatically.`
+              : `Paused at the turn budget (${stop.label}); ${goalActive ? "the goal stays Active; " : ""}nothing re-runs automatically.`}
           </p>
         </>
       ) : running ? (

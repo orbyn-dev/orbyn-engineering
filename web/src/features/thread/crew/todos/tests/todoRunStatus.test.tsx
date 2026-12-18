@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
 import type { SessionWorker } from "../../../../../generated/SessionWorker";
 import { PROJECTION_NOTE } from "../../continuity/continuityCopy";
+import { auditA11y } from "../../../../crew/shared/a11yAudit.test-support";
 import { TodoRunStatus } from "../TodoRunStatus";
 
 const finite = (over: Partial<CrewPolicyRead> = {}): CrewPolicyRead => ({
@@ -28,6 +29,7 @@ describe("Order 5 S2 to-do run state", () => {
     expect(block).toHaveTextContent("Policy: Continuous · no turn limit");
     expect(block).toHaveTextContent("design-ahead read projection");
     expect(block).toHaveTextContent("No stop reason while running.");
+    expect(block).toHaveTextContent("Last activity");
     expect(block).not.toHaveTextContent("Stopped · turn budget");
     expect(block).not.toHaveTextContent("Paused");
   });
@@ -36,7 +38,7 @@ describe("Order 5 S2 to-do run state", () => {
     const onContinue = vi.fn();
     const onStop = vi.fn();
     const w = worker({ group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20, policy: finite() });
-    render(<TodoRunStatus expanded name="U2" worker={w} policy={finite()} active={false} onContinue={onContinue} onStop={onStop} />);
+    const { container } = render(<TodoRunStatus expanded name="U2" worker={w} policy={finite()} active={false} goalActive onContinue={onContinue} onStop={onStop} />);
     const block = document.querySelector(".cng-todo-run") as HTMLElement;
     expect(block).toHaveAttribute("data-todo-run", "expanded");
     expect(block).toHaveAttribute("data-projection", "policy-turn-budget-stop-label");
@@ -50,17 +52,35 @@ describe("Order 5 S2 to-do run state", () => {
     expect(onContinue).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Stop U2" }));
     expect(onStop).toHaveBeenCalledTimes(1);
+    expect(auditA11y(container)).toEqual([]);
   });
 
   it("uses fallback policy copy and still offers Continue/Stop", () => {
     const fallback = fallbackPolicy();
     const w = worker({ group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20, policy: fallback });
-    render(<TodoRunStatus expanded name="U2" worker={w} policy={fallback} onContinue={() => {}} onStop={() => {}} />);
+    render(<TodoRunStatus expanded name="U2" worker={w} policy={fallback} goalActive onContinue={() => {}} onStop={() => {}} />);
     const block = document.querySelector(".cng-todo-run") as HTMLElement;
     expect(block).toHaveTextContent("Finite fallback · 20 turns");
     expect(block).toHaveTextContent("Paused at the turn budget (Stopped · turn budget; effective window 20 of 20, pauses at step 21); the goal stays Active; nothing re-runs automatically.");
     expect(screen.getByRole("button", { name: "Continue U2" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Stop U2" })).toBeVisible();
+  });
+
+  it("omits the goal-stays-Active phrase for a non-goal/direct worker", () => {
+    const w = worker({ group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20, policy: finite() });
+    render(<TodoRunStatus expanded name="U2" worker={w} policy={finite()} onContinue={() => {}} onStop={() => {}} />);
+    const block = document.querySelector(".cng-todo-run") as HTMLElement;
+    expect(block).toHaveTextContent("nothing re-runs automatically.");
+    expect(block).not.toHaveTextContent(/goal stays Active/i);
+  });
+
+  it("collapsed running Continuous offers Stop and Last activity", () => {
+    const onStop = vi.fn();
+    render(<TodoRunStatus expanded={false} name="U2" worker={worker({ last_activity_at: "2026-12-14T10:43:00Z" })} policy={continuous()} active onStop={onStop} />);
+    const block = document.querySelector(".cng-todo-run") as HTMLElement;
+    expect(block).toHaveTextContent("Last activity");
+    fireEvent.click(screen.getByRole("button", { name: "Stop U2" }));
+    expect(onStop).toHaveBeenCalledTimes(1);
   });
 
   it("shows Held reason for restart_interrupted with no auto resume or Continue", () => {
