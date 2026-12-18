@@ -8,7 +8,7 @@ import {
   withoutToolAndExtensionArgs,
 } from "./launch.mjs";
 import {
-  delay, isObject, kindOf, num, piError, recordContextWindow, recordFramer, resolveModelSlug, retryFor, str, summarize, usageOf,
+  delay, isObject, kindOf, num, piError, recordContextWindow, recordFramer, resolveModelSlug, retryFor, str, summarize, unsupportedThinkingLevelMessage, usageOf,
 } from "./protocol.mjs";
 import { createPiUiBridge } from "./ui.mjs";
 import { beginCompactionProbe, clearCompactionProbe, compactedUpdate, rememberEntries } from "./compaction.mjs";
@@ -463,6 +463,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
       const state = known ?? (await call(session, { type: "get_state" }));
       recordContextWindow(session, state?.model);
       let resetThinking = false;
+      let selectedModel = state?.model;
       if (model !== undefined) {
         const live = `${str(state.model, "provider")}/${str(state.model, "id")}`;
         if (live !== model) {
@@ -474,9 +475,12 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
           if (parsed === null) throw hostError("InvalidModel", `Pi model '${model}' must use provider/model format.`, "invalid_request");
           const selected = await call(session, { type: "set_model", provider: parsed.provider, modelId: parsed.modelId });
           recordContextWindow(session, selected);
+          selectedModel = isObject(selected) ? { provider: parsed.provider, id: parsed.modelId, ...selected } : { provider: parsed.provider, id: parsed.modelId };
           resetThinking = true; // Pi resets thinking to the new model's default (T3)
         }
       }
+      const unsupported = effort === undefined ? undefined : unsupportedThinkingLevelMessage(selectedModel, effort, { models: session.models, requestedModel: model });
+      if (unsupported !== undefined) throw hostError("InvalidEffort", unsupported, "invalid_request");
       if (effort !== undefined && (resetThinking || str(state, "thinkingLevel") !== effort)) await call(session, { type: "set_thinking_level", level: effort });
     }
     if (hasServiceTier) await applyServiceTier(session, serviceTier);

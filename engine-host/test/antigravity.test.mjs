@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { acpFamily } from "../src/families/acp.mjs";
-import { acpAgentHooks } from "../src/families/acpAgents.mjs";
+import { acpAgentHooks, antigravityLaunchArgs } from "../src/families/acpAgents.mjs";
 import {
   ANTIGRAVITY_STRIPPED_ENV,
   antigravitySessionMeta,
@@ -459,4 +459,23 @@ test("antigravity: waitForProfileMcpServers reads profile + enabled plugin confi
     rmSync(dir, { recursive: true, force: true });
   }
   await settle();
+});
+
+test("antigravity: antigravityLaunchArgs passes acp for both agy and managed antigravity CLI binaries, not agy_acp_server", () => {
+  for (const cli of [
+    "agy",
+    "AGY.EXE",
+    "agy.cmd",
+    "/usr/local/bin/agy",
+    "antigravity",
+    "ANTIGRAVITY.EXE",
+    "antigravity.cmd",
+    "/data/tools/antigravity-acp/darwin-arm64/versions/abc/antigravity",
+    "C:\\Antigravity\\antigravity.exe",
+  ]) {
+    assert.deepEqual(antigravityLaunchArgs(cli), ["acp"], cli);
+  }
+  for (const server of ["agy_acp_server", "agy_acp_server.par", "/opt/agy_acp_server", "", null, undefined]) {
+    assert.deepEqual(antigravityLaunchArgs(server), [], String(server));
+  }
 });
