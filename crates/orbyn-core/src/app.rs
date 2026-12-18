@@ -123,6 +123,8 @@ pub struct Core {
     pub(crate) repos: crate::repos::RepoDesk,
     /// Engine API keys, kept in the OS keychain only (`credentials`).
     pub(crate) credentials: crate::credentials::Credentials,
+    /// Optional organization billing admin API keys, stored under their own keychain service.
+    pub(crate) org_billing_credentials: crate::credentials::Credentials,
     /// Option B Antigravity profile isolation, 4-method auth, and managed runtime.
     pub antigravity: Arc<crate::agents::antigravity::AntigravityManager>,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
@@ -364,6 +366,7 @@ impl Core {
             issues: crate::issues::IssueDesk::new(Self::issue_credentials()),
             repos: crate::repos::RepoDesk::default(),
             credentials,
+            org_billing_credentials: Self::issue_credentials(),
             antigravity,
             env_sets: Self::issue_env_sets(),
             environment_theme_tx,

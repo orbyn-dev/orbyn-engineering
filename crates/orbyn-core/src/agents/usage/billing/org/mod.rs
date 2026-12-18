@@ -6,13 +6,20 @@
 //! (`org-billing:<provider>:<connection_id>`) inside a bound JSON envelope tied to `base_url`
 //! and `connection_id`, never returned in API responses or logs, and redacted in all errors.
 
+pub(crate) mod clients;
+pub(crate) mod reconcile;
 mod support;
 
 #[cfg(test)]
 mod tests_lifecycle;
 #[cfg(test)]
+mod tests_reconcile;
+#[cfg(test)]
 mod tests_recovery;
 
+pub use reconcile::reconcile_provider;
+#[cfg(test)]
+pub(crate) use reconcile::reconcile_provider_at;
 pub use support::provider_support_catalog;
 pub(crate) use support::{
     clean_optional, ensure_supported_provider, validate_base_url, validate_org_id,

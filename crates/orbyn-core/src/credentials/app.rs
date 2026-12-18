@@ -45,6 +45,7 @@ impl Core {
             super::default_instance_env_service(),
         ));
         self.antigravity.set_credentials(credentials.clone());
+        self.org_billing_credentials = credentials.clone();
         self.credentials = credentials;
         self
     }

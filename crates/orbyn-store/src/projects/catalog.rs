@@ -407,4 +407,29 @@ impl Store {
             Ok(())
         })
     }
+
+    /// Atomically reads `key`, passes its current value to `update`, and writes back the
+    /// returned value inside a single transaction if `Some`. Returns whether a write occurred.
+    pub fn update_setting(
+        &self,
+        key: &str,
+        update: impl FnOnce(Option<String>) -> Option<String>,
+    ) -> Result<bool> {
+        self.commit(|tx, _| {
+            let current: Option<String> = tx
+                .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            let Some(next) = update(current) else {
+                return Ok(false);
+            };
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                params![key, next],
+            )?;
+            Ok(true)
+        })
+    }
 }

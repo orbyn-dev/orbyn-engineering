@@ -6,11 +6,15 @@ mod threads;
 mod workspace;
 
 use orbyn_contracts::{
-    AgentUsagePage, CustomEngine, DatabaseUpgrade, ServerSettings, SkillProfile, UsageReport,
-    UsageRequestPage, UsageSessionPage,
+    AgentUsagePage, CustomEngine, DatabaseUpgrade, OrgBillingConnectRequest, OrgBillingConnection,
+    OrgBillingDisconnectResponse, OrgBillingOverview, OrgBillingReconciliationReport,
+    ServerSettings, SkillProfile, UsageReport, UsageRequestPage, UsageSessionPage,
 };
 
 use crate::Core;
+use crate::agents::usage::billing::org::{
+    self as org_billing, OrgBillingError, default_org_billing_service,
+};
 use crate::error::Result;
 
 impl Core {
@@ -92,5 +96,62 @@ impl Core {
         self.usage
             .agent_page(&self.store, settings, days, engine)
             .await
+    }
+
+    /// Lists optional organization billing connections (no secrets) and provider support declarations.
+    pub fn org_billing_overview(&self) -> std::result::Result<OrgBillingOverview, OrgBillingError> {
+        org_billing::list_overview(
+            self.org_billing_credentials.backend(),
+            default_org_billing_service(),
+            &self.store,
+        )
+    }
+
+    /// Connects or updates an optional organization billing admin credential for a supported provider.
+    pub fn connect_org_billing(
+        &self,
+        provider: &str,
+        request: &OrgBillingConnectRequest,
+    ) -> std::result::Result<OrgBillingConnection, OrgBillingError> {
+        org_billing::connect(
+            self.org_billing_credentials.backend(),
+            default_org_billing_service(),
+            &self.store,
+            provider,
+            request,
+        )
+    }
+
+    /// Disconnects an organization billing provider and removes its admin key from the OS keychain.
+    pub fn disconnect_org_billing(
+        &self,
+        provider: &str,
+    ) -> std::result::Result<OrgBillingDisconnectResponse, OrgBillingError> {
+        org_billing::disconnect(
+            self.org_billing_credentials.backend(),
+            default_org_billing_service(),
+            &self.store,
+            provider,
+        )
+    }
+
+    /// Fetches paginated organization billing statements and reconciles them against local measured rows.
+    pub async fn reconcile_org_billing(
+        &self,
+        settings: &ServerSettings,
+        provider: &str,
+        since: Option<&str>,
+        until: Option<&str>,
+    ) -> std::result::Result<OrgBillingReconciliationReport, OrgBillingError> {
+        org_billing::reconcile_provider(
+            self.org_billing_credentials.backend(),
+            default_org_billing_service(),
+            &self.store,
+            settings,
+            provider,
+            since,
+            until,
+        )
+        .await
     }
 }

@@ -8,12 +8,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
-use axum::routing::{get, post};
-use orbyn_contracts::ConsumeResetCreditRequest;
+use axum::routing::{get, post, put};
+use orbyn_contracts::{ConsumeResetCreditRequest, OrgBillingConnectRequest};
 use orbyn_core::agents::driver::claude::account::{credits, env as claude_env};
+use orbyn_core::agents::usage::billing::org::OrgBillingError;
 use orbyn_core::agents::usage::requests::parse_cursor;
 
-use super::engine_credentials::redact_errors;
+use super::engine_credentials::{local_only, redact_errors};
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
 
 pub fn routes(state: AppState) -> Router<AppState> {
@@ -23,6 +24,22 @@ pub fn routes(state: AppState) -> Router<AppState> {
             "/api/engines/{id}/reset-credits/redeem",
             post(redeem_reset_credit),
         )
+        .route_layer(from_fn_with_state(state.clone(), redact_errors));
+
+    let org_billing_writes = Router::new()
+        .route(
+            "/api/usage/billing/org/{provider}",
+            put(connect_org_billing).delete(disconnect_org_billing),
+        )
+        .route_layer(from_fn_with_state(state.clone(), local_only));
+
+    let org_billing_routes = Router::new()
+        .route("/api/usage/billing/org", get(org_billing_overview))
+        .route(
+            "/api/usage/billing/org/{provider}/reconcile",
+            get(reconcile_org_billing),
+        )
+        .merge(org_billing_writes)
         .route_layer(from_fn_with_state(state, redact_errors));
 
     Router::new()
@@ -36,6 +53,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/threads/{id}/limits", get(thread_limits))
         .route("/api/engines/{id}/limits", get(engine_limits))
         .merge(reset_credit_routes)
+        .merge(org_billing_routes)
 }
 
 fn period(query: &HashMap<String, String>) -> ApiResult<Option<u32>> {
@@ -241,4 +259,100 @@ async fn redeem_reset_credit(
     let result = credits::consume_reset_credit(resolved.as_deref(), None, &body).await?;
     state.core.usage.forget();
     Ok(Json(result))
+}
+
+fn map_org_billing_error(error: OrgBillingError) -> ApiFailure {
+    let message = error.to_string();
+    let (status, code) = match error {
+        OrgBillingError::UnsupportedProvider(_) => {
+            (StatusCode::BAD_REQUEST, "unsupported_provider")
+        }
+        OrgBillingError::InvalidKey => (StatusCode::BAD_REQUEST, "invalid_key"),
+        OrgBillingError::InvalidInput(_)
+        | OrgBillingError::InvalidBaseUrl(_)
+        | OrgBillingError::InvalidWindow(_) => (StatusCode::BAD_REQUEST, "invalid_input"),
+        OrgBillingError::NotConnected(_) => (StatusCode::NOT_FOUND, "not_connected"),
+        OrgBillingError::KeyBindingMismatch(_) => (StatusCode::CONFLICT, "key_binding_mismatch"),
+        OrgBillingError::KeychainUnavailable => {
+            (StatusCode::SERVICE_UNAVAILABLE, "keychain_unavailable")
+        }
+        OrgBillingError::KeychainBlocked => (StatusCode::CONFLICT, "keychain_blocked"),
+        OrgBillingError::KeychainFailed => (StatusCode::INTERNAL_SERVER_ERROR, "keychain_failed"),
+        OrgBillingError::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, "store_error"),
+        // Never return HTTP 401/403 from reconcile: upstream provider auth failures must not
+        // trigger Orbyn session sign-out in the web transport.
+        OrgBillingError::ProviderAuth { status: 401, .. } => {
+            (StatusCode::BAD_GATEWAY, "org_billing_auth_failed")
+        }
+        OrgBillingError::ProviderAuth { .. } => (StatusCode::BAD_GATEWAY, "org_billing_forbidden"),
+        OrgBillingError::ProviderRateLimited { .. } => {
+            (StatusCode::TOO_MANY_REQUESTS, "org_billing_rate_limited")
+        }
+        OrgBillingError::ProviderUpstream { .. } => {
+            (StatusCode::BAD_GATEWAY, "org_billing_upstream_error")
+        }
+    };
+    ApiFailure::new(status, code, &message)
+}
+
+async fn run_org_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, OrgBillingError> + Send + 'static,
+) -> ApiResult<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| {
+            ApiFailure::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "keychain_failed",
+                "Organization billing keychain task failed.",
+            )
+        })?
+        .map_err(map_org_billing_error)
+}
+
+/// Lists optional organization billing connections (no secrets) and provider capability
+/// declarations.
+async fn org_billing_overview(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    let core = state.core.clone();
+    let overview = run_org_blocking(move || core.org_billing_overview()).await?;
+    Ok(Json(overview))
+}
+
+/// Connects or updates an optional organization billing admin API key for a supported provider.
+async fn connect_org_billing(
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+    ApiJson(body): ApiJson<OrgBillingConnectRequest>,
+) -> ApiResult<impl IntoResponse> {
+    let core = state.core.clone();
+    let connection = run_org_blocking(move || core.connect_org_billing(&provider, &body)).await?;
+    Ok(Json(connection))
+}
+
+/// Disconnects an organization billing provider and removes its admin key from the OS keychain.
+async fn disconnect_org_billing(
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let core = state.core.clone();
+    let response = run_org_blocking(move || core.disconnect_org_billing(&provider)).await?;
+    Ok(Json(response))
+}
+
+/// Fetches paginated organization billing statements and reconciles them against local measured
+/// ledger rows for the UTC window `[since, until)`.
+async fn reconcile_org_billing(
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult<impl IntoResponse> {
+    let settings = state.core.settings()?;
+    let since = query.get("since").map(String::as_str);
+    let until = query.get("until").map(String::as_str);
+    let report = state
+        .core
+        .reconcile_org_billing(&settings, &provider, since, until)
+        .await
+        .map_err(map_org_billing_error)?;
+    Ok(Json(report))
 }
