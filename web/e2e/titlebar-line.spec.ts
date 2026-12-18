@@ -97,7 +97,7 @@ test("Settings places Back below the title bar and search below Back", async ({ 
   const field = await page.locator(".settings-search").boundingBox();
   const back = await page.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Back", exact: true }).boundingBox();
   expect(back?.y).toBeCloseTo(56, 0);
-  expect(field?.y).toBeCloseTo(back!.y + back!.height + 10, 0);
+  expect(field?.y).toBeCloseTo(back!.y + back!.height + 6, 0);
 });
 
 /** shell-ledger: thread titles win over the project chip on a narrow row, and a row stays one line. */

@@ -7,10 +7,12 @@ import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
 import { navigate, useRoute } from "../../product/state/route";
-import { ArrowLeft, ArrowUpRight, ChevronRight, Folder, MessageSquare, Plug, Search, SlidersHorizontal, User, Users, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronRight, Search, X } from "lucide-react";
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { SettingsCrumbs } from "./SettingsCrumbs";
+import { SettingsPanelList } from "./nav/SettingsPanelList";
+import { destinations, groups } from "./nav/settingsGroups";
 import { SettingsSubPageContext, SUBPAGES } from "./subPage";
 import { routeHref, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
 import { NativeButton } from "../../ui/native";
@@ -41,25 +43,6 @@ export const labels: Record<SettingsSection, string> = {
   about: "About",
   archive: "Archive",
 };
-
-type Group = { label: string; icon: LucideIcon; sections: SettingsSection[] };
-const groups: Group[] = [
-  { label: "General", icon: SlidersHorizontal, sections: ["general", "appearance", "keybindings", "about"] },
-  { label: "Chat & Code", icon: MessageSquare, sections: ["chat", "threads", "diffs"] },
-  { label: "Projects", icon: Folder, sections: ["projects", "source-control", "worktrees"] },
-  { label: "Crew & automation", icon: Users, sections: ["crew", "tasks"] },
-  { label: "Connections & access", icon: Plug, sections: ["providers", "connections", "tools", "browser", "secrets"] },
-  { label: "Account & usage", icon: User, sections: ["account", "maintenance", "labs"] },
-];
-
-const destinations = [
-  { name: "skills", label: "Skills", group: "Projects", keywords: "library commands" },
-  { name: "memory", label: "Memory", group: "Projects", keywords: "notes saved context" },
-  { name: "usage", label: "Usage", group: "Account & usage", keywords: "limits quota costs" },
-  { name: "tasks", label: "Scheduled tasks", group: "Crew & automation", keywords: "schedule work tasks jobs" },
-  { name: "archive", label: "Archive", group: "Chat & Code", keywords: "history restore archived conversations" },
-  { name: "plugins", label: "Plugins", group: "Connections & access", keywords: "voice computer use snap shot mcp connectors beta" },
-] as const;
 
 const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((section) => [section, label] as const)));
 const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
@@ -96,7 +79,7 @@ export class SettingsPanelBoundary extends Component<
   }
 }
 
-/** Settings fill the main area of the frame: a section list on the left, the open section on the right. */
+/** Settings fill the main area of the frame: every page under its group heading on the left, the open page on the right. */
 export function SettingsPage({ section, sub = null, unknown, row, onClose }: { section: SettingsSection | null; sub?: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
   return <SettingsScopeProvider section={section ?? "general"}><SettingsPageContent section={section} sub={sub} unknown={unknown} row={row} onClose={onClose} /></SettingsScopeProvider>;
 }
@@ -286,9 +269,9 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     >
       <div className="settings-side">
         <NativeButton className="preferences-back" size="sm" variant="ghost" onClick={onClose}
-          icon={<ArrowLeft size={15} aria-hidden />}>Back</NativeButton>
+          icon={<ArrowLeft size={16} strokeWidth={1.5} aria-hidden />}>Back</NativeButton>
         <div className="settings-search">
-          <Search size={14} strokeWidth={1.5} aria-hidden />
+          <Search size={16} strokeWidth={1.5} aria-hidden />
           <input
             ref={searchInput}
             type="search"
@@ -349,7 +332,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             if (event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
           }}
         >
-          {groups.map(group => {
+          {narrow ? groups.map(group => {
             const entry = group.sections.find(visible);
             if (!entry) return null;
             const Icon = group.icon;
@@ -358,7 +341,8 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
               aria-current={group.label === selectedGroup ? "page" : undefined}>
               <Icon size={16} strokeWidth={1.6} aria-hidden />{group.label}
             </a>;
-          })}
+          }) : <SettingsPanelList current={current} visible={visible} labelOf={(entry) => labels[entry]}
+            hrefOf={(entry) => routeHref(sectionRoute(entry))} onOpen={() => { setQuery(""); setTarget(null); }} />}
         </nav>
       </div>
       <div className="settings-main">
@@ -368,7 +352,8 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
         <header className="settings-head">
           <span className="settings-title" aria-hidden>{open ? SUBPAGES[open].label : labels[current]}</span>
         </header>
-        {!open && <nav className="preferences-details" aria-label="Settings pages">
+        {/* A narrow window has room for the six group chips only, so the open group's pages sit above its settings. */}
+        {narrow && !open && <nav className="preferences-details" aria-label="Settings pages">
           {activeSections.map(entry => <a key={entry} href={routeHref(sectionRoute(entry))}
             onClick={() => { setTarget(null); setQuery(""); }} aria-current={entry === current ? "page" : undefined}>
             {labels[entry] === selectedGroup ? "Overview" : labels[entry]}

@@ -119,7 +119,7 @@ test("clicking inside a thread terminal during Inspect refuses content colours w
   await expect(xterm).toBeVisible({ timeout: 30_000 });
 
   await page.getByRole("link", { name: "Settings", exact: true }).click();
-  await settings(page).getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Appearance", exact: true }).click();
+  await settings(page).getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Appearance", exact: true }).click();
   await settings(page).getByRole("button", { name: "Edit…", exact: true }).click();
   await expect(inspectButton(page)).toBeVisible();
 
