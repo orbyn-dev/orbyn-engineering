@@ -32,7 +32,7 @@
 .project-crew .cr-bot-card .ch-model-pill { grid-area: engine; min-width: 0; }
 .project-crew .cr-bot-card .ch-card-resp { grid-area: task; margin: 0; font-size: var(--text-small); }
 .project-crew .cr-bot-card .ch-card-footer { grid-area: actions; padding: 0; border: 0; margin: 0; }
-.project-crew .cr-request-card, .project-crew .ch-pv-row, .project-crew .ny-item {
+.project-crew .cr-request-card, .project-crew .ch-pv-row {
   border: 0;
   border-bottom: 1px solid var(--color-border);
   border-radius: 0;

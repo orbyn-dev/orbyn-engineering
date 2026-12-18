@@ -20,7 +20,6 @@ execution permission.
 | --- | --- | --- |
 | A read that several surfaces or a future replacement may share, and that already has a `Core` method | **Kernel read query** (new plugin) | Stable query key, host-issued narrow reader, lazy activation, failure isolation, fallback and a selector |
 | A stateful read-only helper genuinely shared by two or more query plugins | **Kernel service** provided/consumed through `ServiceKey` | Typed dependency injection; no shipped pilot capability needs a service yet |
-| A product screen built from a stable feature component | **Static client view map** (`web/src/product/kernel/contributions.tsx`) | Compiled React component behind a view id, with the feature's existing component as fallback |
 | A mutation, approval, execution, external effect, stream or scheduled job | **Existing route + `Core` method** — not the Kernel | The pilot covers pure reads only; effects, approvals and credentials stay in the host |
 | A one-off helper used by one caller with no parity or replacement requirement | Ordinary function/module | Do not add a plugin for its own sake |
 
@@ -41,7 +40,6 @@ or cross-feature state. A plugin receives only what its declaration lets the hos
    (`crates/orbyn-core/src/app/kernel.rs::build`) calls it once.
 6. **Selector** — a stable key in `CoreConfig::kernel_reads` / `ORBYN_KERNEL_READS`; the `Core` method checks
    `kernel_read_selected(KEY)` and keeps the original method as the fallback.
-7. **Optional client view** — a stable view id registered in the compiled frontend map.
 
 ### Minimal example: the thread session plan
 
@@ -157,29 +155,25 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
   original path until the process restarts or an explicit test/operator action retries it.
 - A factory or handler panic is contained (`catch_unwind`) and reported as a bounded activation failure or
   `Failed` outcome **only when the binary unwinds** (dev/test builds). The shipped release profile sets
-  `panic = "abort"` (`Cargo.toml`), so a release panic terminates the process: keep factories, handlers and
-  destructors panic-free. A `Drop` panic is never caught.
-- `Registry::shutdown` cancels in-flight calls, wakes activation waiters, disposes ready plugins in reverse
-  dependency order and is idempotent; `Drop` repeats the cleanup safely. Concurrent `shutdown()` is not a
-  barrier: callers waiting for completion should serialize shutdown themselves.
+  `panic = "abort"` (`Cargo.toml`), so a release panic in a factory, handler or `Drop` terminates the
+  process: keep all three panic-free. A `Drop` panic is never caught; locks and waiters drop before `Drop`.
+- `Registry::shutdown` is a `draining -> stopped` barrier: it wakes `Starting` waiters, drains in-flight
+  calls, disposes ready plugins in reverse dependency order outside locks and blocks concurrent callers
+  until disposal finishes (`Drop` repeats safely; re-entrant calls inside `invoke` mark closing without
+  deadlock). `invoke_with` supports per-request `CancelToken` and `CallOptions` deadlines (`TimedOut`).
 - Keep observations small and redacted: plugin id/version, query key, scope kind (project or thread — no id),
   duration, outcome, bounded error class/cause. They are not exposed through HTTP or CLI in the pilot. Never log
   payloads, prompts, credentials or file contents; the ring is bounded (64 entries per Core).
 - Do not spawn long-lived tasks, subscriptions or polling from a plugin; the pilot has none. If a future
   capability needs one, it needs an explicit owner and cleanup design first.
 
-## 6. Frontend contribution
+## 6. Frontend views
 
-1. Export a stable view id next to the feature component (e.g. `CHIEF_PLAN_VIEW_ID = "thread.chief-plan.v1"`,
-   `RETURN_BRIEFING_VIEW_ID = "crew.return-briefing.v1"`).
-2. Call `registerView(viewId, Component)` at module evaluation from the feature module that already owns the
-   component. The map is static and compiled; `registerView` rejects duplicate or malformed ids at startup.
-3. Resolve the view at the call site with `<KernelView id={...} fallback={LegacyComponent} ...props />`.
-   `KernelView` renders the registered component, else the fallback, else nothing. Keep the feature's existing
-   import as the fallback.
-4. Do not add dynamic imports, user-controlled view ids, arbitrary JS, design changes or new subscriptions.
-   The view id changing must not change DOM, copy, layout, focus, keyboard, reduced-motion or loading behavior.
-   For a visual change, stop and follow `docs/match-kit.md` / `orbyn-designs` first.
+Render feature components directly at their call sites (the static frontend view map was retired). Do not add
+dynamic imports, user-controlled view ids, arbitrary JS, design changes or new subscriptions when migrating a
+backend read to the Kernel. A Kernel read migration must not change DOM, copy, layout, focus, keyboard,
+reduced-motion or loading behavior. For a visual change, stop and follow `docs/match-kit.md` / `orbyn-designs`
+first.
 
 ## 7. Enabling, disabling and rolling back
 
@@ -191,7 +185,7 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
   read; a comma list selects exact keys; unset keeps the compiled default. Parsing is pure and unit-tested in
   `crates/orbynd/src/config_env.rs`.
 - Per-capability rollback: remove the key from the selector (default or env), disable the plugin at registration
-  or revert the PR. Keep the original host method and the legacy frontend component import in place for at
+  or revert the PR. Keep the original host method in place for at
   least two supported releases and until a rehearsed rollback and clean parity run exist; retirement is a
   separate, owner-reviewed change.
 - Rollback is a read-path switch: no schema migration, database restore, restart of workers or data repair.
@@ -205,7 +199,8 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
 | `Refused(CoreError)` | Authorization or domain refusal | Return the refusal; **never** call the original |
 | `Unavailable` | No provider, plugin disabled, blocked dependency, or Kernel shut down | Fall back to the original |
 | `Failed` | Activation/factory failed, handler returned a fallback-eligible `CoreError`, or (unwind builds) panicked | Fall back to the original |
-| `Cancelled` | Shutdown/cancellation observed | Fall back to the original (which may re-check authority) |
+| `Cancelled` | Shutdown or per-request cancellation observed | Fall back to the original (which may re-check authority) |
+| `TimedOut` | Per-call deadline expired before completion | Fall back to the original (refusals still win) |
 
 - `CoreError` classes `Internal`, `Store`, `Io`, `Json`, `Unreadable` and `StoredDataDamaged` map to `Failed`
   (fallback-eligible). Every other `CoreError` maps to `Refused` and never falls back; it surfaces unchanged.
@@ -236,9 +231,7 @@ Use the existing suites as templates:
 - **Route contract** (`crates/orbynd/tests/threads/session_plan.rs`, `routes/crew_briefing/tests.rs`): unchanged
   status/body/headers with `ORBYN_KERNEL_READS=legacy`, `=registered` and unset. Route tests are parity-only;
   selection/observations are proven by Core tests and `config_env` parsing.
-- **Frontend** (`kernelView.test.tsx`, `contributions.test.tsx`): duplicate/malformed view ids rejected; registered
-  component renders through the slot with the same props; fallback renders when unregistered; existing feature
-  tests pass.
+- **Frontend**: existing feature tests pass with unchanged DOM and loading behavior.
 - **Performance/scale:** run the release matrix (`crates/orbyn-core/examples/kernel_perf.rs`), the UI matrix
   (`web/perf/kernel-perf.spec.ts`), and the synthetic scale test (`ORBYN_KERNEL_SCALE=1 cargo test -p
   orbyn-core --lib plugins::kernel::tests::scale -- --nocapture --test-threads=1`). Compare identical release
@@ -257,27 +250,25 @@ Before enabling a capability by default:
 - [ ] Failure isolation/recovery and cancellation/disposal covered; startup registration failure degrades to original.
 - [ ] Parity on identical fixtures, controlled timestamps, and moved/missing thread cases; no new query, model
       call, subscription or write (verify request counts).
-- [ ] Frontend view resolves through the static map with unchanged DOM/visual behavior; compiled view id stable.
+- [ ] Frontend renders with unchanged DOM/visual behavior.
 - [ ] Release performance within the 5% p95 / memory-noise budget on the agreed journeys, with noise controls;
       regressions investigated, not hand-waved.
 - [ ] Selector/rollback rehearsal: compiled default, explicit legacy, previous-build rollback; no data restore.
       Remember: keywords are recognized only as the whole value; a comma list is exact keys (do not mix).
 - [ ] Repository checks: `cargo fmt --all --check`, focused `cargo test`/`cargo clippy`, structure audit, rust arch,
       hygiene, `web` check/tests, `pr_scope.py`; independent reviewer before opening/marking ready.
-- [ ] Old path and legacy component retained; retirement issue filed if cleanup is deferred.
+- [ ] Old host path retained; retirement issue filed if cleanup is deferred.
 
 ## 11. Current limits (pilot)
 
-- The shipped release profile uses `panic = "abort"`: panic containment is tested in dev/test builds only.
-  A production plugin panic aborts the process; there is no per-plugin process isolation or supervisor restart.
+- The shipped release profile uses `panic = "abort"`: panic containment is unwind/dev-test-only. A release
+  plugin panic in a factory, handler or `Drop` aborts the process; locks and waiters drop before `Drop`.
 - Compiled first-party code only; no dynamic third-party loading, second process, marketplace or downloadable
   library. Trusted compiled plugins share the process address space and privileges: they are not a sandbox
   against malicious first-party code. The boundary is about authority, narrow data access and lifecycle, not
   memory isolation. A reader is narrow by convention and code review; it may hold an `Arc<Store>` privately.
-- No per-call deadline, no `draining` state and no request-level cancellation: cancellation is cooperative and
-  only triggered by shutdown. Both are required before a capability with writes or external effects.
-- Frontend views are compiled and resolved through a static map; `ORBYN_KERNEL_READS` does not gate the view
-  map (both branches run the same compiled component), so frontend rollback is a revert or the legacy fallback.
+- `invoke_with` supports cooperative per-request cancellation and deadlines, and `shutdown` drains in-flight
+  calls before disposal; handlers must still check `call.cancel.is_cancelled()` between slow steps.
 - The control plane (`retry`, `disable`, availability, observations) and safe-mode recovery have no product
   surface in the pilot; see issue #3619.
 - A query handler cannot call another query directly; reuse shared work through a declared service.

@@ -351,8 +351,13 @@ fn synthetic_scale_matrix() {
     while cancelling.waiters_for_test("slow.root") == 0 && Instant::now() < deadline {
         thread::yield_now();
     }
-    cancelling.shutdown();
+    let r = Arc::clone(&cancelling);
+    let sd = thread::spawn(move || r.shutdown());
+    while !cancelling.is_closing() {
+        thread::yield_now();
+    }
     RELEASE.wait();
+    sd.join().unwrap();
     let mut outcomes = Vec::new();
     for _ in 0..4 {
         outcomes.push(

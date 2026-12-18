@@ -17,8 +17,8 @@ use crate::app::{Core, CoreConfig};
 use crate::crew::fixtures;
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
-    AvailabilityState, Call, CancelToken, HOST_API, KernelError, Outcome, QueryHandler, Registry,
-    RegistryBuilder, RequestScope, ScopeKind,
+    AvailabilityState, Call, CallCancel, CancelToken, HOST_API, KernelError, Outcome, QueryHandler,
+    Registry, RegistryBuilder, RequestScope, ScopeKind,
 };
 
 fn open_with(reads: &[&str]) -> (Core, crate::testing::TempDir) {
@@ -63,7 +63,7 @@ fn normalized(mut briefing: CrewReturnBriefing) -> CrewReturnBriefing {
 fn failing_snapshot(
     _reader: &BriefingReader,
     _generated_at: &str,
-    _cancel: &CancelToken,
+    _cancel: CallCancel<'_>,
 ) -> Result<BriefingSnapshot> {
     Err(CoreError::Internal(
         "injected snapshot loader failure".into(),
@@ -216,7 +216,11 @@ fn load_snapshot_stops_when_cancelled() {
     let cancel = CancelToken::new();
     cancel.cancel();
     assert!(matches!(
-        load_snapshot(&reader, "2026-12-17T00:00:00Z", &cancel),
+        load_snapshot(
+            &reader,
+            "2026-12-17T00:00:00Z",
+            CallCancel::from_token(&cancel)
+        ),
         Err(CoreError::Internal(_))
     ));
 }
@@ -458,7 +462,7 @@ fn seed_decision(core: &Core, project_id: &str) {
 fn untrust_before_decisions_read(
     reader: &BriefingReader,
     _generated_at: &str,
-    _cancel: &CancelToken,
+    _cancel: CallCancel<'_>,
 ) -> Result<BriefingSnapshot> {
     reader.untrust_for_test();
     let _decisions = reader.decisions_for_test()?;
@@ -468,7 +472,7 @@ fn untrust_before_decisions_read(
 fn untrust_before_checkpoints_read(
     reader: &BriefingReader,
     _generated_at: &str,
-    _cancel: &CancelToken,
+    _cancel: CallCancel<'_>,
 ) -> Result<BriefingSnapshot> {
     let decisions = reader.decisions_for_test()?;
     assert!(
@@ -486,13 +490,7 @@ fn trust_revoked_after_host_gate_before_first_read_refuses_without_fallback() {
     let project_id = trusted_project_with_record(&core, &dir);
     seed_decision(&core, &project_id);
     core.kernel = installed_registry(|builder| {
-        register_snapshot_provider(builder, |_| {
-            Ok(BriefingSnapshots::with_loader(
-                untrust_before_decisions_read,
-            ))
-        })
-        .unwrap();
-        register_briefing_query(builder).unwrap();
+        register_kernel_with_loader(builder, untrust_before_decisions_read).unwrap();
     });
 
     assert!(matches!(
@@ -517,13 +515,7 @@ fn trust_revoked_mid_snapshot_before_checkpoints_refuses_without_fallback() {
     let project_id = trusted_project_with_record(&core, &dir);
     seed_decision(&core, &project_id);
     core.kernel = installed_registry(|builder| {
-        register_snapshot_provider(builder, |_| {
-            Ok(BriefingSnapshots::with_loader(
-                untrust_before_checkpoints_read,
-            ))
-        })
-        .unwrap();
-        register_briefing_query(builder).unwrap();
+        register_kernel_with_loader(builder, untrust_before_checkpoints_read).unwrap();
     });
 
     assert!(matches!(
