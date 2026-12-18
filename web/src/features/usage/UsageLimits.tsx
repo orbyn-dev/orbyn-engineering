@@ -299,6 +299,9 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
           </section>
         );
       })}
+      {unreportedIds.filter(isClaudeId).map((id) => (
+        <ClaudeResetCredits key={`reset-${id}`} engineId={id} onRedeemed={onCheck} />
+      ))}
       {activeCodexIds.length > 0 ? renderPoolOnce(WINDOW_ENGINE) : null}
       {activeCodexIds.map((id) => {
         const signedOut = isSignedOut(id);
