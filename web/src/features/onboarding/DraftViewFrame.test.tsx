@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { ApiFailure } from "../../api/client";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
@@ -7,7 +9,7 @@ import type { EngineStatus, Project } from "../../api/types";
 import { DRAFT_KEY, useDraftStore } from "../../product/state/draftStore";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
-import { installMockFetch } from "../../test-support";
+import { installMockFetch, setViewportWidth } from "../../test-support";
 import { DraftView } from "./DraftView";
 import { useDraftModelDefaults } from "./useDraftModelDefaults";
 
@@ -208,4 +210,64 @@ it("restores an unsent draft and its file in the selected project after returnin
     useUi.getState().setDraft(DRAFT_KEY, "");
     useUi.getState().setPrefs({ draftProject: original });
   }
+});
+
+it("omits the redundant topbar on desktop and shows a compact phone topbar with NarrowBack under 600px", () => {
+  useWorkspace.setState({
+    projects: { data: [{ id: "a", name: "Fixture", trusted: true, is_git: true, path: "/fixture/a" } as Project], loading: false, error: null },
+    engines: { data: [{ id: "codex", name: "Codex", installed: true } as EngineStatus], loading: false, error: null },
+    threads: {},
+    managed: { data: null, loading: false, error: null },
+  });
+  setViewportWidth(1200);
+  const desktop = render(<DraftView projectId="a" />);
+  expect(desktop.container.querySelector(".topbar")).toBeNull();
+  expect(desktop.container.querySelector(".crumb-title")).toBeNull();
+  desktop.unmount();
+
+  setViewportWidth(390);
+  const phone = render(<DraftView projectId="a" />);
+  const topbar = phone.container.querySelector(".topbar.draft-topbar");
+  expect(topbar).not.toBeNull();
+  expect(within(topbar as HTMLElement).getByRole("link", { name: "Back to threads" })).toBeVisible();
+  expect(topbar?.querySelector(".draft-topbar-title")).toHaveTextContent("New chat");
+  expect(topbar?.querySelector(".crumb-title")).toBeNull();
+  setViewportWidth(1200);
+});
+
+it("renders the Suggestions disclosure with a Lucide chevron, single-row composer bar CSS, and single canonical Permissions trigger", async () => {
+  const codex = {
+    id: "codex", name: "Codex", installed: true,
+    capabilities: { managed: true, permission_modes: ["supervised", "full_access"], approvals: true, skill_delivery: [] },
+  } as unknown as EngineStatus;
+  mock.setEngineModels("codex", [{
+    id: "gpt-5", label: "GPT-5", description: null, is_default: true, custom: false,
+    options: [{ id: "effort", label: "Effort", values: [{ id: "medium", label: "Medium", default: true }, { id: "high", label: "High", default: false }] }],
+  }]);
+  vi.mocked(useDraftModelDefaults).mockReturnValue({ ...noDefaults, installed: [codex], engine: codex, model: "gpt-5" });
+  useWorkspace.setState({
+    projects: { data: [{ id: "a", name: "Fixture", trusted: true, is_git: true, path: "/fixture/a" } as Project], loading: false, error: null },
+    engines: { data: [codex], loading: false, error: null },
+    threads: {},
+    managed: { data: null, loading: false, error: null },
+  });
+  render(<DraftView projectId="a" />);
+  const summary = screen.getByText("Suggestions", { selector: "summary" });
+  expect(summary.querySelector("svg.draft-ideas-chevron")).not.toBeNull();
+  expect(summary.textContent?.trim()).toBe("Suggestions");
+
+  // Permissions lives canonically in .composer-context, not duplicated on EffortTrigger.
+  await waitFor(() => expect(document.querySelector("[data-effort-trigger]")).not.toBeNull());
+  const effortBtn = document.querySelector("[data-effort-trigger]") as HTMLElement;
+  expect(effortBtn).toHaveAttribute("aria-label", "Effort: Medium");
+  expect(screen.getAllByRole("button", { name: /Permissions:/ })).toHaveLength(1);
+  await userEvent.setup().click(effortBtn);
+  expect(document.querySelector("[data-composer-permissions]")).toBeNull();
+
+  const draftCss = readFileSync(join(process.cwd(), "src/features/onboarding/styles/draftView.css"), "utf8");
+  const onboardingCss = readFileSync(join(process.cwd(), "src/features/onboarding/onboarding.css"), "utf8");
+  expect(onboardingCss).not.toMatch(/\.draft-stage\s+\.composer-bar\s*\{[^}]*flex-wrap:\s*wrap/s);
+  expect(draftCss).toMatch(/\.draft-stage\s+\.composer-bar\s*\{[^}]*flex-wrap:\s*nowrap;/s);
+  expect(draftCss).toMatch(/\.draft-topbar-title\s*\{[^}]*font-size:\s*13\.5px;/s);
+  expect(draftCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
 });

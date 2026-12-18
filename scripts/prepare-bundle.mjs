@@ -52,10 +52,14 @@ if (plan.ship && !choice.skip) {
 }
 
 run("npm", ["run", "build"], join(root, "web"));
-// A static C runtime, so the installer needs no redistributable.
-const flags = target.includes("windows-msvc")
-  ? { RUSTFLAGS: `${process.env.RUSTFLAGS ?? ""} -C target-feature=+crt-static`.trim() }
-  : {};
+// A static C runtime, so the installer needs no redistributable. The release job already
+// carries +crt-static in RUSTFLAGS (it replaces the desktop crate's .cargo/config.toml), so
+// do not repeat the feature there; local builds without RUSTFLAGS still get it here.
+const inherited = process.env.RUSTFLAGS ?? "";
+const flags =
+  target.includes("windows-msvc") && !inherited.includes("+crt-static")
+    ? { RUSTFLAGS: `${inherited} -C target-feature=+crt-static`.trim() }
+    : {};
 run(
   "cargo",
   ["build", ...(profile === "release" ? ["--release"] : ["--profile", profile]), "-p", "orbynd", "--bin", "orbynd", "--bin", "orbyn", "--target", target],
@@ -132,4 +136,3 @@ if (existsSync(join(deepseekSource, "runtime.json"))) {
 // Voice models: copy verified offline weights when staged locally or via $ORBYN_VOICE_MODELS_DIR;
 // otherwise stage a README placeholder so Tauri's `../../build/models` resource always resolves in CI/dev.
 stageVoiceModels({ root, buildDir: build });
-

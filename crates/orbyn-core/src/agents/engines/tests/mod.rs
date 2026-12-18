@@ -3,6 +3,7 @@ use crate::store::{Admission, NewProject, NewThread};
 use crate::testing::TempDir;
 use orbyn_contracts::VersionSupport;
 
+mod codex_factory;
 mod discovery;
 mod gemini;
 mod probe_and_install;

@@ -134,7 +134,7 @@ it("offers Deny, Allow once and Allow for this thread, and only a choice answers
   render(<AgentPermissionCard request={request} onAnswer={onAnswer} />);
   expect(screen.getByText("Claude Code")).toBeVisible();
   expect(screen.getByText("iPhone 16")).toBeVisible();
-  expect(screen.getByText("It can open the device, tap, type and take screenshots. It cannot install apps without asking again.")).toBeVisible();
+  expect(screen.getByText("Can open, tap, type, and screenshot. Installing apps still asks.")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Deny" }));
   expect(onAnswer).toHaveBeenLastCalledWith("deny");
   await user.click(screen.getByRole("button", { name: "Allow once" }));

@@ -1,5 +1,5 @@
 import { settingsLabel } from "../settingsSearch";
-import { AlertTriangle, Info } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { navigate } from "../../../product/state/route";
 import { isMacClient } from "../../../lib/platform";
@@ -15,6 +15,7 @@ import {
 } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
+import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { displayColour, isColour, presetById, readThemeFile, THEME_PRESETS, THEME_TOKENS, type ThemeColors } from "../../../styles/themes";
 import { ENVIRONMENT_ICON_CHOICES } from "../EnvironmentIcon";
 import { PreferenceGroups } from "../rows/PreferenceRows";
@@ -30,29 +31,28 @@ function EnvironmentGroup() {
   ];
   return (
     <>
-    <p className="settings-scope"><Info size={13} aria-hidden />Published to every viewer of this computer</p>
-    <PreferenceGroups
-      groups={[
-        {
-          title: "",
-          rows: [
-            {
-              key: "default_theme",
-              title: settingsLabel("appearance-default-theme"),
-              description: "The theme a viewer starts with",
-              options: themeChoices,
-            },
-            {
-              key: "environment_icon",
-              title: settingsLabel("appearance-environment-icon"),
-              description: "Shown next to this computer’s name",
-              options: ENVIRONMENT_ICON_CHOICES,
-            },
-          ],
-        },
-      ]}
-    />
-    <p className="banner"><Info size={13} aria-hidden />Anyone who opens this computer’s threads from another device sees this theme and icon.</p>
+      <p className="setting-group-desc">Published to every viewer of this computer.</p>
+      <PreferenceGroups
+        groups={[
+          {
+            title: "",
+            rows: [
+              {
+                key: "default_theme",
+                title: settingsLabel("appearance-default-theme"),
+                description: "The theme a viewer starts with",
+                options: themeChoices,
+              },
+              {
+                key: "environment_icon",
+                title: settingsLabel("appearance-environment-icon"),
+                description: "Shown next to this computer’s name",
+                options: ENVIRONMENT_ICON_CHOICES,
+              },
+            ],
+          },
+        ]}
+      />
     </>
   );
 }
@@ -395,7 +395,6 @@ function TypographyGroup() {
         {SIZES.map(({ key, title, min, max }) => (
           <SettingRow key={key} title={title} description={SIZE_NOTES[key]}>
             <span className="unit-field">
-              <span className="t3 range-note">{min}–{max} · default {SIZE_DEFAULTS[key]}</span>
               <input
                 type="number"
                 aria-label={title}
@@ -408,7 +407,9 @@ function TypographyGroup() {
                 }}
               />
               <span className="t3">px</span>
-              <NativeButton size="sm" disabled={typography[key] === SIZE_DEFAULTS[key]} aria-label={`Reset ${title}`} onClick={() => update({ [key]: SIZE_DEFAULTS[key] })}>Reset</NativeButton>
+              {typography[key] !== SIZE_DEFAULTS[key] ? (
+                <NativeButton size="sm" aria-label={`Reset ${title}`} onClick={() => update({ [key]: SIZE_DEFAULTS[key] })}>Reset</NativeButton>
+              ) : null}
             </span>
           </SettingRow>
         ))}
@@ -430,6 +431,7 @@ export function AppearanceSection() {
     const returning = previousEditor.current && !editor;
     previousEditor.current = editor;
     if (!returning) return;
+    document.querySelector<HTMLElement>("[data-theme-editor-opener]")?.dispatchEvent(new Event("reveal-setting", { bubbles: true }));
     const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-theme-editor-opener]")?.focus());
     return () => cancelAnimationFrame(frame);
   }, [editor]);
@@ -447,90 +449,92 @@ export function AppearanceSection() {
       <SettingGroup>
         <ThemeChoiceRow />
       </SettingGroup>
+      <TypographyGroup />
       <SettingGroup>
         <SidebarRows />
       </SettingGroup>
-      <FontRows />
-      <TypographyGroup />
-      <SettingGroup>
-        <PresetRow scheme="light" />
-        <PresetRow scheme="dark" />
-        <SettingRow title={settingsLabel("appearance-contrast")} description="Stronger borders and text contrast.">
-          <Segmented
-            label="Contrast"
-            value={contrast}
-            options={[
-              { value: "normal", label: "Standard" },
-              { value: "more", label: "Higher" },
-            ]}
-            onChange={(next) => {
-              setPrefs({ contrast: next });
-              applyTheme(theme);
-            }}
-          />
-        </SettingRow>
-        {isMacClient() ? (
-          <SettingRow title={settingsLabel("appearance-font-smoothing")} description="Smooth text on macOS">
-            <ToggleSwitch
-              checked={smoothing}
-              onChange={(checked) => {
-                setPrefs({ fontSmoothing: checked });
+      <AdvancedGroup id="appearance-more" label="More appearance" summary="Fonts, theme presets, contrast, animations, and theme editor">
+        <FontRows />
+        <SettingGroup>
+          <PresetRow scheme="light" />
+          <PresetRow scheme="dark" />
+          <SettingRow title={settingsLabel("appearance-contrast")} description="Stronger borders and text contrast.">
+            <Segmented
+              label="Contrast"
+              value={contrast}
+              options={[
+                { value: "normal", label: "Standard" },
+                { value: "more", label: "Higher" },
+              ]}
+              onChange={(next) => {
+                setPrefs({ contrast: next });
                 applyTheme(theme);
               }}
-              label="Font smoothing"
-              className="setting-toggle-bare"
             />
           </SettingRow>
-        ) : null}
-        <SettingRow title={settingsLabel("appearance-effort-display")} description="How effort shows in the composer">
-          <Segmented
-            label="Effort display"
-            value={effortDisplay}
-            options={[
-              { value: "label", label: "Name" },
-              { value: "bars", label: "Bars" },
-            ]}
-            onChange={(next) => setPrefs({ effortDisplay: next })}
-          />
-        </SettingRow>
-        <SettingRow
-          settingId="appearance-panel-animations"
-          title={settingsLabel("appearance-panel-animations")}
-          description="How long the side panel takes to open. 0 turns it off."
-        >
-          <span className="unit-field">
-            <input
-              type="number"
-              aria-label="Panel animations"
-              min={0}
-              max={MAX_PANEL_ANIMATION_MS}
-              step={20}
-              value={panelMs}
-              onChange={(event) => {
-                const next = Number(event.target.value);
-                if (next >= 0 && next <= MAX_PANEL_ANIMATION_MS) setPanelMs(next);
-              }}
+          {isMacClient() ? (
+            <SettingRow title={settingsLabel("appearance-font-smoothing")} description="Smooth text on macOS">
+              <ToggleSwitch
+                checked={smoothing}
+                onChange={(checked) => {
+                  setPrefs({ fontSmoothing: checked });
+                  applyTheme(theme);
+                }}
+                label="Font smoothing"
+                className="setting-toggle-bare"
+              />
+            </SettingRow>
+          ) : null}
+          <SettingRow title={settingsLabel("appearance-effort-display")} description="How effort shows in the composer">
+            <Segmented
+              label="Effort display"
+              value={effortDisplay}
+              options={[
+                { value: "label", label: "Name" },
+                { value: "bars", label: "Bars" },
+              ]}
+              onChange={(next) => setPrefs({ effortDisplay: next })}
             />
-            <span className="t3">ms</span>
-          </span>
-        </SettingRow>
-      </SettingGroup>
-      <EnvironmentGroup />
-      <SettingGroup>
-        <SettingRow title={settingsLabel("appearance-environment-identification")} description="How the sidebar marks a Dev or Nightly build of this environment.">
-          <Segmented
-            label="Environment identification"
-            value={environmentIdentification}
-            options={[
-              { value: "artwork", label: "Artwork" },
-              { value: "pill", label: "Version pill" },
-              { value: "none", label: "None" },
-            ]}
-            onChange={(next) => setPrefs({ environmentIdentification: next })}
-          />
-        </SettingRow>
-      </SettingGroup>
-      <ThemeEditorRow open={() => navigate({ name: "settings", section: "appearance", sub: "theme-editor" })} />
+          </SettingRow>
+          <SettingRow
+            settingId="appearance-panel-animations"
+            title={settingsLabel("appearance-panel-animations")}
+            description="How long the side panel takes to open. 0 turns it off."
+          >
+            <span className="unit-field">
+              <input
+                type="number"
+                aria-label="Panel animations"
+                min={0}
+                max={MAX_PANEL_ANIMATION_MS}
+                step={20}
+                value={panelMs}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  if (next >= 0 && next <= MAX_PANEL_ANIMATION_MS) setPanelMs(next);
+                }}
+              />
+              <span className="t3">ms</span>
+            </span>
+          </SettingRow>
+        </SettingGroup>
+        <EnvironmentGroup />
+        <SettingGroup>
+          <SettingRow title={settingsLabel("appearance-environment-identification")} description="How the sidebar marks a Dev or Nightly build of this environment.">
+            <Segmented
+              label="Environment identification"
+              value={environmentIdentification}
+              options={[
+                { value: "artwork", label: "Artwork" },
+                { value: "pill", label: "Version pill" },
+                { value: "none", label: "None" },
+              ]}
+              onChange={(next) => setPrefs({ environmentIdentification: next })}
+            />
+          </SettingRow>
+        </SettingGroup>
+        <ThemeEditorRow open={() => navigate({ name: "settings", section: "appearance", sub: "theme-editor" })} />
+      </AdvancedGroup>
     </>
   );
 }

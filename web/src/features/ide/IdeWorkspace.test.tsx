@@ -81,7 +81,7 @@ describe("Code", () => {
     api.codeRoots.mockResolvedValueOnce({ git: true, worktrees: [{ ...main, checkout_revision: undefined }] });
     render(<IdeWorkspace />);
     fireEvent.click(screen.getByRole("button", { name: /Atlas/ }));
-    expect(await screen.findByText(/Code needs a service that provides checkout revisions/)).toBeVisible();
+    expect(await screen.findByText("Couldn’t load checkout. Refresh or update Orbyn.")).toBeVisible();
     expect(api.tree).not.toHaveBeenCalled();
     expect(followVcsBranch).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Terminal" })).not.toBeInTheDocument();
@@ -98,7 +98,7 @@ describe("Code", () => {
     render(<IdeWorkspace />);
     fireEvent.click(screen.getByRole("button", { name: /Atlas/ }));
     expect(await screen.findByRole("heading", { name: "Checkout unavailable" })).toBeVisible();
-    expect(screen.queryByText(/update the Orbyn service/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/update Orbyn/i)).not.toBeInTheDocument();
     expect(api.tree).not.toHaveBeenCalled();
   });
 

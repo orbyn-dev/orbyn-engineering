@@ -3,10 +3,10 @@ import { useState } from "react";
 import type { PullGuide as Guide } from "../../../api/types";
 import { relativeTime } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
-import { navigate } from "../../../product/state/route";
+import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { Button, LinkButton } from "../../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { Markdown } from "../../content";
 import { pullsIn } from "../api";
@@ -73,10 +73,24 @@ export function PullGuide({ projectId, number, headSha }: { projectId: string; n
       <Empty title="No review guide yet">
         <p>
           {enabled
-            ? "An agent reads the change and writes the stops a reviewer should take. You approve its write in the thread."
-            : "Review guides are off for this project. Turn them on in Settings, Diffs & pull requests."}
+            ? "Generate a step-by-step walkthrough of this pull request."
+            : "Review guides are off for this project."}
         </p>
-        {writeButton}
+        {enabled ? (
+          writeButton
+        ) : (
+          <LinkButton
+            small
+            href={routeHref({ name: "settings", section: "diffs" })}
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              navigate({ name: "settings", section: "diffs" });
+            }}
+          >
+            Open Settings
+          </LinkButton>
+        )}
       </Empty>
     );
   }

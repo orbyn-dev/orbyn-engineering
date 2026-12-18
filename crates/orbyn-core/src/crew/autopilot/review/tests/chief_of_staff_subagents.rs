@@ -75,6 +75,8 @@ async fn team_mode_chief_of_staff_denies_internal_subagent_tools_even_in_full_ac
         work_mode: CrewWorkMode::Isolated,
         max_parallel_bots: 2,
         turn_budget: 20,
+        chief_wake_ceiling: None,
+        execution_policy: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),

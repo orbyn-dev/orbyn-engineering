@@ -177,11 +177,11 @@ describe("the More actions menu", () => {
     expect(act).toHaveBeenCalledWith("update_branch", "Branch updated");
   });
 
-  it("names the forge on the link, and disables it while offline", () => {
+  it("falls back to Open in browser for an unnamed host, and disables it while offline", () => {
     const items = menu({ forge: "The host", connection: "offline" });
-    const open = items.find((item) => item.label === "Open on the forge");
+    const open = items.find((item) => item.label === "Open in browser");
     expect(open?.disabled).toBe(true);
-    expect(items.map((item) => item.label)).toContain("Open on the forge");
+    expect(items.map((item) => item.label)).toContain("Open in browser");
   });
 });
 

@@ -38,7 +38,7 @@ it("lists each repository with its folder, branch and trust state, and the actio
   expect(within(notes).getByText("Folder")).toBeVisible();
   expect(within(notes).getByText("Not a Git repository")).toBeVisible();
   expect(within(notes).getByRole("button", { name: "Set up Git" })).toBeVisible();
-  expect(screen.getByText("Beta")).toBeVisible();
+  expect(screen.queryByText("Beta")).toBeNull();
 });
 
 it("offers Publish only on a repository with no remote, and Trust only while it is not trusted", async () => {

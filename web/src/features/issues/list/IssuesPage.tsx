@@ -212,9 +212,6 @@ function IssuesList({ trackers, place, wide, detail }: {
   );
   // The page bar's one action (issue-write-new): it reads the trackers the list already has, and Check the list re-reads this list.
   const newIssue = <NewIssue trackers={trackers} preferred={query.tracker} onCheckList={() => void read.reload()} />;
-  // The no-issues block says issues are created in the tracker itself, and no pass-186 frame draws a create control there, so the
-  // page bar's is not drawn until the list has a row. (A no-match result keeps it: the list is not empty, the filter is.)
-  const noIssues = read.status === "ready" && !filtered && issues.length === 0;
   // While every selected tracker failed there is no update to report: the failed block already says what is wrong.
   const updated = allFailed ? "" : loadedAt ? `Updated ${relativeTime(new Date(loadedAt).toISOString(), now).toLowerCase()}` : "";
   const status = loading ? "Loading" : read.refreshing ? "Refreshing" : updated;
@@ -224,13 +221,13 @@ function IssuesList({ trackers, place, wide, detail }: {
   const active = shown && [shown.tracker, shown.scope, shown.key];
   const list = (
     <>
-      {wide ? <h1 className="sr-only" data-page-title tabIndex={-1}>Issues</h1> : <PageBar actions={phone ? refresh : <>{noIssues ? null : newIssue}<span className="iss-upd" role="status">{status}</span>{refresh}</>}>
+      {wide ? <h1 className="sr-only" data-page-title tabIndex={-1}>Issues</h1> : <PageBar actions={phone ? refresh : <>{newIssue}<span className="iss-upd" role="status">{status}</span>{refresh}</>}>
         <h1 tabIndex={-1} data-page-title>Issues</h1>
       </PageBar>}
-      {phone || noIssues ? null : <NewIssueNote trackers={trackers} />}
+      {phone ? null : <NewIssueNote trackers={trackers} />}
       <IssuesToolbar
         compact={wide}
-        actions={wide ? <>{noIssues ? null : newIssue}{refresh}<span className="sr-only" role="status">{status}</span></> : undefined}
+        actions={wide ? <>{newIssue}{refresh}<span className="sr-only" role="status">{status}</span></> : undefined}
         query={query}
         onQuery={change}
         trackers={trackers}

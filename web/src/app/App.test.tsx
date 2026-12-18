@@ -315,7 +315,7 @@ describe("App against the mock API", () => {
         app: { ...mock.updates.app, unconfigured: true },
       });
       renderSettings("maintenance");
-      expect(await screen.findByText("Updates aren't set up for this build.")).toBeVisible();
+      expect(await screen.findByText("This build has no update channel.")).toBeVisible();
       expect(screen.queryByRole("button", { name: /^Updates available/ })).toBeNull();
     });
 
@@ -364,7 +364,7 @@ describe("App against the mock API", () => {
     it("says when updates aren't set up for this build", async () => {
       mock.patchUpdates({ app: { ...mock.updates.app, latest: null, unconfigured: true } });
       renderSettings("maintenance");
-      expect(await screen.findByText("Updates aren't set up for this build.")).toBeInTheDocument();
+      expect(await screen.findByText("This build has no update channel.")).toBeInTheDocument();
     });
 
     it("update-current: lists the app, the CLI and the Skills library up to date, each with its kind, and only the update rows get What’s new", async () => {

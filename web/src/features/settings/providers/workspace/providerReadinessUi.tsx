@@ -4,9 +4,10 @@ import type { ReactNode } from "react";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
 import type { ReadinessStage } from "../../../../generated/ReadinessStage";
 import type { ReadinessStep } from "../../../../generated/ReadinessStep";
+import { ProviderLogo } from "../../../../product/ui/ProviderLogo";
 import { StatusPill, type StatusPillTone } from "../../../../ui/native";
 import {
-  STEP_LABELS, providerInitials, readinessStagePlan, shortenHome, stageOf, type ReadinessRecord, type StatusTone,
+  STEP_LABELS, readinessStagePlan, shortenHome, stageOf, type ReadinessRecord, type StatusTone,
 } from "./providerWorkspaceData";
 
 export const pillTone = (tone: StatusTone): StatusPillTone =>
@@ -18,7 +19,11 @@ export function TonePill({ tone, label }: { tone: StatusTone; label: string }) {
 }
 
 export function Mark({ engine }: { engine: Pick<EngineStatus, "id" | "name" | "instance_of"> }) {
-  return <span className="pw-mark" aria-hidden="true">{providerInitials(engine)}</span>;
+  return (
+    <span className="pw-mark" aria-hidden="true">
+      <ProviderLogo engine={engine} size={16} decorative />
+    </span>
+  );
 }
 
 export function SummaryStrip({ children }: { children: ReactNode }) {
@@ -105,12 +110,12 @@ export function ReadinessSteps({ engine, record, models }: {
   const stages = readinessStagePlan(record);
   const first = record.first_failing_step;
   const failingStage = first ? stageOf(record, first) : null;
-  const failingNote = failingStage?.status === "unknown" ? " (not verified)" : "";
+  const actualFailure = first && failingStage?.status !== "unknown" ? first : null;
   return (
     <>
       <ol className="pw-steps" aria-label="Readiness steps">
         {stages.map((stage) => {
-          const isFirst = first === stage.step;
+          const isFirst = actualFailure === stage.step;
           const icon = stage.status === "ready" ? <Check size={13} strokeWidth={2} aria-hidden />
             : stage.status === "failed" ? <X size={13} strokeWidth={2} aria-hidden />
               : <Minus size={13} strokeWidth={2} aria-hidden />;
@@ -126,11 +131,11 @@ export function ReadinessSteps({ engine, record, models }: {
           );
         })}
       </ol>
-      <p className="pw-first-failing">
-        {first
-          ? <>First failing step: <b>{STEP_LABELS[first]}{failingNote}</b>.</>
-          : <>First failing step: <b>none</b>. All five steps passed.</>}
-      </p>
+      {actualFailure ? (
+        <p className="pw-first-failing">First failing step: <b>{STEP_LABELS[actualFailure]}</b>.</p>
+      ) : !first ? (
+        <p className="pw-first-failing">First failing step: <b>none</b>. All five steps passed.</p>
+      ) : null}
     </>
   );
 }

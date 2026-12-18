@@ -122,6 +122,10 @@ fn insert_plugin(
         source: kind.0.to_owned(),
         status_badge: Some(kind.1.to_owned()),
         settings_route: Some(kind.2.to_owned()),
+        kernel_plugin_id: None,
+        client_view: None,
+        availability: None,
+        unavailable_reason: None,
     });
 }
 

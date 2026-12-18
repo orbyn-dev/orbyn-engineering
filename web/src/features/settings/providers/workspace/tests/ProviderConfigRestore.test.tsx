@@ -253,8 +253,7 @@ describe("Restore previous version", () => {
     render(<ProvidersSection />);
     await openProvider(user, "Codex");
     await openTab(user, "Config");
-    expect(await screen.findByText("Ownership is an explicit choice")).toBeVisible();
-    await user.click(screen.getByRole("radio", { name: /Edit supported profile/ }));
+    await user.click(await screen.findByRole("radio", { name: /Edit supported profile/ }));
     expect(screen.queryByRole("button", { name: "Restore previous version" })).toBeNull();
     expect(screen.queryByText(/Previous version · snapshot available/)).toBeNull();
     expect(screen.getByText("No snapshot · nothing to restore")).toBeVisible();

@@ -19,6 +19,7 @@ use super::{CLONE_SYMLINKS, Workspace, WorkspaceState, upstream_of, validate_lib
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::source_control::git::{git, text};
+use crate::tools::skills_refresh::validate_library_tree;
 use crate::util::{canonicalize, new_id};
 
 use archive::{
@@ -106,6 +107,9 @@ impl Workspace {
                 UNBUNDLED.to_owned()
             }
         };
+        trace_phase("snapshot.validate", "begin");
+        validate_library_tree(&staging.0)?;
+        trace_phase("snapshot.validate", "end");
         commit_snapshot(&staging.0, &revision).await;
         trace_phase("snapshot.repo", "begin");
         std::fs::create_dir_all(staging.0.join("repo"))?;
@@ -215,38 +219,66 @@ impl Workspace {
             Err(_) => return Err(CoreError::Git("The clone took too long.".into())),
         };
         validate_library(&staging.0).await?;
-        // Publish the clone's commit as a validated revision before the swap. A strict
-        // validation failure refuses the upgrade and leaves the snapshot and any current
-        // overlay revision untouched. The wait loop below still keeps the root move
-        // behind active runs, while new assignments can read the new revision and old
-        // pins keep reading the snapshot's generation.
+        validate_library_tree(&staging.0)?;
         let commit = text(&git(&staging.0, &["rev-parse", "HEAD"]).await?)
             .trim()
             .to_owned();
         let previous = revision_of(&state).await?;
-        self.publish_skill_library_staging(&staging.0, &commit, &state.root, Some(&previous))
-            .await?;
         loop {
             #[cfg(test)]
             self.replacement_ready.notify_one();
             let writer = self.library_access.write().await;
             self.check_replaceable(&state).await?;
-            let replaced = self.replace_library(&state, &staging.0);
-            drop(writer);
-            match replaced {
-                Err(CoreError::RunsActive) if wait => tokio::time::sleep(self.idle_poll).await,
-                other => return other.map(|()| true),
+            let moving = match self.claim_moving() {
+                Ok(guard) => guard,
+                Err(CoreError::RunsActive) if wait => {
+                    drop(writer);
+                    tokio::time::sleep(self.idle_poll).await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let checkpoint = self.skill_library.checkpoint();
+            let prev = Some(previous.as_str());
+            self.publish_skill_library_staging(&staging.0, &commit, &state.root, prev)
+                .await?;
+            if let Err(error) = self.replace_library(&state, &staging.0) {
+                let err = match self.skill_library.restore_overlay(checkpoint) {
+                    Ok(()) => error,
+                    Err(re) => {
+                        let _ = self.clear_skill_library_overlay();
+                        CoreError::Invalid(format!(
+                            "The snapshot swap failed and the overlay was cleared: {error}; restore: {re}."
+                        ))
+                    }
+                };
+                drop(moving);
+                drop(writer);
+                return Err(err);
             }
+            drop(moving);
+            drop(writer);
+            self.audit(
+                "workspace.cloned",
+                &state.root.to_string_lossy(),
+                json!({ "url": state.url, "replaced": state.snapshot }),
+            )?;
+            return Ok(true);
         }
+    }
+
+    fn claim_moving(&self) -> Result<MovingClaim<'_>> {
+        let mut moving = self.moving_lock();
+        if *moving || !self.store.active_runs()?.is_empty() {
+            return Err(CoreError::RunsActive);
+        }
+        *moving = true;
+        Ok(MovingClaim(self))
     }
 
     /// The swap itself. It holds the admission lock for a few renames with nothing
     /// awaited, so a run arriving now waits that long and then sees the new library.
     fn replace_library(&self, state: &WorkspaceState, staging: &Path) -> Result<()> {
-        let moving = self.moving_lock();
-        if *moving || !self.store.active_runs()?.is_empty() {
-            return Err(CoreError::RunsActive);
-        }
         let root = &state.root;
         let old = root.with_file_name(format!("{REPLACED}{}", new_id()));
         std::fs::rename(root, &old)?;
@@ -258,13 +290,7 @@ impl Workspace {
         std::fs::create_dir_all(root.join("repo"))?;
         let mut next = state.clone();
         next.snapshot = None;
-        self.save(next)?;
-        drop(moving);
-        self.audit(
-            "workspace.cloned",
-            &root.to_string_lossy(),
-            json!({ "url": state.url, "replaced": state.snapshot }),
-        )
+        self.save(next)
     }
 
     /// Asks for an attempt now, as a person checking for updates does.
@@ -283,6 +309,14 @@ impl Workspace {
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .filter(|name| name.starts_with(STAGING))
             .collect()
+    }
+}
+
+struct MovingClaim<'a>(&'a Workspace);
+
+impl Drop for MovingClaim<'_> {
+    fn drop(&mut self) {
+        *self.0.moving_lock() = false;
     }
 }
 

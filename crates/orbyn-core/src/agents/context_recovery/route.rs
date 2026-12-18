@@ -255,3 +255,254 @@ pub fn host_route(family: &str, opencode: Option<&OpenCodeHandshake>) -> Compact
         other => default_route(other, EngineTier::Acp),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn handshake(version: Option<&str>, disabled: bool) -> OpenCodeHandshake {
+        OpenCodeHandshake {
+            supports_disable_background_compaction: disabled,
+            server_version: version.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn every_route_declares_one_owner_and_version() {
+        let cases = [
+            (
+                "claude",
+                EngineTier::Native,
+                CompactionOwner::NativeAuto,
+                true,
+                true,
+                false,
+                "claude-cli",
+            ),
+            (
+                "codex",
+                EngineTier::Native,
+                CompactionOwner::NativeAuto,
+                true,
+                true,
+                false,
+                "codex-app-server",
+            ),
+            (
+                "pi",
+                EngineTier::Acp,
+                CompactionOwner::NativeAuto,
+                true,
+                true,
+                false,
+                "pi-compaction",
+            ),
+            (
+                "cursor",
+                EngineTier::Acp,
+                CompactionOwner::NativeAuto,
+                true,
+                true,
+                false,
+                "cursor-sdk",
+            ),
+            (
+                "muse",
+                EngineTier::Acp,
+                CompactionOwner::NativeAuto,
+                true,
+                true,
+                false,
+                "muse-compaction",
+            ),
+            (
+                "kiro",
+                EngineTier::Acp,
+                CompactionOwner::HostTriggered,
+                true,
+                false,
+                false,
+                "kiro-extension",
+            ),
+            (
+                "deepseek",
+                EngineTier::Acp,
+                CompactionOwner::NativeAuto,
+                false,
+                true,
+                true,
+                "deepseek-dsh-log-v4",
+            ),
+            (
+                "fx",
+                EngineTier::Acp,
+                CompactionOwner::Unsupported,
+                false,
+                false,
+                false,
+                "none",
+            ),
+            (
+                "opencode",
+                EngineTier::Acp,
+                CompactionOwner::Unsupported,
+                false,
+                false,
+                true,
+                "opencode-server:unknown",
+            ),
+            (
+                "custom-acp",
+                EngineTier::Acp,
+                CompactionOwner::Unsupported,
+                false,
+                false,
+                true,
+                "acp-available-commands",
+            ),
+            (
+                "custom-native",
+                EngineTier::Native,
+                CompactionOwner::Unsupported,
+                false,
+                false,
+                false,
+                "none",
+            ),
+            (
+                "custom-agui",
+                EngineTier::Agui,
+                CompactionOwner::Unsupported,
+                false,
+                false,
+                false,
+                "none",
+            ),
+            (
+                "custom-term",
+                EngineTier::Terminal,
+                CompactionOwner::Unsupported,
+                false,
+                false,
+                false,
+                "none",
+            ),
+        ];
+        for (family, tier, owner, manual, auto, negotiated, version) in cases {
+            let route = default_route(family, tier);
+            assert_eq!(route.owner, owner, "{family}: owner");
+            assert_eq!(route.manual, manual, "{family}: manual");
+            assert_eq!(route.auto, auto, "{family}: auto");
+            assert_eq!(route.negotiated, negotiated, "{family}: negotiated");
+            assert_eq!(route.version, version, "{family}: version");
+        }
+    }
+
+    #[test]
+    fn opencode_handshake_chooses_the_owner_and_bounds_the_version() {
+        let host = CompactionRoute::opencode(Some(&handshake(Some("2.3.1"), true)));
+        assert_eq!(host.owner, CompactionOwner::HostTriggered);
+        assert!(!host.auto);
+        assert_eq!(host.version, "opencode-server:2.3.1");
+        let native = CompactionRoute::opencode(Some(&handshake(Some("2.2.4"), false)));
+        assert_eq!(native.owner, CompactionOwner::NativeAuto);
+        assert!(native.auto);
+        assert_eq!(native.version, "opencode-server:2.2.4");
+        let unknown = CompactionRoute::opencode(None);
+        assert_eq!(unknown.owner, CompactionOwner::Unsupported);
+        assert_eq!(unknown.version, "opencode-server:unknown");
+        let parsed = OpenCodeHandshake::from_open_reply(&serde_json::json!({
+            "supportsDisableBackgroundCompaction": true,
+            "serverVersion": " 2.3.1!evil<script> ",
+        }))
+        .unwrap();
+        assert_eq!(parsed.server_version.as_deref(), Some("2.3.1evilscript"));
+        assert!(OpenCodeHandshake::from_open_reply(&serde_json::json!({})).is_none());
+    }
+
+    #[test]
+    fn advertised_compact_resolves_only_negotiated_routes() {
+        // Negotiated routes are deferred to the driver before the prompt when nothing is advertised.
+        let generic = CompactionRoute::negotiated("acp-available-commands");
+        let unadvertised = generic.clone().resolve(false);
+        assert_eq!(unadvertised.owner, CompactionOwner::Unsupported);
+        assert!(!unadvertised.manual);
+        assert!(!unadvertised.refuses_compact());
+        assert!(!unadvertised.static_unsupported());
+        let hosted = generic.resolve(true);
+        assert_eq!(hosted.owner, CompactionOwner::HostTriggered);
+        assert!(hosted.manual && hosted.negotiated);
+        assert!(!hosted.offers_orbyn_compact());
+        assert!(!hosted.refuses_compact());
+        let opencode = CompactionRoute::opencode(Some(&handshake(Some("2.3.1"), true)));
+        let unadvertised = opencode.clone().resolve(false);
+        assert_eq!(unadvertised.owner, CompactionOwner::Unsupported);
+        assert!(!unadvertised.refuses_compact());
+        let advertised = opencode.resolve(true);
+        assert_eq!(advertised.owner, CompactionOwner::HostTriggered);
+        assert!(advertised.manual);
+        let deepseek = CompactionRoute::deepseek();
+        assert_eq!(
+            deepseek.clone().resolve(false).owner,
+            CompactionOwner::NativeAuto
+        );
+        assert!(!deepseek.clone().resolve(false).manual);
+        assert!(deepseek.resolve(true).manual);
+        let kiro = CompactionRoute::host_triggered("kiro-extension");
+        assert_eq!(kiro.clone().resolve(false), kiro);
+        assert!(kiro.offers_orbyn_compact());
+    }
+
+    #[test]
+    fn static_unsupported_routes_never_offer_compact() {
+        let fx = default_route("fx", EngineTier::Acp);
+        assert!(fx.static_unsupported() && fx.refuses_compact() && !fx.offers_orbyn_compact());
+        let agui = default_route("custom-agui", EngineTier::Agui);
+        assert!(
+            agui.static_unsupported() && agui.refuses_compact() && !agui.offers_orbyn_compact()
+        );
+        // A custom Native tier is not ACP-negotiated: it fails closed unless it declares its own route.
+        let custom_native = default_route("custom-native", EngineTier::Native);
+        assert!(
+            custom_native.static_unsupported()
+                && custom_native.refuses_compact()
+                && !custom_native.offers_orbyn_compact()
+                && !custom_native.negotiated
+        );
+        let opencode = CompactionRoute::opencode(None);
+        assert!(!opencode.offers_orbyn_compact());
+        assert!(!opencode.static_unsupported());
+    }
+
+    #[test]
+    fn driver_overrides_match_the_declaration() {
+        use crate::agents::driver::EngineDriver;
+        use crate::agents::driver::acp::AcpDriver;
+        use crate::agents::driver::claude::ClaudeDriver;
+        use crate::agents::driver::codex::CodexDriver;
+        use crate::agents::engines::known::known_engine;
+        use orbyn_contracts::CustomEngine;
+        let claude = ClaudeDriver::new(
+            "/nonexistent/claude".into(),
+            std::time::Duration::from_secs(1),
+        );
+        assert_eq!(claude.compaction_route(), claude_route());
+        let codex = CodexDriver::new("/nonexistent/codex".into(), "workspace-write".into());
+        assert_eq!(codex.compaction_route(), codex_route());
+        for family in ["kiro", "deepseek", "fx"] {
+            let known = known_engine(family).unwrap();
+            let mut custom = known.as_custom();
+            custom.id = format!("{family}-route-test");
+            let driver = AcpDriver::known(custom, known);
+            assert_eq!(driver.compaction_route(), acp_route(family), "{family}");
+        }
+        let generic = AcpDriver::new(CustomEngine {
+            id: "acp-route-test".into(),
+            name: "ACP Route Test".into(),
+            tier: EngineTier::Acp,
+            target: "/nonexistent/acp".into(),
+            args: Vec::new(),
+        });
+        assert_eq!(generic.compaction_route(), acp_route("acp-route-test"));
+    }
+}

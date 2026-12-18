@@ -201,7 +201,7 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
           </div>
         ) : unavailable ? (
           <div className="dt-planned" role="status">
-            <p>Device tools are not available on this service yet, so Orbyn cannot change this device’s appearance, text, accessibility, location, permissions or push.</p>
+            <p>Device tools aren’t available on this service yet.</p>
           </div>
         ) : (
           <>
