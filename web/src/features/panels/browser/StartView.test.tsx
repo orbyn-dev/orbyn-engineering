@@ -15,20 +15,18 @@ const view = () => render(<StartView threadId="t" onOpen={() => undefined} profi
 afterEach(() => vi.restoreAllMocks());
 
 describe("the Browser start view's server list wording (R13)", () => {
-  it("says servers running when the tab opened are listed, and never says automatically", async () => {
+  it("shows the single subtitle when no servers are running", async () => {
     serve([]);
     view();
-    expect(await screen.findByText(/Browser-ready localhost servers running when you open this tab are listed here\./)).toBeInTheDocument();
+    expect(await screen.findByText("Enter a URL above or pick a running localhost server.")).toBeInTheDocument();
     expect(screen.queryByText(/automatically/i)).not.toBeInTheDocument();
-    expect(screen.queryByText("Listed when this tab opened. Open a new tab to look again.")).not.toBeInTheDocument();
   });
 
-  it("with servers listed, drops the empty sentence and adds the one line under the list", async () => {
+  it("with servers listed, keeps the single subtitle and lists local servers", async () => {
     serve([{ port: 5173, pid: 1, process: "vite", in_checkout: false }]);
     view();
-    expect(await screen.findByText("Listed when this tab opened. Open a new tab to look again.")).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Local servers" })).toBeInTheDocument();
-    expect(screen.queryByText(/running when you open this tab are listed here/)).not.toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "Local servers" })).toBeInTheDocument();
+    expect(screen.getByText("Enter a URL above or pick a running localhost server.")).toBeInTheDocument();
     expect(screen.queryByText(/automatically/i)).not.toBeInTheDocument();
   });
 });
@@ -59,20 +57,19 @@ beforeEach(() => {
 });
 
 describe("the Browser start view's profiles, servers and recent pages", () => {
-  it("says a private tab keeps its pages out of history, and says nothing otherwise", async () => {
+  it("hides recent pages in a private tab", async () => {
     serveAll();
     useUi.setState({ recentUrls: ["https://example.com/last-page"] });
     open({ isPrivate: true });
     expect(screen.queryByRole("list", { name: "Recent pages" })).toBeNull();
-    expect(await screen.findByText("This tab is private: its pages stay out of your history.")).toBeInTheDocument();
+    expect(await screen.findByText("Enter a URL above or pick a running localhost server.")).toBeInTheDocument();
   });
 
-  it("shows no private note and no profile picker for an ordinary tab with no profiles", async () => {
+  it("shows no profile picker for an ordinary tab with no profiles", async () => {
     const calls = serveAll();
     open();
     await waitFor(() => expect(calls.some((call) => call.path.includes("/browser-profiles"))).toBe(true));
-    await screen.findByText(/Browser-ready localhost servers/);
-    expect(screen.queryByText(/This tab is private/)).not.toBeInTheDocument();
+    await screen.findByText("Enter a URL above or pick a running localhost server.");
     expect(screen.queryByRole("button", { name: "Profile" })).not.toBeInTheDocument();
   });
 
@@ -142,19 +139,17 @@ describe("the Browser start view's profiles, servers and recent pages", () => {
   it("draws no recent list when there are none", async () => {
     serveAll();
     open();
-    await screen.findByText(/Browser-ready localhost servers/);
+    await screen.findByText("Enter a URL above or pick a running localhost server.");
     expect(screen.queryByRole("list", { name: "Recent pages" })).not.toBeInTheDocument();
   });
 });
 
 describe("the Browser panel with no page open", () => {
-  it("x-browser-empty: with no page open and nothing listed, the heading and the two-sentence line are all it draws", async () => {
+  it("x-browser-empty: with no page open and nothing listed, the heading and single subtitle are all it draws", async () => {
     serveAll();
     const { container } = render(<StartView threadId="t-empty" onOpen={() => undefined} profile="" setProfile={() => undefined} isPrivate={false} />);
     expect(await screen.findByRole("heading", { name: "No preview yet" })).toBeVisible();
-    expect(
-      screen.getByText("Type a URL above, or run a dev script. Browser-ready localhost servers running when you open this tab are listed here."),
-    ).toBeVisible();
+    expect(screen.getByText("Enter a URL above or pick a running localhost server.")).toBeVisible();
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Profile" })).not.toBeInTheDocument();

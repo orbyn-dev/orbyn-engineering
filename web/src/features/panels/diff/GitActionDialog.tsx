@@ -98,7 +98,7 @@ export function GitActionDialog({ thread, plan, repo, initialTitle = "", onClose
       }
     >
       {repo ? <p className="field-hint">Acts on {repo.name} only.</p> : null}
-      {plan.commit || plan.pull ? <p>Review and confirm your changes. Leave text blank to auto-generate it when your engine supports writing; this uses engine usage. If generation fails, a blank commit message or PR title uses the thread title. Otherwise a blank PR title uses the thread title.</p> : null}
+      {plan.commit || plan.pull ? <p>Leave blank to auto-generate (uses engine usage; falls back to the thread title).</p> : null}
       {plan.commit ? (
         <Field label="Commit message">
           {(props) => <textarea {...props} rows={3} value={message} placeholder="Leave empty to auto-generate" autoFocus onChange={(event) => setMessage(event.target.value)} />}
