@@ -210,3 +210,86 @@ test("cursor: forwards options.env to local.env, honors bound CURSOR_API_KEY, an
   assert.equal(bad.response.error?.cause?.name, "InvalidEnv");
   await h2.close();
 });
+
+test("opencode: invalid options.env throws InvalidEnv even when a default server is pooled", async () => {
+  const client = {
+    server: { info: async () => ({ version: "2.0.18" }) },
+    session: { create: async () => ({ id: "ses_x" }), prompt: async () => ({ id: "msg_1" }), interrupt: async () => ({ interrupted: true }) },
+    permission: { reply: async () => {} },
+    event: {
+      subscribe: () => {
+        const events = new AsyncQueue();
+        events.push({ type: "server.connected", data: {} });
+        return events;
+      },
+    },
+  };
+  const h = bootOpenCode({ client });
+  await handshake(h);
+
+  // Pool a default server (no options.env).
+  await openOpenCode(h, { options: { model: { id: "big-pickle", providerID: "opencode" } } }, 2, "s-default");
+  assert.equal(h.launches.length, 1);
+
+  // Even with the default server already pooled, invalid options.env must fail with InvalidEnv before pool lookup.
+  for (const [id, badEnv] of [
+    [3, ["not-an-object"]],
+    [4, { BAD: 123 }],
+  ]) {
+    h.send({ id, type: "open", operation: "create", sessionId: `s-bad-${id}`, cwd: "/work", options: { env: badEnv } });
+    const bad = await h.next((f) => f.id === id);
+    assert.equal(bad.ok, false);
+    assert.equal(bad.error?.cause?.name, "InvalidEnv");
+  }
+  assert.equal(h.launches.length, 1, "invalid options.env must not spawn a new server");
+  await h.close();
+});
+
+test("opencode: withServer never borrows an env-isolated server for a default request and honors options.env", async () => {
+  const client = {
+    server: { info: async () => ({ version: "2.0.18" }) },
+    model: { list: async () => ({ data: [] }), default: async () => ({ data: null }) },
+    session: { create: async () => ({ id: "ses_x" }), prompt: async () => ({ id: "msg_1" }), interrupt: async () => ({ interrupted: true }) },
+    permission: { reply: async () => {} },
+    event: {
+      subscribe: () => {
+        const events = new AsyncQueue();
+        events.push({ type: "server.connected", data: {} });
+        return events;
+      },
+    },
+  };
+  const h = bootOpenCode({ client });
+  await handshake(h);
+
+  // Open an env-isolated session carrying a named instance's bound secret.
+  await openOpenCode(
+    h,
+    {
+      options: {
+        model: { id: "big-pickle", providerID: "opencode" },
+        env: { OPENAI_API_KEY: "sk-isolated-instance-only" },
+      },
+    },
+    2,
+    "s-isolated",
+  );
+  assert.equal(h.launches.length, 1);
+  assert.equal(h.launches[0].spec.env.OPENAI_API_KEY, "sk-isolated-instance-only");
+
+  // A default `models` request without options.env must NOT borrow the env-isolated server.
+  h.send({ id: 3, type: "models", cwd: "/work" });
+  const modelsRes = await h.next((f) => f.id === 3);
+  assert.equal(modelsRes.ok, true, JSON.stringify(modelsRes));
+  assert.equal(h.launches.length, 2, "default withServer must spawn a clean server instead of borrowing an env-isolated server");
+  assert.equal(h.launches[1].spec.env.OPENAI_API_KEY, undefined);
+
+  // A `models` request WITH its own options.env must use its own isolated server.
+  h.send({ id: 4, type: "models", cwd: "/work", options: { env: { DEEPSEEK_API_KEY: "sk-models-own" } } });
+  const envModelsRes = await h.next((f) => f.id === 4);
+  assert.equal(envModelsRes.ok, true, JSON.stringify(envModelsRes));
+  assert.equal(h.launches.length, 3);
+  assert.equal(h.launches[2].spec.env.DEEPSEEK_API_KEY, "sk-models-own");
+  assert.equal(h.launches[2].spec.env.OPENAI_API_KEY, undefined);
+  await h.close();
+});

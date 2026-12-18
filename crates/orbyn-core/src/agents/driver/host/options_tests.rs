@@ -304,7 +304,7 @@ fn pi_options_validate_launch_arguments() {
     spec.run_dir = dir.path().to_path_buf();
     spec.mcp_url = None;
     let valid = vec!["--account".into(), "work".into(), "--offline".into()];
-    let options = super::pi(&spec, "/people/bin/pi", &valid).unwrap();
+    let options = super::pi(&spec, "/people/bin/pi", &valid, &Default::default()).unwrap();
     assert_eq!(options["args"], json!(["--account", "work", "--offline"]));
 
     for bad in [
@@ -312,7 +312,10 @@ fn pi_options_validate_launch_arguments() {
         vec!["-e".into(), "/tmp/ext.mjs".into()],
         vec!["--provider".into(), "openrouter".into()],
     ] {
-        assert!(super::pi(&spec, "pi", &bad).is_err(), "{bad:?}");
+        assert!(
+            super::pi(&spec, "pi", &bad, &Default::default()).is_err(),
+            "{bad:?}"
+        );
     }
 }
 

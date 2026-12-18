@@ -8,7 +8,6 @@ mod background;
 mod control;
 mod cursor;
 mod cursor_parity;
-mod env_isolation;
 mod muse;
 mod pi;
 mod pi_attachments;

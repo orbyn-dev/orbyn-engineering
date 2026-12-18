@@ -21,7 +21,7 @@ import {
   runCursorOneShot,
   sanitizeDeltaUpdate,
 } from "./cursor/runtime.mjs";
-import { mergeOptionEnv, parseCompactCommand } from "./shared.mjs";
+import { envValue, mergeOptionEnv, parseCompactCommand } from "./shared.mjs";
 
 export { parseCompactCommand };
 
@@ -276,17 +276,15 @@ export function cursorFamily({
 
               const sessionEnv = { ...env };
               const addedEnv = mergeOptionEnv(sessionEnv, optionEnv, { makeError: protocolError });
-              if (typeof optionEnv?.CURSOR_API_KEY === "string" && optionEnv.CURSOR_API_KEY !== "") {
-                trackSecret(optionEnv.CURSOR_API_KEY);
-              }
-              if (typeof optionEnv?.CURSOR_AUTH_TOKEN === "string" && optionEnv.CURSOR_AUTH_TOKEN !== "") {
-                trackSecret(optionEnv.CURSOR_AUTH_TOKEN);
-              }
+              const rawOptionKey = optionEnv ? envValue(optionEnv, "CURSOR_API_KEY") : undefined;
+              const rawOptionToken = optionEnv ? envValue(optionEnv, "CURSOR_AUTH_TOKEN") : undefined;
+              if (typeof rawOptionKey === "string" && rawOptionKey !== "") trackSecret(rawOptionKey);
+              if (typeof rawOptionToken === "string" && rawOptionToken !== "") trackSecret(rawOptionToken);
               if (addedEnv.length > 0) ctx.log({ type: "envAdded", keys: addedEnv });
 
               const optionApiKey =
-                typeof optionEnv?.CURSOR_API_KEY === "string" && optionEnv.CURSOR_API_KEY.trim() !== ""
-                  ? trackSecret(optionEnv.CURSOR_API_KEY.trim())
+                typeof rawOptionKey === "string" && rawOptionKey.trim() !== ""
+                  ? trackSecret(rawOptionKey.trim())
                   : undefined;
               const activeKey = optionApiKey ?? (await resolveKey({ instanceId: options.instanceId, stateDir: options.stateDir }));
 

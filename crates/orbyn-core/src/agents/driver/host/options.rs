@@ -295,8 +295,10 @@ pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
         // plain env and (when unconfined) bound provider secrets; server passwords stay
         // host-generated so they are never forwarded via `options.env`.
         let mut filtered = filtered_instance_env(spec, env);
-        filtered.remove("OPENCODE_SERVER_PASSWORD");
-        filtered.remove("OPENCODE_PASSWORD");
+        filtered.retain(|k, _| {
+            !k.eq_ignore_ascii_case("OPENCODE_SERVER_PASSWORD")
+                && !k.eq_ignore_ascii_case("OPENCODE_PASSWORD")
+        });
         if !filtered.is_empty() {
             options.insert("env".into(), json!(filtered));
         }
