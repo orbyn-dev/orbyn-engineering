@@ -64,8 +64,8 @@ impl DriverFactory for KnownAcpDriverFactory {
         let kid = self.known.id;
         let ids = ctx.config.known_engine_ids.as_ref();
         let ok = ids.is_none_or(|l| l.iter().any(|id| id == kid)) && is_available(ctx, self.known);
-        let found = is_installed(self.known) || (kid != "deepseek" && overridden);
-        ok && found && (is_bundled(kid) || !custom_ids.contains(kid))
+        let unshadowed = is_bundled(kid) || !custom_ids.contains(kid);
+        ok && unshadowed && (is_installed(self.known) || (kid != "deepseek" && overridden))
     }
     fn build_base(
         &self,

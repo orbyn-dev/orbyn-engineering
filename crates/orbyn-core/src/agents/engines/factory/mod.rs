@@ -220,6 +220,7 @@ impl DriverFactoryRegistry {
         custom_ids: &HashSet<String>,
         is_installed: &mut dyn FnMut(&KnownEngine) -> bool,
     ) -> bool {
+        let family = Self::normalize_family(family);
         if !self.is_active_for(family) {
             return false;
         }
@@ -232,6 +233,7 @@ impl DriverFactoryRegistry {
         ctx: &DriverFactoryContext<'_>,
         program_override: Option<&str>,
     ) -> Result<Option<Arc<dyn EngineDriver>>> {
+        let family = Self::normalize_family(family);
         if !self.is_active_for(family) {
             return Ok(None);
         }

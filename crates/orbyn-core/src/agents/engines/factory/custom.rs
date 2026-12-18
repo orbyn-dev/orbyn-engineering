@@ -133,7 +133,13 @@ impl DriverFactory for CustomTierFactory {
         prog: Option<&str>,
         env: &InstanceEnv,
     ) -> Result<Option<Arc<dyn EngineDriver>>> {
-        let (mut eng, ov) = if inst.driver == LOCAL_ACP_DRIVER {
+        let rows = ctx.store.list_custom_engines()?;
+        let (mut eng, ov) = if let Some(mut c) = rows.into_iter().find(|e| e.id == inst.driver) {
+            c.id.clone_from(&inst.id);
+            c.name = inst.name.clone().unwrap_or(c.name);
+            c.target = inst.program.clone().unwrap_or(c.target);
+            (c, prog)
+        } else if inst.driver == LOCAL_ACP_DRIVER {
             let ok = |p: &String| !p.trim().is_empty() && !p.contains('\0') && p.len() <= 4096;
             let err = || CoreError::Invalid("A local ACP instance needs a program.".into());
             let target = inst.program.clone().filter(ok).ok_or_else(err)?;
@@ -147,14 +153,7 @@ impl DriverFactory for CustomTierFactory {
             };
             (e, None)
         } else {
-            let rows = ctx.store.list_custom_engines()?;
-            let Some(mut c) = rows.into_iter().find(|e| e.id == inst.driver) else {
-                return Ok(None);
-            };
-            c.id.clone_from(&inst.id);
-            c.name = inst.name.clone().unwrap_or(c.name);
-            c.target = inst.program.clone().unwrap_or(c.target);
-            (c, prog)
+            return Ok(None);
         };
         eng.args
             .extend(inst.args.iter().chain(&inst.launch_args).cloned());

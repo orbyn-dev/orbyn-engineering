@@ -96,6 +96,10 @@ async fn remaining_known_and_custom_factories_parity_guardrails_and_rollback() {
     }
     let bad_err = fac.driver("local-bad");
     assert!(matches!(bad_err, Err(CoreError::Invalid(_))));
+    for m in [&reg, &fac] {
+        let missing = m.driver(LOCAL_ACP_DRIVER);
+        assert!(matches!(missing, Err(CoreError::NotFound(_))));
+    }
     #[cfg(unix)]
     {
         use super::codex_factory::{run_spec, write_script};
