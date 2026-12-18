@@ -78,7 +78,7 @@ fn recorded_app_parts(app: &Value) -> Option<(&str, &str)> {
 /// A descriptor for another tool, or one without an object argument schema, is refused
 /// rather than passed on, and so is one over the host's size limits; no other field of
 /// the descriptor crosses.
-fn advertised_tool_info(descriptor: &Value, tool: &str) -> Result<McpAppToolInfo> {
+pub(super) fn advertised_tool_info(descriptor: &Value, tool: &str) -> Result<McpAppToolInfo> {
     let engine = |why: &str| CoreError::EngineUnavailable(why.to_owned());
     let name = descriptor
         .get("name")
@@ -377,7 +377,7 @@ impl Core {
         let Some(descriptor) = TOOL_INFO_READS.run(key, read).await? else {
             return Err(CoreError::NotFound("tool".into()));
         };
-        advertised_tool_info(&descriptor, tool)
+        self.project_app_tool_info(&descriptor, tool)
     }
 
     /// Keeps the page's latest note for the thread's next turn, replacing any earlier
