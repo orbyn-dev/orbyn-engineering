@@ -104,18 +104,19 @@ pub(crate) fn save_favorites(
     favorites: &[String],
 ) -> Result<Vec<String>> {
     let clean = clean_favorites(favorites)?;
-    let mut map = read_favorites(&core.store)?;
-    if clean.is_empty() {
-        map.remove(connection);
-    } else {
-        map.insert(connection.to_owned(), clean.clone());
-    }
-    let value = if map.is_empty() {
-        None
-    } else {
-        Some(serde_json::to_value(&map)?)
-    };
-    core.write_service_preference(MODEL_FAVORITES, None, value)?;
+    core.update_service_preference(MODEL_FAVORITES, |value| {
+        let mut map = decode_map(value)?;
+        if clean.is_empty() {
+            map.remove(connection);
+        } else {
+            map.insert(connection.to_owned(), clean.clone());
+        }
+        if map.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(serde_json::to_value(map)?))
+        }
+    })?;
     Ok(clean)
 }
 
@@ -210,6 +211,26 @@ mod tests {
         );
         let many_dupes: Vec<String> = (0..=MAX_FAVORITES).map(|_| "same".to_owned()).collect();
         assert_eq!(clean_favorites(&many_dupes).unwrap(), ids(&["same"]));
+    }
+
+    #[test]
+    fn concurrent_favorites_keep_every_account() {
+        let (_dir, core) = core();
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for index in 0..8 {
+                let core = &core;
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    save_favorites(core, &format!("account-{index}"), &ids(&["model"])).unwrap();
+                });
+            }
+        });
+        let saved = read_favorites(&core.store).unwrap();
+        for index in 0..8 {
+            assert_eq!(saved[&format!("account-{index}")], ids(&["model"]));
+        }
     }
 
     #[test]
