@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 for (const width of [320, 375, 390]) {
-  test(`settings chips fit and remain keyboard accessible at ${width}px`, async ({ page }) => {
+  test(`settings chips wrap and remain keyboard accessible at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 768 });
     await page.goto("/__mock/scenario/default");
     await page.goto("/#/settings/general");
@@ -9,26 +9,44 @@ for (const width of [320, 375, 390]) {
     const links = nav.getByRole("link");
     await expect(links.first()).toBeVisible();
     const sizes = await nav.evaluate((element) => {
-      const first = element.querySelector("a")!.getBoundingClientRect();
       const navBounds = element.getBoundingClientRect();
       const side = element.closest<HTMLElement>(".settings-side")!;
+      const chips = [...element.querySelectorAll("a")].map((link) => {
+        const box = link.getBoundingClientRect();
+        return { top: box.top, bottom: box.bottom, left: box.left, right: box.right };
+      });
       return {
+        flexWrap: getComputedStyle(element).flexWrap,
+        overflowY: getComputedStyle(element).overflowY,
+        clientWidth: element.clientWidth,
+        scrollWidth: element.scrollWidth,
         clientHeight: element.clientHeight,
         scrollHeight: element.scrollHeight,
         sideHeight: side.clientHeight,
         sideScrollHeight: side.scrollHeight,
-        chipTop: first.top,
-        chipBottom: first.bottom,
+        rows: new Set(chips.map((chip) => Math.round(chip.top))).size,
         navTop: navBounds.top,
         navBottom: navBounds.bottom,
+        navLeft: navBounds.left,
+        navRight: navBounds.right,
+        chips,
         scrollbarWidth: getComputedStyle(element).scrollbarWidth,
       };
     });
+    // A phone's six group chips wrap into rows instead of scrolling sideways, so every chip must fit inside the strip.
+    expect(sizes.flexWrap).toBe("wrap");
+    expect(sizes.overflowY).toBe("hidden");
+    expect(sizes.scrollWidth).toBe(sizes.clientWidth);
     expect(sizes.scrollHeight).toBe(sizes.clientHeight);
     expect(sizes.sideScrollHeight).toBe(sizes.sideHeight);
-    expect(sizes.chipTop).toBeGreaterThanOrEqual(sizes.navTop);
-    expect(sizes.chipBottom).toBeLessThanOrEqual(sizes.navBottom);
     expect(sizes.scrollbarWidth).toBe("none");
+    expect(sizes.rows).toBeGreaterThan(1);
+    for (const chip of sizes.chips) {
+      expect(chip.left).toBeGreaterThanOrEqual(sizes.navLeft);
+      expect(chip.right).toBeLessThanOrEqual(sizes.navRight);
+      expect(chip.top).toBeGreaterThanOrEqual(sizes.navTop);
+      expect(chip.bottom).toBeLessThanOrEqual(sizes.navBottom);
+    }
     await links.first().focus();
     const count = await links.count();
     for (let index = 1; index < count; index++) await page.keyboard.press("Tab");
@@ -37,11 +55,13 @@ for (const width of [320, 375, 390]) {
     const bounds = await nav.evaluate((element) => {
       const parent = element.getBoundingClientRect();
       const child = Array.from(element.querySelectorAll("a")).at(-1)?.getBoundingClientRect();
-      return { left: parent.left, right: parent.right, lastLeft: child?.left, lastRight: child?.right, scrolled: element.scrollLeft };
+      return { left: parent.left, right: parent.right, top: parent.top, bottom: parent.bottom, lastLeft: child?.left, lastRight: child?.right, lastTop: child?.top, lastBottom: child?.bottom, scrolled: element.scrollLeft };
     });
-    expect(bounds.scrolled).toBeGreaterThan(0);
+    expect(bounds.scrolled).toBe(0);
     expect(bounds.lastLeft).toBeGreaterThanOrEqual(bounds.left);
     expect(bounds.lastRight).toBeLessThanOrEqual(bounds.right);
+    expect(bounds.lastTop).toBeGreaterThanOrEqual(bounds.top);
+    expect(bounds.lastBottom).toBeLessThanOrEqual(bounds.bottom);
   });
 }
 

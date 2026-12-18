@@ -230,7 +230,7 @@ keeps Settings in the main area of the app. Its side panel is 248px wide (224px 
 search field, then every page under its group heading, so no page is behind a tab. Headings are 12px medium and muted;
 rows are 29px with 14px text (`--text-panel`) and a 16px icon, and no two pages share an icon. Pages outside Settings
 end their group with an arrow. The list scrolls on its own when the window is short.
-At 640px and below, the six groups form a scrolling strip and the open group's pages sit above its settings.
+At 640px and below, the six groups wrap into rows and the open group's pages sit above its settings.
 
 | Group | Pages in order | Outside Settings |
 | --- | --- | --- |
