@@ -25,6 +25,10 @@ use crate::error::{CoreError, Result};
 use crate::store::crew_always_on::{AcquireLeaseParams, UpsertObservationParams};
 use crate::util::{format_unix, new_id, now, parse_time, unix_now};
 
+pub(crate) mod kernel;
+
+#[cfg(test)]
+mod kernel_tests;
 #[cfg(test)]
 mod tests;
 
@@ -112,6 +116,19 @@ impl Core {
     }
 
     pub fn crew_always_on_state(&self, project_id: &str) -> Result<AlwaysOnState> {
+        if !self.kernel_read_selected(kernel::QUERY_KEY) {
+            return self.crew_always_on_state_original(project_id);
+        }
+        self.always_on_access(project_id)?;
+        let reader = kernel::AlwaysOnReader::for_project(&self.store, project_id)?;
+        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
+        self.invoke_or_original::<kernel::AlwaysOnReadQuery>(reader, (), &FALLBACK_WARNED, || {
+            self.crew_always_on_state_original(project_id)
+        })
+    }
+
+    /// Original end-to-end always-on state read, kept intact as the independent fallback.
+    pub(crate) fn crew_always_on_state_original(&self, project_id: &str) -> Result<AlwaysOnState> {
         self.always_on_access(project_id)?;
         let observations = self.store.list_always_on_observations(project_id)?;
         let runner_leases = self.store.list_runner_leases(project_id)?;

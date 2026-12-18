@@ -22,6 +22,7 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::crew::briefing::kernel::register_kernel(builder)?;
         crate::conversation::plan_kernel::register_kernel(builder)?;
         crate::crew::maintenance::kernel::register_kernel(builder)?;
+        crate::crew::always_on::kernel::register_kernel(builder)?;
         crate::source_control::scm::watch_kernel::register_kernel(builder)
     })
 }
@@ -110,6 +111,7 @@ mod tests {
     use super::*;
     use crate::app::CoreConfig;
     use crate::conversation::plan_kernel::PlanQuery;
+    use crate::crew::always_on::kernel::AlwaysOnReadQuery;
     use crate::crew::briefing::kernel::BriefingQuery;
     use crate::crew::maintenance::kernel::MaintenanceQuery;
     use crate::plugins::kernel::{AvailabilityState, Outcome};
@@ -124,7 +126,7 @@ mod tests {
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
         let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 4);
+        assert_eq!(registry.plugins().len(), 5);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible
@@ -135,6 +137,10 @@ mod tests {
         );
         assert_eq!(
             registry.read_availability::<MaintenanceQuery>().state,
+            AvailabilityState::Eligible
+        );
+        assert_eq!(
+            registry.read_availability::<AlwaysOnReadQuery>().state,
             AvailabilityState::Eligible
         );
         assert_eq!(
