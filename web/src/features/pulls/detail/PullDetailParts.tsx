@@ -1,6 +1,6 @@
 import { ArrowLeft } from "lucide-react";
 import { useLayoutWidth, isWide } from "../../../lib/useLayout";
-import { allows, hostLink } from "./pullHost";
+import { allows, hostLink, openHostLabel } from "./pullHost";
 import type { ReactNode } from "react";
 import type { PullRequestDetail } from "../../../api/types";
 import type { ApiFailure } from "../../../api/client";
@@ -72,7 +72,7 @@ export function pullMenuItems({
       ? [
           { label: "Edit title", onSelect: () => setEditing(pull.title) },
           { label: "Work on this", onSelect: () => void work() },
-          ...(link ? [{ label: `Open on ${forge === "The host" ? "the forge" : forge}`, disabled: connection === "offline", onSelect: () => void window.open(link, "_blank", "noreferrer") }] : []),
+          ...(link ? [{ label: openHostLabel(forge), disabled: connection === "offline", onSelect: () => void window.open(link, "_blank", "noreferrer") }] : []),
           ...(open ? [{ label: "Close pull request", destructive: true, onSelect: () => setConfirm("close") }] : []),
         ]
       : []),

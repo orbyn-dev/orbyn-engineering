@@ -90,7 +90,7 @@ describe("account billing reconciliation: Cursor statement vs local estimates an
     expect(card("Account billing")).not.toHaveTextContent("Not connected");
     expect(card("Local measured")).toHaveTextContent("$0.0020");
     expect(screen.getByText("Reported")).toBeVisible();
-    expect(screen.getByText(/Account read covers 13–18 Dec 2026\./)).toBeVisible();
+    expect(card("Account billing")).toHaveTextContent("Account read 13–18 Dec 2026; never added to local estimates");
     expect(screen.getByText("Organization reporting")).toBeVisible();
     expect(screen.getByText(/Grok Build \(Cursor\) account statement/)).toBeVisible();
     // A read that found no spend is still not an organization total or a claim about org rows.
@@ -107,7 +107,6 @@ describe("account billing reconciliation: Cursor statement vs local estimates an
     expect(card("Account billing")).toHaveTextContent("Partial read (13–18 Dec 2026); reported events known so far; never added to local estimates");
     expect(card("Account billing")).not.toHaveTextContent("Not connected");
     expect(card("Local measured")).toHaveTextContent("$0.0020");
-    expect(screen.getByText(/Account read covers 13–18 Dec 2026 and does not cover the full selected window, so reported events are partial\./)).toBeVisible();
     expect(screen.getByText("Grok Build (Cursor) account statement (partial)")).toBeVisible();
     expect(screen.getByText(/Read 13–18 Dec 2026; selected window 19 Nov – 18 Dec 2026\. Reported events are partial and never added to local estimates\./)).toBeVisible();
     expect(screen.getByText("Partial")).toBeVisible();
@@ -139,7 +138,7 @@ describe("account billing reconciliation: Cursor statement vs local estimates an
     const table = screen.getByRole("table");
     expect(within(table).getByText("Account statement")).toBeVisible();
     expect(within(table).getByText("Not reported")).toBeVisible();
-    expect(screen.getAllByText(/Organization reporting is optional and separately authorized/).length).toBeGreaterThan(0);
+    expect(within(table).getByText(/Optional organization billing — not connected\./)).toBeVisible();
     await userEvent.click(screen.getByText("About account billing"));
     expect(screen.getByText(/When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here\./)).toBeVisible();
     expect(screen.queryByText(/Unmatched external use and delayed data stay in their own rows\./)).toBeNull();

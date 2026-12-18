@@ -6,6 +6,7 @@ import { NativeButton, StatusPill } from "../../ui/native";
 import { ProviderLogo } from "../../product/ui/ProviderLogo";
 import { routeHref } from "../../product/state/route";
 import { formatBilledCents } from "./usageModel";
+import { UsageDisclosure } from "./UsageParts";
 import "./support/usageLimitsHead.css";
 import "./support/usageLimitsPace.css";
 import { ClaudeResetCredits } from "./support/ClaudeResetCredits";
@@ -206,23 +207,23 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   // A status sign-out can arrive after the last fresh limits response.
   const isFailed = (id: string) => !isSignedOut(id) && failed.has(id);
 
-  const claudeIds = allIds.filter(isClaudeId);
-  const activeClaudeIds = claudeIds.filter((id) => reported.has(id) || !isFailed(id));
-  const failedClaudeIds = claudeIds.filter((id) => !reported.has(id) && isFailed(id));
-
-  const codexIds = allIds.filter(isCodexId);
-  const activeCodexIds = codexIds.filter((id) => !isFailed(id));
-  const failedCodexIds = codexIds.filter(isFailed);
-  const hasReadableCodex = codexIds.some((id) => !isSignedOut(id) && !isFailed(id));
-
-  const hasCursorReport = (id: string) => {
+  const hasReport = (id: string) => {
     const entry = reported.get(id);
     return entry !== undefined && (entry.windows.length > 0 || formatBilledCents(entry.billed_cents) !== null);
   };
+
+  const claudeIds = allIds.filter(isClaudeId);
+  const activeClaudeIds = claudeIds.filter(hasReport);
+  const failedClaudeIds = claudeIds.filter((id) => !hasReport(id) && isFailed(id));
+
+  const codexIds = allIds.filter(isCodexId);
+  const activeCodexIds = codexIds.filter((id) => isSignedOut(id) || hasReport(id));
+  const failedCodexIds = codexIds.filter((id) => !isSignedOut(id) && !hasReport(id) && isFailed(id));
+  const hasReadableCodex = codexIds.some((id) => !isSignedOut(id) && !isFailed(id));
+
   const cursorIds = allIds.filter(isCursorId);
-  const activeCursorIds = cursorIds.filter(hasCursorReport);
-  const failedCursorIds = cursorIds.filter((id) => !hasCursorReport(id) && isFailed(id));
-  const handledCursorSet = new Set([...activeCursorIds, ...failedCursorIds]);
+  const activeCursorIds = cursorIds.filter(hasReport);
+  const failedCursorIds = cursorIds.filter((id) => !hasReport(id) && isFailed(id));
 
   const claudeNote = (id: string) =>
     codexIds.length > 0 && !hasReadableCodex
@@ -234,31 +235,23 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
       !isCodexId(entry.engine) &&
       !isClaudeId(entry.engine) &&
       !isCursorId(entry.engine) &&
-      (entry.windows.length > 0 || formatBilledCents(entry.billed_cents) !== null),
+      hasReport(entry.engine),
   );
-  const windowEngineIds = new Set(windowEngines.map((entry) => entry.engine));
+  const activeSet = new Set([
+    ...activeClaudeIds,
+    ...activeCodexIds,
+    ...activeCursorIds,
+    ...windowEngines.map((entry) => entry.engine),
+  ]);
   const failedOtherIds = allIds.filter(
-    (id) => !isClaudeId(id) && !isCodexId(id) && !isCursorId(id) && !windowEngineIds.has(id) && isFailed(id),
+    (id) => !isClaudeId(id) && !isCodexId(id) && !isCursorId(id) && !activeSet.has(id) && isFailed(id),
   );
   const failedAllIds = [...failedClaudeIds, ...failedCodexIds, ...failedCursorIds, ...failedOtherIds];
   const failedAllSet = new Set(failedAllIds);
 
-  const others = allIds.filter(
-    (id) =>
-      !isClaudeId(id) &&
-      !isCodexId(id) &&
-      !handledCursorSet.has(id) &&
-      !windowEngineIds.has(id) &&
-      !failedAllSet.has(id),
-  );
+  const unreportedIds = allIds.filter((id) => !activeSet.has(id) && !failedAllSet.has(id));
 
-  const listed = others.length > 0 || failedAllIds.length > 0;
-  const empty =
-    activeClaudeIds.length === 0 &&
-    activeCodexIds.length === 0 &&
-    activeCursorIds.length === 0 &&
-    windowEngines.length === 0 &&
-    !listed;
+  const empty = activeSet.size === 0 && failedAllIds.length === 0 && unreportedIds.length === 0;
 
   const plan = (id: string) => reported.get(id)?.plan;
   const title = (id: string) => (plan(id) ? `${nameOf(id)} · ${plan(id)}` : nameOf(id));
@@ -414,13 +407,9 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
           </Fragment>
         );
       })}
-      {listed ? (
+      {failedAllIds.length > 0 ? (
         <section className="limit-group" aria-label="Reported by each engine">
           <h2>Reported by each engine</h2>
-          <p className="limit-intro">
-            Orbyn reads a limit through the engine{"’"}s own CLI or a supported session protocol, not from token files or a provider{"’"}s quota
-            endpoint, so a provider with no such route says so.
-          </p>
           {failedAllIds.map((id) => (
             <ProviderRow key={id} id={id} name={nameOf(id)} tone="failed" note={"Couldn\u2019t read the limit."}>
               {onRetry ? (
@@ -430,12 +419,16 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
               ) : null}
             </ProviderRow>
           ))}
-          {others.map((id) => (
-            <ProviderRow key={id} id={id} name={nameOf(id)} note="No supported route yet">
+        </section>
+      ) : null}
+      {unreportedIds.length > 0 ? (
+        <UsageDisclosure summary="Other providers" meta={`${unreportedIds.length} not reported`}>
+          {unreportedIds.map((id) => (
+            <ProviderRow key={id} id={id} name={nameOf(id)} note={isClaudeId(id) ? claudeNote(id) : "No supported route yet"}>
               <StatusPill tone="idle" label="Not reported" />
             </ProviderRow>
           ))}
-        </section>
+        </UsageDisclosure>
       ) : null}
     </div>
   );
