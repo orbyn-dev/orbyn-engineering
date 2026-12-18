@@ -45,6 +45,21 @@ impl BriefingReader {
         &self.project_id
     }
 
+    #[cfg(test)]
+    pub(super) fn untrust_for_test(&self) {
+        self.store.untrust_project_for_test(&self.project_id);
+    }
+
+    #[cfg(test)]
+    pub(super) fn decisions_for_test(&self) -> Result<Vec<CrewDecision>> {
+        self.decisions()
+    }
+
+    #[cfg(test)]
+    pub(super) fn checkpoints_for_test(&self) -> Result<Vec<CrewWorkerCheckpoint>> {
+        self.checkpoints()
+    }
+
     fn decisions(&self) -> Result<Vec<CrewDecision>> {
         self.store.list_decisions(&self.project_id)
     }
