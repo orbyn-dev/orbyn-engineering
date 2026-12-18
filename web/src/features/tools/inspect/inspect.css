@@ -313,11 +313,6 @@
   color: var(--color-text);
 }
 
-.inspect-kv-source {
-  font-size: var(--text-meta);
-  color: var(--color-muted);
-}
-
 .inspect-signing-badge {
   display: inline-flex;
   align-items: center;
@@ -349,10 +344,24 @@
   cursor: pointer;
   color: var(--color-muted);
   font-weight: 500;
+  list-style: none;
+}
+
+.inspect-details-summary::-webkit-details-marker {
+  display: none;
 }
 
 .inspect-details-summary:hover {
   color: var(--color-text);
+}
+
+.inspect-details-chevron {
+  flex-shrink: 0;
+  transition: transform var(--m-fast);
+}
+
+.inspect-details[open] .inspect-details-chevron {
+  transform: rotate(90deg);
 }
 
 .inspect-details-list {
@@ -400,7 +409,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .inspect-dropzone {
+  .inspect-dropzone,
+  .inspect-details-chevron {
     transition: none;
   }
 }

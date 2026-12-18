@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ChevronRight,
   FileSearch,
   FolderOpen,
   Loader2,
@@ -496,6 +497,7 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
 
             <details className="inspect-details">
               <summary className="inspect-details-summary">
+                <ChevronRight size={13} className="inspect-details-chevron" aria-hidden />
                 <Lock size={13} aria-hidden />
                 <span>Inspection details</span>
               </summary>

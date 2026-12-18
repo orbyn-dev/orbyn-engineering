@@ -15,6 +15,7 @@ export interface PluginAliasBannerProps {
 export function PluginAliasBanner({
   route,
   label,
+  prefix,
 }: PluginAliasBannerProps) {
   const href = routeHref(route);
   return (
@@ -27,7 +28,7 @@ export function PluginAliasBanner({
           navigate(route);
         }}
       >
-        Manage {label} in Plugins
+        {prefix ? `${prefix}: ${label}` : `Manage ${label} in Plugins`}
         <ArrowRight size={13} aria-hidden />
       </a>
     </div>
