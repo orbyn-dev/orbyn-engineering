@@ -229,13 +229,16 @@ impl DesktopVoiceState {
             VoiceEngineKind::Fake => (true, None),
         };
 
+        let unavailable = desktop_stream_error(engine);
         Ok(DesktopVoiceStatus {
-            ready,
+            ready: ready && unavailable.is_none(),
             listening,
             model_installed,
             model_dir_checked,
             engine,
-            error: last_error.or(probe_error),
+            error: last_error
+                .or_else(|| unavailable.map(str::to_owned))
+                .or(probe_error),
         })
     }
 }
@@ -290,6 +293,13 @@ fn require_caller(window: &WebviewWindow) -> Result<(), String> {
     crate::presence::require_caller(window).map_err(|_| FORBIDDEN.to_owned())
 }
 
+fn desktop_stream_error(engine: VoiceEngineKind) -> Option<&'static str> {
+    match engine {
+        VoiceEngineKind::Fake => Some("The test recognizer cannot capture live speech."),
+        _ => engine.live_stream_error(),
+    }
+}
+
 #[tauri::command]
 pub fn voice_status(
     window: WebviewWindow,
@@ -321,6 +331,9 @@ pub fn voice_start(
         .map(PathBuf::from);
     let resource_dir = app.path().resource_dir().ok();
 
+    if let Some(reason) = desktop_stream_error(engine) {
+        return Err(reason.to_owned());
+    }
     let (session_id, cancel_flag) = state.begin_session(engine)?;
     let inner = Arc::clone(&state.inner);
     let worker_session_id = session_id.clone();
@@ -375,6 +388,11 @@ pub fn voice_list_models(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fake_recognizer_is_never_ready_for_desktop_capture() {
+        assert!(desktop_stream_error(VoiceEngineKind::Fake).is_some());
+    }
 
     #[test]
     fn desktop_voice_state_start_stop_and_cancel_are_idempotent() {
