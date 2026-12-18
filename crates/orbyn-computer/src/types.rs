@@ -232,6 +232,9 @@ pub struct PasteOptions {
     pub restore_clipboard: bool,
 }
 
+/// Refusal shown when the previous clipboard cannot be restored safely.
+pub(crate) const PASTE_RESTORE_REFUSED_MESSAGE: &str = "Cannot safely restore this clipboard. Paste cancelled. Pass restore_clipboard=false to overwrite the clipboard.";
+
 impl Default for PasteOptions {
     fn default() -> Self {
         Self {
