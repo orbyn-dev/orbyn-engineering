@@ -162,6 +162,9 @@ pub fn is_sign_in_failure(text: &str) -> bool {
         "auth required",
         "authrequired",
         "invalid api key",
+        "no api key",
+        "missing api key",
+        "missing_credential",
         "unauthorized",
         "status 401",
         "401 unauthorized",
@@ -506,6 +509,20 @@ mod tests {
             assert!(!msg.contains("its own CLI"));
             assert!(!msg.contains("dsh login"));
             assert!(is_sign_in_failure(&msg));
+        }
+
+        // Exact raw dsh missing-credential errors must classify as sign-in failures.
+        for raw in [
+            r#"no API key for provider route "deepseek-official""#,
+            "missing api key for deepseek",
+            "error: missing_credential",
+        ] {
+            assert!(is_sign_in_failure(raw), "{raw}");
+            assert_eq!(
+                failure_message_for(raw, None, Some("deepseek")),
+                BUNDLED_DEEPSEEK_AUTH_MESSAGE,
+                "{raw}"
+            );
         }
 
         // External CLI engines keep their command or CLI wording.

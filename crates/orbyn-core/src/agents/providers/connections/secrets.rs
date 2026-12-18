@@ -38,6 +38,8 @@ impl Core {
         self.bindings()
             .set(instance_id, endpoint.as_deref(), &saved_after)
             .map_err(keychain_error)?;
+        crate::agents::engines::start_issue::clear_start_issue(instance_id);
+        self.invalidate_readiness(instance_id);
         Ok(status)
     }
 
@@ -60,6 +62,7 @@ impl Core {
             .remove_instance_secret(instance_id, key)
             .map_err(secret_error)?;
         self.refresh_binding_after_removal(&instance);
+        self.invalidate_readiness(instance_id);
         Ok(status)
     }
 

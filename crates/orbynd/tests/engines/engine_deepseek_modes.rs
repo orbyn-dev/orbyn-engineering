@@ -137,6 +137,7 @@ fn options(dir: &TempDir, runtime: Option<&Path>, launch: &Path) -> Options {
     let path = conflicting_dsh(&bin);
     let mut env = vec![
         ("PATH".into(), path),
+        ("DEEPSEEK_API_KEY".into(), String::new()),
         (
             "ORBYN_FAKE_LAUNCH_FILE".into(),
             launch.to_string_lossy().into_owned(),
@@ -235,7 +236,7 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
         .expect("bundled DeepSeek is listed");
     assert_eq!(deepseek["installed"], true, "{deepseek}");
     assert_eq!(deepseek["version"], VERSION);
-    assert_eq!(deepseek["auth"], "not_applicable");
+    assert_eq!(deepseek["auth"], "logged_out");
     assert_eq!(deepseek["tier"], "acp");
     assert_eq!(
         deepseek["path"].as_str().unwrap().to_owned(),
@@ -246,6 +247,17 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
         deepseek["capabilities"]["permission_modes"],
         json!(["supervised", "auto_edits", "full_access"])
     );
+
+    // With zero credentials, readiness reports Authenticated as failed (never 5/5 green).
+    let unauthed = readiness(&service, "deepseek").await;
+    assert_eq!(
+        unauthed["first_failing_step"], "authenticated",
+        "{unauthed}"
+    );
+    assert_eq!(unauthed["stages"][2]["step"], "authenticated", "{unauthed}");
+    assert_eq!(unauthed["stages"][2]["status"], "failed", "{unauthed}");
+    assert_eq!(unauthed["stages"][3]["status"], "not_checked", "{unauthed}");
+    assert_eq!(unauthed["stages"][4]["status"], "not_checked", "{unauthed}");
 
     // An obsolete path override for a DeepSeek instance is ignored: the instance
     // keeps its own id and name but runs the bundled entry.
@@ -258,7 +270,14 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
         .put(format!("{}/api/preferences", service.url))
         .bearer_auth(&service.token)
         .json(&json!({ "values": { "provider_instances": [{
-            "id": "ds-work", "driver": "deepseek", "program": fake_override.to_string_lossy(), "args": ["--profile", "acp"]
+            "id": "ds-work",
+            "driver": "deepseek",
+            "program": fake_override.to_string_lossy(),
+            "args": ["--profile", "acp"],
+            "environment": {
+                "DEEPSEEK_TEST_FLAG": "from-instance-env",
+                "DSH_HOME": "/tmp/must-not-override-dsh-home"
+            }
         }] } }))
         .send()
         .await
@@ -270,6 +289,7 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
         .expect("the instance is listed");
     assert_eq!(instance["instance_of"], "deepseek");
     assert_eq!(instance["installed"], true, "{instance}");
+    assert_eq!(instance["auth"], "logged_out", "{instance}");
     assert_eq!(
         instance["path"].as_str().unwrap().to_owned(),
         runtime.join(ENTRY).to_string_lossy().into_owned(),
@@ -356,6 +376,17 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
     );
     assert_eq!(args[3], "--patch");
     assert_eq!(Path::new(args[4].as_str().unwrap()), policy.as_path());
+    assert_eq!(
+        record["dsh_home"].as_str().unwrap().to_owned(),
+        expected_home.to_string_lossy().into_owned(),
+        "bundled DSH_HOME remains authoritative over instance env"
+    );
+    assert!(
+        record["env"]
+            .as_array()
+            .is_some_and(|names| names.iter().any(|name| name == "DEEPSEEK_TEST_FLAG")),
+        "named DeepSeek instance propagates plain env to bundled runtime: {record}"
+    );
     assert_eq!(
         std::fs::read_to_string(&policy).unwrap(),
         PRIVACY_PATCH,

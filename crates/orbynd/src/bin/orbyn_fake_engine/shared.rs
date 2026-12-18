@@ -56,7 +56,7 @@ pub(crate) fn record_launch(mode: &str, args: &[String]) {
 
                 .map(|(name, _)| name.to_string_lossy().into_owned())
 
-                .filter(|name| ["CLAUDE", "ANTHROPIC", "CODEX_S", "OPENAI"]
+                .filter(|name| ["CLAUDE", "ANTHROPIC", "CODEX_S", "OPENAI", "DEEPSEEK"]
 
                     .iter()
 

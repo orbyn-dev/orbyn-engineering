@@ -509,6 +509,12 @@ fn lock_ledger(
 }
 
 impl Core {
+    /// Drops any cached readiness record for `engine` and bumps its account/profile generation so
+    /// the next readiness read re-probes and any in-flight answer from before the change is discarded.
+    pub(crate) fn invalidate_readiness(&self, engine: &str) {
+        lock_ledger(&self.readiness).bump_generation(engine);
+    }
+
     /// The capability matrix for the live registry plus the known engine catalog. Read-only;
     /// never starts a process or sends a prompt.
     pub async fn engine_capabilities(&self) -> Result<EngineControlMatrix> {

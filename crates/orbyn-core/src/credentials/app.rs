@@ -16,6 +16,27 @@ fn setting_key(engine: &str) -> String {
     format!("engine_credentials.{engine}")
 }
 
+/// Reads an allowlisted engine's keychain secret when its opt-in setting is enabled.
+/// Shared by [`Core::engine_spawn_secret`] and `EngineManager` so both enforce the exact same
+/// opt-in and keychain-only policy.
+pub(crate) fn engine_spawn_secret_from(
+    store: &crate::store::Store,
+    credentials: &Credentials,
+    engine: &str,
+) -> Result<Option<SpawnSecret>, CredentialError> {
+    if !ENGINES.iter().any(|e| e.engine == engine) {
+        return Err(CredentialError::UnknownEngine);
+    }
+    let opted_in = match store.setting(&setting_key(engine)) {
+        Ok(value) => value.as_deref() == Some("1"),
+        Err(error) => {
+            tracing::error!(%error, "engine credentials opt-in could not be read");
+            return Err(CredentialError::Failed);
+        }
+    };
+    credentials.take_for_spawn(engine, opted_in)
+}
+
 /// The in-process backend a debug build's keychain stores open, or `None` for the system keychain.
 /// `memory` is `ORBYN_E2E_MEMORY_CREDENTIALS`, a store that works and keeps tracker tokens off the
 /// keychain; `unavailable` is `ORBYN_E2E_KEYCHAIN_UNAVAILABLE`, a store that answers every call the way
@@ -168,6 +189,10 @@ impl Core {
             tracing::error!(%error, "engine credentials opt-in could not be saved");
             return Err(CredentialError::Failed);
         }
+        if opted_in {
+            crate::agents::engines::start_issue::clear_start_issue(engine);
+        }
+        self.invalidate_readiness(engine);
         self.engine_credentials_status(engine)
     }
 
@@ -179,6 +204,8 @@ impl Core {
     ) -> Result<EngineCredentialsStatus, CredentialError> {
         let opted_in = self.credentials_opt_in(engine)?;
         self.credentials.save(engine, opted_in, key)?;
+        crate::agents::engines::start_issue::clear_start_issue(engine);
+        self.invalidate_readiness(engine);
         self.engine_credentials_status(engine)
     }
 
@@ -192,6 +219,7 @@ impl Core {
     ) -> Result<(EngineCredentialsStatus, usize), CredentialError> {
         self.credentials_opt_in(engine)?;
         self.credentials.remove(engine)?;
+        self.invalidate_readiness(engine);
         let stopped = self.stop_engine_runs(engine);
         Ok((self.engine_credentials_status(engine)?, stopped))
     }
@@ -227,8 +255,7 @@ impl Core {
         &self,
         engine: &str,
     ) -> Result<Option<SpawnSecret>, CredentialError> {
-        let opted_in = self.credentials_opt_in(engine)?;
-        self.credentials.take_for_spawn(engine, opted_in)
+        engine_spawn_secret_from(&self.store, &self.credentials, engine)
     }
 
     fn instance_secrets_store(&self) -> InstanceSecrets {
