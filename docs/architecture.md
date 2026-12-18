@@ -425,6 +425,8 @@ only) and the base OpenCode ACP path do not report these fields, so they stay ab
 Settings shows Unknown / Tools not reported. Runtime usage `contextWindow` figures are not
 model-catalog limits and are never copied here.
 
+Favourite updates read and modify the current account map inside one settings transaction so concurrent saves preserve other accounts.
+
 **Per-account favourites.** `EngineModels.favorites` lists the saved favourite model IDs for
 the requested engine or connection (base engine or named provider instance), in saved order;
 it is always present and `[]` means none. `GET /api/engines/:id/models/favorites` reads the
@@ -725,6 +727,8 @@ config.toml"`, `locked_value: "Structured value"`, keeps unrelated keys editable
 edit to it is `409 config_structured_value` with the provider-configuration pointer; other
 keys remain editable. MCP server editing follows below; the read-only `mcp` names/count/transport view stays in
 Behavior and Config ownership never returns MCP values.
+
+MCP edits that retain HTTP headers or bearer token settings must preserve the URL origin. A preview that includes write-only inputs expires when its in-memory edits change or the editor unmounts.
 
 **Codex MCP server editing.** `ProviderConfigView.mcp` lists Codex MCP server names, count and
 transport kind only (`stdio`, `http` or `unknown` for an unsupported shape), with `editable`,
