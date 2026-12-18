@@ -31,7 +31,8 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::source_control::scm::step_watch_kernel::register_kernel(builder)?;
         crate::plugins::voice::kernel::register_kernel(builder)?;
         crate::agents::adapter::kernel_read::register_kernel(builder)?;
-        crate::crew::needs_you_kernel::register_kernel(builder)
+        crate::crew::needs_you_kernel::register_kernel(builder)?;
+        crate::conversation::automations::kernel::register_kernel(builder)
     })
 }
 
@@ -153,6 +154,9 @@ impl Core {
 mod tests {
     use super::*;
     use crate::app::CoreConfig;
+    use crate::conversation::automations::kernel::{
+        AutomationsHistoryQuery, AutomationsTasksQuery,
+    };
     use crate::conversation::plan_kernel::PlanQuery;
     use crate::crew::always_on::kernel::AlwaysOnReadQuery;
     use crate::crew::briefing::kernel::BriefingQuery;
@@ -170,7 +174,7 @@ mod tests {
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
         let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 11);
+        assert_eq!(registry.plugins().len(), 13);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible
@@ -211,9 +215,15 @@ mod tests {
         let ny = registry
             .read_availability::<crate::crew::needs_you_kernel::NeedsYouReadQuery>()
             .state;
+        let at = registry.read_availability::<AutomationsTasksQuery>().state;
+        let ah = registry
+            .read_availability::<AutomationsHistoryQuery>()
+            .state;
         assert_eq!(
-            (sw, lp, vc, cap, ny),
-            (eligible, eligible, eligible, eligible, eligible)
+            (sw, lp, vc, cap, ny, at, ah),
+            (
+                eligible, eligible, eligible, eligible, eligible, eligible, eligible
+            )
         );
     }
 
