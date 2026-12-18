@@ -4,6 +4,7 @@
 mod delivery_wait;
 mod formal;
 mod guide;
+mod idle;
 mod integrate;
 mod present;
 mod proof;
@@ -705,80 +706,12 @@ impl Core {
         }
     }
 
-    /// An idle turn without a decision gets one chance to recover. Count this against
-    /// the existing wake budget and never loop on the same plan or restart a worker.
+    /// An idle turn without a decision gets one progress-keyed corrective planning attempt, then
+    /// a blocker-named pause. Valid waits, explicit completion, human decisions and action=ask are
+    /// accepted; completed proof/review gates remain the only authority. See goals::idle and
+    /// goal::advance.
     pub(super) fn check_idle_goal(&self, thread: &str, cap: u32) {
-        let Ok(Some(goal)) = self.store.crew_goal(thread) else {
-            return;
-        };
-        if goal.state != "active"
-            || goal
-                .attempts
-                .iter()
-                .any(|a| matches!(a.state.as_str(), "queued" | "running"))
-        {
-            return;
-        }
-        if !self
-            .store
-            .thread(thread)
-            .is_ok_and(|t| t.active_run.is_none())
-        {
-            return;
-        }
-        if goal.plan.delivery == "merge" {
-            match self.formal_goal_status(&goal) {
-                Ok(Some(formal)) if formal["pending"] == true => return,
-                Err(_) => {
-                    self.pause_current_goal(thread,"The formal verification state could not be read. Review the task before resuming.");
-                    return;
-                }
-                _ => {}
-            }
-        }
-        match self.store.list_queue(thread) {
-            Ok(queue) if queue.first().is_some_and(|item| item.held) => {
-                self.pause_current_goal(
-                    thread,
-                    "The lead queue is on hold. Review the queued messages before resuming.",
-                );
-                return;
-            }
-            Ok(queue) if queue.is_empty() => {}
-            _ => return,
-        }
-        let reason = {
-            let mut reg = self
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let progress = (goal.id.clone(), goal.attempts.len());
-            if reg.wake.has_pending_batches(thread) {
-                return;
-            }
-            if reg.goal_reminders.get(thread) == Some(&progress) {
-                Some(
-                    "The lead could not advance the goal. Review its last decision and resume with guidance.",
-                )
-            } else if reg.wake.reserve_goal_wake(thread, cap) {
-                reg.goal_reminders.insert(thread.to_owned(), progress);
-                None
-            } else {
-                Some(
-                    "The project turn budget was reached. Review the results before granting another turn window.",
-                )
-            }
-        };
-        if let Some(reason) = reason {
-            self.pause_current_goal(thread, reason);
-            return;
-        }
-        self.persist_crew_wake_state();
-        if let Err(error) = self.enqueue_for_lead(thread, &format!("<crew-goal-wake id=\"{}\"/>\nThe active Crew goal has no running workers. Read crew_delegate(action=\"status\") and advance the next ready work, verify completion, or use action=ask once if a decision is required.",goal.id)) {
-            tracing::warn!(%error, %thread, "could not wake the idle goal lead");
-            self.pause_current_goal(thread, "The next lead turn could not start. Resume after checking the thread.");
-        }
+        idle::check(self, thread, cap);
     }
 
     pub(super) fn stop_active_goal(&self, thread: &str) -> CoreResult<()> {

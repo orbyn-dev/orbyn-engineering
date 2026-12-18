@@ -58,7 +58,7 @@
     "crates/orbyn-core/src/crew/autopilot/merge/watch.rs": 717,
     "crates/orbyn-core/src/crew/backtest/replay_tests.rs": 984,
     "crates/orbyn-core/src/crew/capacity/provenance.rs": 675,
-    "crates/orbyn-core/src/crew/channel_runner/goals.rs": 842,
+    "crates/orbyn-core/src/crew/channel_runner/goals.rs": 775,
     "crates/orbyn-core/src/crew/channel_runner/goals/proof.rs": 779,
     "crates/orbyn-core/src/crew/channel_runner/verification.rs": 627,
     "crates/orbyn-core/src/crew/classes/classify.rs": 872,

@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 
 const RECHECK_DELAYS: [u64; 3] = [30, 60, 120];
 
-fn pending(goal: &CrewGoal) -> Option<(&str, &str)> {
+pub(super) fn pending(goal: &CrewGoal) -> Option<(&str, &str)> {
     if goal.state != "active" {
         return None;
     }

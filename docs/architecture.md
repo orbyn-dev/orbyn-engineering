@@ -4203,6 +4203,23 @@ across restart. Restart can continue queued tasks with durable queue entries. A 
 marked interrupted and the goal pauses for reconciliation. Thread channel events invalidate
 the live view, which reads the latest plan and attempts from the existing bots snapshot.
 
+An unmet active goal with no live worker is validated before the lead is woken or
+paused. The stored goal is classified into closed states: ready steps, awaiting
+completion, blocked (including a stale wait), a valid live or scheduled CI wait,
+exhausted, or an invalid plan. A live attempt whose prerequisites are still current, or
+a CI delivery wait whose bounded recheck is scheduled and whose two-part run marker is
+present, is accepted without an idle wake. Invalid or cyclic plans, stale waits,
+exhausted budgets and CI waits without a scheduled recheck pause the goal with a closed
+blocker; in-flight lead runs, pending batches, formal waits and a held or busy lead queue
+are checked first so a terminal pause never fires mid-flight. Ready, awaiting-completion
+or no-ready-work goals get one corrective planning turn keyed on current progress
+(passed evidence and writer tips; attempts, failures and clocks do not re-arm it); if
+nothing advances, the goal pauses with `no_progress_after_corrective_turn` and the
+closed advance/blocker detail. The existing `chief_wake_ceiling` caps the reminder.
+The service never fabricates a step, task or attempt, and completion still requires
+every step pass plus the existing writer, check, review and delivery proof; text-only
+replies and failed retries cannot complete or re-arm an unmet goal.
+
 When Chief of Staff delegates one or more channel bots via `crew_delegate` during a
 parent turn (`DelegationOrigin::ChiefOfStaff`), `ChannelWakeCoordinator` registers
 each task before enqueuing it in `BotDrainScheduler`, buffers settled outcomes
