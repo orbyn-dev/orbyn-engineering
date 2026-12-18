@@ -148,7 +148,7 @@ describe("Settings › Crew execution policy (Pass 641)", () => {
     await user.click(summary);
     expect(details.open).toBe(true);
     expect(within(note).getByText("Pause and ask you before a bot runs past its turn limit.")).toBeVisible();
-    expect(within(note).getByText("Keep working past the turn limit while steps make progress. Continuous work may incur charges until you stop it or a provider or budget limit stops it.")).toBeVisible();
+    expect(within(note).getByText("Keep working past the turn limit while steps make progress. Continuous work can incur charges until you stop it or a provider or budget limit stops it.")).toBeVisible();
     expect(within(note).getByText("Execution policy and Chief wake ceiling are saved for each project, not in the global defaults.", { selector: "p" })).toBeVisible();
     expect(within(note).queryByRole("radio")).toBeNull();
     expect(within(note).queryByRole("group", { name: "Chief wake ceiling" })).toBeNull();
@@ -344,5 +344,26 @@ describe("Settings › Crew execution policy (Pass 641)", () => {
     expect(within(container).getByRole("group", { name: "Chief wake ceiling" })).toHaveTextContent("31");
     expect(useCrewProfiles.getState().projects["p-app"]?.chiefWakeCeiling).toBe(31);
     expect(auditA11y(container)).toEqual([]);
+  });
+
+  it("Reset on a supported policy override clears it and shows the server default finite/20 profile", async () => {
+    const user = userEvent.setup();
+    seedProject({ executionPolicy: { version: 1, mode: "continuous" }, chiefWakeCeiling: 31, maxParallelBots: 2 });
+    await openProject(user);
+    // The service's DELETE returns crew_project_profile: unconfigured() pins finite v1 + 20 wakes.
+    const serverDefault = toWireProjectProfile(buildDefaultProjectProfile("p-app", GLOBAL, "unconfigured"), GLOBAL);
+    const del = vi.spyOn(channel, "deleteProjectCrewProfile").mockResolvedValue(serverDefault);
+    await user.click(screen.getByRole("button", { name: "Reset to global defaults" }));
+    await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+    const card = screen.getByRole("region", { name: "Execution policy & wake limit" });
+    await waitFor(() => expect(within(card).getByText("Finite · default")).toBeVisible());
+    expect(within(card).getByText("Finite is the default.")).toBeVisible();
+    expect(within(card).getByRole("group", { name: "Chief wake ceiling" })).toHaveTextContent("20");
+    expect(within(card).queryByText("Continuous · saved for Atlas")).toBeNull();
+    expect(useCrewProfiles.getState().projects["p-app"]?.executionPolicy).toEqual({ version: 1, mode: "finite" });
+    expect(useCrewProfiles.getState().projects["p-app"]?.chiefWakeCeiling).toBe(20);
+    expect(useCrewProfiles.getState().projects["p-app"]?.useGlobalDefaults).toBe(true);
+    expect(screen.queryByRole("button", { name: "Reset to global defaults" })).toBeNull();
+    expect(screen.getByText("Saved for Atlas only")).toBeVisible();
   });
 });

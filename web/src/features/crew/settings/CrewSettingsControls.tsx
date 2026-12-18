@@ -248,7 +248,7 @@ export function CrewGlobalPolicyNote() {
             <dt>Finite</dt>
             <dd>Pause and ask you before a bot runs past its turn limit.</dd>
             <dt>Continuous</dt>
-            <dd>Keep working past the turn limit while steps make progress. Continuous work may incur charges until you stop it or a provider or budget limit stops it.</dd>
+            <dd>Keep working past the turn limit while steps make progress. Continuous work can incur charges until you stop it or a provider or budget limit stops it.</dd>
           </dl>
           <p>Execution policy and Chief wake ceiling are saved for each project, not in the global defaults.</p>
         </div>
