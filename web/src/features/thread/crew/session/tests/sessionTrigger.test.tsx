@@ -188,7 +188,7 @@ describe("ThreadView session panel trigger", () => {
     expect(document.activeElement).toBe(panelToggle);
   });
 
-  it("returns focus from SessionPanel close button to whichever trigger opened the panel", async () => {
+  it("returns focus from the panel close button to whichever trigger opened the panel without rendering a duplicate close button", async () => {
     setViewportWidth(800);
     render(<ThreadView id={thread.id} />);
     const user = userEvent.setup();
@@ -196,13 +196,15 @@ describe("ThreadView session panel trigger", () => {
     const panelToggle = screen.getByRole("button", { name: "Show side panel" });
 
     await user.click(sessionTrigger);
-    await user.click(await screen.findByRole("button", { name: "Close session panel" }));
+    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close session panel" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Close side panel" }));
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
     expect(document.activeElement).toBe(sessionTrigger);
 
-    // Reopen via Show side panel (SESSION_TAB is still active) -> Close session panel returns to Show side panel.
+    // Reopen via Show side panel (SESSION_TAB is still active) -> Close side panel returns to Show side panel.
     await user.click(panelToggle);
-    await user.click(await screen.findByRole("button", { name: "Close session panel" }));
+    await user.click(await screen.findByRole("button", { name: "Close side panel" }));
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
     expect(document.activeElement).toBe(panelToggle);
   });

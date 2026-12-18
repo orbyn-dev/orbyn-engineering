@@ -1,4 +1,4 @@
-import { FileText, RefreshCw, X } from "lucide-react";
+import { FileText, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Thread } from "../../../../api/types";
 import type { CrewGoal } from "../../../../generated/CrewGoal";
@@ -114,7 +114,6 @@ export function SessionPanel({
   // W5's optional Chief monitoring delivery/clear record; absent on older payloads / worker threads.
   const monitoringRecords = sessionMonitoringOf(view?.monitoring);
   const openPanelTab = useUi((state) => state.openPanelTab);
-  const closePanel = useUi((state) => state.closePanel);
   const threadTasks = useThreadLogs((state) => state.logs[thread.id]?.backgroundTasks ?? EMPTY_TASKS);
   const skillInventory = sessionSkillInventoryOf(view?.skill_inventory);
   const [expandedSections, setExpandedSections] = useState<ReadonlySet<SectionKey>>(() => new Set());
@@ -132,10 +131,6 @@ export function SessionPanel({
     if (!botId) return;
     openPanelTab(botTabId(botId));
   }, [openPanelTab]);
-
-  const close = useCallback(() => {
-    closePanel();
-  }, [closePanel]);
 
   const running = Boolean(view && (view.background_jobs.some((job) => job.state === "running") || view.workers.some((worker) => worker.group === "running")));
   const now = useNow(running);
@@ -193,32 +188,23 @@ export function SessionPanel({
 
   const lastRead = lastUpdatedAt ? shortClock(new Date(lastUpdatedAt).toISOString()) : null;
   const env = view?.environment;
-  const subtitle = env
-    ? [thread.title, [env.project_name, env.branch].filter(Boolean).join(" / ")].filter(Boolean).join(" · ")
-    : thread.title;
 
   return (
     <aside className="crew-session-panel" role="complementary" aria-label="Session panel">
-      <div className="crew-sp-head">
-        <div className="crew-sp-title">
-          <b>Session</b>
-          <small title={subtitle}>{subtitle}</small>
-        </div>
-        <div className="crew-sp-head-actions">
-          <button
-            type="button"
-            className="btn btn-secondary btn-small crew-sp-plan-btn"
-            aria-haspopup="dialog"
-            onClick={() => setPlanOpen(true)}
-          >
-            <FileText size={13} aria-hidden />
-            <span>View / Edit plan</span>
-          </button>
+      <div className="crew-sp-bar">
+        <button
+          type="button"
+          className="btn btn-secondary btn-small crew-sp-plan-btn"
+          aria-haspopup="dialog"
+          onClick={() => setPlanOpen(true)}
+        >
+          <FileText size={13} aria-hidden />
+          <span>View / Edit plan</span>
+        </button>
+        <div className="crew-sp-bar-end">
+          {lastRead ? <span className="crew-sp-read">Last read {lastRead}</span> : null}
           <IconButton label="Refresh session" busy={refreshing} onClick={refresh}>
             <RefreshCw size={14} aria-hidden />
-          </IconButton>
-          <IconButton label="Close session panel" onClick={close}>
-            <X size={15} aria-hidden />
           </IconButton>
         </div>
       </div>
@@ -385,9 +371,6 @@ export function SessionPanel({
             </SpSection>
           </>
         ) : null}
-      </div>
-      <div className="crew-sp-foot">
-        <span>{lastRead ? "Last read " + lastRead : "Not read yet"} · Opening this panel starts no run.</span>
       </div>
       {planOpen ? <SessionPlanDialog key={thread.id} threadId={thread.id} bots={bots} onClose={() => setPlanOpen(false)} /> : null}
     </aside>

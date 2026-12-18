@@ -87,7 +87,8 @@
 }
 .thread-main > .topbar .crumbs :is(.fam-chip, .pr-chip, .repos-chip, .iss-chip-btn) {
   flex: none;
-  height: 22px;
+  min-height: 24px;
+  height: 24px;
   margin: 0;
   padding: 0 7px;
   border-radius: var(--radius-sm);
@@ -144,7 +145,8 @@
 }
 .topbar-branch {
   flex: 0 1 auto;
-  height: 22px;
+  min-height: 24px;
+  height: 24px;
   max-width: min(22ch, 200px);
   min-width: 5ch;
   padding: 0 8px;
@@ -233,9 +235,11 @@
   min-width: 0;
 }
 .transcript-wrap .jump {
-  flex: none;
-  align-self: center;
-  margin-block: 6px 10px;
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 2;
   height: auto;
   min-height: 32px;
   max-width: calc(100% - 24px);
@@ -247,7 +251,8 @@
   box-shadow: 0 4px 16px var(--color-shadow);
 }
 .transcript-wrap .jump:hover:not(:disabled) {
-  background: var(--color-raised);
+  background: var(--color-hover);
+  border-color: var(--color-borderStrong);
 }
 @media (prefers-reduced-motion: no-preference) {
   .transcript-wrap .jump {
