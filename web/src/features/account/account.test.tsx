@@ -21,7 +21,7 @@ async function signedOut() {
   mock.reset("account");
   const user = userEvent.setup();
   render(<AccountSection />);
-  await screen.findByText("Use an account to sync your settings");
+  await screen.findByText("Sign in to sync settings");
   return user;
 }
 
@@ -46,17 +46,16 @@ describe("the gate", () => {
 });
 
 describe("signed out", () => {
-  it("says what an account adds and never moves, without Execution profiles", async () => {
+  it("shows a single calm sign-in card without repetitive privacy walls", async () => {
     await signedOut();
-    expect(screen.getByText("Engineering works without an account.")).toBeVisible();
-    const syncs = screen.getByText("What syncs").parentElement as HTMLElement;
-    expect(within(syncs).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "Appearance and theme",
-      "Keybindings",
-      "Chat and diff preferences",
-    ]);
+    expect(screen.getByRole("heading", { name: "Sign in to sync settings" })).toBeVisible();
+    expect(
+      screen.getByText("Optional. Syncs appearance, keybindings, and preferences across devices — your code, threads, and secrets stay local."),
+    ).toBeVisible();
+    expect(screen.queryByText("What syncs")).toBeNull();
+    expect(screen.queryByText("What never syncs")).toBeNull();
     expect(screen.queryByText(/Execution profiles/)).toBeNull();
-    expect(screen.getByText("What never syncs")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Create account" })).toBeVisible();
     expect(screen.queryByText(/passkey/i)).toBeNull();
     expect(screen.queryByText(/Forgot your password/)).toBeNull();
@@ -68,7 +67,7 @@ describe("signed out, with sign-up open to everyone", () => {
     mock.reset("account");
     mock.setAccount({ inviteRequired: false });
     render(<AccountSection />);
-    await screen.findByText("Use an account to sync your settings");
+    await screen.findByText("Sign in to sync settings");
     expect(screen.queryByText(/invite/i)).toBeNull();
   });
 
@@ -86,8 +85,8 @@ describe("sign in", () => {
     expect(await screen.findByText("Signed in on this device · This computer")).toBeVisible();
     expect(screen.getByText("dev@example.com")).toBeVisible();
     expect(screen.getByText("Up to date", { exact: false })).toBeVisible();
-    // Phase 1 syncs no execution profiles.
-    expect(screen.getByText("This device only")).toBeVisible();
+    expect(screen.queryByText("What syncs")).toBeNull();
+    expect(screen.queryByText("Execution profiles")).toBeNull();
     expect(screen.queryByText(/recovery code/i)).toBeNull();
   });
 
@@ -147,7 +146,7 @@ describe("sign in", () => {
       await screen.findByText(i < 4 ? new RegExp(`${4 - i} ${4 - i === 1 ? "try" : "tries"} left`) : "Sign-in closed");
     }
     await user.click(screen.getByRole("button", { name: "Back to Account" }));
-    expect(await screen.findByText("Use an account to sync your settings")).toBeVisible();
+    expect(await screen.findByText("Sign in to sync settings")).toBeVisible();
     expect(screen.queryByLabelText("Password")).toBeNull();
   });
 
@@ -352,7 +351,7 @@ describe("create an account without an invite step", () => {
     mock.reset("account");
     mock.setAccount({ inviteRequired: false });
     render(<AccountSection />);
-    await screen.findByText("Use an account to sync your settings");
+    await screen.findByText("Sign in to sync settings");
     await user.click(screen.getByRole("button", { name: "Create account" }));
     await user.type(await screen.findByLabelText("Email"), "new@example.com");
     await user.click(screen.getByRole("button", { name: "Continue" }));
@@ -366,7 +365,7 @@ describe("create an account without an invite step", () => {
     mock.reset("account");
     mock.setAccount({ inviteRequired: false });
     render(<AccountSection />);
-    await screen.findByText("Use an account to sync your settings");
+    await screen.findByText("Sign in to sync settings");
     await user.click(screen.getByRole("button", { name: "Create account" }));
     expect(await screen.findByText("Step 1 of 4 · Email")).toBeVisible();
     expect(screen.queryByLabelText("Invite code")).toBeNull();
@@ -447,7 +446,7 @@ describe("the done step", () => {
     mock.reset("account");
     mock.setAccount({ inviteRequired: false, connectNeeded: true });
     render(<AccountSection />);
-    await screen.findByText("Use an account to sync your settings");
+    await screen.findByText("Sign in to sync settings");
     await user.click(screen.getByRole("button", { name: "Create account" }));
     await user.type(await screen.findByLabelText("Email"), "new@example.com");
     await user.click(screen.getByRole("button", { name: "Continue" }));

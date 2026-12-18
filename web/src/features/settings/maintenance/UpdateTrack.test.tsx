@@ -231,7 +231,7 @@ describe("update-tracks-switch", () => {
     const background = screen.getByRole("switch", { name: "Background checks" });
     expect(background).toBeChecked();
     expect(background).toBeDisabled();
-    expect(screen.getByText("On; with no update channel no check runs and no update is offered.")).toBeVisible();
+    expect(screen.queryByText(/with no update channel no check runs/)).toBeNull();
     expect(auditA11y(container)).toEqual([]);
   });
 
@@ -286,7 +286,7 @@ it("s-x-maint-updates-unavailable: packaged no-channel builds (R32 unconfigured 
     const background = screen.getByRole("switch", { name: "Background checks" });
     expect(background).toBeChecked();
     expect(background).toBeDisabled();
-    expect(screen.getByText("On; with no update channel no check runs and no update is offered.")).toBeVisible();
+    expect(screen.queryByText(/with no update channel no check runs/)).toBeNull();
     view.unmount();
   }
 });

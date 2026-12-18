@@ -151,9 +151,7 @@ it("lists a skill approved from lessons under Added from lessons, as Personal", 
   const group = screen.getByRole("heading", { name: /^Added from lessons/ }).closest(".skills-group") as HTMLElement;
   expect(within(group).getByText("1")).toBeInTheDocument();
   expect(
-    within(group).getByText(
-      "Available to threads on the Default profile through Orbyn's skills tools. Saved in skills-local on this device, not in your repository.",
-    ),
+    within(group).getByText("Approved from project lessons on this device."),
   ).toBeInTheDocument();
   expect(within(group).getByRole("link", { name: "redirect-checks" })).toHaveAttribute("href", "#/skills/redirect-checks");
   expect(within(group).getByText("Personal")).toBeInTheDocument();
@@ -167,7 +165,13 @@ it("draws no Added heading or empty note when no skills are proposed or added", 
   answers.proposals = { status: 200, body: { proposals: [] } };
   render(<SkillsPage />);
   expect(await screen.findByRole("heading", { name: /^Built in/ })).toBeInTheDocument();
+<<<<<<< HEAD
   expect(screen.queryByText(/Nothing added from lessons yet\./)).toBeNull();
+=======
+  expect(
+    screen.getByText("Skills you approve from Crew lessons appear here as Personal."),
+  ).toBeInTheDocument();
+>>>>>>> origin/main
   expect(screen.queryByRole("heading", { name: /^Added from lessons/ })).toBeNull();
   expect(screen.getByText("3 built in")).toBeInTheDocument();
 });
@@ -298,7 +302,11 @@ it("lists no added skill when the proposal carries none", async () => {
   render(<SkillsPage />);
   expect(await screen.findByRole("heading", { name: /^Built in/ })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: /^Added from lessons/ })).toBeNull();
+<<<<<<< HEAD
   expect(screen.queryByText(/Nothing added from lessons yet\./)).toBeNull();
+=======
+  expect(screen.getByText("Skills you approve from Crew lessons appear here as Personal.")).toBeInTheDocument();
+>>>>>>> origin/main
 });
 
 it("draws no added-skill line while a proposal waits", async () => {

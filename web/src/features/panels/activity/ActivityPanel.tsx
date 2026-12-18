@@ -70,10 +70,10 @@ const Row = memo(function Row({ row, threadId, initialSeq }: { row: ActivityRow;
               <div className="activity-drawer">
                 {receipt && <div className="activity-evidence">
                   {receipt.status === "Incomplete receipt"
-                    ? <p>The preparation event is missing from the loaded activity. Inclusion is unconfirmed.</p>
+                    ? <p>Incomplete record.</p>
                     : receipt.status === "Included"
-                    ? <p>The adapter started with this plan revision. This does not confirm model understanding or verification.</p>
-                    : <><p>The service prepared this revision. No adapter start is confirmed for this attempt in the loaded events.</p>
+                    ? <p>Sent to engine.</p>
+                    : <><p>Prepared (start not recorded).</p>
                       <p>{receipt.masking}</p></>}
                 </div>}
                 {skill && <div className="activity-evidence">

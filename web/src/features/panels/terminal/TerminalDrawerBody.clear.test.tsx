@@ -120,7 +120,7 @@ describe("Clear all blocks", () => {
     await openTabMenu(user);
     await user.click(screen.getByRole("menuitem", { name: "Clear all blocks…" }));
     const dialog = await screen.findByRole("dialog", { name: "Clear all blocks?" });
-    expect(within(dialog).getByText("The finished commands and their output are dropped from this terminal. A command that is still running stays, and its output keeps growing. The terminal and its scrollback stay.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Clear finished command blocks? Running commands and scrollback stay.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     expect(within(dialog).getByRole("button", { name: "Clear all blocks" })).toBeEnabled();
     fireEvent(dialog, new Event("cancel", { cancelable: true }));

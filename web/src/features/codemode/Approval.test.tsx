@@ -132,7 +132,7 @@ describe("an approval asked for by a script", () => {
     render(<ApprovalCard approval={withVia({ state: "expired" })} />);
     expect(screen.getByText("Request closed")).toBeInTheDocument();
     expect(screen.getByText("Expired")).toBeInTheDocument();
-    expect(screen.getByText("Nobody answered in time. The call did not run; the script got a refusal.")).toBeInTheDocument();
+    expect(screen.getByText("Timed out — call declined.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
   });
 

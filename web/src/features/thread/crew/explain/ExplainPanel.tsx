@@ -101,17 +101,17 @@ function ToolsTab({
     [items, trusted.length, trustedIds],
   );
   const heuristic = useMemo(() => groupedToolCalls(heuristicItems, live, cancelled), [heuristicItems, live, cancelled]);
-  if (trusted.length === 0 && heuristic.length === 0) return <p className="crew-explain-note">No tool calls are recorded on this worker yet.</p>;
+  if (trusted.length === 0 && heuristic.length === 0) return <p className="crew-explain-note">No tool calls yet.</p>;
   const fallbackNote = groups.status === "error"
-    ? "Grouped by operation label: the trusted Code Mode grouping couldn't be read" + (groups.error ? " (" + groups.error + ")" : "") + ", so calls are never combined by proximity across workers, approvals, turns or retries. The program/source row is not counted as a call."
+    ? "Grouped by operation label (Code Mode grouping unavailable" + (groups.error ? ": " + groups.error : "") + ")."
     : groups.status === "loading"
-      ? "Grouped by operation label: reading trusted Code Mode grouping; calls are never combined by proximity across workers, approvals, turns or retries. The program/source row is not counted as a call."
-      : "Grouped by operation label: no trusted Code Mode parent mapping is recorded for this worker, so calls are never combined by proximity across workers, approvals, turns or retries. The program/source row is not counted as a call.";
+      ? "Grouped by operation label while loading Code Mode runs…"
+      : "Grouped by operation label.";
   return (
     <>
       {trusted.length > 0 ? (
         <>
-          <p className="crew-explain-note"><b>Grouped by Code Mode run</b> · recorded parent mapping only; child rows are the run record&apos;s calls and are never matched by proximity.</p>
+          <p className="crew-explain-note"><b>Grouped by Code Mode run</b></p>
           {trusted.map((group, index) => {
             const children = trustedChildrenOf(group);
             const warning = trustedGroupWarning(group.children);
@@ -133,7 +133,7 @@ function ToolsTab({
       {heuristic.length > 0 ? (
         <>
           {trusted.length > 0 ? (
-            <p className="crew-explain-note"><b>Grouped by operation label</b> · other tool calls; no trusted Code Mode parent is recorded for them.</p>
+            <p className="crew-explain-note"><b>Grouped by operation label</b></p>
           ) : null}
           {heuristic.map((group, index) => (
             <details key={group.key} className="crew-tool-group" open={trusted.length === 0 && index === 0}>
@@ -155,7 +155,7 @@ function ToolsTab({
 function OutlineTab({ items }: { items: readonly ThreadItem[] }) {
   const entries = useMemo(() => outlineOf(items), [items]);
   if (entries.length === 0) {
-    return <p className="crew-explain-note">No human question appears in this worker's loaded transcript yet. Injected instructions, retries and tool output are never treated as questions.</p>;
+    return <p className="crew-explain-note">No questions yet.</p>;
   }
   return (
     <>
@@ -170,7 +170,6 @@ function OutlineTab({ items }: { items: readonly ThreadItem[] }) {
           </li>
         ))}
       </ul>
-      <p className="crew-explain-note">Approvals and failures keep their own markers and are never user questions. Jumping to an older turn keeps drafts and never reissues tool calls.</p>
     </>
   );
 }
@@ -193,7 +192,7 @@ function TimelineTab({
       {/* Progress report / checkpoint summary, derived only from the loaded records below. */}
       <ProgressReportCard report={report} />
       {rows.length === 0 ? (
-        <p className="crew-explain-note">No checkpoints, context assembly or evidence events are recorded on this worker yet.</p>
+        <p className="crew-explain-note">No checkpoints yet.</p>
       ) : (
         <ul className="crew-timeline">
           {rows.map((row) => (
@@ -216,10 +215,6 @@ function TimelineTab({
           ))}
         </ul>
       )}
-      <p className="crew-explain-note">
-        This timeline lists recorded checkpoints, context assembly and evidence events in event order. The report above derives from the same loaded records only; it never interrupts the run and is not a second board.
-        {groups.groups.length > 0 ? " Code Mode runs are grouped by their recorded parent mapping; child calls are nested under the parent." : ""}
-      </p>
     </>
   );
 }
@@ -230,12 +225,11 @@ function HistoryTab() {
       <div className="crew-explain-card" data-status="info">
         <b>Worker history boundary</b>
         <p className="crew-explain-note">
-          The default is <b>brief only</b>: the brief, owned scope, acceptance checks, required skills and policy resolved fresh. When supported, selected finished turns are captured at dispatch and stay frozen for that attempt.
+          Workers start with <b>brief only</b> (brief, scope, acceptance checks, and skills resolved fresh).
         </p>
         <ul className="crew-explain-list">
-          <li><b>Never included</b>: unfinished turns, later messages, another workspace or inherited authority.</li>
-          <li><b>Resolved fresh</b> at dispatch; a continuation never inherits the Chief's unfinished context or permissions.</li>
-          <li><b>Not reported yet</b>: the session view does not carry the capture selection. This is informational until the service reports it.</li>
+          <li><b>Excluded</b>: unfinished turns, later messages, other workspaces, and inherited permissions.</li>
+          <li><b>Capture selection</b>: not reported yet.</li>
         </ul>
       </div>
     </>

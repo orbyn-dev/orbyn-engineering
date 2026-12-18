@@ -172,7 +172,6 @@ it("indexes Crew rows and keeps the turn budget in General and disk space in Mai
     ["Max parallel bots", "crew-max-parallel-bots"],
     ["Turn limit per task", "crew-turn-limit-per-task"],
     ["Clean up bot worktrees", "crew-clean-up-bot-worktrees"],
-    ["Sub-bot delegation", "crew-sub-bot-delegation"],
   ];
   for (const [query, id] of expected) {
     const matches = searchSettings(query, false);
@@ -248,7 +247,7 @@ it("keeps Crew usable while explaining an unknown nested path", async () => {
   window.location.hash = "#/settings/crew/retired-view";
   render(<SettingsPage section="crew" onClose={() => undefined} />);
   expect(await screen.findByText(/This Crew page is unavailable/)).toBeVisible();
-  expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Crew");
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Crew");
 });
 
 it.each([
@@ -263,6 +262,29 @@ it.each([
   const { container } = render(<SettingsPage section="general" onClose={() => undefined} />);
   await user.type(screen.getByRole("searchbox", { name: "Search settings" }), query);
   expect(container.querySelector(`.settings-search-menu a[aria-label="${label}"]`)).toHaveAttribute("href", href);
+});
+
+it("auto-expands More appearance when navigating from search to Contrast", async () => {
+  const user = userEvent.setup();
+  installMockFetch();
+  window.location.hash = "#/settings/general";
+  function Harness() {
+    const route = useRoute();
+    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
+  }
+  render(<Harness />);
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Contrast");
+  await user.click(screen.getByRole("link", { name: "Contrast · Appearance" }));
+  const row = await waitFor(() => {
+    const element = document.getElementById("appearance-contrast");
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  await waitFor(() => {
+    const advButton = row.closest(".set-adv")?.querySelector("button[aria-expanded]");
+    expect(advButton).toHaveAttribute("aria-expanded", "true");
+    expect(row).toHaveFocus();
+  });
 });
 
 it("keeps only the run defaults in Preferences and links to the Work list", async () => {

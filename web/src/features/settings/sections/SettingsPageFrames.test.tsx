@@ -55,6 +55,8 @@ it("s-appearance: Theme, Layout and the two font fields read as the design draws
   expect(screen.getByRole("switch", { name: "Show sidebar" })).toBeVisible();
   expect(screen.getByRole("switch", { name: "Wrap long chat titles" })).toBeVisible();
 
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: /^More appearance/ }));
   expect(screen.getByText("Interface font")).toBeVisible();
   expect(screen.getByText("Code font")).toBeVisible();
   expect(screen.getAllByText("Any installed font name")).toHaveLength(2);
@@ -62,7 +64,6 @@ it("s-appearance: Theme, Layout and the two font fields read as the design draws
   expect(code).toHaveAttribute("placeholder", "Any installed font");
   // An empty field draws no button; once a font is set, Reset to default returns to the app font.
   expect(screen.queryByRole("button", { name: "Reset Interface font to default" })).toBeNull();
-  const user = userEvent.setup();
   const ui = screen.getByRole("textbox", { name: "Interface font" });
   await user.type(ui, "Geist");
   await user.tab();

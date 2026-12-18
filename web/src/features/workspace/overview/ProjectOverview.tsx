@@ -131,31 +131,39 @@ function Overview({ project, PlanDialog }: { project: Project; PlanDialog: PlanR
   const review = pullRows.filter((_, i) => !openPulls[i]!.draft && openPulls[i]!.review_state === "review_required");
   const jobs = (tasks.data ?? []).filter((job) => job.project_id === id).map((job) => ({
     key: job.id, title: job.name, open: () => go({ name: "settings", section: "tasks", task: job.id }),
-    note: !job.enabled ? "Paused" : job.next_run_at ? `Next run · ${new Date(job.next_run_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" })}` : job.schedule.kind.replaceAll("_", " "),
+    note: !job.enabled ? "Paused" : job.next_run_at ? `Next run · ${new Date(job.next_run_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : job.schedule.kind.replaceAll("_", " "),
   }));
   const linked = issues.items.map((issue) => ({
     key: JSON.stringify([issue.tracker, issue.scope, issue.key]), title: `${issue.display_key} · ${issue.title}`,
     note: `${issue.tracker} · ${issue.scope} · ${issue.state.name}`,
     open: () => go({ name: "issues", tracker: issue.tracker, scope: issue.scope, key: issue.key }),
   }));
+  const failures: { label: string; retry(): void }[] = [];
+  if (catalog?.error) failures.push({ label: "sessions", retry: refreshThreads });
+  if (approvals.error) failures.push({ label: "approvals", retry: useWorkspace.getState().refreshApprovals });
+  if (needs?.status === "error" || (needs?.status === "ready" && needs.partial.length > 0)) failures.push({ label: "Crew requests", retry: needs.retry });
+  if (plans.status === "error") failures.push({ label: "session plans", retry: plans.reload });
+  if (pulls.status === "error") failures.push({ label: "pull requests", retry: pulls.reloadNow });
+  if (issues.failed) failures.push({ label: "linked issues", retry: issues.retry });
+  if (tasks.status === "error") failures.push({ label: "scheduled jobs", retry: tasks.reload });
+  const failureLabel = failures.length > 0 ? `Couldn’t read ${failures.map((item) => item.label).join(", ")}` : null;
+  const retryAll = () => { for (const item of failures) item.retry(); };
   return <Dialog title={`Project overview · ${project.name}`} onClose={closeProjectOverview} className="project-overview">
     <div className="po-line">
       {latest && <NativeButton size="sm" onClick={openThread(latest)}>Resume last session</NativeButton>}
       <NativeButton size="sm" variant="primary" icon={<ArrowUpRight size={14} aria-hidden />} onClick={() => go({ name: "new", projectId: id })}>New session</NativeButton>
     </div>
     {connection && <p role="status">{connection === "offline" ? "Offline" : "Disconnected"} · Showing last known activity</p>}
-    {catalog?.error ? <Unavailable label="Couldn’t refresh sessions" retry={refreshThreads} /> : !catalog?.data && <p role="status">Reading sessions…</p>}
-    {approvals.error && <Unavailable label="Couldn’t read approvals" retry={useWorkspace.getState().refreshApprovals} />}
-    {needs?.status === "error" || (needs?.status === "ready" && needs.partial.length > 0) ?
-      <Unavailable label="Some Crew requests are unavailable" retry={needs.retry} /> : null}
+    {!catalog?.error && !catalog?.data && <p role="status">Reading sessions…</p>}
+    {failureLabel && <Unavailable label={failureLabel} retry={retryAll} />}
     <Group title={stale ? "Last reported requests" : "Needs you"} rows={decisions} />
-    <Group title="Review required · Primary repository" rows={review} />
-    {plans.status === "error" ? <Unavailable label="Couldn’t read session plans" retry={plans.reload} /> : <Group title="Attached plans" rows={planRows} />}
+    <Group title="Review required" rows={review} />
+    {plans.status !== "error" && <Group title="Attached plans" rows={planRows} />}
     <Group title="Goals" rows={goals} />
-    {pulls.status === "error" ? <Unavailable label="Couldn’t read pull requests" retry={pulls.reloadNow} /> : <Group title="Open pull requests · Primary repository" rows={pullRows} />}
-    {issues.failed ? <Unavailable label="Couldn’t read linked issues" retry={issues.retry} /> : <Group title="Linked issues" rows={linked} />}
+    {pulls.status !== "error" && <Group title="Open pull requests" rows={pullRows} />}
+    {!issues.failed && <Group title="Linked issues" rows={linked} />}
     <Group title={stale ? "Last reported activity" : "Active runs"} rows={running} />
-    {tasks.status === "error" ? <Unavailable label="Couldn’t read scheduled jobs" retry={tasks.reload} /> : <Group title="Scheduled jobs" rows={jobs} />}
+    {tasks.status !== "error" && <Group title="Scheduled jobs" rows={jobs} />}
     {selected && ids.has(selected) && <PlanDialog key={selected} threadId={selected} onNavigate={closeProjectOverview} onClose={() => { setSelected(null); plans.reload(); }} />}
   </Dialog>;
 }

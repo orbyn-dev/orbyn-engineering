@@ -14,7 +14,6 @@ import { ReposChip } from "../../repos";
 import { useThreadBranch } from "../../workspace";
 import { useThreadChip } from "../ThreadStates";
 import { ConnectionStatus } from "../banners/ConnectionStatus";
-import { ImportedThreadPill } from "../banners/ThreadBanners";
 import { ThreadEngineMarks } from "../banners/ThreadEngineMarks";
 import { BranchShortcut, GitActions } from "../header/GitControl";
 import { PullChip } from "../header/PullChip";
@@ -83,7 +82,6 @@ export function TopBar({
           ) : null}
           <RedactionOffChip projectId={thread.project_id} />
           <ThreadEngineMarks thread={thread} />
-          <ImportedThreadPill thread={thread} />
           <FamilyLine thread={thread} />
           {connection ? (
             <ConnectionStatus />

@@ -196,7 +196,7 @@ export function SemPluginPage({ descriptor }: SurfaceProps) {
       onToggle={onToggle}
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
-      <SemStatusPanel />
+      <SemStatusPanel descriptor={descriptor} />
     </PluginDetailChrome>
   );
 }

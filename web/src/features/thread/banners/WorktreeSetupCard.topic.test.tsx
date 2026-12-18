@@ -45,10 +45,10 @@ function countReads() {
 it("follows the thread's setup topic and shows each frame it sends", async () => {
   countReads();
   render(<WorktreeSetupCard thread={thread} />);
-  expect(await screen.findByText("Running setup: install dependencies")).toBeVisible();
+  expect(await screen.findByText("Setting up worktree (install dependencies)…")).toBeVisible();
   expect(follows.map((f) => f.thread)).toEqual(["th"]);
   act(() => { follows[0]!.onStatus(true); follows[0]!.onSetup(setup({ phase: "finished", exit_code: 2 })); });
-  expect(await screen.findByText("Setup install dependencies exited with code 2")).toBeVisible();
+  expect(await screen.findByText("Worktree setup (install dependencies) exited with code 2")).toBeVisible();
   act(() => { follows[0]!.onSetup(null); });
   expect(screen.queryByRole("status", { name: "Worktree setup" })).toBeNull();
 });
@@ -56,7 +56,7 @@ it("follows the thread's setup topic and shows each frame it sends", async () =>
 it("reads the setup again each second only while the topic is not live", async () => {
   const reads = countReads();
   render(<WorktreeSetupCard thread={thread} />);
-  expect(await screen.findByText("Running setup: install dependencies")).toBeVisible();
+  expect(await screen.findByText("Setting up worktree (install dependencies)…")).toBeVisible();
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
     act(() => { follows[0]!.onStatus(true); });
@@ -74,7 +74,7 @@ it("reads the setup again each second only while the topic is not live", async (
 it("stops following when the card goes away", async () => {
   countReads();
   const { unmount } = render(<WorktreeSetupCard thread={thread} />);
-  await screen.findByText("Running setup: install dependencies");
+  await screen.findByText("Setting up worktree (install dependencies)…");
   unmount();
   expect(follows[0]!.stopped).toBe(true);
 });

@@ -37,7 +37,7 @@ function Harness() {
 it("s-x-scope: selects a logical project and physical checkout, retaining IDs across device pages", async () => {
   mock.reset("settings-checkouts"); window.location.hash = "#/settings/worktrees";
   const user = userEvent.setup(); render(<Harness />);
-  expect(await screen.findByText("Test computer")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Device scope" })).toBeNull();
   await user.click(await screen.findByRole("button", { name: "Project scope: All projects" }));
   await user.click(screen.getByRole("menuitemradio", { name: "orbyn-engineering-app" }));
   await user.click(screen.getByRole("button", { name: "Open physical checkout" }));

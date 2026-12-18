@@ -30,12 +30,11 @@ export function SessionPlanFork({ threadId, plan, revision, onCancel }: {
     {read.status === "error" && <p role="alert">{read.error.message} <Button onClick={read.reload}>Retry</Button></p>}
     {read.status === "ready" && !current && <p role="alert">The source plan changed. Reopen Session to review the latest revision.</p>}
     {current && <>
-      <p>This independent Markdown copy includes the source thread and plan IDs. All checklist steps start open. Acceptance checks are included. Private evidence notes stay in this session. Later changes stay separate.</p>
+      <p>Independent Markdown copy with open steps and acceptance checks (excludes private notes).</p>
       {tooLarge ? <p role="alert">The fork exceeds 64 KiB with its source and checklist. Shorten the plan before forking.</p>
         : !valid ? <p role="alert">This plan can’t be represented as a fork. Export ordinary Markdown instead.</p> : <>
         <div className="sp-source" role="region" aria-label="Fork preview" tabIndex={0}>{markdown}</div>
-        <p className="sp-note">To attach it, open a Solo session without a plan in this project. Choose Attach plan, then Import Markdown. In an empty draft, choose Use fork with checklist to copy the title, constraints and open steps. Review before saving.</p>
-        <p className="sp-note">Downloading changes neither session and starts no work.</p>
+        <p className="sp-note">Import this file into another session via Attach plan → Import Markdown.</p>
         {result === "failed" && <p role="alert">Couldn’t download the draft. Try again.</p>}
         {result === "requested" && <p role="status">Download requested. No plan was attached.</p>}
       </>}
