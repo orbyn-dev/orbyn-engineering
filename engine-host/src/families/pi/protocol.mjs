@@ -33,8 +33,7 @@ export function thinkingLevelsOf(model) {
 }
 
 /** True when a Pi model descriptor carries capability metadata for thinking-level validation. */
-const hasThinkingMetadata = (model) =>
-  isObject(model) && (typeof model.reasoning === "boolean" || isObject(model.thinkingLevelMap));
+const hasThinkingMetadata = (model) => isObject(model) && typeof model.reasoning === "boolean";
 
 /** Picks the richest model descriptor from `selected`, `fallback`, or the cached `models` catalog, then checks `effort`. */
 export function unsupportedThinkingLevelMessage(selected, effort, { models, requestedModel } = {}) {

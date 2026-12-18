@@ -475,7 +475,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
           if (parsed === null) throw hostError("InvalidModel", `Pi model '${model}' must use provider/model format.`, "invalid_request");
           const selected = await call(session, { type: "set_model", provider: parsed.provider, modelId: parsed.modelId });
           recordContextWindow(session, selected);
-          selectedModel = isObject(selected) && str(selected, "id") !== undefined ? selected : { provider: parsed.provider, id: parsed.modelId };
+          selectedModel = isObject(selected) ? { provider: parsed.provider, id: parsed.modelId, ...selected } : { provider: parsed.provider, id: parsed.modelId };
           resetThinking = true; // Pi resets thinking to the new model's default (T3)
         }
       }

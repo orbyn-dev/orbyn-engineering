@@ -260,16 +260,25 @@ fn prepare_engine_launch_omits_cli_flags_for_standalone_agy_acp_server() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn probe_version_blocking_times_out_on_hung_binary() {
-    use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
     let dir = TempDir::new();
-    let hung = dir.path().join("agy");
-    std::fs::write(&hung, "#!/bin/sh\nsleep 10\n").unwrap();
-    std::fs::set_permissions(&hung, std::fs::Permissions::from_mode(0o755)).unwrap();
+    #[cfg(unix)]
+    let hung = {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.path().join("agy");
+        std::fs::write(&path, "#!/bin/sh\nsleep 10\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    #[cfg(windows)]
+    let hung = {
+        let path = dir.path().join("agy.cmd");
+        std::fs::write(&path, "@ping -n 11 127.0.0.1 >nul\r\n").unwrap();
+        path
+    };
 
     let started = Instant::now();
     let version =

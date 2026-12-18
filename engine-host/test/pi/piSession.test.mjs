@@ -93,6 +93,22 @@ test("per-model thinking-level validation rejects efforts on non-reasoning model
   assert.equal(switched.res.ok, false);
   assert.equal(switched.res.error.cause.kind, "invalid_request");
   assert.equal(switched.pi.writes.some((f) => f.type === "set_thinking_level"), false);
+
+  // Partial set_model reply (omitting provider and reasoning) falls back to catalog metadata.
+  const partialReply = await synth(
+    (frame, p) => {
+      if (frame.type === "get_available_models") return p.ok(frame, { models: [restricted, nonReasoning] });
+      if (frame.type === "set_model") return p.ok(frame, { id: "claude-wide", thinkingLevelMap: { minimal: null, max: "max" } });
+      if (frame.type === "set_thinking_level") return p.ok(frame, {});
+    },
+    { state: idleState({ model: nonReasoning, thinkingLevel: "off" }) },
+    { model: "anthropic/claude-wide", effort: "max" },
+  );
+  assert.equal(partialReply.res.ok, true, JSON.stringify(partialReply.res));
+  assert.deepEqual(
+    partialReply.pi.writes.filter((f) => f.type === "set_thinking_level").map((f) => f.level),
+    ["max"],
+  );
 });
 
 test("extension dialogs emit permission/question frames and cancel on run end if unanswered; notify is shown as a delta", async () => {

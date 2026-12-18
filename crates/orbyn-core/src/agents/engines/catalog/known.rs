@@ -331,12 +331,12 @@ impl KnownEngine {
     }
 }
 
+/// True for the Antigravity CLI executable (`agy` or managed `antigravity`),
+/// false for the standalone `agy_acp_server` binary.
 pub(crate) fn is_agy_cli(program: &str) -> bool {
-    let base = program
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(program)
-        .to_ascii_lowercase();
+    let program = program.trim();
+    let base = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let base = base.to_ascii_lowercase();
     let stem = base
         .strip_suffix(".exe")
         .or_else(|| base.strip_suffix(".cmd"))
