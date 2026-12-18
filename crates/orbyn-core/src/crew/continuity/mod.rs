@@ -27,6 +27,7 @@ use crate::crew::guard::find_secret;
 use crate::error::{CoreError, Result};
 use crate::util::{now, parse_time, unix_now};
 
+mod restart;
 mod worker;
 
 #[cfg(test)]
@@ -491,6 +492,17 @@ impl Core {
         });
 
         if let ResumeDecision::UseAuthorizedFallback { ref target, .. } = decision {
+            let route = self.recovery_route_for(&target.provider);
+            let checkpoint_id = self.latest_paused_checkpoint(&ctx.project_id, &bot_id);
+            let recovery = json!({
+                "recoveryRoute": {
+                    "owner": route.owner.as_str(),
+                    "version": route.version,
+                    "manual": route.manual,
+                    "auto": route.auto,
+                },
+                "checkpointId": checkpoint_id,
+            });
             self.store.record_authorized_fallback_audit(
                 &ctx.project_id,
                 &bot_id,
@@ -498,9 +510,42 @@ impl Core {
                 ctx.run_id.clone(),
                 target,
                 ctx.interruption_reason,
+                Some(&recovery),
             )?;
         }
 
         Ok(decision)
+    }
+
+    /// Effective compaction route of a provider candidate; unknown drivers fail closed.
+    pub(crate) fn recovery_route_for(
+        &self,
+        provider: &str,
+    ) -> crate::agents::context_recovery::CompactionRoute {
+        match self.engines.driver(provider) {
+            Ok(driver) => {
+                crate::agents::context_recovery::route_for(&self.store, provider, driver.as_ref())
+            }
+            Err(_) => crate::agents::context_recovery::CompactionRoute::unsupported(),
+        }
+    }
+
+    /// Newest PausedForOwner checkpoint for a bot, preserved across an authorized fallback.
+    /// `list_crew_worker_checkpoints` is newest-first (`ORDER BY updated_at DESC, id DESC`); pick
+    /// the maximum explicitly as well so a future ordering change cannot mislabel the audit.
+    fn latest_paused_checkpoint(&self, project_id: &str, bot_id: &str) -> Option<String> {
+        self.store
+            .list_crew_worker_checkpoints(project_id)
+            .ok()?
+            .into_iter()
+            .filter(|checkpoint| {
+                checkpoint.bot_id.eq_ignore_ascii_case(bot_id)
+                    && checkpoint.status == CheckpointStatus::PausedForOwner
+            })
+            .max_by(|left, right| {
+                (left.updated_at.as_str(), left.id.as_str())
+                    .cmp(&(right.updated_at.as_str(), right.id.as_str()))
+            })
+            .map(|checkpoint| checkpoint.id)
     }
 }

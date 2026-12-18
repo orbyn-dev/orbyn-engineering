@@ -469,7 +469,13 @@ impl RunManager {
         {
             tracing::warn!(%error, "could not attach the delegated work status");
         }
-        super::super::context_sources::record_for_run(
+        let previous_injection = self
+            .store
+            .latest_custom_event(Some(&thread.id), "context.injection", None)
+            .ok()
+            .flatten()
+            .map(|(_, value)| value);
+        let context_record = super::super::context_sources::record_for_run(
             &self.store,
             &scope.run_id,
             &super::super::context_sources::Injection {
@@ -488,6 +494,32 @@ impl RunManager {
                 explicit_skills,
             },
         )?;
+        // Slice 2 native reconciliation: after a compaction episode, the next run records which
+        // required sources it re-sent (or names the ones it honestly could not re-resolve).
+        if context_record
+            .get("after_compaction")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        {
+            let route = match self.engines.driver(&thread.engine) {
+                Ok(driver) => crate::agents::context_recovery::route_for(
+                    &self.store,
+                    &thread.engine,
+                    driver.as_ref(),
+                ),
+                Err(_) => crate::agents::context_recovery::CompactionRoute::unsupported(),
+            };
+            if let Err(error) = crate::agents::context_recovery::record_native_reconciliation(
+                &self.store,
+                thread,
+                &scope.run_id,
+                &route,
+                &context_record,
+                previous_injection.as_ref(),
+            ) {
+                tracing::warn!(%error, "could not record the native compaction reconciliation");
+            }
+        }
         // Capture the resolved model now, so a later usage event is attributed to what actually
         // ran rather than the thread's model at read time.
         if let Err(error) = self.store.record_run_usage_context(
