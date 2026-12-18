@@ -82,15 +82,6 @@ export function priorityDisplays(engine: EngineStatus): { title: string; kind: s
   return { title: engine.name, kind: engine.tier === "terminal" ? "Terminal" : "External service" };
 }
 
-/** A two-letter mark like the frames: DSH, AG, CX, CC, PI, OC, AC. */
-export function providerInitials(engine: Pick<EngineStatus, "id" | "name" | "instance_of">): string {
-  const family = familyOf(engine);
-  const marks: Record<string, string> = { deepseek: "DSH", antigravity: "AG", codex: "CX", claude: "CC", pi: "PI", opencode: "OC", gemini: "GM", cursor: "CU" };
-  if (marks[family]) return marks[family];
-  const letters = (engine.name.match(/[A-Za-z0-9]/g) ?? []).slice(0, 2).join("").toUpperCase();
-  return letters || "AC";
-}
-
 export function shortenHome(path: string): string {
   return path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
 }
@@ -123,8 +114,8 @@ export function formatMoney(value: number, currency: string | null): string {
   return `${symbol}${value.toFixed(4)}`;
 }
 
-/** The default model and its advertised reasoning default for the index and account rows. */
-export function defaultModelSummary(engine: EngineStatus, models: EngineModels | null): { main: string; small: string } {
+/** The default model and its reasoning default for the index and account rows. */
+export function defaultModelSummary(_engine: EngineStatus, models: EngineModels | null): { main: string; small: string } {
   if (!models) return { main: "—", small: "Models not read yet" };
   const list = models.models;
   const chosen = list.find((model) => model.is_default) ?? list[0];
@@ -132,9 +123,8 @@ export function defaultModelSummary(engine: EngineStatus, models: EngineModels |
   if (models.fallback) return { main: chosen.label, small: "Default only · unverified" };
   const option = effortOption(chosen);
   const value = option?.values.find((entry) => entry.default) ?? null;
-  if (!option || !value) return { main: chosen.label, small: "No advertised effort" };
-  const effort = `${option.label} ${value.label}`;
-  return { main: chosen.label, small: familyOf(engine) === "codex" ? `${effort} (advertised)` : effort };
+  if (!option || !value) return { main: chosen.label, small: "" };
+  return { main: chosen.label, small: `${option.label} ${value.label}` };
 }
 
 export function authText(engine: EngineStatus | null, record: ReadinessRecord | null): string {
@@ -367,7 +357,7 @@ export function readinessStatus(record: ReadinessRecord | null, options: {
     return { label: "Unknown", tone: "muted" };
   }
   if (!first) return { label: "Ready", tone: "good" };
-  if (sessionUnverified(record)) return { label: "Ready · session unverified", tone: "good", failing, failingNote: "not verified yet" };
+  if (sessionUnverified(record)) return { label: "Ready", tone: "good", failing, failingNote: "not verified yet" };
   const failed = readinessStagePlan(record).filter((entry) => entry.status === "failed");
   const firstStatus = stage?.status ?? "unknown";
   if (firstStatus === "failed" && (first === "runtime_installed" || first === "runtime_reachable")) {
@@ -375,9 +365,9 @@ export function readinessStatus(record: ReadinessRecord | null, options: {
   }
   if (failed.length === 0 && first === "session_startable") {
     const earlier = readinessStagePlan(record).slice(0, 4).every((entry) => entry.status === "ready");
-    if (earlier) return { label: "Ready · session unverified", tone: "good", failing, failingNote: "not verified yet" };
+    if (earlier) return { label: "Ready", tone: "good", failing, failingNote: "not verified yet" };
   }
-  return { label: "Installed · not usable", tone: "wait", ...(failing ? { failing } : {}) };
+  return { label: first === "authenticated" ? "Sign in required" : "Not ready", tone: "wait", ...(failing ? { failing } : {}) };
 }
 
 /** Actions shown at the first failing step. Sign in is dropped where the adapter has no login; Locate stays for external adapters. */
@@ -402,7 +392,6 @@ export function displayedActions(record: ReadinessRecord | null, engine: EngineS
 
 export const SETUP_STEPS: readonly ReadinessStep[] = ["runtime_installed", "runtime_reachable", "authenticated"];
 export type SetupAction = "sign_in" | "locate_executable" | "repair";
-export const SETUP_ACTION_LABEL: Record<SetupAction, string> = { sign_in: "Sign in", locate_executable: "Locate executable", repair: "Repair Orbyn" };
 
 /** A provider whose first failing readiness step is install/executable/sign-in can be finished elsewhere and recovered by Recheck. */
 export function setupFailure(record: ReadinessRecord | null, engine: EngineStatus | null, limited: boolean): { step: ReadinessStep; action: SetupAction | null } | null {

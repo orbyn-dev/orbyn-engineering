@@ -14,6 +14,32 @@ use orbyn_contracts::SkillSelectionBasis;
 
 use crate::tools::skills_index::{DiscoverySkill, IndexedSkill, SkillFileDigest, SkillOrigin};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SkillReadinessStatus {
+    #[default]
+    Ready,
+    MissingMandatoryAsset,
+    RuntimeMissing,
+    PartialOptional,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SkillReadiness {
+    pub status: SkillReadinessStatus,
+    pub missing_assets: Vec<String>,
+    pub missing_runtimes: Vec<String>,
+    pub optional_diagnostics_count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunReadinessSummary {
+    pub total: usize,
+    pub ready: usize,
+    pub missing_mandatory_asset: usize,
+    pub runtime_missing: usize,
+    pub partial_optional: usize,
+}
+
 /// A skill resolved to source, path and content at assignment time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinnedSkill {
@@ -28,6 +54,7 @@ pub struct PinnedSkill {
     pub body_digest: String,
     pub body_bytes: u64,
     pub referenced_files: Vec<SkillFileDigest>,
+    pub readiness: SkillReadiness,
 }
 
 impl PinnedSkill {
@@ -43,6 +70,7 @@ impl PinnedSkill {
             body_digest: entry.body_digest.clone(),
             body_bytes: entry.body_bytes,
             referenced_files: entry.referenced_files.clone(),
+            readiness: SkillReadiness::default(),
         }
     }
 
@@ -155,6 +183,22 @@ impl RunSkills {
     /// Whether the inventory this pin was resolved from was complete.
     pub fn complete(&self) -> bool {
         self.complete
+    }
+
+    pub fn readiness_summary(&self) -> RunReadinessSummary {
+        let mut s = RunReadinessSummary {
+            total: self.skills.len(),
+            ..Default::default()
+        };
+        for skill in self.skills.values() {
+            match skill.readiness.status {
+                SkillReadinessStatus::Ready => s.ready += 1,
+                SkillReadinessStatus::MissingMandatoryAsset => s.missing_mandatory_asset += 1,
+                SkillReadinessStatus::RuntimeMissing => s.runtime_missing += 1,
+                SkillReadinessStatus::PartialOptional => s.partial_optional += 1,
+            }
+        }
+        s
     }
 }
 

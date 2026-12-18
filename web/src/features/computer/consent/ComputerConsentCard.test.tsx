@@ -43,17 +43,19 @@ describe("ComputerConsentCard", () => {
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
 
-  it("renders app identity, 64x64 data:image icon, redacted action preview, and scope note", () => {
+  it("renders app identity, 64x64 data:image icon, bundle tooltip, and redacted action preview", () => {
     const { container } = render(<ComputerConsentCard approval={baseApproval} />);
 
     expect(screen.getByText("Needs you · Computer Use")).toBeVisible();
-    expect(screen.getByText("Waiting for approval")).toBeVisible();
-    expect(screen.getByText("Figma")).toBeVisible();
-    expect(screen.getByText("com.figma.Desktop")).toBeVisible();
+    expect(screen.queryByText("Waiting for approval")).toBeNull();
+    const appName = screen.getByText("Figma");
+    expect(appName).toBeVisible();
+    expect(appName).toHaveAttribute("title", "com.figma.Desktop");
+    expect(screen.queryByText("com.figma.Desktop")).toBeNull();
     expect(screen.getByText("desktop.click · Export button")).toBeVisible();
     expect(
-      screen.getByText("Protected password managers and system keychains stay blocked."),
-    ).toBeVisible();
+      screen.queryByText("Protected password managers and system keychains stay blocked."),
+    ).toBeNull();
 
     const img = container.querySelector("img");
     expect(img).not.toBeNull();
@@ -109,8 +111,9 @@ describe("ComputerConsentCard", () => {
       />,
     );
 
-    expect(await screen.findByText("Figma Desktop")).toBeVisible();
-    expect(screen.getByText("com.figma.Desktop")).toBeVisible();
+    const appName = await screen.findByText("Figma Desktop");
+    expect(appName).toBeVisible();
+    expect(appName).toHaveAttribute("title", "com.figma.Desktop");
     await waitFor(() => expect(container.querySelector("img")).toHaveAttribute("src", FIGMA_DATA_URL));
   });
 
@@ -324,8 +327,9 @@ describe("ComputerConsentCard", () => {
       />,
     );
 
-    expect(screen.getByText("Safari")).toBeVisible();
-    expect(screen.getByText("com.apple.Safari")).toBeVisible();
+    const safari = screen.getByText("Safari");
+    expect(safari).toBeVisible();
+    expect(safari).toHaveAttribute("title", "com.apple.Safari");
     expect(capturedSignal).toBeDefined();
     expect(capturedSignal?.aborted).toBe(false);
     unmount();

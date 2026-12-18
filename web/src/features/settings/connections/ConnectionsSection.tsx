@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { EngineStatus } from "../../../api/types";
 import type { AccountSyncView } from "../../../generated/AccountSyncView";
 import { checkConnectionNow, useConnection } from "../../../product/state/connection";
@@ -175,6 +176,14 @@ export function ConnectionsView({
   onRetryService,
 }: ConnectionsViewProps) {
   const view = initialView;
+  const detailsRef = useRef<HTMLDetailsElement | null>(null);
+  useEffect(() => {
+    const el = detailsRef.current;
+    if (!el) return;
+    const onReveal = () => { el.open = true; };
+    el.addEventListener("reveal-setting", onReveal);
+    return () => el.removeEventListener("reveal-setting", onReveal);
+  }, []);
   const serviceStatus: ConnectionPillState = offline ? "disconnected" : serviceDown ? "unavailable" : "connected";
   const serviceDescription = offline
     ? "Offline — waiting for network connection."
@@ -250,59 +259,62 @@ export function ConnectionsView({
             ) : null}
           </SettingGroup>
 
-          <section className="setting-group" aria-labelledby="connections-engine-hosts">
-            <h2 id="connections-engine-hosts" tabIndex={-1}>{settingsLabel("connections-engine-hosts")}</h2>
-            {hosts === null ? (
-              <p className="conn-empty">No engine hosts reported by this service.</p>
-            ) : hosts.length === 0 ? (
-              <p className="conn-empty">No engine hosts active.</p>
-            ) : (
-              <div className="set-tbl conn-tbl" role="table" aria-label="Engine hosts">
-                <div role="row" className="set-tr h conn-row">
-                  <span role="columnheader">Host</span>
-                  <span role="columnheader">Status</span>
-                </div>
-                {hosts.map((row) => (
-                  <div key={row.id} role="row" className="set-tr conn-row">
-                    <span role="cell" className="conn-row-meta">
-                      <span className="conn-row-title">{row.name}</span>
-                      {row.state === "not_started" ? null : <span className="conn-row-sub">{listLine(row)}</span>}
-                    </span>
-                    <span role="cell">
-                      <StatusPill status={hostConnectionStatus(row)} />
-                    </span>
+          <details ref={detailsRef} className="conn-disclosure">
+            <summary>Provider &amp; host details</summary>
+            <section className="setting-group" aria-labelledby="connections-engine-hosts">
+              <h2 id="connections-engine-hosts" tabIndex={-1}>{settingsLabel("connections-engine-hosts")}</h2>
+              {hosts === null ? (
+                <p className="conn-empty">No engine hosts reported by this service.</p>
+              ) : hosts.length === 0 ? (
+                <p className="conn-empty">No engine hosts active.</p>
+              ) : (
+                <div className="set-tbl conn-tbl" role="table" aria-label="Engine hosts">
+                  <div role="row" className="set-tr h conn-row">
+                    <span role="columnheader">Host</span>
+                    <span role="columnheader">Status</span>
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
+                  {hosts.map((row) => (
+                    <div key={row.id} role="row" className="set-tr conn-row">
+                      <span role="cell" className="conn-row-meta">
+                        <span className="conn-row-title">{row.name}</span>
+                        {row.state === "not_started" ? null : <span className="conn-row-sub">{listLine(row)}</span>}
+                      </span>
+                      <span role="cell">
+                        <StatusPill status={hostConnectionStatus(row)} />
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
 
-          <section className="setting-group" aria-labelledby="connections-installed-providers">
-            <h2 id="connections-installed-providers" tabIndex={-1}>{settingsLabel("connections-installed-providers")}</h2>
-            {engines === null ? (
-              <p className="conn-empty">Loading installed providers…</p>
-            ) : engines.length === 0 ? (
-              <p className="conn-empty">No providers detected on this computer.</p>
-            ) : (
-              <div className="set-tbl conn-tbl" role="table" aria-label="Installed providers">
-                <div role="row" className="set-tr h conn-row">
-                  <span role="columnheader">Provider</span>
-                  <span role="columnheader">Status</span>
-                </div>
-                {engines.map((engine) => (
-                  <div key={engine.id} role="row" className="set-tr conn-row">
-                    <span role="cell" className="conn-row-meta">
-                      <span className="conn-row-title">{engine.name}</span>
-                      <span className="conn-row-sub">{providerDescription(engine)}</span>
-                    </span>
-                    <span role="cell">
-                      <StatusPill status={providerConnectionStatus(engine)} />
-                    </span>
+            <section className="setting-group" aria-labelledby="connections-installed-providers">
+              <h2 id="connections-installed-providers" tabIndex={-1}>{settingsLabel("connections-installed-providers")}</h2>
+              {engines === null ? (
+                <p className="conn-empty">Loading installed providers…</p>
+              ) : engines.length === 0 ? (
+                <p className="conn-empty">No providers detected on this computer.</p>
+              ) : (
+                <div className="set-tbl conn-tbl" role="table" aria-label="Installed providers">
+                  <div role="row" className="set-tr h conn-row">
+                    <span role="columnheader">Provider</span>
+                    <span role="columnheader">Status</span>
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
+                  {engines.map((engine) => (
+                    <div key={engine.id} role="row" className="set-tr conn-row">
+                      <span role="cell" className="conn-row-meta">
+                        <span className="conn-row-title">{engine.name}</span>
+                        <span className="conn-row-sub">{providerDescription(engine)}</span>
+                      </span>
+                      <span role="cell">
+                        <StatusPill status={providerConnectionStatus(engine)} />
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </details>
         </>
       ) : (
         <>

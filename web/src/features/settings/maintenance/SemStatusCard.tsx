@@ -1,4 +1,4 @@
-import { SemStatusPanel } from "../../plugins";
+import { SemStatusPanel, usePluginsStore } from "../../plugins";
 import { semStatus } from "../api";
 import { settingsLabel } from "../settingsSearch";
 import "./semStatus.css";
@@ -9,10 +9,15 @@ import "./semStatus.css";
  * `settings/api` `semStatus` binding.
  */
 export function SemStatusCard() {
+  const descriptor = usePluginsStore(
+    (state) => state.overview?.plugins.find((plugin) => plugin.id === "sem") ?? null,
+  );
+
   return (
     <SemStatusPanel
       id="maintenance-sem-status"
       title={settingsLabel("maintenance-sem-status")}
+      descriptor={descriptor}
       readStatus={semStatus}
     />
   );

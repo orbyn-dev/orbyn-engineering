@@ -42,7 +42,6 @@ import { composerMarkup } from "./input/composerMarkup";
 import { handleComposerPaste } from "./input/composerPaste";
 import { useComposerDrop } from "./input/useComposerDrop";
 import { ComposerBannersStack } from "./view/ComposerBannersStack";
-import { ContextUsageStrip } from "./view/ContextUsageStrip";
 import { ComposerBoxShelf } from "./view/ComposerBoxShelf";
 import { useComposerControls } from "./view/useComposerControls";
 import { useComposerSend } from "./view/useComposerSend";
@@ -273,7 +272,6 @@ export function Composer({
             onDeleteStash={dropStash}
             onCloseStash={() => setStashOpen(false)}
           />
-          <ContextUsageStrip threadId={thread.id} />
           <div className="composer-box" {...boxProps}>
             <SuggestionPopover
               listboxId={suggestions.suggestId}
@@ -338,6 +336,9 @@ export function Composer({
               stashes={stashes}
               stashOpen={stashOpen}
               narrowBar={controls.narrowBar}
+              foldCrew={controls.foldCrew}
+              showOverflow={controls.showOverflow}
+              overflowOpen={controls.overflow !== null}
               contextMeter={contextMeter}
               showContext={showContext}
               access={controls.access}

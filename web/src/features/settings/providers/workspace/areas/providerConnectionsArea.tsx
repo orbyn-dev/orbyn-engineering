@@ -16,7 +16,7 @@ import { ClaudeSignInPanel } from "../../claude/ClaudeSignInPanel";
 import { CodexCard } from "../../codex/CodexCard";
 import { KeyStorageRow } from "../../../engineHost/KeyStorage";
 import { useProvidersInUse } from "../../ProviderTable";
-import { Callout, Facts, Mark, SummaryStrip, TonePill } from "../providerReadinessUi";
+import { Callout, Mark, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { defaultModelSummary, familyOf, formatProbeTime, shortenHome, useInstanceBinding, useInstanceSecretKeys } from "../providerWorkspaceData";
 import type { ProviderInstanceRecord } from "../../providerInstanceData";
 import type { InstanceStore } from "../../ProviderInstances";
@@ -75,8 +75,7 @@ function addMethods(family: string): { label: string; kind: "signin" | "account"
 
 /** Changing an endpoint never moves a stored credential silently; the instance editor asks for explicit binding. */
 /** Changing an endpoint never moves a stored credential silently; the service keeps the binding and asks for explicit rebind. */
-function EndpointBinding({ account, endpointKey, binding, loading, error, covers, onEdit, onRebind, rebinding }: {
-  account: EngineStatus;
+function EndpointBinding({ endpointKey, binding, loading, error, covers, onEdit, onRebind, rebinding }: {
   endpointKey: string;
   binding: ReturnType<typeof useInstanceBinding>;
   loading: boolean;
@@ -89,47 +88,34 @@ function EndpointBinding({ account, endpointKey, binding, loading, error, covers
   let host = endpointKey;
   try { host = new URL(endpointKey).host; } catch { /* keep the entered text */ }
   const saved = binding.data?.saved_credential_aliases ?? [];
-  if (!endpointKey && saved.length === 0) return null;
-  const boundHost = binding.data?.host ?? binding.data?.endpoint ?? "the provider default endpoint";
   const bound = binding.data?.bound === true;
-  const title = loading
-    ? "Credential binding"
-    : saved.length === 0
-      ? "No stored credential to bind"
-      : bound && covers
-        ? "Credential bound to this endpoint"
-        : "Credential is not bound to this endpoint";
-  const tone = saved.length > 0 && !loading && !(bound && covers) ? "alert" as const : "warn" as const;
+  const unbound = saved.length > 0 && !loading && !(bound && covers);
+  if (!error && !unbound) return null;
+  const boundHost = binding.data?.host ?? binding.data?.endpoint ?? "the provider default endpoint";
+  const title = error ? "Credential binding" : "Credential is not bound to this endpoint";
   return (
     <Callout
       title={title}
-      tone={tone}
+      tone={unbound ? "alert" : "warn"}
       actions={<>
-        {saved.length > 0 && !loading && !(bound && covers) ? (
+        {unbound ? (
           <NativeButton size="sm" variant="primary" busy={rebinding} onClick={onRebind}>Rebind saved credentials</NativeButton>
         ) : null}
-        <NativeButton size="sm" variant={saved.length > 0 && !(bound && covers) ? "secondary" : "primary"} onClick={onEdit}>Change endpoint</NativeButton>
+        <NativeButton size="sm" variant={unbound ? "secondary" : "primary"} onClick={onEdit}>Change endpoint</NativeButton>
       </>}
     >
       <p>
-        {loading
-          ? "Reading the saved endpoint binding…"
-          : error
-            ? `The endpoint binding could not be read: ${error}`
-            : saved.length === 0
-              ? `No credential is stored in Orbyn for this account. Changing the endpoint changes the URL only; ${account.name} keeps its own login.`
-              : bound && covers
-                ? `${saved.join(", ")} is bound to ${boundHost}. Changing the endpoint does not move the credential: Orbyn asks you to bind it explicitly, and the service withholds a saved credential that is not bound to the current endpoint.`
-                : `${saved.join(", ")} is stored for this account but is not bound to ${host || "the current endpoint"} (bound: ${boundHost}). The service withholds it and refuses a connection test until every saved credential is rebound explicitly.`}
+        {error
+          ? `The endpoint binding could not be read: ${error}`
+          : `${saved.join(", ")} is stored for this account but is not bound to ${host || "the current endpoint"} (bound: ${boundHost}). The service withholds it and refuses a connection test until every saved credential is rebound explicitly.`}
       </p>
     </Callout>
   );
 }
 
 
-function AccountRow({ account, base, instance, store, onEdit, inUse }: {
+function AccountRow({ account, instance, store, onEdit, inUse }: {
   account: EngineStatus;
-  base: EngineStatus;
   instance: ProviderInstanceRecord | null;
   store: InstanceStore;
   onEdit(): void;
@@ -163,17 +149,20 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
       : account.auth === "not_applicable"
         ? { tone: "muted" as const, label: "Sign-in not required" }
         : { tone: "wait" as const, label: "Sign-in unknown" };
-  const credential = keys.loading
-    ? "Checking keychain…"
-    : !keys.available
-      ? "Secret store unavailable"
-      : keys.keys.length > 0
-        ? `Orbyn secret store · ${keys.keys.join(", ")}`
-        : account.auth === "logged_in"
-          ? "Provider’s own login; Orbyn stores no credential"
-          : "No credential stored in Orbyn";
-  const endpoint = instance?.server_url ?? instance?.base_url ?? account.endpoint_origin ?? "Provider default";
-  const orgProject = instance?.gcp_project ?? (instance?.projects?.length ? instance.projects.join(", ") : "—");
+  const storedCredential = !instance
+    ? null
+    : keys.loading
+      ? "Checking keychain…"
+      : !keys.available
+        ? "Secret store unavailable"
+        : keys.keys.length > 0
+          ? `Orbyn secret store · ${keys.keys.join(", ")}`
+          : null;
+  const customEndpoint = instance?.server_url ?? instance?.base_url ?? account.endpoint_origin ?? null;
+  const defaultModelText = summary && summary.main !== "—"
+    ? (summary.small ? `${summary.main} · ${summary.small}` : summary.main)
+    : null;
+  const orgProject = instance?.gcp_project ?? (instance?.projects?.length ? instance.projects.join(", ") : null);
   const savedAliases = binding.data?.saved_credential_aliases ?? [];
   const bindingLoading = Boolean(instance) && binding.status === "loading" && !binding.data;
   const bindingError = binding.error?.message ?? null;
@@ -189,12 +178,18 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
       : bindingError
         ? "Binding unavailable"
         : savedAliases.length === 0
-          ? "No credential to bind"
+          ? null
           : binding.data?.bound && covers
             ? `Bound to ${binding.data.host ?? binding.data.endpoint ?? "current endpoint"} · ${binding.data.credential_aliases.join(", ")}`
             : binding.data?.bound
               ? `Needs rebind · saved ${savedAliases.join(", ")}`
               : `Unbound · ${savedAliases.join(", ")} withheld`;
+  const instanceMeta = [
+    orgProject,
+    storedCredential,
+    bindingFact,
+    instance?.program ? shortenHome(instance.program) : null,
+  ].filter((item): item is string => Boolean(item));
   const runTest = async () => {
     if (!instance) return;
     setTesting(true);
@@ -234,8 +229,9 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
         <Mark engine={account} />
         <div className="pw-account-title">
           <h4>{title}</h4>
-          <small>{instance ? "Named account" : base.name + " account"}</small>
           {account.auth === "logged_in" && account.account ? <small>Signed in as {account.account}</small> : null}
+          {customEndpoint ? <small>{customEndpoint}</small> : null}
+          {defaultModelText ? <small>{defaultModelText}</small> : null}
         </div>
         <TonePill tone={pill.tone} label={pill.label} />
         <span className="pw-grow" />
@@ -253,16 +249,11 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
           </>
         ) : null}
       </div>
-      <Facts items={[
-        ["Masked alias", account.account ?? "—"],
-        ["Backend", backendOf(account, instance)],
-        ["Endpoint", endpoint],
-        ["Organization / project", orgProject],
-        ["Credential", credential],
-        ...(bindingFact ? [["Binding", bindingFact] as const] : []),
-        ["Default model", summary ? `${summary.main} · ${summary.small}` : "—"],
-        ...(instance ? [["Program", instance.program ? shortenHome(instance.program) : "Default",] as const] : []),
-      ]} />
+      {instanceMeta.length > 0 ? (
+        <div className="pw-account-meta">
+          {instanceMeta.map((item) => <span key={item}>{item}</span>)}
+        </div>
+      ) : null}
       {runningReason ? <p className="pw-muted">{runningReason}</p> : null}
       {instance ? (
         <div className="pw-row-actions">
@@ -279,13 +270,12 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
               {testResult.ok ? "Passed" : "Failed"} · {testResult.stage} · {formatProbeTime(testResult.checked_at)} · {testResult.message} No prompt or paid model traffic was sent.
             </span>
           ) : (
-            <span className="pw-muted">Sends one empty GET and the shared readiness probe; no credential, prompt or paid model traffic.</span>
+            <span className="pw-muted">Read-only check; no prompts or paid traffic.</span>
           )}
         </div>
       ) : null}
       {instance ? (
         <EndpointBinding
-          account={account}
           endpointKey={endpointKey}
           binding={binding}
           loading={bindingLoading}
@@ -317,12 +307,21 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
   );
 }
 
-function SignInSection({ engine, onRecheck, focusToken, focusRef, onAddProvider }: {
+function showsSignInCommand(engine: EngineStatus): boolean {
+  const signedOut = engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out";
+  return Boolean(engine.sign_in_command) && (signedOut || (engine.tier === "acp" && engine.auth === "not_applicable"));
+}
+
+function hasSignInBody(engine: EngineStatus): boolean {
+  const family = familyOf(engine);
+  return showsSignInCommand(engine) || family === "claude" || family === "codex" || family === "antigravity";
+}
+
+function SignInSection({ engine, onRecheck, focusToken, focusRef }: {
   engine: EngineStatus;
   onRecheck(): void;
   focusToken: number;
   focusRef: RefObject<HTMLDivElement | null>;
-  onAddProvider(): void;
 }) {
   const family = familyOf(engine);
   useEffect(() => {
@@ -332,14 +331,14 @@ function SignInSection({ engine, onRecheck, focusToken, focusRef, onAddProvider 
     root.scrollIntoView?.({ block: "nearest" });
     root.querySelector<HTMLElement>("button, input, select, a[href], [tabindex]")?.focus();
   }, [focusToken, focusRef]);
+  const showSignInCommand = showsSignInCommand(engine);
   return (
     <div ref={focusRef} id="pw-sign-in" className="pw-signin" data-pw-signin>
       <h3 className="pw-h">Sign in and connection</h3>
       {family === "claude" ? <ClaudePathBanner /> : null}
-      {engine.sign_in_command ? (
+      {showSignInCommand && engine.sign_in_command ? (
         <div className="pw-row-actions">
           <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" />
-          <span className="pw-muted">Orbyn shows the provider’s own sign-in command and never runs it.</span>
         </div>
       ) : null}
       {family === "claude" ? (
@@ -349,43 +348,10 @@ function SignInSection({ engine, onRecheck, focusToken, focusRef, onAddProvider 
           <ClaudeRouterTokenRow engineId={engine.id} />
         </>
       ) : family === "codex" ? (
-        <>
-          <CodexCard engine={engine} onChanged={onRecheck} />
-          <Callout
-            title="Not the same as the direct API or a custom provider"
-            actions={<NativeButton size="sm" onClick={onAddProvider}>Add custom provider</NativeButton>}
-          >
-            <p>
-              Signing in with a ChatGPT account, sending an API key and configuring a custom provider are separate choices.
-              A custom provider is a separate OpenAI-compatible endpoint, not an account login; its backend and accounting stay its own.
-            </p>
-          </Callout>
-        </>
+        <CodexCard engine={engine} onChanged={onRecheck} />
       ) : family === "antigravity" ? (
         <AntigravityCard instanceId={engine.instance_of ? engine.id : undefined} onRefresh={onRecheck} />
-      ) : family === "opencode" ? (
-        <Callout title="OpenCode keeps its own sessions">
-          <p>
-            A native OpenCode login is held by OpenCode; Orbyn stores no credential for it. Compatible-endpoint accounts keep
-            their own secret keys in the account editor and never share them with another account. Changing an endpoint asks
-            for explicit binding before a stored key can be used there.
-          </p>
-        </Callout>
-      ) : family === "deepseek" ? (
-        <Callout title="DeepSeek Harness signs in through its own runtime">
-          <p>
-            Orbyn runs the bundled runtime with an Orbyn-owned ACP profile and stores no DeepSeek credential in public settings.
-            An external dsh on PATH, a saved path override or another app installation is ignored and never invoked.
-          </p>
-        </Callout>
-      ) : (
-        <Callout title="Sign-in stays with the provider">
-          <p>
-            Orbyn shows {engine.name}’s sign-in state and never stores its credential or runs its sign-in command unless you copy it.
-            A named account can add its own endpoint and secret keys.
-          </p>
-        </Callout>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -393,7 +359,7 @@ function SignInSection({ engine, onRecheck, focusToken, focusRef, onAddProvider 
 export function ConnectionsArea(props: ConnectionsAreaProps) {
   const {
     engine, engines, instances, store, limited, offline, focusSignInToken, onRecheck, onEditInstance, onAddAccount,
-    onAddProvider, onOpenShared, onOpenStates,
+    onAddProvider,
   } = props;
   const family = familyOf(engine);
   const signInRef = useRef<HTMLDivElement | null>(null);
@@ -402,7 +368,8 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
   const showBase = instanceEngines.length === 0 || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
   const accountEngines = [...(showBase ? [engine] : []), ...instanceEngines];
-  const methods = limited ? [] : addMethods(family);
+  const hasSignIn = hasSignInBody(engine);
+  const methods = limited ? [] : addMethods(family).filter((method) => method.kind !== "signin" || hasSignIn);
   const focusSignIn = () => setLocalFocus((value) => value + 1);
   return (
     <div className="pw-connections">
@@ -439,7 +406,6 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
           <AccountRow
             key={account.id}
             account={account}
-            base={engine}
             instance={instance}
             store={store}
             onEdit={() => onEditInstance(account.id)}
@@ -449,13 +415,14 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
       })}
       {limited ? null : (
         <>
-          <SignInSection
-            engine={engine}
-            onRecheck={onRecheck}
-            focusToken={focusSignInToken + localFocus}
-            focusRef={signInRef}
-            onAddProvider={onAddProvider}
-          />
+          {hasSignIn ? (
+            <SignInSection
+              engine={engine}
+              onRecheck={onRecheck}
+              focusToken={focusSignInToken + localFocus}
+              focusRef={signInRef}
+            />
+          ) : null}
           {family === "deepseek" ? (
             <p className="pw-muted">Dynamic DSH_PERMISSION_MODE per run · zero keys stored in Orbyn.</p>
           ) : (
@@ -488,18 +455,6 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
           ) : null}
         </>
       )}
-      <Callout
-        title="Not the same as the direct API"
-        actions={<>
-          <NativeButton size="sm" onClick={onOpenShared}>Shared readiness record</NativeButton>
-          <NativeButton size="sm" onClick={onOpenStates}>Readiness states</NativeButton>
-        </>}
-      >
-        <p>
-          An OpenCode session on a compatible endpoint is distinct from using that provider’s API directly, and a DeepSeek Harness
-          session on a third-party model is distinct from the DeepSeek API. Each keeps its own backend, accounting and controls.
-        </p>
-      </Callout>
     </div>
   );
 }

@@ -53,7 +53,13 @@ async fn plugins_overview_and_toggle_preserve_voice_decoupling() {
         "devices",
         "labs",
     ] {
-        assert!(plugins.iter().any(|p| p["id"] == id), "missing plugin {id}");
+        let plugin = plugins
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap_or_else(|| panic!("missing plugin {id}"));
+        assert_eq!(plugin["settings_route"], format!("#/plugins/{id}"));
+        assert!(plugin.get("kernel_plugin_id").is_none());
+        assert!(plugin.get("availability").is_none());
     }
     assert_eq!(overview["computer_use"]["enabled"], false);
     assert_eq!(overview["computer_use"]["mode"], "off");

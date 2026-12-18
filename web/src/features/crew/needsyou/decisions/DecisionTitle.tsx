@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import { useNow } from "../../../../lib/useNow";
 import type { NeedsItem } from "../model";
 
@@ -8,7 +9,7 @@ export function DecisionTitle({ item, children }: { item: NeedsItem; children: R
   const age = item.since === null || !Number.isFinite(item.since) ? null : Math.max(0, Math.floor((now - item.since) / 60_000));
   const primary = item.actions.find((action) => action.primary) ?? item.actions[0];
   return <details className="ny-preview">
-    <summary>{children}</summary>
+    <summary><ChevronRight size={14} className="ny-preview-chevron" aria-hidden="true" />{children}</summary>
     <div className="ny-m">
       {item.since !== null && age !== null ? <time dateTime={new Date(item.since).toISOString()}>
         {age < 1 ? "Just now" : age < 60 ? `${age} min ago` : new Date(item.since).toLocaleString()}

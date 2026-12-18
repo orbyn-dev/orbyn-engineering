@@ -1,5 +1,5 @@
 import { Logo } from "../../../product/ui/Logo";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Project } from "../../../api/types";
 import { SkillsNotice } from "../SkillsNotice";
 import { StarterPrompts } from "../../../product/ui/StarterPrompts";
@@ -72,7 +72,10 @@ export function DraftHero({
       <SkillsNotice />
       {(project || pending) && !prompt && !naming ? (
         <details className="draft-ideas">
-          <summary>Suggestions</summary>
+          <summary>
+            <ChevronRight size={14} strokeWidth={1.75} className="draft-ideas-chevron" aria-hidden />
+            Suggestions
+          </summary>
           <StarterPrompts onSelect={onSuggestion} />
         </details>
       ) : null}

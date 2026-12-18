@@ -10,6 +10,7 @@ use super::require_non_empty_id;
 use crate::app::Core;
 use crate::crew::bot_drain::HelperModelOverride;
 use crate::crew::channel_router::bot_matches_identifier;
+use crate::crew::channel_runner::wake_observation::WakeEdge;
 use crate::crew::goal::CrewGoalStore;
 use crate::error::{CoreError, Result};
 
@@ -51,8 +52,12 @@ impl Core {
                 self.runs.ensure_crew_bound(self);
                 self.note_crew_human_message(thread_id);
                 self.kick_channel_drain(thread.project_id);
-                if let Err(err) = self.enqueue_for_lead(
-                    thread_id, &format!("<crew-goal-wake id=\"{goal_id}\"/>\nThe person resumed this Crew goal. Read crew_delegate(action=\"status\") and continue from its current evidence without repeating completed or active work.")
+                if let Err(err) = self.enqueue_for_lead_wake(
+                    thread_id,
+                    &format!("<crew-goal-wake id=\"{goal_id}\"/>\nThe person resumed this Crew goal. Read crew_delegate(action=\"status\") and continue from its current evidence without repeating completed or active work."),
+                    WakeEdge::HumanResume {
+                        goal: goal_id.to_owned(),
+                    },
                 ) {
                     self.store.control_crew_goal(thread_id, goal_id, "pause", None)?;
                     self.notify_goal_and_sync_plan(thread_id);

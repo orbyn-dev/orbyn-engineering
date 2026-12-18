@@ -1,5 +1,9 @@
 //! Story tests for LLM-free Crew Return Briefing (Phase 6).
 
+mod frozen;
+mod kernel;
+mod read_model;
+
 use orbyn_contracts::{
     AlwaysOnObservationKind, AttachDecisionEvidenceRequest, CheckpointStatus,
     CreateRoutineChainRequest, CrewDecisionScopeInput, DecisionEvidenceCheckKind,

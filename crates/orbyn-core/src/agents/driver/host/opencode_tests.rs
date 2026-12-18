@@ -137,3 +137,45 @@ async fn an_opencode_run_reports_the_host_usage_context_window() {
         "the usage RPC names the run's host session"
     );
 }
+
+#[test]
+fn opencode_handshake_facts_drive_and_refresh_the_compaction_route() {
+    use crate::agents::context_recovery::CompactionOwner;
+    let Some(rig) = standin_family("opencode", &[], fast()) else {
+        return;
+    };
+    let driver = opencode_driver(&rig.pool);
+    let undecided = driver.host_compaction_route();
+    assert_eq!(undecided.owner, CompactionOwner::Unsupported);
+    assert_eq!(undecided.version, "opencode-server:unknown");
+    // Another family's open must not select OpenCode's owner.
+    driver.note_opencode_handshake(
+        "claude",
+        &serde_json::json!({"supportsDisableBackgroundCompaction": true, "serverVersion": "2.3.1"}),
+    );
+    assert_eq!(
+        driver.host_compaction_route().owner,
+        CompactionOwner::Unsupported
+    );
+    driver.note_opencode_handshake(
+        "opencode",
+        &serde_json::json!({"supportsDisableBackgroundCompaction": true, "serverVersion": "2.3.1"}),
+    );
+    let hosted = driver.host_compaction_route();
+    assert_eq!(hosted.owner, CompactionOwner::HostTriggered);
+    assert_eq!(hosted.version, "opencode-server:2.3.1");
+    assert!(!hosted.auto);
+    driver.note_opencode_handshake(
+        "opencode",
+        &serde_json::json!({"supportsDisableBackgroundCompaction": false, "serverVersion": "2.2.4"}),
+    );
+    let native = driver.host_compaction_route();
+    assert_eq!(native.owner, CompactionOwner::NativeAuto);
+    assert_eq!(native.version, "opencode-server:2.2.4");
+    assert!(native.auto);
+    // A newer reply without the flag refreshes the cache instead of keeping the stale owner.
+    driver.note_opencode_handshake("opencode", &serde_json::json!({"serverVersion": "9.9.9"}));
+    let undecided = driver.host_compaction_route();
+    assert_eq!(undecided.owner, CompactionOwner::Unsupported);
+    assert_eq!(undecided.version, "opencode-server:unknown");
+}

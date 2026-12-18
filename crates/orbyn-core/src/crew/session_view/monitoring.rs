@@ -480,7 +480,12 @@ fn active_json(entry: &ActiveEntry) -> Value {
 /// Quiet/stall minute counters are ignored so a timer tick never re-delivers the same notice; a
 /// quiet→stall escalation changes the code and repeat-call escalation changes the reason.
 fn notice_key(notice: &SessionNotice) -> String {
-    let reason = if matches!(notice.code.as_str(), "stuck_quiet" | "possible_stall") {
+    // One active notice per episode: escalating repeat_calls copy (3/5/8) updates in place in the
+    // session view without a second monitoring delivery, and quiet/stall minute counts stay stable.
+    let reason = if matches!(
+        notice.code.as_str(),
+        "stuck_quiet" | "possible_stall" | "repeat_calls"
+    ) {
         ""
     } else {
         notice.reason.as_str()

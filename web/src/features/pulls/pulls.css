@@ -814,9 +814,9 @@
 .pull-summary {
   gap: 6px;
 }
-.pull-summary > b {
-  font-weight: 500;
-}
+.pull-summary-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pull-summary-header > b { font-weight: 500; }
+.pull-summary-header > .icon-btn { margin-left: auto; }
 .pull-files-card {
   gap: 0;
 }

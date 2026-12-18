@@ -1,7 +1,7 @@
 import type { UsageReport } from "../../api/types";
 import { usageTotals, type UsageDays, type UsageMetric } from "./usageModel";
-import { costByCurrency, formatClock, formatCost, formatWindow, formatCount, formatReadWindow } from "./usageReadings";
-import { ReadingTag } from "./UsageParts";
+import { costByCurrency, formatCost, formatWindow, formatCount, formatReadWindow } from "./usageReadings";
+import { ReadingTag, UsageDisclosure } from "./UsageParts";
 
 function ReadingCard({ label, value, note }: { label: string; value: string; note: string }) {
   return (
@@ -26,14 +26,13 @@ export function UsageBilling({
   only,
   now,
   nameOf,
-  onTab,
 }: {
   report: UsageReport;
   days: UsageDays;
   only: string | null;
   now: number;
   nameOf(engine: string): string;
-  onTab(tab: UsageMetric): void;
+  onTab?(tab: UsageMetric): void;
 }) {
   const engines = report.engines.filter((engine) => engine.status !== "no_history" && (!only || engine.engine === only));
   const models = engines.flatMap((engine) => engine.models);
@@ -56,23 +55,14 @@ export function UsageBilling({
         ? billedCents === 0
           ? `No reported events in the account read window (${readWindow}); a complete zero is not claimed`
           : `Partial read (${readWindow}); reported events known so far; never added to local estimates`
-        : "Provider-reported charges in this window; never added to local estimates";
-  const readSentence = read
-    ? partial
-      ? ` Account read covers ${readWindow} and does not cover the full selected window, so reported events are partial.`
-      : ` Account read covers ${readWindow}.`
-    : "";
+        : readWindow
+          ? `Account read ${readWindow}; never added to local estimates`
+          : "Provider-reported charges in this window; never added to local estimates";
   const localCost = primary?.reported ?? primary?.estimated ?? null;
   const localKind = primary?.reported !== null && primary?.reported !== undefined ? "reported" : "estimated";
 
   return (
     <div className="usage-reading">
-      <div className="usage-summary-strip">
-        <span>Account statement <b>{billed.length === 0 ? "Not connected" : partial ? "Partial read" : "Reported events"}</b></span>
-        <span>Local window <b>{selectedWindow}</b></span>
-        <span>Last refresh <b>{formatClock(report.scanned_at)}</b></span>
-      </div>
-      <p className="usage-reading-sub">Account billing is the provider’s own reported charges for the selected window. It is separate from local estimates and is never added to them.{readSentence} Organization reporting is not connected.</p>
       <div className="usage-reading-grid">
         <ReadingCard
           label="Local measured"
@@ -128,22 +118,20 @@ export function UsageBilling({
           <tr>
             <td><b>Organization reporting</b></td>
             <td>Not connected</td>
-            <td><ReadingTag tone="unavailable">Not connected</ReadingTag> Organization reporting is optional and separately authorized; not implemented. No organization total is claimed; unmatched external use and delayed data would stay in their own rows only after it is connected.</td>
+            <td><ReadingTag tone="unavailable">Not connected</ReadingTag> Optional organization billing — not connected.</td>
           </tr>
         </tbody>
       </table>
-      <div className="usage-callout usage-callout-warn">
-        <b>Never add a provider statement to local estimates</b>
-        <p>A reported charge replaces the estimate for that request only. A separate organization total is never added. Where aggregation prevents exact reconciliation, both sources are shown with a coverage warning instead of one made-up number.</p>
-      </div>
-      <div className="usage-callout">
-        <b>What is authorized</b>
-        <p>Reporting is optional and read-only and can be revoked without affecting chat. Orbyn never stores admin credentials for ordinary use and never allocates team-wide spend to a single bot. When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here.</p>
-      </div>
-      <div className="usage-reading-controls">
-        <button type="button" className="usage-tab-link" onClick={() => onTab("cost")}>Cost</button>
-        <button type="button" className="usage-tab-link" onClick={() => onTab("tokens")}>Usage overview</button>
-      </div>
+      <UsageDisclosure summary="About account billing">
+        <div className="usage-callout usage-callout-warn">
+          <b>Never add a provider statement to local estimates</b>
+          <p>A reported charge replaces the estimate for that request only. A separate organization total is never added. Where aggregation prevents exact reconciliation, both sources are shown with a coverage warning instead of one made-up number.</p>
+        </div>
+        <div className="usage-callout">
+          <b>What is authorized</b>
+          <p>Reporting is optional and read-only and can be revoked without affecting chat. Orbyn never stores admin credentials for ordinary use and never allocates team-wide spend to a single bot. When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here.</p>
+        </div>
+      </UsageDisclosure>
     </div>
   );
 }

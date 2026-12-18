@@ -158,13 +158,13 @@ describe("K9-a Restore context dialog", () => {
     expect(screen.getByRole("checkbox", { name: "Select Verification evidence:ev-restore-1" })).toBeEnabled();
     expect(screen.getByRole("heading", { name: "Compaction summary" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Tool results" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Worker plan (F5)" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Worker plan" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Instruction files" })).toBeInTheDocument();
     expect(screen.getByText("1 secret-bearing item is not restorable.")).toBeInTheDocument();
     expect(screen.getByText("Omitted · item is 5,120 bytes; the limit is 4,096 bytes. Nothing was trimmed.")).toBeInTheDocument();
-    expect(screen.getByText(/Worker plan items restore through the existing F5 plan-restore path/)).toBeInTheDocument();
-    expect(screen.getByText(/Instruction items re-read the current trusted checkout file at apply time/)).toBeInTheDocument();
-    expect(screen.getByText(/Only Orbyn's recorded local copies can be restored/)).toBeInTheDocument();
+    expect(screen.getByText("Restored at most once per episode.")).toBeInTheDocument();
+    expect(screen.getByText("Re-reads the current checkout file at run start.")).toBeInTheDocument();
+    expect(screen.getByText("Pick recorded items to include in the next worker run.")).toBeInTheDocument();
     expect(screen.getByText("0 of 8 items · 0 bytes of 12,288 bytes")).toBeInTheDocument();
 
     // Select five candidates totalling 12,476 bytes: over the 12 KiB block cap, Confirm disabled, nothing trimmed.
@@ -191,11 +191,11 @@ describe("K9-a Restore context dialog", () => {
     await user.click(await screen.findByRole("checkbox", { name: "Select Assistant message message:m-restore-assistant-1" }));
     await user.click(screen.getByRole("checkbox", { name: "Select Decision decision:d-restore-1" }));
     await user.click(screen.getByRole("button", { name: "Confirm restore" }));
-    expect(await screen.findByText("Pending · applies once at the next run start. Nothing has been sent yet; no run was started. A bare /compact does not consume it.")).toBeInTheDocument();
+    expect(await screen.findByText("Pending · included once in the next run.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel selection" })).toBeInTheDocument();
     expect(targetWorker().context_restore).toMatchObject({ state: "requested" });
     await user.click(screen.getByRole("button", { name: "Cancel selection" }));
-    expect(await screen.findByText("Cancelled · no run effect. Nothing was restored.")).toBeInTheDocument();
+    expect(await screen.findByText("Cancelled · no run effect.")).toBeInTheDocument();
     expect(targetWorker().context_restore).toMatchObject({ state: "cancelled" });
     expect(screen.getByRole("button", { name: "Choose recorded items" })).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
@@ -231,8 +231,8 @@ describe("K9-a Restore context dialog", () => {
     await screen.findByRole("checkbox", { name: "Select Assistant message message:m-restore-assistant-1" });
     const describedBy = dialog.getAttribute("aria-describedby") ?? "";
     const description = describedBy.split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
-    expect(description).toContain("Only Orbyn's recorded local copies can be restored");
-    expect(description).toContain("Recorded-only: nothing here is read from provider history");
+    expect(description).toContain("Pick recorded items to include in the next worker run.");
+    expect(description).toContain("Summaries only; tool calls aren’t replayed.");
     expect(description).toContain("1 secret-bearing item is not restorable.");
 
     const too = screen.getByRole("checkbox", { name: /Unavailable Tool result tool:call-3/ });
@@ -300,7 +300,7 @@ describe("K9-a Restore context dialog", () => {
     api.reset("crew-restore-context-pending");
     const pending = restoreSummaryOf(targetWorker());
     const { unmount } = render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={pending} onClose={() => {}} />);
-    expect(screen.getByText("Pending · applies once at the next run start. Nothing has been sent yet; no run was started. A bare /compact does not consume it.")).toBeInTheDocument();
+    expect(screen.getByText("Pending · included once in the next run.")).toBeInTheDocument();
     expect(screen.getByText("message:m-restore-assistant-1")).toBeInTheDocument();
     expect(screen.getByText("decision:d-restore-1")).toBeInTheDocument();
     expect(screen.getByText("approval:appr-restore-1")).toBeInTheDocument();
@@ -315,8 +315,8 @@ describe("K9-a Restore context dialog", () => {
     const section = within(container);
     expect(section.getByText("Restored from recorded context")).toBeInTheDocument();
     expect(section.getByText("Applied")).toBeInTheDocument();
-    expect(section.getByText(/delivered once to the next run/)).toBeInTheDocument();
-    expect(section.getByText(/included by Orbyn, provider confirmation unknown/)).toBeInTheDocument();
+    expect(section.getByText(/included once in the run/)).toBeInTheDocument();
+    expect(section.getByText("Summaries only; tool calls aren’t replayed.")).toBeInTheDocument();
     expect(section.getByText("message:m-restore-assistant-1")).toBeInTheDocument();
     expect(section.getByText("decision:d-restore-1")).toBeInTheDocument();
     expect(section.getByText("approval:appr-restore-1")).toBeInTheDocument();

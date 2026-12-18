@@ -365,12 +365,6 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         </>
       ) : readOnly ? null : (
         <>
-          <Callout title="Ownership is an explicit choice">
-            <p>
-              Orbyn-only defaults is the safe default: Orbyn applies model, effort and variant in its own session and never edits provider
-              files. Editing a supported profile is deliberate and always previewed before writing.
-            </p>
-          </Callout>
           <fieldset className="pw-radio-group" aria-describedby="pw-config-ownership-note">
             <legend className="pw-sr-only">Config ownership</legend>
             <label className={ownership === "orbyn" ? "pw-radio is-selected" : "pw-radio"}>

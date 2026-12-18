@@ -101,14 +101,11 @@ const renderAgents = (over: Partial<Parameters<typeof UsageAgents>[0]> = {}) =>
     />,
   );
 
-it("shows per-agent totals with unattributed last, EUR/USD, $0.00, Unavailable and unknown activity", () => {
+it("shows per-agent totals with unattributed last, EUR/USD, $0.00, Unavailable and unknown activity", async () => {
   renderAgents();
   const section = screen.getByRole("region", { name: "By agent" });
-  expect(within(section).getByRole("heading", { level: 2, name: "By agent" })).toBeVisible();
-  expect(section).toHaveTextContent("Agents 5");
-  expect(section).toHaveTextContent("Unattributed 2 requests");
-  expect(section).toHaveTextContent("Currencies EUR, USD");
-  expect(section).toHaveTextContent("Coverage notes 6");
+  expect(within(section).getByText("5 agents · + unattributed")).toBeVisible();
+  await userEvent.click(within(section).getByText("By agent"));
   const table = within(section).getByRole("table", { name: "Usage by agent" });
   const rows = within(table).getAllByRole("row").slice(1);
   expect(rows.map((row) => row.getAttribute("data-agent"))).toEqual([
@@ -137,7 +134,7 @@ it("shows per-agent totals with unattributed last, EUR/USD, $0.00, Unavailable a
   expect(within(chief).getByText("2 turns · 1 thread")).toBeVisible();
   expect(within(chief).getByText("4 models")).toBeVisible();
   expect(within(chief).getByText("claude-sonnet-4-5, claude-opus-4-1, claude-haiku-4-5 +1 more")).toBeVisible();
-  expect(within(chief).getByText("No caveat")).toBeVisible();
+  expect(within(chief).queryByText("No caveat")).toBeNull();
 
   const builder = rows[1]!;
   expect(within(builder).getByText("U2 · Builder")).toBeVisible();
@@ -173,7 +170,7 @@ it("shows per-agent totals with unattributed last, EUR/USD, $0.00, Unavailable a
   expect(within(reviewer).queryByText("Unpriced")).toBeNull();
   expect(within(reviewer).queryByText("$0.00")).toBeNull();
   expect(within(reviewer).getByText("1 turn · 1 thread")).toBeVisible();
-  expect(within(reviewer).getByText("No caveat")).toBeVisible();
+  expect(within(reviewer).queryByText("No caveat")).toBeNull();
 
   const unattributed = rows[5]!;
   expect(within(unattributed).getByText("Unattributed")).toBeVisible();
@@ -190,6 +187,7 @@ it("shows per-agent totals with unattributed last, EUR/USD, $0.00, Unavailable a
   expect(within(section).getByText(/2 request rows already counted under a parent, local history, or account billing/)).toBeVisible();
   expect(within(section).getByText(/2 requests have no bot identity and are shown as Unattributed/)).toBeVisible();
   expect(within(section).getByText("How agent totals are counted")).toBeVisible();
+  await userEvent.click(within(section).getByText("How agent totals are counted"));
   expect(within(section).getByText(/Aggregated local history and stored run usage without request rows have no agent attribution\./)).toBeVisible();
 });
 
@@ -199,6 +197,7 @@ it("keeps the empty, local-only and error states honest without zeros", async ()
   const { rerender } = render(
     <UsageAgents page={emptyPage} pending={false} error={null} local only={null} nameOf={nameOf} onRetry={onRetry} />,
   );
+  await userEvent.click(screen.getByText("By agent"));
   expect(screen.getByText(/No agent-attributed local request rows in this window\. Unattributed requests would appear in their own row\./)).toBeVisible();
   expect(screen.queryByRole("table", { name: "Usage by agent" })).toBeNull();
   expect(screen.getByText(scopeNote)).toBeVisible();
@@ -221,9 +220,9 @@ it("renders the By agent section inside Tokens only and fetches the selected pro
   server.setAgents(richPage);
   render(<UsagePage />);
   const section = await screen.findByRole("region", { name: "By agent" });
+  await userEvent.click(within(section).getByText("By agent"));
   expect(await within(section).findByText("Chief of Staff")).toBeVisible();
   expect(within(section).getByRole("row", { name: /Unattributed/ })).toBeVisible();
-  expect(screen.getByRole("button", { name: "By agent" })).toBeVisible();
   expect(server.agentCalls.at(-1)).toEqual({ days: 30, engine: undefined, signal: expect.any(AbortSignal) });
 
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
