@@ -108,12 +108,13 @@ it("ignores late responses from a previous repository and prevents duplicate pro
   expect(screen.queryByText("Forgejo · ada")).toBeNull();
 });
 
-it("keeps access unavailable offline, without one selected project or without trust", () => {
+it("keeps access unavailable offline or without trust, and hides the section without one selected project", () => {
   const requests = service();
   const view = render(<RepositoryAccess {...props} offline />);
   expect(screen.getByText(/Reconnect to check/)).toBeVisible();
   view.rerender(<RepositoryAccess {...props} project={undefined} />);
-  expect(screen.getByText(/Select one project/)).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Repository access" })).toBeNull();
+  expect(screen.queryByText(/Select one project/)).toBeNull();
   view.rerender(<RepositoryAccess {...props} project={{ ...project, trusted: false }} />);
   expect(screen.getByText(/Trust this project/)).toBeVisible();
   expect(screen.queryByRole("button")).toBeNull();

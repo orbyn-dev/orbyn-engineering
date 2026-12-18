@@ -543,20 +543,3 @@ pub(crate) fn validate_bot_skill_profile(
     *skill_profile = Some(trimmed.to_owned());
     Ok(())
 }
-
-/// Reads a library skill file bounded at `MAX_SKILL_BYTES` (64 KiB).
-pub(crate) fn read_bounded(path: &std::path::Path) -> crate::error::Result<String> {
-    use std::io::Read;
-    let limit = crate::tools::local_skills::MAX_SKILL_BYTES;
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take((limit + 1) as u64)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() > limit {
-        return Err(crate::error::CoreError::Invalid(format!(
-            "skill file exceeds the {limit} byte limit."
-        )));
-    }
-    String::from_utf8(bytes)
-        .map_err(|_| crate::error::CoreError::Invalid("skill file is not valid UTF-8.".into()))
-}

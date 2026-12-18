@@ -121,6 +121,7 @@ export function Transcript({
   readUpTo,
   quoteToBot,
   crewRefreshToken,
+  onOpenSession,
 }: {
   threadId: string;
   /** G11: delegated-bot state token from ThreadView; a change refreshes the Chief completion read. */
@@ -136,6 +137,8 @@ export function Transcript({
   footer?: ReactNode;
   /** The chosen bot's reply-quote action, passed down as a prop so message rows need no per-row context hook. */
   quoteToBot?: import("./crew/direct/quoteContext").CrewQuoteAction;
+  /** Opens the Session panel when the reader clicks Session details on open/unknown delegated work. */
+  onOpenSession?: () => void;
 }) {
   useClearSelectionOnLeave("transcript");
   const log = useThreadLogs((state) => state.logs[threadId]);
@@ -352,7 +355,7 @@ export function Transcript({
     // Controls that open/close a panel or disclosure and reflow the thread; anything outside the
     // transcript column (sidebar, header, side panel) reflows it too. Clicks on ordinary transcript
     // content (a fold, a tool card, a link) are not layout intent and keep the old behaviour.
-    const LAYOUT_CONTROL = ".crew-disclosure, .crew-delrow, [data-crew-session-trigger], .crew-bpanel, [aria-label*='Close' i], [aria-label*='Open conversation' i]";
+    const LAYOUT_CONTROL = ".crew-disclosure, .crew-delrow, .crew-g11-reply-action, [data-crew-session-trigger], .crew-bpanel, [aria-label*='Close' i], [aria-label*='Open conversation' i]";
     const isLayoutTarget = (target: EventTarget | null): boolean => {
       if (!(target instanceof Element) || target === element) return false;
       if (target.closest(LAYOUT_CONTROL)) return true;
@@ -459,7 +462,7 @@ export function Transcript({
                       {skills?.before && <TurnSkills threadId={threadId} {...skills} />}
                       <Row entry={entry} live={active} tools={tools} quoteToBot={quoteToBot} />
                       {delegatedWork && replyTarget && entry.key === replyEntryKey ? (
-                        <G11ReplyFooter status={delegatedWork} replyKey={replyTarget.itemKey} replyRunId={replyTarget.runId} />
+                        <G11ReplyFooter status={delegatedWork} replyKey={replyTarget.itemKey} replyRunId={replyTarget.runId} onOpenSession={onOpenSession} />
                       ) : null}
                       {skills && !skills.before && <TurnSkills threadId={threadId} {...skills} />}
                       {entry.key === firstToolEntryKey && engine ? <UnmanagedFirstAction engine={engine} /> : null}

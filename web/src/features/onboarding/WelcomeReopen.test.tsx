@@ -31,15 +31,12 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it("welcome-reopen: Settings General lists the unfinished steps and the finished ones with a check", async () => {
+it("welcome-reopen: Settings General lists the unfinished steps without a separate finished-steps row", async () => {
   seed([engine], []);
   render(<SettingsPage section="general" onClose={() => undefined} />);
   expect(await screen.findByText("Welcome steps")).toBeInTheDocument();
   expect(screen.getByText("Two steps are unfinished: Add a project and Agent history.")).toBeInTheDocument();
-  expect(screen.getByText("Finished steps")).toBeInTheDocument();
-  expect(screen.getByRole("img", { name: "Finished" })).toBeInTheDocument();
-  const row = screen.getByText("Finished steps").closest("div:has([role=img])") ?? screen.getByText("Finished steps").parentElement!;
-  expect(row).toHaveTextContent(/Finished stepsAgents|Agents/);
+  expect(screen.queryByText("Finished steps")).not.toBeInTheDocument();
 });
 
 it("welcome-reopen: Continue where I left off opens the first unfinished step on home", async () => {

@@ -20,7 +20,7 @@ export function UsageDevices({
   nameOf(engine: string): string;
   onSelectDevice(device: string): void;
 }) {
-  if (devices.length === 0) return null;
+  if (devices.length <= 1) return null;
   const shares = deviceShares(devices, metric);
 
   return (

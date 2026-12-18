@@ -1,5 +1,15 @@
 /* To-do docks above the Chief and bot composers (crew-todos-* frames). */
 
+.crew-chief-plan {
+  --chat-inset: clamp(16px, 4cqi, 36px);
+  width: 100%;
+  padding: 0 calc(var(--details-reserve, 0px) + var(--chat-inset)) 0 var(--chat-inset);
+}
+.crew-chief-plan > .crew-todo-dock {
+  max-width: var(--reading-w);
+  margin: 0 auto 6px;
+}
+
 .crew-todo-dock {
   flex: none;
   border: 1px solid var(--color-border);
@@ -9,11 +19,21 @@
   min-width: 0;
   overflow: hidden;
 }
+.crew-todo-dock[data-has-failed] {
+  border-color: var(--color-dangerBorder, var(--color-border));
+}
+.crew-todo-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: 30px;
+}
 .crew-todo-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  flex: 1 1 200px;
+  min-width: 0;
   min-height: 30px;
   padding: 4px 10px;
   border: 0;
@@ -37,6 +57,13 @@
   min-width: 0;
   flex: 1;
 }
+.crew-todo-dock[data-has-failed] .crew-todo-summary {
+  color: var(--color-danger);
+  font-weight: 500;
+}
+.crew-todo-dock[data-has-active] .crew-todo-summary {
+  color: var(--color-blue);
+}
 .crew-todo-head .chev { color: var(--color-muted); font-size: 11px; flex: none; }
 .crew-todo-list {
   list-style: none;
@@ -45,8 +72,8 @@
   border-top: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  max-height: 220px;
+  gap: 4px;
+  max-height: min(200px, 30vh);
   overflow-y: auto;
 }
 .crew-todo-list li {
@@ -67,7 +94,56 @@
 .crew-todo-state.in_progress { color: var(--color-blue); }
 .crew-todo-state.failed { color: var(--color-danger); }
 .crew-todo-state.stopped { color: var(--color-warnText); }
+.crew-todo-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.crew-todo-row-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  min-width: 0;
+}
 .crew-todo-text { color: var(--color-text); overflow-wrap: anywhere; min-width: 0; }
+.crew-todo-owner {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-sunken);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+.crew-todo-detail-btn {
+  flex: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  padding: 0 4px;
+  min-height: 20px;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.crew-todo-detail-btn:hover { color: var(--color-text); background: var(--color-rowHover); }
+.crew-todo-detail-btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.crew-todo-detail {
+  margin: 0;
+  padding: 4px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 .crew-pane-stats {
   display: flex;
@@ -86,8 +162,10 @@
 .crew-pane-stats a { color: var(--color-blue); text-decoration: none; }
 .crew-pane-stats a:hover { text-decoration: underline; }
 .crew-pane-stats .crew-stat-note { color: var(--color-muted); flex-basis: 100%; }
-.crew-chief-stats { margin: 0 0 6px; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
 
+@media (max-width: 599px) {
+  .crew-chief-plan { padding: 0 8px; }
+}
 @media (max-width: 560px) {
   .crew-todo-list li { grid-template-columns: minmax(0, 1fr); gap: 1px; }
 }

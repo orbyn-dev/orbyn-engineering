@@ -20,7 +20,10 @@ export function useStepWatches(project: string, thread?: string, repos: string[]
   const { reload } = read;
   useEffect(() => {
     if (!enabled) return;
-    const update = () => { if (!document.hidden) void reload(); };
+    const update = () => {
+      if (typeof document !== "undefined" && (document.hidden || document.querySelector(".main-view[hidden]"))) return;
+      void reload();
+    };
     updates.add(update);
     const timer = window.setInterval(update, 30_000);
     document.addEventListener("visibilitychange", update);

@@ -252,7 +252,7 @@ export function RestoreContextDialog({
       </small>
       <RestoreItemsList restore={current} scope="dialog" />
       <small className="crew-restore-note">{current.note}</small>
-      <small className="crew-restore-note">Recorded data only; included by Orbyn, provider confirmation unknown. No raw body is shown, no tool call is replayed, and provider history is never claimed as restored.</small>
+      <small className="crew-restore-note">Summaries only; tool calls aren’t replayed.</small>
     </div>
   ) : null;
 
@@ -305,7 +305,7 @@ export function RestoreContextDialog({
             <p id={explainerId} className="crew-restore-explainer">{RESTORE_EXPLAINER}</p>
             <p id={recordedOnlyId} className="crew-restore-recorded-only">{RESTORE_RECORDED_ONLY}</p>
             {current?.state === "cancelled" ? (
-              <p className="crew-restore-note" data-restore-cancelled-note="true">The previous selection was cancelled with no run effect. Choose recorded items to make a new one-shot selection for the next run.</p>
+              <p className="crew-restore-note" data-restore-cancelled-note="true">Previous selection cleared. Pick items for the next run.</p>
             ) : null}
             {loading ? <p className="crew-restore-loading" role="status">Reading recorded items for this episode…</p> : null}
             {loadError ? (
@@ -321,14 +321,14 @@ export function RestoreContextDialog({
                   <small>{candidates.candidates.length} recorded item{candidates.candidates.length === 1 ? "" : "s"}{candidates.truncated ? " shown of " + candidates.total : ""}</small>
                 </div>
                 {candidates.truncated ? (
-                  <p className="crew-restore-note" data-restore-truncated="true">Showing {candidates.candidates.length} of {candidates.total} recorded items; the candidate list is capped. Nothing is trimmed from a selected item.</p>
+                  <p className="crew-restore-note" data-restore-truncated="true">Showing {candidates.candidates.length} of {candidates.total} items.</p>
                 ) : null}
                 {secretLine ? (
                   <p id={secretId} className="crew-restore-secret" data-restore-secret-omitted={candidates.secretOmitted}>{secretLine}</p>
                 ) : null}
                 <div className="crew-restore-selection" data-restore-selection="true" aria-live="polite">
                   <b>{selectedCandidates.length} of {RESTORE_LIMITS.items} items · {restoreBytesText(selectedBytes)} of 12,288 bytes</b>
-                  <small>Selection is copied once into the next sent run; nothing is trimmed or padded. The service also counts its wrapper and any F5 plan block toward the 12 KiB limit.</small>
+                  <small>Included once in the next run (12 KiB max).</small>
                 </div>
                 {error ? (
                   <p className="crew-restore-error" data-restore-error="server" data-restore-error-code={errorCode ?? undefined} role="alert">{error}</p>
@@ -337,7 +337,7 @@ export function RestoreContextDialog({
                   <p key={entry.kind} className="crew-restore-error" data-restore-error={entry.kind} role="alert">{entry.message}</p>
                 ))}
                 {groups.length === 0 ? (
-                  <p className="crew-restore-empty" data-restore-empty="true">No recorded items are available to restore for this episode. Nothing is invented or reconstructed.</p>
+                  <p className="crew-restore-empty" data-restore-empty="true">Nothing to restore.</p>
                 ) : (
                   groups.map((entry) => (
                     <section key={entry.group} className="crew-restore-group" data-restore-group={entry.group} aria-label={entry.label}>

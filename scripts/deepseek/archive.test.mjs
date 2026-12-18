@@ -1,7 +1,7 @@
 // Tests for the deterministic runtime archive writer and staged-tree normalisation.
 // Synthetic trees only: no runtime build, no network.
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { gunzipSync } from "node:zlib";
 import { archiveMtime, normalizeStageTimes, writeRuntimeArchive } from "./archive.mjs";
 import { stripPnpmMetadata } from "./lib.mjs";
+import { pinMtimes } from "../release/pin-mtimes.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..");
@@ -155,9 +156,11 @@ test("stripPnpmMetadata removes only pnpm install bookkeeping", (t) => {
   writeFileSync(join(modules, ".pnpm-workspace-state-v1.json"), "{}\n");
   writeFileSync(join(modules, ".pnpm", "lock.yaml"), "lockfileVersion: '9.0'\n");
   writeFileSync(join(app, "package.json"), "{}\n");
+  writeFileSync(join(app, "pnpm-workspace.yaml"), "minimumReleaseAgeExclude: []\n");
   stripPnpmMetadata(app);
   assert.equal(statSync(join(modules, ".modules.yaml"), { throwIfNoEntry: false }), undefined);
   assert.equal(statSync(join(modules, ".pnpm-workspace-state-v1.json"), { throwIfNoEntry: false }), undefined);
+  assert.equal(statSync(join(app, "pnpm-workspace.yaml"), { throwIfNoEntry: false }), undefined);
   assert.equal(readFileSync(join(modules, ".pnpm", "lock.yaml"), "utf8"), "lockfileVersion: '9.0'\n");
   assert.equal(readFileSync(join(app, "package.json"), "utf8"), "{}\n");
 });
@@ -179,10 +182,35 @@ test("the build script wires the deterministic writer and pnpm cleanup", () => {
   assert.ok(build.includes("stripPnpmMetadata"));
   assert.ok(build.includes("relative(consumer, entry.path)"), "consumer dependencies are relative to the work dir");
   assert.ok(!build.includes('"file:" + entry.path'), "absolute file: specifiers never enter package.json or the lockfile");
+  assert.ok(build.includes("--frozen-lockfile"), "the consumer install is frozen to the committed lock");
+  assert.ok(build.includes("readConsumerLock"), "the build fails fast when the committed lock differs from the pin");
+  assert.ok(build.includes("--config.minimum-release-age=0"), "the pinned lock is not rejected by the pnpm release-age policy");
   assert.ok(!build.includes('"-czf"'));
 });
 
 test("CI runs these tests without building the runtime", () => {
   const ci = readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8");
   assert.ok(ci.includes("scripts/deepseek/archive.test.mjs"));
+});
+
+test("pinMtimes pins regular files and directories but never follows a symlink", (t) => {
+  const dir = tempDir(t);
+  const outside = tempDir(t);
+  mkdirSync(join(dir, "nested"));
+  writeFileSync(join(dir, "file.txt"), "x");
+  writeFileSync(join(dir, "nested", "inner.txt"), "y");
+  writeFileSync(join(outside, "target.txt"), "z");
+  symlinkSync(join(outside, "target.txt"), join(dir, "link"));
+  utimesSync(join(outside, "target.txt"), 1600000000, 1600000000);
+  pinMtimes(dir, 315532800);
+  assert.equal(statSync(join(dir, "file.txt")).mtimeMs, 315532800 * 1000);
+  assert.equal(statSync(join(dir, "nested", "inner.txt")).mtimeMs, 315532800 * 1000);
+  assert.equal(statSync(join(dir, "nested")).mtimeMs, 315532800 * 1000);
+  assert.equal(statSync(dir).mtimeMs, 315532800 * 1000);
+  assert.equal(lstatSync(join(dir, "link")).isSymbolicLink(), true);
+  assert.equal(
+    statSync(join(outside, "target.txt")).mtimeMs,
+    1600000000 * 1000,
+    "a symlink target outside the tree keeps its time",
+  );
 });

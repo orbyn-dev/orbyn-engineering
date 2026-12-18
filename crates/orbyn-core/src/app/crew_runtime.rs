@@ -44,6 +44,8 @@ pub(crate) struct CrewRuntime {
     pub(crate) channel_runs: Arc<Mutex<crate::crew::channel_runner::ChannelRunRegistry>>,
     /// Crew Preview: serialises persisting `ChannelWakeCoordinator` snapshots to SQLite.
     pub(crate) wake_persist_lock: Arc<Mutex<()>>,
+    /// Order 4 Slice A: in-memory observation-only Chief wake counters/baselines. Not persisted.
+    pub(crate) wake_observation: crate::crew::channel_runner::wake_observation::WakeObservation,
     /// Counterexamples: the approved runner, cached capabilities and per-run cancellation.
     pub(crate) counterexamples: crate::crew::counterexamples::CounterexamplesRuntime,
 }
@@ -108,6 +110,7 @@ impl CrewRuntime {
             drain_lock: tokio::sync::Mutex::new(()),
             channel_runs,
             wake_persist_lock,
+            wake_observation: Default::default(),
             counterexamples: Default::default(),
         })
     }

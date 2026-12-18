@@ -4,10 +4,16 @@
 //! `crew_delegate` dispatches/outcomes while preserving all human-authored plan fields and
 //! respecting explicit human detach (`revision > 0 && plan.is_none()`).
 
+mod titles;
+
 use std::collections::{HashMap, HashSet};
 
 use orbyn_contracts::{
     CrewGoal, SessionPlan, SessionPlanState, SessionPlanStep, Thread, UpdateSessionPlan,
+};
+use titles::{
+    MAX_FIELD_BYTES, MAX_TITLE_CHARS, derive_plan_title, derive_step_detail, derive_step_title,
+    find_retry_step_index, is_nonempty, truncate_bytes, truncate_chars,
 };
 
 use crate::app::Core;
@@ -15,11 +21,8 @@ use crate::error::CoreError;
 
 const MAX_PLAN_SYNC_RETRIES: usize = 3;
 const MAX_PLAN_STEPS: usize = 100;
-const MAX_TITLE_CHARS: usize = 200;
-const MAX_STEP_TITLE_CHARS: usize = 120;
 const MAX_STEP_ID_CHARS: usize = 64;
 const MAX_OWNER_CHARS: usize = 128;
-const MAX_FIELD_BYTES: usize = 2048;
 const MAX_TOTAL_FIELD_BYTES: usize = 16384;
 
 impl Core {
@@ -225,12 +228,10 @@ impl Core {
             self.sync_session_plan_from_current_goal(&thread.id, false);
             return;
         }
-        let step_id = explicit_step_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(task_id);
-        let step_id = truncate_chars(step_id, MAX_STEP_ID_CHARS);
+        let explicit_id = explicit_step_id.map(str::trim).filter(|s| !s.is_empty());
+        let step_id = truncate_chars(explicit_id.unwrap_or(task_id), MAX_STEP_ID_CHARS);
         let step_title = derive_step_title(prompt, bot_id);
+        let step_detail = derive_step_detail(prompt, &step_title);
         let owner = truncate_chars(bot_id, MAX_OWNER_CHARS);
         let plan_title = derive_plan_title(&thread.title, &step_title);
         let initial_md = format!("- [ ] {step_title} (@{owner})");
@@ -253,6 +254,32 @@ impl Core {
                 existing.owner_bot = Some(owner.clone());
                 existing.status = Some("in_progress".to_owned());
                 existing.completed = false;
+                if !is_nonempty(&existing.evidence) && step_detail.is_some() {
+                    existing.evidence.clone_from(&step_detail);
+                }
+            } else if explicit_id.is_none()
+                && let Some(retry_idx) = find_retry_step_index(&plan.steps, &owner, &step_title)
+            {
+                let old_id = plan.steps[retry_idx].id.clone();
+                if old_id != step_id {
+                    plan.steps[retry_idx].id.clone_from(&step_id);
+                    for other in &mut plan.steps {
+                        if let Some(deps) = other.depends_on.as_mut() {
+                            for dep in deps {
+                                if dep == &old_id {
+                                    dep.clone_from(&step_id);
+                                }
+                            }
+                        }
+                    }
+                }
+                let step = &mut plan.steps[retry_idx];
+                step.owner_bot = Some(owner.clone());
+                step.status = Some("in_progress".to_owned());
+                step.completed = false;
+                if !is_nonempty(&step.evidence) && step_detail.is_some() {
+                    step.evidence.clone_from(&step_detail);
+                }
             } else if plan.steps.len() < MAX_PLAN_STEPS {
                 plan.steps.push(SessionPlanStep {
                     id: step_id.clone(),
@@ -260,6 +287,7 @@ impl Core {
                     completed: false,
                     owner_bot: Some(owner.clone()),
                     status: Some("in_progress".to_owned()),
+                    evidence: step_detail.clone(),
                     ..Default::default()
                 });
             }
@@ -356,10 +384,6 @@ impl Core {
     }
 }
 
-fn is_nonempty(field: &Option<String>) -> bool {
-    field.as_deref().is_some_and(|s| !s.trim().is_empty())
-}
-
 fn format_goal_markdown(goal: &CrewGoal) -> String {
     let mut md = format!(
         "## Objective\n{}\n\n## Acceptance\n{}\n\n## Delivery\n{}",
@@ -377,48 +401,6 @@ fn format_goal_markdown(goal: &CrewGoal) -> String {
         md.push_str(summary);
     }
     truncate_bytes(&md, 64 * 1024)
-}
-
-fn derive_step_title(prompt: &str, bot_id: &str) -> String {
-    let line = prompt
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .trim_start_matches(['#', '-', '*', ' '])
-        .trim();
-    if line.is_empty() {
-        truncate_chars(&format!("Delegate to @{bot_id}"), MAX_STEP_TITLE_CHARS)
-    } else {
-        truncate_chars(line, MAX_STEP_TITLE_CHARS)
-    }
-}
-
-fn derive_plan_title(thread_title: &str, fallback: &str) -> String {
-    let trimmed = thread_title.trim();
-    if !trimmed.is_empty()
-        && !trimmed.eq_ignore_ascii_case("new thread")
-        && !trimmed.eq_ignore_ascii_case("untitled")
-    {
-        truncate_chars(trimmed, MAX_TITLE_CHARS)
-    } else {
-        truncate_chars(fallback, MAX_TITLE_CHARS)
-    }
-}
-
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    text.chars().take(max_chars).collect()
-}
-
-fn truncate_bytes(text: &str, max_bytes: usize) -> String {
-    if text.len() <= max_bytes {
-        return text.to_owned();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
 }
 
 /// Ensures prerequisites reference existing steps, completed steps have all prerequisites

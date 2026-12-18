@@ -20,3 +20,22 @@ it("closes on Escape while a menu is fading out, but not while one is live", () 
   expect(onClose).toHaveBeenCalledTimes(1);
   menu.remove();
 });
+
+it("resolves the latest trigger callback at Escape time instead of using a stale capture", () => {
+  const first = document.body.appendChild(document.createElement("button"));
+  const second = document.body.appendChild(document.createElement("button"));
+  let current = first;
+  const onClose = vi.fn();
+  render(<LayerWithTrigger onClose={onClose} trigger={() => current} />);
+  current = second;
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(second);
+  first.remove();
+  second.remove();
+});
+
+function LayerWithTrigger({ onClose, trigger }: { onClose(): void; trigger(): HTMLElement | null }) {
+  useEscapeClose(true, onClose, trigger);
+  return null;
+}

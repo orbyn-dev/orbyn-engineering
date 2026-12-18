@@ -9,7 +9,7 @@ import { api } from "../../api";
 import { accessViewOf, neverAsks, offeredModes, shownAccess, useTraitsMenu } from "../chips/ComposerTraits";
 import { controlsMenuItems } from "../chips/controlsMenu";
 import { useThreadSettings } from "../chips/useThreadSettings";
-import { MENU_LIFT, NARROW_BAR, WIDE } from "../composerConstants";
+import { CREW_FOLD_BAR, MENU_LIFT, NARROW_BAR, WIDE } from "../composerConstants";
 import { useComposerCommands } from "./useComposerCommands";
 
 export function useComposerControls({
@@ -44,6 +44,8 @@ export function useComposerControls({
   const setDraft = useUi((state) => state.setDraft);
   const bar = useRef<HTMLDivElement>(null);
   const [narrowBar, setNarrowBar] = useState(false);
+  const [foldCrew, setFoldCrew] = useState(false);
+  const [crewButtons, setCrewButtons] = useState({ futures: false, counterexamples: false });
   const [overflow, setOverflow] = useState<{ x: number; y: number } | null>(null);
   const openOverflow = (element: HTMLElement) => {
     const rect = element.getBoundingClientRect();
@@ -51,10 +53,31 @@ export function useComposerControls({
   };
   useLayoutEffect(() => {
     const element = bar.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => setNarrowBar((entry?.contentRect.width ?? WIDE) < NARROW_BAR + (busy ? 38 : 0)));
+    if (!element) return;
+    const syncCrewButtons = () => {
+      const futures = Boolean(element.querySelector('button[aria-label="Explore consequences"]'));
+      const counterexamples = Boolean(element.querySelector('button[aria-label="Counterexamples"]'));
+      setCrewButtons((prev) =>
+        prev.futures === futures && prev.counterexamples === counterexamples ? prev : { futures, counterexamples },
+      );
+    };
+    syncCrewButtons();
+    const mutations = typeof MutationObserver === "undefined" ? null : new MutationObserver(syncCrewButtons);
+    mutations?.observe(element, { childList: true, subtree: true });
+    if (typeof ResizeObserver === "undefined") {
+      return () => mutations?.disconnect();
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? WIDE;
+      const busyExtra = busy ? 38 : 0;
+      setFoldCrew(width < CREW_FOLD_BAR + busyExtra);
+      setNarrowBar(width < NARROW_BAR + busyExtra);
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      mutations?.disconnect();
+    };
   }, [busy]);
 
   const { putThread, setAccess, setEffort, pickModel } = useThreadSettings(thread, setError);
@@ -123,13 +146,34 @@ export function useComposerControls({
     setError,
   });
 
+  const hasFutures = foldCrew && crewButtons.futures;
+  const hasCounterexamples = foldCrew && crewButtons.counterexamples;
+  const showOverflow = narrowBar || hasFutures || hasCounterexamples;
+
   const overflowItems = overflow
-    ? controlsMenuItems({ thread, model, engineName, effortShown, effortLevel, busy, unmanaged, access, accessView, traits })
+    ? controlsMenuItems({
+        thread,
+        model,
+        engineName,
+        effortShown,
+        effortLevel,
+        busy,
+        unmanaged,
+        access,
+        accessView,
+        traits,
+        includePrimary: narrowBar,
+        hasFutures,
+        hasCounterexamples,
+        container: bar.current,
+      })
     : null;
 
   return {
     bar,
     narrowBar,
+    foldCrew,
+    showOverflow,
     overflow,
     setOverflow,
     openOverflow,

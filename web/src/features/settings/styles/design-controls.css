@@ -173,10 +173,6 @@
 .unit-field .t3 {
   color: var(--color-muted);
 }
-.range-note {
-  font-size: var(--text-meta);
-  white-space: nowrap;
-}
 .set-preview {
   flex-direction: column;
   align-items: stretch;

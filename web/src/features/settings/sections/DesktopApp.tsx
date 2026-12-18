@@ -5,20 +5,18 @@ import { onShellChange } from "../api";
 import type { ShellAction } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
-import { Info } from "lucide-react";
 import { Button } from "../../../ui/controls";
 import { StatusPill } from "../../../ui/native";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 
-const PERMISSIONS: Record<string, { title: string; missing: string; open: ShellAction }> = {
+const PERMISSIONS: Record<string, { title: string; missing?: string; open: ShellAction }> = {
   accessibility: {
     title: settingsLabel("general-accessibility"),
-    missing: "Not granted.",
     open: "open_accessibility_settings",
   },
   screen_recording: {
     title: settingsLabel("general-screen-recording"),
-    missing: "Not granted. Needed to capture the screen for a thread.",
+    missing: "Needed to capture the screen for a thread.",
     open: "open_screen_recording_settings",
   },
 };
@@ -36,7 +34,7 @@ export function DesktopApp() {
     api.shellAction(action).catch((failure: unknown) => pushToast(toFailure(failure).message));
   };
   return (
-    <><SettingGroup>
+    <SettingGroup>
       {cli ? (
         <SettingRow
           title={settingsLabel("general-command-line-tool")}
@@ -71,9 +69,5 @@ export function DesktopApp() {
         );
       })}
     </SettingGroup>
-    {permissions.some((permission) => Object.hasOwn(PERMISSIONS, permission.id)) ? (
-      <p className="banner"><Info size={13} aria-hidden />macOS asks the first time a thread needs one. Changes in System Settings can need the app to restart.</p>
-    ) : null}
-    </>
   );
 }

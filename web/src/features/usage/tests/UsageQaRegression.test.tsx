@@ -153,9 +153,8 @@ it("renders every Usage reading when the requests route answers with the report 
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
   expect(card("Account billing")).toHaveTextContent("Not connected");
 
-  // Session breakdown is reachable from Tokens and renders its own page shape.
-  await userEvent.click(screen.getByRole("tab", { name: "Tokens" }));
-  await userEvent.click(await screen.findByRole("button", { name: "Session breakdown" }));
+  // Sessions tab is directly reachable and renders its own page shape.
+  await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
   const chief = await screen.findByRole("row", { name: /Chief of Staff/ });
   expect(chief).toHaveTextContent("8,049,685");
@@ -167,7 +166,7 @@ it("shows an honest error for a wrong-shaped session page instead of crashing", 
   server.onSessions(() => pricedReport() as unknown as UsageSessionPage);
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  await userEvent.click(screen.getByRole("button", { name: "Session breakdown" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
   expect(await screen.findByText("Session usage could not be read")).toBeVisible();
   expect(screen.getByText(/Nothing is shown as zero/)).toBeVisible();
@@ -175,7 +174,7 @@ it("shows an honest error for a wrong-shaped session page instead of crashing", 
   expect(screen.queryByText("This screen did not open")).toBeNull();
 });
 
-it("UsageCostDetails separates an absent page from a malformed one", () => {
+it("UsageCostDetails separates an absent page from a malformed one", async () => {
   const report = pricedReport();
   const common = { report, days: 30 as const, only: null, now: Date.now(), nameOf: (id: string) => id, onTab: () => undefined };
   const malformed = render(<UsageCostDetails {...common} requests={report as unknown as UsageRequestPage} />);
@@ -187,6 +186,7 @@ it("UsageCostDetails separates an absent page from a malformed one", () => {
 
   render(<UsageCostDetails {...common} requests={null} />);
   expect(screen.queryByText("Request-level usage could not be read")).toBeNull();
+  await userEvent.click(screen.getByText("Request breakdown"));
   expect(screen.getByText(/Request-level pricing evidence is not available for this scope/)).toBeVisible();
   expect(card("Estimated")).toHaveTextContent("$0.0022");
   expect(card("Estimated")).toHaveTextContent("request detail unavailable");
@@ -240,6 +240,7 @@ it("renders every Usage reading against the development mock API without crashin
   // Cost: the reported crash (R2). Request rows come from the mock's /api/usage/requests page.
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  await userEvent.click(screen.getByText("Request breakdown"));
   expect((await screen.findAllByText(/mock-codex-/)).length).toBeGreaterThan(0);
   expect(screen.queryByText("This screen did not open")).toBeNull();
   expect(screen.queryByText("Request-level usage could not be read")).toBeNull();
@@ -255,9 +256,8 @@ it("renders every Usage reading against the development mock API without crashin
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
   expect(card("Account billing")).toHaveTextContent("Not connected");
 
-  // Session breakdown comes from the mock's /api/usage/sessions page (zero and Unknown stay apart).
-  await userEvent.click(screen.getByRole("tab", { name: "Tokens" }));
-  await userEvent.click(await screen.findByRole("button", { name: "Session breakdown" }));
+  // Sessions tab comes from the mock's /api/usage/sessions page (zero and Unknown stay apart).
+  await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
   expect(await screen.findByRole("row", { name: /Chief of Staff/ })).toHaveTextContent("Chief thread");
   expect(await screen.findByRole("row", { name: /U3 · Reviewer/ })).toHaveTextContent("0 · 0");

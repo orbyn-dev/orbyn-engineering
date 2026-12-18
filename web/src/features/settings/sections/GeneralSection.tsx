@@ -19,7 +19,7 @@ import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { Toggle } from "./parts";
 import { WelcomeStepsRows } from "./WelcomeStepsRows";
-import { BackgroundPauseBlock, BackgroundPauseStatus, useBackgroundPause } from "./BackgroundPauseBlock";
+import { ACTIVITY_PROFILE_DESCRIPTION, BackgroundPauseStatus, useBackgroundPause } from "./BackgroundPauseBlock";
 
 function DetailRowsButton() {
   const hidden = useUi((state) => state.detailsHidden);
@@ -206,7 +206,7 @@ export function GeneralSection() {
         <PreferenceGroups groups={[{ title: "", rows: [{
           key: "background_activity_profile",
           title: settingsLabel("general-activity-profile"),
-          description: "How often the app refreshes data in the background.",
+          description: ACTIVITY_PROFILE_DESCRIPTION,
           segmented: true,
           options: [
             { value: "balanced", label: "Balanced" },
@@ -219,7 +219,6 @@ export function GeneralSection() {
         { key: "crew_turn_budget", title: settingsLabel("general-crew-turn-budget"), description: "Turns each crew may spend. Once spent, no new Crew task starts; running tasks finish. 0 is no budget.",
           render: (value, save, control) => <NumberWithUnit value={value} unit="turns" min={0} label={settingsLabel("general-crew-turn-budget")} save={save} disabled={control.disabled} /> },
         ] }]} />
-        <BackgroundPauseBlock state={background} macos={macos} />
         <DesktopApp />
         <QuickLauncherSettingsSection />
         <SettingGroup>

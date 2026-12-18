@@ -10,7 +10,6 @@ import { NativeButton, SearchPill, StatusPill } from "../../ui/native";
 import { ErrorState, NarrowBack } from "../../product/ui/states";
 import { useSkills } from "./skillsStore";
 import { useCrewSkills } from "./crewSkills";
-import { ADDED_EMPTY_LINE } from "../crew";
 import { AddedGroup, ProposedGroup } from "./AddedSkillsSection";
 import { PersonalSkillView } from "./PersonalSkillView";
 import "./skills.css";
@@ -271,9 +270,6 @@ export function SkillsPage({ skill }: { skill?: string }) {
       <div className="skills-content" ref={content}>
         {showCrew && crew.proposed.length > 0 ? <ProposedGroup items={crew.proposed} /> : null}
         {showCrew && crew.added.length > 0 ? <AddedGroup projectId={projectId} items={crew.added} /> : null}
-        {showCrew && crew.added.length === 0 && crew.proposed.length === 0 ? (
-          <p className="skills-group-note">{ADDED_EMPTY_LINE}</p>
-        ) : null}
         {showCrew ? (
           <h5 className="skills-group-head">
             Built in

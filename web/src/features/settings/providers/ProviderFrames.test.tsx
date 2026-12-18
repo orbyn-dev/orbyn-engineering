@@ -56,13 +56,14 @@ it("s-providers: lists each provider with its version and status, an Edit on ins
   expect(within(goose_).getByText("Signed out")).toBeVisible();
 });
 
-it("s-providers: the page ends with Add provider, Check again, Agent history import, and the ACP registry row", async () => {
+it("s-providers: the page has Add provider, Recheck, Agent history import, and the ACP registry row", async () => {
   const user = userEvent.setup();
   useWorkspace.setState({ engines: { data: [engine({}), engine({ id: "codex", name: "Codex", version: "0.166.0" })], error: null, loading: false } });
   render(<ProvidersSection />);
   expect(await screen.findByRole("button", { name: "Add provider" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Add engine" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+  const actions = document.querySelector("[data-pw-index-actions]") as HTMLElement;
+  expect(within(actions).getByRole("button", { name: "Recheck" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: /^Advanced/ }));
   expect(screen.getByText("Agent history import")).toBeVisible();
   expect(screen.getByText("Import past local agent sessions without changing original files.")).toBeVisible();
@@ -133,8 +134,9 @@ it("s-x-provider-states: offline, the list says the versions are from the last c
   useConnection.setState({ offline: true });
   render(<ProvidersSection />);
   expect(await screen.findByText(/^You’re offline\. Versions and sign-ins are from the last check( at \d{2}:\d{2})?\.$/)).toBeVisible();
-  // One Check again in the offline banner and one under the list.
-  expect(screen.getAllByRole("button", { name: "Check again" })).toHaveLength(2);
+  // Check again in the offline banner and Recheck in the index header.
+  expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Recheck" })).toBeVisible();
   // The one Claude engine has one row with its runtime and version.
   expect(screen.getAllByText(/2\.1\.318/)).toHaveLength(1);
 });
