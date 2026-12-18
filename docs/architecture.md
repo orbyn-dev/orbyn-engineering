@@ -4405,8 +4405,8 @@ thread and its known worker threads and attach to a worker only by the reporting
 Chief plan and each worker's local to-dos stay separate. Notices coalesce verification states
 with progress-based quiet/stall and repeated-call detection: the quiet/stall thresholds are
 configurable (`crew_quiet_secs` 5 minutes, `crew_stall_secs` 15 minutes), declared waits, active
-checks, approvals and running background jobs are excluded, and nothing is cancelled or retried on
-elapsed time. Repeated-call detection uses the tool name plus its full canonical arguments as
+checks, approvals and running background jobs are excluded, and monitoring notices themselves cancel or
+retry nothing; the separate bounded goal-attempt stall intervention below may pause once, never retry. Repeated-call detection uses the tool name plus its full canonical arguments as
 identity and reports a current run once as the Chief-facing `repeat_calls` notice, escalating at 3,
 5 and 8 consecutive identical calls (gentle, repeated, loop warning) with the count and tool named
 in its detail; Orbyn has no engine prompt injection, so this is a notice rather than an injected
@@ -4416,7 +4416,56 @@ different tool or arguments resets the run. A successful Orbyn polling call — 
 `orbyn_pending_requests` or `orbyn_queue_list`, bare or behind an MCP server prefix such as
 `mcp__orbyn_engineering__` — ends the run without counting, and neither the call nor its outcome
 marks progress; a failed call or a poll with no reported `tool.outcome` counts like any other call.
-Repeated calls remain activity without progress. Three further notices
+Repeated calls remain activity without progress. As of Order 4 Slice E1, the 3/5/8 escalation updates
+one active notice in place, so it produces one monitoring delivery rather than three.
+
+**Goal-attempt stall episodes (Order 4 Slice E1).** Separate from read-only notices, a goal-attempt
+worker gets outcome-aware stall fingerprints, one bounded intervention sequence and one safe pause;
+non-goal workers and wider storage are E2. A progress scan carries a bounded fingerprint
+(`sha256("stall:v1\n" + tool name (over 80 chars becomes `tool_hash:<16 hex>`) + "\n" + canonical
+JSON/whitespace-collapsed input bounded to 8 KiB + "\n" + `ok`|`failed`|`unknown`)`), the progress
+generation (meaningful progress only, never polling success, background progress/heartbeat or outcome
+metadata), consecutive identical failed fingerprints at that generation, the durable failure episode
+key (`sha256(task id + fingerprint + generation)`), open tool calls, successful-polling state and the
+last outcome; raw arguments, secrets and answer-key-like content are never stored in the scan,
+notices, rows, events or pause text. Only explicit `tool.outcome` success/failure, exit code or a
+result error is `ok`/`failed`; an absent outcome is `unknown`, never a confirmed failure. Repeated
+deterministic failure at streak 3 sends one checkpoint ask through the existing
+`crew_checkpoint_requests` owner (`requested_by = stall`; the table's closed durable episode kinds
+remain `stuck_quiet` | `possible_stall`, so a failure ask uses `possible_stall` as its durable kind
+and the ask copy says possible stall, while its episode key is the failure key and its closed pause
+cause/label remain `repeated_failure`; there is no failure-kind ask branch) without waiting for
+quiet time. At most one checkpoint ask stays pending per attempt across episode keys: a Chief quiet
+ask and an automatic failure ask reuse whichever is already pending; once that ask is acknowledged
+and new progress starts a new episode, a later episode may ask again subject to the per-attempt cap. If unacknowledged,
+the same episode pauses once at streak 8 or after bounded grace `min(crew_quiet_secs, 300)` seconds
+with closed cause `repeated_failure`. An unacknowledged quiet/stall episode asks once at
+`crew_quiet_secs` and pauses once at `crew_stall_secs` or after the same bounded grace with closed
+cause `unacknowledged_stall`; an uncertain write turns the intervention into a pause with closed
+cause `write_outcome_unknown` and never replays. Uncertain-write evidence is scoped to the current
+attempt/run: a checkpoint on the worker thread with replay safety other than `BeforeAccept` counts
+only when it belongs to the active run, or, with no live run known, when it was created at or after
+the attempt started. An older row left on a reused worker is stale and does not pause a clean
+attempt; rows are never deleted or replayed here. `MAX_STALL_EPISODES_PER_ATTEMPT = 2`; a third unresolved episode pauses instead of
+asking again. Running background jobs, open tool calls, successful polling waits, approval waits and
+`wait_reason`, CI delivery waits, queued/acquiring work and non-goal workers are exempt; a queued,
+acquiring or lease-rollback transition clears any in-memory episode and invalidates its pending
+timer so pre-rollback failure evidence cannot pause after work resumes. Background progress/heartbeat
+keeps the worker alive but is not progress; a quiet/stall episode re-arms only on new progress or a
+new failure. The scan reads the newest 5,000 worker events; a pathological very long quiet run with
+more than 5,000 non-progress events can push old evidence out of the tail, which fails open (no
+pause) rather than falsely pausing. The pause pauses the goal first (so idle/wake paths cannot enqueue a
+retry), cancels the one active child run, and `run_ended` records the attempt cancelled with closed
+evidence and label `Stopped · repeated failure` / `Stopped · unacknowledged stall` / `Stopped · write
+outcome unknown`; a missing live run records the cancelled attempt directly. Human message, steer,
+resume, stop/retire/archive, approval wait, run end and restart clear the in-memory episode; restart
+fails open (no pause from pre-restart evidence; a pre-existing pending row is adopted with a fresh
+grace window and the first evaluation asks once). E1 is based on Slice B; it only widens
+`goals.rs` visibility and adds the human-clear call in `wake.rs`, so A1/B idle behavior and Order 2
+are unchanged, and A1+B+E was not built as a combined tree. Under a Continuous autopilot policy a
+stall pause still applies; Continuous only skips the turn-window pause. E1 never retries, replays, requeues,
+starts a new attempt or clears an uncertain write; resume/continue is a person's action and starts a
+new attempt. Three further notices
 cover Chief monitoring without changing state: `write_overlap` compares declared write scopes
 (brief files, granted write leases, channel owned paths) and observed changed files across live
 writers, skipping reviewers and shared reads and proposing one owner or a path split;
@@ -4516,15 +4565,18 @@ newest 2,000 tool events, at most 200 children per group (first valid calls by i
 **Chief checkpoint requests.** Migration 138 adds `crew_checkpoint_requests`, one durable row per
 `(attempt task_id, episode_key)` with `parent_thread_id`, `project_id`, `goal_id`, `step_id`, `task_id`,
 `bot_id`, `worker_thread_id`, `episode_kind` (`stuck_quiet` | `possible_stall`), the bounded note,
-`requested_by` (`chief`), `requested_at`, the worker event marker at request time,
+`requested_by` (`chief` | `stall`), `requested_at`, the worker event marker at request time,
 `acknowledged_at` and `acknowledged_by` (`report` | `progress`). The goal's lead uses
 `crew_delegate(action="checkpoint", goal_id, step_id, note?)`; no other caller, unknown goal/step, an
 attempt without a running worker thread, or a worker in a declared wait, active verification, person
-needs-you wait, pending approval or with running background jobs is asked. A request is allowed only
-at or after the quiet/stall review point (`crew_quiet_secs`/`crew_stall_secs`); the episode key is the
-attempt start plus the newest meaningful progress/state event sequence, so a repeat in the same quiet
-→ stall episode returns the existing request with `deduplicated: true` and sends nothing again, while
-new meaningful progress or a run/state transition re-arms a new episode. Asking never cancels, stops,
+needs-you wait, pending approval or with running background jobs is asked. A Chief request is allowed only
+at or after the quiet/stall review point (`crew_quiet_secs`/`crew_stall_secs`); the quiet/stall
+episode key is `sha256("stall-quiet:v1\n" + task id + "\n" + progress generation)`, shared by the
+Chief ask and the E1 automatic owner, so a repeat in the same quiet → stall episode returns the
+existing request with `deduplicated: true` and sends nothing again, while new meaningful progress or
+a run/state transition re-arms a new episode. A repeated-failure ask (E1) instead uses
+`sha256("stall-episode:v1\n" + task id + "\n" + fingerprint + "\n" + progress generation)` as its
+episode key and `possible_stall` as its durable kind. Asking never cancels, stops,
 restarts or changes ownership: the ask reaches the worker through live steer or, when unavailable, a
 queued Crew note for its next turn, and a pending request also appears as a bounded
 `<crew-checkpoint-request trust="data">` block in the worker's turn context (the note is escaped as data
@@ -4537,9 +4589,11 @@ status, session-view read and worker run end from already-recorded events. The s
 `checkpoint_requested`/`checkpoint_acknowledged` notices (`state`, `requested_at`, `episode`,
 optional `acknowledged_at`, `acknowledged_by` and `note`) for running attempts; settled rows keep the
 state but no dedicated notice. Notes are single-line, at most 500 characters, secret-scanned and
-escaped; worker output is never copied into the note or the request row.
+escaped; worker output is never copied into the note or the request row. The E1 automatic owner
+(above) records its own ask with `requested_by = stall` and at most one per episode; it never sends a
+second ask for the same key, and only it can pause the goal/child once with a closed stall cause.
 
-**Goal-round safety boundary (G3).** Orbyn keeps no separate persisted goal-round reservation between a checkpoint and an engine start, so there is no reservation/start gap in which a failed checkpoint could leak a next round. A round starts only from durable queue admission or a task claim: wake readiness and admission are checked under the channel lock; a failed wake enqueue rolls back the wake budget and pauses the goal with a resume note (`enqueue_cos_wake_if_ready`, `wake.rs`), a failed dispatch unregisters its pre-registered wake delegation, claims are once-only, and persisted wake batches prune interrupted parent runs on restart (`wake_batches_persist_across_core_restart_and_prune_interrupted_parent_runs`). A failed, cancelled or could-not-start attempt ends at its terminal/needs-person state and starts no next round automatically; a person's Resume or a claim is required. Repeat-call reminders are Chief-facing notices, not text injected into the running engine (accepted difference), and checkpoint asks are lead-triggered and never cancel or restart work. This is accepted parity (G3): the DeepSeek goal-round reservation/start-failure guard has no direct equivalent because that split does not exist; the queue, wake-batch, claim and interrupted-run tests above are the equivalent safety net.
+**Goal-round safety boundary (G3).** Orbyn keeps no separate persisted goal-round reservation between a checkpoint and an engine start, so there is no reservation/start gap in which a failed checkpoint could leak a next round. A round starts only from durable queue admission or a task claim: wake readiness and admission are checked under the channel lock; a failed wake enqueue rolls back the wake budget and pauses the goal with a resume note (`enqueue_cos_wake_if_ready`, `wake.rs`), a failed dispatch unregisters its pre-registered wake delegation, claims are once-only, and persisted wake batches prune interrupted parent runs on restart (`wake_batches_persist_across_core_restart_and_prune_interrupted_parent_runs`). A failed, cancelled or could-not-start attempt ends at its terminal/needs-person state and starts no next round automatically; a person's Resume or a claim is required. Repeat-call reminders are Chief-facing notices, not text injected into the running engine (accepted difference); checkpoint asks are lead-triggered or sent once by the E1 stall owner, and only the E1 stall owner may pause once (never cancel-and-restart or retry); a person's Resume/continue starts a new attempt. This is accepted parity (G3): the DeepSeek goal-round reservation/start-failure guard has no direct equivalent because that split does not exist; the queue, wake-batch, claim and interrupted-run tests above are the equivalent safety net.
 
 **Chief monitoring notice routing.** The session view's notice collection is shared (one collector
 and one shared-task builder) with the Chief's run/wake context, so both reads always agree. For a

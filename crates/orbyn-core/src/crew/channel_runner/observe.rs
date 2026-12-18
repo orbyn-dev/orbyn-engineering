@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use orbyn_contracts::{AgUiEvent, FlowSubagents, ThreadUsage};
 use serde_json::Value;
 
@@ -8,7 +10,11 @@ use crate::crew::flow::helpers::scrub_display_text;
 impl Core {
     /// Mirrors live AG-UI tool/compaction events from a channel bot's child run onto its
     /// parent thread's `DelegatedBotSummary` and SSE stream.
-    pub(crate) fn crew_channel_observe_event(&self, child_thread_id: &str, event: &AgUiEvent) {
+    pub(crate) fn crew_channel_observe_event(
+        self: &Arc<Self>,
+        child_thread_id: &str,
+        event: &AgUiEvent,
+    ) {
         let Some((parent_thread_id, bot_id)) = self.active_channel_bot_key(child_thread_id) else {
             return;
         };
@@ -164,6 +170,7 @@ impl Core {
             }
             _ => {}
         }
+        crate::crew::stall::note_event(self, child_thread_id, event);
     }
 
     /// Mirrors context usage percentage from a channel bot's child run onto its parent thread,
@@ -224,7 +231,7 @@ impl Core {
     /// Mirrors approval wait/resume transitions from a channel bot's child run onto its parent
     /// thread and `BotDrainScheduler`.
     pub(crate) fn crew_channel_observe_approval(&self, child_thread_id: &str, waiting: bool) {
-        let (parent_thread_id, bot_id, changed) = {
+        let (parent_thread_id, bot_id, changed, task_id) = {
             let mut reg = self
                 .crew
                 .channel_runs
@@ -239,8 +246,18 @@ impl Core {
                 entry.parent_thread_id.clone(),
                 entry.bot_id.clone(),
                 changed,
+                waiting.then(|| entry.task_id.clone()),
             )
         };
+        // Approval wait wins: a pending episode/timer cannot ask or pause while approval is open.
+        if let Some(task_id) = task_id {
+            let mut reg = self
+                .crew
+                .channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            crate::crew::stall::clear_task(&mut reg, &task_id);
+        }
         if !changed {
             return;
         }

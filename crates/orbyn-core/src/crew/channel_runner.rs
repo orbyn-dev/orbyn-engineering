@@ -121,6 +121,8 @@ pub(crate) struct ChannelRunRegistry {
     /// (`normalized_path -> active_reservation_count`).
     pub cos_edited_files: HashMap<String, HashMap<String, usize>>,
     pub wake: ChannelWakeCoordinator,
+    /// In-memory goal-attempt stall episodes (E1); cleared on progress/human/stop/run end/restart.
+    pub stall_episodes: HashMap<String, crate::crew::stall::StallAttemptState>,
     /// Verification signals for the current attempt only, keyed by its unique task ID.
     goal_proofs: HashMap<String, goals::GoalProof>,
     /// At most one corrective idle reminder per (goal ID, progress key), subject to the wake ceiling.

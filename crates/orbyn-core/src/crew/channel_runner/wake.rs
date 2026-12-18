@@ -287,6 +287,7 @@ impl Core {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.goal_idle_rounds.remove(thread_id);
             reg.goal_ci_rechecks.remove(thread_id);
+            crate::crew::stall::clear_parent(&mut reg, thread_id);
             reg.wake.on_human_message(thread_id)
         };
         if changed {
