@@ -4,7 +4,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use orbyn_contracts::{AlwaysOnObservationKind, CrewReturnBriefing, RecordObservationRequest};
+use orbyn_contracts::{
+    AlwaysOnObservationKind, CrewReturnBriefing, RecordDecisionRequest, RecordObservationRequest,
+};
 
 use super::super::kernel::{
     BRIEFING_PLUGIN, BriefingInput, BriefingQuery, BriefingReader, load_snapshot, register_kernel,
@@ -430,4 +432,112 @@ fn two_trusted_projects_read_their_own_registered_briefing() {
     assert_eq!(two.project_id, second.id);
     assert!(two.discovered_regressions.is_empty());
     assert_eq!(core.kernel.observations().len(), 2);
+}
+
+fn seed_decision(core: &Core, project_id: &str) {
+    core.crew_record_decision(
+        project_id,
+        RecordDecisionRequest {
+            domain: "auth".into(),
+            setting_key: Some("session_ttl".into()),
+            title: "Keep JWT TTL at 15m".into(),
+            rule_summary: "Access tokens must expire within 15 minutes.".into(),
+            choice_kind: "policy".into(),
+            rationale: None,
+            assumptions: None,
+            invalidation_conditions: None,
+            source_kind: None,
+            source_ref_id: None,
+            origin_revision: Some("rev-2".into()),
+            scopes: None,
+        },
+    )
+    .unwrap();
+}
+
+fn untrust_before_decisions_read(
+    reader: &BriefingReader,
+    _generated_at: &str,
+    _cancel: &CancelToken,
+) -> Result<BriefingSnapshot> {
+    reader.untrust_for_test();
+    let _decisions = reader.decisions_for_test()?;
+    unreachable!("read 1 (decisions) must refuse an untrusted project before reaching read 2")
+}
+
+fn untrust_before_checkpoints_read(
+    reader: &BriefingReader,
+    _generated_at: &str,
+    _cancel: &CancelToken,
+) -> Result<BriefingSnapshot> {
+    let decisions = reader.decisions_for_test()?;
+    assert!(
+        !decisions.is_empty(),
+        "read 1 (decisions) must succeed while the project is still trusted"
+    );
+    reader.untrust_for_test();
+    let _checkpoints = reader.checkpoints_for_test()?;
+    unreachable!("read 2 (checkpoints) must refuse after mid-snapshot trust revocation")
+}
+
+#[test]
+fn trust_revoked_after_host_gate_before_first_read_refuses_without_fallback() {
+    let (mut core, dir) = open_with(&["crew.briefing.read.v1"]);
+    let project_id = trusted_project_with_record(&core, &dir);
+    seed_decision(&core, &project_id);
+    core.kernel = installed_registry(|builder| {
+        register_snapshot_provider(builder, |_| {
+            Ok(BriefingSnapshots::with_loader(
+                untrust_before_decisions_read,
+            ))
+        })
+        .unwrap();
+        register_briefing_query(builder).unwrap();
+    });
+
+    assert!(matches!(
+        core.crew_return_briefing(&project_id),
+        Err(CoreError::FolderUntrusted)
+    ));
+    let observations = core.kernel.observations();
+    assert_eq!(observations.len(), 1);
+    assert_eq!(observations[0].plugin_id, "orbyn.crew.return-briefing");
+    assert_eq!(observations[0].query_key, "crew.briefing.read.v1");
+    assert_eq!(observations[0].outcome, Outcome::Refused);
+    assert_eq!(observations[0].cause.as_deref(), Some("untrusted"));
+    assert_eq!(
+        core.kernel.read_availability::<BriefingQuery>().state,
+        AvailabilityState::Ready
+    );
+}
+
+#[test]
+fn trust_revoked_mid_snapshot_before_checkpoints_refuses_without_fallback() {
+    let (mut core, dir) = open_with(&["crew.briefing.read.v1"]);
+    let project_id = trusted_project_with_record(&core, &dir);
+    seed_decision(&core, &project_id);
+    core.kernel = installed_registry(|builder| {
+        register_snapshot_provider(builder, |_| {
+            Ok(BriefingSnapshots::with_loader(
+                untrust_before_checkpoints_read,
+            ))
+        })
+        .unwrap();
+        register_briefing_query(builder).unwrap();
+    });
+
+    assert!(matches!(
+        core.crew_return_briefing(&project_id),
+        Err(CoreError::FolderUntrusted)
+    ));
+    let observations = core.kernel.observations();
+    assert_eq!(observations.len(), 1);
+    assert_eq!(observations[0].plugin_id, "orbyn.crew.return-briefing");
+    assert_eq!(observations[0].query_key, "crew.briefing.read.v1");
+    assert_eq!(observations[0].outcome, Outcome::Refused);
+    assert_eq!(observations[0].cause.as_deref(), Some("untrusted"));
+    assert_eq!(
+        core.kernel.read_availability::<BriefingQuery>().state,
+        AvailabilityState::Ready
+    );
 }
