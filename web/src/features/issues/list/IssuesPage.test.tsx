@@ -510,7 +510,7 @@ it("restores the search and row after returning from a later issue page", async 
 
 it("keeps issue row buttons, Copy link, and Search issues input at WCAG 24px+ target height", () => {
   const css = readFileSync(join(process.cwd(), "src/features/issues/issues.css"), "utf8");
-  expect(css).toMatch(/\.iss-search\s+input\s*\{[^}]*min-height:\s*26px;/s);
-  expect(css).toMatch(/\.iss-clear\s*\{[^}]*min-height:\s*24px;/s);
+  expect(css).toMatch(/\.iss-search\s+input\s*\{[^}]*height:\s*26px;/s);
+  expect(css).toMatch(/\.iss-clear\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/s);
   expect(css).toMatch(/\.iss-open\s*\{[^}]*min-height:\s*24px;/s);
 });

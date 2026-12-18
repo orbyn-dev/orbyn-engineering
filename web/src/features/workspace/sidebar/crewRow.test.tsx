@@ -107,10 +107,29 @@ describe("the Crew row of the left bar", () => {
   it("exposes Inbox unread count and accessible label on collapsed SlimSidebar and keeps header targets >= 24px", async () => {
     mock.reset("crew-worker-stopped-twice");
     useConnection.setState({ crewPreview: true });
-    render(<SlimSidebar route={{ name: "home" }} />);
+    const view = render(<SlimSidebar route={{ name: "home" }} />);
     const link = await screen.findByRole("link", { name: "Inbox, 1 item needs you" });
     expect(link).toHaveAttribute("title", "Inbox (1)");
     expect(link.querySelector(".fv-nav-count")).toHaveTextContent("1");
+
+    // Empty count hides the badge and uses plain "Inbox" label/title.
+    view.unmount();
+    mock.reset("crew-empty");
+    const emptyView = render(<SlimSidebar route={{ name: "home" }} />);
+    await waitFor(() => {
+      const emptyLink = screen.getByRole("link", { name: "Inbox" });
+      expect(emptyLink).toHaveAttribute("title", "Inbox");
+      expect(emptyLink.querySelector(".fv-nav-count")).toBeNull();
+    });
+
+    // Error state surfaces "!" badge and accessible error label.
+    emptyView.unmount();
+    mock.reset("crew-empty");
+    mock.fail("/api/crew/needs-you", 5, 500, "internal", "Unavailable.");
+    render(<SlimSidebar route={{ name: "home" }} />);
+    const errLink = await screen.findByRole("link", { name: "Inbox, some requests could not be checked" });
+    expect(errLink).toHaveAttribute("title", "Inbox — some requests could not be checked");
+    expect(errLink.querySelector(".fv-nav-count")).toHaveTextContent("!");
 
     const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
     expect(css).toMatch(/\.sidebar-hd-ic\s*\{[^}]*width:\s*24px;[^}]*height:\s*24px;/s);

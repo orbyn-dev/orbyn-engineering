@@ -25,7 +25,7 @@
 .iss-search { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 160px; max-width: 380px; padding: 0 10px; height: 28px; border: 1px solid transparent; border-radius: var(--radius-pill); background: var(--color-sunken); transition: border-color var(--m-fast) var(--m-io), background-color var(--m-fast) var(--m-io); }
 .iss-search:focus-within { background: var(--color-surface); border-color: var(--color-borderStrong); outline: 2px solid var(--color-focus); outline-offset: 1px; }
 .iss-search > svg { flex: none; color: var(--color-muted); }
-.iss-search input { flex: 1; min-width: 0; min-height: 26px; border: 0; outline: 0; background: none; color: inherit; font: inherit; font-size: var(--text-meta); }
+.iss-search input { flex: 1; min-width: 0; height: 26px; min-height: 26px; border: 0; outline: 0; background: none; color: inherit; font: inherit; font-size: var(--text-meta); }
 .iss-search kbd { color: var(--color-muted); font-family: var(--font-mono); font-size: var(--text-kbd); }
 .iss-ctls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
 .iss-ctl { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: var(--radius-pill); background: transparent; color: inherit; font: inherit; font-size: var(--text-meta); cursor: pointer; transition: background-color var(--m-fast) var(--m-io); }
@@ -35,7 +35,7 @@
 .iss-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 9px; border: 0; border-radius: var(--radius-pill); background: var(--color-sunken); color: var(--color-textSoft); font-size: var(--text-label); }
 .iss-chip button { display: inline-flex; padding: 2px; border: 0; background: none; color: var(--color-muted); cursor: pointer; border-radius: 50%; }
 .iss-count { color: var(--color-muted); font-size: var(--text-label); }
-.iss-clear { display: inline-flex; align-items: center; min-height: 24px; padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; font-size: var(--text-label); text-decoration: underline; cursor: pointer; }
+.iss-clear { display: inline-flex; align-items: center; min-width: 24px; min-height: 24px; padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; font-size: var(--text-label); text-decoration: underline; cursor: pointer; }
 
 /* The picker and the filter panel */
 .iss-pop-list, .iss-panel { display: flex; flex-direction: column; gap: 2px; padding: 6px; }
@@ -309,7 +309,6 @@
 .iss-cell-title > :is(.iss-work, .iss-chip-btn) { align-self: flex-start; margin-top: 4px; }
 .iss-work a.iss-chip-btn { text-decoration: none; }
 .iss-work a.iss-chip-btn:hover { text-decoration: underline; }
-.iss-people .iss-clear, .iss-labels .iss-clear { min-height: 24px; }
 @media (max-width: 760px) {
   .iss-rows > li { grid-template-areas: "title age" "state age" "labels labels" "people people"; }
   .iss-rows .iss-labels:not(:empty) { display: flex; grid-area: labels; }

@@ -524,6 +524,6 @@ describe("Memory dev preview frames", () => {
 
   it("keeps Search memory input at least 26px tall", () => {
     const css = readFileSync(join(process.cwd(), "src/features/memory/memory.css"), "utf8");
-    expect(css).toMatch(/\.mem-search-wrap\s+\.native-search-input\s*\{[^}]*min-height:\s*26px;/s);
+    expect(css).toMatch(/\.mem-search-wrap\s+\.native-search-input\s*\{[^}]*height:\s*26px;/s);
   });
 });

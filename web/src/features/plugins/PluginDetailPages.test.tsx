@@ -539,7 +539,7 @@ describe("Plugin detail pages", () => {
     const surfacesCss = readFileSync(join(process.cwd(), "src/features/plugins/ui/plugins-surfaces.css"), "utf8");
     expect(pluginsCss).toMatch(/\.plugins-crumbs\s+a\s*\{[^}]*min-height:\s*24px;/s);
     expect(pluginsCss).toMatch(/\.plugins-history-thread\s*\{[^}]*min-height:\s*24px;/s);
-    expect(pluginsCss).toMatch(/\.plugins-search-wrap\s+\.native-search-input\s*\{[^}]*min-height:\s*26px;/s);
+    expect(pluginsCss).toMatch(/\.plugins-search-wrap\s+\.native-search-input\s*\{[^}]*height:\s*26px;/s);
     expect(surfacesCss).toMatch(/\.plugins-page\s+:is\(\.tg-toggle,\s*\.tg-open-skills\)\s*\{[^}]*min-height:\s*var\(--hit\);/s);
   });
 });

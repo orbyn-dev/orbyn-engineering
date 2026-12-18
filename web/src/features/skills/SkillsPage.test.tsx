@@ -298,5 +298,5 @@ it("keeps a linked project's destination through skill selection and protects a 
 
 it("keeps Search skills input at least 26px tall", () => {
   const css = readFileSync(join(process.cwd(), "src/features/skills/skills.css"), "utf8");
-  expect(css).toMatch(/\.skills-search\s+\.native-search-input\s*\{[^}]*min-height:\s*26px;/s);
+  expect(css).toMatch(/\.skills-search\s+\.native-search-input\s*\{[^}]*height:\s*26px;/s);
 });

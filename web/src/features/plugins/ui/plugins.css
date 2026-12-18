@@ -74,7 +74,7 @@
 .plugins-tab:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .plugins-tab-count { font-variant-numeric: tabular-nums; opacity: 0.78; }
 .plugins-search-wrap { min-width: 220px; flex: 0 1 280px; }
-.plugins-search-wrap .native-search-input { min-height: 26px; }
+.plugins-search-wrap .native-search-input { height: 26px; min-height: 26px; }
 
 .plugins-scroll { flex: 1; min-height: 0; overflow: auto; padding: 18px 32px 32px; }
 .plugins-stack { display: flex; flex-direction: column; gap: 24px; max-width: 920px; }

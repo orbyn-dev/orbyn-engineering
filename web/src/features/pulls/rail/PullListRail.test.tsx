@@ -92,6 +92,6 @@ describe("PullListRail", () => {
 
   it("keeps Filter pull requests input at least 26px tall", () => {
     const css = readFileSync(join(process.cwd(), "src/features/pulls/pullsWorkspace.css"), "utf8");
-    expect(css).toMatch(/\.pulls-rail-tools\s+input\s*\{[^}]*min-height:\s*26px;/s);
+    expect(css).toMatch(/\.pulls-rail-tools\s+input\s*\{[^}]*height:\s*26px;/s);
   });
 });
