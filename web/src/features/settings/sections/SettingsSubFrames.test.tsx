@@ -74,8 +74,10 @@ it("s-x-chat-shortcut: Send shortcut offers Enter, Enter with several lines, and
   expect(useUi.getState().sendShortcut).toBe("mod-enter");
 });
 
-it("s-x-chat-display: reading and composer rows carry the design's labels and notes", () => {
+it("s-x-chat-display: reading and composer rows carry the design's labels and notes", async () => {
+  const user = userEvent.setup();
   render(<ChatSection />);
+  await user.click(screen.getByRole("button", { name: "More chat & links" }));
   const stamp = screen.getByRole("radiogroup", { name: "Timestamp format" });
   for (const name of ["System default", "12-hour", "24-hour"]) expect(within(stamp).getByRole("radio", { name })).toBeVisible();
   const rows: [string, string | null][] = [

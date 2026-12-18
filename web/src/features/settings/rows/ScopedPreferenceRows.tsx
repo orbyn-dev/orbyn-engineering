@@ -8,7 +8,7 @@ import { toFailure, useAsync } from "../../../lib/useAsync";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { SettingGroup, SettingRow } from "./SettingRow";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
-import { PreferenceInheritance, preferenceSource } from "./PreferenceInheritance";
+import { hasActiveInheritance, PreferenceInheritance, preferenceSource } from "./PreferenceInheritance";
 import type { PreferenceRow, PreferenceControl, PreferenceSaveResult } from "./preferenceTypes";
 import { Segmented } from "../../../ui/Segmented";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -105,28 +105,33 @@ export function ScopedRows({ groups, query, inheritance }: {
         const displayed = draft?.edit.op === "set" ? { ...value, mixed: false, value: draft.edit.value } : value;
         const retry = failure?.canRetry && failure.revision === value.revision && failure.membership === result.catalog.version ? failure.edit : undefined;
         const provenance = showInheritance && (inheritance === true || value.project_scoped);
-        const source = provenance ? preferenceSource(value.members[0]?.view ?? value.environment, value.mixed, value.members)
+        const showProvenance = provenance && hasActiveInheritance(all, value.mixed, value.overrides);
+        const source = showProvenance ? preferenceSource(value.members[0]?.view ?? value.environment, value.mixed, value.members)
           : showInheritance && !value.project_scoped ? "Applies to this device" : undefined;
-        return <SettingRow key={row.key} title={row.title} description={description} stacked={row.stacked}
-          note={source}
-          tag={status && !failure ? <span role="status" className="setting-line-desc">{status.state === "saving" ? "Saving…" : "Saved"}</span> : null}
-          error={failure && <>{failure.message} {retry
-            ? <NativeButton size="sm" variant="ghost" disabled={disabled} onClick={() => save(value, retry)}>Retry</NativeButton>
-            : <NativeButton size="sm" variant="ghost" disabled={list.refreshing} onClick={() => { clearFailure(row.key); list.reload(); }}>Reload</NativeButton>}</>} actions={
+        const showInheritButton = !all && hasOverride;
+        const showResetButton = all && value.environment.source === "global";
+        const actions = showProvenance || showInheritButton || showResetButton ? (
           <div className="setting-inheritance-actions">
-            {provenance ? <PreferenceInheritance row={row} view={value.members[0]?.view ?? value.environment} global={value.environment}
-              members={value.members} mixed={value.mixed} overrides={all ? value.overrides : []} disabled={disabled}
+            {showProvenance ? <PreferenceInheritance row={row} view={value.members[0]?.view ?? value.environment} global={value.environment}
+              members={value.members} mixed={value.mixed} overrides={all ? value.overrides : []} all={all} disabled={disabled}
               onResetOverrides={(ids) => save(value, { op: "reset_overrides", project_ids: ids })}
               onOpenOverride={(id) => {
                 const group = result.catalog.groups.find((entry) => entry.members.some((member) => member.project_id === id));
                 if (group) scope?.select({ kind: "checkout", group_key: group.key, project_id: id });
               }} /> : null}
-            {!all && hasOverride ? <NativeButton size="sm" variant="ghost" disabled={disabled}
+            {showInheritButton ? <NativeButton size="sm" variant="ghost" disabled={disabled}
               aria-label={`Use inherited value for ${row.title}`} title="Reset to inherited value" onClick={() => save(value, { op: "inherit" })}>Use inherited value</NativeButton> : null}
-            {all && value.environment.source === "global" ? <NativeButton size="sm" variant="ghost" disabled={disabled}
+            {showResetButton ? <NativeButton size="sm" variant="ghost" disabled={disabled}
               aria-label={`Reset ${row.title} to default`} onClick={() => save(value, { op: "inherit" })}>Reset</NativeButton> : null}
           </div>
-        }>
+        ) : undefined;
+        return <SettingRow key={row.key} title={row.title} description={description} stacked={row.stacked}
+          note={source}
+          tag={status && !failure ? <span role="status" className="setting-line-desc">{status.state === "saving" ? "Saving…" : "Saved"}</span> : null}
+          error={failure && <>{failure.message} {retry
+            ? <NativeButton size="sm" variant="ghost" disabled={disabled} onClick={() => save(value, retry)}>Retry</NativeButton>
+            : <NativeButton size="sm" variant="ghost" disabled={list.refreshing} onClick={() => { clearFailure(row.key); list.reload(); }}>Reload</NativeButton>}</>}
+          actions={actions}>
           <fieldset className="preference-control" disabled={disabled || (!all && !value.project_scoped)} aria-busy={status?.state === "saving" || undefined}>
             {/* Action dialogs own their drafts and return focus after the saved list refreshes. */}
             <ValueControl key={row.key === "default_project_scripts" ? row.key : value.revision} row={row} value={displayed} control={{ disabled: disabled || (!all && !value.project_scoped), mixed: displayed.mixed, all, hasOverride, commit: (edit) => commit(value, edit) }} save={(next) => save(value, { op: "set", value: next as JsonValue })} />

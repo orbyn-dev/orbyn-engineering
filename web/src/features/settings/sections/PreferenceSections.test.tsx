@@ -14,8 +14,10 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 it("shows Open links from other apps here on a Mac client", async () => {
+  const user = userEvent.setup();
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   render(<ChatSection />);
+  await user.click(screen.getByRole("button", { name: "More chat & links" }));
   expect(await screen.findByRole("switch", { name: "Open links from other apps here" })).toBeInTheDocument();
   expect(screen.getByText("macOS links open in the Browser panel")).toBeVisible();
 });
@@ -77,6 +79,7 @@ it("s-x-chat-links: draws the search engine, where links open, links from other 
   const user = userEvent.setup();
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   render(<ChatSection />);
+  await user.click(screen.getByRole("button", { name: "More chat & links" }));
   const engine = await screen.findByRole("button", { name: "Search engine" });
   expect(engine).toHaveTextContent("Google");
   await user.click(engine);

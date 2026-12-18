@@ -5,6 +5,7 @@ import type { MockApi } from "../../../../mock/api";
 import type { ScopedPreferencesResult } from "../../../generated/ScopedPreferencesResult";
 import { installMockFetch } from "../../../test-support";
 import { PreferenceGroups } from "./PreferenceRows";
+import { SettingsScopeProvider } from "./SettingsScopeContext";
 import type { PreferenceRow } from "./preferenceTypes";
 import { sentEdits } from "./preferenceWrites.test-support";
 
@@ -125,5 +126,47 @@ describe("a failed preference save says so on the row that failed", () => {
     await user.click(retry);
     await waitFor(() => expect(storedValue("enable_provider_update_checks")).toBe(false));
     expect(sentEdits()[3]).toEqual(sentEdits()[0]);
+  });
+});
+
+describe("quiet provenance in All projects scope", () => {
+  const SCOPED: PreferenceRow[] = [{ key: "auto_pull", title: "Automatically pull", description: "Keep tracked branches up to date" }];
+
+  it("omits Default text and the Layers icon button in All projects when there are no overrides", async () => {
+    render(
+      <SettingsScopeProvider section="source-control">
+        <PreferenceGroups groups={[{ title: "", rows: SCOPED }]} />
+      </SettingsScopeProvider>,
+    );
+    await screen.findByRole("switch", { name: "Automatically pull" });
+    const row = rowOf("Automatically pull");
+    expect(within(row).queryByText("Default")).toBeNull();
+    expect(row.querySelector(".setting-inheritance-actions .icon-btn")).toBeNull();
+  });
+
+  it("shows full inheritance UI in All projects when a project overrides the setting", async () => {
+    mock.handle("PUT", "/api/projects/p-app/preferences", { values: { auto_pull: true } });
+    render(
+      <SettingsScopeProvider section="source-control">
+        <PreferenceGroups groups={[{ title: "", rows: SCOPED }]} />
+      </SettingsScopeProvider>,
+    );
+    await screen.findByRole("switch", { name: "Automatically pull" });
+    const row = rowOf("Automatically pull");
+    expect(row.querySelector(".setting-inheritance-actions .icon-btn")).not.toBeNull();
+    expect(within(row).getByText("Default")).toBeVisible();
+  });
+
+  it("shows full inheritance UI when a specific project is selected", async () => {
+    window.location.hash = "#/settings/source-control?project=mock%3Ap-app&checkout=p-app";
+    render(
+      <SettingsScopeProvider section="source-control">
+        <PreferenceGroups groups={[{ title: "", rows: SCOPED }]} />
+      </SettingsScopeProvider>,
+    );
+    await screen.findByRole("switch", { name: "Automatically pull" });
+    const row = rowOf("Automatically pull");
+    expect(row.querySelector(".setting-inheritance-actions .icon-btn")).not.toBeNull();
+    expect(within(row).getByText("Default")).toBeVisible();
   });
 });

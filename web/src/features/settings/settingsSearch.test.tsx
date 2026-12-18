@@ -294,3 +294,49 @@ it("keeps only the run defaults in Preferences and links to the Work list", asyn
   expect(screen.getByRole("link", { name: "Scheduled tasks" })).toHaveAttribute("href", "#/tasks");
   expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
 });
+
+it("auto-expands More chat & links when navigating from search to Word wrap", async () => {
+  const user = userEvent.setup();
+  installMockFetch();
+  window.location.hash = "#/settings/general";
+  function Harness() {
+    const route = useRoute();
+    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
+  }
+  render(<Harness />);
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Word wrap");
+  await user.click(screen.getByRole("link", { name: "Word wrap · Chat" }));
+  const row = await waitFor(() => {
+    const element = document.getElementById("chat-word-wrap");
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  await waitFor(() => {
+    const advButton = row.closest(".set-adv")?.querySelector("button[aria-expanded]");
+    expect(advButton).toHaveAttribute("aria-expanded", "true");
+    expect(row).toHaveFocus();
+  });
+});
+
+it("auto-expands Automatic worktree cleanup when navigating from search in All projects scope", async () => {
+  const user = userEvent.setup();
+  installMockFetch();
+  window.location.hash = "#/settings/general";
+  function Harness() {
+    const route = useRoute();
+    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
+  }
+  render(<Harness />);
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Automatic worktree cleanup");
+  await user.click(screen.getByRole("link", { name: "Automatic worktree cleanup · Worktrees" }));
+  const target = await waitFor(() => {
+    const element = document.getElementById("worktrees-automatic-cleanup");
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  await waitFor(() => {
+    const advButton = target.closest(".set-adv")?.querySelector("button[aria-expanded]");
+    expect(advButton).toHaveAttribute("aria-expanded", "true");
+    expect(target).toHaveFocus();
+  });
+});
