@@ -19,20 +19,22 @@ Closes #
 <!-- A change to the web app names the screens it draws and the design version from
 https://github.com/orbyn-dev/orbyn-designs, for example:
 Frames built: pr-list-failed, pr-detail-running @ v56
-Ids are in docs/match-kit.md. A change that draws nothing says "Frames built: none". The UI preview
-workflow reads this line and posts screenshots of those screens (ours only, from the dev mock, Light
-first, up to 12); it is disabled on GitHub, so nothing is posted, and nothing is blocked if you leave it out. -->
+Ids are in docs/match-kit.md. A change that draws nothing says "Frames built: none". Attach screenshots manually below. -->
 
 Frames built:
 
 ## Before / After (UI/UX)
 
-<!-- Required for any visible UI/UX change (Desktop or Web/PWA). Embed real side-by-side screenshots for every changed screen or state (one row per screen/state), or write "n/a (no UI changes)". -->
+**UI/UX changes require embedded screenshots of the running app.** Descriptions and links alone do not count.
+
+<!-- Desktop and Web/PWA: replace each cell with the full image markup GitHub generates when
+you paste or drop a screenshot. Use one row per changed screen or state. Match window size,
+theme and sample data. For a new screen, show the previous entry point. Check Preview.
+Only for a PR with no visible changes, replace this section’s contents with "n/a (no UI changes)". -->
 
 | Before | After |
 | :---: | :---: |
-| ![Before — screen 1](<!-- image url -->) | ![After — screen 1](<!-- image url -->) |
-| ![Before — screen 2](<!-- image url -->) | ![After — screen 2](<!-- image url -->) |
+| Paste base screenshot here | Paste PR screenshot here |
 
 ## Testing
 
@@ -57,6 +59,7 @@ workflow is disabled on GitHub. Tick "Written by hand", or fill every line from 
 
 ## Checklist
 
+- [ ] Every UI/UX change has visible before and after screenshots in the PR preview, or this PR has no visible changes.
 - [ ] Works on Windows and macOS (and Linux for `orbynd` / `orbyn-confine` changes)
 - [ ] `web/src/generated` with any contract change; `docs/architecture.md` with any rule change
 - [ ] No copied source, secrets, credentials or personal data; no AI attribution in commits, title or branch
