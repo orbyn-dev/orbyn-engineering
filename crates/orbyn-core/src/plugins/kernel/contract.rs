@@ -9,9 +9,12 @@
 
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
 
 use crate::error::{CoreError, Result};
+
+use super::registry::CLOSING_BIT;
 
 /// Host API version supported by this build. A plugin registering for another version is refused.
 pub(crate) const HOST_API: u32 = 1;
@@ -105,16 +108,59 @@ pub(crate) struct CancelToken {
 }
 
 impl CancelToken {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
+    #[cfg(test)]
     pub(crate) fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
+        self.cancelled.load(Ordering::Acquire)
+    }
+}
+
+/// Optional per-call cancellation and deadline.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CallOptions<'a> {
+    pub(crate) cancel: Option<&'a CancelToken>,
+    pub(crate) deadline: Option<Instant>,
+}
+
+/// Borrowed, `Copy` cancellation/deadline view with zero allocation.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CallCancel<'a> {
+    pub(super) call_state: Option<&'a AtomicU64>,
+    pub(super) request: Option<&'a CancelToken>,
+    pub(super) deadline: Option<Instant>,
+}
+
+impl CallCancel<'_> {
+    pub(super) fn check(&self, plugin: &'static str) -> Option<KernelError> {
+        if self.is_explicitly_cancelled() {
+            Some(KernelError::Cancelled { plugin })
+        } else if self.is_timed_out() {
+            Some(KernelError::TimedOut { plugin })
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn is_explicitly_cancelled(&self) -> bool {
+        self.call_state
+            .is_some_and(|s| (s.load(Ordering::Acquire) & CLOSING_BIT) != 0)
+            || self.request.is_some_and(CancelToken::is_cancelled)
+    }
+
+    pub(crate) fn is_timed_out(&self) -> bool {
+        self.deadline.is_some_and(|d| Instant::now() >= d)
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.is_explicitly_cancelled() || self.is_timed_out()
     }
 }
 
@@ -143,7 +189,7 @@ pub(crate) trait ReadQuery: 'static {
 pub(crate) struct Call<'a, Q: ReadQuery> {
     pub(crate) scope: &'a RequestScope,
     pub(crate) reader: &'a Q::Reader,
-    pub(crate) cancel: &'a CancelToken,
+    pub(crate) cancel: CallCancel<'a>,
     pub(crate) input: Q::Input,
 }
 
@@ -171,9 +217,9 @@ impl<T: Send + Sync + 'static> ServiceKey<T> {
 /// Result of a plugin factory: the instance or a short compiled cause (never a secret or payload).
 pub(crate) type BuildResult<T> = std::result::Result<T, String>;
 
-/// Why a typed call did not return data. Only the first three variants allow the caller to serve
+/// Why a typed call did not return data. Every variant except `Refused` allows the caller to serve
 /// the request through its original implementation; a refusal must surface unchanged and is never
-/// retried through another path, even when shutdown or cancellation races the call.
+/// retried through another path, even when shutdown, cancellation or a deadline races the call.
 #[derive(Debug)]
 pub(crate) enum KernelError {
     /// The registered implementation cannot serve this call (not registered, disabled, a required
@@ -188,6 +234,8 @@ pub(crate) enum KernelError {
     /// The call was cancelled or its plugin disposed before the result was delivered; any value
     /// the handler produced is discarded.
     Cancelled { plugin: &'static str },
+    /// The call exceeded its deadline before completing; any value the handler produced is discarded.
+    TimedOut { plugin: &'static str },
     /// An authorization or domain refusal returned by the handler; surface it unchanged.
     Refused(CoreError),
 }
@@ -204,7 +252,8 @@ impl KernelError {
         match self {
             Self::Unavailable { plugin, .. }
             | Self::Failed { plugin, .. }
-            | Self::Cancelled { plugin } => plugin,
+            | Self::Cancelled { plugin }
+            | Self::TimedOut { plugin } => plugin,
             Self::Refused(_) => "unknown",
         }
     }
@@ -268,6 +317,7 @@ pub(crate) enum Outcome {
     Unavailable,
     Failed,
     Cancelled,
+    TimedOut,
     Refused,
 }
 
@@ -278,6 +328,7 @@ impl Outcome {
             Self::Unavailable => "unavailable",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
+            Self::TimedOut => "timed_out",
             Self::Refused => "refused",
         }
     }

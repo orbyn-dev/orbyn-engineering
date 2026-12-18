@@ -1,6 +1,7 @@
 //! Per-call plumbing: in-flight cancellation bookkeeping, typed dependency access and the
 //! classification of handler errors into fallback-eligible failures or refusals.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use crate::error::CoreError;
@@ -8,19 +9,27 @@ use crate::error::CoreError;
 use super::contract::{BuildResult, KernelError, KernelPluginKind, ServiceKey};
 use super::registry::Registry;
 
-/// Removes one in-flight call from the registry on every return path.
+thread_local! {
+    pub(super) static ACTIVE_REGISTRY: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Tracks one in-flight call on `call_state` and the thread-local re-entrancy guard.
 pub(super) struct InFlight<'a> {
-    pub(super) registry: &'a Registry,
-    pub(super) id: u64,
+    registry: &'a Registry,
+    prev: usize,
+}
+
+impl<'a> InFlight<'a> {
+    pub(super) fn enter(registry: &'a Registry) -> Self {
+        let prev = ACTIVE_REGISTRY.with(|s| s.replace(std::ptr::from_ref(registry) as usize));
+        Self { registry, prev }
+    }
 }
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        self.registry
-            .active_calls
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&self.id);
+        ACTIVE_REGISTRY.with(|s| s.set(self.prev));
+        self.registry.exit_call();
     }
 }
 

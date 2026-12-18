@@ -159,11 +159,12 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
   original path until the process restarts or an explicit test/operator action retries it.
 - A factory or handler panic is contained (`catch_unwind`) and reported as a bounded activation failure or
   `Failed` outcome **only when the binary unwinds** (dev/test builds). The shipped release profile sets
-  `panic = "abort"` (`Cargo.toml`), so a release panic terminates the process: keep factories, handlers and
-  destructors panic-free. A `Drop` panic is never caught.
-- `Registry::shutdown` cancels in-flight calls, wakes activation waiters, disposes ready plugins in reverse
-  dependency order and is idempotent; `Drop` repeats the cleanup safely. Concurrent `shutdown()` is not a
-  barrier: callers waiting for completion should serialize shutdown themselves.
+  `panic = "abort"` (`Cargo.toml`), so a release panic in a factory, handler or `Drop` terminates the
+  process: keep all three panic-free. A `Drop` panic is never caught; locks and waiters drop before `Drop`.
+- `Registry::shutdown` is a `draining -> stopped` barrier: it wakes `Starting` waiters, drains in-flight
+  calls, disposes ready plugins in reverse dependency order outside locks and blocks concurrent callers
+  until disposal finishes (`Drop` repeats safely; re-entrant calls inside `invoke` mark closing without
+  deadlock). `invoke_with` supports per-request `CancelToken` and `CallOptions` deadlines (`TimedOut`).
 - Keep observations small and redacted: plugin id/version, query key, scope kind (project or thread — no id),
   duration, outcome, bounded error class/cause. They are not exposed through HTTP or CLI in the pilot. Never log
   payloads, prompts, credentials or file contents; the ring is bounded (64 entries per Core).
@@ -207,7 +208,8 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
 | `Refused(CoreError)` | Authorization or domain refusal | Return the refusal; **never** call the original |
 | `Unavailable` | No provider, plugin disabled, blocked dependency, or Kernel shut down | Fall back to the original |
 | `Failed` | Activation/factory failed, handler returned a fallback-eligible `CoreError`, or (unwind builds) panicked | Fall back to the original |
-| `Cancelled` | Shutdown/cancellation observed | Fall back to the original (which may re-check authority) |
+| `Cancelled` | Shutdown or per-request cancellation observed | Fall back to the original (which may re-check authority) |
+| `TimedOut` | Per-call deadline expired before completion | Fall back to the original (refusals still win) |
 
 - `CoreError` classes `Internal`, `Store`, `Io`, `Json`, `Unreadable` and `StoredDataDamaged` map to `Failed`
   (fallback-eligible). Every other `CoreError` maps to `Refused` and never falls back; it surfaces unchanged.
@@ -270,14 +272,14 @@ Before enabling a capability by default:
 
 ## 11. Current limits (pilot)
 
-- The shipped release profile uses `panic = "abort"`: panic containment is tested in dev/test builds only.
-  A production plugin panic aborts the process; there is no per-plugin process isolation or supervisor restart.
+- The shipped release profile uses `panic = "abort"`: panic containment is unwind/dev-test-only. A release
+  plugin panic in a factory, handler or `Drop` aborts the process; locks and waiters drop before `Drop`.
 - Compiled first-party code only; no dynamic third-party loading, second process, marketplace or downloadable
   library. Trusted compiled plugins share the process address space and privileges: they are not a sandbox
   against malicious first-party code. The boundary is about authority, narrow data access and lifecycle, not
   memory isolation. A reader is narrow by convention and code review; it may hold an `Arc<Store>` privately.
-- No per-call deadline, no `draining` state and no request-level cancellation: cancellation is cooperative and
-  only triggered by shutdown. Both are required before a capability with writes or external effects.
+- `invoke_with` supports cooperative per-request cancellation and deadlines, and `shutdown` drains in-flight
+  calls before disposal; handlers must still check `call.cancel.is_cancelled()` between slow steps.
 - Frontend views are compiled and resolved through a static map; `ORBYN_KERNEL_READS` does not gate the view
   map (both branches run the same compiled component), so frontend rollback is a revert or the legacy fallback.
 - The control plane (`retry`, `disable`, availability, observations) and safe-mode recovery have no product

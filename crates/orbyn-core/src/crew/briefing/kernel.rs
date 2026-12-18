@@ -15,7 +15,7 @@ use orbyn_contracts::{
 
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
-    BuildResult, Call, CancelToken, HOST_API, KernelPluginDescriptor, QueryHandler, ReadQuery,
+    BuildResult, Call, CallCancel, HOST_API, KernelPluginDescriptor, QueryHandler, ReadQuery,
     RegistryBuilder, ScopeKind, ServiceAccess, ServiceKey,
 };
 use crate::store::Store;
@@ -99,7 +99,7 @@ impl ReadQuery for BriefingQuery {
 /// The snapshot-provider service another plugin can require. Its loader performs the same seven
 /// reads in the same order as the original method, checking cancellation between reads.
 pub(crate) struct BriefingSnapshots {
-    load: fn(&BriefingReader, &str, &CancelToken) -> Result<BriefingSnapshot>,
+    load: fn(&BriefingReader, &str, CallCancel<'_>) -> Result<BriefingSnapshot>,
 }
 
 impl BriefingSnapshots {
@@ -113,7 +113,7 @@ impl BriefingSnapshots {
     /// fallback gates can be exercised without a broken store.
     #[cfg(test)]
     pub(crate) fn with_loader(
-        load: fn(&BriefingReader, &str, &CancelToken) -> Result<BriefingSnapshot>,
+        load: fn(&BriefingReader, &str, CallCancel<'_>) -> Result<BriefingSnapshot>,
     ) -> Self {
         Self { load }
     }
@@ -122,7 +122,7 @@ impl BriefingSnapshots {
         &self,
         reader: &BriefingReader,
         generated_at: &str,
-        cancel: &CancelToken,
+        cancel: CallCancel<'_>,
     ) -> Result<BriefingSnapshot> {
         (self.load)(reader, generated_at, cancel)
     }
@@ -179,7 +179,7 @@ fn cancelled() -> CoreError {
 pub(crate) fn load_snapshot(
     reader: &BriefingReader,
     generated_at: &str,
-    cancel: &CancelToken,
+    cancel: CallCancel<'_>,
 ) -> Result<BriefingSnapshot> {
     if cancel.is_cancelled() {
         return Err(cancelled());

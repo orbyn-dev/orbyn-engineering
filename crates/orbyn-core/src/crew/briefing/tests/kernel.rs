@@ -15,7 +15,7 @@ use crate::app::{Core, CoreConfig};
 use crate::crew::fixtures;
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
-    AvailabilityState, Call, CancelToken, HOST_API, KernelError, Outcome, QueryHandler, Registry,
+    AvailabilityState, Call, CallCancel, HOST_API, KernelError, Outcome, QueryHandler, Registry,
     RegistryBuilder, RequestScope, ScopeKind,
 };
 
@@ -61,7 +61,7 @@ fn normalized(mut briefing: CrewReturnBriefing) -> CrewReturnBriefing {
 fn failing_snapshot(
     _reader: &BriefingReader,
     _generated_at: &str,
-    _cancel: &CancelToken,
+    _cancel: CallCancel<'_>,
 ) -> Result<BriefingSnapshot> {
     Err(CoreError::Internal(
         "injected snapshot loader failure".into(),

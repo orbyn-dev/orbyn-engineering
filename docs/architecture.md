@@ -2397,12 +2397,13 @@ introduced.
 The Kernel is compiled first-party code inside the daemon: there is no dynamic loading, second
 process or third-party plugin runtime, and trusted compiled plugins share the process privileges
 rather than running in a sandbox. `Cargo.toml` builds the release profile with `panic = "abort"`,
-so panic containment (`Failed`/`Unavailable`) is verified in dev/test builds only; a release plugin
-panic terminates the process and handlers must stay panic-free. A `legacy` selection clears the
+so panic containment (`Failed`/`Unavailable`) is unwind/dev-test-only; a release plugin panic in a
+factory, handler or `Drop` terminates the process, so all three must stay panic-free (locks and
+waiters drop before `Drop`). A `legacy` selection clears the
 selector and skips Kernel registry construction entirely. A registered-path fallback logs a warning
-and re-checks the original gates. The pilot implements no per-call deadline and no `draining`
-state: reads are bounded SQLite calls, shutdown cancels in-flight calls and disposes ready plugins,
-and both are required before a capability with writes or external effects. Adding a first-party
+and re-checks the original gates. `invoke_with` adds per-request cancellation and deadlines, and
+`Registry::shutdown` is a `draining -> stopped` barrier draining in-flight calls before disposing
+ready plugins outside locks. Adding a first-party
 capability is documented in [kernel-plugins.md](kernel-plugins.md).
 
 ## Settings and maintenance
