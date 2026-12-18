@@ -690,7 +690,7 @@ impl Core {
         }
     }
 
-    pub(super) fn pause_current_goal(&self, thread: &str, reason: &str) {
+    pub(crate) fn pause_current_goal(&self, thread: &str, reason: &str) {
         if let Ok(Some(goal)) = self.store.crew_goal(thread)
             && goal.state == "active"
         {

@@ -21,6 +21,8 @@ const REQUESTED_BY: &str = "chief";
 /// How a quiet/stall episode is named in the durable row and the read model.
 pub(crate) const EPISODE_QUIET: &str = "stuck_quiet";
 pub(crate) const EPISODE_STALL: &str = "possible_stall";
+/// The fixed requester label for an automatic stall intervention.
+const REQUESTED_BY_STALL: &str = "stall";
 
 impl Core {
     /// `crew_delegate(action="checkpoint")`: ask a running goal worker once for a progress
@@ -81,6 +83,16 @@ impl Core {
                 "The worker is waiting for approval, not progressing.".into(),
             ));
         }
+        // At most one pending ask per attempt across episode keys: a pending quiet ask is reused
+        // instead of adding a second row when the Chief asks again.
+        if let Some(pending) = self.pending_attempt_checkpoint(&worker, &attempt.task_id)? {
+            self.reconcile_checkpoint_request(&pending)?;
+            let current = self
+                .store
+                .crew_checkpoint_request(&pending.id)?
+                .unwrap_or(pending);
+            return Ok(self.checkpoint_response(&current, true, &goal, &worker));
+        }
         let events = self
             .store
             .thread_event_tail(&worker, CHECKPOINT_EVENT_TAIL)?;
@@ -92,11 +104,10 @@ impl Core {
                 "The worker has not reported progress yet.".into(),
             ));
         };
-        let episode_key = format!(
-            "{}:{}",
-            started.unwrap_or(0),
-            scan.last_progress_seq.unwrap_or(0)
-        );
+        // E1: one quiet/stall episode key for both the Chief ask and the automatic owner, so
+        // UNIQUE(task_id, episode_key) prevents a second ask for the same episode.
+        let episode_key =
+            crate::crew::stall::quiet_episode_key(&attempt.task_id, scan.progress_generation);
         // The same attempt and episode already has a request: return it, never send a second ask.
         if let Some(existing) = self
             .store
@@ -163,6 +174,97 @@ impl Core {
             return Err(error);
         }
         Ok(self.checkpoint_response(&request, false, &goal, &worker))
+    }
+
+    /// Automatic bounded intervention owner for E1: record (or reuse) one pending checkpoint ask
+    /// for the current stall/failure episode and steer or queue the ask once. The caller has
+    /// already decided the episode, boundary exemptions and episode budget. Never cancels, stops,
+    /// restarts or retries; a repeat in the same episode returns the existing row without sending.
+    /// The pending checkpoint ask for this attempt, if any, across episode keys. At most one
+    /// record/ask stays pending per attempt: a Chief quiet ask and an automatic failure ask reuse
+    /// whichever is already pending rather than creating two asks.
+    fn pending_attempt_checkpoint(
+        &self,
+        worker: &str,
+        task_id: &str,
+    ) -> Result<Option<CrewCheckpointRequest>> {
+        Ok(self
+            .store
+            .pending_crew_checkpoint_requests_for_worker(worker)?
+            .into_iter()
+            .find(|request| request.task_id == task_id))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn auto_goal_checkpoint(
+        self: &Arc<Self>,
+        project_id: &str,
+        parent_thread_id: &str,
+        goal: &CrewGoal,
+        attempt: &CrewGoalAttempt,
+        worker: &str,
+        episode_key: &str,
+        episode_kind: &str,
+    ) -> Result<(CrewCheckpointRequest, bool)> {
+        // At most one pending ask per attempt across episode keys, including a Chief quiet ask
+        // already pending when a repeated failure reaches streak 3.
+        if let Some(pending) = self.pending_attempt_checkpoint(worker, &attempt.task_id)? {
+            self.reconcile_checkpoint_request(&pending)?;
+            let current = self
+                .store
+                .crew_checkpoint_request(&pending.id)?
+                .unwrap_or(pending);
+            return Ok((current, false));
+        }
+        if let Some(existing) = self
+            .store
+            .crew_checkpoint_request_for_episode(&attempt.task_id, episode_key)?
+        {
+            self.reconcile_checkpoint_request(&existing)?;
+            let current = self
+                .store
+                .crew_checkpoint_request(&existing.id)?
+                .unwrap_or(existing);
+            return Ok((current, false));
+        }
+        let events = self
+            .store
+            .thread_event_tail(worker, CHECKPOINT_EVENT_TAIL)
+            .unwrap_or_default();
+        let event_marker = events.last().map(|row| row.seq).unwrap_or(0);
+        let input = NewCrewCheckpointRequest {
+            parent_thread_id,
+            project_id,
+            goal_id: &goal.id,
+            step_id: &attempt.step_id,
+            task_id: &attempt.task_id,
+            bot_id: &attempt.bot_id,
+            worker_thread_id: worker,
+            episode_key,
+            episode_kind,
+            note: None,
+            requested_by: REQUESTED_BY_STALL,
+            event_marker,
+        };
+        let (request, created) = self.store.record_crew_checkpoint_request(&input)?;
+        if !created {
+            self.reconcile_checkpoint_request(&request)?;
+            let current = self
+                .store
+                .crew_checkpoint_request(&request.id)?
+                .unwrap_or(request);
+            return Ok((current, false));
+        }
+        let ask = checkpoint_ask_text(&request);
+        let steered = self
+            .runs
+            .steer_live(worker, &ask, "crew", |_| {})
+            .unwrap_or(false);
+        if !steered && let Err(error) = self.runs.enqueue_crew_note(worker, &ask, &[]) {
+            let _ = self.store.delete_crew_checkpoint_request(&request.id);
+            return Err(error);
+        }
+        Ok((request, true))
     }
 
     /// The worker thread for one goal attempt: the recorded run's worker, else the live channel
@@ -361,6 +463,9 @@ fn checkpoint_note(note: Option<&str>) -> Result<Option<String>> {
 /// The bounded prompt/context block that carries the ask to the worker. The note is escaped as
 /// data so it cannot close the block or add instructions; ids/timestamps are store-controlled.
 pub(crate) fn checkpoint_ask_text(request: &CrewCheckpointRequest) -> String {
+    // Only stuck_quiet | possible_stall are stored (table CHECK). A repeated-failure ask reuses
+    // possible_stall as its durable kind and keeps repeated_failure as its closed pause cause, so
+    // this review copy says possible stall for both; the dead failure branch is intentionally gone.
     let review = if request.episode_kind == EPISODE_STALL {
         "possible stall"
     } else {
