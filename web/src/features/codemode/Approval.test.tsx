@@ -65,7 +65,7 @@ describe("an approval asked for by a script", () => {
     const calls = await screen.findByRole("group", { name: "Calls so far" });
     expect(within(calls).getByText("Calls so far · 2")).toBeInTheDocument();
     expect(screen.getByText("Always allow covers orbyn_thread_send, not this script.")).toBeInTheDocument();
-    for (const name of ["More", "Always allow this command", "Deny", "Allow"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    for (const name of ["Cancel", "Always allow this command", "Deny", "Allow"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
   });
 
   it("opens the whole script inside the card and keeps the buttons where they were", async () => {
