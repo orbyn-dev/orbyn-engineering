@@ -449,9 +449,7 @@
 }
 
 
-.pw-account-line {
-  display: block;
-}
+.pw-account-line { display: block; overflow-wrap: break-word; word-break: normal; }
 .pw-account-line + .pw-account-line {
   margin-top: 2px;
   color: var(--color-muted);
@@ -483,7 +481,7 @@
 .pw-table[aria-label="Providers"] td:nth-child(2),
 .pw-table[aria-label="Other providers"] td:nth-child(2) { white-space: nowrap; }
 .pw-table[aria-label="Providers"] td:nth-child(4),
-.pw-table[aria-label="Other providers"] td:nth-child(4) { min-width: 108px; }
+.pw-table[aria-label="Other providers"] td:nth-child(4) { min-width: 108px; overflow-wrap: break-word; word-break: normal; }
 .pw-table[aria-label="Providers"] td:nth-child(5),
 .pw-table[aria-label="Other providers"] td:nth-child(5) { min-width: 108px; }
 .pw-table[aria-label="Providers"] td:nth-child(6),
