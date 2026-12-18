@@ -189,9 +189,8 @@ impl Core {
             tracing::error!(%error, "engine credentials opt-in could not be saved");
             return Err(CredentialError::Failed);
         }
-        if opted_in {
-            crate::agents::engines::start_issue::clear_start_issue(engine);
-        }
+        crate::agents::engines::start_issue::clear_signed_out_start_issue(engine);
+        self.engines.invalidate_statuses_sync();
         self.invalidate_readiness(engine);
         self.engine_credentials_status(engine)
     }
@@ -204,7 +203,8 @@ impl Core {
     ) -> Result<EngineCredentialsStatus, CredentialError> {
         let opted_in = self.credentials_opt_in(engine)?;
         self.credentials.save(engine, opted_in, key)?;
-        crate::agents::engines::start_issue::clear_start_issue(engine);
+        crate::agents::engines::start_issue::clear_signed_out_start_issue(engine);
+        self.engines.invalidate_statuses_sync();
         self.invalidate_readiness(engine);
         self.engine_credentials_status(engine)
     }
@@ -219,6 +219,8 @@ impl Core {
     ) -> Result<(EngineCredentialsStatus, usize), CredentialError> {
         self.credentials_opt_in(engine)?;
         self.credentials.remove(engine)?;
+        crate::agents::engines::start_issue::clear_signed_out_start_issue(engine);
+        self.engines.invalidate_statuses_sync();
         self.invalidate_readiness(engine);
         let stopped = self.stop_engine_runs(engine);
         Ok((self.engine_credentials_status(engine)?, stopped))

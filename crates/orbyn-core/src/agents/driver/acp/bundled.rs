@@ -26,12 +26,57 @@ fn read_small_file(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
+/// Strips an unquoted inline `# ...` comment from a YAML or `.env` value.
+fn strip_inline_comment(value: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut prev_ws = true;
+    for (idx, ch) in value.char_indices() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some(_) => {}
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch == '#' && prev_ws => return value[..idx].trim_end(),
+            None => {}
+        }
+        prev_ws = ch.is_whitespace();
+    }
+    value.trim_end()
+}
+
+/// Unquotes a single- or double-quoted scalar if wrapped in matching quotes.
+fn unquote_scalar(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    }
+}
+
+fn is_non_blank_yaml_scalar(raw: &str) -> bool {
+    let cleaned = strip_inline_comment(raw).trim();
+    if cleaned.is_empty() || matches!(cleaned, "{}" | "[]" | "null" | "~" | "Null" | "NULL") {
+        return false;
+    }
+    !unquote_scalar(cleaned).trim().is_empty()
+}
+
 fn has_yaml_credentials(text: &str) -> bool {
     text.lines().any(|line| {
         let trimmed = line.trim();
-        !trimmed.is_empty()
-            && !trimmed.starts_with('#')
-            && !matches!(trimmed, "{}" | "[]" | "null" | "~" | "---" | "...")
+        if trimmed.is_empty() || trimmed.starts_with('#') || matches!(trimmed, "---" | "...") {
+            return false;
+        }
+        if let Some(rest) = trimmed.strip_prefix("- ") {
+            return is_non_blank_yaml_scalar(rest);
+        }
+        let Some((_, value)) = trimmed.split_once(':') else {
+            return false;
+        };
+        is_non_blank_yaml_scalar(value)
     })
 }
 
@@ -42,11 +87,14 @@ fn has_dotenv_deepseek_key(text: &str) -> bool {
             return false;
         }
         let body = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
-        let Some((key, value)) = body.split_once('=') else {
+        let Some((key, raw_value)) = body.split_once('=') else {
             return false;
         };
-        let value = value.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-        key.trim().eq_ignore_ascii_case("DEEPSEEK_API_KEY") && !value.is_empty()
+        if !key.trim().eq_ignore_ascii_case("DEEPSEEK_API_KEY") {
+            return false;
+        }
+        let cleaned = strip_inline_comment(raw_value.trim()).trim();
+        !unquote_scalar(cleaned).trim().is_empty()
     })
 }
 
@@ -81,15 +129,19 @@ impl AcpDriver {
     /// (b) a non-empty `DSH_HOME` credentials store (`.credentials.yaml` or `.env`), or
     /// (c) a non-empty ambient `DEEPSEEK_API_KEY` environment variable.
     pub(super) fn bundled_has_credential(&self, ambient_api_key: Option<&str>) -> bool {
-        if self.launch_secrets.iter().any(|(key, value)| {
-            key.eq_ignore_ascii_case("DEEPSEEK_API_KEY") && !value.trim().is_empty()
-        }) {
-            return true;
+        if let Some((_, value)) = self
+            .launch_secrets
+            .iter()
+            .rfind(|(key, _)| key.eq_ignore_ascii_case("DEEPSEEK_API_KEY"))
+        {
+            return !value.trim().is_empty();
         }
-        if self.launch_env.iter().any(|(key, value)| {
-            key.eq_ignore_ascii_case("DEEPSEEK_API_KEY") && !value.trim().is_empty()
-        }) {
-            return true;
+        if let Some((_, value)) = self
+            .launch_env
+            .iter()
+            .rfind(|(key, _)| key.eq_ignore_ascii_case("DEEPSEEK_API_KEY"))
+        {
+            return !value.trim().is_empty();
         }
         if let Some(Bundled::Ready(launch)) = self.bundled.as_ref()
             && has_dsh_home_credentials(&launch.dsh_home)
@@ -214,6 +266,19 @@ mod tests {
             probe_auth(&case_insensitive, None),
             Some(AuthState::LoggedIn)
         );
+        // Explicit blank DEEPSEEK_API_KEY must not fall back to ambient env.
+        let blank_secret = ready_driver(temp.path().join("dsh-home"))
+            .with_launch_secrets(vec![("DEEPSEEK_API_KEY".into(), "   ".into())]);
+        assert_eq!(
+            probe_auth(&blank_secret, Some("sk-ambient")),
+            Some(AuthState::LoggedOut)
+        );
+        let blank_env = ready_driver(temp.path().join("dsh-home"))
+            .with_launch_env(vec![("DEEPSEEK_API_KEY".into(), String::new())]);
+        assert_eq!(
+            probe_auth(&blank_env, Some("sk-ambient")),
+            Some(AuthState::LoggedOut)
+        );
     }
 
     #[test]
@@ -222,18 +287,45 @@ mod tests {
         let dsh_home = temp.path().join("dsh-home");
         std::fs::create_dir_all(&dsh_home).unwrap();
         let driver = ready_driver(dsh_home.clone());
-        std::fs::write(dsh_home.join(".credentials.yaml"), "# empty\n{}\n").unwrap();
-        assert_eq!(probe_auth(&driver, None), Some(AuthState::LoggedOut));
+        for blank_yaml in [
+            "# empty\n{}\n",
+            "{} # none\n",
+            "deepseek-official:\n  apiKey: ''\n",
+            "deepseek-official:\n  apiKey: \"\" # blank\n",
+            "deepseek-official:\n  apiKey: null\n",
+        ] {
+            std::fs::write(dsh_home.join(".credentials.yaml"), blank_yaml).unwrap();
+            assert_eq!(
+                probe_auth(&driver, None),
+                Some(AuthState::LoggedOut),
+                "{blank_yaml}"
+            );
+        }
         std::fs::write(
             dsh_home.join(".credentials.yaml"),
-            "deepseek-official:\n  apiKey: sk-stored\n",
+            "deepseek-official:\n  apiKey: sk-stored # ok\n",
         )
         .unwrap();
         assert_eq!(probe_auth(&driver, None), Some(AuthState::LoggedIn));
         std::fs::remove_file(dsh_home.join(".credentials.yaml")).unwrap();
-        std::fs::write(dsh_home.join(".env"), "OTHER_KEY=1\nDEEPSEEK_API_KEY=\n").unwrap();
-        assert_eq!(probe_auth(&driver, None), Some(AuthState::LoggedOut));
-        std::fs::write(dsh_home.join(".env"), "DEEPSEEK_API_KEY=\"sk-dotenv\"\n").unwrap();
+        for blank_env in [
+            "OTHER_KEY=sk-other\nDEEPSEEK_API_KEY=\n",
+            "DEEPSEEK_API_KEY=\"\" # empty\n",
+            "DEEPSEEK_API_KEY='' # empty\n",
+            "DEEPSEEK_API_KEY=   # comment\n",
+        ] {
+            std::fs::write(dsh_home.join(".env"), blank_env).unwrap();
+            assert_eq!(
+                probe_auth(&driver, None),
+                Some(AuthState::LoggedOut),
+                "{blank_env}"
+            );
+        }
+        std::fs::write(
+            dsh_home.join(".env"),
+            "DEEPSEEK_API_KEY=\"sk-dotenv\" # ok\n",
+        )
+        .unwrap();
         assert_eq!(probe_auth(&driver, None), Some(AuthState::LoggedIn));
     }
 

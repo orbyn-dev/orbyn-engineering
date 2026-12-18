@@ -58,7 +58,7 @@ impl EngineManager {
     }
 
     /// Applies Orbyn's bundled DeepSeek launch and built-in keychain secret (when `engine.id == "deepseek"`),
-    /// preserving any user/instance env while keeping `DSH_HOME` / `DSH_AGENTS_HOME` authoritative.
+    /// preserving any user/instance env while keeping Orbyn-managed `DSH_*` variables authoritative.
     pub(super) fn apply_deepseek_bundled(
         &self,
         engine: &mut orbyn_contracts::CustomEngine,
@@ -66,17 +66,19 @@ impl EngineManager {
         extra_secrets: &mut Vec<(String, String)>,
         creds: &crate::credentials::Credentials,
     ) -> crate::agents::deepseek::runtime::Bundled {
+        let not_dsh_managed = |(k, _): &(String, String)| {
+            !k.eq_ignore_ascii_case("DSH_HOME")
+                && !k.eq_ignore_ascii_case("DSH_AGENTS_HOME")
+                && !k.eq_ignore_ascii_case("DSH_PERMISSION_MODE")
+        };
+        launch_env.retain(not_dsh_managed);
+        extra_secrets.retain(not_dsh_managed);
         let state = self.deepseek_bundled();
         if let crate::agents::deepseek::runtime::Bundled::Ready(launch) = &state {
             let mut bundled_engine = crate::agents::deepseek::runtime::engine(launch);
             bundled_engine.id.clone_from(&engine.id);
             bundled_engine.name.clone_from(&engine.name);
             *engine = bundled_engine;
-            let not_dsh_path = |(k, _): &(String, String)| {
-                !k.eq_ignore_ascii_case("DSH_HOME") && !k.eq_ignore_ascii_case("DSH_AGENTS_HOME")
-            };
-            launch_env.retain(not_dsh_path);
-            extra_secrets.retain(not_dsh_path);
             crate::agents::agent_access::merge_env(launch_env, launch.env.clone());
         }
         if engine.id == "deepseek"

@@ -152,29 +152,30 @@ pub fn is_bundled_engine(engine_id: &str) -> bool {
 /// True for how the engines say they have no usable login.
 pub fn is_sign_in_failure(text: &str) -> bool {
     let lower = text.to_lowercase();
-    [
-        "not logged in",
-        "not signed in",
-        "please run /login",
-        "login required",
-        "authentication required",
-        "authentication_error",
-        "auth required",
-        "authrequired",
-        "invalid api key",
-        "no api key",
-        "missing api key",
-        "missing_credential",
-        "unauthorized",
-        "status 401",
-        "401 unauthorized",
-        "token has expired",
-        "token expired",
-        "fx needs access to vercel ai gateway",
-        "isn't connected. open connection settings",
-    ]
-    .iter()
-    .any(|phrase| lower.contains(phrase))
+    let no_api_key = lower.contains("no api key") && !lower.contains("no api key required");
+    no_api_key
+        || [
+            "not logged in",
+            "not signed in",
+            "please run /login",
+            "login required",
+            "authentication required",
+            "authentication_error",
+            "auth required",
+            "authrequired",
+            "invalid api key",
+            "missing api key",
+            "missing_credential",
+            "unauthorized",
+            "status 401",
+            "401 unauthorized",
+            "token has expired",
+            "token expired",
+            "fx needs access to vercel ai gateway",
+            "isn't connected. open connection settings",
+        ]
+        .iter()
+        .any(|phrase| lower.contains(phrase))
 }
 
 /// The patterns a URL uses to carry a login or a credential: `scheme://user:pass@` and the values of
@@ -524,6 +525,7 @@ mod tests {
                 "{raw}"
             );
         }
+        assert!(!is_sign_in_failure("no api key required for local model"));
 
         // External CLI engines keep their command or CLI wording.
         assert_eq!(

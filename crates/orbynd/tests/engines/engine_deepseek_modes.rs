@@ -276,7 +276,8 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
             "args": ["--profile", "acp"],
             "environment": {
                 "DEEPSEEK_TEST_FLAG": "from-instance-env",
-                "DSH_HOME": "/tmp/must-not-override-dsh-home"
+                "DSH_HOME": "/tmp/must-not-override-dsh-home",
+                "DSH_PERMISSION_MODE": "danger-full-access"
             }
         }] } }))
         .send()
@@ -362,6 +363,10 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
     // without Orbyn's policy.
     std::fs::write(&policy, "# tampered overlay\n").unwrap();
     let work = service.thread(&project, "ds-work").await;
+    let (code, saved) = service
+        .patch(&work, json!({ "permission_mode": "supervised" }))
+        .await;
+    assert_eq!(code, 200, "{saved}");
     service.admit(&work, "hello").await;
     assert_eq!(service.finished(&work).await, "completed");
     let record = launches_at(&launch)
@@ -380,6 +385,10 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
         record["dsh_home"].as_str().unwrap().to_owned(),
         expected_home.to_string_lossy().into_owned(),
         "bundled DSH_HOME remains authoritative over instance env"
+    );
+    assert_eq!(
+        record["dsh_permission_mode"], "workspace-write",
+        "instance env DSH_PERMISSION_MODE cannot override supervised permission mode: {record}"
     );
     assert!(
         record["env"]

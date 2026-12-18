@@ -163,6 +163,18 @@ impl EngineManager {
         self.changes.send_modify(|count| *count += 1);
     }
 
+    /// Synchronous counterpart for credential mutations: drops cached statuses without awaiting
+    /// and bumps the change epoch so subsequent non-refresh reads re-probe.
+    pub(crate) fn invalidate_statuses_sync(&self) {
+        if let Ok(mut cached) = self.statuses.try_lock() {
+            *cached = None;
+        }
+        self.model_reads.invalidate_all();
+        self.model_reads.announce("models");
+        lock(&self.variant_probes).clear();
+        self.changes.send_modify(|count| *count += 1);
+    }
+
     /// Stops `family`'s engine host when its API key or opt-in changes so the next spawn
     /// picks up the updated credential, and drops cached status and model lists.
     pub async fn recycle_host_for_credentials(&self, family: &str) {
