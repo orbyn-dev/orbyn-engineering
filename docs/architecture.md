@@ -4521,6 +4521,70 @@ pauses or rollbacks; `saved_chief_calls_observed` stays zero and `redundant_cand
 separate counterfactual count. Any later suppression slice must still re-read cancellation,
 guidance and authority before skipping an edge.
 
+Order 4 Slice F1 adds the first **opt-in, default-OFF** suppression of automatic lead
+wakes, currently limited to one edge: `WakeEdge::CiRecheck` at the existing delivery recheck
+count **1 or 2** only. The flag is `CoreConfig.crew_wake_suppression` (default `false`),
+parsed as `ORBYN_CREW_WAKE_SUPPRESSION=1`/`=true` beside `ORBYN_CREW_PREVIEW`; it is independent
+of Crew Preview, the Slice A observation switch and Order 2 execution policy, and off means
+every wake stays on the pre-F1 path (the Slice A trace/record shape is unchanged). Only the CI
+timer call site in `goals/delivery_wait.rs` evaluates the gate; `idle_goal`,
+`batch_settlement`, `early_goal_release`, `formal_result`, `review_notice`,
+`counterexample_escalation` and every direct/human/stop/approval/lease edge never enter it
+(structural allow-list; no generic bypass in `enqueue_for_lead_wake` or
+`enqueue_cos_wake_if_ready`).
+
+The gate re-reads live state immediately before the existing reservation: the goal is active,
+the same id and its `Waiting for CI` pending tuple still matches; the lead is allowed, the
+project trusted, `validate_goal_checks` passes, the lead queue is empty and no lead run is
+active; fresh ten-field observation probe is `redundant_candidate` (all ten fingerprints equal
+the last actual automatic-wake baseline); **strict useful work** is active — at least one active
+channel worker entry whose task is not the pending-CI lead attempt, a queued/running goal
+attempt other than that attempt, ready goal work, or pending batch outcomes; a lone
+`Waiting for CI` attempt does **not** count (`no_useful_work` → wake); formal leases on active
+attempts are read live against the clock (a lazily-`Granted` lease past `expires_at`, an
+`Expired` lease on an active attempt, or a read error refuses suppression —
+`lease_expired_or_unknown`); and the wake ceiling still has room (read-only
+`can_reserve_goal_wake`; at cap the existing budget pause runs and nothing is suppressed).
+Permission/trust/autopilot, approval rows, lease/write scope and guidance epoch changes map to
+closed reasons (`permission_changed`, `approval_changed`, `lease_expired_or_unknown`,
+`guidance_changed`, otherwise `changed`/`authority_changed`/`queue_failure`/`state_unreadable`).
+Terminal count 3 always wakes (`terminal_recheck`); count 4 keeps today's pause. Any unknown,
+read error, race, eviction/restart (`baseline_missing`), missing trigger (`trigger_missing`) or
+protected edge wakes. These checks match the pre-existing guards, except that the gate adds
+live queue/lead/authority revalidation and explicit lease expiry.
+
+The check and skip/next schedule are serialized with the existing `channel_runs` lock: inside
+that lock the gate re-validates the recheck count and task, the wake ceiling and useful work
+(active entries/pending batches) before skipping, and only then releases the lock and advances
+the existing cadence by exactly one count through the same bounded `schedule_goal_ci_recheck`
+timer helper. On a skip: no `reserve_goal_wake`, no `consecutive_wakes` change (no increment,
+reset or refund), no batch pop, the Slice A baseline is **not** advanced (it stays on the last
+actual wake so repeated checks compare the same state), and the existing 3-recheck/120 s/4th-pause
+bound and messages are unchanged. A skipped recheck is recorded as `suppressed` with reason
+`redundant_unchanged` in the in-memory observation record and counters
+(`automatic_candidates` increments, `redundant_candidates` increments,
+`suppressed_candidates`/`suppressed_ci_rechecks` increment, per-reason
+`suppression_reasons` increment, `automatic_enqueued` and `enqueue_failed` do not;
+`saved_chief_calls_observed` stays zero and actual wakes are reported separately). A
+not-suppressed CI decision records `not_suppressed` plus its closed reason; a budget-at-cap
+decision is `not_attempted` and is not an `enqueue_failed`. A repeat/actual enqueue advances
+the baseline; a protected/human/clear/stop/archive event still clears it. The flag-off path
+never probes for suppression, never writes a suppression decision, and leaves the A1 trace
+event unchanged.
+
+When a skip actually happens the service writes one bounded closed-code event
+`crew.wake_suppressed` on the lead thread through the existing thread-event path
+(`note_thread_event`, service-attested in the turn pump; no new table, migration, contract,
+TS or UI): schema 1, edge `ci_recheck`, reason `redundant_unchanged`, the skipped recheck
+count (1 or 2), the next check delay in seconds (60 or 120), `useful_work=true`,
+`authority_recheck=true` and `at`; no IDs, prompts, paths or errors. It is written only after
+the cadence advance succeeds; an audit-write failure is logged and does not undo the scheduled
+liveness path. The event is not yet projected into the session/Activity read model (G/Pass 641;
+no contract change in F1); per-skip inspection is available from the durable thread event and
+the in-memory counters/tracing. Unknown, unreadable, cap, restart, terminal and rollback states
+never write it. Rollback is turning the env/config flag off or reverting F1: no stored policy,
+queue, batch, lease or migration state is involved.
+
 **Execution policy.** Channel bot tasks run under the project profile's versioned
 `execution_policy` (`CrewExecutionPolicy`, `EXECUTION_POLICY_VERSION = 1`): `finite`
 (the default; new creation pins finite version 1) pauses a task at its saved `turn_budget`

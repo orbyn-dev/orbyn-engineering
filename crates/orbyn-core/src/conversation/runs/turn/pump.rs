@@ -430,6 +430,7 @@ pub(super) fn service_attested(name: &str) -> bool {
             | "crew.context_restore"
             | "crew.delegated_work"
             | "crew.delegated_work.shown"
+            | "crew.wake_suppressed"
     )
 }
 

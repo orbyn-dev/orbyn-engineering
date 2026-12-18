@@ -520,6 +520,12 @@ impl ChannelWakeCoordinator {
     }
 
     /// An idle lead follow-up consumes the same project allowance as a settled batch.
+    /// Read-only Order 4 F1 check: is one more automatic wake within the ceiling for this
+    /// thread? Never mutates the counter. A skip must not consume or refund budget.
+    pub fn can_reserve_goal_wake(&self, thread: &str, max: u32) -> bool {
+        self.consecutive_wakes.get(thread).copied().unwrap_or(0) < max
+    }
+
     pub fn reserve_goal_wake(&mut self, thread: &str, max: u32) -> bool {
         let count = self.consecutive_wakes.entry(thread.to_owned()).or_default();
         if *count >= max {

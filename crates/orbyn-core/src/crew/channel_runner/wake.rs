@@ -3,7 +3,7 @@ use std::sync::Arc;
 use orbyn_contracts::{RunState, ThreadChannelState};
 
 use crate::app::Core;
-use crate::crew::channel_runner::wake_observation::edge_for_ready_wake;
+use crate::crew::channel_runner::wake_observation::{PendingWakeObservation, edge_for_ready_wake};
 use crate::crew::channel_wake::{
     BotWakeOutcome, DEFAULT_MAX_CONSECUTIVE_WAKES, WakeTransition, save_wake_snapshot,
 };
@@ -17,6 +17,25 @@ use crate::error::CoreError;
 static WAKE_SETTLE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Core {
+    /// Order 4 F1: enqueues a pre-observed CI-recheck wake. The caller already ran the gate probe
+    /// and set the closed suppression decision on `observation`; this commits that exact
+    /// observation once instead of probing a second time. Other edges keep `enqueue_for_lead_wake`.
+    pub(in crate::crew) fn enqueue_for_lead_wake_observed(
+        &self,
+        lead_thread_id: &str,
+        text: &str,
+        observation: PendingWakeObservation,
+    ) -> crate::error::Result<()> {
+        if self.crew_background_lead(lead_thread_id) {
+            return Err(CoreError::CrewTaskBusy(
+                "A background run's lead thread takes no messages.".into(),
+            ));
+        }
+        let result = self.runs.enqueue_crew_note(lead_thread_id, text, &[]);
+        self.commit_wake_observation(observation, result.is_ok());
+        result.map(|_| ())
+    }
+
     pub(super) fn persist_crew_wake_state(&self) {
         let _persist = self
             .crew
