@@ -1328,7 +1328,8 @@ atomic rename under `<data>/skill-library/revisions/<revision>` with a manifest
 beside it; the current pointer is written atomically only after publication.
 Stale or partial staging folders and temporary pointers are removed on open and
 before a refresh, a damaged published revision is discarded and re-fetched, and
-a damaged current pointer falls back to the workspace library. When no
+a damaged current pointer promotes the first validated recent revision (rewriting
+the pointer atomically) before falling back to the workspace library if none pass. When no
 revision has been published `SkillService` reads the workspace library exactly
 as before.
 
@@ -4788,7 +4789,8 @@ projected in the guidance inventory (`dna.rs`) and `Core::run_skill_reads`.
 Live profile discovery with reviewed obligation metadata for 50 skills (`crew/skills`) lets a newly enabled skill be requested by exact name without a rebuild. Routing combines manifest-based
 stack auto-detection (`RepoStackProfile::detect`, zero LLM calls, cached), dynamic
 diff/owned-path expansion, tiered token-cost gating (`Simple <= 400`, `Standard <= 1,500`,
-`Complex <= 3,000` tokens), a 64 KiB cap (`MAX_SKILL_BYTES`) on library skill reads in
+`Complex <= 3,000` tokens), a 4 MiB cap (`skills_refresh::MAX_SKILL_BYTES` /
+`MAX_REFERENCED_BYTES`, while device skills keep 64 KiB) on library skill reads in
 `SkillService::load`, and optional per-bot `skill_profile` overrides on `CrewBotConfig`
 and `DelegateTask` (falling back to the parent thread's profile).
 
