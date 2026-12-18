@@ -24,6 +24,7 @@ mod run_ended;
 mod session_plan_sync;
 mod verification;
 mod wake;
+pub(crate) mod wake_observation;
 
 #[cfg(test)]
 mod tests;

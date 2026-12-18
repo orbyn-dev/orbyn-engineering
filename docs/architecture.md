@@ -4309,6 +4309,40 @@ Human `@mention` and drawer replies (`DelegationOrigin::Human`) never auto-wake 
 parent, and parent `cancel`, `force_stop`, and `ThreadChannelService::stop_all` clear
 pending wake batches (including nested helper batches).
 
+Order 4 Slice A adds **observation only** of automatic lead wakes; it never suppresses,
+postpones, retries, makes conditional or changes one. The probe runs synchronously
+immediately before an existing automatic enqueue (`enqueue_cos_wake_if_ready`,
+`enqueue_for_lead`, or the formal-result notice in `tell_lead`); the core compares an
+in-memory, clock-free plan fingerprint — goal revision; active work (identity/state tuple only:
+task, bot, step, state, origin, batch and depth; drain phase, progress counters,
+waiting-approval flags and per-run budgets excluded), readiness, dependency evidence,
+approval row identity/state, lease/write scope (formal recorded leases plus channel owned
+paths, worktree presence and is-writer), permission/authority state, budget context
+(effective wake cap, profile task window and active task windows; wake counts, progress
+counters, crew-wide and background budgets excluded), the in-memory human-guidance epoch
+and the delivered-result trigger identity (batch outcomes, pending CI, review key, formal
+result id/state/held-message presence, counterexample, idle/protected; goal attempt states
+are also in goal revision) — with the baseline from the last successful automatic wake for
+that project and thread. It records only closed reason codes and bounded counts (`changed`,
+`redundant_candidate`, `unchanged_idle`, `baseline_unknown`, `protected`, `unavailable`) as
+one `tracing` info event target `crew::wake_observe` and in a bounded in-memory per-project
+map (`CrewRuntime.wake_observation`: 256 baselines, 64 projects, 512 records, 64 active
+entries, 200 approval rows, 65 approval threads, 128 lease rows, 24 trigger parts/4,096
+trigger bytes, 1024 guidance epochs; no persistence, table, migration, scheduler or
+ledger). Protected human resume and person-retry edges are never compared and clear the
+baseline; human messages, steers and resume bump the guidance epoch; clearing wakes
+(`clear_crew_channel_wakes`), stop-all, archive retirement and `close_lead` invalidate the
+parent and helper baselines. A single-bot stop takes effect at settlement (a stop-only batch
+is dropped without a candidate); the channel `on_stop_all` callback clears and persists wake
+state without invalidating, and its current callers invalidate first, so that is a latent
+gap only. The baseline advances only after a successful automatic enqueue; failed enqueues,
+unreadable or oversized state and protected edges fail open, and after restart the first
+candidate is `baseline_unknown`. Observation does not write wake state, goals, queues, audit,
+thread events or settings, does not start a model call, and does not alter prompts, caps,
+pauses or rollbacks; `saved_chief_calls_observed` stays zero and `redundant_candidates` is a
+separate counterfactual count. Any later suppression slice must still re-read cancellation,
+guidance and authority before skipping an edge.
+
 **Execution policy.** Channel bot tasks run under the project profile's versioned
 `execution_policy` (`CrewExecutionPolicy`, `EXECUTION_POLICY_VERSION = 1`): `finite`
 (the default; new creation pins finite version 1) pauses a task at its saved `turn_budget`

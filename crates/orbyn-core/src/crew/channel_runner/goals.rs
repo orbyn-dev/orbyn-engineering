@@ -1,7 +1,7 @@
 //! The interactive Team lead owns goal decisions. Workers never receive a planning tool.
 //! The queue, approval gate and consolidated wake remain the same as for ordinary delegations.
 
-mod delivery_wait;
+pub(in crate::crew::channel_runner) mod delivery_wait;
 mod formal;
 mod guide;
 mod integrate;
@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::app::Core;
+use crate::crew::channel_runner::wake_observation::WakeEdge;
 use crate::crew::{autopilot::Mode, goal::CrewGoalStore, start::Caller, tool::invalid};
 use crate::error::{CoreError, Result as CoreResult};
 use crate::tools::mcp::McpBinding;
@@ -71,7 +72,6 @@ enum Action {
         note: Option<String>,
     },
 }
-
 fn default_include_prompts() -> bool {
     true
 }
@@ -775,7 +775,7 @@ impl Core {
             return;
         }
         self.persist_crew_wake_state();
-        if let Err(error) = self.enqueue_for_lead(thread, &format!("<crew-goal-wake id=\"{}\"/>\nThe active Crew goal has no running workers. Read crew_delegate(action=\"status\") and advance the next ready work, verify completion, or use action=ask once if a decision is required.",goal.id)) {
+        if let Err(error) = self.enqueue_for_lead_wake(thread, &format!("<crew-goal-wake id=\"{}\"/>\nThe active Crew goal has no running workers. Read crew_delegate(action=\"status\") and advance the next ready work, verify completion, or use action=ask once if a decision is required.",goal.id), WakeEdge::IdleGoal) {
             tracing::warn!(%error, %thread, "could not wake the idle goal lead");
             self.pause_current_goal(thread, "The next lead turn could not start. Resume after checking the thread.");
         }
