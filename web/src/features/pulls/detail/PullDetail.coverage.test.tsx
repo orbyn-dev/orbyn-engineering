@@ -333,7 +333,7 @@ describe("the compact panel", () => {
     const article = screen.getByRole("article", { name: "Return to the page people came from" });
     expect(within(article).getByText("Draft")).toBeInTheDocument();
     expect(article).toHaveTextContent("#142 · fix/login into main · +4 -3, 2 files · Merges when checks pass");
-    expect(within(article).getByRole("link", { name: "Open on the forge" })).toHaveAttribute("href", "https://github.com/o/r/pull/142");
+    expect(within(article).getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", "https://github.com/o/r/pull/142");
   });
 
   it("closes itself with the X, and offers no X without a handler", async () => {

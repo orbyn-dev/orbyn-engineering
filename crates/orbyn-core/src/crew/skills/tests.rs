@@ -301,13 +301,13 @@ fn validate_bot_skill_profile_validates_and_trims() {
 }
 
 #[tokio::test]
-async fn library_skill_load_enforces_64kib_cap() {
+async fn library_skill_load_enforces_4mib_library_cap() {
     use crate::error::CoreError;
     use crate::project::workspace::Workspace;
     use crate::store::Store;
     use crate::testing::library;
-    use crate::tools::local_skills::MAX_SKILL_BYTES;
     use crate::tools::skills::SkillService;
+    use crate::tools::skills_refresh::MAX_SKILL_BYTES;
     use orbyn_contracts::WorkspaceSetup;
     use std::sync::Arc;
 
@@ -327,14 +327,12 @@ async fn library_skill_load_enforces_64kib_cap() {
         .unwrap();
     let service = SkillService::new(store, workspace, data);
 
+    let limit = MAX_SKILL_BYTES as usize;
     let allowed = vec!["how".to_owned()];
     let header = "---\nname: how\ndescription: \"Trace\"\n---\n";
-    let exact = format!("{header}{}", "a".repeat(MAX_SKILL_BYTES - header.len()));
+    let exact = format!("{header}{}", "a".repeat(limit - header.len()));
     fs::write(dir.path().join("library/skills/how/SKILL.md"), &exact).unwrap();
-    assert_eq!(
-        service.load("how", None, &allowed).unwrap().len(),
-        MAX_SKILL_BYTES
-    );
+    assert_eq!(service.load("how", None, &allowed).unwrap().len(), limit);
 
     let oversized = format!("{exact}x");
     fs::write(dir.path().join("library/skills/how/SKILL.md"), &oversized).unwrap();

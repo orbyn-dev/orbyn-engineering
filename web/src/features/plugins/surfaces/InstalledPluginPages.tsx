@@ -3,13 +3,10 @@ import { useEffect, useState } from "react";
 import type { PluginDescriptor } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
 import { navigate, routeHref } from "../../../product/state/route";
-import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button, LinkButton } from "../../../ui/controls";
-import { StatusPill, ToggleSwitch } from "../../../ui/native";
-import { useSignedInAccount } from "../../account";
-import { useEngineHosts } from "../../enginehost";
+import { ToggleSwitch } from "../../../ui/native";
 import { ToolsList } from "../../tools";
 import { api } from "../api";
 import { usePluginsStore } from "../state/pluginsStore";
@@ -188,10 +185,6 @@ export function ConnectorsPluginsPage() {
   const connectors = plugins.filter(
     (plugin) => plugin.source === "connector" || plugin.id.startsWith("connector:"),
   );
-  const offline = useConnection((state) => state.offline);
-  const serviceDown = useConnection((state) => state.serviceDown);
-  const { hosts } = useEngineHosts();
-  const signedIn = useSignedInAccount();
   const providersHref = routeHref({ name: "settings", section: "providers" });
 
   return (
@@ -231,47 +224,6 @@ export function ConnectorsPluginsPage() {
         ) : (
           connectors.map((plugin) => <InstalledPluginRow key={plugin.id} plugin={plugin} />)
         )}
-      </section>
-
-      <section className="plugins-detail-card" aria-label="Host and account status">
-        <h2>Host &amp; account status</h2>
-        <div className="plugins-kv-grid">
-          <div className="plugins-kv-item">
-            <span>Orbyn service</span>
-            <strong>{offline ? "Offline" : serviceDown ? "Unreachable" : "Connected"}</strong>
-          </div>
-          <div className="plugins-kv-item">
-            <span>Account</span>
-            <strong>
-              {signedIn ? signedIn.view.session?.email ?? "Signed in" : "Local / not signed in"}
-            </strong>
-          </div>
-          <div className="plugins-kv-item">
-            <span>Engine hosts</span>
-            <strong>
-              {hosts === null
-                ? "None reported"
-                : `${hosts.filter((row) => row.state === "running").length} of ${hosts.length} running`}
-            </strong>
-          </div>
-        </div>
-        {hosts && hosts.length > 0 ? (
-          <div className="plugins-form-row">
-            {hosts.map((host) => (
-              <StatusPill
-                key={host.id}
-                tone={
-                  host.state === "running"
-                    ? "done"
-                    : host.state === "crashed"
-                      ? "failed"
-                      : "waiting"
-                }
-                label={`${host.name}: ${host.state}`}
-              />
-            ))}
-          </div>
-        ) : null}
       </section>
     </PluginDetailChrome>
   );

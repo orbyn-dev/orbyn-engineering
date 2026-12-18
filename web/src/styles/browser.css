@@ -777,9 +777,6 @@ div.browser-bridge-row {
 .conn-banner b {
   font-weight: 500;
 }
-.conn-banner-detail {
-  color: var(--color-textSoft);
-}
 /* The thread dims, the draft stays, and sending waits. */
 .thread-stage[data-connection="service-down"] .transcript-wrap {
   opacity: 0.55;

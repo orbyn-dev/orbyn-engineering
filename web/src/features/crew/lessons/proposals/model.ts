@@ -2,46 +2,46 @@ import { dayOf } from "../../autopilot/approvals/ledger";
 import type { Lesson } from "../types";
 import type { SkillProposal } from "./types";
 
-/** The device-local area an approved skill is written to (Eng 4's ruling); the web never writes it itself. */
-export const SKILLS_LOCAL = "skills-local";
+/** The device-local area an approved skill is saved to; the web never writes it itself. */
+export const SKILLS_LOCAL = "Personal skills";
 export const ALL_PROJECTS = "All your projects";
-export const DEFAULT_SELECTION_NOTE = "Default profile";
+export const DEFAULT_SELECTION_NOTE = "This device";
 
-/** The sentence every approved place repeats, as Engineering 4 ruled it. */
+/** Where an approved skill is available. */
 export const AVAILABLE =
-  "Available to threads on the Default profile through Orbyn's skills tools. Applies to all your projects on this device.";
+  "Available to all your projects on this device.";
 
 /** The group note on the Skills page. */
 export const ADDED_GROUP_NOTE =
-  "Available to threads on the Default profile through Orbyn's skills tools. Saved in skills-local on this device, not in your repository.";
+  "Approved from project lessons on this device.";
 
 /** The one line the Skills page draws above Built in while nothing has been added from lessons. */
 export const ADDED_EMPTY_LINE =
-  "Nothing added from lessons yet. A skill you approve from a Crew proposal is listed here, above Built in, as Personal.";
+  "Skills you approve from Crew lessons appear here as Personal.";
 
 /** The sentence under the Proposed card on the Skills page. */
 export const PROPOSED_GROUP_NOTE =
-  "Crew proposed this from 3 or more active lessons on this device. Nothing is added until you review and approve it; approved skills join Personal on the Default profile.";
+  "Suggested from repeated lessons. Review before adding.";
 
-/** The card's three lines under the text preview. */
+/** The card's notes under the text preview. */
 export const NOTHING_ADDED =
-  "Nothing is added until you approve. A lesson is data in a brief; a skill is instructions, so you read it first. Until then skills-local is unchanged.";
+  "Not added until you approve.";
 export const TEMPLATE_NOTE =
-  "The text is filled in from a fixed template, not written by a model, and you can edit it before you approve.";
+  "Generated from a fixed template; editable before approval.";
 export const SCAN_NOTE =
-  "Crew is meant to scan the text for secrets before it makes a proposal, so a text that holds one is never proposed, and to scan it again when you edit it.";
+  "Scanned for secrets before saving.";
 
 /** The review page's banner and the sentence under its box. */
 export const REVIEW_BANNER =
-  "Nothing is installed or enabled until you press Approve. Until then skills-local is unchanged: the skill is not listed and not used.";
+  "Not active until you press Approve.";
 export const REVIEW_NOTE =
-  "The text is filled in from a fixed template, not written by a model. You can edit it before you approve. Crew is meant to scan the text for secrets before it makes a proposal, so a text that holds one is never proposed, and to scan it again when you edit it.";
-/** The same note once the write is out: nothing is editable then, so the "you can edit it" sentence is gone. */
+  "Generated from a fixed template and scanned for secrets. You can edit it before approving.";
+/** The same note once the write is out: nothing is editable then. */
 export const REVIEW_NOTE_BUSY =
-  "The text was filled in from a fixed template, not written by a model. Crew is meant to scan the text for secrets before it makes a proposal, so a text that holds one is never proposed, and to scan it again when you edit it.";
+  "Generated from a fixed template and scanned for secrets.";
 export const REVIEW_FOOT =
-  "Approve saves the skill in skills-local on this device and lists it on the Skills page as Personal. Available to threads on the Default profile through Orbyn's skills tools. Applies to all your projects on this device. Cancel leaves the proposal where it is.";
-export const APPROVING_BANNER = "Adding the skill. It is not listed or used until the write has finished.";
+  "Approve saves this as a Personal skill on this device. Cancel leaves the proposal open.";
+export const APPROVING_BANNER = "Adding the skill. It is not active until the write finishes.";
 /** The review page's sentence while the repository's lessons have not been read yet, so the active count is unknown. */
 export const STALE_APPROVE_OFF_WAITING =
   "This proposal is stale: a lesson it was based on was deleted or turned off. Go back to dismiss it.";
@@ -50,8 +50,8 @@ export const REFUSED_FOOT = "Nothing was written. Approve or Try again sends the
 /** The footer when the service did not answer: the write may or may not have been made, so "nothing was written" is not said. */
 export const UNKNOWN_FOOT = "It is not known whether the skill was written. Try again sends the same text once more if the proposal is still open.";
 
-/** The dismiss confirm's questions. */
-export const DISMISS_NOTE = "Nothing was added to skills-local. The lessons it was based on stay as they are.";
+/** The dismiss confirm's note. */
+export const DISMISS_NOTE = "No skill was added. The lessons it was based on stay as they are.";
 
 /** The toast after a dismissal. The design draws “Crew won’t propose this pattern again” and an Undo; the contract carries
  *  neither a mute nor an undo route, so the web says only what it did. */

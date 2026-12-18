@@ -94,7 +94,6 @@ describe("trusted Code Mode tool groups", () => {
 
     // Other tool calls keep today's operation-label grouping; the trusted parent is not regrouped heuristically.
     expect(screen.getByText("Grouped by operation label")).toBeInTheDocument();
-    expect(screen.getByText(/other tool calls; no trusted Code Mode parent is recorded for them/)).toBeInTheDocument();
     expect(screen.getByText("Searched the code 1 times")).toBeInTheDocument();
     expect(screen.queryByText("Grouped by operation label: no trusted Code Mode parent mapping")).toBeNull();
     const heuristic = view.container.querySelectorAll("details.crew-tool-group:not([data-trusted])");
@@ -108,7 +107,7 @@ describe("trusted Code Mode tool groups", () => {
     const view = renderExplain();
     await user.click(screen.getByRole("button", { name: /Explain execution/ }));
     await user.click(screen.getByRole("tab", { name: "Tool calls" }));
-    expect(await screen.findByText(/Grouped by operation label: no trusted Code Mode parent mapping is recorded for this worker/)).toBeInTheDocument();
+    expect(await screen.findByText("Grouped by operation label.")).toBeInTheDocument();
     expect(screen.queryByText("Grouped by Code Mode run")).toBeNull();
     expect(view.container.querySelectorAll("details.crew-tool-group[data-trusted='true']")).toHaveLength(0);
     expect(screen.getByText("Searched the code 1 times")).toBeInTheDocument();
@@ -121,7 +120,7 @@ describe("trusted Code Mode tool groups", () => {
     renderExplain();
     await user.click(screen.getByRole("button", { name: /Explain execution/ }));
     await user.click(screen.getByRole("tab", { name: "Tool calls" }));
-    expect(await screen.findByText(/Grouped by operation label: the trusted Code Mode grouping couldn't be read \(Mapping unavailable\.\)/)).toBeInTheDocument();
+    expect(await screen.findByText("Grouped by operation label (Code Mode grouping unavailable: Mapping unavailable.).")).toBeInTheDocument();
     expect(screen.getByText("Searched the code 1 times")).toBeInTheDocument();
     expect(screen.queryByText("Grouped by Code Mode run")).toBeNull();
   });
@@ -140,7 +139,6 @@ describe("trusted Code Mode tool groups", () => {
     expect(within(row).getByText("Succeeded")).toBeInTheDocument();
     expect(within(row).getByText("orbyn_thread_read")).toBeInTheDocument();
     expect(within(row).getByText("Failed")).toBeInTheDocument();
-    expect(screen.getByText(/Code Mode runs are grouped by their recorded parent mapping; child calls are nested under the parent\./)).toBeInTheDocument();
     // Timeline does not add the Tools-tab heuristic groups.
     expect(screen.queryByText("Searched the code 1 times")).toBeNull();
     expect(view.container.querySelectorAll(".crew-timeline li[data-trusted='true']")).toHaveLength(1);

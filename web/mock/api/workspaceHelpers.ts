@@ -42,7 +42,7 @@ export const updatesBody = (ctx: MockContext): UpdateStatus => {
         ...(ctx.settings.update_track ? { track: ctx.settings.update_track } : {}),
         // The desktop app says it in the service's words (operations/updates.rs); the other modes keep the count.
         blocked_reason: ctx.updates.app.mode === "server" ? ctx.updates.app.blocked_reason
-          : ctx.updates.app.mode === "desktop" ? (runs > 0 ? "Finish or stop active runs first." : ctx.updates.app.blocked_reason) : runsReason,
+          : ctx.updates.app.mode === "desktop" ? (ctx.updates.app.unconfigured ? ctx.updates.app.blocked_reason : runs > 0 ? "Finish or stop active runs first." : ctx.updates.app.blocked_reason) : runsReason,
       },
     };
   };

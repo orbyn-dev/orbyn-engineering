@@ -2,7 +2,7 @@ import type { AgentUsage, AgentUsagePage } from "../../../api/types";
 import { ErrorState } from "../../../product/ui/states";
 import type { ApiFailure } from "../api";
 import { costLines } from "../UsageView";
-import { ReadingTag } from "../UsageParts";
+import { ReadingTag, UsageDisclosure } from "../UsageParts";
 import { cacheHitOf, formatCost, formatCount, formatHit } from "../usageReadings";
 
 function splitList(value: string): string[] {
@@ -98,7 +98,7 @@ function AgentRow({ agent, nameOf }: { agent: AgentUsage; nameOf(engine: string)
             <small title={notes.join(" ")}>{notes[0]}{notes.length > 1 ? ` +${notes.length - 1} more` : ""}</small>
           </>
         ) : (
-          <><ReadingTag tone="measured">No caveat</ReadingTag><small>none reported for this agent</small></>
+          <span>—</span>
         )}
       </td>
     </tr>
@@ -136,29 +136,27 @@ export function UsageAgents({
   if (!local) {
     return (
       <section className="usage-section" id="usage-agents" aria-label="By agent" data-usage-agents="true">
-        <h2>By agent</h2>
-        {intro}
-        <div className="usage-callout">
-          <b>Agent usage is local</b>
-          <p>Agent attribution is recorded on the computer that made each request. A peer's snapshot has no bot attribution; switch the computer to This computer to read its agents.</p>
-        </div>
+        <UsageDisclosure summary="By agent" meta="Local only">
+          <div className="usage-callout">
+            <b>Agent usage is local</b>
+            <p>Agent attribution is recorded on the computer that made each request. A peer's snapshot has no bot attribution; switch the computer to This computer to read its agents.</p>
+          </div>
+        </UsageDisclosure>
       </section>
     );
   }
   if (!page && pending) {
     return (
       <section className="usage-section" id="usage-agents" aria-label="By agent" data-usage-agents="true">
-        <h2>By agent</h2>
-        {intro}
-        <p className="usage-reading-sub" role="status">Reading agent usage…</p>
+        <UsageDisclosure summary="By agent" meta="Loading…">
+          <p className="usage-reading-sub" role="status">Reading agent usage…</p>
+        </UsageDisclosure>
       </section>
     );
   }
   if (!page && error) {
     return (
       <section className="usage-section" id="usage-agents" aria-label="By agent" data-usage-agents="true">
-        <h2>By agent</h2>
-        {intro}
         <ErrorState title="Couldn't load agent usage" failure={error} onRetry={onRetry} />
       </section>
     );
@@ -166,8 +164,6 @@ export function UsageAgents({
   if (!page || !Array.isArray(page.agents)) {
     return (
       <section className="usage-section" id="usage-agents" aria-label="By agent" data-usage-agents="true">
-        <h2>By agent</h2>
-        {intro}
         {error ? (
           <ErrorState title="Couldn't load agent usage" failure={error} onRetry={onRetry} />
         ) : (
@@ -183,7 +179,6 @@ export function UsageAgents({
   const agents = page.agents.filter((agent) => !only || splitList(agent.engine).includes(only));
   const known = agents.filter((agent) => agent.agent !== null);
   const unattributed = agents.find((agent) => agent.agent === null) ?? null;
-  const currencies = [...new Set(agents.flatMap((agent) => costLines(agent).map((line) => line.currency)))].sort();
   const notes = [
     ...new Set([
       ...(page.coverage ?? []),
@@ -191,10 +186,9 @@ export function UsageAgents({
     ]),
   ];
   const definitions = (
-    <div className="usage-callout">
-      <b>How agent totals are counted</b>
-      <p>By agent covers effective local request rows. Rows counted under a parent, local history, or account billing are not added; unattributed requests stay in their own row and are never folded into a bot. Currencies are never combined, and a real zero charge stays $0.00 while missing cost evidence reads Unavailable or Unpriced. Aggregated local history and stored run usage without request rows have no agent attribution.</p>
-    </div>
+    <UsageDisclosure summary="How agent totals are counted">
+      <p className="usage-reading-sub">By agent covers effective local request rows. Rows counted under a parent, local history, or account billing are not added; unattributed requests stay in their own row and are never folded into a bot. Currencies are never combined, and a real zero charge stays $0.00 while missing cost evidence reads Unavailable or Unpriced. Aggregated local history and stored run usage without request rows have no agent attribution.</p>
+    </UsageDisclosure>
   );
   const coverageNotes = (
     notes.length > 0 ? (
@@ -206,49 +200,47 @@ export function UsageAgents({
       </div>
     ) : null
   );
+  const meta = agents.length > 0
+    ? `${known.length} agent${known.length === 1 ? "" : "s"}${unattributed ? " · + unattributed" : ""}`
+    : undefined;
 
   return (
     <section className="usage-section" id="usage-agents" aria-label="By agent" data-usage-agents="true">
-      <h2>By agent</h2>
-      {intro}
-      {agents.length === 0 ? (
-        <>
-          <p className="usage-note">No agent-attributed local request rows in this window. Unattributed requests would appear in their own row.</p>
-          {coverageNotes}
-          {definitions}
-        </>
-      ) : (
-        <>
-          <div className="usage-summary-strip">
-            <span>Agents <b>{known.length}</b></span>
-            <span>Unattributed <b>{unattributed ? `${formatCount(unattributed.steps)} request${unattributed.steps === 1 ? "" : "s"}` : "0 requests"}</b></span>
-            <span>Currencies <b>{currencies.length === 0 ? "None reported" : currencies.join(", ")}</b></span>
-            <span>Coverage notes <b>{notes.length}</b></span>
-          </div>
-          <div className="usage-table usage-data-table">
-            <table aria-label="Usage by agent">
-              <thead>
-                <tr>
-                  <th scope="col">Agent</th>
-                  <th scope="col">Processed tokens</th>
-                  <th scope="col">Cache</th>
-                  <th scope="col">Cost</th>
-                  <th scope="col">Activity</th>
-                  <th scope="col">Models</th>
-                  <th scope="col">Coverage</th>
-                </tr>
-              </thead>
-              <tbody>
-                {agents.map((agent) => (
-                  <AgentRow key={agent.agent ?? "unattributed"} agent={agent} nameOf={nameOf} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {coverageNotes}
-          {definitions}
-        </>
-      )}
+      <UsageDisclosure summary="By agent" meta={meta}>
+        {intro}
+        {agents.length === 0 ? (
+          <>
+            <p className="usage-note">No agent-attributed local request rows in this window. Unattributed requests would appear in their own row.</p>
+            {coverageNotes}
+            {definitions}
+          </>
+        ) : (
+          <>
+            <div className="usage-table usage-data-table">
+              <table aria-label="Usage by agent">
+                <thead>
+                  <tr>
+                    <th scope="col">Agent</th>
+                    <th scope="col">Processed tokens</th>
+                    <th scope="col">Cache</th>
+                    <th scope="col">Cost</th>
+                    <th scope="col">Activity</th>
+                    <th scope="col">Models</th>
+                    <th scope="col">Coverage</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {agents.map((agent) => (
+                    <AgentRow key={agent.agent ?? "unattributed"} agent={agent} nameOf={nameOf} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {coverageNotes}
+            {definitions}
+          </>
+        )}
+      </UsageDisclosure>
     </section>
   );
 }

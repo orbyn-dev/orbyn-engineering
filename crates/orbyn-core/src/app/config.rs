@@ -60,6 +60,9 @@ pub struct CoreConfig {
     pub library_bundle: Option<PathBuf>,
     /// Release manifest for a server with no desktop shell.
     pub update_manifest: Option<String>,
+    /// Whether the packaged desktop app has an update channel; None uses this build's
+    /// ORBYN_UPDATE_PUBKEY and ORBYN_UPDATE_ENDPOINT. Tests set it explicitly.
+    pub update_channel: Option<bool>,
     pub engines: EngineConfig,
     pub approval_timeout: Duration,
     pub desktop_program: Option<String>,
@@ -76,6 +79,12 @@ pub struct CoreConfig {
     pub account_backend: crate::account::AccountBackendKind,
     /// Whether the Crew tools exist. Ships `true` (`ORBYN_CREW_PREVIEW=0` or `=false` opts out).
     pub crew_preview: bool,
+    /// Stable Kernel query keys that use the registered implementation. The compiled default
+    /// selects both pilot reads (`crew.briefing.read.v1`, `thread.plan.read.v1`); `*` selects every
+    /// registered pilot read; an empty list keeps the original implementations. `ORBYN_KERNEL_READS`
+    /// at service start (`legacy`/`0`/`false`/`off` clears it; `registered`/`1`/`true`/`on`/`*` selects all;
+    /// a comma list selects exact keys) is the trusted local recovery control, not a user setting.
+    pub kernel_reads: Vec<String>,
     /// Debug builds only: whether the test seam `POST /api/crew/dev/seed-proposal` is registered
     /// (`ORBYN_DEV_SEED_PROPOSALS` at service start). A release build has no field and no route.
     #[cfg(debug_assertions)]
@@ -146,6 +155,7 @@ impl CoreConfig {
             workspace_url: crate::project::workspace::DEFAULT_LIBRARY_URL.to_owned(),
             library_bundle: None,
             update_manifest: None,
+            update_channel: None,
             engines: EngineConfig::default(),
             approval_timeout: DEFAULT_APPROVAL_TIMEOUT,
             desktop_program: None,
@@ -156,6 +166,10 @@ impl CoreConfig {
             account_gate: crate::account::AccountGate::default(),
             account_backend: crate::account::AccountBackendKind::default(),
             crew_preview: true,
+            kernel_reads: vec![
+                "crew.briefing.read.v1".to_owned(),
+                "thread.plan.read.v1".to_owned(),
+            ],
             #[cfg(debug_assertions)]
             dev_seed_proposals: false,
             #[cfg(debug_assertions)]

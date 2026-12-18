@@ -761,14 +761,12 @@ impl UsageCenter {
             && let Some(store) = store
             && let Some(cursor_row) = engines.iter_mut().find(|row| row.engine == CURSOR)
         {
-            let billed: Vec<i64> = store
-                .billed_totals(CURSOR, since.as_deref())?
-                .into_iter()
-                .filter_map(|total| total.reported_cents)
-                .collect();
-            if store.account_read(CURSOR)?.is_some() || !billed.is_empty() {
-                cursor_row.billed_cents = Some(billed.into_iter().fold(0i64, i64::saturating_add));
-            }
+            super::billing::apply_cursor_account_statement(
+                cursor_row,
+                store,
+                since.as_deref(),
+                &scanned_at,
+            )?;
         }
         engines.sort_by(|a, b| engine_sort_key(&a.engine).cmp(&engine_sort_key(&b.engine)));
 

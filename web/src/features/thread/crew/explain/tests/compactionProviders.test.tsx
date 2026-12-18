@@ -46,10 +46,8 @@ describe("Explain Compaction provider states", () => {
     expect(within(card).getByText("Covered tokens")).toBeInTheDocument();
     expect(within(card).getAllByText("Unavailable")).toHaveLength(2);
     const usage = card.querySelector("[data-summarize-usage]") as HTMLElement;
-    expect(usage).toHaveTextContent("Summarize call: 2,440 tokens · $0.0123 — the summarize call's own usage, not covered history or a saving.");
+    expect(usage).toHaveTextContent("Summarize call: 2,440 tokens · $0.0123");
     expect(usage).toHaveAttribute("title", "Summarize model: opencode/big-pickle");
-    expect(within(card).getByText(/OpenCode reports no covered item\/token counts/)).toBeInTheDocument();
-    expect(within(card).getByText(/never shown as covered counts or savings/)).toBeInTheDocument();
     // The summarize call's buckets are never shown as covered/before/after tokens.
     expect(within(card).queryByText("2,440 tokens")).toBeNull();
     expect(within(card).queryByText(/18,100|10,420/)).toBeNull();
@@ -63,7 +61,7 @@ describe("Explain Compaction provider states", () => {
     const card = panel.querySelector(".crew-explain-card") as HTMLElement;
     expect(card).toHaveAttribute("data-status", "failed");
     expect(within(card).getByText("Compaction failed")).toBeInTheDocument();
-    expect(within(card).getByText("No committed checkpoint was written. History remains available and readable.")).toBeInTheDocument();
+    expect(within(card).getByText("No checkpoint written. History is unchanged.")).toBeInTheDocument();
     expect(within(card).getByText("Recorded error: OpenCode compaction failed: context window too small")).toBeInTheDocument();
     expect(within(card).queryByText(/Not reported by this provider/)).toBeNull();
     expect(within(card).queryByText(/Summarize call/)).toBeNull();
@@ -87,10 +85,7 @@ describe("Explain Compaction provider states", () => {
     expect(within(card).getByText("1,901 tokens")).toBeInTheDocument();
     expect(within(card).getByText("1,890 tokens")).toBeInTheDocument();
     expect(within(card).getByText("Pi retained-branch note")).toBeInTheDocument();
-    expect(within(card).getByText(/firstKeptEntryId/)).toBeInTheDocument();
-    expect(within(card).getByText(/including metadata entries/)).toBeInTheDocument();
-    expect(within(card).getByText(/not a provider-reported message count/)).toBeInTheDocument();
-    expect(within(card).getByText(/no estimate is invented/)).toBeInTheDocument();
+    expect(within(card).getByText("Derived from active-branch entries before the checkpoint.")).toBeInTheDocument();
     expect(within(card).queryByText(/~\d/)).toBeNull();
   });
 
@@ -153,8 +148,7 @@ describe("Explain Compaction provider states", () => {
     expect(within(card).getByText("~4,210 tokens")).toBeInTheDocument();
     expect(within(card).getByText("estimated from DSH shadow price · not provider-reported; not a saving")).toBeInTheDocument();
     expect(within(card).getByText("Not copied · counts read from DSH's local session log")).toBeInTheDocument();
-    expect(within(card).getByText(/not forwarded over ACP/)).toBeInTheDocument();
-    expect(within(card).getByText(/never a savings claim/)).toBeInTheDocument();
+    expect(within(card).getByText("Counts read from local session log; covered tokens are estimated.")).toBeInTheDocument();
     expect(within(card).queryByText(/future|not live/i)).toBeNull();
     expect(card.textContent).not.toContain("deepseek-session-log");
   });
@@ -171,7 +165,7 @@ describe("Explain Compaction provider states", () => {
     expect(within(pruneCard).getByText("DeepSeek · Automatic · checkpoint 10:50 · tool results pruned · DSH local session log")).toBeInTheDocument();
     expect(within(pruneCard).getByText("~210 tokens")).toBeInTheDocument();
     expect(within(pruneCard).queryByText("Checkpoint summary")).toBeNull();
-    expect(within(pruneCard).getByText(/Tool results were pruned; no summary text was copied\./)).toBeInTheDocument();
+    expect(within(pruneCard).getByText("Tool results pruned; counts read from local session log.")).toBeInTheDocument();
     cleanup();
 
     const noTokenPanel = await openCompaction([
@@ -184,7 +178,6 @@ describe("Explain Compaction provider states", () => {
     expect(within(noToken).getByText("Not forwarded over ACP")).toBeInTheDocument();
     expect(within(noToken).getByText("no estimate in this DSH local session-log row")).toBeInTheDocument();
     expect(within(noToken).queryByText("Not reported by this provider")).toBeNull();
-    expect(within(noToken).getByText(/DSH holds covered-history counts in its local session log; they are not forwarded over ACP/)).toBeInTheDocument();
     expect(within(noToken).queryByText(/~\d/)).toBeNull();
   });
 
@@ -200,10 +193,9 @@ describe("Explain Compaction provider states", () => {
     expect(within(card).queryByText("Not reported by this provider")).toBeNull();
     expect(within(card).getByText("Covered tokens")).toBeInTheDocument();
     expect(within(card).queryByText(/\d+ history items|\d+ tokens/)).toBeNull();
-    expect(within(card).getByText(/DSH holds covered-history counts in its local session log/)).toBeInTheDocument();
   });
 
-  it("Claude/Codex/ACP provider-none rows keep Not reported by this provider and explain what the live payload carries", async () => {
+  it("Claude/Codex/ACP provider-none rows keep Not reported by this provider", async () => {
     const panel = await openCompaction([
       custom(1, "context.compacting", { trigger: "manual" }, at(10, 56, 50)),
       custom(2, "context.compacted", { trigger: "manual", beforeTokens: 120000, afterTokens: 4500 }, at(10, 57, 5)),
@@ -212,11 +204,6 @@ describe("Explain Compaction provider states", () => {
     expect(claude).not.toHaveAttribute("data-engine");
     expect(within(claude).getByText("Conversation compacted · 120,000 → 4,500 tokens")).toBeInTheDocument();
     expect(within(claude).getByText("Affected history items: Not reported by this provider.")).toBeInTheDocument();
-    expect(within(claude).getByText(/Claude's compact boundary reports before\/after tokens and kept-message UUIDs but no covered count/)).toBeInTheDocument();
-    expect(within(claude).getByText(/Codex's contextCompaction item carries no count or before\/after tokens/)).toBeInTheDocument();
-    expect(within(claude).getByText(/ACP, Antigravity and other agents send no covered count/)).toBeInTheDocument();
-    expect(within(claude).getByText(/Before\/after tokens appear only when the provider sends them; unavailable is never shown as 0/)).toBeInTheDocument();
-    expect(within(claude).getByText(/DSH's counts live in DSH's local session log and are not forwarded over ACP/)).toBeInTheDocument();
     expect(within(claude).queryByText("Covered tokens")).toBeNull();
     expect(within(claude).queryByText(/covered tokens/i)).toBeNull();
     cleanup();
@@ -243,7 +230,6 @@ describe("Explain Compaction provider states", () => {
     expect(within(card).getByText("3 history items")).toBeInTheDocument();
     expect(within(card).queryByText("Covered tokens")).toBeNull();
     expect(within(card).queryByText(/8,806/)).toBeNull();
-    expect(within(card).getByText(/replay fixture fields are not live telemetry/)).toBeInTheDocument();
   });
 
   it("missing optional fields degrade gracefully: no counts or times invented", async () => {
@@ -256,7 +242,6 @@ describe("Explain Compaction provider states", () => {
     expect(within(card).getByText("Affected history items: Not reported by this provider.")).toBeInTheDocument();
     expect(within(card).getByText("Unavailable · the event carries no safe preview")).toBeInTheDocument();
     expect(within(card).getAllByText("Unavailable")).toHaveLength(2);
-    expect(within(card).getByText(/not a savings claim/)).toBeInTheDocument();
     expect(within(card).queryByText(/0 history items/)).toBeNull();
   });
 });

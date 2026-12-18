@@ -24,6 +24,7 @@ mod run_ended;
 mod session_plan_sync;
 mod verification;
 mod wake;
+pub(crate) mod wake_observation;
 
 #[cfg(test)]
 mod tests;
@@ -36,8 +37,9 @@ pub(super) use verification::VerifiedReview;
 use std::collections::{BTreeSet, HashMap};
 
 use orbyn_contracts::{
-    CrewBotConfig, CrewBotRole, CrewGlobalSettings, CrewThreadMode, DelegationOrigin,
-    PermissionMode, ProjectCrewProfile, ProjectCrewProfileState, Thread, UpdateThread,
+    CrewBotConfig, CrewBotRole, CrewExecutionPolicy, CrewGlobalSettings, CrewThreadMode,
+    DelegationOrigin, PermissionMode, ProjectCrewProfile, ProjectCrewProfileState, Thread,
+    UpdateThread,
 };
 
 use super::channel_router::ReviewVerdict;
@@ -76,6 +78,9 @@ pub(crate) struct ActiveChannelBotRun {
     pub reports_subagents: bool,
     pub native_subagents: crate::crew::flow::helpers::NativeSubagentTracker,
     pub waiting_approval: bool,
+    /// Effective execution policy captured at launch: a mid-run profile edit never changes this
+    /// run's window behavior.
+    pub execution_policy: CrewExecutionPolicy,
     pub turn_budget: u32,
     pub turns_used: u32,
     pub step_count: u32,

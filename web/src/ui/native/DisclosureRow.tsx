@@ -74,10 +74,14 @@ export function DisclosureRow({
         id={panelId}
         role="region"
         aria-labelledby={triggerId}
-        className="native-disclosure-body"
-        hidden={!isOpen}
+        aria-hidden={!isOpen}
+        inert={!isOpen}
+        data-open={isOpen ? "true" : "false"}
+        className="native-disclosure-panel"
       >
-        {children}
+        <div className="native-disclosure-inner">
+          <div className="native-disclosure-body">{children}</div>
+        </div>
       </div>
     </div>
   );

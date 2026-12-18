@@ -83,11 +83,11 @@ export function TeamRequests({ needs, onReview }: {
     );
   }
   const requests = [...new Map(needs.items.map((item) => [item.id, item])).values()];
+  if (!requests.length && !needs.partial.length) return null;
 
   return (
     <section className="ch-overview" aria-label="Needs you">
       <h2>Needs you</h2>
-      {!requests.length && !needs.partial.length ? <span className="ch-summary-copy">No pending requests</span> : null}
       {requests.slice(0, 3).map((item) => {
         const statusKey = statusKeyOf(item.kind);
         const isFresh = fresh.has(item.id);
@@ -214,8 +214,9 @@ export function TeamWork({ team }: { team: TeamSnapshot }) {
   const secondary = connection === "offline"
     ? [showingLastSentence, "Sessions refresh automatically when the device reconnects."].filter(Boolean).join(" ")
     : connection === "service-down"
-      ? ["Can’t reach the Orbyn service.", showingLastSentence,
-          "“Check again” probes the service now; sessions refresh when it answers."].filter(Boolean).join(" ")
+      ? showingLast
+        ? `Can’t reach Orbyn. Last updated ${showingLast}.`
+        : "Can’t reach Orbyn."
       : connection === "refreshing"
         ? showingLastSentence
         : null;

@@ -63,10 +63,11 @@ it("U4: renders cumulative + new attempt as 160 and keeps the 70-token context r
   await screen.findByRole("heading", { name: "Measured tokens" });
   await waitFor(() => {
     expect(card("Total tokens")).toHaveTextContent("160");
-    expect(card("Total tokens")).toHaveTextContent("Measured · 2 requests · input + output");
+    expect(card("Total tokens")).toHaveTextContent("2 requests");
   });
   expect(card("Input")).toHaveTextContent("160");
   expect(card("Cache hit")).toHaveTextContent("0%");
+  await userEvent.click(screen.getByText("Coverage & notes"));
   const note = await screen.findByRole("note");
   expect(within(note).getByText(/context-occupancy/)).toBeVisible();
   expect(within(note).getByText(/never adds billable tokens/)).toBeVisible();
@@ -76,12 +77,14 @@ it("U4: renders cumulative + new attempt as 160 and keeps the 70-token context r
   expect(screen.getByText(/Request rows/)).toHaveTextContent("3 total");
   expect(screen.getAllByText(/context-occupancy/).length).toBeGreaterThan(0);
 
+  await userEvent.click(screen.getByText("Accounts"));
   const accounts = screen.getByRole("table", { name: "Accounts for Codex" });
   expect(within(accounts).getByRole("row", { name: /codex/ })).toHaveTextContent("160");
 
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
   expect(card("Unpriced")).toHaveTextContent("2");
+  await userEvent.click(screen.getByText("Request breakdown"));
   const attempt = screen.getByRole("row", { name: /attempt-2/ });
   expect(attempt).toHaveTextContent("20");
   expect(attempt).toHaveTextContent("gpt-5-codex");
@@ -103,6 +106,7 @@ it("U4: paginates the request rows and keeps context out of the billable table",
   await screen.findByRole("heading", { name: "Measured tokens" });
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  await userEvent.click(screen.getByText("Request breakdown"));
   expect(await screen.findByRole("row", { name: /attempt-2/ })).toBeVisible();
   expect(screen.getByText("Showing newest 2 of 3 requests.")).toBeVisible();
   expect(screen.queryByRole("row", { name: /ctx-u4/ })).toBeNull();
@@ -150,11 +154,12 @@ it("U5: renders 600 + 400 accounts, models and the deduped import once", async (
   await screen.findByRole("heading", { name: "Measured tokens" });
   await waitFor(() => {
     expect(card("Total tokens")).toHaveTextContent("1,000");
-    expect(card("Total tokens")).toHaveTextContent("Measured · 2 requests · input + output");
+    expect(card("Total tokens")).toHaveTextContent("2 requests");
   });
   expect(card("Total tokens")).not.toHaveTextContent("1,600");
   expect(card("Total tokens")).not.toHaveTextContent("1,400");
 
+  await userEvent.click(screen.getByText("Accounts"));
   const accounts = screen.getByRole("table", { name: "Accounts for Claude" });
   const work = accounts.querySelector('tr[data-account="claude-work"]');
   const personal = accounts.querySelector('tr[data-account="claude-personal"]');
@@ -170,6 +175,7 @@ it("U5: renders 600 + 400 accounts, models and the deduped import once", async (
 
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  await userEvent.click(screen.getByText("Request breakdown"));
   expect(screen.getAllByRole("row", { name: /m-1/ })).toHaveLength(1);
   expect(screen.getAllByRole("row", { name: /m-2/ })).toHaveLength(1);
   const workRow = screen.getByRole("row", { name: /m-2/ });
@@ -228,14 +234,16 @@ it("U6: renders 1,050 once with the unreconciled overlap visible and the include
   await screen.findByRole("heading", { name: "Measured tokens" });
   await waitFor(() => {
     expect(card("Total tokens")).toHaveTextContent("1,050");
-    expect(card("Total tokens")).toHaveTextContent("Measured · 2 requests · input + output");
+    expect(card("Total tokens")).toHaveTextContent("2 requests");
   });
   expect(card("Total tokens")).not.toHaveTextContent("1,350");
+  await userEvent.click(screen.getByText("Coverage & notes"));
   const coverage = within(screen.getByRole("note"));
   expect(coverage.getByText(/included in its parent/)).toBeVisible();
   expect(coverage.getByText(/unreconciled/)).toBeVisible();
 
   // The account row is also 1,050: the included 300 is not added a second time.
+  await userEvent.click(screen.getByText("Accounts"));
   const accounts = screen.getByRole("table", { name: "Accounts for Claude" });
   const work = accounts.querySelector('tr[data-account="claude-work"]');
   expect(work).toHaveTextContent("1,050");
@@ -244,6 +252,7 @@ it("U6: renders 1,050 once with the unreconciled overlap visible and the include
 
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  await userEvent.click(screen.getByText("Request breakdown"));
   expect(await screen.findByRole("row", { name: /parent-u6/ })).toHaveTextContent("1,000");
   expect(screen.getByRole("row", { name: /worker-u6b/ })).toHaveTextContent("50");
   // The worker is counted under the parent: not a billable row and not added to Unpriced.
@@ -300,14 +309,16 @@ it("cost note counts multiple requests counted under another source and never ad
   await screen.findByRole("heading", { name: "Measured tokens" });
   await waitFor(() => {
     expect(card("Total tokens")).toHaveTextContent("1,000");
-    expect(card("Total tokens")).toHaveTextContent("Measured · 1 request · input + output");
+    expect(card("Total tokens")).toHaveTextContent("1 request");
   });
   expect(card("Total tokens")).not.toHaveTextContent("1,500");
+  await userEvent.click(screen.getByText("Accounts"));
   const accounts = screen.getByRole("table", { name: "Accounts for Claude" });
   expect(accounts.querySelector('tr[data-account="claude-work"]')).toHaveTextContent("1,000");
 
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  await userEvent.click(screen.getByText("Request breakdown"));
   expect(await screen.findByRole("row", { name: /parent-included/ })).toHaveTextContent("1,000");
   expect(screen.queryByRole("row", { name: /worker-included/ })).toBeNull();
   expect(screen.queryByRole("row", { name: /history-included/ })).toBeNull();

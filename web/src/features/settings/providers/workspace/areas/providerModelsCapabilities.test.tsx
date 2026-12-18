@@ -60,6 +60,7 @@ describe("model capabilities (PR-B)", () => {
     expect(contextCell(mini)).toHaveTextContent("262,144");
     expect(inputCell(mini)).toHaveTextContent("Tools: Not supported");
     expect(inputCell(mini)).toHaveAttribute("data-tools-state", "not-supported");
+    await user.click(screen.getByText("Accounts & defaults", { selector: "summary" }));
     expect(screen.getByText("1 — atlas-coder-2")).toBeVisible();
 
     const tabs = screen.getByRole("group", { name: "Account" });
@@ -77,7 +78,7 @@ describe("model capabilities (PR-B)", () => {
   });
 
   it("Pi reports Context and Input but no Tools capability: Tools stays not reported", async () => {
-    await show("providers-models-capabilities", "Pi", ["pi"]);
+    const user = await show("providers-models-capabilities", "Pi", ["pi"]);
     const table = await screen.findByRole("table", { name: "Models for Pi" });
     const coder = rowOf(table, "example/atlas-coder-2");
     expect(contextCell(coder)).toHaveTextContent("1,048,576");
@@ -89,6 +90,7 @@ describe("model capabilities (PR-B)", () => {
     expect(within(coder).getByText("Favourited")).toBeVisible();
     const mini = rowOf(table, "example/atlas-mini");
     expect(contextCell(mini)).toHaveTextContent("262,144");
+    await user.click(screen.getByText("Accounts & defaults", { selector: "summary" }));
     expect(screen.getByText("1 — example/atlas-coder-2")).toBeVisible();
   });
 

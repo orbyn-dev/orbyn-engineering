@@ -405,6 +405,7 @@ fn the_selected_skill_inventory_and_its_explicit_requirements_are_separate_sourc
         body_digest: "b".repeat(64),
         body_bytes: 10,
         referenced_files: Vec::new(),
+        readiness: crate::tools::skills_pin::SkillReadiness::default(),
     };
     let mut skills = BTreeMap::new();
     skills.insert("how".to_owned(), pinned);

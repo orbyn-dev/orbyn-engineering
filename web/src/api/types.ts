@@ -5,6 +5,7 @@
 import type { Approval as ApprovalWire } from "../generated/Approval";
 import type { Attachment } from "../generated/Attachment";
 import type { EngineInstalls as EngineInstallsWire } from "../generated/EngineInstalls";
+import type { EngineBilledRead as EngineBilledReadWire } from "../generated/EngineBilledRead";
 import type { EngineLimits as EngineLimitsWire } from "../generated/EngineLimits";
 import type { EngineStatus as EngineStatusWire } from "../generated/EngineStatus";
 import type { EngineTools as EngineToolsWire } from "../generated/EngineTools";
@@ -159,7 +160,8 @@ export type UsageSessionRow = Wired<UsageSessionRowWire>;
 export type UsageSessionPage = Wired<UsageSessionPageWire>;
 export type AgentUsage = Wired<AgentUsageWire>;
 export type AgentUsagePage = Wired<AgentUsagePageWire>;
-export type EngineUsage = Wired<EngineUsageWire> & { billed_cents?: number };
+export type EngineBilledRead = Wired<EngineBilledReadWire>;
+export type EngineUsage = Wired<EngineUsageWire> & { billed_cents?: number; billed_read?: EngineBilledRead };
 export type ModelUsage = Wired<ModelUsageWire>;
 export type LimitsOverview = Omit<Wired<LimitsOverviewWire>, "engines"> & {
   engines: EngineLimits[];

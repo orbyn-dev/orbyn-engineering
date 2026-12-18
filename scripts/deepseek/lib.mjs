@@ -2,7 +2,7 @@
 // runtime directory manifest and its verification. Pure Node, no dependencies, so
 // release checks and the build run anywhere Node runs.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 
 /** Schema version of a staged runtime's `runtime.json`. */
@@ -20,6 +20,10 @@ export const IGNORED_NAMES = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
 /** Files every stage must carry. */
 export const REQUIRED_NOTICES = ["LICENSE", "THIRD_PARTY_NOTICES.md", "NOTICE.md", "SOURCE_MANIFEST.json", "node/LICENSE"];
 export const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
+/** Build hosts whose consumer dependency graph is pinned (Node platform-arch). */
+export const CONSUMER_TARGETS = ["darwin-arm64", "darwin-x64", "win32-x64", "win32-arm64"];
+/** Repository-relative directory holding the compressed consumer lockfiles. */
+export const CONSUMER_LOCKS_DIR = "scripts/deepseek/locks/";
 
 export function sha256Bytes(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -119,7 +123,32 @@ function requirePinFields(pin, name) {
   if (typeof pin.toolchain?.node?.engines !== "string" || typeof pin.toolchain?.pnpm?.build !== "string") {
     throw new Error(`deepseek pin: ${name}.toolchain is incomplete.`);
   }
+  requireConsumerLocks(pin.consumerLocks, name);
   if (pin.productionQualified === true && !pin.qualifiedAt) throw new Error(`deepseek pin: ${name} is marked qualified without qualifiedAt.`);
+}
+
+/** Validates the four pinned consumer lock entries; the lock files themselves are checked by verify-pin and the build. */
+function requireConsumerLocks(locks, name) {
+  if (locks === null || typeof locks !== "object" || Array.isArray(locks)) {
+    throw new Error(`deepseek pin: ${name}.consumerLocks must be an object.`);
+  }
+  for (const target of CONSUMER_TARGETS) {
+    const entry = locks[target];
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`deepseek pin: ${name}.consumerLocks.${target} is missing.`);
+    }
+    if (
+      typeof entry.file !== "string" ||
+      !entry.file.startsWith(CONSUMER_LOCKS_DIR) ||
+      !/^[a-z0-9._-]+\.yaml\.gz$/.test(entry.file.slice(CONSUMER_LOCKS_DIR.length))
+    ) {
+      throw new Error(`deepseek pin: ${name}.consumerLocks.${target}.file must be a compressed lock under ${CONSUMER_LOCKS_DIR}.`);
+    }
+    requireHex(entry.sha256, 64, `${name}.consumerLocks.${target}.sha256`);
+  }
+  for (const key of Object.keys(locks)) {
+    if (!CONSUMER_TARGETS.includes(key)) throw new Error(`deepseek pin: ${name}.consumerLocks has unknown target ${key}.`);
+  }
 }
 
 function requireDate(value, label) {
@@ -168,6 +197,14 @@ export function walkFiles(root, { ignore = IGNORED_NAMES } = {}) {
   };
   visit(root, "");
   return { files, irregular };
+}
+
+/** Removes pnpm's install bookkeeping from a staged consumer tree: it records install times, paths and policy exclusions, and the runtime never reads it. */
+export function stripPnpmMetadata(appDir) {
+  rmSync(join(appDir, "pnpm-workspace.yaml"), { force: true });
+  for (const name of [".modules.yaml", ".pnpm-workspace-state-v1.json"]) {
+    rmSync(join(appDir, "node_modules", name), { force: true });
+  }
 }
 
 /** Parses a `sha256sum`-format manifest: `<hex>  <path>` lines. */
@@ -270,6 +307,24 @@ export function verifyRuntimeDir(dir, { pin, pinName = "candidate", platform = p
   }
   if (!listed.has(manifest.entry)) throw new Error(`The stage is missing its entry point ${manifest.entry}.`);
   if (!listed.has(manifest.nodeExecutable)) throw new Error(`The stage is missing its Node executable ${manifest.nodeExecutable}.`);
+  const expectedConsumerLock = pin?.consumerLocks?.[`${platform}-${arch}`]?.sha256;
+  if (expectedConsumerLock) {
+    for (const [file, read] of [
+      ["SOURCE_MANIFEST.json", (doc) => doc?.build?.consumerLockfileSha256],
+      ["runtime-packages.json", (doc) => doc?.closure?.consumerLockfileSha256],
+    ]) {
+      let doc;
+      try {
+        doc = JSON.parse(readBounded(join(dir, file), file));
+      } catch (error) {
+        throw new Error(`The stage has no readable ${file} to check its consumer lock: ${error.message}`);
+      }
+      const actual = read(doc);
+      if (actual !== expectedConsumerLock) {
+        throw new Error(`${file} consumerLockfileSha256 is ${actual ?? "missing"}, not the pinned consumer lock ${expectedConsumerLock} for ${platform}-${arch}.`);
+      }
+    }
+  }
   for (const [path, digest] of listed) {
     if (!safeRelativePath(path)) throw new Error(`The stage manifest lists an unsafe path: ${path}.`);
     if (SELF_FILES.has(path)) throw new Error(`The stage manifest must not list ${path}.`);

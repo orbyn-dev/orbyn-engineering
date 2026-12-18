@@ -1,6 +1,4 @@
-use std::sync::Arc;
-
-use orbyn_contracts::{AgUiEvent, FlowSubagents, ThreadUsage};
+use orbyn_contracts::{AgUiEvent, CrewExecutionMode, FlowSubagents, ThreadUsage};
 use serde_json::Value;
 
 use super::ChannelRunRegistry;
@@ -11,7 +9,7 @@ impl Core {
     /// Mirrors live AG-UI tool/compaction events from a channel bot's child run onto its
     /// parent thread's `DelegatedBotSummary` and SSE stream.
     pub(crate) fn crew_channel_observe_event(
-        self: &Arc<Self>,
+        self: &std::sync::Arc<Self>,
         child_thread_id: &str,
         event: &AgUiEvent,
     ) {
@@ -174,7 +172,9 @@ impl Core {
     }
 
     /// Mirrors context usage percentage from a channel bot's child run onto its parent thread,
-    /// and enforces per-task `turn_budget` (`TurnBudgetHit`) across engine steps.
+    /// and enforces the per-task `turn_budget` (`TurnBudgetHit`) across engine steps under a
+    /// finite launch policy. A continuous launch still counts steps and mirrors context, but
+    /// never hits or cancels for the window.
     pub(crate) fn crew_channel_observe_usage(
         &self,
         child_thread_id: &str,
@@ -200,7 +200,8 @@ impl Core {
                 let effective_turns = entry
                     .turns_used
                     .saturating_add(entry.step_count.saturating_sub(1));
-                if entry.turn_budget > 0
+                if entry.execution_policy.mode == CrewExecutionMode::Finite
+                    && entry.turn_budget > 0
                     && effective_turns > entry.turn_budget
                     && !entry.turn_budget_hit
                 {

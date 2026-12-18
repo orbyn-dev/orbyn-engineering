@@ -99,12 +99,23 @@
   padding-right: 4px;
 }
 
-.native-disclosure-body {
-  padding: 4px 8px 8px 28px;
+.native-disclosure-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 190ms ease-out;
 }
 
-.native-disclosure-body[hidden] {
-  display: none;
+.native-disclosure-panel[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+.native-disclosure-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.native-disclosure-body {
+  padding: 4px 8px 8px 28px;
 }
 
 /* StatusPill — 100% borderless whisper-soft translucent fills */
@@ -502,6 +513,9 @@
 .native-theme-label { font-size: 12px; font-weight: 500; color: var(--color-text); }
 
 @media (prefers-reduced-motion: reduce) {
+  .native-disclosure-panel {
+    transition: none;
+  }
   .native-disclosure-chevron, .native-usage-meter-fill, .native-pane-splitter-line,
   .native-pane-splitter-pill, .native-btn, .native-toggle-thumb,
   .native-select-chevron, .native-theme-card {

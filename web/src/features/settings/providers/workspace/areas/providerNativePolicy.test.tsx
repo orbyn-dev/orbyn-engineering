@@ -259,9 +259,10 @@ describe("Permissions & MCP (Round-25)", () => {
   });
 
   it("existing Behavior content remains and other providers show only the absent subsection", async () => {
-    await openBehavior("providers", "DeepSeek Harness");
+    const user = await openBehavior("providers", "DeepSeek Harness");
     const region = await policyRegion();
     expect(region).toHaveAttribute("data-owner", "absent");
+    await user.click(screen.getByText("Resolution details", { selector: "summary" }));
     expect(screen.getByRole("table", { name: "Requested, sent and confirmed values" })).toBeVisible();
     expect(screen.getByRole("table", { name: "Selection layers" })).toBeVisible();
     expect(writes()).toHaveLength(0);

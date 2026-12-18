@@ -3,7 +3,6 @@ import type { PullRequest, PullRequestDetail } from "../../../../api/types";
 import { Loading } from "../../../../product/ui/states";
 import { tabKeys } from "../../../../ui/tabKeys";
 import { ProofFromCrewCard, RunTab } from "../../../crew";
-import { bodyOpensWith } from "../../model/pullModel";
 import { ProviderNotice } from "../ProviderNotice";
 import { PullCode } from "../PullCode";
 import { PullConversation } from "../PullConversation";
@@ -133,13 +132,12 @@ export function PullPageBody({
         <div className="pull-cols">
           <div className="pull-main">
             <div className="pull-card pull-summary">
-              {bodyOpensWith(current.body, "Summary") ? null : <b>Summary</b>}
               {description}
             </div>
             {page && !repoId && runTask ? <ProofFromCrewCard taskId={runTask} runResolved={runResolved} currentHead={current.head_sha} onOpenRun={() => setTab("run")} /> : null}
             {requested !== null ? <RequestedChangesEntry note={requested} /> : null}
-            <ChangeBreakdownCard projectId={projectId} number={number} />
-            {scoped && fileList.error ? <ProviderNotice section="Files" error={fileList.error} retry={fileList.error.code === "pull_head_changed" ? reloadDetailNow : fileList.reloadNow} /> : <FilesCard files={fileList.data ?? []} additions={additions === null ? null : Number(additions)} deletions={deletions === null ? null : Number(deletions)} />}
+            <ChangeBreakdownCard projectId={projectId} number={number} showLines={additions === null} />
+            {scoped && fileList.error ? <ProviderNotice section="Files" error={fileList.error} retry={fileList.error.code === "pull_head_changed" ? reloadDetailNow : fileList.reloadNow} /> : <FilesCard files={fileList.data ?? []} additions={null} deletions={null} />}
           </div>
           <div className="pull-side">{side}</div>
         </div>

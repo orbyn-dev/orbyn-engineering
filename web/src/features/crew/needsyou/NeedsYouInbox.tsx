@@ -1,7 +1,7 @@
 import { chiefChat } from "./decisions/threadDecisions";
 import { PausedThreads } from "./decisions/PausedThreads";
 import { useWorkspace } from "../../../product/state/workspace";
-import { useMemo, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { isCrewTaskId, navigate, useRoute } from "../../../product/state/route";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
@@ -17,9 +17,27 @@ import { useTerminalWaits } from "../../../product/state/terminalWaits";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { viewOf, only } from "./assemble";
 import type { NeedsAction, NeedsItem, NeedsKind } from "./model";
-import { kindChips, NeedsBar, NeedsEmpty, NeedsList, CHIP_NOTE, useNarrow, type NeedsActions } from "./NeedsYou";
+import { kindChips, NeedsBar, NeedsEmpty, NeedsList, useNarrow, type NeedsActions } from "./NeedsYou";
 import { useNeedsYou, type NeedsState } from "./useNeedsYou";
 import { useSharedNeeds } from "./NeedsYouShared";
+
+const MAX_CONTINUITY_ENTRIES = 64;
+const savedFilters = new Map<string, NeedsKind | "all">();
+const savedScrollPositions = new Map<string, { main: number; scroller: number }>();
+
+function setBounded<T>(map: Map<string, T>, key: string, value: T): void {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > MAX_CONTINUITY_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
+
+export function resetInboxContinuity(): void {
+  savedFilters.clear();
+  savedScrollPositions.clear();
+}
 
 /**
  * The Needs you inbox on live data. Nothing is drawn while Crew Preview is off. Held-command Approve and Deny both run
@@ -30,7 +48,7 @@ import { useSharedNeeds } from "./NeedsYouShared";
 export function NeedsYouInbox({ requestId }: { requestId?: string } = {}) {
   // A service with Crew Preview off answers 404, and so does one with no Crew routes: both read as off, and no other route is read.
   const shared = useSharedNeeds();
-  return shared ? <Inbox key={shared.inboxProject} project={shared.inboxProject} state={shared.state} requestId={requestId} /> : <PreviewInbox />;
+  return shared ? <Inbox key={shared.inboxProject ?? "__all__"} project={shared.inboxProject} state={shared.state} requestId={requestId} /> : <PreviewInbox />;
 }
 
 function PreviewInbox() {
@@ -44,15 +62,87 @@ function Alone() {
   const route = useRoute();
   const project = route.name === "crew" && route.tab === "inbox" ? route.repo ?? null : repo === "loading" || repo === null ? null : repo.id;
   const state = useNeedsYou(project);
-  return <Inbox project={project} state={state} />;
+  return <Inbox key={project ?? "__all__"} project={project} state={state} />;
 }
 
 function Inbox({ project, state, requestId }: { project: string | null; state: NeedsState; requestId?: string }) {
+  const scopeKey = project ?? "__all__";
   const projects = useWorkspace((s) => s.projects.data);
   const threads = useWorkspace((s) => s.threads);
   const override = useAreaOverride({ project, reload: () => { if (state.status === "ready") void state.reloadAreas(); } });
-  const [filter, setFilter] = useState<NeedsKind | "all">("all");
-  const [ref, narrow] = useNarrow();
+  const [filter, setFilter] = useState<NeedsKind | "all">(() => savedFilters.get(scopeKey) ?? "all");
+  const pickFilter = useCallback(
+    (next: NeedsKind | "all") => {
+      if (next === "all") savedFilters.delete(scopeKey);
+      else setBounded(savedFilters, scopeKey, next);
+      setFilter(next);
+    },
+    [scopeKey],
+  );
+  useEffect(() => {
+    setFilter(savedFilters.get(scopeKey) ?? "all");
+  }, [scopeKey]);
+  const [narrowRef, narrow] = useNarrow();
+  const rootRef = useRef<HTMLElement | null>(null);
+  const ref = useCallback(
+    (node: HTMLElement | null) => {
+      rootRef.current = node;
+      narrowRef(node);
+    },
+    [narrowRef],
+  );
+  const restoredForScope = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const main = root.closest<HTMLElement>("#main, main");
+    const scroller = root.closest<HTMLElement>(".ch-body-flush");
+    const saved = savedScrollPositions.get(scopeKey);
+    const hidden = Boolean(root.closest("[hidden]"));
+    const hasSaved = !hidden && !requestId && saved !== undefined && (saved.main > 0 || saved.scroller > 0);
+    if (main) {
+      if (hasSaved) main.setAttribute("data-inbox-scroll-restored", "true");
+      else main.removeAttribute("data-inbox-scroll-restored");
+    }
+
+    const applySaved = () => {
+      if (!saved || requestId || root.closest("[hidden]")) return;
+      if (main) main.scrollTop = saved.main;
+      if (scroller) scroller.scrollTop = saved.scroller;
+    };
+
+    let raf = 0;
+    if (!hidden && state.status === "ready" && restoredForScope.current !== scopeKey) {
+      restoredForScope.current = scopeKey;
+      if (!requestId) {
+        if (saved) {
+          applySaved();
+          raf = requestAnimationFrame(applySaved);
+        } else if (scroller) {
+          scroller.scrollTop = 0;
+        }
+      }
+    }
+
+    const save = () => {
+      if (root.closest("[hidden]")) return;
+      if (state.status === "ready" && restoredForScope.current !== scopeKey) return;
+      const nextMain = main?.scrollTop ?? 0;
+      const nextScroller = scroller?.scrollTop ?? 0;
+      if (nextMain === 0 && nextScroller === 0) savedScrollPositions.delete(scopeKey);
+      else setBounded(savedScrollPositions, scopeKey, { main: nextMain, scroller: nextScroller });
+    };
+
+    main?.addEventListener("scroll", save, { passive: true });
+    scroller?.addEventListener("scroll", save, { passive: true });
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      save();
+      main?.removeEventListener("scroll", save);
+      scroller?.removeEventListener("scroll", save);
+      main?.removeAttribute("data-inbox-scroll-restored");
+    };
+  }, [scopeKey, state.status, requestId]);
   const [asking, setAsking] = useState<{ id: string; name: string; kind: Ask } | null>(null);
   const ops = useWrites((writes) => writes.ops);
   const remote = useConnection((connection) => connection.remote);
@@ -196,7 +286,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
         </NeedsEmpty>
       ) : (
         <>
-          <NeedsBar<NeedsKind | "all"> chips={kindChips(view, items.length)} active={view.filters.some((one) => one.kind === filter) ? filter : "all"} onPick={setFilter} rule={CHIP_NOTE} />
+          <NeedsBar<NeedsKind | "all"> chips={kindChips(view, items.length)} active={view.filters.some((one) => one.kind === filter) ? filter : "all"} onPick={pickFilter} />
           {state.partial.length && state.checkedAt ? <p className="ny-note">Last checked {new Date(state.checkedAt).toLocaleTimeString()}</p> : null}
           <NeedsList items={grouped ? [...owned, ...unscoped, ...autonomy] : shown} unscopedAt={grouped && unscoped.length ? owned.length : undefined} requestId={requestId} narrow={narrow} handlers={handlers} errors={state.partial} onRetry={state.retry} />
           {shown.some((item) => item.id.startsWith("twice:")) ? (

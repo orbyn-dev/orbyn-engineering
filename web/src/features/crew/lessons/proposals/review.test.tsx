@@ -60,8 +60,7 @@ describe("the proposed skill's review page", () => {
     open();
     expect(await screen.findByRole("textbox", { name: "Skill text" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /^Crew › Proposed skill/ })).toBeInTheDocument();
-    expect(screen.getByText(/^Nothing is installed or enabled until you press Approve\./)).toBeInTheDocument();
-    expect(screen.getByText(/Until then skills-local is unchanged: the skill is not listed and not used\./)).toBeInTheDocument();
+    expect(screen.getByText("Not active until you press Approve.")).toBeInTheDocument();
     expect(screen.getByText("The proposal")).toBeInTheDocument();
     expect(screen.getByText("redirect-checks", { selector: "b" })).toBeInTheDocument();
     expect(
@@ -83,8 +82,8 @@ describe("the proposed skill's review page", () => {
     expect(field).not.toHaveAttribute("readonly");
     expect(screen.getByText("Skill text (SKILL.md). You can edit it.")).toBeInTheDocument();
     expect(screen.getByText(`14 lines · ${SKILL_TEXT.length} characters`)).toBeInTheDocument();
-    expect(screen.getByText(/The text is filled in from a fixed template, not written by a model\./)).toBeInTheDocument();
-    expect(screen.getByText(/Approve saves the skill in skills-local on this device/)).toBeInTheDocument();
+    expect(screen.getByText(/Generated from a fixed template and scanned for secrets\./)).toBeInTheDocument();
+    expect(screen.getByText(/Approve saves this as a Personal skill on this device\./)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to Lessons" })).toHaveAttribute(
       "href",
       "#/settings/crew/lessons?repo=p-app",
@@ -149,7 +148,7 @@ describe("the proposed skill's review page", () => {
     expect(box).toHaveValue(`${SKILL_TEXT}\n4. Use the staging token sk-live-xxxxxxxxxxxx.`);
     expect(box).toHaveClass("cx-invalid");
     // The scan refusal has no Try again, so the footer is the review foot, not the refused-write sentence.
-    expect(screen.getByText(/Approve saves the skill in skills-local on this device/)).toBeInTheDocument();
+    expect(screen.getByText(/Approve saves this as a Personal skill on this device\./)).toBeInTheDocument();
     expect(screen.queryByText("Nothing was written. Approve or Try again sends the same text once more.")).toBeNull();
     expect(window.location.hash).toBe("");
   });
@@ -175,7 +174,7 @@ describe("the proposed skill's review page", () => {
     );
     expect(screen.getByText("(2 lessons now, 3 when it was proposed)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
-    expect(screen.queryByText(/Approve saves the skill in skills-local/)).toBeNull();
+    expect(screen.queryByText(/Approve saves this as a Personal skill/)).toBeNull();
     expect(writes(calls, "POST")).toHaveLength(0);
   });
 
@@ -205,7 +204,7 @@ describe("the proposed skill's review page", () => {
     expect(screen.getByText(/skills-local refused the write: redirect-checks could not be created \(permission denied\)\./)).toBeInTheDocument();
     expect(screen.getByText(/Nothing was added\. Your text is still here and the proposal is still open\./)).toBeInTheDocument();
     expect(screen.getByText("Nothing was written. Approve or Try again sends the same text once more.")).toBeInTheDocument();
-    expect(screen.queryByText(/Approve saves the skill in skills-local/)).toBeNull();
+    expect(screen.queryByText(/Approve saves this as a Personal skill/)).toBeNull();
     expect(screen.getByRole("textbox", { name: "Skill text" })).toHaveValue(SKILL_TEXT);
     answers.write = () => ({ status: 200, body: proposal({ state: "approved", skill: { name: "redirect-checks" }, rev: 2 }) });
     await user.click(screen.getByRole("button", { name: "Try again" }));
@@ -218,12 +217,12 @@ describe("the proposed skill's review page", () => {
     open();
     await loaded();
     await user.click(screen.getByRole("button", { name: "Approve" }));
-    expect(await screen.findByText("Adding the skill. It is not listed or used until the write has finished.")).toBeInTheDocument();
+    expect(await screen.findByText("Adding the skill. It is not active until the write finishes.")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Skill text" })).toHaveAttribute("readonly");
     expect(screen.getByText("Adding redirect-checks to skills-local.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Adding…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-    expect(screen.getByText(/The text was filled in from a fixed template, not written by a model\./)).toBeInTheDocument();
+    expect(screen.getByText(/Generated from a fixed template and scanned for secrets\./)).toBeInTheDocument();
   });
 
   it("goes back to the Lessons page, telling why, when the proposal moved on", async () => {
@@ -296,7 +295,7 @@ describe("the proposed skill's review page", () => {
     const { unmount } = open();
     await loaded();
     await user.click(screen.getByRole("button", { name: "Approve" }));
-    await screen.findByText("Adding the skill. It is not listed or used until the write has finished.");
+    await screen.findByText("Adding the skill. It is not active until the write finishes.");
     // The person follows Back to Lessons, then opens another proposal's page; this review is gone.
     unmount();
     window.location.hash = "#/settings/crew/lessons/proposal?repo=p-app&id=prop-other";

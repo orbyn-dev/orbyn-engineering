@@ -10,8 +10,9 @@ describe("agentRow", () => {
   it("is ready with the version and sign-in", () => {
     expect(agentRow(engine({}))).toMatchObject({ state: "ready", status: "Ready", detail: "2.1.318 · signed in" });
   });
-  it("says an ACP agent runs over ACP", () => {
-    expect(agentRow(engine({ tier: "acp", auth: "not_applicable", version: "1.4.0" }))).toMatchObject({ state: "ready", detail: "1.4.0 · runs over ACP" });
+  it("shows an ACP agent's version without ACP jargon", () => {
+    expect(agentRow(engine({ tier: "acp", auth: "not_applicable", version: "1.4.0" }))).toMatchObject({ state: "ready", detail: "1.4.0" });
+    expect(agentRow(engine({ tier: "acp", auth: "not_applicable", version: null }))).toMatchObject({ state: "ready", detail: "Installed" });
   });
   it("needs a sign-in, or is not found, with the one word Providers uses", () => {
     expect(agentRow(engine({ auth: "logged_out" }))).toMatchObject({ state: "signin", status: "Needs sign-in", detail: "Not signed in" });

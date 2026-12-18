@@ -1,8 +1,7 @@
 <!-- Title: `type(scope): summary`, under 72 characters. See CONTRIBUTING.md#titles.
 Public docs hub: https://github.com/orbyn-dev/orbyn-doc
 Keep it short: bullets and fragments, under about 150 words outside AI usage.
-No repair rounds, retries or pasted results: the check workflows are disabled on GitHub, so
-record in Testing what you ran yourself. -->
+Record in Testing what you ran yourself. -->
 
 ## Summary
 
@@ -19,20 +18,29 @@ Closes #
 <!-- A change to the web app names the screens it draws and the design version from
 https://github.com/orbyn-dev/orbyn-designs, for example:
 Frames built: pr-list-failed, pr-detail-running @ v56
-Ids are in docs/match-kit.md. A change that draws nothing says "Frames built: none". The UI preview
-workflow reads this line and posts screenshots of those screens (ours only, from the dev mock, Light
-first, up to 12); it is disabled on GitHub, so nothing is posted, and nothing is blocked if you leave it out. -->
+Ids are in docs/match-kit.md. For no screens, enter "none" below. Attach screenshots manually below. -->
 
 Frames built:
 
 ## Before / After (UI/UX)
 
-<!-- Required for any visible UI/UX change (Desktop or Web/PWA). Embed real side-by-side screenshots for every changed screen or state (one row per screen/state), or write "n/a (no UI changes)". -->
+- [ ] Visible UI change
+
+**Keep visible changes in Draft until both screenshots render here.**
+Paste or drop sanitized running-app captures into the PR editor. Automatic previews are disabled.
+Put measurements below the images. Local paths, design links and text cannot replace either image.
+
+<!-- Desktop and Web/PWA: replace each cell with the full image markup GitHub generates when
+you paste or drop a screenshot. Use one row per changed screen or state. Match window size,
+theme and sample data. For a new screen, show the previous entry point. Check Preview, then reopen the saved PR.
+Check the box even for a visible change without a named frame. For no visible changes,
+replace this section’s contents with "n/a" followed by "(no UI changes)". -->
 
 | Before | After |
 | :---: | :---: |
-| ![Before — screen 1](<!-- image url -->) | ![After — screen 1](<!-- image url -->) |
-| ![Before — screen 2](<!-- image url -->) | ![After — screen 2](<!-- image url -->) |
+| Base app screenshot required | Changed app screenshot required |
+
+<!-- If upload fails, keep the draft and describe the blocker here. -->
 
 ## Testing
 
@@ -45,8 +53,7 @@ none
 
 ## AI usage
 
-<!-- CONTRIBUTING.md#ai-usage asks for this, and the PR AI usage workflow checks it, but that
-workflow is disabled on GitHub. Tick "Written by hand", or fill every line from what ran. -->
+<!-- The PR AI usage workflow checks this. Tick "Written by hand", or fill every line from what ran. -->
 
 - [ ] Written by hand, with no AI
 - Harness and version: <!-- such as Claude Code 2.1.150 -->
@@ -57,6 +64,7 @@ workflow is disabled on GitHub. Tick "Written by hand", or fill every line from 
 
 ## Checklist
 
+- [ ] I reopened the saved PR and saw both images in every row, or this change has no visible effect.
 - [ ] Works on Windows and macOS (and Linux for `orbynd` / `orbyn-confine` changes)
 - [ ] `web/src/generated` with any contract change; `docs/architecture.md` with any rule change
 - [ ] No copied source, secrets, credentials or personal data; no AI attribution in commits, title or branch

@@ -31,8 +31,7 @@ export function StartView({
   return (
     <div className="browser-start">
       <h3>No preview yet</h3>
-      <p>Type a URL above, or run a dev script.{list.length === 0 ? " Browser-ready localhost servers running when you open this tab are listed here." : ""}</p>
-      {isPrivate ? <p>This tab is private: its pages stay out of your history.</p> : null}
+      <p>Enter a URL above or pick a running localhost server.</p>
       {profiles.data && profiles.data.length > 0 ? (
         <label className="browser-profile">
           Profile
@@ -70,7 +69,6 @@ export function StartView({
           ))}
         </ul>
       ) : null}
-      {list.length > 0 ? <p>Listed when this tab opened. Open a new tab to look again.</p> : null}
       {!isPrivate && recent.length > 0 ? (
         <ul aria-label="Recent pages">
           {recent.map((url) => (

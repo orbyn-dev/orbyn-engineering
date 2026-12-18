@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { PullRowEntry } from "../model/pullModel";
@@ -86,5 +88,10 @@ describe("PullListRail", () => {
     fireEvent.change(search, { target: { value: "parser" } });
     expect(within(listbox).getAllByRole("option")).toHaveLength(1);
     expect(within(listbox).getByText("Refactor diff parser")).toBeInTheDocument();
+  });
+
+  it("keeps Filter pull requests input at least 26px tall", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/pulls/pullsWorkspace.css"), "utf8");
+    expect(css).toMatch(/\.pulls-rail-tools\s+input\s*\{[^}]*height:\s*26px;/s);
   });
 });

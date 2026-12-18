@@ -2,6 +2,8 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaudeResetCredits } from "./ClaudeResetCredits";
+import { LimitsView } from "../UsageLimits";
+import { engine, limitsOf } from "./fakeUsageServer";
 
 interface RecordedRequest {
   method: string;
@@ -113,5 +115,32 @@ describe("ClaudeResetCredits", () => {
 
     const { container } = render(<ClaudeResetCredits />);
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
+  it("mounts inside LimitsView even when Claude has no reported windows and is collapsed under Other providers", async () => {
+    vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === "/api/engines/claude/reset-credits") {
+        return Promise.resolve(
+          jsonResponse({
+            available_count: 1,
+            next_credit_id: "cedar_ember_5h",
+            options: [{ credit_id: "cedar_ember_5h", label: "Reset 5-hour window", description: "Reset current window.", available_count: 1 }],
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+
+    render(
+      <LimitsView
+        data={limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] }])}
+        nameOf={() => "Claude Code"}
+        engines={[engine("claude", "Claude Code")]}
+      />,
+    );
+
+    expect(await screen.findByText("Reset 5-hour window")).toBeVisible();
+    expect(screen.getByText("Other providers").closest("details")).not.toHaveAttribute("open");
   });
 });

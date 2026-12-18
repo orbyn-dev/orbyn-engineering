@@ -767,6 +767,23 @@ pub(super) fn codex_turn(state: &CodexState, lines: &mut impl Iterator<Item = Va
         }}}));
     }
 
+    // `[auto-compact]` models a provider-initiated compaction during a normal
+    // turn (the manual `/compact` path is thread/compact/start above).
+    if has(prompt, "auto-compact") {
+        codex_note(
+            state,
+            "item/completed",
+            json!({
+                "completedAtMs": 7,
+                "item": {
+                    "type": "contextCompaction",
+                    "id": "compact1",
+                    "summary": "fake auto-compaction summary",
+                },
+            }),
+        );
+    }
+
     if has(prompt, "fail") {
         codex_note(
             state,
