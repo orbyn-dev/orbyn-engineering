@@ -124,7 +124,7 @@ pub(crate) fn collect_scope_hints(
 /// Changed paths of the runs before the active attempt, newest first, bounded. The
 /// active run has not observed changes yet; it is never its own hint source. A path
 /// with `Unchanged` status is not a change; a partial/unknown change still counts.
-fn observed_changed_paths(store: &Store, thread: &Thread) -> Vec<String> {
+pub(crate) fn observed_changed_paths(store: &Store, thread: &Thread) -> Vec<String> {
     // The attempt being started is the thread's newest run. The `Thread` snapshot the
     // start path holds may predate admission and have no `active_run`, so ask the store
     // first; then walk the runs before it.

@@ -62,9 +62,14 @@ for (const width of [390, 1360]) {
     await page.setViewportSize({ width, height: 760 });
     await openSettings(page, "/settings/diffs?project=mock%3Ap-app&checkout=p-app");
     const nav = page.getByRole("navigation", { name: "Settings sections" });
-    await expect(nav.getByRole("link")).toHaveCount(6);
-    await expect(nav.getByRole("link", { name: "Chat & Code", exact: true })).toHaveAttribute("aria-current", "page");
-    const pages = page.getByRole("navigation", { name: "Settings pages" });
+    const phone = width <= 640;
+    if (phone) {
+      await expect(nav.getByRole("link")).toHaveCount(6);
+      await expect(nav.getByRole("link", { name: "Chat & Code", exact: true })).toHaveAttribute("aria-current", "page");
+    } else {
+      await expect(nav.getByRole("group")).toHaveCount(6);
+    }
+    const pages = phone ? page.getByRole("navigation", { name: "Settings pages" }) : nav.getByRole("group", { name: "Chat & Code" });
     await expect(pages.getByRole("link", { name: "Diffs & pull requests" })).toHaveAttribute("aria-current", "page");
     const row = page.locator("#diffs-open-pull-request-links-here");
     const selected = row.getByRole("radio", { checked: true });

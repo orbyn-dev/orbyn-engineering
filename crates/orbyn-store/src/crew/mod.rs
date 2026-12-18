@@ -19,6 +19,8 @@ mod crew_bus;
 #[cfg(test)]
 #[path = "core/crew_bus_tests.rs"]
 mod crew_bus_tests;
+#[path = "core/crew_dispatch_intents.rs"]
+mod crew_dispatch_intents;
 #[path = "core/crew_flow.rs"]
 mod crew_flow;
 #[cfg(test)]
@@ -243,6 +245,10 @@ pub use crew_deliverables::{
     CrewDeliverable, DELIVERABLE_PATH_CHARS, DELIVERABLES_LIMIT, NewCrewDeliverable,
 };
 pub use crew_direct_messages::{DIRECT_MESSAGES_LIMIT, NewDirectBotMessage};
+pub use crew_dispatch_intents::{
+    DISPATCH_KEY_RETENTION_SECS, DISPATCH_ORPHAN_GRACE_SECS, DispatchIntentRecord,
+    DispatchReservation, MAX_DISPATCH_KEYS_PER_PROJECT,
+};
 pub use crew_escape_checks::{CheckFinish, CheckProposal, EscapeCheckRecord};
 pub use crew_escape_person::{EVENTS_PER_PROJECT_MAX, EscapeDecision};
 pub use crew_escape_scan::{EscapesAdded, PossibleEscape};
@@ -264,7 +270,7 @@ pub use crew_manual_checks::{ManualCheck, ManualCheckState, NOTE_MAX as MANUAL_C
 pub use crew_merge_corrections::ForgeCorrection;
 pub use crew_merge_forge::{ForgeMerge, ForgePhase, ForgeResolution, usable_pull_url};
 pub use crew_merges::{MergeEntry, MergeRecord, MergeStateMove, OPEN_MERGE_STATES};
-pub use crew_needs_you::{NeedsYouDismissal, NeedsYouTask};
+pub use crew_needs_you::*;
 pub use crew_oracle::{OracleRunRecord, StoredOracleCheck, StoredOracleSurvivor};
 pub use crew_paused_starts::{PAUSED_STARTS_PER_PROJECT, PausedStartRow};
 pub use crew_provenance::StoredHunk;

@@ -5,14 +5,12 @@
 //! its own (the original read has none) and only reads the latest-revision snapshot for its thread.
 //! The original `Core::session_plan_original` remains the fallback while the selector proves parity.
 
-use std::sync::Arc;
-
 use orbyn_contracts::SessionPlanState;
 
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
     BuildResult, Call, HOST_API, KernelPluginDescriptor, QueryHandler, ReadQuery, RegistryBuilder,
-    ScopeKind,
+    RequestScope, ScopeKind, ScopedReader,
 };
 use crate::store::Store;
 
@@ -23,22 +21,25 @@ pub(crate) const CLIENT_VIEW_ID: &str = "thread.chief-plan.v1";
 
 /// The narrow reader the host issues for one thread: the latest-revision session plan snapshot and
 /// nothing else. It performs no authority check of its own.
-pub(crate) struct PlanReader {
-    store: Arc<Store>,
-    thread_id: String,
+pub(crate) struct PlanReader<'a> {
+    store: &'a Store,
+    scope: RequestScope<'a>,
 }
 
-impl PlanReader {
-    pub(crate) fn for_thread(store: Arc<Store>, thread_id: String) -> Self {
-        Self { store, thread_id }
-    }
-
-    pub(crate) fn thread_id(&self) -> &str {
-        &self.thread_id
+impl<'a> PlanReader<'a> {
+    pub(crate) fn for_thread(store: &'a Store, thread_id: &'a str) -> Result<Self> {
+        let scope = RequestScope::thread(thread_id)?;
+        Ok(Self { store, scope })
     }
 
     fn read(&self) -> Result<SessionPlanState> {
-        self.store.session_plan(&self.thread_id)
+        self.store.session_plan(self.scope.id())
+    }
+}
+
+impl<'a> ScopedReader<'a> for PlanReader<'a> {
+    fn scope(&self) -> RequestScope<'a> {
+        self.scope
     }
 }
 
@@ -50,7 +51,7 @@ impl ReadQuery for PlanQuery {
     const SCOPE: ScopeKind = ScopeKind::Thread;
     type Input = ();
     type Output = SessionPlanState;
-    type Reader = PlanReader;
+    type Reader<'a> = PlanReader<'a>;
 }
 
 pub(crate) const PLAN_PLUGIN: KernelPluginDescriptor = KernelPluginDescriptor {
@@ -67,11 +68,6 @@ struct PlanHandler;
 
 impl QueryHandler<PlanQuery> for PlanHandler {
     fn read(&self, call: Call<'_, PlanQuery>) -> Result<SessionPlanState> {
-        if call.reader.thread_id() != call.scope.id() {
-            return Err(CoreError::Internal(
-                "the plan reader and the host scope name different threads".into(),
-            ));
-        }
         if call.cancel.is_cancelled() {
             return Err(CoreError::Internal(
                 "the plan read was cancelled before completion".into(),

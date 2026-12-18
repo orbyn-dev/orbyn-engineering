@@ -3,6 +3,7 @@
 pub(crate) mod changes;
 pub(crate) mod checkpoints;
 pub(crate) mod core;
+pub(crate) mod events;
 pub(crate) mod import;
 pub(crate) mod lifecycle;
 pub(crate) mod native_sessions;

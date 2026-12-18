@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::{DELEGATE_TOOL, LEAD_MEMBER, invalid, stamp_now, token};
 use crate::app::Core;
 use crate::crew::guard::refuse_secret;
-use crate::crew::router::{RouteFailure, RouteInput, route};
+use crate::crew::router::{RouteFailure, RouteInput, route_via_registry};
 use crate::crew::score::EvalHistory;
 use crate::crew::stamp::Stamper;
 use crate::tools::mcp::McpBinding;
@@ -113,7 +113,8 @@ impl Core {
             default_engine: machine.default_engine.clone(),
             classes: classes.as_ref(),
         };
-        let answer = match route(
+        let answer = match route_via_registry(
+            self.integration_registry(),
             &input,
             &machine.views,
             &self.crew_router_config_with_mappings(&thread.project_id)?,

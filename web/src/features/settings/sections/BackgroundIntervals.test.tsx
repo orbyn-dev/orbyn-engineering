@@ -5,6 +5,7 @@ import type { MockApi } from "../../../../mock/api";
 import type { ScopedPreferencesResult } from "../../../generated/ScopedPreferencesResult";
 import { installMockFetch } from "../../../test-support";
 import { sentEdits } from "../rows/preferenceWrites.test-support";
+import { ACTIVITY_PROFILE_DESCRIPTION } from "./BackgroundPauseBlock";
 import { GeneralSection } from "./GeneralSection";
 
 /**
@@ -16,7 +17,7 @@ import { GeneralSection } from "./GeneralSection";
  */
 const GIT = "Git fetch interval";
 const HEALTH = "Provider health interval";
-const CADENCE = "Saver waits 3 times longer, Performance half as long, never under one minute.";
+const CADENCE = ACTIVITY_PROFILE_DESCRIPTION;
 let mock: MockApi;
 
 const stored = (key: string) =>

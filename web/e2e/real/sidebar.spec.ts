@@ -160,8 +160,7 @@ test("multi-select settles in bulk, and press-drag settles a range", async ({ pa
 
 test("usage reads the real report and limits", async ({ page }) => {
   await page.getByRole("link", { name: "Settings", exact: true }).click();
-  await page.getByRole("link", { name: "Account & usage" }).click();
-  await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Usage" }).click();
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Usage" }).click();
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("radio", { name: "30 days" })).toBeChecked();
   await usage.getByRole("radio", { name: "7 days" }).click();
@@ -304,7 +303,6 @@ test("every settings section loads from the real service", async ({ page }) => {
   });
   await page.goto(`${service.page}#/settings/general`);
   const nav = page.getByRole("navigation", { name: "Settings sections" });
-  const pages = page.getByRole("navigation", { name: "Settings pages" });
   for (const [group, sections] of [
     ["General", ["Keybindings", "About"]],
     ["Projects", ["Source control", "Worktrees"]],
@@ -312,7 +310,7 @@ test("every settings section loads from the real service", async ({ page }) => {
     ["Account & usage", ["Maintenance", "Labs"]],
     ["Chat & Code", ["Diffs & pull requests", "Chat"]],
   ] as const) {
-    await nav.getByRole("link", { name: group, exact: true }).click();
+    const pages = nav.getByRole("group", { name: group, exact: true });
     for (const name of sections) {
       await pages.getByRole("link", { name, exact: true }).click();
       await expect(page.locator(".settings-head")).toContainText(name);
@@ -327,7 +325,7 @@ test("every settings section loads from the real service", async ({ page }) => {
       .poll(async () => (await service.api<{ key: string; value: unknown }[]>("GET", "/api/preferences")).find((p) => p.key === "default_permission_mode")?.value)
       .toBe(value);
   }
-  await pages.getByRole("link", { name: "Archive" }).click();
+  await nav.getByRole("link", { name: "Archive" }).click();
   await expect(page.getByRole("heading", { name: "Archived chats" })).toBeVisible();
   expect(failures).toEqual([]);
 });

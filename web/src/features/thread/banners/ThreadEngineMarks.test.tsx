@@ -58,15 +58,19 @@ describe("the thread header, the engine of an Unmanaged thread (frame engine-pic
 });
 
 describe("the thread header, a thread in its history (frame engine-picker-thread-history)", () => {
-  it("says which engine an archived or settled Unmanaged thread ran on, in one plain sentence with no pills (frame engine-picker-thread-history)", () => {
+  it("shows a compact Unmanaged pill with tooltip for an archived or settled Unmanaged thread", () => {
     load([engine("kiro", "Kiro", "acp", false)]);
     const { unmount } = draw(thread({}, { archived_at: "2026-11-30T10:00:00Z" }));
-    expect(screen.getByText("Ran on Kiro. Orbyn cannot ask before Kiro acts.")).toBeVisible();
-    expect(screen.queryByText("Unmanaged")).toBeNull();
+    const pill = screen.getByText("Unmanaged");
+    expect(pill).toBeVisible();
+    expect(pill).toHaveAttribute("title", "Runs without Orbyn approvals");
+    expect(screen.queryByText(/Ran on/)).toBeNull();
     expect(screen.queryByText("Not verified")).toBeNull();
     unmount();
     draw(thread({}, { settled_at: "2026-11-30T10:00:00Z" }));
-    expect(screen.getByText("Ran on Kiro. Orbyn cannot ask before Kiro acts.")).toBeVisible();
+    const settledPill = screen.getByText("Unmanaged");
+    expect(settledPill).toBeVisible();
+    expect(settledPill).toHaveAttribute("title", "Runs without Orbyn approvals");
   });
 
   it("draws no Ran on line for a managed engine, or for an Unmanaged thread that is still live (frame engine-picker-thread-history)", () => {

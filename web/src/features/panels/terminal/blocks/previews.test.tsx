@@ -39,7 +39,7 @@ describe("the preview page", () => {
   it("shows the empty and the failed states by scenario", async () => {
     window.location.hash = "#/preview/command-blocks?empty";
     render(<CommandBlocksPreview />);
-    expect(await screen.findByText("Commands you run here appear as blocks")).toBeInTheDocument();
+    expect(await screen.findByText("Run a command to see output blocks here.")).toBeInTheDocument();
   });
 });
 

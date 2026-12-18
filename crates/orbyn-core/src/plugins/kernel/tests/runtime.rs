@@ -56,14 +56,8 @@ fn lazy_activation_is_shared_and_cached() {
     assert_eq!(built.load(Ordering::SeqCst), 0);
     assert_eq!(probe_built.load(Ordering::SeqCst), 0);
     let scope = RequestScope::project("p1").unwrap();
-    assert_eq!(
-        registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap(),
-        "svc"
-    );
-    assert_eq!(
-        registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap(),
-        "svc"
-    );
+    assert_eq!(registry.invoke::<ProbeQuery>(scope, ()).unwrap(), "svc");
+    assert_eq!(registry.invoke::<ProbeQuery>(scope, ()).unwrap(), "svc");
     assert_eq!(built.load(Ordering::SeqCst), 1);
     assert_eq!(probe_built.load(Ordering::SeqCst), 1);
     assert_eq!(
@@ -119,7 +113,7 @@ fn concurrent_first_requests_share_one_activation() {
         workers.push(thread::spawn(move || {
             let scope = RequestScope::project("p-concurrent").unwrap();
             barrier.wait();
-            registry.invoke::<ProbeQuery>(&scope, &(), ())
+            registry.invoke::<ProbeQuery>(scope, ())
         }));
     }
     entered_rx
@@ -169,7 +163,7 @@ fn a_plugin_reads_only_its_declared_required_service() {
     let registry = builder.build().unwrap();
     let scope = RequestScope::project("p1").unwrap();
     assert_eq!(
-        registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap(),
+        registry.invoke::<ProbeQuery>(scope, ()).unwrap(),
         "declared-value"
     );
 
@@ -191,7 +185,7 @@ fn a_plugin_reads_only_its_declared_required_service() {
         )
         .unwrap();
     let registry = builder.build().unwrap();
-    let error = registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap_err();
+    let error = registry.invoke::<ProbeQuery>(scope, ()).unwrap_err();
     match error {
         KernelError::Failed { plugin, cause } => {
             assert_eq!(plugin, "test.probe");
@@ -238,7 +232,7 @@ fn failed_activation_blocks_dependents_until_an_explicit_retry() {
         .unwrap();
     let registry = builder.build().unwrap();
     let scope = RequestScope::project("p1").unwrap();
-    let error = registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap_err();
+    let error = registry.invoke::<ProbeQuery>(scope, ()).unwrap_err();
     match error {
         KernelError::Unavailable { plugin, reason } => {
             assert_eq!(plugin, "test.probe");
@@ -262,7 +256,7 @@ fn failed_activation_blocks_dependents_until_an_explicit_retry() {
     assert!(!registry.read_availability::<ProbeQuery>().may_serve());
 
     // Repeated calls do not retry a failed dependency; the dependent never starts.
-    let error = registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap_err();
+    let error = registry.invoke::<ProbeQuery>(scope, ()).unwrap_err();
     assert!(matches!(error, KernelError::Unavailable { .. }));
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
     assert_eq!(probe_built.load(Ordering::SeqCst), 0);
@@ -277,7 +271,7 @@ fn failed_activation_blocks_dependents_until_an_explicit_retry() {
         AvailabilityState::Eligible
     );
     assert_eq!(
-        registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap(),
+        registry.invoke::<ProbeQuery>(scope, ()).unwrap(),
         "recovered"
     );
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
@@ -301,7 +295,7 @@ fn handler_failures_are_classified_and_never_poison_the_plugin() {
     let registry = builder.build().unwrap();
     let scope = RequestScope::project("p1").unwrap();
 
-    let first = registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap_err();
+    let first = registry.invoke::<ProbeQuery>(scope, ()).unwrap_err();
     match &first {
         KernelError::Failed { plugin, cause } => {
             assert_eq!(*plugin, "test.probe");
@@ -314,23 +308,20 @@ fn handler_failures_are_classified_and_never_poison_the_plugin() {
         AvailabilityState::Ready
     );
 
-    let second = registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap_err();
+    let second = registry.invoke::<ProbeQuery>(scope, ()).unwrap_err();
     assert!(matches!(
         &second,
         KernelError::Refused(CoreError::FolderUntrusted)
     ));
     assert!(!second.may_fall_back());
-    let third = registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap_err();
+    let third = registry.invoke::<ProbeQuery>(scope, ()).unwrap_err();
     assert!(matches!(
         &third,
         KernelError::Refused(CoreError::NotFound(_))
     ));
     assert!(first.may_fall_back());
 
-    assert_eq!(
-        registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap(),
-        "done"
-    );
+    assert_eq!(registry.invoke::<ProbeQuery>(scope, ()).unwrap(), "done");
     let observations = registry.observations();
     assert_eq!(observations.len(), 4);
     assert_eq!(observations[0].outcome, Outcome::Failed);
@@ -366,13 +357,10 @@ fn disabled_or_blocked_plugins_leave_other_reads_available() {
     );
     assert!(!registry.read_availability::<SecondQuery>().may_serve());
     let scope = RequestScope::project("p1").unwrap();
-    let error = registry.invoke::<SecondQuery>(&scope, &(), ()).unwrap_err();
+    let error = registry.invoke::<SecondQuery>(scope, ()).unwrap_err();
     assert!(matches!(error, KernelError::Unavailable { .. }));
     assert_eq!(second_built.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap(),
-        "p1"
-    );
+    assert_eq!(registry.invoke::<ProbeQuery>(scope, ()).unwrap(), "p1");
 
     // Disabling a required provider blocks only its dependent.
     let probe_built = Arc::new(AtomicUsize::new(0));
@@ -399,7 +387,7 @@ fn disabled_or_blocked_plugins_leave_other_reads_available() {
         registry.plugin_availability("test.probe").unwrap().state,
         AvailabilityState::Blocked
     );
-    let error = registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap_err();
+    let error = registry.invoke::<ProbeQuery>(scope, ()).unwrap_err();
     match error {
         KernelError::Unavailable { reason, .. } => {
             assert!(reason.contains("required plugin `test.svc`"), "{reason}");
@@ -409,7 +397,7 @@ fn disabled_or_blocked_plugins_leave_other_reads_available() {
     }
     assert_eq!(probe_built.load(Ordering::SeqCst), 0);
     assert_eq!(
-        registry.invoke::<SecondQuery>(&scope, &(), ()).unwrap(),
+        registry.invoke::<SecondQuery>(scope, ()).unwrap(),
         "independent"
     );
 }
@@ -420,7 +408,7 @@ fn scope_mismatch_and_unregistered_queries_are_classified_for_fallback() {
     assert!(empty.plugins().is_empty());
     assert!(!empty.read_availability::<ProbeQuery>().may_serve());
     let scope = RequestScope::project("p1").unwrap();
-    let error = empty.invoke::<ProbeQuery>(&scope, &(), ()).unwrap_err();
+    let error = empty.invoke::<ProbeQuery>(scope, ()).unwrap_err();
     match error {
         KernelError::Unavailable { reason, .. } => {
             assert!(reason.contains("no plugin provides"), "{reason}");
@@ -431,12 +419,10 @@ fn scope_mismatch_and_unregistered_queries_are_classified_for_fallback() {
 
     let mut builder = RegistryBuilder::new();
     register_probe(&mut builder, &[], ok_probe()).unwrap();
-    register_thread(&mut builder, |call| Ok(call.scope.id().to_owned())).unwrap();
+    register_thread(&mut builder, |call| Ok(call.reader.id().to_owned())).unwrap();
     let registry = builder.build().unwrap();
     let thread_scope = RequestScope::thread("t1").unwrap();
-    let wrong = registry
-        .invoke::<ProbeQuery>(&thread_scope, &(), ())
-        .unwrap_err();
+    let wrong = registry.invoke::<ProbeQuery>(thread_scope, ()).unwrap_err();
     match wrong {
         KernelError::Failed { plugin, cause } => {
             assert_eq!(plugin, "test.probe");
@@ -448,12 +434,10 @@ fn scope_mismatch_and_unregistered_queries_are_classified_for_fallback() {
     assert_eq!(observation.outcome, Outcome::Failed);
     assert_eq!(observation.cause.as_deref(), Some("scope mismatch"));
     assert_eq!(
-        registry
-            .invoke::<ThreadQuery>(&thread_scope, &(), ())
-            .unwrap(),
+        registry.invoke::<ThreadQuery>(thread_scope, ()).unwrap(),
         "t1"
     );
-    let wrong_thread = registry.invoke::<ThreadQuery>(&scope, &(), ()).unwrap_err();
+    let wrong_thread = registry.invoke::<ThreadQuery>(scope, ()).unwrap_err();
     assert!(matches!(wrong_thread, KernelError::Failed { .. }));
     assert!(RequestScope::project("").is_err());
     assert!(RequestScope::thread("bad\nid").is_err());
@@ -467,7 +451,7 @@ fn observations_are_bounded_and_never_carry_payloads() {
     let scope = RequestScope::project("p-observations").unwrap();
     for _ in 0..70 {
         assert_eq!(
-            registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap(),
+            registry.invoke::<ProbeQuery>(scope, ()).unwrap(),
             "payload-value"
         );
     }
@@ -484,4 +468,40 @@ fn observations_are_bounded_and_never_carry_payloads() {
     let debug = format!("{observations:?}");
     assert!(!debug.contains("payload-value"));
     assert!(!debug.contains("p-observations"));
+}
+
+#[test]
+fn device_scope_query_registers_and_invokes_through_kernel() {
+    struct DeviceQuery;
+    impl ReadQuery for DeviceQuery {
+        const KEY: &'static str = "test.device.v1";
+        const SCOPE: ScopeKind = ScopeKind::Device;
+        type Input = ();
+        type Output = String;
+        type Reader<'a> = RequestScope<'a>;
+    }
+    let mut builder = RegistryBuilder::new();
+    let d = KernelPluginDescriptor {
+        scope: ScopeKind::Device,
+        ..desc("test.device", DeviceQuery::KEY, &[])
+    };
+    builder
+        .register_query::<DeviceQuery>(
+            d,
+            factory(|call: &Call<'_, DeviceQuery>| {
+                Ok(format!(
+                    "{}:{}",
+                    call.reader.scope().kind().as_str(),
+                    call.reader.scope().id()
+                ))
+            }),
+        )
+        .unwrap();
+    let registry = builder.build().unwrap();
+    let scope = RequestScope::device();
+    assert_eq!(
+        registry.invoke::<DeviceQuery>(scope, ()).unwrap(),
+        "device:device"
+    );
+    assert_eq!(registry.observations()[0].scope, ScopeKind::Device);
 }

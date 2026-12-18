@@ -211,37 +211,34 @@ export function SecurityReviewStart({
             </div>
 
             <div className="psr-section psr-disclosure">
-              <h3 className="psr-section-title">Provider and privacy disclosure</h3>
-              <dl className="psr-disclosure-list">
-                <div>
-                  <dt>Provider &amp; model</dt>
-                  <dd>
-                    {preview.provider_name} · <span className="psr-mono">{preview.model_name}</span>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Destination</dt>
-                  <dd>{preview.destination_summary}</dd>
-                </div>
-                <div>
-                  <dt>Retention terms</dt>
-                  <dd>{preview.retention_terms}</dd>
-                </div>
-                <div>
-                  <dt>Permissions required</dt>
-                  <dd>Local authenticated owner with trusted access to this project.</dd>
-                </div>
-                <div>
-                  <dt>Cost estimate</dt>
-                  <dd>{preview.cost_estimate ?? "Estimate unavailable"}</dd>
-                </div>
-                <div>
-                  <dt>Snapshot digest</dt>
-                  <dd className="psr-mono" title={preview.snapshot_digest}>
-                    {shortSha(preview.snapshot_digest)}
-                  </dd>
-                </div>
-              </dl>
+              <p className="psr-disclosure-bar">
+                <span>
+                  {preview.provider_name} · <span className="psr-mono">{preview.model_name}</span>
+                </span>
+                <span aria-hidden>·</span>
+                <span>{preview.destination_summary}</span>
+                <span aria-hidden>·</span>
+                <span>{preview.cost_estimate ?? "Estimate unavailable"}</span>
+              </p>
+              <details className="psr-disclosure-details">
+                <summary>Disclosure details</summary>
+                <dl className="psr-disclosure-list">
+                  <div>
+                    <dt>Retention terms</dt>
+                    <dd>{preview.retention_terms}</dd>
+                  </div>
+                  <div>
+                    <dt>Permissions required</dt>
+                    <dd>Local authenticated owner with trusted access to this project.</dd>
+                  </div>
+                  <div>
+                    <dt>Snapshot digest</dt>
+                    <dd className="psr-mono" title={preview.snapshot_digest}>
+                      {shortSha(preview.snapshot_digest)}
+                    </dd>
+                  </div>
+                </dl>
+              </details>
             </div>
 
             <div className="psr-confirm-box">

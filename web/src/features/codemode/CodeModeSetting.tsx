@@ -21,7 +21,6 @@ export function CodeModeSetting({ engine }: { engine: EngineStatus }) {
   const writing = useRef(false);
   const current = useRef(engine.id);
   current.current = engine.id;
-  const codex = (engine.instance_of ?? engine.id) === "codex";
 
   useEffect(() => {
     const stop = new AbortController();
@@ -76,7 +75,7 @@ export function CodeModeSetting({ engine }: { engine: EngineStatus }) {
 
   if (offered !== true && !failure) return null;
 
-  const description = `Lets this engine write one short script that calls many Orbyn tools. Every call in the script still asks as usual.${codex ? " Codex also has its own code mode. Both work, and neither needs the other." : ""}`;
+  const description = "Let this engine run multi-tool scripts. Approvals still apply.";
   return (
     <>
       <p className="set-grp">Code Mode</p>
@@ -91,19 +90,6 @@ export function CodeModeSetting({ engine }: { engine: EngineStatus }) {
               disabled={offered !== true || busy || on === null}
               onChange={() => void flip()}
             />
-          </div>
-          <div className="setting-line">
-            <div className="setting-line-text">
-              <span className="setting-line-desc cm-set-note">
-                {on ? (
-                  <>
-                    Listed to this engine: <span className="mono">orbyn_code_search</span>, <span className="mono">orbyn_code_describe</span> and <span className="mono">orbyn_code_run</span>. Approvals, rules and Autopilot work as for any other call.
-                  </>
-                ) : (
-                  "Off by default."
-                )}
-              </span>
-            </div>
           </div>
         </div>
       </section>

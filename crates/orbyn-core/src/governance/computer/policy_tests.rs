@@ -408,11 +408,10 @@ async fn extract_app_id_and_local_overlay_resolution() {
         .await
         .unwrap();
     assert_eq!(resolved.kind, ActionKind::Computer);
-    let data = backend.perform(&resolved).await.unwrap();
-    assert_eq!(
-        (data["overlay"].clone(), data["command"].clone()),
-        (json!(true), json!({ "kind": "clear" }))
-    );
+    assert!(matches!(
+        backend.perform(&resolved).await,
+        Err(CoreError::Computer(message)) if message.contains("overlay dispatch is unavailable")
+    ));
 
     let ws = backend
         .resolve(&req("desktop.launch", "   ", json!(["com.apple.Safari"])))

@@ -121,6 +121,24 @@ impl Core {
         self.apply_login_preference()
     }
 
+    /// Read and update a service-owned global value under the same store transaction.
+    pub(crate) fn update_service_preference(
+        &self,
+        key: &str,
+        update: impl FnOnce(Value) -> Result<Option<Value>>,
+    ) -> Result<()> {
+        let definition = definition(key)?;
+        self.store.change_settings(|snapshot| {
+            let value = update(scoped::global_value(snapshot, key)?.unwrap_or(Value::Null))?;
+            if let Some(value) = &value {
+                check(definition, value)?;
+            }
+            let mut writes = Vec::new();
+            scoped::prepare_write(&mut writes, key, None, value.as_ref());
+            Ok(((), writes))
+        })
+    }
+
     /// Owner-only write of a service-owned preference (`SERVICE_OWNED` keeps generic routes and
     /// MCP tools out). The owner validates the value before this call; `None` clears it.
     pub(crate) fn write_service_preference(

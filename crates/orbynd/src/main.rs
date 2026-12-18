@@ -14,8 +14,8 @@ use clap::{Args, Parser, Subcommand};
 #[cfg(any(test, debug_assertions))]
 use config_env::dev_background_watch_interval;
 use config_env::{
-    background_watch_interval, crew_merge_config, env_flag, env_flag_default_on,
-    kernel_reads_from_env, known_engine_ids,
+    apply_kernel_env, background_watch_interval, crew_merge_config, env_flag, env_flag_default_on,
+    known_engine_ids,
 };
 use http::AppState;
 use http::access::Access;
@@ -155,6 +155,9 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     )?;
     // Crew Preview is on by default; ORBYN_CREW_PREVIEW=0 or =false opts out.
     config.crew_preview = env_flag_default_on("ORBYN_CREW_PREVIEW");
+    // Order 4 Slice F1: opt-in, default OFF. ORBYN_CREW_WAKE_SUPPRESSION=1 or =true turns on
+    // CI-recheck wake suppression only; independent of Crew Preview, observation and execution policy.
+    config.crew_wake_suppression = env_flag("ORBYN_CREW_WAKE_SUPPRESSION");
     // Debug builds only: the web real-service specs seed a skill proposal through this test seam. A release build
     // has neither the flag nor the route.
     #[cfg(debug_assertions)]
@@ -185,9 +188,7 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     config.code_mode = env_flag_default_on("ORBYN_CODE_MODE");
     config.issues = env_flag_default_on("ORBYN_ISSUES");
     config.multi_repo = env_flag_default_on("ORBYN_MULTI_REPO");
-    if let Some(reads) = kernel_reads_from_env() {
-        config.kernel_reads = reads;
-    }
+    apply_kernel_env(&mut config);
     (
         config.crew_merge_required_checks,
         config.crew_merge_watch_interval,

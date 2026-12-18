@@ -104,6 +104,10 @@ impl Registry {
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *self.records[index]
+                .ready
+                .write()
+                .unwrap_or_else(PoisonError::into_inner) = None;
             if let Lifecycle::Ready(instance) = std::mem::replace(&mut *state, Lifecycle::Stopped) {
                 disposed.push(instance);
             }
@@ -206,6 +210,8 @@ impl Registry {
                         reason: "the Kernel is shut down".into(),
                     });
                 }
+                *record.ready.write().unwrap_or_else(PoisonError::into_inner) =
+                    Some(Arc::clone(&instance));
                 *state = Lifecycle::Ready(instance.clone());
                 drop(state);
                 self.condvar.notify_all();

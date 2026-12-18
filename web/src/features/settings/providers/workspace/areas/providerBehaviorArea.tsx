@@ -109,8 +109,6 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const badLabels = badRow ? offeredLabels(badRow.raw, models, view?.model, effectiveMatrix).labels : {};
   const badLabel = firstBad ? labelOf(firstBad.value, badLabels) : "";
   const savedMissingTitle = firstBad ? (firstBad.option === "model" ? `Saved model ${badLabel} isn’t in the model list` : `Saved choice ${badLabel} isn’t offered for ${modelLabel}`) : "";
-  const anyUnconfirmed = rows.some((row) => row.confirmed.label === "Unconfirmed");
-  const offersOff = rows.some((row) => row.offeredIds.includes("off"));
   const isVariant = effectiveMatrix?.reasoning.kind === "named_variant";
   const variantValue = isVariant ? (reasoningRow?.invalidSaved ?? (reasoningRow?.requestedRaw && !reasoningRow.offeredIds.includes(reasoningRow.requestedRaw) ? reasoningRow.requestedRaw : "") ?? "") : "";
   const missing = effectiveMatrix?.missing ?? [];
@@ -247,87 +245,6 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
       {view ? (
         <>
           {behavior.error ? <p className="pw-error" role="alert">{behavior.error.message}</p> : null}
-          <Facts items={[
-            ["Effective selection", `${modelLabel}${view.selection.effort?.id ? ` · ${view.selection.effort.id}` : " · effort Default"}${Object.entries(view.selection.options ?? {}).map(([key, value]) => ` · ${key}=${value}`).join("")}`],
-            ["Saved account default", view.generation === "none" ? "None — harness default applies" : `generation ${view.generation}`],
-            ["Readback", readbackText],
-            ["Applies", "Next turn (a turn override applies now when no run is active)"],
-            ["Role fit", roleFit],
-          ]} />
-          {family === "claude" ? (
-            <Facts items={[
-              ["Active login", authText(account, record)],
-              ["Backend", instance?.base_url ? "Anthropic-compatible router" : "Anthropic API via Claude Code"],
-              ["Model alias", currentModel?.label ?? "Not reported"],
-              ["Resolved model", currentModel?.id ?? "Not reported"],
-              ["Effective source", "Claude Code’s own settings; precedence is not read by Orbyn"],
-              ["Environment overrides", "Not reported by the service"],
-              ["Last read", models ? `${formatProbeTime(models.checked_at)} · ${models.source === "engine" ? "live" : models.source}` : "Not read yet"],
-            ]} />
-          ) : null}
-          {family === "pi" ? (
-            <Facts items={[
-              ["Provider", modelLabel.includes("/") ? modelLabel.slice(0, modelLabel.indexOf("/")) : "Not reported"],
-              ["Endpoint", instance?.server_url ?? engine.endpoint_origin ?? (instance?.base_url ?? "Not reported by the service")],
-              ["Model", modelLabel.includes("/") ? modelLabel.slice(modelLabel.indexOf("/") + 1) : modelLabel],
-              ["Pair", "Provider and model are selected together; changing one re-reads the other."],
-              ["Auth reference", keys.loading ? "Checking keychain…" : keys.keys.length > 0 ? `Secret store · ${keys.keys.join(", ")}` : "Provider’s own login; no secret in Orbyn"],
-              ["Last refresh", models ? `${formatProbeTime(models.checked_at)}${relativeFrom(models.checked_at) ? ` · ${relativeFrom(models.checked_at)}` : ""}` : "Not read yet"],
-            ]} />
-          ) : null}
-
-          <NativePolicySection
-            policy={view.native_policy ?? null}
-            accountName={view.account ? accountName : undefined}
-            provider={family}
-            onOpenConfig={onOpenConfig}
-          />
-
-          <h3 className="pw-h">Requested, sent and confirmed</h3>
-          <div className="pw-table-wrap">
-            <table className="pw-table pw-behavior-table" aria-label="Requested, sent and confirmed values">
-              <thead>
-                <tr><th scope="col">Control</th><th scope="col">Requested</th><th scope="col">Sent</th><th scope="col">Confirmed</th><th scope="col">Offered</th><th scope="col">Applies</th></tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.key}>
-                    <th scope="row"><b>{row.label}</b><small>{row.key}</small></th>
-                    <td>{row.requested}</td>
-                    <td><code className="pw-code">{row.sent}</code></td>
-                    <td><TonePill tone={row.confirmed.tone} label={row.confirmed.label} /></td>
-                    <td><small>Offered: {row.offeredText}{row.note ? ` · ${row.note}` : ""}</small></td>
-                    <td>{row.applies}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="pw-muted">
-            Requested is the saved Orbyn-only account default; Sent and Confirmed come from the last actual turn for this connection and stay
-            absent until a turn has run. Confirmed follows the engine’s declared readback; Unconfirmed means the provider did not report the
-            applied value. {view.notes && view.notes.length > 0 ? `Service notes: ${view.notes.join(" ")}` : ""}
-          </p>
-
-          <h3 className="pw-h">Selection layers</h3>
-          <div className="pw-table-wrap">
-            <table className="pw-table pw-behavior-table" aria-label="Selection layers">
-              <thead>
-                <tr><th scope="col">Layer</th><th scope="col">Applied</th><th scope="col">Selection</th><th scope="col">Note</th></tr>
-              </thead>
-              <tbody>
-                {view.layers.map((layer) => (
-                  <tr key={layer.layer}>
-                    <th scope="row"><b>{LAYER_LABEL[layer.layer] ?? layer.layer}</b></th>
-                    <td><TonePill tone={layer.applied ? "good" : "muted"} label={layer.applied ? "Applied" : "Not applied"} /></td>
-                    <td>{layer.selection ? `${layer.selection.model || "no model"}${layer.selection.effort?.id ? ` · ${layer.selection.effort.id}` : ""}` : "—"}</td>
-                    <td>{layer.note ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
           {unavailable.length > 0 ? (
             <Callout
               title={savedMissingTitle}
@@ -342,31 +259,6 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
                 another level and the service never silently falls back to the harness default. Choose an offered value below (or move to a model
                 that offers it) and save; the choice is kept until you change it.
                 {unavailable.length > 1 ? ` Also unavailable: ${unavailable.slice(1).map((bad) => `${bad.option} ${bad.value}`).join(", ")}.` : ""}
-              </p>
-            </Callout>
-          ) : null}
-          {unavailable.length === 0 && (list.length > 1 || (effectiveMatrix?.reasoning.values?.length ?? 0) > 0) ? (
-            <Callout title="Model switch invalidates effort">
-              <p>
-                Switching models recomputes the offered values before anything is sent. A changed model drops the saved effort and options
-                unless new ones are stated; a higher layer replaces all three, so a model switch never inherits a lower layer’s effort.
-              </p>
-            </Callout>
-          ) : null}
-          {anyUnconfirmed ? (
-            <Callout title="Unconfirmed is a visible state, not a failure" tone="warn">
-              <p>
-                The provider did not report the applied value, so the value stays visible and reads Unconfirmed. A saved value the current model
-                no longer offers is also shown Unconfirmed rather than claimed as applied. Orbyn re-reads model controls after a model change and
-                discards stale responses.
-              </p>
-            </Callout>
-          ) : null}
-          {offersOff ? (
-            <Callout title="Default and Off are different">
-              <p>
-                Default clears the saved value (or sends the advertised default sentinel). Off sends the explicit disabled value. The selector
-                keeps them separate, and explicit Off is never collapsed into Default.
               </p>
             </Callout>
           ) : null}
@@ -419,6 +311,104 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
           </div>
           {error ? <Callout title="Account default wasn’t saved" tone="alert" role="alert"><p>{error}</p></Callout> : null}
           {notice ? <Callout title="Account default updated" tone="ok"><p>{notice}</p></Callout> : null}
+
+          <RoleDefaults
+            family={family}
+            engineId={engine.id}
+            providerLabel={engine.name}
+            models={baseModels}
+            projects={projects}
+            projectId={projectId}
+            onProjectChange={setProjectId}
+            roleFocus={roleFocus}
+            onRoleFocus={setRoleFocus}
+            replacementRole={replacementRole}
+            onChanged={() => { void reloadView(); }}
+          />
+
+          <NativePolicySection
+            policy={view.native_policy ?? null}
+            accountName={view.account ? accountName : undefined}
+            provider={family}
+            onOpenConfig={onOpenConfig}
+          />
+
+          <details className="pw-disclosure">
+            <summary>Resolution details</summary>
+            <Facts items={[
+              ["Effective selection", `${modelLabel}${view.selection.effort?.id ? ` · ${view.selection.effort.id}` : " · effort Default"}${Object.entries(view.selection.options ?? {}).map(([key, value]) => ` · ${key}=${value}`).join("")}`],
+              ["Saved account default", view.generation === "none" ? "None — harness default applies" : `generation ${view.generation}`],
+              ["Readback", readbackText],
+              ["Applies", "Next turn (a turn override applies now when no run is active)"],
+              ["Role fit", roleFit],
+            ]} />
+            {family === "claude" ? (
+              <Facts items={[
+                ["Active login", authText(account, record)],
+                ["Backend", instance?.base_url ? "Anthropic-compatible router" : "Anthropic API via Claude Code"],
+                ["Model alias", currentModel?.label ?? "Not reported"],
+                ["Resolved model", currentModel?.id ?? "Not reported"],
+                ["Effective source", "Claude Code’s own settings; precedence is not read by Orbyn"],
+                ["Environment overrides", "Not reported by the service"],
+                ["Last read", models ? `${formatProbeTime(models.checked_at)} · ${models.source === "engine" ? "live" : models.source}` : "Not read yet"],
+              ]} />
+            ) : null}
+            {family === "pi" ? (
+              <Facts items={[
+                ["Provider", modelLabel.includes("/") ? modelLabel.slice(0, modelLabel.indexOf("/")) : "Not reported"],
+                ["Endpoint", instance?.server_url ?? engine.endpoint_origin ?? (instance?.base_url ?? "Not reported by the service")],
+                ["Model", modelLabel.includes("/") ? modelLabel.slice(modelLabel.indexOf("/") + 1) : modelLabel],
+                ["Pair", "Provider and model are selected together; changing one re-reads the other."],
+                ["Auth reference", keys.loading ? "Checking keychain…" : keys.keys.length > 0 ? `Secret store · ${keys.keys.join(", ")}` : "Provider’s own login; no secret in Orbyn"],
+                ["Last refresh", models ? `${formatProbeTime(models.checked_at)}${relativeFrom(models.checked_at) ? ` · ${relativeFrom(models.checked_at)}` : ""}` : "Not read yet"],
+              ]} />
+            ) : null}
+
+            <h3 className="pw-h">Requested, sent and confirmed</h3>
+            <div className="pw-table-wrap">
+              <table className="pw-table pw-behavior-table" aria-label="Requested, sent and confirmed values">
+                <thead>
+                  <tr><th scope="col">Control</th><th scope="col">Requested</th><th scope="col">Sent</th><th scope="col">Confirmed</th><th scope="col">Offered</th><th scope="col">Applies</th></tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.key}>
+                      <th scope="row"><b>{row.label}</b><small>{row.key}</small></th>
+                      <td>{row.requested}</td>
+                      <td><code className="pw-code">{row.sent}</code></td>
+                      <td><TonePill tone={row.confirmed.tone} label={row.confirmed.label} /></td>
+                      <td><small>Offered: {row.offeredText}{row.note ? ` · ${row.note}` : ""}</small></td>
+                      <td>{row.applies}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="pw-muted">
+              Requested is the saved Orbyn-only account default; Sent and Confirmed come from the last actual turn for this connection and stay
+              absent until a turn has run. Confirmed follows the engine’s declared readback; Unconfirmed means the provider did not report the
+              applied value. {view.notes && view.notes.length > 0 ? `Service notes: ${view.notes.join(" ")}` : ""}
+            </p>
+
+            <h3 className="pw-h">Selection layers</h3>
+            <div className="pw-table-wrap">
+              <table className="pw-table pw-behavior-table" aria-label="Selection layers">
+                <thead>
+                  <tr><th scope="col">Layer</th><th scope="col">Applied</th><th scope="col">Selection</th><th scope="col">Note</th></tr>
+                </thead>
+                <tbody>
+                  {view.layers.map((layer) => (
+                    <tr key={layer.layer}>
+                      <th scope="row"><b>{LAYER_LABEL[layer.layer] ?? layer.layer}</b></th>
+                      <td><TonePill tone={layer.applied ? "good" : "muted"} label={layer.applied ? "Applied" : "Not applied"} /></td>
+                      <td>{layer.selection ? `${layer.selection.model || "no model"}${layer.selection.effort?.id ? ` · ${layer.selection.effort.id}` : ""}` : "—"}</td>
+                      <td>{layer.note ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
 
           {isVariant ? (
             <>
@@ -563,19 +553,6 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
               {effectiveMatrix?.unverified ? " This capability row has no tested runtime version; its controls are declared, not verified." : ""}
             </p>
           </Callout>
-          <RoleDefaults
-            family={family}
-            engineId={engine.id}
-            providerLabel={engine.name}
-            models={baseModels}
-            projects={projects}
-            projectId={projectId}
-            onProjectChange={setProjectId}
-            roleFocus={roleFocus}
-            onRoleFocus={setRoleFocus}
-            replacementRole={replacementRole}
-            onChanged={() => { void reloadView(); }}
-          />
         </>
       ) : null}
     </div>

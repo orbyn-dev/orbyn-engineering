@@ -96,48 +96,46 @@ it("says a setup is starting and offers its output and a way to stop it", async 
   state.terminals = [terminal()];
   render(<WorktreeSetupCard thread={thread()} />);
   const card = await screen.findByRole("status", { name: "Worktree setup" });
-  expect(card).toHaveTextContent("Working in a new worktree");
-  expect(card).toHaveTextContent("/repo/wt/feature");
-  expect(card).toHaveTextContent("feature");
-  expect(card).toHaveTextContent("Starting setup: install dependencies");
+  expect(card).toHaveAttribute("title", "/repo/wt/feature");
+  expect(card).toHaveTextContent("Setting up worktree (install dependencies)…");
   expect(screen.getByRole("button", { name: "Output" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Cancel setup" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
 });
 
 it("says a blocking setup holds the first turn and a plain one does not", async () => {
   const { state } = serve();
   state.setup = setup({ phase: "running", blocking: true });
   const { unmount } = render(<WorktreeSetupCard thread={thread()} />);
-  expect(await screen.findByText("Running setup: install dependencies. The first turn waits for it.")).toBeVisible();
+  expect(await screen.findByText("Setting up worktree (install dependencies)… · First turn waits")).toBeVisible();
   unmount();
 
   state.setup = setup({ phase: "running", blocking: false });
   render(<WorktreeSetupCard thread={thread()} />);
-  expect(await screen.findByText("Running setup: install dependencies")).toBeVisible();
+  expect(await screen.findByText("Setting up worktree (install dependencies)…")).toBeVisible();
 });
 
 it("shows how a finished setup went, keeping a failure on screen", async () => {
   const { state } = serve();
   state.setup = setup({ phase: "finished", exit_code: 0 });
   const { unmount } = render(<WorktreeSetupCard thread={thread()} />);
-  expect(await screen.findByText("Setup install dependencies finished")).toBeVisible();
+  expect(await screen.findByText("Worktree setup (install dependencies) finished")).toBeVisible();
   unmount();
 
   state.setup = setup({ phase: "finished", exit_code: 2 });
   render(<WorktreeSetupCard thread={thread()} />);
-  expect(await screen.findByText("Setup install dependencies exited with code 2")).toBeVisible();
+  expect(await screen.findByText("Worktree setup (install dependencies) exited with code 2")).toBeVisible();
 });
 
 it("shows a setup that was stopped, including an exit code the shell never reported", async () => {
   const { state } = serve();
   state.setup = setup({ phase: "stopped" });
   const { unmount } = render(<WorktreeSetupCard thread={thread()} />);
-  expect(await screen.findByText("Setup install dependencies stopped before it finished")).toBeVisible();
+  expect(await screen.findByText("Worktree setup (install dependencies) stopped")).toBeVisible();
   unmount();
 
   state.setup = setup({ phase: "finished", exit_code: null });
   render(<WorktreeSetupCard thread={thread()} />);
-  expect(await screen.findByText("Setup install dependencies exited with code ?")).toBeVisible();
+  expect(await screen.findByText("Worktree setup (install dependencies) exited with code ?")).toBeVisible();
 });
 
 it("renders nothing without a setup or a worktree", async () => {
@@ -159,9 +157,9 @@ it("cancels the setup and shows the state the service answers with", async () =>
   state.cancelled = setup({ phase: "stopped" });
   const user = userEvent.setup();
   render(<WorktreeSetupCard thread={thread()} />);
-  await user.click(await screen.findByRole("button", { name: "Cancel setup" }));
-  expect(await screen.findByText("Setup install dependencies stopped before it finished")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Cancel setup" })).toBeNull();
+  await user.click(await screen.findByRole("button", { name: "Cancel" }));
+  expect(await screen.findByText("Worktree setup (install dependencies) stopped")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
   expect(wireWrites()).toEqual([{ method: "POST", path: "/api/threads/th/setup/cancel", body: {} }]);
 });
 
@@ -176,9 +174,9 @@ it("says a cancel failed and lets the person try again", async () => {
       <Toasts />
     </>,
   );
-  await user.click(await screen.findByRole("button", { name: "Cancel setup" }));
+  await user.click(await screen.findByRole("button", { name: "Cancel" }));
   expect(await screen.findByText("Couldn't cancel setup. The setup would not stop.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Cancel setup" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
 });
 
 it("opens the setup's terminal when it is still open", async () => {
@@ -226,11 +224,11 @@ it("reads a live setup again while it runs and stops once it is finished", async
   const { state } = serve();
   state.setup = setup({ phase: "running" });
   render(<WorktreeSetupCard thread={thread()} />);
-  expect(await screen.findByText("Running setup: install dependencies")).toBeVisible();
+  expect(await screen.findByText("Setting up worktree (install dependencies)…")).toBeVisible();
   state.setup = setup({ phase: "finished", exit_code: 0 });
-  expect(await screen.findByText("Setup install dependencies finished", undefined, { timeout: 2500 })).toBeVisible();
+  expect(await screen.findByText("Worktree setup (install dependencies) finished", undefined, { timeout: 2500 })).toBeVisible();
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 1200));
   });
-  expect(screen.getByText("Setup install dependencies finished")).toBeVisible();
+  expect(screen.getByText("Worktree setup (install dependencies) finished")).toBeVisible();
 });

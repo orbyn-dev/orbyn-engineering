@@ -87,6 +87,19 @@ impl Core {
 
     /// Lists all active issue watches on a thread.
     pub fn thread_issue_watches(&self, thread_id: &str) -> Result<Vec<IssueWatch>> {
+        use crate::issues::kernel::{IssuesThreadReadInput as In, IssuesThreadState as St};
+        self.require_issues_enabled()?;
+        let orig = || {
+            Ok(St {
+                watches: self.thread_issue_watches_original(thread_id)?,
+                ..Default::default()
+            })
+        };
+        self.read_issues_thread_state(thread_id, In::Watches, orig)
+            .map(|s| s.watches)
+    }
+
+    pub(crate) fn thread_issue_watches_original(&self, thread_id: &str) -> Result<Vec<IssueWatch>> {
         self.store.thread(thread_id)?;
         Ok(self
             .store
@@ -98,6 +111,21 @@ impl Core {
 
     /// Lists active (undismissed) link suggestions for a thread.
     pub fn list_link_suggestions(&self, thread_id: &str) -> Result<Vec<ThreadLinkSuggestion>> {
+        use crate::issues::kernel::{IssuesThreadReadInput as In, IssuesThreadState as St};
+        let orig = || {
+            Ok(St {
+                suggestions: self.list_link_suggestions_original(thread_id)?,
+                ..Default::default()
+            })
+        };
+        self.read_issues_thread_state(thread_id, In::Suggestions, orig)
+            .map(|s| s.suggestions)
+    }
+
+    pub(crate) fn list_link_suggestions_original(
+        &self,
+        thread_id: &str,
+    ) -> Result<Vec<ThreadLinkSuggestion>> {
         self.store.thread(thread_id)?;
         self.store.list_link_suggestions(thread_id)
     }

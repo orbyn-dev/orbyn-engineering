@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::store::{CrewFix, CrewRun, CrewTask, MergeEntry, MergeRecord};
+use crate::store::{CrewFix, CrewRun, CrewTask, MergeEntry, MergeRecord, Store};
 
 pub(in crate::crew) struct Facts {
     pub task: CrewTask,
@@ -45,11 +45,7 @@ impl Facts {
             && self.gates.is_empty()
             && self.fixes.is_empty()
     }
-}
-
-impl Core {
-    pub(in crate::crew) fn flow_facts(&self, task: CrewTask) -> Result<Facts> {
-        let store = &self.store;
+    pub(super) fn from_store(store: &Store, task: CrewTask, review: Value) -> Result<Self> {
         let id = task.id.clone();
         let mut fixes = Vec::new();
         for fix in store.crew_fixes_of(&id)? {
@@ -80,9 +76,6 @@ impl Core {
                         .is_some_and(|brief| *brief == g.subject)
             })
             .collect();
-        let review = self
-            .review_status(&id)
-            .map_err(|_| CoreError::Internal("the review could not be read".into()))?;
         Ok(Facts {
             run: store.crew_run(&id)?,
             brief: store.crew_brief(&id)?,
@@ -97,5 +90,14 @@ impl Core {
             record: store.crew_merge(&id)?,
             task,
         })
+    }
+}
+
+impl Core {
+    pub(in crate::crew) fn flow_facts(&self, task: CrewTask) -> Result<Facts> {
+        let review = self
+            .review_status(&task.id)
+            .map_err(|_| CoreError::Internal("the review could not be read".into()))?;
+        Facts::from_store(&self.store, task, review)
     }
 }

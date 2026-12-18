@@ -7,7 +7,7 @@ import { ConfirmDialog } from "../../../ui/Dialog";
 export function ClearBlocksDialog({ onConfirm, onClose }: { onConfirm(): Promise<void>; onClose(): void }) {
   return (
     <ConfirmDialog title="Clear all blocks?" confirmLabel="Clear all blocks" tone="danger" cancelFocus onConfirm={onConfirm} onClose={onClose}>
-      <p>The finished commands and their output are dropped from this terminal. A command that is still running stays, and its output keeps growing. The terminal and its scrollback stay.</p>
+      <p>Clear finished command blocks? Running commands and scrollback stay.</p>
     </ConfirmDialog>
   );
 }

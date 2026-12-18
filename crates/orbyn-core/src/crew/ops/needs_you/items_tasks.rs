@@ -4,27 +4,29 @@ use std::sync::Arc;
 
 use orbyn_contracts as wire;
 
+use super::kernel::{NeedsYouReader, check_cancelled};
 use super::{
     QUESTION_MAX, REASON_MAX, Scope, dismissible, fixed_reason, line, worker_question_text,
 };
-use crate::app::Core;
 use crate::crew::flow::scrub::Scrub;
 use crate::crew::wire_name;
 use crate::error::Result;
+use crate::plugins::kernel::CallCancel;
 use crate::redaction::Redactor;
 use crate::store::NeedsYouTask;
 use crate::util::format_unix;
 
-impl Core {
+impl NeedsYouReader<'_> {
     pub(super) fn collect_task_needs_you(
         &self,
-        scope: Scope<'_>,
+        (scope, cancel): (Scope<'_>, Option<CallCancel<'_>>),
         person: &Arc<Redactor>,
         scrubs: &mut BTreeMap<String, Scrub>,
         seen: &mut BTreeSet<String>,
         items: &mut Vec<wire::NeedsYouItem>,
         stopped: &mut Vec<NeedsYouTask>,
     ) -> Result<()> {
+        check_cancelled(cancel)?;
         for waiting in self
             .store
             .crew_could_not_stop(scope.crew(), scope.project())?
@@ -40,9 +42,7 @@ impl Core {
             let route = self.store.crew_route_decisions(&waiting.task.id)?.pop();
             let scrub = match scrubs.entry(waiting.task.crew_id.clone()) {
                 Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => {
-                    entry.insert(Scrub::of_crew(self, person, &waiting.task.crew_id)?)
-                }
+                Entry::Vacant(entry) => entry.insert(self.scrub(&waiting.task.crew_id)?),
             };
             let name = brief
                 .as_ref()
@@ -82,6 +82,7 @@ impl Core {
         // outlive it. It reads as the task's question (`TaskNeedsPerson`), so every reader draws it as the one question row, and
         // it comes before the task's other rules so one question is one item. The person answers it where every engine question
         // is answered, in the worker's thread.
+        check_cancelled(cancel)?;
         for wait in self
             .store
             .crew_worker_questions(scope.crew(), scope.project())?
@@ -95,9 +96,7 @@ impl Core {
             let asked = worker_question_text(&wait.questions);
             let scrub = match scrubs.entry(wait.task.crew_id.clone()) {
                 Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => {
-                    entry.insert(Scrub::of_crew(self, person, &wait.task.crew_id)?)
-                }
+                Entry::Vacant(entry) => entry.insert(self.scrub(&wait.task.crew_id)?),
             };
             // The scan decides for the whole text: when it hides a secret neither the question nor the reason is given.
             let (question, hidden) = scrub.marked(&asked, QUESTION_MAX);
@@ -131,6 +130,7 @@ impl Core {
             });
         }
 
+        check_cancelled(cancel)?;
         for place in self.store.crew_tasks_in_states(
             &["needs_person", "stopped"],
             scope.crew(),
@@ -143,8 +143,7 @@ impl Core {
                 stopped.push(place);
                 continue;
             }
-            let facts = self.flow_facts(place.task.clone())?;
-            let kind = if facts.could_not_start() {
+            let kind = if self.task_could_not_start(&place.task)? {
                 wire::NeedsYouKind::CouldNotStart
             } else if !self
                 .store
@@ -160,11 +159,10 @@ impl Core {
             let (reason, question, question_hidden, undecided) = {
                 let scrub = match scrubs.entry(place.task.crew_id.clone()) {
                     Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => {
-                        entry.insert(Scrub::of_crew(self, person, &place.task.crew_id)?)
-                    }
+                    Entry::Vacant(entry) => entry.insert(self.scrub(&place.task.crew_id)?),
                 };
-                let (reason, question, hidden, undecided) = self.needs_you_reason(&facts, scrub)?;
+                let (reason, question, hidden, undecided) =
+                    self.needs_you_reason(&place.task.id, scrub)?;
                 let reason = match reason {
                     Some(reason) => Some(reason),
                     None => fixed_reason(kind).map(str::to_owned),
@@ -207,6 +205,7 @@ impl Core {
             }
         }
 
+        check_cancelled(cancel)?;
         let merges = self
             .store
             .crew_waiting_merges(scope.crew(), scope.project())?;
@@ -249,7 +248,8 @@ impl Core {
         // A command Autopilot held for the person. The holds live in memory until decided, so this is a snapshot of that
         // book and not a store read; a command held for a worker's task is a wait of its own (the task may keep working
         // beside it, so it is not a task wait and does not take the task's place in the list).
-        let holds = self.held_waiting(crate::util::unix_now());
+        check_cancelled(cancel)?;
+        let holds = self.held_waiting(self.now());
         if !holds.is_empty() {
             let task_ids: Vec<String> = holds.iter().map(|hold| hold.task_id.clone()).collect();
             let projects = self.store.crew_projects_of_tasks(&task_ids)?;

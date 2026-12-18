@@ -149,7 +149,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
     const reread = live.reloadNow();
     try {
       const answer = await devicesPlannedApi().check(platform);
-      if (answer === null) { if (!fromService) setCheckError("Tool checks are not available on this service yet."); }
+      if (answer === null) { if (!fromService) setCheckError("Tool checks aren’t available on this service yet."); }
       else read.setData(answer);
     } catch (error) {
       setCheckError(error instanceof Error ? plain(error.message, 200) : "Couldn’t check the tools.");
@@ -255,7 +255,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
           {platformMessage ? <p className="dev-setup-message">{platformMessage}</p> : null}
           {loading ? <p className="dev-note" role="status">{waited ? <Loader2 size={14} strokeWidth={1.5} className="spin" aria-hidden /> : null} Checking the tools…</p> : null}
           {planned ? (
-            <p className="dev-planned-line" role="status"><span>Tool checks and setup are not available on this service yet. Orbyn installs no toolchain; a missing tool is fixed with the vendor’s own installer.</span></p>
+            <p className="dev-planned-line" role="status"><span>Tool checks aren’t available on this service yet.</span></p>
           ) : null}
           {failed ? <p className="field-error" role="alert">{failed}</p> : null}
           {checkError ? <p className="field-error" role="alert">{checkError}</p> : null}
@@ -303,14 +303,8 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
       {step === 3 ? (
         <section className="dev-setup-body" aria-label="Agent access">
           <h3 className="dev-setup-title">Agent access</h3>
-          <p className="dev-note">Decide whether agents can use devices. This is off until you turn it on. Off means agents cannot use devices at all. You can change it any time in this tab’s menu, under Agent access.</p>
+          <p className="dev-note">Allow agents to open and interact with devices. Off by default.</p>
           <AgentAccessSetting />
-          <div className="dev-access">
-            <div>
-              <b>You can take over</b>
-              <p className="dev-note">Take over pauses the agent until you choose Hand back.</p>
-            </div>
-          </div>
           <div className="dev-setup-actions">
             <NativeButton variant="ghost" icon={<ArrowLeft size={14} strokeWidth={1.5} aria-hidden />} onClick={() => setStep(2)}>Back</NativeButton>
             <NativeButton variant="primary" onClick={() => setStep("done")} icon={<Check size={14} strokeWidth={1.5} aria-hidden />}>Finish</NativeButton>

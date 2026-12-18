@@ -208,6 +208,9 @@ impl RunManager {
         // own folder; the person's file stays as uploaded (docs/attachments-transcripts.md).
         let files = self.masked_attachment_copies(&thread.project_id, &files, run_dir)?;
         let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
+        let use_kernel_context = crew
+            .as_ref()
+            .is_some_and(|core| core.kernel_context_selected());
         // What the engine reads is masked once, here, for every engine; the person's own
         // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
         let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
@@ -216,14 +219,17 @@ impl RunManager {
         } else {
             None
         };
-        let mut context = run_context(&RunContext {
+        let target_root = target_root(&checkout).await;
+        let branch = branch_name(&checkout).await;
+        let checkout_rev = checkout_revision(&checkout).await;
+        let run_ctx = RunContext {
             library: &context_library,
             revision: &revision,
             dirty,
-            target_root: &target_root(&checkout).await,
+            target_root: &target_root,
             checkout: &checkout,
-            branch: branch_name(&checkout).await.as_deref(),
-            checkout_revision: checkout_revision(&checkout).await.as_deref(),
+            branch: branch.as_deref(),
+            checkout_revision: checkout_rev.as_deref(),
             runs_at_library: !at_checkout,
             library_thread,
             route: &route,
@@ -232,7 +238,12 @@ impl RunManager {
             files: &files,
             handoff: handoff.as_deref(),
             crew_coordinator: crew_context.as_deref(),
-        });
+        };
+        let mut context = if use_kernel_context {
+            String::new()
+        } else {
+            run_context(&run_ctx)
+        };
         let sent_kind = if sent_prompt == prompt {
             kind.clone()
         } else {
@@ -266,10 +277,16 @@ impl RunManager {
         };
         // An app's note rides with the next ordinary turn only, and the timeline
         // records exactly what was sent before the engine sees it.
+        let mut app_note_block = None;
         if kind == RunKind::Turn
             && let Some(note) = self.take_app_note(&thread.id)
         {
-            context.push_str(&note.context_block());
+            let block = note.context_block();
+            if use_kernel_context {
+                app_note_block = Some(block);
+            } else {
+                context.push_str(&block);
+            }
             let sent = AgUiEvent::Custom {
                 name: "mcp_app.context".into(),
                 value: serde_json::json!({ "server": note.server, "text": note.text }),
@@ -301,14 +318,16 @@ impl RunManager {
             Some(core) if kind == RunKind::Turn => core.held_for_worker_turn(&thread.id)?,
             _ => None,
         };
-        if let Some(held) = &held {
-            context.push_str(&held.text());
+        let held_text = held.as_ref().map(|held| held.text());
+        if !use_kernel_context && let Some(text) = held_text.as_deref() {
+            context.push_str(text);
         }
         if cancel.is_cancelled() {
             return Ok(StartResult::Cancelled);
         }
         // A formal worker can receive one person-selected step, never the source
         // plan. The claim is the dispatch boundary. No driver retry can repeat it.
+        let mut accept_step_note = false;
         let sent_prompt = if let Some(task) = crew_task.as_deref()
             && sent_kind == RunKind::Turn
             && let Some(mut data) =
@@ -337,7 +356,11 @@ impl RunManager {
                 );
             }
             if mcp_url.is_some() {
-                context.push_str("\nIf you accept the assigned plan step, call crew_accept_step with no arguments before working on it. Do not acknowledge a step you cannot accept. This acknowledgment grants no permissions, changes no progress and does not replace crew_report.\n");
+                if use_kernel_context {
+                    accept_step_note = true;
+                } else {
+                    context.push_str("\nIf you accept the assigned plan step, call crew_accept_step with no arguments before working on it. Do not acknowledge a step you cannot accept. This acknowledgment grants no permissions, changes no progress and does not replace crew_report.\n");
+                }
             }
             let quoted = data
                 .to_string()
@@ -395,11 +418,31 @@ impl RunManager {
                 &discovery,
                 crate::project::instructions::MAX_INJECTED_INSTRUCTION_BYTES,
             );
-            if !injected.is_empty() {
+            if !use_kernel_context && !injected.is_empty() {
                 context.push_str(&injected.block);
             }
             injected_instructions = Some(injected);
         }
+        let _provenance_guard = use_kernel_context.then(|| {
+            let inst = injected_instructions
+                .as_ref()
+                .and_then(|i| (!i.is_empty()).then_some(i.block.as_str()));
+            let out = super::context::assemble_turn_context(
+                &run_ctx,
+                driver.family().as_str(),
+                &descriptor.capabilities.skill_delivery,
+                sent_kind == RunKind::Compact,
+                inst,
+                pin.as_deref(),
+                (
+                    app_note_block.as_deref(),
+                    held_text.as_deref(),
+                    accept_step_note,
+                ),
+            );
+            context = out.text;
+            super::super::context_sources::provenance::stash(&scope.run_id, out.provenance)
+        });
         // K5-a Phase 2: one bounded skill-library change note for the next Chief/person
         // context. Workers, subagents, bare /compact runs and untrusted/scratch projects get
         // none and record no shown state, so an unrelated run never consumes the change.
@@ -426,7 +469,13 @@ impl RunManager {
         {
             tracing::warn!(%error, "could not attach the delegated work status");
         }
-        super::super::context_sources::record_for_run(
+        let previous_injection = self
+            .store
+            .latest_custom_event(Some(&thread.id), "context.injection", None)
+            .ok()
+            .flatten()
+            .map(|(_, value)| value);
+        let context_record = super::super::context_sources::record_for_run(
             &self.store,
             &scope.run_id,
             &super::super::context_sources::Injection {
@@ -445,6 +494,32 @@ impl RunManager {
                 explicit_skills,
             },
         )?;
+        // Slice 2 native reconciliation: after a compaction episode, the next run records which
+        // required sources it re-sent (or names the ones it honestly could not re-resolve).
+        if context_record
+            .get("after_compaction")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        {
+            let route = match self.engines.driver(&thread.engine) {
+                Ok(driver) => crate::agents::context_recovery::route_for(
+                    &self.store,
+                    &thread.engine,
+                    driver.as_ref(),
+                ),
+                Err(_) => crate::agents::context_recovery::CompactionRoute::unsupported(),
+            };
+            if let Err(error) = crate::agents::context_recovery::record_native_reconciliation(
+                &self.store,
+                thread,
+                &scope.run_id,
+                &route,
+                &context_record,
+                previous_injection.as_ref(),
+            ) {
+                tracing::warn!(%error, "could not record the native compaction reconciliation");
+            }
+        }
         // Capture the resolved model and runtime identity now, so a later usage event is
         // attributed to what actually ran rather than the thread's config at read time.
         let usage_context = self

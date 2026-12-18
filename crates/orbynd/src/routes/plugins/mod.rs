@@ -49,7 +49,13 @@ async fn toggle_plugin(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<PluginToggleRequest>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.toggle_plugin(&id, body)?))
+    let plugin = state.core.toggle_plugin(&id, body)?;
+    if plugin.id == "computer_use" && !plugin.enabled {
+        // Do not answer a disabling toggle while an action that passed the gate is still
+        // dispatching input; the pause UI confirms takeover from this response.
+        state.core.computer.wait_for_idle().await;
+    }
+    Ok(Json(plugin))
 }
 
 async fn computer_config(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
@@ -60,7 +66,13 @@ async fn set_computer_config(
     State(state): State<AppState>,
     ApiJson(body): ApiJson<ComputerUseConfig>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.set_computer_use_config(body)?))
+    let saved = state.core.set_computer_use_config(body)?;
+    if !saved.enabled {
+        // Pause/resume confirm from this response. Wait for any action that already passed
+        // its final gate to finish so input cannot be injected after takeover is confirmed.
+        state.core.computer.wait_for_idle().await;
+    }
+    Ok(Json(saved))
 }
 
 async fn computer_permissions(State(state): State<AppState>) -> impl IntoResponse {

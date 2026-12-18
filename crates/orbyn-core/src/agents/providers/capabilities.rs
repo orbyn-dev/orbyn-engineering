@@ -16,6 +16,9 @@ use orbyn_contracts::{
 };
 
 use crate::agents::engines::known::KNOWN_ENGINES;
+use crate::agents::providers::adapter::{self, KernelProviderSelector, ProviderAdapterRegistry};
+use crate::app::Core;
+use crate::error::Result;
 
 const REASONING_MISSING: &[&str] = &["numeric_budget"];
 
@@ -159,9 +162,9 @@ fn generic_acp(engine: &str) -> EngineControlMatrixEntry {
             // enumeration until a confirmed adapter says otherwise.
             reasoning: enumeration(None, "Effort", &[], None),
             service_tier: None,
-            readback: ReadbackSupport::Confirmed,
+            readback: ReadbackSupport::Unconfirmed,
             billing: BillingMode::Unknown,
-            missing: REASONING_MISSING.iter().map(|s| (*s).to_owned()).collect(),
+            missing: vec!["service_tier".to_owned(), "numeric_budget".to_owned()],
             unverified: true,
         },
     )
@@ -232,10 +235,19 @@ pub fn declaration(engine: &str, _tier: Option<EngineTier>) -> EngineControlMatr
                 engine: engine.to_owned(),
                 tested_version: None,
                 reasoning: enumeration(Some("effort"), "Thinking", PI_THINKING, None),
-                service_tier: None,
+                service_tier: Some(enumeration(
+                    Some("service_tier"),
+                    "Speed",
+                    &[
+                        ("standard", "Standard"),
+                        ("fast", "Fast"),
+                        ("priority", "Priority"),
+                    ],
+                    Some("standard"),
+                )),
                 readback: ReadbackSupport::Confirmed,
                 billing: BillingMode::Unknown,
-                missing: vec!["service_tier".to_owned(), "numeric_budget".to_owned()],
+                missing: REASONING_MISSING.iter().map(|s| (*s).to_owned()).collect(),
                 unverified: true,
             },
         ),
@@ -282,7 +294,7 @@ pub fn declaration(engine: &str, _tier: Option<EngineTier>) -> EngineControlMatr
                 unverified: true,
             },
         ),
-        "cursor" => entry(
+        "cursor" | "grok-build" => entry(
             engine,
             EngineControlMatrixEntry {
                 engine: engine.to_owned(),
@@ -369,228 +381,78 @@ pub fn declaration(engine: &str, _tier: Option<EngineTier>) -> EngineControlMatr
 /// Built-in native drivers that are not in the known-engine catalog.
 const BUILT_IN_NATIVE: &[&str] = &["claude", "codex"];
 
+fn catalog_row(
+    id: &str,
+    tier: EngineTier,
+    engines: &[EngineStatus],
+    registry: &ProviderAdapterRegistry,
+) -> EngineControlMatrixEntry {
+    if let Some(status) = engines.iter().find(|s| s.id == id)
+        && let Some(adapter) = registry.resolve(id)
+    {
+        return adapter.capabilities(status);
+    }
+    declaration(id, Some(tier))
+}
+
 /// The capability matrix for the live registry plus every known engine. A known engine is
 /// listed even when it is not installed; an unknown registered adapter gets a limited row.
 pub fn capability_matrix(engines: &[EngineStatus]) -> EngineControlMatrix {
+    let leg = ProviderAdapterRegistry::empty(KernelProviderSelector::Legacy);
+    capability_matrix_with_registry(engines, &leg)
+}
+
+/// Opt-in registry-backed capability matrix; falls through unchanged to legacy `declaration`.
+pub fn capability_matrix_with_registry(
+    engines: &[EngineStatus],
+    registry: &ProviderAdapterRegistry,
+) -> EngineControlMatrix {
     let mut entries: Vec<EngineControlMatrixEntry> = Vec::new();
     for engine in BUILT_IN_NATIVE {
-        entries.push(declaration(engine, Some(EngineTier::Native)));
+        entries.push(catalog_row(engine, EngineTier::Native, engines, registry));
     }
     for known in KNOWN_ENGINES {
-        entries.push(declaration(known.id, Some(EngineTier::Acp)));
+        entries.push(catalog_row(known.id, EngineTier::Acp, engines, registry));
     }
     for status in engines {
         if entries.iter().any(|entry| entry.engine == status.id) {
             continue;
         }
         let family = status.instance_of.as_deref().unwrap_or(&status.id);
-        let mut row = declaration(family, Some(status.tier));
-        row.engine = status.id.clone();
-        row.tested_version = tested_version(family);
-        row.unverified = row.tested_version.is_none();
+        let row = if let Some(adapter) = registry.resolve(family) {
+            adapter.capabilities(status)
+        } else {
+            let mut row = declaration(family, Some(status.tier));
+            row.engine = status.id.clone();
+            row.tested_version = tested_version(family);
+            row.unverified = row.tested_version.is_none();
+            row
+        };
         entries.push(row);
     }
     EngineControlMatrix { entries }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use orbyn_contracts::{AuthState, EngineCapabilities, PermissionMode};
-    use serde_json::json;
-
-    fn status(id: &str, tier: &str, instance_of: Option<&str>) -> EngineStatus {
-        let capabilities = EngineCapabilities {
-            streaming: true,
-            approvals: true,
-            resume: true,
-            mcp: true,
-            sandbox: false,
-            managed: true,
-            skill_delivery: Vec::new(),
-            permission_modes: PermissionMode::ALL.to_vec(),
-            ..Default::default()
-        };
-        serde_json::from_value(json!({
-            "id": id, "name": id, "tier": tier, "capabilities": capabilities,
-            "installed": false, "path": null, "version": null, "auth": AuthState::Unknown,
-            "installer": "unknown", "latest": null, "support": "unknown",
-            "compatibility": null, "update_command": null, "manual_hint": null,
-            "sign_in_command": null, "updating": false, "problem": null,
-            "instance_of": instance_of,
-        }))
-        .unwrap()
-    }
-
-    fn entry<'a>(matrix: &'a EngineControlMatrix, engine: &str) -> &'a EngineControlMatrixEntry {
-        matrix
-            .entries
-            .iter()
-            .find(|entry| entry.engine == engine)
-            .unwrap_or_else(|| panic!("missing matrix row for {engine}"))
-    }
-
-    #[test]
-    fn every_known_engine_has_a_row_and_only_evidence_backs_a_version_claim() {
-        let matrix = capability_matrix(&[]);
-        for known in KNOWN_ENGINES {
-            let row = entry(&matrix, known.id);
-            assert!(
-                row.unverified == row.tested_version.is_none(),
-                "{} truthfulness",
-                known.id
-            );
-            assert!(
-                !row.missing.is_empty() || row.service_tier.is_some() || !row.unverified,
-                "{} must declare what it lacks or carry evidence",
-                known.id
-            );
+impl Core {
+    /// The capability matrix for the live registry plus the known engine catalog. Read-only;
+    /// never starts a process or sends a prompt.
+    pub async fn engine_capabilities(&self) -> Result<EngineControlMatrix> {
+        let statuses = self.engines.statuses(false).await?;
+        let registry = self.engines.provider_registry();
+        if !self.kernel_read_selected(adapter::kernel_read::QUERY_KEY) {
+            return Ok(capability_matrix_with_registry(&statuses, registry));
         }
-        let claude = entry(&matrix, "claude");
-        assert_eq!(claude.tested_version.as_deref(), Some("2.1.351"));
-        assert!(!claude.unverified);
-        let codex = entry(&matrix, "codex");
-        assert_eq!(codex.tested_version.as_deref(), Some("0.178.0"));
-        assert!(!codex.unverified);
-        let opencode = entry(&matrix, "opencode");
-        assert_eq!(opencode.tested_version.as_deref(), Some("2.5.1"));
-        assert!(!opencode.unverified);
-        let antigravity = entry(&matrix, "antigravity");
-        assert_eq!(antigravity.tested_version.as_deref(), Some("1.5.31"));
-        assert!(!antigravity.unverified);
-        let deepseek = entry(&matrix, "deepseek");
-        assert_eq!(deepseek.tested_version.as_deref(), Some("0.3.0-rc.4"));
-        assert_eq!(
-            deepseek.tested_version.as_deref(),
-            Some(crate::agents::deepseek::runtime::UPSTREAM_VERSION),
-            "the DeepSeek baseline must track the bundled candidate pin; refresh it with the pin"
-        );
-        assert!(!deepseek.unverified);
-        for engine in [
-            "gemini", "copilot", "cursor", "kiro", "muse", "fx", "cline", "pi",
-        ] {
-            let row = entry(&matrix, engine);
-            assert_eq!(
-                row.tested_version, None,
-                "{engine} has no recorded tested version"
-            );
-            assert!(row.unverified, "{engine} claims no version evidence");
-        }
-    }
-
-    #[test]
-    fn unknown_adapters_get_a_truthful_limited_row_that_claims_nothing() {
-        let matrix = capability_matrix(&[
-            status("mystery-acp", "acp", None),
-            status("mystery-native", "native", None),
-        ]);
-        // Both an unknown ACP adapter and an unknown native engine claim no controls: no
-        // reasoning shape, no service tier, no readback and no billing mode.
-        for id in ["mystery-acp", "mystery-native"] {
-            let row = entry(&matrix, id);
-            assert!(row.unverified, "{id}");
-            assert_eq!(row.tested_version, None, "{id}");
-            assert_eq!(row.billing, BillingMode::Unknown, "{id}");
-            assert_eq!(
-                row.reasoning.kind,
-                ReasoningControlKind::None,
-                "{id} must claim no reasoning control"
-            );
-            assert!(row.reasoning.values.is_empty(), "{id} hard-codes no values");
-            assert_eq!(row.service_tier, None, "{id}");
-            assert_eq!(row.readback, ReadbackSupport::None, "{id}");
-            assert!(row.missing.contains(&"reasoning".to_owned()), "{id}");
-            assert!(row.missing.contains(&"service_tier".to_owned()), "{id}");
-            assert!(row.missing.contains(&"model_readback".to_owned()), "{id}");
-        }
-    }
-
-    #[test]
-    fn tested_version_is_an_adapter_baseline_not_a_connection_or_generation_claim() {
-        // The matrix receives statuses with no installed version and no backend generation; two
-        // connections of the same family inherit the same adapter baseline, and a family without
-        // probe evidence stays unverified no matter how many live connections exist.
-        let matrix = capability_matrix(&[
-            status("work-opencode-a", "acp", Some("opencode")),
-            status("work-opencode-b", "acp", Some("opencode")),
-            status("work-claude-a", "acp", Some("claude")),
-            status("work-pi-a", "acp", Some("pi")),
-        ]);
-        for id in ["work-opencode-a", "work-opencode-b"] {
-            let row = entry(&matrix, id);
-            assert_eq!(row.tested_version.as_deref(), Some("2.5.1"), "{id}");
-            assert!(!row.unverified, "{id}");
-        }
-        let claude = entry(&matrix, "work-claude-a");
-        assert_eq!(claude.tested_version.as_deref(), Some("2.1.351"));
-        assert!(!claude.unverified);
-        let pi = entry(&matrix, "work-pi-a");
-        assert_eq!(pi.tested_version, None);
-        assert!(pi.unverified);
-    }
-
-    #[test]
-    fn reasoning_shapes_are_distinct_and_service_tier_is_separate() {
-        let codex = declaration("codex", Some(EngineTier::Native));
-        assert_eq!(codex.reasoning.kind, ReasoningControlKind::Enumeration);
-        assert_eq!(codex.reasoning.option_id.as_deref(), Some("effort"));
-        let tier = codex
-            .service_tier
-            .expect("Codex service tier is its own control");
-        assert_eq!(tier.option_id.as_deref(), Some("service_tier"));
-        assert_eq!(tier.default.as_deref(), Some("default"));
-        assert_eq!(codex.readback, ReadbackSupport::Confirmed);
-
-        let opencode = declaration("opencode", Some(EngineTier::Acp));
-        assert_eq!(opencode.reasoning.kind, ReasoningControlKind::NamedVariant);
-        assert!(
-            opencode.reasoning.values.is_empty(),
-            "user-defined variants are discovered, not hard-coded"
-        );
-
-        let pi = declaration("pi", Some(EngineTier::Acp));
-        let ids: Vec<&str> = pi
-            .reasoning
-            .values
-            .iter()
-            .map(|value| value.id.as_str())
-            .collect();
-        assert_eq!(
-            ids,
-            ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
-        );
-
-        let claude = declaration("claude", Some(EngineTier::Native));
-        let effort: Vec<&str> = claude
-            .reasoning
-            .values
-            .iter()
-            .map(|value| value.id.as_str())
-            .collect();
-        assert!(
-            effort.contains(&"ultracode"),
-            "ultracode is a native effort value"
-        );
-        assert!(
-            !effort.contains(&"ultrathink"),
-            "ultrathink is prompt text, not an effort setting"
-        );
-        assert_eq!(claude.readback, ReadbackSupport::Unconfirmed);
-    }
-
-    #[test]
-    fn live_registry_instances_keep_their_own_row_and_inherit_family_controls() {
-        let matrix = capability_matrix(&[
-            status("work-claude", "acp", Some("claude")),
-            status("unregistered-instance", "acp", Some("muse")),
-        ]);
-        let work = entry(&matrix, "work-claude");
-        assert_eq!(work.tested_version.as_deref(), Some("2.1.351"));
-        assert_eq!(work.reasoning.kind, ReasoningControlKind::Enumeration);
-        assert!(work.reasoning.values.iter().any(|value| value.id == "max"));
-        let muse = entry(&matrix, "unregistered-instance");
-        assert_eq!(muse.tested_version, None);
-        assert!(muse.unverified);
-        assert_eq!(muse.reasoning.option_id.as_deref(), Some("effort"));
+        let reader = adapter::kernel_read::CapabilityReader::for_device(&statuses, registry);
+        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
+        self.invoke_or_original::<adapter::kernel_read::CapabilityQuery>(
+            reader,
+            (),
+            &FALLBACK_WARNED,
+            || Ok(capability_matrix_with_registry(&statuses, registry)),
+        )
     }
 }
+
+#[cfg(test)]
+#[path = "capabilities_tests.rs"]
+mod tests;

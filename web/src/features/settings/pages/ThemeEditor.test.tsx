@@ -24,6 +24,7 @@ async function openEditor() {
   window.location.hash = "#/settings/appearance";
   const user = userEvent.setup();
   render(<Host />);
+  await user.click(screen.getByRole("button", { name: /^More appearance/ }));
   await user.click(await screen.findByRole("button", { name: "Edit…" }));
   await screen.findByRole("button", { name: "Import…" });
   return user;

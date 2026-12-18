@@ -378,7 +378,7 @@ fn synthetic_scale_matrix() {
 
 fn activate_registry(
     registry: &Registry,
-    scope: &RequestScope,
+    scope: &RequestScope<'_>,
 ) -> std::result::Result<usize, KernelError> {
-    registry.invoke::<ScaleQuery>(scope, &(), ())
+    registry.invoke::<ScaleQuery>(*scope, ())
 }

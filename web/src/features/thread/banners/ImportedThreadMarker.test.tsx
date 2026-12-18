@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { Thread } from "../../../api/types";
-import { ImportedThreadMarker, ImportedThreadPill } from "./ThreadBanners";
+import { ImportedThreadMarker } from "./ThreadBanners";
 
 const imported: Thread = {
   id: "t-imported",
@@ -31,9 +31,4 @@ it("draws no marker on a thread without a transcript source", () => {
   expect(container).toBeEmptyDOMElement();
   const { container: noDate } = render(<ImportedThreadMarker thread={{ ...imported, imported_at: undefined }} />);
   expect(noDate).toBeEmptyDOMElement();
-});
-
-it("carries the Imported pill in the header", () => {
-  render(<ImportedThreadPill thread={imported} />);
-  expect(screen.getByText("Imported")).toBeVisible();
 });

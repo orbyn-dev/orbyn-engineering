@@ -41,8 +41,9 @@ use super::pipes::{
 };
 use super::worker_identity::{with_identity, worker_env};
 use super::{
-    EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, InstanceEnv, MCP_SERVER_NAME,
-    ModelCatalog, ProbeDir, RunHandle, RunSpec, UpdatePlan, WarmProcess,
+    CompactionRoute, EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, InstanceEnv,
+    MCP_SERVER_NAME, ModelCatalog, ProbeDir, RunHandle, RunSpec, UpdatePlan, WarmProcess,
+    claude_route,
 };
 use crate::agents::console::{ConsoleCommand, ConsoleSpec};
 use crate::agents::engines::maintenance;
@@ -176,6 +177,10 @@ impl EngineDriver for ClaudeDriver {
 
     fn family(&self) -> String {
         "claude".into()
+    }
+
+    fn compaction_route(&self) -> CompactionRoute {
+        claude_route()
     }
 
     fn instance(&self, instance: &ProviderInstance) -> Option<Arc<dyn EngineDriver>> {

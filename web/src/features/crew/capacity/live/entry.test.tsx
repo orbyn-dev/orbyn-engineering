@@ -45,7 +45,7 @@ describe("Settings › Crew › Review capacity, reached from the app", () => {
     mock.reset("crew-capacity");
     window.location.hash = "#/settings/crew/capacity";
     render(<SettingsPage section="crew" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0));
     expect(screen.queryByRole("link", { name: "Crew" })).toBeNull();
     expect(screen.queryByText("Crew › Review capacity")).toBeNull();

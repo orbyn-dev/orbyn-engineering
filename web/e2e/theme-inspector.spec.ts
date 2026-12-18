@@ -28,7 +28,7 @@ test("K15 element inspector reveals .main-view and .terminal-drawer-body .xterm 
 
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-  await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Appearance" }).click();
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Appearance" }).click();
   await page.getByRole("button", { name: "Edit…" }).click();
   await expect(page.getByRole("button", { name: "Inspect" })).toBeVisible();
 

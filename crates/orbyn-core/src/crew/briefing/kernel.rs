@@ -5,8 +5,6 @@
 //! A plugin never receives `Core`, a store write handle, a network client or a process. The
 //! returned value comes from the pure replay of the snapshot in [`super::read`].
 
-use std::sync::Arc;
-
 use orbyn_contracts::{
     AlwaysOnObservation, CrewDecision, CrewFeatureHealth, CrewReturnBriefing, CrewRoutineChain,
     CrewRoutineReceipt, CrewWorkerCheckpoint, RoutineReceiptStatus,
@@ -15,7 +13,7 @@ use orbyn_contracts::{
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
     BuildResult, Call, CallCancel, HOST_API, KernelPluginDescriptor, QueryHandler, ReadQuery,
-    RegistryBuilder, ScopeKind,
+    RegistryBuilder, RequestScope, ScopeKind, ScopedReader,
 };
 use crate::store::Store;
 
@@ -28,23 +26,24 @@ pub(crate) const CLIENT_VIEW_ID: &str = "crew.return-briefing.v1";
 
 /// The narrow reader the host issues for one project. It exposes the briefing record reads and
 /// nothing else; it performs no authority checks of its own, so the host must gate before use.
-pub(crate) struct BriefingReader {
-    store: Arc<Store>,
-    project_id: String,
+pub(crate) struct BriefingReader<'a> {
+    store: &'a Store,
+    scope: RequestScope<'a>,
 }
 
-impl BriefingReader {
-    pub(crate) fn for_project(store: Arc<Store>, project_id: String) -> Self {
-        Self { store, project_id }
+impl<'a> BriefingReader<'a> {
+    pub(crate) fn for_project(store: &'a Store, project_id: &'a str) -> Result<Self> {
+        let scope = RequestScope::project(project_id)?;
+        Ok(Self { store, scope })
     }
 
-    pub(crate) fn project_id(&self) -> &str {
-        &self.project_id
+    pub(crate) fn project_id(&self) -> &'a str {
+        self.scope.id()
     }
 
     #[cfg(test)]
     pub(super) fn untrust_for_test(&self) {
-        self.store.untrust_project_for_test(&self.project_id);
+        self.store.untrust_project_for_test(self.project_id());
     }
 
     #[cfg(test)]
@@ -58,37 +57,43 @@ impl BriefingReader {
     }
 
     fn decisions(&self) -> Result<Vec<CrewDecision>> {
-        self.store.list_decisions(&self.project_id)
+        self.store.list_decisions(self.project_id())
     }
 
     fn checkpoints(&self) -> Result<Vec<CrewWorkerCheckpoint>> {
-        self.store.list_crew_worker_checkpoints(&self.project_id)
+        self.store.list_crew_worker_checkpoints(self.project_id())
     }
 
     fn observations(&self) -> Result<Vec<AlwaysOnObservation>> {
-        self.store.list_always_on_observations(&self.project_id)
+        self.store.list_always_on_observations(self.project_id())
     }
 
     fn features(&self) -> Result<Vec<CrewFeatureHealth>> {
-        self.store.list_crew_feature_health(&self.project_id)
+        self.store.list_crew_feature_health(self.project_id())
     }
 
     fn routines(&self) -> Result<Vec<CrewRoutineChain>> {
-        self.store.list_crew_routine_chains(&self.project_id)
+        self.store.list_crew_routine_chains(self.project_id())
     }
 
     fn paused_receipts(&self) -> Result<Vec<CrewRoutineReceipt>> {
         self.store.list_crew_routine_receipts_by_status(
-            &self.project_id,
+            self.project_id(),
             RoutineReceiptStatus::PausedForApproval,
         )
     }
 
     fn dispatched_receipts(&self) -> Result<Vec<CrewRoutineReceipt>> {
         self.store.list_crew_routine_receipts_by_status(
-            &self.project_id,
+            self.project_id(),
             RoutineReceiptStatus::Dispatched,
         )
+    }
+}
+
+impl<'a> ScopedReader<'a> for BriefingReader<'a> {
+    fn scope(&self) -> RequestScope<'a> {
+        self.scope
     }
 }
 
@@ -105,7 +110,7 @@ impl ReadQuery for BriefingQuery {
     const SCOPE: ScopeKind = ScopeKind::Project;
     type Input = BriefingInput;
     type Output = CrewReturnBriefing;
-    type Reader = BriefingReader;
+    type Reader<'a> = BriefingReader<'a>;
 }
 
 pub(crate) const BRIEFING_PLUGIN: KernelPluginDescriptor = KernelPluginDescriptor {
@@ -120,7 +125,7 @@ pub(crate) const BRIEFING_PLUGIN: KernelPluginDescriptor = KernelPluginDescripto
 
 #[cfg(test)]
 pub(crate) type SnapshotLoader =
-    fn(&BriefingReader, &str, CallCancel<'_>) -> Result<BriefingSnapshot>;
+    fn(&BriefingReader<'_>, &str, CallCancel<'_>) -> Result<BriefingSnapshot>;
 
 struct BriefingHandler {
     #[cfg(test)]
@@ -129,15 +134,10 @@ struct BriefingHandler {
 
 impl QueryHandler<BriefingQuery> for BriefingHandler {
     fn read(&self, call: Call<'_, BriefingQuery>) -> Result<CrewReturnBriefing> {
-        if call.reader.project_id() != call.scope.id() {
-            return Err(CoreError::Internal(
-                "the briefing reader and the host scope name different projects".into(),
-            ));
-        }
         #[cfg(test)]
-        let snapshot = (self.load)(call.reader, &call.input.generated_at, call.cancel)?;
+        let snapshot = (self.load)(&call.reader, &call.input.generated_at, call.cancel)?;
         #[cfg(not(test))]
-        let snapshot = load_snapshot(call.reader, &call.input.generated_at, call.cancel)?;
+        let snapshot = load_snapshot(&call.reader, &call.input.generated_at, call.cancel)?;
         Ok(aggregate(snapshot))
     }
 }
@@ -149,7 +149,7 @@ fn cancelled() -> CoreError {
 /// Reads the six record groups in the original order with one host timestamp, checking the
 /// cancellation token between reads. Group order and per-group row order are preserved.
 pub(crate) fn load_snapshot(
-    reader: &BriefingReader,
+    reader: &BriefingReader<'_>,
     generated_at: &str,
     cancel: CallCancel<'_>,
 ) -> Result<BriefingSnapshot> {
@@ -182,7 +182,7 @@ pub(crate) fn load_snapshot(
     }
     let dispatched_receipts = reader.dispatched_receipts()?;
     Ok(BriefingSnapshot {
-        project_id: reader.project_id.clone(),
+        project_id: reader.project_id().to_owned(),
         decisions,
         checkpoints,
         observations,

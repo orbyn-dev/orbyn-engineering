@@ -92,7 +92,7 @@ export function TerminalAttention({ threadId, onOpen }: { threadId: string; onOp
               </li>
             ))}
           </ul>
-          <p className="ta-why">Each terminal is answered on its own. Orbyn does not answer several at once.</p>
+          <p className="ta-why">Answer one terminal at a time.</p>
         </div>
       ) : null}
       {done.map((entry) => <Cleared key={entry.id} entry={entry} />)}

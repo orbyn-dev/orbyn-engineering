@@ -6,7 +6,7 @@ mod outcome;
 use std::path::Path;
 use std::sync::Arc;
 
-use orbyn_contracts::{CREW_MAX_DEPTH, ProjectCrewProfileState, Worktree};
+use orbyn_contracts::{CREW_MAX_DEPTH, CrewExecutionMode, ProjectCrewProfileState, Worktree};
 
 use super::{parallel, resolve_explicit_model};
 use crate::app::Core;
@@ -467,12 +467,18 @@ impl Core {
                 }
             }
 
-            // Region C: enforce per-task `turn_budget` (`TurnBudgetHit -> Stopped/Paused`).
+            // Region C: enforce the per-task `turn_budget` window (`TurnBudgetHit -> Stopped/Paused`)
+            // only under the profile's effective finite policy. A continuous launch skips this
+            // admission pause; `turn_budget` keeps its saved value for a later finite switch.
+            let execution_policy = profile.effective_execution_policy();
             let prior_turns = self
                 .crew
                 .channels
                 .task_turns_used(&thread_id, &item.task_id);
-            if profile.turn_budget > 0 && prior_turns >= profile.turn_budget {
+            if execution_policy.mode == CrewExecutionMode::Finite
+                && profile.turn_budget > 0
+                && prior_turns >= profile.turn_budget
+            {
                 self.pause_turn_budget_exceeded(TurnBudgetPause {
                     thread_id: &thread_id,
                     project_id,

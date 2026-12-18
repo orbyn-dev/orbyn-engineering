@@ -81,6 +81,7 @@ impl Core {
         self.tell_lead_text(
             &subject.id,
             &format!("No fix brief was sent: {why} A person decides."),
+            &format!("no_fix:{stopped}:{why}"),
         );
         json!({ "started": false, "stopped": stopped, "why": why })
     }
@@ -331,7 +332,11 @@ impl Core {
             // confirmed finding is decided once, so the next try is a new review of the work, which files it again.
             Err(error) if paused_by_capacity(&error) => {
                 let why = "Review capacity is full, so the fix is waiting. Ask for a new review of this work after some merges are reviewed; a finding it files again is checked and fixed then.";
-                self.tell_lead_text(&subject.id, &format!("No fix brief was sent yet: {why}"));
+                self.tell_lead_text(
+                    &subject.id,
+                    &format!("No fix brief was sent yet: {why}"),
+                    "review_capacity",
+                );
                 json!({ "started": false, "stopped": "review_capacity", "why": why })
             }
             Err(error) => json!({ "started": false, "error": error }),
