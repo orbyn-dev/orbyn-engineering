@@ -90,12 +90,19 @@ describe("Composer removes the Profile picker in wide and narrow layouts", () =>
     expect(screen.queryByText("Profile")).toBeNull();
   });
 
-  it("omits Profile and No profile from the narrow folded Composer controls menu (width: 380)", async () => {
+  it("folds controls at 600px without folding Crew actions, and folds both at 380px", async () => {
+    vi.stubGlobal("ResizeObserver", makeResizeObserver(600));
+    const med = render(<Composer thread={makeThread()} engine={makeEngine(true)} showContext />);
+    expect(med.container.querySelector(".composer-controls[data-folded]")).not.toBeNull();
+    expect(med.container.querySelector(".composer-bar[data-fold-crew]")).toBeNull();
+    med.unmount();
+
     vi.stubGlobal("ResizeObserver", makeResizeObserver(380));
     const user = userEvent.setup();
     const { container } = render(<Composer thread={makeThread()} engine={makeEngine(true)} showContext />);
 
     expect(container.querySelector(".composer-controls[data-folded]")).not.toBeNull();
+    expect(container.querySelector(".composer-bar[data-fold-crew]")).not.toBeNull();
     await user.click(await screen.findByRole("button", { name: "Composer controls" }));
     const controlsMenu = await screen.findByRole("menu", { name: "Composer controls" });
     expect(within(controlsMenu).getByRole("menuitem", { name: "Claude Opus" })).toBeVisible();

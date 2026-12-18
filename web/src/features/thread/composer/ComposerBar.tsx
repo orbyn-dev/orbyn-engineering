@@ -9,6 +9,7 @@ import { ContextMeter } from "./view/ComposerExtras";
 import { ACCESS, EffortTrigger, type AccessView, type useTraitsMenu } from "./chips/ComposerTraits";
 import { toolbarModel } from "./composerConstants";
 import { ModelPickerTrigger } from "./models/ModelPicker";
+import "./composerBar.css";
 
 /** The row under the field: attach, stash, model, effort, access and send or stop. */
 export function ComposerBar({
@@ -99,7 +100,7 @@ export function ComposerBar({
       <span className="composer-spacer" />
       {contextMeter ? <ContextMeter threadId={thread.id} disabled={busy} /> : null}
       {narrowBar ? (
-        <IconButton label="Composer controls" onClick={(event) => openOverflow(event.currentTarget)}>
+        <IconButton label="Composer controls" aria-haspopup="menu" onClick={(event) => openOverflow(event.currentTarget)}>
           <SlidersHorizontal size={16} aria-hidden />
         </IconButton>
       ) : null}

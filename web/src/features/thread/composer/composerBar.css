@@ -1,0 +1,46 @@
+/* Single-row responsive ComposerBar and narrow overflow controls */
+.composer-box > .composer-bar {
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+.composer-box > .composer-bar > .icon-btn,
+.composer-box > .composer-bar > .context-meter-wrap {
+  flex: none;
+}
+.composer-box > .composer-bar .composer-control {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.composer-box > .composer-bar .composer-effort,
+.composer-box > .composer-bar .composer-access {
+  flex: none;
+}
+.composer-box > .composer-bar .composer-controls[data-folded],
+.composer-box > .composer-bar[data-fold-crew] :is(
+  button[aria-label="Explore consequences"],
+  button[aria-label="Counterexamples"]
+) {
+  position: absolute;
+  right: 44px;
+  bottom: 8px;
+  display: flex;
+  visibility: hidden;
+  pointer-events: none;
+}
+@media (max-width: 440px) {
+  .composer-box > .composer-bar {
+    gap: 2px;
+    padding: 4px 8px 8px;
+  }
+  .composer-box > .composer-bar .icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+  .composer-box > .composer-bar .crew-tseg-btn {
+    padding: 0 7px;
+    font-size: 11px;
+  }
+  .composer-box > .composer-bar .context-meter {
+    padding: 0 6px;
+  }
+}

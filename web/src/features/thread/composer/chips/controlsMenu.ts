@@ -15,6 +15,8 @@ export function controlsMenuItems({
   access,
   accessView,
   traits,
+  hasFutures = false,
+  hasCounterexamples = false,
 }: {
   thread: Thread;
   model: ModelInfo | null;
@@ -26,6 +28,8 @@ export function controlsMenuItems({
   access: PermissionMode;
   accessView?: AccessView;
   traits: Pick<ReturnType<typeof useTraitsMenu>, "openAt">;
+  hasFutures?: boolean;
+  hasCounterexamples?: boolean;
 }): MenuItem[] {
   return [
     {
@@ -55,5 +59,25 @@ export function controlsMenuItems({
             },
           },
         ]),
+    ...(hasFutures
+      ? [
+          {
+            label: "Explore consequences",
+            separatorBefore: true,
+            onSelect: () =>
+              document.querySelector<HTMLElement>('form.composer button[aria-label="Explore consequences"]')?.click(),
+          },
+        ]
+      : []),
+    ...(hasCounterexamples
+      ? [
+          {
+            label: "Counterexamples",
+            separatorBefore: !hasFutures,
+            onSelect: () =>
+              document.querySelector<HTMLElement>('form.composer button[aria-label="Counterexamples"]')?.click(),
+          },
+        ]
+      : []),
   ];
 }

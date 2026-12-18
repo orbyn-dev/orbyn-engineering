@@ -69,4 +69,18 @@ describe("controlsMenuItems", () => {
     expect(items.map((item) => item.label)).toEqual(["claude-opus"]);
     expect(items.map((item) => item.label)).not.toContain("Profile");
   });
+
+  it("includes Explore consequences and Counterexamples when folded at tight widths", () => {
+    const items = controlsMenuItems({
+      ...baseInput(),
+      hasFutures: true,
+      hasCounterexamples: true,
+    });
+    expect(items.map((item) => item.label)).toEqual([
+      "claude-opus",
+      "Permissions: Supervised",
+      "Explore consequences",
+      "Counterexamples",
+    ]);
+  });
 });

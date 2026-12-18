@@ -12,7 +12,9 @@ export const LOCAL_COMMANDS: Suggestion[] = [
   { value: "usage-limits", detail: "Show usage limits" },
 ];
 /** Below this the footer's controls fold into one menu. */
-export const NARROW_BAR = 440;
+export const NARROW_BAR = 670;
+/** Below this secondary Crew action buttons also fold into the overflow menu. */
+export const TIGHT_BAR = 480;
 export const WIDE = 1000;
 export const MENU_LIFT = 150;
 export const COMPOSER_MAX_PX = 260;

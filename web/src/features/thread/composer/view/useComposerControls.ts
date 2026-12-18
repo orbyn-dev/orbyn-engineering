@@ -9,7 +9,7 @@ import { api } from "../../api";
 import { accessViewOf, neverAsks, offeredModes, shownAccess, useTraitsMenu } from "../chips/ComposerTraits";
 import { controlsMenuItems } from "../chips/controlsMenu";
 import { useThreadSettings } from "../chips/useThreadSettings";
-import { MENU_LIFT, NARROW_BAR, WIDE } from "../composerConstants";
+import { MENU_LIFT, NARROW_BAR, TIGHT_BAR, WIDE } from "../composerConstants";
 import { useComposerCommands } from "./useComposerCommands";
 
 export function useComposerControls({
@@ -44,6 +44,7 @@ export function useComposerControls({
   const setDraft = useUi((state) => state.setDraft);
   const bar = useRef<HTMLDivElement>(null);
   const [narrowBar, setNarrowBar] = useState(false);
+  const [tightBar, setTightBar] = useState(false);
   const [overflow, setOverflow] = useState<{ x: number; y: number } | null>(null);
   const openOverflow = (element: HTMLElement) => {
     const rect = element.getBoundingClientRect();
@@ -52,7 +53,14 @@ export function useComposerControls({
   useLayoutEffect(() => {
     const element = bar.current;
     if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => setNarrowBar((entry?.contentRect.width ?? WIDE) < NARROW_BAR + (busy ? 38 : 0)));
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? WIDE;
+      const busyExtra = busy ? 38 : 0;
+      setNarrowBar(width < NARROW_BAR + busyExtra);
+      const tight = width < TIGHT_BAR + busyExtra;
+      setTightBar(tight);
+      element.toggleAttribute("data-fold-crew", tight);
+    });
     observer.observe(element);
     return () => observer.disconnect();
   }, [busy]);
@@ -124,12 +132,26 @@ export function useComposerControls({
   });
 
   const overflowItems = overflow
-    ? controlsMenuItems({ thread, model, engineName, effortShown, effortLevel, busy, unmanaged, access, accessView, traits })
+    ? controlsMenuItems({
+        thread,
+        model,
+        engineName,
+        effortShown,
+        effortLevel,
+        busy,
+        unmanaged,
+        access,
+        accessView,
+        traits,
+        hasFutures: tightBar && Boolean(bar.current?.querySelector('button[aria-label="Explore consequences"]')),
+        hasCounterexamples: tightBar && Boolean(bar.current?.querySelector('button[aria-label="Counterexamples"]')),
+      })
     : null;
 
   return {
     bar,
     narrowBar,
+    tightBar,
     overflow,
     setOverflow,
     openOverflow,
