@@ -41,7 +41,6 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "crew-max-parallel-bots", "title": "Max parallel bots", "section": "crew", "keywords": "agents concurrency workers limit advanced"},
   {"id": "crew-turn-limit-per-task", "title": "Turn limit per task", "section": "crew", "keywords": "turns budget pause limit advanced"},
   {"id": "crew-clean-up-bot-worktrees", "title": "Clean up bot worktrees", "section": "crew", "keywords": "worktree cleanup archive complete advanced"},
-  {"id": "crew-sub-bot-delegation", "title": "Sub-bot delegation", "section": "crew", "keywords": "depth chief of staff nested advanced"},
   {"id": "general-keep-the-computer-awake-during-runs", "title": "Keep the computer awake during runs", "section": "general", "keywords": "sleep power caffeine"},
   {"id": "general-check-providers-for-updates", "title": "Check providers for updates", "section": "general", "keywords": "upgrade version cli"},
   {"id": "threads-continue-after-update", "title": "Continue threads after an update", "section": "threads"},

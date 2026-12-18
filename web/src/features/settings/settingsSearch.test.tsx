@@ -172,7 +172,6 @@ it("indexes Crew rows and keeps the turn budget in General and disk space in Mai
     ["Max parallel bots", "crew-max-parallel-bots"],
     ["Turn limit per task", "crew-turn-limit-per-task"],
     ["Clean up bot worktrees", "crew-clean-up-bot-worktrees"],
-    ["Sub-bot delegation", "crew-sub-bot-delegation"],
   ];
   for (const [query, id] of expected) {
     const matches = searchSettings(query, false);
