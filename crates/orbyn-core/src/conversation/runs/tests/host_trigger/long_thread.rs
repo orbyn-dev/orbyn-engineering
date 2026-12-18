@@ -395,7 +395,9 @@ async fn run_error_code_at_run_end_survives_acted_and_reduced() {
 /// S3 pending-restore read on a >5,001-event thread: the selection and its compacted episode sit
 /// beyond the old first-5,000-events prefix, with trailing filler after the pending request. The
 /// same store-backed read that restart reconciliation uses for pending_restore must still see the
-/// pending request (newest compacted row + filtered/paged selection rows, never the prefix).
+/// pending request even though it is not the newest row (newest compacted row + filtered/paged
+/// selection rows, never the old prefix). Trailing filler stays within the 5,000-event tail; this
+/// test proves prefix defeat and not-newest-row, not tail defeat.
 #[tokio::test]
 async fn pending_context_restore_beyond_old_prefix_is_read() {
     let script: Script = Arc::new(move |_, events, _| {
@@ -445,8 +447,9 @@ async fn pending_context_restore_beyond_old_prefix_is_read() {
             }),
         )
         .unwrap();
-    // The pending request is not the newest row either: trailing fillers keep it clear of a
-    // tail-only shortcut, so the read must page/filter beyond both the prefix and the tail.
+    // The pending request is not the newest row either: trailing filler defeats a single-newest-row
+    // shortcut, so the read uses the newest compacted row + filtered/paged restore rows. (Trailing
+    // filler here stays inside the 5,000-event tail; this test does not claim tail defeat.)
     seed_filler_events(&f.core, &f.thread, 7);
     let state = context_restore::read_state_from_store(&f.core.store, &f.thread)
         .expect("pending restore must be readable beyond the old prefix and trailing filler");
