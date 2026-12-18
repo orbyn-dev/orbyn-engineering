@@ -1,6 +1,7 @@
 mod effort;
 mod prober;
 mod store_and_reviewer;
+mod wake_ceiling;
 
 use orbyn_contracts::{
     AuthState, EngineCapabilities, EngineCrewRole, EngineModels, EngineStatus, EngineTier,

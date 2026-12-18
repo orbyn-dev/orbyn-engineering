@@ -19,7 +19,14 @@ default_thread_mode?: CrewThreadMode | null,
 /**
  * Per-project work mode for Crew threads.
  */
-work_mode: CrewWorkMode, roster: Array<CrewBotConfig>, max_parallel_bots: number, turn_budget: number, cleanup_worktrees: boolean, 
+work_mode: CrewWorkMode, roster: Array<CrewBotConfig>, max_parallel_bots: number, turn_budget: number, 
+/**
+ * Consecutive automatic Chief-of-Staff wake ceiling. Separate from the per-task
+ * `turn_budget` window: `None` appears only on legacy records or requests and resolves
+ * once from the old effective cap (`turn_budget` when above zero, else 20); new
+ * profiles pin [`DEFAULT_CHIEF_WAKE_CEILING`].
+ */
+chief_wake_ceiling?: number | null, cleanup_worktrees: boolean, 
 /**
  * Enforced to `1` (`StrictDepthOne`).
  */

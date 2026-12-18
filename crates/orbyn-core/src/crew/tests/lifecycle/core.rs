@@ -754,7 +754,6 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
             vec![scripted("alpha", starts), opencode]
         })
     }
-
     fn opencode_profile(project_id: &str, mode: CrewThreadMode) -> ProjectCrewProfile {
         ProjectCrewProfile {
             project_id: project_id.to_owned(),
@@ -800,6 +799,7 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
             ],
             max_parallel_bots: 4,
             turn_budget: 20,
+            chief_wake_ceiling: None,
             cleanup_worktrees: true,
             max_depth: 1,
             checks: Vec::new(),

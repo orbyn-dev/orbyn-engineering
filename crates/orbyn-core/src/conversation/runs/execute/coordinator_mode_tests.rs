@@ -155,6 +155,7 @@ async fn coordinator_driver_mode_caps_codex_and_fx_only_in_ready_team_mode_with_
         work_mode: CrewWorkMode::Isolated,
         max_parallel_bots: 2,
         turn_budget: 20,
+        chief_wake_ceiling: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),

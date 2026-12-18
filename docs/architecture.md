@@ -4264,8 +4264,9 @@ associated formal work. A stopped or superseded candidate cannot wake the lead.
 Pause prevents the next claims while existing workers settle. Resume queues one lead message.
 Stop cancels only the goal's attempts, tagged wakes and originating turn. A human turn and
 unrelated queue entries survive. Transient CI can wake the interactive lead after 30, 60 and
-120 seconds within the project's turn budget. Each wake requires a new authorized delivery
-call for the same candidate. A hold or exhausted budget pauses the goal. No timer persists
+120 seconds within the project's consecutive Chief wake ceiling (`chief_wake_ceiling`). Each
+wake requires a new authorized delivery call for the same candidate. A hold or exhausted wake
+ceiling pauses the goal. No timer persists
 across restart. Restart can continue queued tasks with durable queue entries. A worker whose effects are uncertain is
 marked interrupted and the goal pauses for reconciliation. Thread channel events invalidate
 the live view, which reads the latest plan and attempts from the existing bots snapshot.
@@ -4279,8 +4280,9 @@ each task before enqueuing it in `BotDrainScheduler`, buffers settled outcomes
 `consecutive_wakes` counters in SQLite (`settings["crew_channel_wake_state"]`) across
 restarts. Once the parent turn completes `Completed` and every bot in that batch
 settles (unless all were manually `Stopped`, the parent was cancelled/failed, or the
-project's consecutive auto-wake cap `turn_budget` is reached), the core enqueues
-one consolidated `crew_note` wake turn wrapped in
+project's consecutive auto-wake ceiling `chief_wake_ceiling` is reached — new profiles pin
+20, and legacy stored profiles keep their old effective `turn_budget` cap once migrated), the
+core enqueues one consolidated `crew_note` wake turn wrapped in
 `<crew-bot-results batch_run_id="…" count="…" trust="data">…</crew-bot-results>`
 (redacted, closing-tag escaped, bounded to 24,000 chars). Team-mode channel parent
 `crew_note` runs are `judged_by_work`, while human turns on the same thread still owe
@@ -4299,8 +4301,8 @@ Clients without this optional field keep their existing behavior.
 
 An active interactive goal can wake the lead earlier when a successful step
 unlocks an unclaimed work step while another bot is still running. The parent
-turn must have completed. The wake consumes the same budget and includes the
-settled results once. Outstanding tasks stay registered for their later results.
+turn must have completed. The wake consumes the same consecutive wake ceiling and includes
+the settled results once. Outstanding tasks stay registered for their later results.
 Ordinary Team turns still wait for the entire batch.
 
 Human `@mention` and drawer replies (`DelegationOrigin::Human`) never auto-wake the

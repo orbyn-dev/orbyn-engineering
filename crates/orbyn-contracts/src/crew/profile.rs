@@ -9,6 +9,8 @@ pub const CREW_MAX_DEPTH: u8 = 1;
 pub const DEFAULT_MAX_PARALLEL_BOTS: u32 = 4;
 /// Default per-task turn budget.
 pub const DEFAULT_TURN_BUDGET: u32 = 20;
+/// Default consecutive automatic Chief-of-Staff wake ceiling.
+pub const DEFAULT_CHIEF_WAKE_CEILING: u32 = 20;
 
 wire_enum! {
 /// How a thread runs by default: Chief of Staff with Crew bots (`team`) or direct single-agent (`solo`).
@@ -238,6 +240,13 @@ pub struct ProjectCrewProfile {
     pub max_parallel_bots: u32,
     #[serde(default = "default_turn_budget")]
     pub turn_budget: u32,
+    /// Consecutive automatic Chief-of-Staff wake ceiling. Separate from the per-task
+    /// `turn_budget` window: `None` appears only on legacy records or requests and resolves
+    /// once from the old effective cap (`turn_budget` when above zero, else 20); new
+    /// profiles pin [`DEFAULT_CHIEF_WAKE_CEILING`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub chief_wake_ceiling: Option<u32>,
     #[serde(default = "default_true")]
     pub cleanup_worktrees: bool,
     /// Enforced to `1` (`StrictDepthOne`).
@@ -265,11 +274,25 @@ impl ProjectCrewProfile {
             roster: Vec::new(),
             max_parallel_bots: DEFAULT_MAX_PARALLEL_BOTS,
             turn_budget: DEFAULT_TURN_BUDGET,
+            chief_wake_ceiling: Some(DEFAULT_CHIEF_WAKE_CEILING),
             cleanup_worktrees: true,
             max_depth: CREW_MAX_DEPTH,
             checks: Vec::new(),
             detected_stack: Vec::new(),
             updated_at: None,
+        }
+    }
+
+    /// Effective consecutive automatic Chief-of-Staff wake ceiling.
+    ///
+    /// An explicit positive ceiling wins. A legacy record or request without one resolves
+    /// from the old effective cap: `turn_budget` when above zero, else
+    /// [`DEFAULT_CHIEF_WAKE_CEILING`]. Zero is never a sentinel.
+    pub fn effective_chief_wake_ceiling(&self) -> u32 {
+        match self.chief_wake_ceiling {
+            Some(value) if value > 0 => value,
+            _ if self.turn_budget > 0 => self.turn_budget,
+            _ => DEFAULT_CHIEF_WAKE_CEILING,
         }
     }
 }
@@ -311,6 +334,57 @@ mod tests {
         let parsed: ProjectCrewProfile = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.work_mode, CrewWorkMode::Parallel);
         assert_eq!(parsed, profile);
+    }
+
+    #[test]
+    fn chief_wake_ceiling_is_independent_and_legacy_profiles_resolve_from_the_old_effective_cap() {
+        let unconfigured = ProjectCrewProfile::unconfigured("proj-1");
+        assert_eq!(
+            unconfigured.chief_wake_ceiling,
+            Some(DEFAULT_CHIEF_WAKE_CEILING)
+        );
+        assert_eq!(unconfigured.effective_chief_wake_ceiling(), 20);
+        assert_eq!(DEFAULT_CHIEF_WAKE_CEILING, 20);
+
+        let legacy: ProjectCrewProfile =
+            serde_json::from_str(r#"{"project_id":"proj-1","turn_budget":40}"#).unwrap();
+        assert_eq!(legacy.chief_wake_ceiling, None);
+        assert_eq!(legacy.effective_chief_wake_ceiling(), 40);
+
+        let legacy_zero: ProjectCrewProfile =
+            serde_json::from_str(r#"{"project_id":"proj-1","turn_budget":0}"#).unwrap();
+        assert_eq!(
+            legacy_zero.effective_chief_wake_ceiling(),
+            DEFAULT_CHIEF_WAKE_CEILING
+        );
+
+        let legacy_absent: ProjectCrewProfile =
+            serde_json::from_str(r#"{"project_id":"proj-1"}"#).unwrap();
+        assert_eq!(legacy_absent.turn_budget, DEFAULT_TURN_BUDGET);
+        assert_eq!(
+            legacy_absent.effective_chief_wake_ceiling(),
+            DEFAULT_CHIEF_WAKE_CEILING
+        );
+
+        let explicit: ProjectCrewProfile = serde_json::from_str(
+            r#"{"project_id":"proj-1","turn_budget":40,"chief_wake_ceiling":30}"#,
+        )
+        .unwrap();
+        assert_eq!(explicit.chief_wake_ceiling, Some(30));
+        assert_eq!(explicit.effective_chief_wake_ceiling(), 30);
+
+        let explicit_zero: ProjectCrewProfile = serde_json::from_str(
+            r#"{"project_id":"proj-1","turn_budget":40,"chief_wake_ceiling":0}"#,
+        )
+        .unwrap();
+        assert_eq!(explicit_zero.effective_chief_wake_ceiling(), 40);
+
+        let legacy_wire = serde_json::to_string(&ProjectCrewProfile {
+            chief_wake_ceiling: None,
+            ..ProjectCrewProfile::unconfigured("proj-1")
+        })
+        .unwrap();
+        assert!(!legacy_wire.contains("chief_wake_ceiling"), "{legacy_wire}");
     }
 
     #[test]
