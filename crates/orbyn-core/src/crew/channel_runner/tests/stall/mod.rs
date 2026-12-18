@@ -148,6 +148,7 @@ async fn fixture_with(
                 reports_subagents: false,
                 native_subagents: Default::default(),
                 waiting_approval: false,
+                execution_policy: Default::default(),
                 turn_budget: 20,
                 turns_used: 0,
                 step_count: 0,
