@@ -165,13 +165,7 @@ it("draws no Added heading or empty note when no skills are proposed or added", 
   answers.proposals = { status: 200, body: { proposals: [] } };
   render(<SkillsPage />);
   expect(await screen.findByRole("heading", { name: /^Built in/ })).toBeInTheDocument();
-<<<<<<< HEAD
-  expect(screen.queryByText(/Nothing added from lessons yet\./)).toBeNull();
-=======
-  expect(
-    screen.getByText("Skills you approve from Crew lessons appear here as Personal."),
-  ).toBeInTheDocument();
->>>>>>> origin/main
+  expect(screen.queryByText(/Skills you approve from Crew lessons/)).toBeNull();
   expect(screen.queryByRole("heading", { name: /^Added from lessons/ })).toBeNull();
   expect(screen.getByText("3 built in")).toBeInTheDocument();
 });
@@ -302,18 +296,14 @@ it("lists no added skill when the proposal carries none", async () => {
   render(<SkillsPage />);
   expect(await screen.findByRole("heading", { name: /^Built in/ })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: /^Added from lessons/ })).toBeNull();
-<<<<<<< HEAD
-  expect(screen.queryByText(/Nothing added from lessons yet\./)).toBeNull();
-=======
-  expect(screen.getByText("Skills you approve from Crew lessons appear here as Personal.")).toBeInTheDocument();
->>>>>>> origin/main
+  expect(screen.queryByText(/Skills you approve from Crew lessons/)).toBeNull();
 });
 
 it("draws no added-skill line while a proposal waits", async () => {
   answers.proposals = { status: 200, body: { proposals: [proposal()] } };
   render(<SkillsPage />);
   expect(await screen.findByRole("heading", { name: /^Proposed/ })).toBeInTheDocument();
-  expect(screen.queryByText(/Nothing added from lessons yet\./)).toBeNull();
+  expect(screen.queryByText(/Skills you approve from Crew lessons/)).toBeNull();
 });
 
 it("defines the 6 persistent Crew Bot roles in canonical order with labels", () => {
