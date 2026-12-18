@@ -9,6 +9,9 @@ use serde_json::Value;
 
 use crate::util::sha256_hex;
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) const MAX_STALL_EPISODES_PER_ATTEMPT: usize = 2;
 pub(crate) const FAILURE_CHECKPOINT_STREAK: usize = 3;
 pub(crate) const FAILURE_PAUSE_STREAK: usize = 8;
