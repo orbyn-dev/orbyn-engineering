@@ -14,6 +14,7 @@ mod reuse_recovery;
 mod review_gate;
 mod session_plan_sync;
 mod solo_mode;
+mod stall;
 mod wake_batches;
 mod wake_ceiling;
 mod wake_observation;
