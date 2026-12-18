@@ -307,6 +307,16 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
   );
 }
 
+function showsSignInCommand(engine: EngineStatus): boolean {
+  const signedOut = engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out";
+  return Boolean(engine.sign_in_command) && (signedOut || (engine.tier === "acp" && engine.auth === "not_applicable"));
+}
+
+function hasSignInBody(engine: EngineStatus): boolean {
+  const family = familyOf(engine);
+  return showsSignInCommand(engine) || family === "claude" || family === "codex" || family === "antigravity";
+}
+
 function SignInSection({ engine, onRecheck, focusToken, focusRef }: {
   engine: EngineStatus;
   onRecheck(): void;
@@ -321,12 +331,12 @@ function SignInSection({ engine, onRecheck, focusToken, focusRef }: {
     root.scrollIntoView?.({ block: "nearest" });
     root.querySelector<HTMLElement>("button, input, select, a[href], [tabindex]")?.focus();
   }, [focusToken, focusRef]);
-  const signedOut = engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out";
+  const showSignInCommand = showsSignInCommand(engine);
   return (
     <div ref={focusRef} id="pw-sign-in" className="pw-signin" data-pw-signin>
       <h3 className="pw-h">Sign in and connection</h3>
       {family === "claude" ? <ClaudePathBanner /> : null}
-      {signedOut && engine.sign_in_command ? (
+      {showSignInCommand && engine.sign_in_command ? (
         <div className="pw-row-actions">
           <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" />
         </div>
@@ -358,7 +368,8 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
   const showBase = instanceEngines.length === 0 || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
   const accountEngines = [...(showBase ? [engine] : []), ...instanceEngines];
-  const methods = limited ? [] : addMethods(family);
+  const hasSignIn = hasSignInBody(engine);
+  const methods = limited ? [] : addMethods(family).filter((method) => method.kind !== "signin" || hasSignIn);
   const focusSignIn = () => setLocalFocus((value) => value + 1);
   return (
     <div className="pw-connections">
@@ -404,12 +415,14 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
       })}
       {limited ? null : (
         <>
-          <SignInSection
-            engine={engine}
-            onRecheck={onRecheck}
-            focusToken={focusSignInToken + localFocus}
-            focusRef={signInRef}
-          />
+          {hasSignIn ? (
+            <SignInSection
+              engine={engine}
+              onRecheck={onRecheck}
+              focusToken={focusSignInToken + localFocus}
+              focusRef={signInRef}
+            />
+          ) : null}
           {family === "deepseek" ? (
             <p className="pw-muted">Dynamic DSH_PERMISSION_MODE per run · zero keys stored in Orbyn.</p>
           ) : (

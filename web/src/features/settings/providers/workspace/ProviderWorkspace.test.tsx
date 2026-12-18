@@ -367,7 +367,9 @@ describe("models, behavior and connections", () => {
     expect(screen.getByText("Orbyn secret store · OPENAI_API_KEY")).toBeVisible();
     expect(screen.getAllByText("https://api.example.com/v1").length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "Add an account" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Native login" })).toBeVisible();
+    // OpenCode is already signed in and has no in-app sign-in card, so the empty Sign in section and dead Native login button are omitted.
+    expect(screen.queryByRole("heading", { name: "Sign in and connection" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Native login" })).toBeNull();
     expect(screen.getByRole("button", { name: "API key" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Compatible endpoint" })).toBeVisible();
 
