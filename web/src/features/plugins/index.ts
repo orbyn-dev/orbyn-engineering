@@ -1,5 +1,10 @@
 // Front door: the only module other features and app import from plugins.
 export { PluginsPage } from "./PluginsPage";
+export {
+  createCompiledPanelRegistry,
+  type CompiledPanelEntry,
+  type PanelResolution,
+} from "./pages/pluginPanelRegistry";
 export { PluginAliasBanner, type PluginAliasBannerProps } from "./ui/PluginAliasBanner";
 export { BrowserProfilesPanel } from "./surfaces/BrowserProfilesPanel";
 export { SemStatusPanel, type SemStatusPanelProps } from "./surfaces/SemStatusPanel";

@@ -28,6 +28,8 @@ pub(crate) struct McpState {
     /// whether any server value (including write-only command/args/url/env) would change. It is
     /// never serialized, returned or logged.
     pub raw: Option<String>,
+    // Missing or malformed origins may never authorize carrying stored credentials forward.
+    protected_origins: BTreeMap<String, Option<String>>,
 }
 
 fn transport_of(table: &Table) -> ConfigMcpTransport {
@@ -51,11 +53,26 @@ pub(crate) fn state(root: &Table) -> McpState {
             servers: Vec::new(),
             structured: true,
             raw,
+            ..Default::default()
         };
     };
+    let mut protected_origins = BTreeMap::new();
     let mut structured = false;
     let mut servers = Vec::new();
     for (name, item) in table.iter() {
+        if let Some(server) = item.as_table()
+            && ["http_headers", "env_http_headers", "bearer_token_env_var"]
+                .iter()
+                .any(|key| server.contains_key(key))
+        {
+            protected_origins.insert(
+                name.to_owned(),
+                server
+                    .get("url")
+                    .and_then(Item::as_str)
+                    .and_then(http_origin),
+            );
+        }
         let transport = item
             .as_table()
             .map(transport_of)
@@ -71,6 +88,7 @@ pub(crate) fn state(root: &Table) -> McpState {
     servers.sort_by(|left, right| left.name.cmp(&right.name));
     McpState {
         servers,
+        protected_origins,
         structured,
         raw,
     }
@@ -143,6 +161,11 @@ fn check_args(args: &[String], name: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn http_origin(raw: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(raw).ok()?;
+    matches!(parsed.scheme(), "http" | "https").then(|| parsed.origin().ascii_serialization())
 }
 
 fn clean_url(raw: &str, name: &str) -> Result<String, String> {
@@ -305,6 +328,12 @@ pub(crate) fn plan(state: &McpState, edits: &[ConfigMcpEdit]) -> Result<McpPlan,
                             .transpose()?;
                         if transport_changed && url.is_none() {
                             return Err(format!("The http MCP server `{name}` needs a URL."));
+                        }
+                        if let Some(new_url) = &url
+                            && let Some(old) = state.protected_origins.get(&name)
+                            && (old.is_none() || *old != http_origin(new_url))
+                        {
+                            return Err("Remove the saved HTTP headers or token before changing this MCP server's origin.".to_owned());
                         }
                         let changed = url.is_some();
                         (None, None, url, changed)

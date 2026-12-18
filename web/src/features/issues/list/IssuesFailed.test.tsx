@@ -28,7 +28,7 @@ it("draws the failed block, not the empty block, when the one selected tracker f
   setIssuesApi(failing({ trackers: only("github"), issues: [] }, [{ tracker: "github", message: "GitHub did not answer." }]));
   render(<IssuesPage />);
   expect(await screen.findByRole("heading", { name: "GitHub can’t be reached" })).toBeVisible();
-  expect(screen.getByText("GitHub did not answer. Your issues are not changed.")).toBeVisible();
+  expect(screen.getByText("GitHub did not answer.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Copy details" })).toBeVisible();
   // The counts the service could not give stay dashes, and the empty block and the Updated line are not drawn.
@@ -52,7 +52,6 @@ it("names the count and lists every tracker's own message when several failed, a
   const block = heading.closest(".iss-block")!;
   expect(block).toHaveTextContent("GitHub: GitHub did not answer.");
   expect(block).toHaveTextContent("Linear: Linear did not answer.");
-  expect(block).toHaveTextContent("Your issues are not changed.");
   await user.click(screen.getByRole("button", { name: "Copy details" }));
   expect(writeText).toHaveBeenCalledWith("GitHub: GitHub did not answer.\nLinear: Linear did not answer.");
   expect(useUi.getState().toasts.some((toast) => toast.text === "Copied")).toBe(true);

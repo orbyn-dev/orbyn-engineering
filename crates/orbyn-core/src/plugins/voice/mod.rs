@@ -181,13 +181,17 @@ impl VoiceService {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let unavailable = pipeline_engine(config.engine).live_stream_error();
         VoiceStatus {
-            ready: config.enabled && model_installed,
+            ready: config.enabled && model_installed && unavailable.is_none(),
             engine: config.engine,
             model_installed,
             model_name,
             listening: state.listening,
-            error: state.last_error.clone(),
+            error: state
+                .last_error
+                .clone()
+                .or_else(|| unavailable.filter(|_| config.enabled).map(str::to_owned)),
         }
     }
 
@@ -198,6 +202,11 @@ impl VoiceService {
         req: VoiceStartRequest,
         route_fn: Option<TranscriptRouteFn>,
     ) -> Result<VoiceStartResponse> {
+        if config.enabled
+            && let Some(reason) = pipeline_engine(config.engine).live_stream_error()
+        {
+            return Err(CoreError::Invalid(reason.to_owned()));
+        }
         let (session_id, pipeline_cfg, session, rx, ready) = self.prepare_session(config, &req)?;
         let inner = Arc::clone(&self.inner);
         let engine_kind = config.engine;
@@ -402,6 +411,13 @@ impl Core {
     }
 }
 
+fn pipeline_engine(engine: VoiceEngineKind) -> PipelineEngineKind {
+    match engine {
+        VoiceEngineKind::BuiltinSherpa => PipelineEngineKind::BuiltinSherpa,
+        VoiceEngineKind::OsNative => PipelineEngineKind::OsNative,
+    }
+}
+
 fn to_pipeline_config(
     config: &VoiceConfig,
     locale: Option<&str>,
@@ -409,10 +425,7 @@ fn to_pipeline_config(
 ) -> PipelineVoiceConfig {
     let mut pipeline = PipelineVoiceConfig {
         enabled: config.enabled,
-        engine: match config.engine {
-            VoiceEngineKind::BuiltinSherpa => PipelineEngineKind::BuiltinSherpa,
-            VoiceEngineKind::OsNative => PipelineEngineKind::OsNative,
-        },
+        engine: pipeline_engine(config.engine),
         hotkey: config.hotkey.clone(),
         floating_pill: config.floating_pill,
         tts_replies: config.tts_replies,

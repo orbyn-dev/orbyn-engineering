@@ -9,6 +9,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::app::Core;
 use crate::plugins::kernel::{KernelError, ReadQuery, Registry, RegistryBuilder};
 
+pub(crate) const CONTEXT_ASSEMBLE_KEY: &str = "context.assemble.v1";
+
 pub(super) fn build(kernel_reads: &[String]) -> Registry {
     if kernel_reads.is_empty() {
         // Trusted local rollback: no registered read can be selected, so skip registry construction
@@ -19,7 +21,8 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
     build_with(|builder| {
         crate::crew::briefing::kernel::register_kernel(builder)?;
         crate::conversation::plan_kernel::register_kernel(builder)?;
-        crate::crew::maintenance::kernel::register_kernel(builder)
+        crate::crew::maintenance::kernel::register_kernel(builder)?;
+        crate::source_control::scm::watch_kernel::register_kernel(builder)
     })
 }
 
@@ -74,6 +77,12 @@ impl Core {
             .any(|entry| entry == "*" || entry == query_key)
     }
 
+    /// Whether the trusted local selector routes turn context assembly through ordered
+    /// contributors (`context.assemble.v1`). Default stays legacy until promoted.
+    pub(crate) fn kernel_context_selected(&self) -> bool {
+        self.kernel_read_selected(CONTEXT_ASSEMBLE_KEY)
+    }
+
     /// Invokes registered read `Q`; surfaces refusals and falls back to `original` once-logged.
     pub(crate) fn invoke_or_original<'a, Q: ReadQuery>(
         &'a self,
@@ -115,7 +124,7 @@ mod tests {
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
         let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 3);
+        assert_eq!(registry.plugins().len(), 4);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible
@@ -126,6 +135,12 @@ mod tests {
         );
         assert_eq!(
             registry.read_availability::<MaintenanceQuery>().state,
+            AvailabilityState::Eligible
+        );
+        assert_eq!(
+            registry
+                .read_availability::<crate::source_control::scm::watch_kernel::PullWatchQuery>()
+                .state,
             AvailabilityState::Eligible
         );
     }

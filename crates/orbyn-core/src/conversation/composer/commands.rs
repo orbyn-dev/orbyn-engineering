@@ -42,9 +42,12 @@ impl Core {
                 });
             }
         };
-        let supports_orbyn_compact =
-            native || matches!(family.as_str(), "pi" | "kiro" | "muse" | "cursor");
-        if supports_orbyn_compact {
+        let route = crate::agents::context_recovery::route_for(
+            &self.store,
+            &thread.engine,
+            driver.as_ref(),
+        );
+        if route.offers_orbyn_compact() {
             push(
                 "compact",
                 "Summarize the conversation to free up context",
@@ -59,9 +62,8 @@ impl Core {
             );
         }
         push("usage-limits", "Show what is left of your limits", "orbyn");
-        let is_fx = family == "fx" || thread.engine == "fx";
         for (name, description) in self.store.engine_commands(&thread.engine)? {
-            if is_fx && name == "compact" {
+            if name == "compact" && route.static_unsupported() {
                 continue;
             }
             push(&name, &description, "engine");

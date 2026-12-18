@@ -235,11 +235,7 @@ export function CodeModePluginPage({ descriptor }: SurfaceProps) {
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
       <div className="plugins-banner">
-        <span>
-          Programmatic tool calling lets capable engines run short sandboxed scripts across Orbyn
-          tools. Per-engine switches appear when the service offers Code Mode (
-          <code>ORBYN_CODE_MODE</code>).
-        </span>
+        <span>Run short sandboxed scripts across Orbyn tools in supported engines.</span>
       </div>
 
       {enginesState.loading && !enginesState.data ? (

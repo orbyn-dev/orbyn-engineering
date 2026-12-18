@@ -88,13 +88,15 @@ it("s-chat: Chat width, Send shortcut, While a turn runs, Show answers and Defau
   expect(screen.getByText("Steer sends it into the turn that is running.")).toBeVisible();
   expect(screen.getByRole("button", { name: "While a turn runs, Enter" })).toHaveTextContent("Queues the message");
 
-  // The design says "Render diagrams and maths" with the note "Mermaid and TeX in answers"; the app's row is "Render maths" with no note.
-  expect(screen.getByRole("switch", { name: "Render maths" })).toBeVisible();
-
   const answers = await screen.findByRole("button", { name: "Show answers" });
   await user.click(answers);
   expect(screen.getByRole("option", { name: "By paragraph" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: "When the turn ends" })).toBeInTheDocument();
   await user.click(answers);
   await waitFor(() => expect(screen.getByRole("button", { name: "Default access mode" })).toHaveTextContent("Full access"));
+
+  // Secondary chat controls stay tucked inside More chat & links until expanded.
+  expect(screen.queryByRole("switch", { name: "Render maths" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "More chat & links" }));
+  expect(screen.getByRole("switch", { name: "Render maths" })).toBeVisible();
 });

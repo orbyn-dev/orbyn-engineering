@@ -9,11 +9,11 @@ export type SessionRestoreItem = {
  */
 id: string, 
 /**
- * `assistant_text` | `user_text` | `tool_result` | `decision` | `compaction_summary` |
- * `plan_snapshot` | `instruction`.
+ * `assistant_text` | `user_text` | `tool_result` | `decision` | `approval` | `verification` |
+ * `compaction_summary` | `plan_snapshot` | `instruction`.
  */
 kind: string, label?: string | null, 
 /**
- * `thread_message` | `event` | `decision` | `plan` | `instruction`.
+ * `thread_message` | `event` | `decision` | `approval` | `verification` | `plan` | `instruction`.
  */
 source: string, source_digest?: string | null, bytes?: bigint | null, };

@@ -28,8 +28,8 @@ function effortText(model: ModelInfo | null): { values: string; note: string; ad
   const advertised = option.values.find((value) => value.default) ?? null;
   return {
     values: ["Default", ...option.values.map((value) => value.label)].join(", "),
-    note: advertised ? `Default: ${advertised.label}` : "No advertised default",
-    advertised: advertised ? `${option.label} ${advertised.label} (advertised)` : null,
+    note: advertised ? `Default: ${advertised.label}` : "No default",
+    advertised: advertised ? `${option.label} ${advertised.label}` : null,
   };
 }
 
@@ -164,7 +164,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
       <SummaryStrip>
         <span>Account <b>{accountName}{account.account ? ` · ${account.account}` : ""}</b></span>
         <span>Last refresh <b>{models ? `${formatProbeTime(models.checked_at)}${relativeFrom(models.checked_at) ? ` · ${relativeFrom(models.checked_at)}` : ""} (${sourceText})` : "Not read yet"}</b></span>
-        <span>Default effort <b>{note.advertised ?? "Not advertised"}</b></span>
+        <span>Default effort <b>{note.advertised ?? "—"}</b></span>
       </SummaryStrip>
       {favouriteError ? <p className="pw-error" role="alert" data-favourites-error>{favouriteError}</p> : null}
       {storeError ? <p className="pw-error" role="alert">Couldn’t refresh models. {storeError} {list.length > 0 ? "Showing the last available list." : "Try refreshing again."}</p> : null}
@@ -236,7 +236,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                       {isDefault ? (
                         <>
                           <b>{accountName} · Default model</b>
-                          <small>{values.advertised ?? "No advertised effort"}</small>
+                          {values.advertised ? <small>{values.advertised}</small> : null}
                         </>
                       ) : isCustom ? (
                         <>
@@ -340,29 +340,22 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
         a default automatically.
       </p>
       {custom.error ? <p className="pw-error" role="alert">{custom.error}{custom.retry ? <NativeButton size="sm" onClick={custom.retry}>Retry</NativeButton> : null}</p> : null}
-      <h3 className="pw-h">Accounts and defaults</h3>
-      <Facts items={[
-        ["Account", `${accountName}${account.account ? ` · ${account.account}` : ""}`],
-        ["Default model", defaultModel ? `${defaultModel.label}${note.advertised ? ` · ${note.advertised}` : ""}` : "—"],
-        ["Models", `${list.length} listed${list.filter((model) => model.custom).length > 0 ? ` · ${list.filter((model) => model.custom).length} custom` : ""}`],
-        ["Saved choice", staleModel ? `${staleModel} · preserved, replacement requested` : rememberedModel ? `${rememberedModel.label}${savedEffort ? ` · ${savedEffort}` : ""}` : "None"],
-        ["Favourites", favouritesFact(favourites)],
-        ...(staleFavouriteFact ? [["Stale favourite", staleFavouriteFact] as [string, string]] : []),
-        ["Last refresh", models ? `${formatProbeTime(models.checked_at)} · ${sourceText}${models.fallback ? " · unverified" : ""}` : "Not read yet"],
-      ]} />
-      <Callout
-        title="Refresh does not spend tokens"
-        actions={<>
-          <NativeButton size="sm" busy={refreshing} onClick={() => void reload(account.id)}>Refresh models</NativeButton>
-          <NativeButton size="sm" onClick={onOpenConnections}>Connection and binding</NativeButton>
-        </>}
-      >
-        <p>
-          Refresh models asks the provider for its model list and sends no paid model traffic. A failed refresh keeps the last known
-          list and its timestamp. Favourites are saved per account or connection by the service; the picker’s show/hide choice is kept in
-          this browser and stays separate.
-        </p>
-      </Callout>
+      <details className="pw-disclosure">
+        <summary>Accounts &amp; defaults</summary>
+        <Facts items={[
+          ["Account", `${accountName}${account.account ? ` · ${account.account}` : ""}`],
+          ["Default model", defaultModel ? `${defaultModel.label}${note.advertised ? ` · ${note.advertised}` : ""}` : "—"],
+          ["Models", `${list.length} listed${list.filter((model) => model.custom).length > 0 ? ` · ${list.filter((model) => model.custom).length} custom` : ""}`],
+          ...(staleModel || rememberedModel ? [["Saved choice", staleModel ? `${staleModel} · preserved, replacement requested` : `${rememberedModel!.label}${savedEffort ? ` · ${savedEffort}` : ""}`] as [string, string]] : []),
+          ...(favourites !== null ? [["Favourites", favouritesFact(favourites)] as [string, string]] : []),
+          ...(staleFavouriteFact ? [["Stale favourite", staleFavouriteFact] as [string, string]] : []),
+          ["Last refresh", models ? `${formatProbeTime(models.checked_at)} · ${sourceText}${models.fallback ? " · unverified" : ""}` : "Not read yet"],
+        ]} />
+      </details>
+      <div className="pw-row-actions">
+        <NativeButton size="sm" busy={refreshing} onClick={() => void reload(account.id)}>Refresh models</NativeButton>
+        <NativeButton size="sm" onClick={onOpenConnections}>Connection and binding</NativeButton>
+      </div>
     </div>
   );
 }

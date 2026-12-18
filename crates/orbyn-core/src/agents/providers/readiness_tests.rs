@@ -442,3 +442,67 @@ fn readiness_ledger_invalidates_cached_record_when_start_issue_changes() {
         "clearing start_issue must invalidate cached SignedOut record"
     );
 }
+
+#[test]
+fn named_instance_populates_connection_and_includes_it_in_key() {
+    let named = status(json!({
+        "id": "work-codex",
+        "name": "Work Codex",
+        "instance_of": "codex",
+    }));
+    let record = provider_readiness_with(
+        &named,
+        Some(&models(&["gpt-5"])),
+        Some(true),
+        0,
+        "local",
+        "2026-12-18T00:00:00Z",
+    );
+    assert_eq!(record.profile.as_deref(), Some("work-codex"));
+    assert_eq!(record.connection.as_deref(), Some("work-codex"));
+    assert!(
+        record.key.contains(":work-codex:work-codex:g0"),
+        "expected connection in readiness key, got {}",
+        record.key
+    );
+
+    let default_engine = provider_readiness_with(
+        &status(json!({})),
+        Some(&models(&["gpt-5"])),
+        Some(true),
+        0,
+        "local",
+        "2026-12-18T00:00:00Z",
+    );
+    assert_eq!(default_engine.connection, None);
+}
+
+#[test]
+fn unknown_auth_allows_live_models_ready_but_never_stamps_last_good_at() {
+    let unknown_auth = status(json!({ "auth": "unknown" }));
+    let record = provider_readiness_with(
+        &unknown_auth,
+        Some(&models(&["gpt-5"])),
+        None,
+        0,
+        "local",
+        "2026-12-18T00:00:00Z",
+    );
+    assert_eq!(
+        step(&record, ReadinessStep::Authenticated).status,
+        ReadinessStageStatus::Unknown
+    );
+    assert_eq!(
+        step(&record, ReadinessStep::ModelAvailable).status,
+        ReadinessStageStatus::Ready,
+        "live fetched models should report Ready even when auth is Unknown"
+    );
+    assert_eq!(
+        record.first_failing_step,
+        Some(ReadinessStep::Authenticated)
+    );
+    assert_eq!(
+        record.last_good_at, None,
+        "Unknown auth must not stamp last_good_at"
+    );
+}

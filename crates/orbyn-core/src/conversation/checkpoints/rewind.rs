@@ -7,6 +7,7 @@ use orbyn_contracts::{
 use serde_json::json;
 
 use super::refused;
+use crate::agents::context_recovery::{self, CompactionRoute};
 use crate::agents::driver::EngineDriver;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -136,6 +137,12 @@ impl Core {
             &audit,
             native,
         )?;
+        // A handoff rewind carries the conversation across a fresh session; record it.
+        if let Some(handoff_text) = &handoff
+            && let Ok(updated) = self.store.thread(thread_id)
+        {
+            self.note_handoff_recovery(&updated, handoff_text, None, None);
+        }
         Ok(RewindResult {
             native,
             mode: if native {
@@ -233,26 +240,36 @@ impl Core {
             id,
             json!({ "through": through, "relation": relation }),
         )?;
-        self.store.fork_thread(
+        let forked = self.store.fork_thread(
             &parent,
             through,
             &title,
             relation,
             forked_session.as_deref(),
-        )
+        )?;
+        // A fork that leaves a handoff (no native forked session) carries recovery facts too.
+        if forked_session.is_none()
+            && let Ok(handoff) = self.store.recovery_handoff(&forked.id)
+        {
+            self.note_handoff_recovery(&forked, &handoff, None, None);
+        }
+        Ok(forked)
     }
 
     /// The next run starts a fresh engine process and session, so it reads skills,
     /// plugins and MCP config again, and carries the conversation as a handoff.
     pub fn restart_session(&self, id: &str, actor: &str) -> Result<()> {
-        if self.store.thread(id)?.active_run.is_some() {
+        let thread = self.store.thread(id)?;
+        if thread.active_run.is_some() {
             return Err(CoreError::ThreadBusy);
         }
         self.audit_thread(actor, "thread.restart_session", id, json!({}))?;
         let handoff = self.store.recovery_handoff(id)?;
         self.store.set_handoff(id, &handoff)?;
         self.store
-            .note_thread_event(id, "engine.session_restarted", json!({}))
+            .note_thread_event(id, "engine.session_restarted", json!({}))?;
+        self.note_handoff_recovery(&thread, &handoff, None, None);
+        Ok(())
     }
 
     /// Gives a side chat's own messages to its parent's next run. It joins whatever
@@ -322,6 +339,41 @@ impl Core {
             self.store
                 .note_thread_event(id, "engine.switched", json!({ "to": request.engine }))?;
         }
-        self.store.thread(id)
+        let updated = self.store.thread(id)?;
+        let to_route = self.thread_recovery_route(&updated);
+        let from_route = self.thread_recovery_route(&thread);
+        self.note_handoff_recovery(&updated, &handoff, Some(&from_route), Some(&to_route));
+        Ok(updated)
+    }
+
+    fn thread_recovery_route(&self, thread: &Thread) -> CompactionRoute {
+        match self.engines.driver(&thread.engine) {
+            Ok(driver) => context_recovery::route_for(&self.store, &thread.engine, driver.as_ref()),
+            Err(_) => CompactionRoute::unsupported(),
+        }
+    }
+
+    /// Record the existing handoff/route change as a closed recovery checkpoint (solo/lead path).
+    fn note_handoff_recovery(
+        &self,
+        thread: &Thread,
+        handoff: &str,
+        from: Option<&CompactionRoute>,
+        to: Option<&CompactionRoute>,
+    ) {
+        let route = to
+            .cloned()
+            .unwrap_or_else(|| self.thread_recovery_route(thread));
+        let route_change = from.map(|from| (from, &route));
+        if let Err(error) = context_recovery::record_handoff_saved(
+            &self.store,
+            thread,
+            None,
+            &route,
+            handoff,
+            route_change,
+        ) {
+            tracing::warn!(%error, thread = %thread.id, "could not record the handoff recovery");
+        }
     }
 }

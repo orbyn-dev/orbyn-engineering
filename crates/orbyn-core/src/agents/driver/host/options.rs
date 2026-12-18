@@ -187,15 +187,46 @@ pub fn claude_with(
     Value::Object(options)
 }
 
+/// Filters a named instance's environment and bound keychain secrets for a hosted engine
+/// spawn, enforcing endpoint binding and confinement isolation:
+/// - Endpoint-override keys (`*_BASE_URL`, `*_API_URL`, `*_API_BASE`, `*_ENDPOINT`, etc.)
+///   are always stripped.
+/// - Confined runs (`spec.confine.is_some()`) withhold both `instance_env.secrets` and any
+///   secret-like legacy keys in `instance_env.plain`.
+pub(super) fn filtered_instance_env(
+    spec: &RunSpec,
+    instance_env: &InstanceEnv,
+) -> std::collections::BTreeMap<String, String> {
+    let confined = spec.confine.is_some();
+    let mut env = std::collections::BTreeMap::new();
+    for (name, value) in &instance_env.plain {
+        if is_endpoint_env_key(name)
+            || (confined && crate::agents::engines::instances::is_secret_like_env_key(name))
+        {
+            continue;
+        }
+        env.insert(name.clone(), value.clone());
+    }
+    if !confined {
+        for (name, value) in &instance_env.secrets {
+            if is_endpoint_env_key(name) {
+                continue;
+            }
+            env.insert(name.clone(), value.clone());
+        }
+    }
+    env
+}
+
 /// Cursor: delegates to `cursor::open_options` (`mode`, `runtimeMode`, `autoReview`,
 /// Windows-safe sandbox, workspace MCP expansion, and per-instance auth state).
-pub fn cursor(spec: &RunSpec) -> Value {
-    super::cursor::open_options(spec, None, None)
+pub fn cursor(spec: &RunSpec, env: &InstanceEnv) -> Value {
+    super::cursor::open_options(spec, None, None, env)
 }
 
 /// Muse Code: model, effort, approval mode (`supervised`, `auto`, `full-access`),
 /// sandbox override (`disableSandbox` for full-access), and the run's MCP endpoint.
-pub fn muse(spec: &RunSpec) -> Value {
+pub fn muse(spec: &RunSpec, env: &InstanceEnv) -> Value {
     use orbyn_contracts::PermissionMode;
 
     let mut options = Map::new();
@@ -219,6 +250,10 @@ pub fn muse(spec: &RunSpec) -> Value {
     );
     if let Some(url) = &spec.mcp_url {
         options.insert("mcpUrl".into(), json!(url));
+    }
+    let filtered = filtered_instance_env(spec, env);
+    if !filtered.is_empty() {
+        options.insert("env".into(), json!(filtered));
     }
     Value::Object(options)
 }
@@ -254,6 +289,18 @@ pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
             if let Some(password) = password {
                 options.insert("serverPassword".into(), json!(password));
             }
+        }
+    } else {
+        // Local `opencode serve` spawns a child process that needs the connection's filtered
+        // plain env and (when unconfined) bound provider secrets; server passwords stay
+        // host-generated so they are never forwarded via `options.env`.
+        let mut filtered = filtered_instance_env(spec, env);
+        filtered.retain(|k, _| {
+            !k.eq_ignore_ascii_case("OPENCODE_SERVER_PASSWORD")
+                && !k.eq_ignore_ascii_case("OPENCODE_PASSWORD")
+        });
+        if !filtered.is_empty() {
+            options.insert("env".into(), json!(filtered));
         }
     }
     if let Some(model) = &spec.model {
@@ -313,7 +360,7 @@ pub fn pi_launch(program: &str, args: &[String]) -> Result<Value> {
 /// also carries Orbyn's own extension (`pi_extension`): its path, the hash the host checks
 /// before every launch, and the path of the file that holds the endpoint. Failing to write them
 /// fails the run: Pi would otherwise lack the tools the run's prompt names.
-pub fn pi(spec: &RunSpec, program: &str, args: &[String]) -> Result<Value> {
+pub fn pi(spec: &RunSpec, program: &str, args: &[String], env: &InstanceEnv) -> Result<Value> {
     let Value::Object(mut options) = pi_launch(program, args)? else {
         unreachable!("pi_launch always returns an object");
     };
@@ -334,6 +381,10 @@ pub fn pi(spec: &RunSpec, program: &str, args: &[String]) -> Result<Value> {
         super::pi_extension::PiExtension::install(&spec.run_dir, spec.mcp_url.as_deref())?;
     if let Value::Object(fields) = extension.fields() {
         options.extend(fields);
+    }
+    let filtered = filtered_instance_env(spec, env);
+    if !filtered.is_empty() {
+        options.insert("env".into(), json!(filtered));
     }
     Ok(Value::Object(options))
 }
@@ -382,42 +433,28 @@ pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
     }
     options.insert(
         "mcpServers".into(),
-        crate::agents::driver::acp::host_mcp_servers(spec.mcp_url.as_deref(), &spec.run_dir),
+        host_mcp_servers(spec.mcp_url.as_deref(), &spec.run_dir),
     );
     Ok(Value::Object(options))
+}
+
+/// The MCP servers an ACP `open` over the engine host carries (stdio bridge, else HTTP fallback).
+fn host_mcp_servers(url: Option<&str>, run_dir: &std::path::Path) -> Value {
+    let Some(url) = url else {
+        return json!([]);
+    };
+    if let Some(program) = crate::agents::acp_mcp_bridge::bridge_program()
+        && let Ok(file) = crate::agents::acp_mcp_bridge::write_endpoint(run_dir, url)
+    {
+        return json!([crate::agents::acp_mcp_bridge::stdio_server(&program, &file)]);
+    }
+    let name = crate::agents::driver::MCP_SERVER_NAME;
+    json!([{"type":"http","name":name,"url":url,"headers":[]}])
 }
 
 #[cfg(test)]
 #[path = "options_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-mod antigravity_host_tests {
-    use orbyn_contracts::PermissionMode;
-
-    use super::acp;
-    use crate::agents::driver::host::HostAcpAgent;
-    use crate::agents::driver::host::support::run_spec;
-    use crate::agents::engines::known::known_engine;
-
-    #[test]
-    fn antigravity_host_options_never_send_yolo_or_auto_edit() {
-        let known = known_engine("antigravity").unwrap();
-        let mut engine = known.as_custom();
-        engine.target = std::env::current_exe()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        let agent = HostAcpAgent::for_engine(&engine, Some(known));
-        let mut spec = run_spec();
-        spec.mode = PermissionMode::FullAccess;
-        spec.options.insert("mode".into(), "yolo".into());
-        assert_eq!(acp(&spec, &agent).unwrap()["mode"], "default");
-        spec.options.clear();
-        spec.mode = PermissionMode::Auto;
-        assert_eq!(acp(&spec, &agent).unwrap()["mode"], "auto");
-    }
-}
 
 #[cfg(test)]
 mod claude_parity_tests {

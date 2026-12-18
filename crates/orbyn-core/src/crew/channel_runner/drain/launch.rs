@@ -86,15 +86,16 @@ impl Core {
             None,
             None,
         );
-        {
+        let target_repo = {
             let mut reg = self
                 .crew
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.task_target_repo.remove(&item.task_id);
+            let target_repo = reg.task_target_repo.remove(&item.task_id);
             reg.helper_caller_by_task.remove(&item.task_id);
-        }
+            target_repo
+        };
 
         let turns_used = self
             .crew
@@ -198,6 +199,7 @@ impl Core {
             reports_subagents,
             native_subagents: NativeSubagentTracker::default(),
             waiting_approval: false,
+            execution_policy: profile.effective_execution_policy(),
             turn_budget: profile.turn_budget,
             turns_used,
             step_count: 0,
@@ -206,6 +208,19 @@ impl Core {
 
         let reusable_child =
             self.find_reusable_bot_child(parent_thread, bot_cfg, provider, &expected_cwd);
+        // Order 4 Slice D: build the bounded brief at launch from current records and append it
+        // after the existing task, instructions and attachments. It never replaces them, and it
+        // is rebuilt for every launch (new run, retry, continue).
+        let brief = super::super::worker_brief::launch_brief(
+            self,
+            parent_thread,
+            &active_entry,
+            bot_cfg,
+            reusable_child.as_ref(),
+            target_repo.as_deref(),
+        );
+        worker_prompt.push_str("\n\n");
+        worker_prompt.push_str(&brief);
 
         let start_result: CoreResult<String> = if let Err(error) = self
             .start_goal_attempt(

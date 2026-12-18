@@ -414,9 +414,9 @@ it("usage-providers-error: says a Codex read failed with no last figure, and Try
   expect(screen.queryByRole("meter")).toBeNull();
   expect(screen.queryByText(/boom/)).toBeNull();
   expect(screen.queryByText("Subscription window")).toBeNull();
-  expect(screen.getByText(/Orbyn reads a limit through the engine\u2019s own CLI or a supported session protocol, not from token files/)).toBeVisible();
-  expect(screen.getByText("OpenCode Go")).toBeVisible();
-  expect(screen.getByText("No supported route yet")).toBeVisible();
+  expect(screen.queryByText(/Orbyn reads a limit through the engine\u2019s own CLI or a supported session protocol/)).toBeNull();
+  const disclosure = await expandOtherProviders(1);
+  expect(within(disclosure).getByText("OpenCode Go")).toBeVisible(); expect(within(disclosure).getByText("No supported route yet")).toBeVisible();
   const limitsBefore = server.limitsCalls.length;
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(server.engineLimitsCalls).toContainEqual(expect.objectContaining({ engine: "codex", force: true })));
@@ -460,21 +460,25 @@ it("checks limits again when the app comes back into view, but not while the ans
   }
 });
 
+async function expandOtherProviders(count: number) {
+  const disclosure = (await screen.findByText("Other providers")).closest("details")!;
+  expect(disclosure).not.toHaveAttribute("open"); expect(within(disclosure).getByText(`${count} not reported`)).toBeVisible();
+  await userEvent.click(within(disclosure).getByText("Other providers")); return disclosure;
+}
+
 for (const used of [62, 100]) {
-  it(`usage-limits-unreported: keeps the full Claude Code line with Codex at ${used}%`, async () => {
-    const claude = { engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] };
-    const codex = { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: used })] };
-    server.setLimits(limitsOf([claude, codex]));
+  it(`usage-limits-unreported: keeps the full Claude Code line collapsed under Other providers with Codex at ${used}%`, async () => {
+    server.setLimits(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] }, { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: used })] }]));
     await openLimits();
-    expect(await screen.findByText(/Claude doesn\u2019t report one\. Usage is on the Usage tab\./)).toBeVisible();
+    expect(within(await expandOtherProviders(1)).getByText(/Claude doesn\u2019t report one\. Usage is on the Usage tab\./)).toBeVisible();
   });
 }
 
-it("usage-claude-windows-signedout: uses the short Claude Code line when Codex is signed out", async () => {
+it("usage-claude-windows-signedout: uses the short Claude Code line collapsed under Other providers when Codex is signed out", async () => {
   server.setLimits(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] }]));
   setEngines(engine("claude", "Claude Code"), engine("codex", "Codex", { auth: "logged_out" }));
   await openLimits();
-  expect(await screen.findByText("Claude Code doesn\u2019t report one.")).toBeVisible();
+  expect(within(await expandOtherProviders(1)).getByText("Claude Code doesn\u2019t report one.")).toBeVisible();
 });
 
 it("draws the Cursor provider logo on the provider row", async () => {
@@ -522,7 +526,7 @@ it("stops loading Limits after the wait and offers to try again", async () => {
 });
 
 it("usage-limits: sets Limits 16px below the tabs, with the group label first", async () => {
-  server.setLimits(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] }]));
+  server.setLimits(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: 20 })] }]));
   const { container } = render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Limits" }));
@@ -592,21 +596,17 @@ it("usage: names the page, the four reading tabs, the periods, the provider filt
   expect(line).toHaveTextContent("101");
 });
 
-it("usage-providers, usage-providers-unsupported: gives each provider a Not reported row with its tile and why, under one intro", async () => {
+it("usage-providers, usage-providers-unsupported: collapses Not reported providers under Other providers without a spec essay", async () => {
   setEngines(engine("opencode", "OpenCode Go"), engine("antigravity", "Antigravity"), engine("cursor-agent", "Cursor"), engine("grok", "Grok"));
   await openLimits();
-  const group = await screen.findByRole("region", { name: "Reported by each engine" });
-  expect(within(group).getByRole("heading", { name: "Reported by each engine" })).toBeVisible();
-  expect(within(group).getByText(/Orbyn reads a limit through the engine\u2019s own CLI or a supported session protocol, not from token files or a provider\u2019s quota endpoint, so a provider with no such route says so\./)).toBeVisible();
+  expect(screen.queryByText(/Orbyn reads a limit through the engine\u2019s own CLI/)).toBeNull();
+  const disclosure = await expandOtherProviders(4);
   for (const [name, brand] of [["OpenCode Go", "opencode"], ["Antigravity", "antigravity"], ["Cursor", "cursor"], ["Grok", "custom"]] as const) {
-    const rowOf = within(group).getByText(name).closest(".limit-prow") as HTMLElement;
-    expect(within(rowOf).getByText("No supported route yet")).toBeVisible();
-    expect(within(rowOf).getByText("Not reported")).toBeVisible();
+    const rowOf = within(disclosure).getByText(name).closest(".limit-prow") as HTMLElement;
+    expect(within(rowOf).getByText("No supported route yet")).toBeVisible(); expect(within(rowOf).getByText("Not reported")).toBeVisible();
     expect(rowOf.querySelector(`.provider-logo[data-provider="${brand}"]`)).not.toBeNull();
   }
-  expect(within(group).queryByRole("button")).toBeNull();
-  expect(screen.queryByRole("meter")).toBeNull();
-  expect(screen.queryByText(/% used/)).toBeNull();
+  expect(within(disclosure).queryByRole("button")).toBeNull(); expect(screen.queryByRole("meter")).toBeNull(); expect(screen.queryByText(/% used/)).toBeNull();
 });
 
 it("#2747: omits reset sub-line, reset clock, and placeholder text when resets_at is null", async () => {

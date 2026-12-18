@@ -1,6 +1,6 @@
 import { SCOPE_LINE_SECTIONS, SettingsScopeProvider } from "./rows/SettingsScopeContext";
 import { ScopeSentence } from "./rows/ScopeSentence";
-import { SettingGroup, SettingRow, SettingRowIds } from "./rows/SettingRow";
+import { SettingRowIds } from "./rows/SettingRow";
 import { settingsLink } from "./settingsLink";
 import { SETTINGS, searchSettings, settingSearchId } from "./settingsSearch";
 import { api } from "./api";
@@ -8,35 +8,17 @@ import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
 import { navigate, useRoute } from "../../product/state/route";
 import { ArrowLeft, ArrowUpRight, ChevronRight, Search, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { SettingsCrumbs } from "./SettingsCrumbs";
 import { SettingsPanelList } from "./nav/SettingsPanelList";
 import { destinations, groups } from "./nav/settingsGroups";
 import { SettingsSubPageContext, SUBPAGES } from "./subPage";
 import { routeHref, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
-import { LinkButton } from "../../ui/controls";
 import { NativeButton } from "../../ui/native";
-import { AppearanceSection } from "./pages/Appearance";
-import { KeybindingsSection } from "./pages/Keybindings";
-import { AccountSection, useAccountGate } from "../account";
-import { CrewSettingsSection, useCrewFlag } from "../crew";
-import { BrowserProfilesSection } from "./browser/BrowserProfiles";
-import { MaintenanceSection } from "./maintenance/Maintenance";
-import { ProjectsSection } from "./projects/Projects";
-import { ProvidersSection } from "./providers/Providers";
-import { AboutSection } from "./sections/AboutSection";
-import { ChatSection } from "./sections/ChatSection";
-import { DiffsSection } from "./sections/DiffsSection";
-import { GeneralSection } from "./sections/GeneralSection";
-import { LabsSection } from "./sections/LabsSection";
-import { SourceControlSection } from "./sections/SourceControlSection";
-import { WorktreesSection } from "./sections/WorktreesSection";
-import { SecretsSection } from "./secrets/SecretsSection";
-import { ScheduledTaskDefaults } from "./scheduled-tasks/ScheduledTasks";
-import { ThreadsSection } from "./pages/Threads";
-import { ToolsConnectorsSection } from "./tools-connectors/ToolsConnectors";
-import { ConnectionsSection } from "./connections/ConnectionsSection";
+import { useAccountGate } from "../account";
+import { useCrewFlag } from "../crew";
+import { resolveSettingsSectionPanel, type SettingsPanelComponent } from "./registry/settingsPanelRegistry";
 
 export const labels: Record<SettingsSection, string> = {
   general: "General",
@@ -67,38 +49,35 @@ const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
   diffs: ["pr", "prs"], keybindings: ["shortcut", "shortcuts", "keyboard shortcuts"], crew: ["bot", "bots", "agent", "agents"],
 };
 
-const views: Record<SettingsSection, () => React.JSX.Element | null> = {
-  general: GeneralSection,
-  account: AccountSection,
-  connections: ConnectionsSection,
-  appearance: AppearanceSection,
-  chat: ChatSection,
-  diffs: DiffsSection,
-  tasks: ScheduledTaskDefaults,
-  "source-control": SourceControlSection,
-  worktrees: WorktreesSection,
-  browser: BrowserProfilesSection,
-  crew: CrewSettingsSection,
-  secrets: SecretsSection,
-  labs: LabsSection,
-  about: AboutSection,
-  archive: () => (
-    <SettingGroup>
-      <SettingRow
-        title="Archived chats"
-        description="View, restore, or permanently delete archived conversations."
-      >
-        <LinkButton href={routeHref({ name: "archive" })}>Open archive</LinkButton>
-      </SettingRow>
-    </SettingGroup>
-  ),
-  keybindings: KeybindingsSection,
-  providers: ProvidersSection,
-  tools: ToolsConnectorsSection,
-  threads: ThreadsSection,
-  projects: ProjectsSection,
-  maintenance: MaintenanceSection,
-};
+class SettingsFallbackGuard extends Component<{ section: SettingsSection; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError = () => ({ failed: true });
+  override render() {
+    return this.state.failed ? (
+      <div className="settings-note" role="status" data-settings-panel-fallback="unavailable">
+        <span>Unable to render “{labels[this.props.section]}” settings right now.</span>
+      </div>
+    ) : this.props.children;
+  }
+}
+
+/** Per-section error boundary: falls back to the compiled legacy panel without unmounting SettingsPage. */
+export class SettingsPanelBoundary extends Component<
+  { section: SettingsSection; fallback: SettingsPanelComponent; children: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError = () => ({ failed: true });
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    const Fallback = this.props.fallback;
+    return (
+      <SettingsFallbackGuard section={this.props.section}>
+        <Fallback />
+      </SettingsFallbackGuard>
+    );
+  }
+}
 
 /** Settings fill the main area of the frame: every page under its group heading on the left, the open page on the right. */
 export function SettingsPage({ section, sub = null, unknown, row, onClose }: { section: SettingsSection | null; sub?: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
@@ -150,7 +129,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     : unavailableRow ? { key: `row:${section}:${addressRow}`, text: `This setting is unavailable. Showing ${labels[section]} instead.` }
     : unavailableCrew ? { key: "crew-page", text: "This Crew page is unavailable. Showing its parent page instead." }
     : off && section && offKnown ? { key: `off:${section}`, text: `That page is off on this device: “${shown(labels[section])}”. Showing General instead.` } : null;
-  const View = views[current];
+  const { Component: View, fallback } = resolveSettingsSectionPanel(current);
   // A sub-page belongs to its own page only.
   const open = sub && SUBPAGES[sub].parent === current ? sub : null;
   // Escape closes settings from anywhere, unless a dialog, menu or field is handling its own.
@@ -393,7 +372,11 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             ) : null}
             {SCOPE_LINE_SECTIONS.has(current) ? <ScopeSentence /> : null}
             <SettingRowIds.Provider value={(title) => settingSearchId(current, title)}>
-              <SettingsSubPageContext.Provider value={open}><View key={current} /></SettingsSubPageContext.Provider>
+              <SettingsSubPageContext.Provider value={open}>
+                <SettingsPanelBoundary key={current} section={current} fallback={fallback}>
+                  <View />
+                </SettingsPanelBoundary>
+              </SettingsSubPageContext.Provider>
             </SettingRowIds.Provider>
           </div>
         </div>

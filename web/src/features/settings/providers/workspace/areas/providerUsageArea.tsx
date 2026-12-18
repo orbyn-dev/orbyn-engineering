@@ -6,7 +6,6 @@ import {
   formatMoney, formatProbeTime, formatTokens, relativeFrom, type MatrixEntry, type ReadinessRecord, type StatusTone,
   useProviderUsage,
 } from "../providerWorkspaceData";
-import type { EngineStatus as _Engine } from "../../../../../api/types";
 
 export interface UsageAreaProps {
   engine: EngineStatus;
@@ -155,12 +154,7 @@ export function UsageArea({ engine, matrix, record, usage }: UsageAreaProps) {
         <a className="pw-link-button" href="#/usage">Open full Usage</a>
       </div>
       {noClaims ? (
-        <Callout title="No cost or usage claims" tone="warn">
-          <p>
-            Billing mode is unknown, so Orbyn shows no cost estimates and no rate card. Token counts are Unavailable, not zero. A
-            provider with no such route says so rather than rendering a blank row.
-          </p>
-        </Callout>
+        <p className="pw-muted">Usage reporting isn’t available for this provider.</p>
       ) : null}
       <details className="pw-disclosure">
         <summary>Details</summary>

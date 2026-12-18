@@ -43,7 +43,7 @@ pub(super) fn observe_files<'a>(
         .collect()
 }
 
-fn global_value(snapshot: &SettingsSnapshot, key: &str) -> Result<Option<Value>> {
+pub(super) fn global_value(snapshot: &SettingsSnapshot, key: &str) -> Result<Option<Value>> {
     // A legacy preference remains readable until the next canonical write clears it.
     if let Some(text) = snapshot.globals.get(&setting_key(key)) {
         return Ok(Some(serde_json::from_str(text)?));
