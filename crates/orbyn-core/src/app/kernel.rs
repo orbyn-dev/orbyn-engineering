@@ -38,6 +38,8 @@ pub(super) fn build_integrations(kernel_integrations: &[String]) -> IntegrationR
     for descriptor in [
         crate::crew::reality::kernel::INTEGRATION,
         crate::crew::counterexamples::kernel::INTEGRATION,
+        crate::crew::supervision_kernel::INTEGRATION,
+        crate::crew::routing_kernel::INTEGRATION,
     ] {
         if let Err(error) = registry.register(descriptor) {
             tracing::error!(

@@ -15,8 +15,9 @@ use orbyn_contracts::{
 use super::monitor::{
     PlanHealth, QuietPolicy, classify_worker_plan, notice_of_progress, scan_progress,
 };
-use super::redistribute::{eligible_work, role_label};
-use super::writes::{WriteScope, observed_changes, overlapping_writes};
+use super::redistribute::{eligible_work_via_registry, role_label};
+use super::supervision_kernel::overlapping_writes_via_registry;
+use super::writes::{WriteScope, observed_changes};
 use crate::app::Core;
 use crate::crew::plan_restore::plan_recovery;
 use crate::util::{parse_time, unix_now};
@@ -108,7 +109,7 @@ pub(super) fn f3_f4_f5_notices(
             observed: observed_changes(core, worker),
         });
     }
-    for conflict in overlapping_writes(&scopes) {
+    for conflict in overlapping_writes_via_registry(core.integration_registry(), &scopes) {
         let first = &scopes[conflict.first];
         let second = &scopes[conflict.second];
         let reason = format!(
@@ -131,8 +132,7 @@ pub(super) fn f3_f4_f5_notices(
     }
 
     // 4c. F4: unclaimed dependency-ready work that can move to an idle capable bot while
-    //     downstream steps wait. Active work is never listed; moving it needs checkpoint,
-    //     reconciled changes and old-claim release before a new claim.
+    //     downstream steps wait; active work needs checkpoint + old-claim release first.
     if let (Some(goal), Some(profile)) = (goal, profile)
         && profile.state == ProjectCrewProfileState::Ready
     {
@@ -152,7 +152,8 @@ pub(super) fn f3_f4_f5_notices(
             })
             .map(|bot| bot.bot_id.to_ascii_lowercase())
             .collect();
-        for candidate in eligible_work(
+        for candidate in eligible_work_via_registry(
+            core.integration_registry(),
             &goal.plan,
             &goal.attempts,
             &goal.state,
@@ -569,7 +570,6 @@ pub(super) fn collect_notices(input: NoticeInputs<'_>) -> Vec<SessionNotice> {
         task_workers,
         events_by_thread,
     ));
-    // Coalesce repeats by code, task, attempt and reason, matching the session view.
     // Coalesce repeats by code, task, attempt and reason.
     let mut seen_notices: BTreeSet<(String, Option<String>, Option<String>, String)> =
         BTreeSet::new();

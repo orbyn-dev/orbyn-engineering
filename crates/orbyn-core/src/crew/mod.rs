@@ -32,6 +32,8 @@ pub mod maintenance;
 mod ops;
 
 pub(crate) use ops::channel_api::{roster_kernel, settle_after_restart};
+pub(crate) use routing::kernel as routing_kernel;
+pub(crate) use session_view::supervision_kernel;
 pub mod oracle;
 pub mod profile;
 pub mod reality;

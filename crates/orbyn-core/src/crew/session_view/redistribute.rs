@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 
 use orbyn_contracts::{CrewBotConfig, CrewBotRole, CrewGoalAttempt, CrewGoalPlan};
 
+use crate::plugins::kernel::IntegrationRegistry;
+
 /// One unclaimed step that can move to an idle capable bot while downstream work waits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Redistribution {
@@ -131,4 +133,44 @@ pub(crate) fn eligible_work(
         });
     }
     out
+}
+
+/// Dispatches redistribution eligibility through `crew.supervision.propose.v1` when active.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn eligible_work_via_registry(
+    integrations: &IntegrationRegistry,
+    plan: &CrewGoalPlan,
+    attempts: &[CrewGoalAttempt],
+    goal_state: &str,
+    roster: &[CrewBotConfig],
+    live_bots: &BTreeSet<String>,
+    channel_busy: &BTreeSet<String>,
+    max_parallel: u32,
+) -> Vec<Redistribution> {
+    if integrations.is_active(super::supervision_kernel::SUPERVISION_INTEGRATION_KEY) {
+        return super::supervision_kernel::propose_supervision(
+            &super::supervision_kernel::SupervisionSnapshot {
+                scopes: &[],
+                redistribution: Some(super::supervision_kernel::RedistributionSnapshot {
+                    plan,
+                    attempts,
+                    goal_state,
+                    roster,
+                    live_bots,
+                    channel_busy,
+                    max_parallel,
+                }),
+            },
+        )
+        .redistributions;
+    }
+    eligible_work(
+        plan,
+        attempts,
+        goal_state,
+        roster,
+        live_bots,
+        channel_busy,
+        max_parallel,
+    )
 }
