@@ -290,4 +290,17 @@ describe("Connections dev-only preview frames (conn-defs, conn-compare)", () => 
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(auditA11y(container)).toEqual([]);
   });
+
+  it("opens the provider & host details disclosure when reveal-setting bubbles from a child heading", () => {
+    const { container } = render(<ConnectionsSection />);
+    const details = container.querySelector<HTMLDetailsElement>("details.conn-disclosure");
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(false);
+    const heading = container.querySelector("#connections-engine-hosts");
+    expect(heading).not.toBeNull();
+    act(() => {
+      heading?.dispatchEvent(new Event("reveal-setting", { bubbles: true }));
+    });
+    expect(details?.open).toBe(true);
+  });
 });

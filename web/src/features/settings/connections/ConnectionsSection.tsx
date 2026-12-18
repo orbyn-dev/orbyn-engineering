@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { EngineStatus } from "../../../api/types";
 import type { AccountSyncView } from "../../../generated/AccountSyncView";
 import { checkConnectionNow, useConnection } from "../../../product/state/connection";
@@ -175,6 +176,14 @@ export function ConnectionsView({
   onRetryService,
 }: ConnectionsViewProps) {
   const view = initialView;
+  const detailsRef = useRef<HTMLDetailsElement | null>(null);
+  useEffect(() => {
+    const el = detailsRef.current;
+    if (!el) return;
+    const onReveal = () => { el.open = true; };
+    el.addEventListener("reveal-setting", onReveal);
+    return () => el.removeEventListener("reveal-setting", onReveal);
+  }, []);
   const serviceStatus: ConnectionPillState = offline ? "disconnected" : serviceDown ? "unavailable" : "connected";
   const serviceDescription = offline
     ? "Offline — waiting for network connection."
@@ -250,7 +259,7 @@ export function ConnectionsView({
             ) : null}
           </SettingGroup>
 
-          <details className="conn-disclosure">
+          <details ref={detailsRef} className="conn-disclosure">
             <summary>Provider &amp; host details</summary>
             <section className="setting-group" aria-labelledby="connections-engine-hosts">
               <h2 id="connections-engine-hosts" tabIndex={-1}>{settingsLabel("connections-engine-hosts")}</h2>

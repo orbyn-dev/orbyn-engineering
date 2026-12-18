@@ -60,9 +60,7 @@ function EnginePanel({ engine, name }: { engine: string; name: string }) {
       ) : null}
       {data ? (
         <div className={failed ? "tg-stale" : undefined} aria-disabled={failed || undefined}>
-          <p className="tg-note tg-lead">
-            {at ? `Read-only from ${name} · Last checked ${at}` : `Read-only from ${name}`}
-          </p>
+          <p className="tg-note tg-lead">Read-only from {name}</p>
           <ToolsList tools={data} engineName={name} mode="settings" />
         </div>
       ) : null}
