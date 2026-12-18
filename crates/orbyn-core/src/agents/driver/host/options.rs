@@ -24,7 +24,6 @@ pub struct ClaudeAccountOptions<'a> {
     /// The named connection's bound keychain secrets; withheld from confined runs.
     pub extra_secrets: &'a [(String, String)],
 }
-
 /// Claude: the Agent SDK's `query()` options under `sdk`, and the person's own `claude` path.
 /// The permission mode is `"auto"` only when `PermissionMode::Auto` is requested and Claude's
 /// settings have not disabled auto mode; otherwise `"default"`.
@@ -38,7 +37,6 @@ pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
         ClaudeAccountOptions::default(),
     )
 }
-
 /// Full Claude SDK options builder with host-configured task tools, auto-compact window,
 /// and optional per-instance Claude account/router configuration.
 pub fn claude_with(
@@ -186,7 +184,6 @@ pub fn claude_with(
     }
     Value::Object(options)
 }
-
 /// Filters a named instance's environment and bound keychain secrets for a hosted engine
 /// spawn, enforcing endpoint binding and confinement isolation:
 /// - Endpoint-override keys (`*_BASE_URL`, `*_API_URL`, `*_API_BASE`, `*_ENDPOINT`, etc.)
@@ -217,13 +214,11 @@ pub(super) fn filtered_instance_env(
     }
     env
 }
-
 /// Cursor: delegates to `cursor::open_options` (`mode`, `runtimeMode`, `autoReview`,
 /// Windows-safe sandbox, workspace MCP expansion, and per-instance auth state).
 pub fn cursor(spec: &RunSpec, env: &InstanceEnv) -> Value {
     super::cursor::open_options(spec, None, None, env)
 }
-
 /// Muse Code: model, effort, approval mode (`supervised`, `auto`, `full-access`),
 /// sandbox override (`disableSandbox` for full-access), and the run's MCP endpoint.
 pub fn muse(spec: &RunSpec, env: &InstanceEnv) -> Value {
@@ -257,7 +252,6 @@ pub fn muse(spec: &RunSpec, env: &InstanceEnv) -> Value {
     }
     Value::Object(options)
 }
-
 /// OpenCode: model, effort, the run's MCP endpoint, optional `disabledSkills`,
 /// and `disableBackgroundCompaction` (on by default unless explicitly set to `false`/`0`).
 pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
@@ -341,7 +335,6 @@ pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
     );
     Value::Object(options)
 }
-
 /// Base Pi `open` options without per-run selection or MCP extension fields, used when
 /// opening an ephemeral Pi session for idle control requests (`rollback`, `fork`).
 pub fn pi_launch(program: &str, args: &[String]) -> Result<Value> {
@@ -354,7 +347,6 @@ pub fn pi_launch(program: &str, args: &[String]) -> Result<Value> {
     }
     Ok(Value::Object(options))
 }
-
 /// Pi: the person's own `pi` program, runtime approval mode, optional service tier, and the
 /// model (`provider/model`) and thinking level its session applies. A run with an MCP endpoint
 /// also carries Orbyn's own extension (`pi_extension`): its path, the hash the host checks
@@ -388,7 +380,6 @@ pub fn pi(spec: &RunSpec, program: &str, args: &[String], env: &InstanceEnv) -> 
     }
     Ok(Value::Object(options))
 }
-
 /// ACP: the agent the core resolved, the turn's model, effort and mode, and the run's MCP
 /// servers. Policy stays in Rust: no autopilot value is ever sent, and the host's own
 /// session rules decide the rest.
@@ -437,7 +428,6 @@ pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
     );
     Ok(Value::Object(options))
 }
-
 /// The MCP servers an ACP `open` over the engine host carries (stdio bridge, else HTTP fallback).
 fn host_mcp_servers(url: Option<&str>, run_dir: &std::path::Path) -> Value {
     let Some(url) = url else {
@@ -451,11 +441,9 @@ fn host_mcp_servers(url: Option<&str>, run_dir: &std::path::Path) -> Value {
     let name = crate::agents::driver::MCP_SERVER_NAME;
     json!([{"type":"http","name":name,"url":url,"headers":[]}])
 }
-
 #[cfg(test)]
 #[path = "options_tests.rs"]
 mod tests;
-
 #[cfg(test)]
 mod claude_parity_tests {
     use std::path::PathBuf;
