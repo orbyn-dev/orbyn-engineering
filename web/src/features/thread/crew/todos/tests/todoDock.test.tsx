@@ -102,10 +102,15 @@ describe("ToDoDock", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Custom action" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /To-dos ·/ }));
+    const head = screen.getByRole("button", { name: /To-dos ·/ });
+    expect(head).not.toHaveAttribute("aria-controls");
+    await user.click(head);
+    const list = screen.getByRole("list", { name: "To-dos in source order" });
+    expect(head).toHaveAttribute("aria-controls", list.id);
     expect(screen.getByText("@builder")).toBeInTheDocument();
     expect(screen.queryByText("Longer original prompt detail")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Note" }));
+    await user.click(screen.getByRole("button", { name: "Show note for Short step title" }));
+    expect(screen.getByRole("button", { name: "Hide note for Short step title" })).toBeInTheDocument();
     expect(screen.getByText("Longer original prompt detail")).toBeInTheDocument();
   });
 });

@@ -135,9 +135,6 @@ export function SessionPanel({
 
   const close = useCallback(() => {
     closePanel();
-    requestAnimationFrame(() => {
-      document.querySelector<HTMLElement>("[data-crew-session-trigger]")?.focus();
-    });
   }, [closePanel]);
 
   const running = Boolean(view && (view.background_jobs.some((job) => job.state === "running") || view.workers.some((worker) => worker.group === "running")));

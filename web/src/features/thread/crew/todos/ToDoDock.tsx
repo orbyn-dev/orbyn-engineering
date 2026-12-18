@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import "./todos.css";
 
 export interface TodoStep {
@@ -57,6 +57,7 @@ export function ToDoDock({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [openDetails, setOpenDetails] = useState<ReadonlySet<string>>(() => new Set());
+  const listId = useId();
   if (steps.length === 0) return null;
 
   const summary = todoSummary(steps);
@@ -83,6 +84,7 @@ export function ToDoDock({
           type="button"
           className="crew-todo-head"
           aria-expanded={expanded}
+          aria-controls={expanded ? listId : undefined}
           aria-label={title + " · " + summary}
           onClick={() => setExpanded((open) => !open)}
         >
@@ -93,7 +95,7 @@ export function ToDoDock({
         {actions}
       </div>
       {expanded ? (
-        <ul className="crew-todo-list" aria-label={title + " in source order"}>
+        <ul id={listId} className="crew-todo-list" aria-label={title + " in source order"}>
           {steps.map((step, index) => {
             const state = todoStateOf(step);
             const rowKey = step.id ?? String(index);
@@ -112,7 +114,7 @@ export function ToDoDock({
                         type="button"
                         className="crew-todo-detail-btn"
                         aria-expanded={detailOpen}
-                        title={detail}
+                        aria-label={(detailOpen ? "Hide note for " : "Show note for ") + step.text}
                         onClick={() => toggleDetail(rowKey)}
                       >
                         {detailOpen ? "Hide note" : "Note"}

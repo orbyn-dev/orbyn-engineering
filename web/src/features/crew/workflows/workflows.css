@@ -12,7 +12,7 @@
 .crew-todo-dock .crew-workflow-links {
   flex: none;
   margin: 0;
-  padding: 2px 6px 2px 0;
+  padding: 2px 6px;
 }
 .crew-workflow-link {
   display: inline-flex;

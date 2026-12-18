@@ -31,6 +31,7 @@ export function TopBar({
   onToggleDetails,
   onTogglePanel,
   onToggleSession,
+  onToggleTerminal,
   sessionShown,
   bots,
 }: {
@@ -43,6 +44,7 @@ export function TopBar({
   onTogglePanel(): void;
   /** Opens the thread-scoped session panel (Crew Preview on). */
   onToggleSession?: () => void;
+  onToggleTerminal?: () => void;
   sessionShown?: boolean;
   bots?: readonly DelegatedBotSummary[];
 }) {
@@ -121,7 +123,7 @@ export function TopBar({
           bots={bots}
           thread={thread}
           onToggleDetails={onToggleDetails}
-          onToggleTerminal={() => togglePanel("terminal")}
+          onToggleTerminal={onToggleTerminal ?? (() => togglePanel("terminal"))}
           onOpenMemory={() => navigate({ name: "memory" })}
         />
       </div>

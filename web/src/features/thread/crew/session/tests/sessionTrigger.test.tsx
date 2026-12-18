@@ -157,4 +157,53 @@ describe("ThreadView session panel trigger", () => {
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Thread context" })).toBeNull());
     expect(document.activeElement).toBe(panelToggle);
   });
+
+  it("updates Escape focus return when switching from Show side panel to Session while open, and resets after Terminal", async () => {
+    setViewportWidth(800);
+    render(<ThreadView id={thread.id} />);
+    const user = userEvent.setup();
+    const panelToggle = await screen.findByRole("button", { name: "Show side panel" });
+    const sessionTrigger = screen.getByRole("button", { name: "Session" });
+
+    // Open via Show side panel, then switch to Session while still open -> Escape returns to Session.
+    await user.click(panelToggle);
+    expect(await screen.findByRole("complementary", { name: "Thread context" })).toBeInTheDocument();
+    await user.click(sessionTrigger);
+    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
+    sessionTrigger.blur();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
+    expect(document.activeElement).toBe(sessionTrigger);
+
+    // Open via Session, close, then open Terminal from Thread menu -> Escape returns to Show side panel.
+    await user.click(sessionTrigger);
+    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Terminal" }));
+    expect(await screen.findByRole("complementary", { name: "Thread context" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Thread context" })).toBeNull());
+    expect(document.activeElement).toBe(panelToggle);
+  });
+
+  it("returns focus from SessionPanel close button to whichever trigger opened the panel", async () => {
+    setViewportWidth(800);
+    render(<ThreadView id={thread.id} />);
+    const user = userEvent.setup();
+    const sessionTrigger = await screen.findByRole("button", { name: "Session" });
+    const panelToggle = screen.getByRole("button", { name: "Show side panel" });
+
+    await user.click(sessionTrigger);
+    await user.click(await screen.findByRole("button", { name: "Close session panel" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
+    expect(document.activeElement).toBe(sessionTrigger);
+
+    // Reopen via Show side panel (SESSION_TAB is still active) -> Close session panel returns to Show side panel.
+    await user.click(panelToggle);
+    await user.click(await screen.findByRole("button", { name: "Close session panel" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
+    expect(document.activeElement).toBe(panelToggle);
+  });
 });

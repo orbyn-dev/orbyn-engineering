@@ -306,6 +306,11 @@ export function ThreadView({ id }: { id: string }) {
               openPanelTab(SESSION_TAB);
             }
           }}
+          onToggleTerminal={() => {
+            if (focused) useFocusView.getState().leave();
+            panelTriggerRef.current = "panel";
+            useUi.getState().togglePanel("terminal");
+          }}
           sessionShown={panelOpen && panelTab === SESSION_TAB}
           bots={crewChannel.bots}
         />
@@ -352,7 +357,10 @@ export function ThreadView({ id }: { id: string }) {
                     bots={crewChannel.bots}
                     handoff={crewChannel.handoff}
                     selectedBotId={botPanelTabs.activeBotId}
-                    onSelectBot={botPanelTabs.openBotTab}
+                    onSelectBot={(botId) => {
+                      panelTriggerRef.current = "panel";
+                      botPanelTabs.openBotTab(botId);
+                    }}
                     onStopAll={crewChannel.stopAll}
                   />
                   <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
@@ -406,7 +414,15 @@ export function ThreadView({ id }: { id: string }) {
             </div>
           </div>
         </div>
-        {focused || ideIntegrated || (panelOpen && panelTab === "terminal") ? null : <TerminalBar threadId={id} onOpen={() => openPanelTab("terminal")} />}
+        {focused || ideIntegrated || (panelOpen && panelTab === "terminal") ? null : (
+          <TerminalBar
+            threadId={id}
+            onOpen={() => {
+              panelTriggerRef.current = "panel";
+              openPanelTab("terminal");
+            }}
+          />
+        )}
       </section>
       {!ideIntegrated && panelPresent ? (
         <PanelHost
