@@ -22,9 +22,8 @@ use async_trait::async_trait;
 use orbyn_computer::DesktopDriver;
 use orbyn_contracts::{
     ActionKind, ComputerAction, ComputerResult, ComputerStatus, ComputerUseConfig,
-    DesktopOverlayCommand,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::error::{CoreError, Result};
@@ -434,32 +433,16 @@ impl ComputerBackend for LocalBackend {
                     .ok_or_else(|| CoreError::Computer("agent-desktop is not installed.".into()))?;
                 desktop::run(&sidecar, command, args).await
             }
-            ComputerCommand::DesktopOverlay { command, payload } => match command.as_str() {
-                "overlay.annotate" => {
-                    let validated = native::validate_overlay_command(payload)?;
-                    Ok(json!({ "overlay": true, "command": validated }))
+            ComputerCommand::DesktopOverlay { command, payload } => {
+                if command == "overlay.annotate" {
+                    native::validate_overlay_command(payload)?;
                 }
-                "overlay.stop" => Ok(json!({
-                    "overlay": true,
-                    "stopped": true,
-                    "command": DesktopOverlayCommand::Clear,
-                })),
-                "overlay.clear" => {
-                    if payload.get("stopped").and_then(Value::as_bool) == Some(true) {
-                        Ok(json!({
-                            "overlay": true,
-                            "stopped": true,
-                            "command": DesktopOverlayCommand::Clear,
-                        }))
-                    } else {
-                        Ok(json!({
-                            "overlay": true,
-                            "command": DesktopOverlayCommand::Clear,
-                        }))
-                    }
-                }
-                _ => Ok(json!({ "overlay": true, "command": command, "payload": payload })),
-            },
+                // Validation alone cannot confirm that a separate desktop shell
+                // rendered or cleared anything. Never manufacture a successful result.
+                Err(CoreError::Computer(
+                    "Desktop overlay dispatch is unavailable in this service.".into(),
+                ))
+            }
         }
     }
 

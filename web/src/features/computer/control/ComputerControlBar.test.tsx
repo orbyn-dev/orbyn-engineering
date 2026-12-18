@@ -144,6 +144,7 @@ describe("ComputerControlBar", () => {
 
   it("subscribes to all 5 Tauri events with target Any, updates on paused_by_human/aborted, and unlistens on unmount", async () => {
     const tauri = installMockTauriControl();
+    const update = vi.spyOn(api, "updateComputerConfig").mockImplementation(async (cfg) => cfg);
     const { unmount } = render(<ComputerControlBar />);
 
     await act(async () => {
@@ -179,18 +180,19 @@ describe("ComputerControlBar", () => {
     expect(screen.getByText("Controlled")).toBeVisible();
     expect(screen.getByText("Operating: Safari")).toBeVisible();
 
-    act(() => {
+    await act(async () => {
       tauri.emit(COMPUTER_PAUSED_EVENT, {
         message: "Pointer movement or key input paused agent control",
       });
     });
 
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, mode: "off" }));
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent("Paused — you took control");
     expect(notice).toHaveTextContent("Pointer movement or key input paused agent control");
     expect(screen.getByRole("button", { name: "Resume" })).toBeVisible();
 
-    act(() => {
+    await act(async () => {
       tauri.emit(COMPUTER_ABORTED_EVENT, {});
     });
 
@@ -213,12 +215,7 @@ describe("ComputerControlBar", () => {
 
   it("handles Pause, Resume, and Stop (Escx2) interactive controls", async () => {
     const tauri = installMockTauriControl();
-    const updateConfig = vi.spyOn(api, "updateComputerConfig").mockResolvedValue({
-      enabled: false,
-      mode: "off",
-      pointer_pause: true,
-      double_esc_abort: false,
-    });
+    const updateConfig = vi.spyOn(api, "updateComputerConfig").mockImplementation(async (cfg) => cfg);
 
     act(() => {
       useComputerControlStore.getState().syncConfig({
@@ -256,7 +253,8 @@ describe("ComputerControlBar", () => {
       for (let i = 0; i < 8; i += 1) await Promise.resolve();
     });
     expect(tauri.invokeCalls.map((c) => c.command)).toContain("computer_safety_panic_stop");
-    expect(updateConfig).toHaveBeenCalledExactlyOnceWith({
+    expect(updateConfig.mock.calls.map(([cfg]) => cfg.mode)).toEqual(["off", "controlled", "off"]);
+    expect(updateConfig).toHaveBeenLastCalledWith({
       enabled: false,
       mode: "off",
       pointer_pause: true,
@@ -264,6 +262,70 @@ describe("ComputerControlBar", () => {
     });
     expect(screen.queryByTestId("computer-control-bar")).toBeNull();
     tauri.cleanup();
+  });
+
+  it("never claims a failed pause or stop, and waits for the service before resuming", async () => {
+    const state = useComputerControlStore.getState();
+    const enabled = { enabled: true, mode: "guide_only", pointer_pause: true, double_esc_abort: true } as const;
+    state.syncConfig(enabled);
+    const save = vi.spyOn(api, "updateComputerConfig").mockRejectedValue(new Error("offline"));
+    await state.pause();
+    expect(useComputerControlStore.getState()).toMatchObject({ pausedByHuman: false, visible: true, error: expect.any(String) });
+    const tauri = installMockTauriControl();
+    const stopping = state.stopPanic();
+    expect(tauri.invokeCalls.map((c) => c.command)).toContain("computer_safety_panic_stop");
+    await stopping;
+    expect(useComputerControlStore.getState()).toMatchObject({ config: enabled, visible: true, error: expect.any(String) });
+    save.mockImplementationOnce(async (cfg) => cfg);
+    await state.pause();
+    save.mockRejectedValueOnce(new Error("lost reply")).mockImplementationOnce(async (cfg) => cfg);
+    await state.resume();
+    expect(useComputerControlStore.getState()).toMatchObject({ pausedByHuman: true, config: { enabled: false } });
+    expect(save.mock.calls.slice(-2).map(([cfg]) => cfg.mode)).toEqual(["guide_only", "off"]);
+    await state.resume();
+    expect(useComputerControlStore.getState()).toMatchObject({
+      pausedByHuman: false, visible: true, error: expect.stringContaining("unknown"),
+    });
+  });
+
+  it("honours a physical takeover even when the resume write is still pending", async () => {
+    const state = useComputerControlStore.getState();
+    const enabled = { enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true } as const;
+    state.syncConfig(enabled);
+    const save = vi.spyOn(api, "updateComputerConfig").mockImplementation(async (cfg) => cfg);
+    await state.pause();
+    let complete!: () => void;
+    save.mockImplementationOnce(() => new Promise((resolve) => { complete = () => resolve(enabled); }));
+    const resuming = state.resume();
+    await state.pause("User input");
+    complete();
+    await resuming;
+    expect(save.mock.calls.map(([cfg]) => cfg.mode)).toEqual(["off", "controlled", "off"]);
+    expect(useComputerControlStore.getState()).toMatchObject({ pausedByHuman: true, config: { enabled: false } });
+  });
+
+  it("gives native abort priority over a pending resume and any queued pause", async () => {
+    const tauri = installMockTauriControl();
+    const state = useComputerControlStore.getState();
+    const enabled = { enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true } as const;
+    state.syncConfig(enabled);
+    const save = vi.spyOn(api, "updateComputerConfig").mockImplementation(async (cfg) => cfg);
+    await state.pause();
+    render(<ComputerControlBar disableConfigSync />);
+    let complete!: () => void;
+    save.mockImplementationOnce(() => new Promise((resolve) => { complete = () => resolve(enabled); }));
+    await act(async () => {
+      const resuming = state.resume();
+      await Promise.resolve();
+      tauri.emit(COMPUTER_ABORTED_EVENT, {});
+      tauri.emit(COMPUTER_PAUSED_EVENT, {});
+      complete();
+      await resuming;
+    });
+    expect(save.mock.calls.map(([cfg]) => cfg.mode)).toEqual(["off", "controlled", "off"]);
+    expect(useComputerControlStore.getState()).toMatchObject({
+      pausedByHuman: false, visible: false, resumeMode: "off", config: { enabled: false },
+    });
   });
 
   it("unregisters callbacks synchronously if unmounted before listen resolves and handles Escape×2 only while active", async () => {

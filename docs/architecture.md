@@ -6699,6 +6699,8 @@ Native Computer Use (`crates/orbyn-computer`, governed by `crates/orbyn-core/src
   - Execution gating (`check_computer_gate`) enforces global `enabled`/`mode` plus the `GuideOnly` allowlist, protected-target hard-block and window/app mismatch checks, and `Controlled`-mode `computer_app_grants` (returning `PolicyDenied` when a required grant is missing).
   - macOS OS permissions (`Accessibility`, `Screen Recording`, `Microphone`) are probed and opened via the Tauri `permissions_guide` (`desktop/src-tauri/src/computer_safety/permissions_guide.rs`) rather than gated inside `orbyn-core`.
 - **Desktop safety & human-takeover controls:**
+  - Pause disables Computer Use in the service before the bar confirms takeover. Resume restores the prior mode. Stop takes priority over pending changes.
+  - Windows checks the foreground window handle before typing or pasting. Windows and macOS refuse paste when clipboard formats cannot be restored safely. Guide tools report unavailable until the shell can acknowledge drawing.
   - Click-through `DesktopDrawingOverlay` (`desktop/src-tauri/src/computer_overlay/mod.rs`) highlights active automation boundaries without stealing focus or pointer input.
   - `ComputerSafety` (`desktop/src-tauri/src/computer_safety/mod.rs`) and `PhysicalInputMonitorState` (`desktop/src-tauri/src/computer_safety/state.rs`) detect physical mouse or keyboard input from the person and immediately pause/abort automation for human takeover.
   - `HeldInputRelease` (`desktop/src-tauri/src/computer_safety/held_keys.rs`) guarantees any synthesized modifier keys or mouse buttons are released on pause, cancel, or crash recovery.

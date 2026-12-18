@@ -32,6 +32,7 @@ export function ComputerControlBar({
     mode,
     config,
     pausedByHuman,
+    resumeMode,
     pauseReason,
     previewThumbnailUrl,
     busy,
@@ -86,7 +87,7 @@ export function ComputerControlBar({
           <button
             type="button"
             className="cc-control-btn cc-control-btn-primary"
-            disabled={busy}
+            disabled={busy || resumeMode === "off"}
             onClick={() => void resume()}
           >
             Resume
@@ -104,7 +105,6 @@ export function ComputerControlBar({
         <button
           type="button"
           className="cc-control-btn cc-control-btn-stop"
-          disabled={busy}
           onClick={() => void stopPanic()}
         >
           Stop (Esc×2)

@@ -45,6 +45,7 @@ export interface ComputerControlState {
   mode: ComputerMode;
   config: ComputerUseConfig;
   pausedByHuman: boolean;
+  resumeMode: ComputerMode;
   pauseReason: string | null;
   previewThumbnailUrl: string | null;
   busy: boolean;
@@ -57,12 +58,10 @@ export interface ComputerControlState {
   }): void;
   applyOverlayMode(mode: ComputerMode): void;
   applyOverlayCommand(payload: unknown): void;
-  handlePausedByHuman(message?: string | null): void;
   handleInterrupted(): void;
-  handleAborted(): void;
-  pause(): Promise<void>;
+  pause(reason?: string): Promise<void>;
   resume(): Promise<void>;
-  stopPanic(): Promise<void>;
+  stopPanic(fromShell?: boolean): Promise<void>;
   reset(): void;
 }
 
@@ -185,7 +184,25 @@ function listenComputerEvent(
   };
 }
 
+async function disableControl(config: ComputerUseConfig): Promise<ComputerUseConfig> {
+  const saved = await api.updateComputerConfig({ ...config, enabled: false, mode: "off" });
+  if (saved.enabled || saved.mode !== "off") throw new Error("Computer control is still enabled.");
+  return saved;
+}
+
 let mutationSeq = 0;
+// A physical takeover can arrive while the resume request is in flight.
+// Serialize disabling writes behind it, with an abort taking precedence.
+let pendingTakeover: { stop: boolean; reason?: string } | null = null;
+
+async function finishControlChange(stopping = false): Promise<void> {
+  const next = pendingTakeover;
+  pendingTakeover = null;
+  useComputerControlStore.setState({ busy: false });
+  if (stopping && !useComputerControlStore.getState().error) return;
+  if (next?.stop) await useComputerControlStore.getState().stopPanic(true);
+  else if (next) await useComputerControlStore.getState().pause(next.reason);
+}
 
 export const useComputerControlStore = create<ComputerControlState>((set, get) => ({
   visible: false,
@@ -194,6 +211,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
   mode: "off",
   config: { ...DEFAULT_CONFIG },
   pausedByHuman: false,
+  resumeMode: "off",
   pauseReason: null,
   previewThumbnailUrl: null,
   busy: false,
@@ -210,7 +228,9 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       return {
         config,
         mode,
-        visible: computeVisible(config, state.pausedByHuman, state.activeAppName),
+        pausedByHuman: !config.enabled && state.pausedByHuman,
+        resumeMode: config.enabled ? "off" : state.resumeMode,
+        visible: computeVisible(config, !config.enabled && state.pausedByHuman, state.activeAppName),
       };
     });
   },
@@ -238,7 +258,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
     mutationSeq += 1;
     set((state) => ({
       mode,
-      config: state.config.enabled ? { ...state.config, mode } : state.config,
+      // Overlay events are display hints, never authorization to resume a stronger mode.
       visible: computeVisible(
         state.config.enabled ? { ...state.config, mode } : state.config,
         state.pausedByHuman,
@@ -280,16 +300,6 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
     });
   },
 
-  handlePausedByHuman(message) {
-    mutationSeq += 1;
-    const trimmed = readOptionalString(message);
-    set({
-      pausedByHuman: true,
-      pauseReason: trimmed ?? DEFAULT_PAUSE_REASON,
-      visible: true,
-    });
-  },
-
   handleInterrupted() {
     mutationSeq += 1;
     set((state) => ({
@@ -297,88 +307,113 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
     }));
   },
 
-  handleAborted() {
-    mutationSeq += 1;
-    set((state) => ({
-      config: { ...state.config, enabled: false, mode: "off" },
-      mode: "off",
-      pausedByHuman: false,
-      pauseReason: null,
-      activeAppName: null,
-      activeAppId: null,
-      previewThumbnailUrl: null,
-      error: null,
-      visible: false,
-    }));
-  },
-
-  async pause() {
-    if (get().busy) return;
+  async pause(reason = "Paused by user") {
+    const { busy, config, pausedByHuman } = get();
+    if (busy) {
+      pendingTakeover ??= { stop: false, reason };
+      return;
+    }
+    if (pausedByHuman) return;
     mutationSeq += 1;
     set({ busy: true, error: null });
-    await Promise.allSettled([
-      invokeBridge("computer_safety_stop"),
-      invokeBridge("computer_overlay_clear"),
-    ]);
-    set((state) => ({
-      busy: false,
-      pausedByHuman: true,
-      pauseReason: state.pauseReason ?? "Paused by user",
-      visible: true,
-    }));
+    try {
+      // The gateway checks this setting again after approval. Local hooks alone
+      // cannot prevent execution. A restart during a pause must leave it off.
+      const saved = await disableControl(config);
+      set({
+        config: saved,
+        resumeMode: config.mode,
+        pausedByHuman: true,
+        pauseReason: reason,
+        visible: true,
+      });
+      await Promise.allSettled([invokeBridge("computer_safety_stop"), invokeBridge("computer_overlay_clear")]);
+    } catch (failure) {
+      set({ error: toFailure(failure).message, visible: true });
+    } finally {
+      await finishControlChange();
+    }
   },
 
   async resume() {
-    if (get().busy) return;
+    const { busy, config, pausedByHuman, resumeMode } = get();
+    if (busy || !pausedByHuman || resumeMode === "off") return;
     mutationSeq += 1;
     set({ busy: true, error: null });
-    await invokeBridge("computer_safety_start", {});
-    set((state) => ({
-      busy: false,
-      pausedByHuman: false,
-      pauseReason: null,
-      visible: computeVisible(state.config, false, state.activeAppName),
-    }));
-  },
-
-  async stopPanic() {
-    if (get().busy) return;
-    mutationSeq += 1;
-    const current = get().config;
-    set({ busy: true, error: null });
-
-    await Promise.allSettled([
-      invokeBridge("computer_safety_panic_stop"),
-      invokeBridge("computer_overlay_clear"),
-    ]);
-
-    let nextError: string | null = null;
+    let attemptedEnable = false;
     try {
-      await api.updateComputerConfig({
-        enabled: false,
-        mode: "off",
-        pointer_pause: current.pointer_pause,
-        double_esc_abort: current.double_esc_abort,
+      const shell = getBridge();
+      if (shell?.invoke) await shell.invoke("computer_safety_start", {});
+      if (pendingTakeover) {
+        void invokeBridge("computer_safety_stop");
+        return;
+      }
+      attemptedEnable = true;
+      const saved = await api.updateComputerConfig({ ...config, enabled: true, mode: resumeMode });
+      if (!saved.enabled || saved.mode !== resumeMode) throw new Error("Computer control could not resume.");
+      set({
+        config: saved,
+        mode: saved.mode,
+        pausedByHuman: false,
+        resumeMode: "off",
+        pauseReason: null,
+        visible: true,
       });
     } catch (failure) {
-      nextError = toFailure(failure).message;
+      if (attemptedEnable) {
+        // The service may have committed the enable before its response was lost.
+        try {
+          const saved = await disableControl(config);
+          set({ config: saved, pausedByHuman: true });
+          void invokeBridge("computer_safety_stop");
+        } catch {
+          set({
+            pausedByHuman: false,
+            resumeMode: "off",
+            visible: true,
+            error: "Computer control state is unknown. Press Stop to retry.",
+          });
+          return;
+        }
+      }
+      set({ error: toFailure(failure).message });
+    } finally {
+      await finishControlChange();
     }
+  },
 
-    set((state) => ({
-      busy: false,
-      error: nextError,
-      config: { ...state.config, enabled: false, mode: "off" },
-      mode: "off",
-      pausedByHuman: false,
-      pauseReason: null,
-      activeAppName: null,
-      activeAppId: null,
-      previewThumbnailUrl: null,
-      visible: false,
-    }));
+  async stopPanic(fromShell = false) {
+    // Release native input immediately, even when a service write stalls or fails.
+    if (!fromShell) void invokeBridge("computer_safety_panic_stop");
+    void invokeBridge("computer_overlay_clear");
+    if (get().busy) {
+      pendingTakeover = { stop: true };
+      return;
+    }
+    mutationSeq += 1;
+    set({ busy: true, error: null });
+    try {
+      const saved = await disableControl(get().config);
+      set({
+        config: saved,
+        mode: "off",
+        pausedByHuman: false,
+        resumeMode: "off",
+        pauseReason: null,
+        activeAppName: null,
+        activeAppId: null,
+        previewThumbnailUrl: null,
+        visible: false,
+      });
+    } catch (failure) {
+      set({ error: toFailure(failure).message, visible: true });
+    } finally {
+      await finishControlChange(true);
+    }
   },
 
   reset() {
+    pendingTakeover = null;
     mutationSeq += 1;
     set({
       visible: false,
@@ -387,6 +422,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       mode: "off",
       config: { ...DEFAULT_CONFIG },
       pausedByHuman: false,
+      resumeMode: "off",
       pauseReason: null,
       previewThumbnailUrl: null,
       busy: false,
@@ -507,7 +543,7 @@ export function useComputerControl(options: UseComputerControlOptions = {}): Com
 
     const unlistenPaused = listenComputerEvent(COMPUTER_PAUSED_EVENT, (payload) => {
       const msg = isRecord(payload) ? readOptionalString(payload.message) : null;
-      store.handlePausedByHuman(msg);
+      void store.pause(msg ?? DEFAULT_PAUSE_REASON);
     });
 
     const unlistenInterrupted = listenComputerEvent(COMPUTER_INTERRUPTED_EVENT, () => {
@@ -515,7 +551,7 @@ export function useComputerControl(options: UseComputerControlOptions = {}): Com
     });
 
     const unlistenAborted = listenComputerEvent(COMPUTER_ABORTED_EVENT, () => {
-      store.handleAborted();
+      void store.stopPanic(true);
     });
 
     return () => {

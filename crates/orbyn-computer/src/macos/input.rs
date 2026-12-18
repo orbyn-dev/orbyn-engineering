@@ -426,11 +426,50 @@ pub fn safe_paste(
         let pasteboard = NSPasteboard::generalPasteboard();
         // SAFETY: `NSPasteboardTypeString` is a static Cocoa constant string.
         let string_type = unsafe { NSPasteboardTypeString };
+        let initial_count = pasteboard.changeCount();
         let previous = pasteboard.stringForType(string_type).map(|s| s.to_string());
+        if options.restore_clipboard {
+            // SAFETY: NSPasteboard's types and pasteboardItems selectors return
+            // autoreleased arrays, inspected synchronously inside this pool.
+            let (formats, items): (usize, usize) = unsafe {
+                let types: *mut objc2::runtime::AnyObject = msg_send![&*pasteboard, types];
+                let entries: *mut objc2::runtime::AnyObject =
+                    msg_send![&*pasteboard, pasteboardItems];
+                (
+                    if types.is_null() {
+                        0
+                    } else {
+                        msg_send![types, count]
+                    },
+                    if entries.is_null() {
+                        0
+                    } else {
+                        msg_send![entries, count]
+                    },
+                )
+            };
+            let expected = usize::from(previous.is_some());
+            if formats != expected || items != expected || pasteboard.changeCount() != initial_count
+            {
+                return Err(ComputerError::ClipboardError(
+                    "Cannot safely restore this clipboard. Paste cancelled.".into(),
+                ));
+            }
+        }
 
-        pasteboard.clearContents();
+        let restore = || {
+            pasteboard.clearContents();
+            match &previous {
+                Some(prev) => pasteboard.setString_forType(&NSString::from_str(prev), string_type),
+                None => true,
+            }
+        };
+        let cleared = pasteboard.clearContents();
         let ns_text = NSString::from_str(text);
         if !pasteboard.setString_forType(&ns_text, string_type) {
+            if options.restore_clipboard && pasteboard.changeCount() == cleared {
+                restore();
+            }
             return Err(ComputerError::ClipboardError(
                 "failed to write string to NSPasteboard".to_string(),
             ));
@@ -439,8 +478,14 @@ pub fn safe_paste(
 
         let before_value = read_focused_element_value(window.pid);
 
-        post_key_event(KEYCODE_V, true, K_CG_EVENT_FLAG_MASK_COMMAND)?;
-        post_key_event(KEYCODE_V, false, K_CG_EVENT_FLAG_MASK_COMMAND)?;
+        let dispatch = post_key_event(KEYCODE_V, true, K_CG_EVENT_FLAG_MASK_COMMAND)
+            .and_then(|()| post_key_event(KEYCODE_V, false, K_CG_EVENT_FLAG_MASK_COMMAND));
+        if let Err(error) = dispatch {
+            if options.restore_clipboard && pasteboard.changeCount() == written_count {
+                restore();
+            }
+            return Err(error);
+        }
 
         let deadline = Instant::now() + Duration::from_millis(options.paste_read_timeout_ms);
         let mut consumed = false;
@@ -473,13 +518,7 @@ pub fn safe_paste(
         }
 
         let restored = if options.restore_clipboard && pasteboard.changeCount() == written_count {
-            pasteboard.clearContents();
-            if let Some(prev) = previous {
-                let ns_prev = NSString::from_str(&prev);
-                pasteboard.setString_forType(&ns_prev, string_type)
-            } else {
-                true
-            }
+            restore()
         } else {
             false
         };

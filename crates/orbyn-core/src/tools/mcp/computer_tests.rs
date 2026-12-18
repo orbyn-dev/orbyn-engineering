@@ -288,7 +288,7 @@ async fn off_exposes_zero_computer_tools_and_rejects_calls() {
 }
 
 #[tokio::test]
-async fn guide_only_allows_observe_annotate_stop_and_blocks_mutating_tools() {
+async fn guide_only_allows_observe_reports_unavailable_overlay_and_blocks_mutating_tools() {
     let w = world();
     set_mode(&w, ComputerMode::GuideOnly);
 
@@ -373,15 +373,14 @@ async fn guide_only_allows_observe_annotate_stop_and_blocks_mutating_tools() {
         json!({ "kind": "arrow", "from": { "x": 5.0, "y": 5.0 }, "to": { "x": 50.0, "y": 50.0 } }),
         json!({ "kind": "landmarks", "items": [{ "id": 1, "rect": { "x": 10.0, "y": 20.0, "width": 100.0, "height": 40.0 }, "label": "Submit" }] }),
     ] {
-        let res = parse_tool_payload(
-            &call_tool(&w, "computer_annotate", json!({ "command": cmd })).await,
-        );
-        assert_eq!(res["data"]["overlay"], true);
+        let res = call_tool(&w, "computer_annotate", json!({ "command": cmd })).await;
+        assert_eq!(res["result"]["isError"], true, "{res}");
     }
 
-    let stop = parse_tool_payload(&call_tool(&w, "computer_stop", json!({})).await);
-    assert_eq!(stop["data"]["stopped"], true);
-    assert_eq!(stop["data"]["command"]["kind"], "clear");
+    for tool in ["computer_stop", "computer_clear_overlay"] {
+        let res = call_tool(&w, tool, json!({})).await;
+        assert_eq!(res["result"]["isError"], true, "{res}");
+    }
 }
 
 #[tokio::test]

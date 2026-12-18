@@ -3,14 +3,8 @@
 use std::mem::size_of;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
-use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
-    SetClipboardData,
-};
-use windows_sys::Win32::System::Memory::{
-    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
-};
+mod clipboard;
+
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
@@ -23,8 +17,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_TAB, VK_UP, VK_V,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, IsIconic, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SW_RESTORE, SetForegroundWindow, ShowWindow, WHEEL_DELTA,
+    GetForegroundWindow, GetSystemMetrics, IsIconic, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE, SetForegroundWindow, ShowWindow, WHEEL_DELTA,
 };
 
 use crate::normalize::denormalize_point;
@@ -36,7 +30,6 @@ use crate::types::{
 use super::apps::hwnd_from_u64;
 use super::uia;
 
-const CF_UNICODETEXT: u32 = 13;
 const PASTE_POLL_INTERVAL_MS: u64 = 25;
 
 const ABS_VIRTUAL: MOUSE_EVENT_FLAGS = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
@@ -120,7 +113,7 @@ pub(crate) fn perform_pointer(
     }
 }
 
-pub(crate) fn perform_key(action: &KeyAction) -> Result<(), ComputerError> {
+pub(crate) fn perform_key(window: &NativeWindow, action: &KeyAction) -> Result<(), ComputerError> {
     match action {
         KeyAction::Press { key, modifiers } => {
             let vk = key_name_to_vk(key)?;
@@ -134,7 +127,7 @@ pub(crate) fn perform_key(action: &KeyAction) -> Result<(), ComputerError> {
             for &m in mod_vks.iter().rev() {
                 inputs.push(vk_input(m, KEYEVENTF_KEYUP));
             }
-            send_inputs(&inputs)
+            send_to_foreground(window, &inputs)
         }
         KeyAction::Down { key, modifiers } => {
             let vk = key_name_to_vk(key)?;
@@ -143,7 +136,7 @@ pub(crate) fn perform_key(action: &KeyAction) -> Result<(), ComputerError> {
                 inputs.push(vk_input(modifier_to_vk(m), 0));
             }
             inputs.push(vk_input(vk, 0));
-            send_inputs(&inputs)
+            send_to_foreground(window, &inputs)
         }
         KeyAction::Up { key, modifiers } => {
             let vk = key_name_to_vk(key)?;
@@ -152,7 +145,7 @@ pub(crate) fn perform_key(action: &KeyAction) -> Result<(), ComputerError> {
             for &m in modifiers.iter().rev() {
                 inputs.push(vk_input(modifier_to_vk(m), KEYEVENTF_KEYUP));
             }
-            send_inputs(&inputs)
+            send_to_foreground(window, &inputs)
         }
         KeyAction::TypeText { text } => {
             if text.is_empty() {
@@ -164,7 +157,7 @@ pub(crate) fn perform_key(action: &KeyAction) -> Result<(), ComputerError> {
                 inputs.push(unicode_input(unit, KEYEVENTF_UNICODE));
                 inputs.push(unicode_input(unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
             }
-            send_inputs(&inputs)
+            send_to_foreground(window, &inputs)
         }
     }
 }
@@ -179,8 +172,32 @@ pub(crate) fn activate_window(window: &NativeWindow) -> Result<(), ComputerError
         }
     }
     // SAFETY: `hwnd` is a validated live window handle.
-    let _ = unsafe { SetForegroundWindow(hwnd) };
-    Ok(())
+    let activated = unsafe { SetForegroundWindow(hwnd) } != 0;
+    check_foreground(hwnd, activated)
+}
+
+fn check_foreground(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    activated: bool,
+) -> Result<(), ComputerError> {
+    // SAFETY: GetForegroundWindow takes no arguments and returns a borrowed handle.
+    let current = unsafe { GetForegroundWindow() };
+    verify_focus(activated, current == hwnd)
+}
+
+fn verify_focus(activated: bool, target_is_foreground: bool) -> Result<(), ComputerError> {
+    if activated && target_is_foreground {
+        Ok(())
+    } else {
+        Err(ComputerError::PlatformError(
+            "The selected window does not have keyboard focus.".into(),
+        ))
+    }
+}
+
+fn send_to_foreground(window: &NativeWindow, inputs: &[INPUT]) -> Result<(), ComputerError> {
+    check_foreground(hwnd_from_u64(window.id)?, true)?;
+    send_inputs(inputs)
 }
 
 pub(crate) fn safe_paste(
@@ -191,18 +208,18 @@ pub(crate) fn safe_paste(
     activate_window(window)?;
 
     let before_value = uia::focused_element_value();
-    let previous_clipboard = read_clipboard_text()?;
-
-    write_clipboard_text(text)?;
-    // SAFETY: `GetClipboardSequenceNumber` takes no arguments and returns the monotonic counter.
-    let written_seq = unsafe { GetClipboardSequenceNumber() };
-
-    send_inputs(&[
-        vk_input(VK_CONTROL, 0),
-        vk_input(VK_V, 0),
-        vk_input(VK_V, KEYEVENTF_KEYUP),
-        vk_input(VK_CONTROL, KEYEVENTF_KEYUP),
-    ])?;
+    let mut clipboard = clipboard::PasteClipboard::write(text, options.restore_clipboard, || {
+        check_foreground(hwnd_from_u64(window.id)?, true)
+    })?;
+    send_to_foreground(
+        window,
+        &[
+            vk_input(VK_CONTROL, 0),
+            vk_input(VK_V, 0),
+            vk_input(VK_V, KEYEVENTF_KEYUP),
+            vk_input(VK_CONTROL, KEYEVENTF_KEYUP),
+        ],
+    )?;
 
     let deadline = Instant::now() + Duration::from_millis(options.paste_read_timeout_ms);
     let mut consumed = false;
@@ -220,18 +237,7 @@ pub(crate) fn safe_paste(
         std::thread::sleep(remaining.min(Duration::from_millis(PASTE_POLL_INTERVAL_MS)));
     }
 
-    let mut restored = false;
-    if options.restore_clipboard {
-        // SAFETY: `GetClipboardSequenceNumber` takes no arguments and checks clipboard ownership.
-        let current_seq = unsafe { GetClipboardSequenceNumber() };
-        if current_seq == written_seq {
-            let restore_res = match previous_clipboard {
-                Some(ref prev) => write_clipboard_text(prev),
-                None => clear_clipboard(),
-            };
-            restored = restore_res.is_ok();
-        }
-    }
+    let restored = clipboard.restore()?;
 
     if consumed {
         Ok(PasteResult::Consumed { restored })
@@ -418,123 +424,15 @@ fn key_name_to_vk(key: &str) -> Result<VIRTUAL_KEY, ComputerError> {
     )))
 }
 
-struct ClipboardGuard;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl ClipboardGuard {
-    fn open() -> Result<Self, ComputerError> {
-        // SAFETY: Opening the clipboard with a null owner handle is valid for read/write
-        // operations; `CloseClipboard` is guaranteed on drop.
-        if unsafe { OpenClipboard(std::ptr::null_mut()) } == 0 {
-            return Err(ComputerError::ClipboardError(
-                "OpenClipboard failed".to_string(),
-            ));
-        }
-        Ok(Self)
+    #[test]
+    fn keyboard_input_requires_both_activation_and_current_focus() {
+        assert!(verify_focus(false, false).is_err());
+        assert!(verify_focus(false, true).is_err());
+        assert!(verify_focus(true, false).is_err());
+        assert!(verify_focus(true, true).is_ok());
     }
-}
-
-impl Drop for ClipboardGuard {
-    fn drop(&mut self) {
-        // SAFETY: Matches the successful `OpenClipboard` call above.
-        unsafe {
-            CloseClipboard();
-        }
-    }
-}
-
-fn read_clipboard_text() -> Result<Option<String>, ComputerError> {
-    let _clip = ClipboardGuard::open()?;
-    // SAFETY: Clipboard is open on the current thread; returned handle is owned by the system.
-    let handle = unsafe { GetClipboardData(CF_UNICODETEXT) };
-    if handle.is_null() {
-        return Ok(None);
-    }
-    let hglobal = handle as HGLOBAL;
-    // SAFETY: `hglobal` is a valid clipboard global memory handle while the clipboard is open.
-    let byte_size = unsafe { GlobalSize(hglobal) };
-    if byte_size < 2 {
-        return Ok(None);
-    }
-    // SAFETY: Locks `hglobal` for read access; paired with `GlobalUnlock` before closing clipboard.
-    let ptr = unsafe { GlobalLock(hglobal) };
-    if ptr.is_null() {
-        return Ok(None);
-    }
-    let max_units = byte_size / 2;
-    // SAFETY: `ptr` points to `byte_size` readable bytes (`max_units` UTF-16 code units).
-    let slice = unsafe { std::slice::from_raw_parts(ptr.cast::<u16>(), max_units) };
-    let nul_pos = slice.iter().position(|&u| u == 0).unwrap_or(slice.len());
-    let text = String::from_utf16_lossy(&slice[..nul_pos]);
-    // SAFETY: Unlocks the handle locked by `GlobalLock` above.
-    unsafe {
-        GlobalUnlock(hglobal);
-    }
-    Ok(Some(text))
-}
-
-fn write_clipboard_text(text: &str) -> Result<(), ComputerError> {
-    let _clip = ClipboardGuard::open()?;
-    // SAFETY: Clipboard is open; `EmptyClipboard` clears existing formats before setting text.
-    if unsafe { EmptyClipboard() } == 0 {
-        return Err(ComputerError::ClipboardError(
-            "EmptyClipboard failed".to_string(),
-        ));
-    }
-
-    let mut wide: Vec<u16> = text.encode_utf16().collect();
-    wide.push(0);
-    let byte_len = wide
-        .len()
-        .checked_mul(size_of::<u16>())
-        .ok_or_else(|| ComputerError::ClipboardError("clipboard text size overflow".to_string()))?;
-
-    // SAFETY: Allocates moveable global memory of `byte_len` bytes for `SetClipboardData`.
-    let hglobal = unsafe { GlobalAlloc(GMEM_MOVEABLE, byte_len) };
-    if hglobal.is_null() {
-        return Err(ComputerError::ClipboardError(
-            "GlobalAlloc failed".to_string(),
-        ));
-    }
-
-    // SAFETY: Locks newly allocated `hglobal` to copy UTF-16 data.
-    let ptr = unsafe { GlobalLock(hglobal) };
-    if ptr.is_null() {
-        // SAFETY: `hglobal` was not transferred to the clipboard, so we must free it.
-        unsafe {
-            GlobalFree(hglobal);
-        }
-        return Err(ComputerError::ClipboardError(
-            "GlobalLock failed".to_string(),
-        ));
-    }
-    // SAFETY: `ptr` points to `byte_len` writable bytes matching `wide.len()` u16 units.
-    unsafe {
-        std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr.cast::<u16>(), wide.len());
-        GlobalUnlock(hglobal);
-    }
-
-    // SAFETY: Transfers ownership of `hglobal` to the clipboard on success.
-    let res = unsafe { SetClipboardData(CF_UNICODETEXT, hglobal as HANDLE) };
-    if res.is_null() {
-        // SAFETY: `SetClipboardData` failed, so ownership remains with us and we free `hglobal`.
-        unsafe {
-            GlobalFree(hglobal);
-        }
-        return Err(ComputerError::ClipboardError(
-            "SetClipboardData failed".to_string(),
-        ));
-    }
-
-    Ok(())
-}
-
-fn clear_clipboard() -> Result<(), ComputerError> {
-    let _clip = ClipboardGuard::open()?;
-    // SAFETY: Clipboard is open on the current thread.
-    if unsafe { EmptyClipboard() } == 0 {
-        return Err(ComputerError::ClipboardError(
-            "EmptyClipboard failed".to_string(),
-        ));
-    }
-    Ok(())
 }
