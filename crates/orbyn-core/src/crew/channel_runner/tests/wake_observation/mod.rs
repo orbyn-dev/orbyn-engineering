@@ -251,6 +251,29 @@ fn goal_with(
     .unwrap()
 }
 
+fn idle_goal() -> CrewGoal {
+    serde_json::from_value(json!({
+        "id": "goal-observation-idle",
+        "state": "active",
+        "baseline_head": "",
+        "checks": [],
+        "created_at": "2026-12-18T00:00:00Z",
+        "updated_at": "2026-12-18T00:00:01Z",
+        "plan": {
+            "objective": "ship the observation",
+            "acceptance": "checks pass",
+            "delivery": "patch",
+            "steps": [
+                {"id": "work-1", "title": "Work", "kind": "work", "depends_on": []},
+                {"id": "verify", "title": "Verify", "kind": "check", "depends_on": ["work-1"]},
+                {"id": "review", "title": "Review", "kind": "review", "depends_on": ["work-1"]}
+            ]
+        },
+        "attempts": []
+    }))
+    .unwrap()
+}
+
 fn ci_wait_attempt() -> Value {
     json!({
         "task_id": "deliver-1",

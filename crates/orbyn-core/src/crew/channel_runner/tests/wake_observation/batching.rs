@@ -277,11 +277,7 @@ async fn real_idle_goal_wake_is_observed_once_and_keeps_reminder_behavior() {
         }),
     );
     let (project_id, thread_id) = setup(&dir, &core).await;
-    insert_goal(
-        &core,
-        &thread_id,
-        goal_with(Vec::new(), Vec::new(), "", "patch"),
-    );
+    insert_goal(&core, &thread_id, idle_goal());
     core.check_idle_goal(&thread_id, 20);
     wait_for_wake_runs(&core, &starts, 1, &thread_id).await;
     let snapshot = core.wake_observation_snapshot(&project_id);
