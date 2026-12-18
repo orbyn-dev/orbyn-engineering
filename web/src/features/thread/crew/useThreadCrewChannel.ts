@@ -18,6 +18,10 @@ export interface ThreadCrewChannel {
   handoff?: LiveHandoff;
   bots: DelegatedBotSummary[];
   goal?: ThreadBotsResponse["goal"];
+  /** P0 A read projection for this thread's project; null when the project read failed. */
+  policy?: ThreadBotsResponse["policy"];
+  /** P0 A goal state/codes; null when no goal status was read. */
+  goalStatus?: ThreadBotsResponse["goal_status"];
   channelState: ThreadChannelState;
   selectedBotId: string | null;
   setSelectedBotId: (botId: string | null) => void;
@@ -171,6 +175,7 @@ export function useThreadCrewChannel(
   const stopBot = useCallback(
     async (botId: string): Promise<ThreadBotsResponse> => {
       const res = await stopThreadBot(threadId, botId);
+      setGoalSnapshot(res);
       applyBots(res.bots, res.state);
       return res;
     },
@@ -179,6 +184,7 @@ export function useThreadCrewChannel(
 
   const stopAll = useCallback(async (): Promise<ThreadBotsResponse> => {
     const res = await stopAllThreadBots(threadId);
+    setGoalSnapshot(res);
     applyBots(res.bots, res.state);
     return res;
   }, [threadId, applyBots]);
@@ -192,6 +198,8 @@ export function useThreadCrewChannel(
     bots,
     handoff: enabled && handoff?.threadId === threadId ? handoff : undefined,
     goal: enabled && goalSnapshot?.thread_id === threadId ? goalSnapshot.goal : null,
+    policy: enabled && goalSnapshot?.thread_id === threadId ? goalSnapshot.policy ?? null : null,
+    goalStatus: enabled && goalSnapshot?.thread_id === threadId ? goalSnapshot.goal_status ?? null : null,
     channelState,
     selectedBotId,
     setSelectedBotId,

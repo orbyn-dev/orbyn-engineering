@@ -1,0 +1,183 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
+import { PROJECTION_NOTE } from "../continuityCopy";
+import { RunStateCard, type WorkerRunRead } from "../RunStateCard";
+import { StopTaskDialog, type StopRequest } from "../StopTaskDialog";
+
+const finite = (over: Partial<CrewPolicyRead> = {}): CrewPolicyRead => ({
+  saved_policy: { mode: "finite", version: 1 },
+  effective_policy: { mode: "finite", version: 1 },
+  fallback: false,
+  turn_budget: 20,
+  chief_wake_ceiling: 4,
+  ...over,
+});
+
+const pausedWorker = (over: Partial<WorkerRunRead> = {}): WorkerRunRead => ({
+  bot_id: "bot-builder",
+  bot_name: "Builder",
+  worker_thread_id: "wt-builder",
+  task_id: "task-1",
+  status_label: "Paused",
+  turns_used: 20,
+  stop_code: "turn_budget",
+  policy: finite(),
+  plan: [{ text: "Add the focus trap to the settings dialog", status: "in_progress" }],
+  progress: { summary: "12 of 20 audit rows written", at: "2026-12-14T11:56:00Z" },
+  context_percent: 51,
+  cumulative_tokens: BigInt(5_800_000),
+  last_activity_at: "2026-12-14T10:43:00Z",
+  ...over,
+});
+
+describe("Order 5 S2 run state card", () => {
+  it("shows the turn-budget paused card with reviewed copy, readings and no Verify claim", () => {
+    const onContinue = vi.fn();
+    const onStop = vi.fn();
+    const onReview = vi.fn();
+    render(<RunStateCard policy={finite()} workers={[pausedWorker()]} goalState="active" onContinue={onContinue} onStop={onStop} onReviewChanges={onReview} />);
+    const card = screen.getByRole("status", { name: "Task paused at turn budget" });
+    expect(card).toHaveAttribute("data-run-state", "turn-limit-paused");
+    expect(card).toHaveAttribute("data-execution-policy", "finite");
+    expect(card).toHaveTextContent("Paused");
+    expect(card).toHaveTextContent("Stopped · turn budget");
+    expect(card).toHaveTextContent("Finite · 20 turns");
+    expect(card).toHaveTextContent("Builder reached the 20-turn budget for this task.");
+    expect(card).toHaveTextContent("Add the focus trap to the settings dialog");
+    expect(card).toHaveTextContent("12 of 20 audit rows written · recorded");
+    expect(card).toHaveTextContent("20 of 20");
+    expect(card).toHaveTextContent("effective window (turns_used + step_count − 1); pauses at step 21");
+    expect(card).toHaveTextContent("5,800,000 tokens");
+    expect(card).toHaveTextContent("worker session · never parent total");
+    expect(card).toHaveTextContent("51%");
+    expect(card).toHaveTextContent("No silent re-run. The goal stays Active.");
+    expect(card).toHaveTextContent("The saved turn limit (20 turns) is preserved.");
+    expect(card).toHaveTextContent("Continue Builder resets this task’s turn window (turns_used) and gives another 20-turn window explicitly. If it hits the budget again, it pauses for you.");
+    expect(card).toHaveTextContent(PROJECTION_NOTE);
+    expect(screen.queryByText(/Verified on this device/i)).toBeNull();
+    expect(screen.queryByText(/Run proof: Verified/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue Builder" }));
+    expect(onContinue).toHaveBeenCalledWith(expect.objectContaining({ bot_id: "bot-builder" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(onStop).toHaveBeenCalledWith(expect.objectContaining({ bot_id: "bot-builder" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+    expect(onReview).toHaveBeenCalled();
+  });
+
+  it("shows the Finite fallback alert and fallback paused card with saved policy version", () => {
+    const fallback = finite({ saved_policy: { mode: "finite", version: 2 }, fallback: true });
+    render(<RunStateCard policy={fallback} workers={[pausedWorker({ policy: fallback })]} goalState="active" />);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveAttribute("data-policy-fallback", "finite");
+    expect(alert).toHaveAttribute("data-saved-policy-version", "2");
+    expect(alert).toHaveTextContent("Running as Finite fallback");
+    expect(alert).toHaveTextContent("This build doesn’t recognize this project’s saved execution policy (version 2). The saved policy is kept. Update Orbyn to use it.");
+    expect(alert).toHaveTextContent("Saved policy version 2 is preserved; no control here rewrites it to Finite.");
+    expect(screen.getByRole("link", { name: "Open app updates" })).toHaveAttribute("href", expect.stringContaining("#/"));
+
+    const card = screen.getByRole("status", { name: "Task paused at turn budget while running as Finite fallback" });
+    expect(card).toHaveAttribute("data-run-state", "turn-limit-paused-fallback");
+    expect(card).toHaveAttribute("data-execution-policy", "finite-fallback");
+    expect(card).toHaveTextContent("Finite fallback · 20 turns");
+    expect(card).toHaveTextContent("Paused at the 20-turn budget while running as Finite fallback.");
+    expect(card).toHaveTextContent("Stop and Continue stay usable.");
+    expect(card).toHaveTextContent("no automatic replacement attempt is started; the saved policy stays version 2.");
+    expect(screen.queryByRole("button", { name: /rewrite.*Finite/i })).toBeNull();
+  });
+
+  it("shows the fallback alert alone while no worker is paused and never invents a run-limit card", () => {
+    const fallback = finite({ saved_policy: { mode: "finite", version: 2 }, fallback: true });
+    render(<RunStateCard policy={fallback} workers={[{ bot_name: "Builder", status_label: "Running" }]} goalState="active" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Running as Finite fallback");
+    expect(screen.queryByRole("status", { name: /Task paused at turn budget/ })).toBeNull();
+  });
+
+  it("renders nothing for unknown policy and non-budget stops; never fabricates a pause or 20 of 20", () => {
+    const { rerender } = render(<RunStateCard policy={null} workers={[{ bot_name: "Builder", stop_code: "stopped" }]} goalState="active" />);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    rerender(<RunStateCard policy={finite()} workers={[{ bot_name: "Builder", stop_code: "repeated_failure", turns_used: 20 }]} goalState="active" />);
+    expect(screen.queryByRole("status")).toBeNull();
+
+    // Missing turns_used stays Unknown, even at the budget, and no 20 of 20 denominator is invented.
+    rerender(<RunStateCard policy={finite()} workers={[pausedWorker({ turns_used: null, progress: null, plan: [], context_percent: null, cumulative_tokens: null, last_activity_at: null })]} goalState="active" />);
+    const card = screen.getByRole("status", { name: "Task paused at turn budget" });
+    expect(card).toHaveTextContent("Unknown");
+    expect(card).not.toHaveTextContent("20 of 20");
+    expect(card).not.toHaveTextContent("0%");
+    expect(card).not.toHaveTextContent("0 tokens");
+  });
+
+  it("does not claim the goal stays Active when the goal is paused or stopped", () => {
+    const fallback = finite({ saved_policy: { mode: "finite", version: 2 }, fallback: true });
+    render(<RunStateCard policy={fallback} workers={[pausedWorker({ policy: fallback })]} goalState="paused" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Running as Finite fallback");
+    expect(screen.queryByRole("status", { name: /Task paused at turn budget/ })).toBeNull();
+    expect(screen.queryByText(/goal stays Active/i)).toBeNull();
+  });
+
+  it("does not show the paused card for a still-running turn_budget_hit row", () => {
+    render(<RunStateCard policy={finite()} workers={[pausedWorker({ group: "running", status_label: "Running · turn budget hit" })]} goalState="active" />);
+    expect(screen.queryByRole("status", { name: /Task paused at turn budget/ })).toBeNull();
+  });
+
+  it("omits Continue when the worker is not eligible to resume", () => {
+    render(<RunStateCard policy={finite()} workers={[pausedWorker({ worker_thread_id: null, task_id: null, attempt_id: null })]} goalState="active" onContinue={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Continue Builder" })).toBeNull();
+  });
+});
+
+describe("Order 5 S2 stop confirmation", () => {
+  it("shows the reviewed dialog with Keep working focused, then runs only after Stop task", async () => {
+    const run = vi.fn(async () => undefined);
+    const onClose = vi.fn();
+    const request: StopRequest = { name: "Builder", run };
+    render(<StopTaskDialog request={request} onClose={onClose} />);
+    const dialog = screen.getByRole("dialog", { name: "Stop this task?" });
+    expect(dialog).toHaveTextContent("Stop ends the active run; recorded changes, checks and receipts are kept. Queued messages, if any, stay editable.");
+    expect(dialog).toHaveTextContent("Keep working is the focused/default action. Stop is always available; Escape or Cancel returns without stopping, and nothing is cancelled before you confirm.");
+    expect(screen.getByRole("button", { name: "Keep working" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Stop task" })).toBeVisible();
+    expect(run).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep working" }));
+    expect(run).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("Escape/Cancel closes without stopping; Stop task runs and closes", async () => {
+    const run = vi.fn(async () => undefined);
+    const onClose = vi.fn();
+    render(<StopTaskDialog request={{ run }} onClose={onClose} />);
+    const dialog = screen.getByRole("dialog", { name: "Stop this task?" });
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(run).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("confirms Stop task and closes after the stop resolves, showing an error without closing on failure", async () => {
+    const run = vi.fn(async () => undefined);
+    const onClose = vi.fn();
+    const { rerender } = render(<StopTaskDialog request={{ run }} onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: "Stop task" }));
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+    rerender(<StopTaskDialog request={null} onClose={onClose} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    const failing = vi.fn(async () => { throw new Error("Stop failed"); });
+    const close2 = vi.fn();
+    render(<StopTaskDialog request={{ run: failing }} onClose={close2} />);
+    fireEvent.click(screen.getByRole("button", { name: "Stop task" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.");
+    expect(close2).not.toHaveBeenCalled();
+  });
+
+  it("renders nothing without a pending request", () => {
+    const { container } = render(<StopTaskDialog request={null} onClose={() => {}} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});

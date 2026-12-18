@@ -1,5 +1,5 @@
 import { ShieldAlert } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Project } from "../../api/types";
 import { useLingering, useSettledAfter } from "../../lib/lingering";
@@ -36,6 +36,13 @@ import { ChiefPlanDock } from "./crew/todos/ChiefPlanDock";
 import { CrewQuoteContext, liveBotTarget, quoteToBotAction } from "./crew/direct/quoteContext";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
+import { StopTaskDialog, type StopRequest } from "./crew/continuity/StopTaskDialog";
+import { policyView } from "./crew/continuity/continuityCopy";
+import { markAllLiveHumanStops, markLiveHumanStop } from "./crew/continuity/liveStop";
+import { StoppedRunCard } from "./crew/continuity/StoppedRunCard";
+import type { WorkerRunRead } from "./crew/continuity/RunStateCard";
+import { postDirectBotMessage } from "./crew/session/sessionViewApi";
+import { newClientMessageId } from "./crew/direct/directModel";
 import { EarlierMessages } from "./earlier/EarlierMessages";
 import { FavoriteEditorShortcut } from "./header/OpenInEditor";
 import { ProjectActionShortcuts } from "./header/ProjectActionShortcuts";
@@ -114,6 +121,55 @@ export function ThreadView({ id }: { id: string }) {
   }, [stream]);
   const connection = useConnectionKind();
   const crewChannel = useThreadCrewChannel(id);
+  const { stopBot: stopCrewBot, stopAll: stopCrewAll, bots: crewBots, refresh: refreshCrewChannel } = crewChannel;
+  const [pendingStop, setPendingStop] = useState<StopRequest | null>(null);
+  // Pass 642: only a running Continuous policy asks before a human stop; Finite and unknown keep the
+  // existing direct stop, and a fallback Finite policy never claims Continuous.
+  const stopNeedsConfirm = policyView(crewChannel.policy).tone === "continuous";
+  const requestStopBot = useCallback(
+    (botId: string) => {
+      const run = () => stopCrewBot(botId).then((res) => { markLiveHumanStop(id, botId); return res; });
+      if (!stopNeedsConfirm) return run();
+      setPendingStop({ name: "delegated bot", run });
+    },
+    [id, stopNeedsConfirm, stopCrewBot],
+  );
+  const requestStopAll = useCallback(
+    () => {
+      const run = () => stopCrewAll().then((res) => {
+        markAllLiveHumanStops(id, crewBots.filter(isDelegatedBotLive).map((bot) => bot.bot_id));
+        return res;
+      });
+      if (!stopNeedsConfirm) return run();
+      setPendingStop({ name: "delegated bots", run });
+    },
+    [id, stopNeedsConfirm, stopCrewAll, crewBots],
+  );
+  // Continue is an explicit direct-bot action (same endpoint/copy as the bot pane's Continue); the
+  // run-state card never silently re-runs and only offers it for a worker with an eligible session.
+  const continueWorker = useCallback(
+    async (worker: WorkerRunRead) => {
+      const botId = worker.bot_id;
+      const projectId = thread?.project_id;
+      if (!botId || !worker.worker_thread_id || !projectId) return;
+      try {
+        const res = await postDirectBotMessage(id, botId, {
+          project_id: projectId,
+          client_message_id: newClientMessageId(),
+          text: "",
+          action: "continue",
+        });
+        if (res.message.status === "declined") {
+          useUi.getState().pushToast(res.message.reason ?? "Continue was declined.");
+        }
+        refreshCrewChannel();
+      } catch (failure) {
+        useUi.getState().pushToast("Couldn’t continue " + (worker.bot_name ?? "this worker") + ". Try again.");
+        void failure;
+      }
+    },
+    [id, thread?.project_id, refreshCrewChannel],
+  );
   const focusedBot = useBotSessionFocus((state) => state.focused);
   const botPanelTabs = useThreadBotPanelTabs({
     threadId: id,
@@ -121,7 +177,7 @@ export function ThreadView({ id }: { id: string }) {
     bots: crewChannel.bots,
     onRefreshThread: refreshThread,
     onRefreshBots: crewChannel.refresh,
-    onStopBot: crewChannel.stopBot,
+    onStopBot: requestStopBot,
   });
   const crewQuote = useMemo(() => {
     const chosenId = botPanelTabs.activeBotId ?? focusedBot?.id ?? null;
@@ -360,7 +416,11 @@ export function ThreadView({ id }: { id: string }) {
                       panelTriggerRef.current = "panel";
                       botPanelTabs.openBotTab(botId);
                     }}
-                    onStopAll={crewChannel.stopAll}
+                    onStopAll={requestStopAll}
+                    onStopBot={requestStopBot}
+                    onContinueBot={(worker) => void continueWorker(worker)}
+                    policy={crewChannel.policy}
+                    goalState={crewChannel.goal?.state ?? thread?.goal?.status ?? null}
                   />
                   <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
                   {!crewChannel.bots.some(isDelegatedBotLive) ? <RunStatusLine thread={thread} /> : null}
@@ -376,6 +436,14 @@ export function ThreadView({ id }: { id: string }) {
           {isContextNearlyFull(usage, false) ? <ContextFullBanner thread={thread} /> : <CompactingStep thread={thread} />}
           <TaskGateBar key={id} threadId={id} />
           <ServiceDownBanner />
+          {thread.last_run_state === "cancelled" && crewChannel.policy != null && !crewChannel.bots.some(isDelegatedBotLive) ? (
+            <StoppedRunCard
+              policy={crewChannel.policy}
+              targetName={crewChannel.bots[0]?.bot_name ?? "Builder"}
+              onReviewChanges={() => openPanelTab("diff")}
+              onViewChecks={() => openPanelTab("review")}
+            />
+          ) : null}
           <div className="composer-lane">
             <div ref={mover} className="composer-group">
               <div className="composer-stack">
@@ -442,7 +510,8 @@ export function ThreadView({ id }: { id: string }) {
           onToggleMaximize={() => setMaximized(!maximized)}
           onReturn={closePanel}
         />
-      ) : null}
-    </div>
+        ) : null}
+        <StopTaskDialog request={pendingStop} onClose={() => setPendingStop(null)} />
+      </div>
   );
 }
