@@ -317,7 +317,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(document.getElementById("crew-advanced")).not.toBeNull();
   });
 
-  it("shows only the 3 active Advanced controls and does not mount retired legacy doors", async () => {
+  it("shows the active Advanced controls at global scope, including read-only Sub-bot delegation, and does not mount retired legacy doors", async () => {
     const user = userEvent.setup();
     render(<CrewSettingsPage />);
 
@@ -326,7 +326,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(screen.getByRole("group", { name: "Max parallel bots" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Turn limit per task" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Clean up bot worktrees" })).toBeVisible();
-    expect(screen.queryByText("1 level (Chief of Staff only)")).toBeNull();
+    expect(screen.getByText("Sub-bot delegation")).toBeVisible(); expect(screen.getByText("1 level (Chief of Staff only)")).toBeVisible();
 
     expect(screen.queryByRole("region", { name: "Review capacity" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Escapes" })).toBeNull();

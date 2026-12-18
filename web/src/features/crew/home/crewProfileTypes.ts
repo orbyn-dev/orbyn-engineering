@@ -1,7 +1,8 @@
 import type { BotFaceStyle } from "../bot-faces";
+import type { CrewExecutionPolicy } from "../../../generated/CrewExecutionPolicy";
 import type { HomeBotRole as BotRole } from "./botRole";
 
-export type { BotFaceStyle };
+export type { BotFaceStyle, CrewExecutionPolicy };
 export type CrewEffort = "Default" | "Low" | "Medium" | "High" | "Extra high" | "Max";
 export type CrewThreadMode = "team" | "solo";
 export type BotAnimMode = "subtle" | "expressive" | "off";
@@ -33,6 +34,10 @@ export interface ProjectCrewProfile {
   staleReasons?: string[];
   defaultThreadMode?: CrewThreadMode | null;
   turnLimit?: number;
+  /** Saved project execution policy; absent/null is the legacy state, unknown versions/modes are preserved read-only. */
+  executionPolicy?: CrewExecutionPolicy | null;
+  /** Separate Chief wake ceiling; absent/null means legacy (resolved from the saved turn limit until saved). */
+  chiefWakeCeiling?: number | null;
   worktreeCleanup?: WorktreeCleanup;
 }
 

@@ -125,6 +125,9 @@ interface ConfirmProps {
   title: ReactNode;
   children: ReactNode;
   confirmLabel: string;
+  /** Cancel/dismiss label; defaults to Cancel. */
+  cancelLabel?: string;
+  cancelTone?: ButtonTone;
   tone?: ButtonTone;
   confirmDisabled?: boolean;
   /** `onConfirm` decides when to close, as a multi-step confirm does. */
@@ -141,6 +144,8 @@ export function ConfirmDialog({
   title,
   children,
   confirmLabel,
+  cancelLabel = "Cancel",
+  cancelTone = "secondary",
   tone = "primary",
   confirmDisabled,
   keepOpen,
@@ -171,8 +176,8 @@ export function ConfirmDialog({
       className={className}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy} data-dialog-focus={cancelFocus || undefined}>
-            Cancel
+          <Button tone={cancelTone} onClick={onClose} disabled={busy} data-dialog-focus={cancelFocus || undefined}>
+            {cancelLabel}
           </Button>
           <Button tone={tone} busy={busy} disabled={confirmDisabled} onClick={() => void confirm()}>
             {confirmLabel}

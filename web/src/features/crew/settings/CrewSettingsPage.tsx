@@ -12,7 +12,11 @@ import {
   isWriterBotRole,
   type CustomBotRole,
 } from "../home/botRole";
-import { buildCustomCrewRole, toWireProvider } from "../home/crewProfileCodec";
+import {
+  buildCustomCrewRole,
+  toWireProvider,
+} from "../home/crewProfileCodec";
+import { continuousExecutionPolicy, effectiveChiefWakeCeiling, finiteExecutionPolicy, projectPolicyView } from "../home/execution/crewExecutionPolicy";
 import { loadBotSelection, saveBotSelection } from "../home/selection/crewSelectionActions";
 import { selectionPreflightError } from "../home/selection/crewSelection";
 import { useCrewSelection } from "../home/selection/useCrewSelection";
@@ -34,6 +38,9 @@ import { DeviceNotifications } from "../notify/DeviceNotifications";
 import { CrewTemplateTable } from "./CrewTemplateTable";
 import {
   CrewAdvancedGroup,
+  CrewContinuousConfirm,
+  CrewExecutionPolicyCard,
+  CrewGlobalPolicyNote,
   CrewSaveFeedback,
   CrewSegmented,
   SettingLine,
@@ -41,6 +48,7 @@ import {
   WORKTREE_CLEANUP_OPTIONS,
 } from "./CrewSettingsControls";
 import "./crewSettings.css";
+import "./crewExecutionPolicy.css";
 
 export function CrewSettingsPage() {
   const scopeSelectId = useId();
@@ -77,6 +85,7 @@ export function CrewSettingsPage() {
   const projectsList = useMemo(() => (rawProjects ?? []).filter((project) => !project.library && !project.scratch), [rawProjects]);
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
+  const [confirmingContinuous, setConfirmingContinuous] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const selectedProject = useMemo(() => projectsList.find((project) => project.id === selectedProjectId) ?? null, [projectsList, selectedProjectId]);
   const isProjectScope = selectedProject !== null;
@@ -141,9 +150,16 @@ export function CrewSettingsPage() {
     hasProjectOverride && scopedProfile?.worktreeCleanup
       ? scopedProfile.worktreeCleanup
       : global.worktreeCleanup;
+  const { policy: projectPolicy, unsupported: policyUnsupported, mode: policyMode, legacy: legacyLimits, wakeCeiling } = projectPolicyView(isProjectScope ? scopedProfile : null, activeTurnLimit);
 
   const patchScopedProject = (patch: Partial<ProjectCrewProfile>) => {
     if (!selectedProject || !scopedProfile) return;
+    // A legacy project has no pinned separate ceiling yet: the first save pins the ceiling that
+    // was effective before this edit, so a later turn-limit change cannot move it silently.
+    const pinnedCeiling = scopedProfile.chiefWakeCeiling ?? effectiveChiefWakeCeiling(
+      { chiefWakeCeiling: null, turnLimit: activeTurnLimit },
+      activeTurnLimit,
+    );
     saveProjectProfile(selectedProject.id, {
       ...scopedProfile,
       roles: activeRoles,
@@ -151,6 +167,7 @@ export function CrewSettingsPage() {
       defaultThreadMode: hasProjectOverride ? scopedProfile.defaultThreadMode : null,
       turnLimit: activeTurnLimit,
       worktreeCleanup: activeWorktreeCleanup,
+      chiefWakeCeiling: pinnedCeiling,
       ...patch,
       status: scopedProfile.status === "unconfigured" ? "ready" : scopedProfile.status,
       useGlobalDefaults: false,
@@ -292,20 +309,45 @@ export function CrewSettingsPage() {
               ...projectsList.map((project) => ({ value: project.id, label: project.name })),
             ]}
             value={isProjectScope ? selectedProject.id : ""}
-            onChange={setSelectedProjectId}
+            onChange={(value) => {
+              setSelectedProjectId(value);
+              setConfirmingContinuous(false);
+            }}
           />
           <StatusPill tone={scopeBadgeTone} label={scopeBadgeText} />
         </div>
         <div className="crew-scope-right">
-          {isProjectScope && hasProjectOverride ? (
+          {isProjectScope && hasProjectOverride && !policyUnsupported ? (
             <NativeButton variant="secondary" size="sm" onClick={() => resetProjectToDefaults(selectedProject.id)}>Reset to global defaults</NativeButton>
           ) : (
-            <span className="crew-scope-helper">Choose a specific project to edit a per-project override</span>
+            <span className="crew-scope-helper">{isProjectScope ? `Saved for ${selectedProject?.name ?? ""} only` : "Choose a specific project to edit a per-project override"}</span>
           )}
         </div>
         <CrewSaveFeedback projectId={null} label="All projects" />
         {selectedProject ? <CrewSaveFeedback projectId={selectedProject.id} label={selectedProject.name} /> : null}
       </section>
+
+      {isProjectScope && selectedProject && scopedProfile ? (
+        <CrewExecutionPolicyCard
+          projectName={selectedProject.name}
+          policy={projectPolicy}
+          mode={policyMode}
+          unsupported={policyUnsupported}
+          legacy={legacyLimits}
+          wakeCeiling={wakeCeiling}
+          turnLimit={activeTurnLimit}
+          turnLimitOptions={turnLimits}
+          updatesHref={routeHref({ name: "settings", section: "maintenance" })}
+          onFinite={() => {
+            if (!policyUnsupported && policyMode !== "finite") patchScopedProject({ executionPolicy: finiteExecutionPolicy() });
+          }}
+          onContinuous={() => {
+            if (!policyUnsupported && policyMode !== "continuous") setConfirmingContinuous(true);
+          }}
+          onCeilingChange={(next) => patchScopedProject({ chiefWakeCeiling: Math.max(1, Math.round(next)) })}
+          onTurnLimitChange={(next) => patchScopedProject({ turnLimit: next })}
+        />
+      ) : !isProjectScope ? <CrewGlobalPolicyNote /> : null}
 
       <div className="crew-basics-list">
         <SettingLine id="crew-default-new-thread-mode" title="Default mode for new threads" scope={modeScope}
@@ -490,7 +532,11 @@ export function CrewSettingsPage() {
         )}
       </section>
 
-      <CrewAdvancedGroup id="crew-advanced" label="Advanced" summary="Concurrency, turn limits, and worktree cleanup">
+      <CrewAdvancedGroup
+        id="crew-advanced"
+        label="Advanced"
+        summary={isProjectScope ? "Concurrency, worktree cleanup, and delegation depth" : "Concurrency, turn limits, worktree cleanup, and delegation depth"}
+      >
         <div className="crew-basics-list">
           <SettingLine id="crew-max-parallel-bots" title="Max parallel bots" description="How many bots can work at the same time in one repository.">
             <div className="crew-stepper" role="group" aria-label="Max parallel bots">
@@ -500,18 +546,16 @@ export function CrewSettingsPage() {
             </div>
           </SettingLine>
 
-          <SettingLine id="crew-turn-limit-per-task" title="Turn limit per task" description="Pause and ask you before a bot runs past this limit.">
-            <NativeSelect
-              ariaLabel="Turn limit per task"
-              options={turnLimits.map((turns) => ({ value: String(turns), label: `${turns} turns` }))}
-              value={String(activeTurnLimit)}
-              onChange={(value) => {
-                const next = Number(value);
-                if (isProjectScope) patchScopedProject({ turnLimit: next });
-                else setGlobal({ turnLimit: next });
-              }}
-            />
-          </SettingLine>
+          {!isProjectScope ? (
+            <SettingLine id="crew-turn-limit-per-task" title="Turn limit per task" description="Pause and ask you before a bot runs past this limit.">
+              <NativeSelect
+                ariaLabel="Turn limit per task"
+                options={turnLimits.map((turns) => ({ value: String(turns), label: `${turns} turns` }))}
+                value={String(activeTurnLimit)}
+                onChange={(value) => setGlobal({ turnLimit: Number(value) })}
+              />
+            </SettingLine>
+          ) : null}
 
           <SettingLine id="crew-clean-up-bot-worktrees" title="Clean up bot worktrees" description="Remove temporary worktree folders automatically after work finishes.">
             <NativeSelect
@@ -525,8 +569,27 @@ export function CrewSettingsPage() {
               }}
             />
           </SettingLine>
+
+          <SettingLine
+            id="crew-sub-bot-delegation"
+            title="Sub-bot delegation"
+            description="Workers finish their assigned slice and never spawn nested teams."
+          >
+            <span className="crew-role-readonly">1 level (Chief of Staff only)</span>
+          </SettingLine>
         </div>
       </CrewAdvancedGroup>
+
+      {confirmingContinuous && selectedProject ? (
+        <CrewContinuousConfirm
+          turnLimit={activeTurnLimit}
+          wakeCeiling={wakeCeiling}
+          onClose={() => setConfirmingContinuous(false)}
+          onConfirm={async () => {
+            patchScopedProject({ executionPolicy: continuousExecutionPolicy() });
+          }}
+        />
+      ) : null}
     </div>
   );
 }

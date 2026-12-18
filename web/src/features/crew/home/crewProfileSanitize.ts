@@ -1,6 +1,7 @@
 import { DEFAULT_BOT_FACE_STYLE, isBotFaceStyle } from "../bot-faces";
 import { isWriterBotRole, type HomeBotRole as BotRole } from "./botRole";
 import { effortFromModelOptionId } from "./crewProfileCodec";
+import { sanitizeChiefWakeCeiling, sanitizeExecutionPolicy } from "./execution/crewExecutionPolicy";
 import type {
   BotAnimMode,
   CrewGlobalDefaults,
@@ -146,6 +147,8 @@ function sanitizeProjectProfile(
     VALID_CLEANUP_MODES.has(raw.worktreeCleanup as WorktreeCleanup)
       ? (raw.worktreeCleanup as WorktreeCleanup)
       : undefined;
+  const executionPolicy = sanitizeExecutionPolicy(raw.executionPolicy);
+  const chiefWakeCeiling = sanitizeChiefWakeCeiling(raw.chiefWakeCeiling);
   return {
     projectId: typeof raw.projectId === "string" && raw.projectId ? raw.projectId : projectId,
     status:
@@ -163,6 +166,8 @@ function sanitizeProjectProfile(
     ...(staleReasons ? { staleReasons } : {}),
     ...(defaultThreadMode !== undefined ? { defaultThreadMode } : {}),
     ...(turnLimit !== undefined ? { turnLimit } : {}),
+    ...(executionPolicy ? { executionPolicy } : {}),
+    ...(chiefWakeCeiling !== undefined ? { chiefWakeCeiling } : {}),
     ...(worktreeCleanup !== undefined ? { worktreeCleanup } : {}),
   };
 }
