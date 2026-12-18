@@ -345,10 +345,6 @@ impl RunRecoveryFacts {
             self.error_code = code.clone();
         }
     }
-
-    fn complete(&self) -> bool {
-        self.acted && self.native_reduction
-    }
 }
 
 /// Read the current run's acted / native-reduction facts from its own paged event window.
@@ -371,7 +367,9 @@ pub(crate) fn run_recovery_facts(store: &Store, thread_id: &str, run_id: &str) -
             facts.observe(&row.event);
         }
         after = last;
-        if facts.complete() || (page.len() as u32) < PAGE {
+        // Scan to the run's end: its RunError row (the classifier's code evidence) sits last, so
+        // stopping early once acted/native-reduction are known could lose it on a long run.
+        if (page.len() as u32) < PAGE {
             return facts;
         }
     }

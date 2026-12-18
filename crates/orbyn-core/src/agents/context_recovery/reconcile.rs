@@ -345,16 +345,30 @@ pub fn drops_compaction_capability(from: &CompactionRoute, to: &CompactionRoute)
 
 /// Latest injection task id recorded on a worker thread, when durable facts exist.
 pub fn latest_injection_task(store: &Store, thread_id: &str) -> Option<String> {
-    let events = store.events_after(thread_id, 0, 5_000).ok()?;
-    events.iter().rev().find_map(|row| match &row.event {
-        AgUiEvent::Custom { name, value } if name == "context.injection" => value
-            .get("task")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|task| !task.is_empty())
-            .map(str::to_owned),
-        _ => None,
-    })
+    // Filtered and paged: the newest non-empty task may sit beyond the first 5,000 events, and
+    // several injection rows may share a thread (a later row without a task does not erase it).
+    let mut task = None;
+    let mut after = 0;
+    loop {
+        let page = store
+            .custom_events_after(thread_id, "context.injection", after, 1_000)
+            .ok()?;
+        let Some(last) = page.last().map(|row| row.seq) else {
+            return task;
+        };
+        for row in &page {
+            if let AgUiEvent::Custom { value, .. } = &row.event
+                && let Some(found) = value
+                    .get("task")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|found| !found.is_empty())
+            {
+                task = Some(found.to_owned());
+            }
+        }
+        after = last;
+    }
 }
 
 /// Closed read-model summary of the latest parseable recovery record on a thread. Unknown codes
@@ -427,8 +441,7 @@ pub fn is_paused_recovery(code: RecoveryCode) -> bool {
 
 /// Latest owner label recorded for a thread generation, used to check one-owner arbitration.
 pub fn generation_owner(store: &Store, thread_id: &str, generation: &str) -> Option<OwnerLabel> {
-    let events = store.events_after(thread_id, 0, 5_000).ok()?;
-    read_records(&events)
+    store_records(store, thread_id)
         .into_iter()
         .rev()
         .find(|record| {

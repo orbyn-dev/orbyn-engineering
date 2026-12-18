@@ -106,8 +106,7 @@ impl Core {
             );
             return true;
         }
-        let events = self.store.events_after(id, 0, 5_000).unwrap_or_default();
-        let pending_restore = context_restore::read_state(&events)
+        let pending_restore = context_restore::read_state_from_store(&self.store, id)
             .filter(|state| state.state == "requested")
             .map(|state| state.episode);
         let bot_id = parse_crew_subagent_bot_id(&thread.title).unwrap_or_else(|| "unknown".into());
