@@ -127,9 +127,22 @@ it("s-worktrees: Worktrees draws the folder, Start from origin, Submodules, Bran
   expect(screen.getByText("Branch prefix")).toBeVisible();
   expect(screen.getByText("Added in front of every branch Orbyn creates. A / is added after the prefix, so orbyn gives orbyn/fix-login.")).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Branch prefix" })).toHaveValue("orbyn");
-  expect(await screen.findByRole("button", { name: "Automatic worktree cleanup" })).toBeVisible();
+  const cleanupDisclosure = await screen.findByRole("button", { name: "Automatic worktree cleanup" });
+  expect(cleanupDisclosure).toBeVisible();
+  expect(cleanupDisclosure).toHaveAttribute("aria-expanded", "false");
   // Delete settled worktrees is drawn here too, beside the cleanup rule.
   expect(await screen.findByText("Delete settled worktrees", { selector: ".setting-line-title" })).toBeVisible();
+});
+
+it("s-worktrees-all: Worktrees tucks per-project Automatic worktree cleanup inside a collapsed disclosure", async () => {
+  const user = userEvent.setup();
+  render(<SettingsScopeProvider section="worktrees"><WorktreesSection /></SettingsScopeProvider>);
+  const toggle = await screen.findByRole("button", { name: "Automatic worktree cleanup" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("table", { name: "Automatic worktree cleanup by project" })).toBeNull();
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(await screen.findByRole("table", { name: "Automatic worktree cleanup by project" })).toBeVisible();
 });
 
 it("s-x-worktrees-cleanup: with every project in scope, cleanup is a table with one rule for each project", async () => {

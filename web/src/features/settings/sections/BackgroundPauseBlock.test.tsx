@@ -1,19 +1,10 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import type { BackgroundPause } from "../../../generated/BackgroundPause";
 import type { BackgroundPauseRule } from "../../../generated/BackgroundPauseRule";
 import type { ShellStatus } from "../../../generated/ShellStatus";
-import { BackgroundPauseBlock, BackgroundPauseStatus, useBackgroundPause } from "./BackgroundPauseBlock";
-
-const CADENCE = "Saver waits 3 times longer, Performance half as long, never under one minute.";
-const RULES = "Pauses on screen lock, and on battery or Low Power Mode in Saver. Running threads continue.";
-
-const ROW_TITLES: Record<BackgroundPauseRule, string> = {
-  screen_locked: "Screen locked",
-  on_battery: "On battery power",
-  low_power: "Low Power Mode",
-};
+import { ACTIVITY_PROFILE_DESCRIPTION, BackgroundPauseStatus, useBackgroundPause } from "./BackgroundPauseBlock";
 
 const PAUSED_TEXT: Record<BackgroundPauseRule, string> = {
   screen_locked: "Background work is paused: the screen is locked. It resumes when you unlock.",
@@ -42,34 +33,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("prints the cadence sentence and the fixed pause rules verbatim", () => {
-  render(<BackgroundPauseBlock state={state()} macos />);
-  expect(screen.getByText("Pause background work")).toBeVisible();
-  expect(screen.getByText(CADENCE)).toBeVisible();
-  expect(screen.getByText(RULES)).toBeVisible();
-});
-
-it("shows only the Screen locked row for Balanced", () => {
-  render(<BackgroundPauseBlock state={state(pause({ profile: "balanced" }))} macos />);
-  expect(screen.getByText("Screen locked")).toBeVisible();
-  expect(screen.queryByText("On battery power")).toBeNull();
-  expect(screen.queryByText("Low Power Mode")).toBeNull();
-});
-
-it("shows all three rows for Saver", () => {
-  render(<BackgroundPauseBlock state={state(pause({ profile: "saver" }))} macos />);
-  for (const title of Object.values(ROW_TITLES)) expect(screen.getByText(title)).toBeVisible();
-});
-
-it("marks only the row whose rule holds now", () => {
-  for (const rule of Object.keys(ROW_TITLES) as BackgroundPauseRule[]) {
-    const view = render(<BackgroundPauseBlock state={state(pause({ paused: true, rule, profile: "saver" }))} macos />);
-    const row = screen.getByText(ROW_TITLES[rule]).closest(".setting-line");
-    expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).getByText("Paused now")).toBeVisible();
-    expect(screen.getAllByText("Paused now")).toHaveLength(1);
-    view.unmount();
-  }
+it("summarises the cadence and pause rules in one concise description", () => {
+  expect(ACTIVITY_PROFILE_DESCRIPTION).toContain("Saver");
+  expect(ACTIVITY_PROFILE_DESCRIPTION).toContain("Performance");
+  expect(ACTIVITY_PROFILE_DESCRIPTION).toContain("screen lock");
 });
 
 it("says why background work is paused, by rule", () => {
@@ -81,35 +48,19 @@ it("says why background work is paused, by rule", () => {
   }
 });
 
+it("draws nothing when background work is not paused", () => {
+  const view = render(<BackgroundPauseStatus state={state(pause({ paused: false, rule: null }))} />);
+  expect(view.container).toBeEmptyDOMElement();
+});
+
 it("draws no paused line for a browser tab", () => {
   const view = render(<BackgroundPauseStatus state={state(pause({ paused: true, rule: "screen_locked" }), false)} />);
   expect(view.container).toBeEmptyDOMElement();
 });
 
-it("in a browser tab shows Needs the desktop app, with no rows, controls or paused line", () => {
-  const browser = state(pause({ paused: true, rule: "on_battery", profile: "saver" }), false);
-  const view = render(<><BackgroundPauseStatus state={browser} /><BackgroundPauseBlock state={browser} macos /></>);
-  expect(screen.getByText("Needs the desktop app")).toBeVisible();
-  expect(screen.getByText(RULES)).toBeVisible();
-  for (const title of Object.values(ROW_TITLES)) expect(screen.queryByText(title)).toBeNull();
-  expect(screen.queryByText("Paused now")).toBeNull();
-  expect(screen.queryByRole("status")).toBeNull();
-  expect(screen.queryByRole("switch")).toBeNull();
-  expect(screen.queryByRole("button")).toBeNull();
-  expect(view.container.querySelectorAll(".setting-line")).toHaveLength(0);
-});
-
-it("says macOS only on the two Saver-only rows off macOS", () => {
-  const saver = render(<BackgroundPauseBlock state={state(pause({ profile: "saver" }))} macos={false} />);
-  expect(screen.getAllByText("macOS only")).toHaveLength(2);
-  saver.unmount();
-  render(<BackgroundPauseBlock state={state(pause({ profile: "balanced" }))} macos={false} />);
-  expect(screen.queryByText("macOS only")).toBeNull();
-});
-
 function PollingHarness() {
   const background = useBackgroundPause();
-  return <><BackgroundPauseStatus state={background} /><BackgroundPauseBlock state={background} macos /></>;
+  return <BackgroundPauseStatus state={background} />;
 }
 
 it("reads on mount, on focus, and every 15 seconds, and clears the interval on unmount", async () => {

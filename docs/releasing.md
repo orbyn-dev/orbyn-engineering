@@ -36,6 +36,13 @@ the pin, smoke, SBOM and workflow-guard tests (`scripts/deepseek/*.test.mjs`).
   staged runtime. It then stages the runtime with `prepare-bundle` and
   `ORBYN_REQUIRE_DEEPSEEK=1`, packs the CLI, and writes release evidence with the same
   requirement, so a package cannot ship without its runtime or its package list.
+  The external npm graph is pinned by committed per-OS consumer lockfiles
+  (`scripts/deepseek/locks/`, expected hashes in `scripts/deepseek-pin.json` `consumerLocks`);
+  the job installs with pnpm `--frozen-lockfile` and fails fast if a lock is missing or
+  differs from the pin. A pin bump refreshes the macOS and Windows locks with
+  `--update-consumer-lock` in the same reviewed change (see
+  `scripts/deepseek/locks/README.md`); two same-head runs should then produce identical
+  runtime bytes.
 - `runtime-packages.json` in the runtime stage lists every installed package with its
   license and whether it is part of the pinned local closure. `release-evidence.mjs` turns
   it into `deepseek-runtime.cdx.json` and merges the same components plus the bundled

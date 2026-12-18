@@ -22,8 +22,11 @@ use crate::error::{CoreError, Result};
 use crate::store::crew_maintenance::{RegisterFeatureParams, RevalidateFeatureParams};
 use crate::util::now;
 
+pub(crate) mod kernel;
 mod verification;
 
+#[cfg(test)]
+mod kernel_tests;
 #[cfg(test)]
 mod tests;
 
@@ -109,6 +112,22 @@ impl Core {
     }
 
     pub fn crew_maintenance_state(&self, project_id: &str) -> Result<CrewMaintenanceState> {
+        if !self.kernel_read_selected(kernel::QUERY_KEY) {
+            return self.crew_maintenance_state_original(project_id);
+        }
+        self.maintenance_access(project_id)?;
+        let reader = kernel::MaintenanceReader::for_project(&self.store, project_id)?;
+        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
+        self.invoke_or_original::<kernel::MaintenanceQuery>(reader, (), &FALLBACK_WARNED, || {
+            self.crew_maintenance_state_original(project_id)
+        })
+    }
+
+    /// Original end-to-end maintenance state read, kept intact as the independent fallback.
+    pub(crate) fn crew_maintenance_state_original(
+        &self,
+        project_id: &str,
+    ) -> Result<CrewMaintenanceState> {
         self.maintenance_access(project_id)?;
         let features = self.store.list_crew_feature_health(project_id)?;
         Ok(CrewMaintenanceState {

@@ -82,11 +82,16 @@ impl SkillIndexStore {
             referenced_reads,
         ) {
             Ok(built) => {
+                let (by_name, listed_library_set, cached_digest) =
+                    SkillIndex::build_lookups(&built.entries, &built.listed_library);
                 let index = Arc::new(SkillIndex {
                     generation: previous.as_ref().map_or(1, |index| index.generation + 1),
                     complete: built.complete,
                     entries: built.entries,
                     listed_library: built.listed_library,
+                    listed_library_set,
+                    by_name,
+                    cached_digest,
                     omitted: built.omitted,
                     scans,
                     body_reads: built.body_reads,

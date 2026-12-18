@@ -53,10 +53,6 @@ const STATE_COPY: Record<DeliverableStateKey, { label: string; tone: Deliverable
   unknown: { label: "State not reported", tone: "muted" },
 };
 
-/** Design frame crew-deliverables: the guarantee, verbatim in spirit. Intermediate logs stay in Activity. */
-export const DELIVERABLE_GUARANTEE =
-  "A presented file names the bot that produced it and the revision it was checked against. It never implies every intermediate log, scratch file or attempt is complete. A changed or missing file keeps its flag until a new verified pass. Intermediate logs stay in Activity.";
-
 const EMPTY_OUTLINE: DeliverableOutline = { known: false, rows: [], verified: 0, presented: 0, changed: 0, missing: 0, moved: 0 };
 
 function countOf(value: number | bigint | null | undefined): number | null {

@@ -11,6 +11,7 @@ mod review;
 mod stack;
 mod step_watch;
 mod watch;
+pub(crate) mod watch_kernel;
 pub(crate) mod writing;
 
 use std::path::Path;
@@ -465,3 +466,5 @@ fn check_opaque(id: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod watch_kernel_tests;

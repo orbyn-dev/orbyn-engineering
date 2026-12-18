@@ -37,8 +37,9 @@ pub(super) use verification::VerifiedReview;
 use std::collections::{BTreeSet, HashMap};
 
 use orbyn_contracts::{
-    CrewBotConfig, CrewBotRole, CrewGlobalSettings, CrewThreadMode, DelegationOrigin,
-    PermissionMode, ProjectCrewProfile, ProjectCrewProfileState, Thread, UpdateThread,
+    CrewBotConfig, CrewBotRole, CrewExecutionPolicy, CrewGlobalSettings, CrewThreadMode,
+    DelegationOrigin, PermissionMode, ProjectCrewProfile, ProjectCrewProfileState, Thread,
+    UpdateThread,
 };
 
 use super::channel_router::ReviewVerdict;
@@ -77,6 +78,9 @@ pub(crate) struct ActiveChannelBotRun {
     pub reports_subagents: bool,
     pub native_subagents: crate::crew::flow::helpers::NativeSubagentTracker,
     pub waiting_approval: bool,
+    /// Effective execution policy captured at launch: a mid-run profile edit never changes this
+    /// run's window behavior.
+    pub execution_policy: CrewExecutionPolicy,
     pub turn_budget: u32,
     pub turns_used: u32,
     pub step_count: u32,
@@ -122,10 +126,12 @@ pub(crate) struct ChannelRunRegistry {
     /// (`normalized_path -> active_reservation_count`).
     pub cos_edited_files: HashMap<String, HashMap<String, usize>>,
     pub wake: ChannelWakeCoordinator,
+    /// In-memory goal-attempt stall episodes (E1); cleared on progress/human/stop/run end/restart.
+    pub stall_episodes: HashMap<String, crate::crew::stall::StallAttemptState>,
     /// Verification signals for the current attempt only, keyed by its unique task ID.
     goal_proofs: HashMap<String, goals::GoalProof>,
-    /// At most one reminder per distinct goal progress point, also subject to the wake cap.
-    goal_reminders: HashMap<String, (String, usize)>,
+    /// At most one corrective idle reminder per (goal ID, progress key), subject to the wake ceiling.
+    goal_idle_rounds: HashMap<String, (String, String)>,
     goal_ci_rechecks: HashMap<String, (String, usize)>,
 }
 

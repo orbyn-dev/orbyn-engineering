@@ -382,9 +382,23 @@ pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
     }
     options.insert(
         "mcpServers".into(),
-        crate::agents::driver::acp::host_mcp_servers(spec.mcp_url.as_deref(), &spec.run_dir),
+        host_mcp_servers(spec.mcp_url.as_deref(), &spec.run_dir),
     );
     Ok(Value::Object(options))
+}
+
+/// The MCP servers an ACP `open` over the engine host carries (stdio bridge, else HTTP fallback).
+fn host_mcp_servers(url: Option<&str>, run_dir: &std::path::Path) -> Value {
+    let Some(url) = url else {
+        return json!([]);
+    };
+    if let Some(program) = crate::agents::acp_mcp_bridge::bridge_program()
+        && let Ok(file) = crate::agents::acp_mcp_bridge::write_endpoint(run_dir, url)
+    {
+        return json!([crate::agents::acp_mcp_bridge::stdio_server(&program, &file)]);
+    }
+    let name = crate::agents::driver::MCP_SERVER_NAME;
+    json!([{"type":"http","name":name,"url":url,"headers":[]}])
 }
 
 #[cfg(test)]

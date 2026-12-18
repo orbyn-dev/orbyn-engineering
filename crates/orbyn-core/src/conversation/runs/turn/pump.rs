@@ -1,6 +1,6 @@
 use super::super::*;
 use super::helpers::{NO_REPLY, shows_work, split_leftover};
-use super::pump_events::PumpState;
+use super::pump_events::{PumpState, route_for_thread};
 use super::trackers::{HumanWaitTracker, InFlightTools, LastStepTracker};
 
 impl RunManager {
@@ -70,7 +70,32 @@ impl RunManager {
             is_compact,
             usage_sequence: 0,
             last_usage_fingerprint: None,
+            recovery: Default::default(),
+            recovery_generation: crate::agents::context_recovery::current_generation(
+                &self.store,
+                &thread.id,
+                Some(&scope.run_id),
+            ),
         };
+        let recovery_route = route_for_thread(self, thread);
+        if let Err(error) = crate::agents::context_recovery::observe_start(
+            &self.store,
+            thread,
+            &scope.run_id,
+            &recovery_route,
+        ) {
+            tracing::debug!(%error, "could not record the compaction route owner");
+        }
+        if is_compact
+            && let Err(error) = crate::agents::context_recovery::record_manual(
+                &self.store,
+                thread,
+                &scope.run_id,
+                &recovery_route,
+            )
+        {
+            tracing::debug!(%error, "could not record a manual compaction request");
+        }
         let early_outcome = if is_compact {
             let compacting = AgUiEvent::Custom {
                 name: "context.compacting".into(),
@@ -218,6 +243,29 @@ impl RunManager {
                             EngineEvent::Session(session) => {
                                 if let Err(error) = self.store.set_engine_session(&scope.run_id, &session) {
                                     tracing::warn!(%error, "could not store the engine session");
+                                } else {
+                                    let current = crate::agents::context_recovery::current_generation(
+                                        &self.store,
+                                        &thread.id,
+                                        Some(&scope.run_id),
+                                    );
+                                    // A run that started without a session adopts its first one; a later
+                                    // session change is a reset, so keep the generation the observed
+                                    // episode belongs to and let a late terminal record stale_generation.
+                                    if state.recovery_generation.starts_with("fresh:") {
+                                        state.recovery_generation = current.clone();
+                                    }
+                                    if state.recovery_generation == current {
+                                        let route = route_for_thread(self, thread);
+                                        if let Err(error) = crate::agents::context_recovery::observe_session(
+                                            &self.store,
+                                            thread,
+                                            &scope.run_id,
+                                            &route,
+                                        ) {
+                                            tracing::debug!(%error, "could not record the compaction route owner");
+                                        }
+                                    }
                                 }
                             }
                             EngineEvent::Turn(turn) => {
@@ -372,6 +420,7 @@ pub(super) fn service_attested(name: &str) -> bool {
             | "skill.inventory"
             | "skill.inventory.shown"
             | "context.injection"
+            | "context.recovery"
             | "instructions.read"
             | "session_plan.prepared"
             | "session_plan.included"
@@ -396,6 +445,7 @@ mod tests {
             "skill.inventory",
             "skill.inventory.shown",
             "context.injection",
+            "context.recovery",
             "instructions.read",
             "crew.monitoring",
             "crew_attachments",

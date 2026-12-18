@@ -6,6 +6,7 @@ Everything about the coding engines Orbyn runs: which exist, how to talk to each
 | --- | --- |
 | `engines` | Engine registry, status and updates through the installer that owns each binary |
 | `driver` | One driver per engine protocol, turning it into `EngineEvent`s: `claude/`, `codex/`, `acp/` and `host/` (`orbyn-engine-host` stdio driver) are folders (`mod.rs` is the driver, the other files its pieces, `tests.rs` its tests) beside `agui`, `failure`, `fixtures/` (`test-support`/tests), `pipes`, `rpc`, `terminal`, `diagnostics` and `worker_identity` |
+| `context_recovery` | Compaction route declarations (`CompactionRoute`, `EngineDriver::compaction_route`) and Core-only `context.recovery` observations on the existing run/thread event paths; declares and observes only, never triggers |
 | `acp_registry` | The public ACP agent registry and installing an agent as a custom engine |
 | `acp_mcp_bridge` | Stdio access to a run's MCP endpoint for ACP agents |
 | `agent_access` | Per-run owner-only shim and token file for agent-device routes |

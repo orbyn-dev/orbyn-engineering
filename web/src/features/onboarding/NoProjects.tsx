@@ -1,6 +1,4 @@
 import { Download, Folder, Plus } from "lucide-react";
-import { useState } from "react";
-import { AppDataNoticeButton, AppDataNoticePanel } from "../../product/dataNotice/AppDataNotice";
 import { navigate } from "../../product/state/route";
 import { useUi } from "../../product/state/ui";
 import { reopenWelcome, WELCOME_STEPS } from "../../product/state/welcomeSteps";
@@ -20,7 +18,6 @@ export function NoProjects() {
   const threads = useWorkspace((state) => state.threads);
   const failure = useWorkspace((state) => state.projects.error);
   const recent = recentProjects(projects ?? [], threads);
-  const [notice, setNotice] = useState(false);
   return (
     <div className="no-projects project-start">
       <Logo size={48} />
@@ -49,9 +46,7 @@ export function NoProjects() {
       <div className="start-secondary">
         <NativeButton size="sm" variant="ghost" icon={<Plus size={14} aria-hidden />} onClick={() => setPalette("add-project-new")}>New project</NativeButton>
         <NativeButton size="sm" variant="ghost" onClick={() => reopenWelcome(WELCOME_STEPS[2].at)}>Import history</NativeButton>
-        <AppDataNoticeButton label="Read the app data notice" open={notice} onToggle={() => setNotice(!notice)} />
       </div>
-      {notice && <div className="start-notice"><AppDataNoticePanel /></div>}
       <SkillsNotice />
     </div>
   );

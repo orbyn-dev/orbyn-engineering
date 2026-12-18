@@ -55,6 +55,8 @@ it("s-appearance: Theme, Layout and the two font fields read as the design draws
   expect(screen.getByRole("switch", { name: "Show sidebar" })).toBeVisible();
   expect(screen.getByRole("switch", { name: "Wrap long chat titles" })).toBeVisible();
 
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: /^More appearance/ }));
   expect(screen.getByText("Interface font")).toBeVisible();
   expect(screen.getByText("Code font")).toBeVisible();
   expect(screen.getAllByText("Any installed font name")).toHaveLength(2);
@@ -62,7 +64,6 @@ it("s-appearance: Theme, Layout and the two font fields read as the design draws
   expect(code).toHaveAttribute("placeholder", "Any installed font");
   // An empty field draws no button; once a font is set, Reset to default returns to the app font.
   expect(screen.queryByRole("button", { name: "Reset Interface font to default" })).toBeNull();
-  const user = userEvent.setup();
   const ui = screen.getByRole("textbox", { name: "Interface font" });
   await user.type(ui, "Geist");
   await user.tab();
@@ -87,13 +88,15 @@ it("s-chat: Chat width, Send shortcut, While a turn runs, Show answers and Defau
   expect(screen.getByText("Steer sends it into the turn that is running.")).toBeVisible();
   expect(screen.getByRole("button", { name: "While a turn runs, Enter" })).toHaveTextContent("Queues the message");
 
-  // The design says "Render diagrams and maths" with the note "Mermaid and TeX in answers"; the app's row is "Render maths" with no note.
-  expect(screen.getByRole("switch", { name: "Render maths" })).toBeVisible();
-
   const answers = await screen.findByRole("button", { name: "Show answers" });
   await user.click(answers);
   expect(screen.getByRole("option", { name: "By paragraph" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: "When the turn ends" })).toBeInTheDocument();
   await user.click(answers);
   await waitFor(() => expect(screen.getByRole("button", { name: "Default access mode" })).toHaveTextContent("Full access"));
+
+  // Secondary chat controls stay tucked inside More chat & links until expanded.
+  expect(screen.queryByRole("switch", { name: "Render maths" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "More chat & links" }));
+  expect(screen.getByRole("switch", { name: "Render maths" })).toBeVisible();
 });

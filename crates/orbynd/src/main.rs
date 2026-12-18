@@ -1,5 +1,6 @@
 //! `orbynd`: transport and CLI over `orbyn-core`.
 
+mod config_env;
 mod http;
 mod recent_events;
 mod routes;
@@ -10,6 +11,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
+#[cfg(any(test, debug_assertions))]
+use config_env::dev_background_watch_interval;
+use config_env::{
+    background_watch_interval, crew_merge_config, env_flag, env_flag_default_on,
+    kernel_reads_from_env, known_engine_ids,
+};
 use http::AppState;
 use http::access::Access;
 use orbyn_core::agents::engines::EngineConfig;
@@ -82,108 +89,6 @@ struct ServeArgs {
     #[cfg(debug_assertions)]
     #[arg(long, hide = true)]
     dev_agent_device_install_url: Option<String>,
-}
-
-fn env_flag(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|value| value == "1" || value == "true")
-}
-
-fn parse_default_on_flag(raw: Option<&str>) -> bool {
-    !matches!(raw, Some("0" | "false"))
-}
-
-fn env_flag_default_on(name: &str) -> bool {
-    parse_default_on_flag(std::env::var(name).ok().as_deref())
-}
-
-fn known_engine_ids(raw: Option<&std::ffi::OsStr>) -> Result<Option<Vec<String>>, String> {
-    raw.map(|value| {
-        let value = value
-            .to_str()
-            .ok_or_else(|| "ORBYN_KNOWN_ENGINE_IDS must be UTF-8 JSON.".to_owned())?;
-        serde_json::from_str(value)
-            .map_err(|_| "ORBYN_KNOWN_ENGINE_IDS must be a JSON array of strings.".to_owned())
-    })
-    .transpose()
-}
-
-/// The background listeners' periodic pass, local startup policy only: 60 seconds to 24 hours, or unset for off:
-/// with no interval no pass runs at all. Neither HTTP nor a tool can change it.
-fn background_watch_interval(raw: Option<&std::ffi::OsStr>) -> Result<Option<Duration>, String> {
-    raw.map(|raw| {
-        let seconds = raw
-            .to_str()
-            .and_then(|s| s.parse::<u64>().ok())
-            .filter(|n| (60..=86400).contains(n))
-            .ok_or(
-                "ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS must be 60 to 86400, or unset for off.",
-            )?;
-        Ok(Duration::from_secs(seconds))
-    })
-    .transpose()
-}
-
-/// Debug and test builds only: overrides the background listeners' interval down to 50ms,
-/// so real-service watch tests can run multi-window transitions in seconds. Release builds
-/// do not compile or read this variable.
-#[cfg(any(test, debug_assertions))]
-fn dev_background_watch_interval(
-    preview: bool,
-    raw: Option<&std::ffi::OsStr>,
-) -> Result<Option<Duration>, String> {
-    if !preview {
-        return Ok(None);
-    }
-    raw.map(|raw| {
-        let millis = raw
-            .to_str()
-            .and_then(|s| s.parse::<u64>().ok())
-            .filter(|ms| (50..=86_400_000).contains(ms))
-            .ok_or("ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS must be 50 to 86400000, or unset.")?;
-        Ok(Duration::from_millis(millis))
-    })
-    .transpose()
-}
-
-/// Local startup policy only. Neither HTTP nor a tool can change these values.
-fn crew_merge_config(
-    preview: bool,
-    checks: Option<&std::ffi::OsStr>,
-    interval: Option<&std::ffi::OsStr>,
-) -> Result<(Vec<String>, Option<Duration>), String> {
-    if !preview {
-        return Ok((Vec::new(), None));
-    }
-    let required: Vec<String> = match checks {
-        None => Vec::new(),
-        Some(raw) => serde_json::from_str(
-            raw.to_str()
-                .ok_or("ORBYN_CREW_REQUIRED_CHECKS must be UTF-8 JSON.")?,
-        )
-        .map_err(|_| "ORBYN_CREW_REQUIRED_CHECKS must be a JSON array of check names.")?,
-    };
-    let unique: std::collections::BTreeSet<_> = required.iter().collect();
-    if required.len() > 128
-        || unique.len() != required.len()
-        || required.iter().any(|s| {
-            s.is_empty() || s.len() > 200 || s.trim() != s || s.chars().any(char::is_control)
-        })
-    {
-        return Err("ORBYN_CREW_REQUIRED_CHECKS accepts at most 128 unique nonempty check names of at most 200 bytes.".into());
-    }
-    let every = interval
-        .map(|raw| {
-            let seconds = raw
-                .to_str()
-                .and_then(|s| s.parse::<u64>().ok())
-                .filter(|n| (60..=86400).contains(n))
-                .ok_or(
-                    "ORBYN_CREW_WATCH_INTERVAL_SECS must be 60 to 86400, or unset to disable.",
-                )?;
-            Ok::<_, String>(Duration::from_secs(seconds))
-        })
-        .transpose()?;
-    Ok((required, every))
 }
 
 fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String> {
@@ -283,6 +188,9 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     config.code_mode = env_flag_default_on("ORBYN_CODE_MODE");
     config.issues = env_flag_default_on("ORBYN_ISSUES");
     config.multi_repo = env_flag_default_on("ORBYN_MULTI_REPO");
+    if let Some(reads) = kernel_reads_from_env() {
+        config.kernel_reads = reads;
+    }
     (
         config.crew_merge_required_checks,
         config.crew_merge_watch_interval,
@@ -810,7 +718,7 @@ mod page_host_browser_tests {
 
 #[cfg(test)]
 mod known_engine_config_tests {
-    use super::known_engine_ids;
+    use crate::config_env::known_engine_ids;
     #[test]
     fn known_discovery_config_is_optional_and_rejects_invalid_json() {
         assert_eq!(known_engine_ids(None).unwrap(), None);
@@ -834,7 +742,7 @@ mod known_engine_config_tests {
 
 #[cfg(test)]
 mod crew_merge_config_tests {
-    use super::crew_merge_config;
+    use crate::config_env::crew_merge_config;
     use std::ffi::OsStr;
 
     #[test]
@@ -881,7 +789,7 @@ mod crew_merge_config_tests {
 
 #[cfg(test)]
 mod background_watch_interval_tests {
-    use super::{background_watch_interval, dev_background_watch_interval};
+    use crate::config_env::{background_watch_interval, dev_background_watch_interval};
     use std::ffi::OsStr;
 
     #[test]
@@ -931,7 +839,7 @@ mod background_watch_interval_tests {
 
 #[cfg(test)]
 mod default_on_flag_tests {
-    use super::parse_default_on_flag;
+    use crate::config_env::parse_default_on_flag;
 
     #[test]
     fn default_on_flags_stay_on_unless_explicitly_disabled() {

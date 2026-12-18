@@ -30,6 +30,18 @@ pub struct PluginDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub settings_route: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kernel_plugin_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub client_view: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub availability: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unavailable_reason: Option<String>,
 }
 }
 
@@ -68,10 +80,29 @@ mod tests {
             source: "builtin".into(),
             status_badge: Some("Beta".into()),
             settings_route: Some("/plugins/computer-use".into()),
+            kernel_plugin_id: None,
+            client_view: None,
+            availability: None,
+            unavailable_reason: None,
         };
         let encoded = serde_json::to_string(&descriptor).unwrap();
+        assert!(!encoded.contains("kernel_plugin_id"));
+        assert!(!encoded.contains("client_view"));
+        assert!(!encoded.contains("availability"));
+        assert!(!encoded.contains("unavailable_reason"));
         let decoded: PluginDescriptor = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, descriptor);
+
+        let projected = PluginDescriptor {
+            kernel_plugin_id: Some("orbyn.vcs.sem".into()),
+            client_view: Some("sem.overview".into()),
+            availability: Some("eligible".into()),
+            unavailable_reason: None,
+            ..descriptor.clone()
+        };
+        let projected_json = serde_json::to_string(&projected).unwrap();
+        let projected_decoded: PluginDescriptor = serde_json::from_str(&projected_json).unwrap();
+        assert_eq!(projected_decoded, projected);
 
         let toggle = PluginToggleRequest {
             enabled: true,

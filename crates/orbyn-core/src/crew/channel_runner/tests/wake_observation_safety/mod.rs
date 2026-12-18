@@ -190,6 +190,28 @@ fn goal(attempts: Vec<Value>, checks: Vec<&str>, baseline_head: &str, delivery: 
     }))
     .unwrap()
 }
+fn idle_goal() -> CrewGoal {
+    serde_json::from_value(json!({
+        "id": "goal-safety-idle",
+        "state": "active",
+        "baseline_head": "",
+        "checks": [],
+        "created_at": "2026-12-18T00:00:00Z",
+        "updated_at": "2026-12-18T00:00:01Z",
+        "plan": {
+            "objective": "observe",
+            "acceptance": "checked",
+            "delivery": "patch",
+            "steps": [
+                {"id": "work-1", "title": "Work", "kind": "work", "depends_on": []},
+                {"id": "verify", "title": "Verify", "kind": "check", "depends_on": ["work-1"]},
+                {"id": "review", "title": "Review", "kind": "review", "depends_on": ["work-1"]}
+            ]
+        },
+        "attempts": []
+    }))
+    .unwrap()
+}
 fn ci_attempt() -> Value {
     json!({
         "task_id": "deliver-1",
@@ -296,7 +318,7 @@ async fn idle_goal_hook_still_wakes_and_is_observed() {
     let core = core_with(&dir, starts.clone(), false);
     let (project, thread) = setup(&core, &dir, Vec::new()).await;
     core.store
-        .insert_crew_goal_record(&thread, None, goal(Vec::new(), Vec::new(), "", "patch"))
+        .insert_crew_goal_record(&thread, None, idle_goal())
         .unwrap();
     core.check_idle_goal(&thread, 20);
     wait_runs(&core, &starts, 1, &thread).await;

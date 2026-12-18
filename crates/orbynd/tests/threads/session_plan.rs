@@ -244,3 +244,78 @@ async fn step_search_is_a_local_body_only_read_and_never_returns_plan_content() 
         json!({"partial":false,"matches":[]})
     );
 }
+
+/// Starts the service with the trusted local `ORBYN_KERNEL_READS=registered` selector. This is a
+/// parity-only route test: Core tests prove selection and fallback; here the startup env parsing
+/// and the unchanged session-plan HTTP contract are exercised together.
+#[tokio::test]
+async fn registered_env_session_plan_reads_keep_the_route_contract() {
+    let dir = TempDir::new();
+    let options = Options {
+        args: vec!["--parent-stdin".into()],
+        env: vec![
+            ("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()),
+            ("ORBYN_KERNEL_READS".into(), "registered".into()),
+        ],
+    };
+    let (service, thread) = setup(&dir, options, "codex").await;
+    let path = format!("/api/threads/{thread}/session-plan");
+    let history = format!("{path}/history");
+    assert_eq!(service.json(&path).await, json!({"revision":0,"plan":null}));
+    let request = json!({
+        "expected_revision": 0,
+        "plan": {
+            "id": "",
+            "title": "Registered read",
+            "markdown": "Local only",
+            "constraints": "",
+            "steps": [{"id": "s1", "title": "Check dates", "completed": false}]
+        }
+    });
+    let (status, saved) = service.send(&path, request).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["revision"], 1);
+    assert_eq!(saved["plan"]["title"], "Registered read");
+    assert_eq!(saved["plan"]["steps"].as_array().unwrap().len(), 1);
+    // The registered read returns the same latest snapshot and history as the original route.
+    assert_eq!(service.json(&path).await, saved);
+    assert_eq!(service.json(&history).await, json!([saved]));
+    let missing = service
+        .get("/api/threads/missing/session-plan")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+}
+
+/// Starts the service with the trusted local `ORBYN_KERNEL_READS=legacy` rollback. Parity-only: Core
+/// tests prove selection and rollback; here the startup env parsing and unchanged route contract
+/// are exercised together.
+#[tokio::test]
+async fn legacy_env_session_plan_reads_keep_the_route_contract() {
+    let dir = TempDir::new();
+    let options = Options {
+        args: vec!["--parent-stdin".into()],
+        env: vec![
+            ("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()),
+            ("ORBYN_KERNEL_READS".into(), "legacy".into()),
+        ],
+    };
+    let (service, thread) = setup(&dir, options, "codex").await;
+    let path = format!("/api/threads/{thread}/session-plan");
+    assert_eq!(service.json(&path).await, json!({"revision":0,"plan":null}));
+    let request = json!({
+        "expected_revision": 0,
+        "plan": {
+            "id": "",
+            "title": "Legacy rollback",
+            "markdown": "",
+            "constraints": "",
+            "steps": []
+        }
+    });
+    let (status, saved) = service.send(&path, request).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["revision"], 1);
+    assert_eq!(service.json(&path).await, saved);
+}

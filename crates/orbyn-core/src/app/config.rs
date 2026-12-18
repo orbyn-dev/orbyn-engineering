@@ -83,6 +83,12 @@ pub struct CoreConfig {
     /// (`ORBYN_CREW_WAKE_SUPPRESSION=1` or `=true` opts in); independent of Crew Preview,
     /// observation and execution policy. Off keeps every wake on today's path.
     pub crew_wake_suppression: bool,
+    /// Stable Kernel query keys that use the registered implementation. The compiled default
+    /// selects both pilot reads (`crew.briefing.read.v1`, `thread.plan.read.v1`); `*` selects every
+    /// registered pilot read; an empty list keeps the original implementations. `ORBYN_KERNEL_READS`
+    /// at service start (`legacy`/`0`/`false`/`off` clears it; `registered`/`1`/`true`/`on`/`*` selects all;
+    /// a comma list selects exact keys) is the trusted local recovery control, not a user setting.
+    pub kernel_reads: Vec<String>,
     /// Debug builds only: whether the test seam `POST /api/crew/dev/seed-proposal` is registered
     /// (`ORBYN_DEV_SEED_PROPOSALS` at service start). A release build has no field and no route.
     #[cfg(debug_assertions)]
@@ -165,6 +171,10 @@ impl CoreConfig {
             account_backend: crate::account::AccountBackendKind::default(),
             crew_preview: true,
             crew_wake_suppression: false,
+            kernel_reads: vec![
+                "crew.briefing.read.v1".to_owned(),
+                "thread.plan.read.v1".to_owned(),
+            ],
             #[cfg(debug_assertions)]
             dev_seed_proposals: false,
             #[cfg(debug_assertions)]

@@ -253,17 +253,41 @@
 }
 
 .psr-disclosure {
-  padding: 12px 14px;
+  padding: 10px 14px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-sunken);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.psr-disclosure-bar {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-meta);
+  color: var(--color-text);
+}
+
+.psr-disclosure-details summary {
+  cursor: pointer;
+  font-size: var(--text-meta);
+  font-weight: 500;
+  color: var(--color-muted);
+}
+
+.psr-disclosure-details summary:hover {
+  color: var(--color-text);
 }
 
 .psr-disclosure-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 0;
+  margin: 8px 0 0;
 }
 
 .psr-confirm-box {

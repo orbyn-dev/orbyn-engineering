@@ -52,7 +52,10 @@ export function CrewGoalRows({ goal }: { goal: CrewGoal }) {
   useEffect(() => {
     if (!timeline || !live) return;
     setNow(Date.now());
-    const tick = window.setInterval(() => setNow(Date.now()), 5000);
+    const tick = window.setInterval(() => {
+      if (typeof document !== "undefined" && (document.hidden || list.current?.closest("[hidden]") || document.querySelector(".main-view[hidden]"))) return;
+      setNow(Date.now());
+    }, 5000);
     return () => window.clearInterval(tick);
   }, [live, timeline]);
   if (!active) return <p>Waiting for the lead’s plan.</p>;

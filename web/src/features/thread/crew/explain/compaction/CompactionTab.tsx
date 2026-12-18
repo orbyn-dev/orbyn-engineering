@@ -39,7 +39,7 @@ function summarizeUsage(entry: CompactionEntry) {
   if (parts.length === 0) return null;
   return (
     <p className="crew-explain-note" data-summarize-usage="true" title={entry.summarizationModel ? "Summarize model: " + entry.summarizationModel : undefined}>
-      <b>Summarize call:</b> {parts.join(" · ")} — the summarize call's own usage, not covered history or a saving.
+      <b>Summarize call:</b> {parts.join(" · ")}
     </p>
   );
 }
@@ -56,9 +56,6 @@ function OpenCodeCard({ entry }: { entry: CompactionEntry }) {
         <div><small>After</small><b>Unavailable</b></div>
       </div>
       {summarizeUsage(entry)}
-      <p className="crew-explain-note">
-        OpenCode reports no covered item/token counts and no before/after context tokens in this event. Orbyn does not derive them and does not show 0. summarizationTokens/summarizationCostUsd belong to the summarize call, not covered history, and are never shown as covered counts or savings. Label: not reported.
-      </p>
     </div>
   );
 }
@@ -82,7 +79,7 @@ function PiCard({ entry }: { entry: CompactionEntry }) {
       </div>
       {entry.summaryText ? <p className="crew-explain-preview">{entry.summaryText}</p> : null}
       <p className="crew-explain-note">
-        Pi&apos;s covered items are derived (coveredItemsSource: &quot;derived&quot;): the count of active-branch entries before firstKeptEntryId, including metadata entries such as model_change, thinking_level_change, session_info and system — not a provider-reported message count. Covered tokens are not reported (coveredTokens is never emitted) and no estimate is invented. An absent or unresolved count reads “Not reported by this provider”. A refused /compact emits errorMessage and no covered fields and is not shown as a count. Label: derived.
+        Derived from active-branch entries before the checkpoint.
       </p>
     </div>
   );
@@ -127,8 +124,9 @@ function DeepSeekCard({ entry }: { entry: CompactionEntry }) {
       </div>
       {entry.summaryText ? <p className="crew-explain-preview">{entry.summaryText}</p> : null}
       <p className="crew-explain-note">
-        {entry.prune ? "Tool results were pruned; no summary text was copied. " : ""}
-        DSH holds covered-history counts in its local session log; they are not forwarded over ACP. Orbyn reads them from DSH&apos;s local session log: the item count is exact; covered tokens are an estimate from DSH&apos;s shadow-price heuristic, not provider-reported tokens and never a savings claim. No summary or session content is copied.
+        {entry.prune
+          ? "Tool results pruned; counts read from local session log."
+          : "Counts read from local session log; covered tokens are estimated."}
       </p>
     </div>
   );
@@ -153,16 +151,13 @@ function GenericCommittedCard({ entry }: { entry: CompactionEntry }) {
         <div><small>Checkpoint summary</small><b>{entry.summaryText ? "Available" : "Unavailable · the event carries no safe preview"}</b></div>
       </div>
       {entry.summaryText ? <p className="crew-explain-preview">{entry.summaryText}</p> : null}
-      <p className="crew-explain-note">
-        What the summary replaced is not a savings claim: its token count is not a saving and none is derived from it. &quot;Not reported by this provider&quot; means the live event carries no covered-history count: Claude&apos;s compact boundary reports before/after tokens and kept-message UUIDs but no covered count; Codex&apos;s contextCompaction item carries no count or before/after tokens; ACP, Antigravity and other agents send no covered count. None is derived from before/after tokens, kept messages or unrelated usage, and replay fixture fields are not live telemetry. Before/after tokens appear only when the provider sends them; unavailable is never shown as 0. DSH&apos;s counts live in DSH&apos;s local session log and are not forwarded over ACP — they appear on the DSH card, never here.
-      </p>
     </div>
   );
 }
 
 export function CompactionTab({ entries }: { entries: readonly CompactionEntry[] }) {
   if (entries.length === 0) {
-    return <p className="crew-explain-note">No compaction checkpoint has been recorded on this worker yet. Only a committed checkpoint counts as an available summary.</p>;
+    return <p className="crew-explain-note">No checkpoints yet.</p>;
   }
   return (
     <>
@@ -178,7 +173,7 @@ export function CompactionTab({ entries }: { entries: readonly CompactionEntry[]
           return (
             <div key={entry.key} className="crew-explain-card" data-status="cancelled">
               <b>Compaction cancelled</b>
-              <small>Stopped before commit. No checkpoint was written; history remains available and readable. A cancelled compaction is never complete.</small>
+              <small>Stopped before commit. History is unchanged.</small>
             </div>
           );
         }
@@ -186,7 +181,7 @@ export function CompactionTab({ entries }: { entries: readonly CompactionEntry[]
           return (
             <div key={entry.key} className="crew-explain-card" data-status="failed">
               <b>Compaction failed</b>
-              <small>No committed checkpoint was written. History remains available and readable.</small>
+              <small>No checkpoint written. History is unchanged.</small>
               {entry.message ? <small>Recorded error: {entry.message}</small> : null}
             </div>
           );
@@ -198,7 +193,6 @@ export function CompactionTab({ entries }: { entries: readonly CompactionEntry[]
           </div>
         );
       })}
-      <p className="crew-explain-note">A checkpoint is not a second board and does not change the Chief's plan or the worker's to-do list. Reopening the conversation reissues no tool calls.</p>
     </>
   );
 }

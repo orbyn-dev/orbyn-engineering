@@ -231,7 +231,7 @@ describe("update-tracks-switch", () => {
     const background = screen.getByRole("switch", { name: "Background checks" });
     expect(background).toBeChecked();
     expect(background).toBeDisabled();
-    expect(screen.getByText("On; with no update channel no check runs and no update is offered.")).toBeVisible();
+    expect(screen.queryByText(/with no update channel no check runs/)).toBeNull();
     expect(auditA11y(container)).toEqual([]);
   });
 
@@ -252,9 +252,8 @@ it("s-x-maint-updates-unavailable: packaged no-channel builds (R32 unconfigured 
     const view = render(<MaintenanceSection />);
     const group = (await screen.findByRole("heading", { name: "App updates" })).closest("section") as HTMLElement;
     expect(group).toHaveAttribute("data-update-state", "unavailable");
-    expect(await within(group).findByText("Updates aren't set up for this build.")).toBeVisible();
-    expect(within(group).getAllByText("App updates")).toHaveLength(2);
-    expect(within(group).getByText("This build has no update channel.")).toBeVisible();
+    expect(within(group).getAllByText("App updates")).toHaveLength(1);
+    expect(await within(group).findByText("This build has no update channel.")).toBeVisible();
     expect(within(group).getByText("0.1.0 · not checked yet")).toBeVisible();
     const check = within(group).getByRole("button", { name: "Check for updates" });
     expect(check).toBeVisible();
@@ -287,7 +286,7 @@ it("s-x-maint-updates-unavailable: packaged no-channel builds (R32 unconfigured 
     const background = screen.getByRole("switch", { name: "Background checks" });
     expect(background).toBeChecked();
     expect(background).toBeDisabled();
-    expect(screen.getByText("On; with no update channel no check runs and no update is offered.")).toBeVisible();
+    expect(screen.queryByText(/with no update channel no check runs/)).toBeNull();
     view.unmount();
   }
 });
@@ -302,8 +301,7 @@ it("s-x-maint-updates-unavailable: stale release/phase/error fields never overri
   render(<MaintenanceSection />);
   const group = (await screen.findByRole("heading", { name: "App updates" })).closest("section") as HTMLElement;
   expect(group).toHaveAttribute("data-update-state", "unavailable");
-  expect(await within(group).findByText("Updates aren't set up for this build.")).toBeVisible();
-  expect(within(group).getByText("This build has no update channel.")).toBeVisible();
+  expect(await within(group).findByText("This build has no update channel.")).toBeVisible();
   expect(within(group).getByText("0.42.1 · not checked yet")).toBeVisible();
   expect(within(group).getByRole("button", { name: "Check for updates" })).toBeDisabled();
   expect(within(group).queryByText(/up to date/i)).toBeNull();

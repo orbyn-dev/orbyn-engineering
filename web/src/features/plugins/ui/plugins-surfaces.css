@@ -167,3 +167,13 @@
   font-family: var(--font-mono);
   font-size: var(--text-kbd);
 }
+
+/* MCP / engine tool group toggles and Open Skills link inside Plugins */
+.plugins-page :is(.tg-toggle, .tg-open-skills) {
+  min-height: var(--hit);
+  min-width: var(--hit);
+}
+.plugins-page .tg-open-skills {
+  display: inline-flex;
+  align-items: center;
+}

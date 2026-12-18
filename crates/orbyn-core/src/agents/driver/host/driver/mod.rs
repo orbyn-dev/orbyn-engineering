@@ -3,13 +3,15 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use crate::agents::context_recovery::{CompactionRoute, OpenCodeHandshake, host_route};
 use crate::agents::driver::host::acp::{self, HostAcpAgent};
 use crate::agents::driver::host::connection::RequestError;
 use crate::agents::driver::host::frames::ErrorKind;
 use crate::agents::driver::host::pool::{HostStatus, Pool};
 use crate::agents::driver::pipes::resolve_engine;
 use crate::agents::driver::{
-    EngineDriver, EngineProbe, InstanceEnv, ModelCatalog, ProbeDir, RunKind, RunSpec,
+    EngineDescriptor, EngineDriver, EngineProbe, InstanceEnv, ModelCatalog, ProbeDir, RunKind,
+    RunSpec,
 };
 use crate::error::{CoreError, Result};
 
@@ -70,6 +72,9 @@ pub struct HostDriver {
     pub(super) cursor_auth_dir: Option<PathBuf>,
     /// Person's opt-in to Claude's modern task tools (`ORBYN_CLAUDE_TASK_TOOLS=1`).
     pub(super) claude_task_tools: bool,
+    /// Last OpenCode `open` reply's compaction facts; read-only, declared by the handshake.
+    opencode_handshake: Arc<std::sync::Mutex<Option<OpenCodeHandshake>>>,
+
     /// Optional token threshold before Claude auto-compacts.
     pub(super) auto_compact_window: Option<u32>,
     /// Named instance id, when this driver serves a `ProviderInstance`.
@@ -223,6 +228,53 @@ impl HostDriver {
         }
     }
 
+    /// The host family's capabilities around the wrapped driver's descriptor.
+    pub(super) fn host_descriptor(&self) -> EngineDescriptor {
+        let mut descriptor = self.inner.descriptor();
+        // The Cursor SDK has no approval request: the one mode is No approvals, whatever the Rust driver offered.
+        if self.pool.family == "cursor" {
+            descriptor.capabilities.permission_modes =
+                vec![orbyn_contracts::PermissionMode::NoApprovals];
+        }
+        // When configured for the CLI path, the wrapped Rust driver runs and owns its capabilities.
+        let cli_path = (self.path)().is_ok_and(|path| path == EnginePath::Cli);
+        if !cli_path {
+            apply_host_family_capabilities(&self.pool.family, &mut descriptor.capabilities);
+        }
+        // Pi reaches Orbyn's MCP tools (skill tools included) through Orbyn's own extension (`pi_extension`).
+        descriptor
+    }
+
+    /// Remember the read-only OpenCode handshake facts that choose its compaction owner.
+    pub(super) fn note_opencode_handshake(&self, family: &str, opened: &Value) {
+        if family != "opencode" {
+            return;
+        }
+        // Refresh on every open, including a reply without the flag: an old owner must not lag a
+        // newer run's handshake; an undetermined reply leaves the route undecided again.
+        *self
+            .opencode_handshake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            OpenCodeHandshake::from_open_reply(opened);
+    }
+
+    /// The route this host family declares; only OpenCode carries handshake facts.
+    pub(super) fn host_compaction_route(&self) -> CompactionRoute {
+        match self.pool.family.as_str() {
+            "opencode" => {
+                let handshake = self
+                    .opencode_handshake
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.clone());
+                host_route("opencode", handshake.as_ref())
+            }
+            "pi" | "cursor" | "muse" | "claude" | "codex" => host_route(&self.pool.family, None),
+            _ => self.inner.compaction_route(),
+        }
+    }
+
     /// True for the Claude family while the person's setting is the CLI path: the wrapped Rust driver runs, so it may warm.
     pub(super) fn warms(&self) -> bool {
         self.pool.family == "claude" && (self.path)().is_ok_and(|path| path == EnginePath::Cli)
@@ -253,6 +305,7 @@ impl HostDriver {
             has_saved_key: None,
             cursor_auth_dir: None,
             claude_task_tools: false,
+            opencode_handshake: Arc::new(std::sync::Mutex::new(None)),
             auto_compact_window: None,
             instance_id: None,
             claude_config_dir: None,
@@ -276,6 +329,7 @@ impl HostDriver {
             has_saved_key: None,
             cursor_auth_dir: None,
             claude_task_tools: false,
+            opencode_handshake: Arc::new(std::sync::Mutex::new(None)),
             auto_compact_window: None,
             instance_id: None,
             claude_config_dir: None,

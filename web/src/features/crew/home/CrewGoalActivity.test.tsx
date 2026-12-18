@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -308,5 +310,10 @@ describe("Crew goal history", () => {
     expect(await screen.findByRole("heading", { level: 3, name: expectedHeadline })).toBeInTheDocument();
     expect(screen.getAllByText(expectedBadge).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(variant.summary!)).toBeInTheDocument();
+  });
+
+  it("keeps Crew Activity row title links at least 24px tall", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/crew/home/styles/activityReports.css"), "utf8");
+    expect(css).toMatch(/\.ch-pv-list\s+\.ch-pv-row-btn\s*\{[^}]*min-height:\s*24px;/s);
   });
 });

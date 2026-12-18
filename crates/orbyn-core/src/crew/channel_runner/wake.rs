@@ -57,7 +57,7 @@ impl Core {
         ProjectCrewStore::new(self.store.clone())
             .profile(project_id)
             .ok()
-            .map(|p| p.turn_budget)
+            .map(|p| p.effective_chief_wake_ceiling())
             .filter(|b| *b > 0)
             .unwrap_or(DEFAULT_MAX_CONSECUTIVE_WAKES)
     }
@@ -310,8 +310,9 @@ impl Core {
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.goal_reminders.remove(thread_id);
+            reg.goal_idle_rounds.remove(thread_id);
             reg.goal_ci_rechecks.remove(thread_id);
+            crate::crew::stall::clear_parent(&mut reg, thread_id);
             reg.wake.on_human_message(thread_id)
         };
         self.note_wake_guidance(thread_id);

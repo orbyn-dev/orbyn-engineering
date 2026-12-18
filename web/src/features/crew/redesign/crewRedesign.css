@@ -382,6 +382,10 @@
   .cr-collab-pipeline { justify-content: flex-start; }
 }
 
+.main-view[hidden] .cr-collab-connector[data-active="true"] .cr-collab-pulse {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cr-collab-connector[data-active="true"] .cr-collab-pulse {
     animation: none;

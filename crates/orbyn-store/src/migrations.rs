@@ -162,6 +162,14 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (140, sql!("crew_planning/crew_workflows.sql")),
     (141, sql!("core/plugins_and_computer_grants.sql")),
+    // 142 Order 4 E2 all-channel stall asks (existing checkpoint table extended). C #3685 also
+    // claims 142 on main: recommended order E1/E1t -> E2/E2t -> C/Ct keeps E2 at 142 and renumbers
+    // C to 143 when it lands; if C lands first instead, E2 renumbers 142 -> 143 at rebase
+    // (SQL filename/entry + count tests 128..=143/last 143/plugins 143/docs).
+    (
+        142,
+        sql!("crew_planning/checkpoints/crew_checkpoint_requests_all_channel.sql"),
+    ),
 ];
 
 // Keep the latest twenty redacted install, update and removal results per engine.
