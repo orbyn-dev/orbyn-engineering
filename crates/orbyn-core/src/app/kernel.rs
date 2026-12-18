@@ -27,6 +27,7 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::crew::maintenance::kernel::register_kernel(builder)?;
         crate::crew::always_on::kernel::register_kernel(builder)?;
         crate::crew::roster_kernel::register_kernel(builder)?;
+        crate::governance::computer::kernel::register_kernel(builder)?;
         crate::source_control::scm::watch_kernel::register_kernel(builder)?;
         crate::source_control::scm::step_watch_kernel::register_kernel(builder)?;
         crate::plugins::voice::kernel::register_kernel(builder)?;
@@ -49,6 +50,7 @@ pub(super) fn build_integrations(kernel_integrations: &[String]) -> IntegrationR
         crate::plugins::voice::kernel::INTEGRATION,
         crate::tools::mcp::kernel::APP_TOOL_INFO_INTEGRATION,
         crate::browser::preview::kernel::INTEGRATION,
+        crate::governance::computer::kernel::POLICY_EVAL_INTEGRATION,
     ] {
         if let Err(error) = registry.register(descriptor) {
             tracing::error!(
@@ -165,6 +167,7 @@ mod tests {
     use crate::crew::always_on::kernel::AlwaysOnReadQuery;
     use crate::crew::briefing::kernel::BriefingQuery;
     use crate::crew::maintenance::kernel::MaintenanceQuery;
+    use crate::governance::computer::kernel::ComputerStateReadQuery;
     use crate::plugins::kernel::{AvailabilityState, Outcome};
     use crate::source_control::scm::step_watch_kernel::{LinkedPullsQuery, StepWatchQuery};
 
@@ -178,7 +181,7 @@ mod tests {
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
         let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 15);
+        assert_eq!(registry.plugins().len(), 16);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible
@@ -199,6 +202,10 @@ mod tests {
             registry
                 .read_availability::<crate::crew::roster_kernel::ThreadBotsReadQuery>()
                 .state,
+            AvailabilityState::Eligible
+        );
+        assert_eq!(
+            registry.read_availability::<ComputerStateReadQuery>().state,
             AvailabilityState::Eligible
         );
         assert_eq!(

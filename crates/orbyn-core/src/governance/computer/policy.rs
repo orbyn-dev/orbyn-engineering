@@ -248,7 +248,7 @@ pub(super) fn record_result_audit(
     Ok(())
 }
 
-fn has_protected_target(
+pub(super) fn has_protected_target(
     action: &ComputerAction,
     resolved: &ResolvedAction,
     app_id: Option<&str>,
@@ -293,7 +293,7 @@ fn has_protected_target(
     })
 }
 
-fn record_gate_deny_audit(
+pub(super) fn record_gate_deny_audit(
     store: &Store,
     caller: &Caller<'_>,
     action: &ComputerAction,
@@ -334,7 +334,7 @@ fn is_pid_ref(value: &str) -> bool {
     })
 }
 
-fn is_protected_resolved_target(rt: &ResolvedTarget) -> bool {
+pub(super) fn is_protected_resolved_target(rt: &ResolvedTarget) -> bool {
     Store::is_protected_computer_target(&rt.app_id)
         || rt
             .bundle_id
@@ -350,7 +350,7 @@ fn is_protected_resolved_target(rt: &ResolvedTarget) -> bool {
             .is_some_and(Store::is_protected_computer_target)
 }
 
-fn explicit_caller_app_id(action: &ComputerAction) -> Result<Option<String>> {
+pub(super) fn explicit_caller_app_id(action: &ComputerAction) -> Result<Option<String>> {
     let has_window_id = action
         .args
         .get("window_id")
@@ -386,7 +386,7 @@ fn explicit_caller_app_id(action: &ComputerAction) -> Result<Option<String>> {
     }
 }
 
-fn resolved_target_matches(rt: &ResolvedTarget, caller_app_id: &str) -> bool {
+pub(super) fn resolved_target_matches(rt: &ResolvedTarget, caller_app_id: &str) -> bool {
     rt.app_id.eq_ignore_ascii_case(caller_app_id)
         || rt
             .bundle_id
