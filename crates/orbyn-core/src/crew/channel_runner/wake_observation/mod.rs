@@ -36,8 +36,9 @@
 //! candidate) intentionally; the test-only global baseline count is documented at its accessor.
 mod commit;
 mod projection;
+pub(in crate::crew) mod suppression;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
@@ -54,6 +55,70 @@ const MAX_APPROVAL_THREADS: usize = MAX_ACTIVE_ENTRIES + 1;
 const MAX_LEASE_ROWS: usize = 128;
 const MAX_TRIGGER_PARTS: usize = 24;
 const MAX_TRIGGER_BYTES: usize = 4096;
+/// Closed Order 4 F1 suppression decisions. Only a `CiRecheck` candidate evaluated while the
+/// opt-in flag is on carries a decision; other edges and flag-off runs keep the Slice A record
+/// shape unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::crew) enum WakeSuppressionDecision {
+    Suppressed,
+    NotSuppressed,
+}
+impl WakeSuppressionDecision {
+    pub(in crate::crew) fn code(self) -> &'static str {
+        match self {
+            Self::Suppressed => "suppressed",
+            Self::NotSuppressed => "not_suppressed",
+        }
+    }
+}
+/// Closed Order 4 F1 suppression reasons. No raw ids, errors, prompts or paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::crew) enum WakeSuppressionReason {
+    Changed,
+    BaselineMissing,
+    StateUnreadable,
+    TriggerMissing,
+    ProtectedEdge,
+    NoUsefulWork,
+    TerminalRecheck,
+    BudgetAtCap,
+    AuthorityChanged,
+    PermissionChanged,
+    ApprovalChanged,
+    LeaseExpiredOrUnknown,
+    GuidanceChanged,
+    QueueFailure,
+    RecheckRescheduleFailed,
+    RedundantUnchanged,
+}
+impl WakeSuppressionReason {
+    pub(in crate::crew) fn code(self) -> &'static str {
+        match self {
+            Self::Changed => "changed",
+            Self::BaselineMissing => "baseline_missing",
+            Self::StateUnreadable => "state_unreadable",
+            Self::TriggerMissing => "trigger_missing",
+            Self::ProtectedEdge => "protected_edge",
+            Self::NoUsefulWork => "no_useful_work",
+            Self::TerminalRecheck => "terminal_recheck",
+            Self::BudgetAtCap => "budget_at_cap",
+            Self::AuthorityChanged => "authority_changed",
+            Self::PermissionChanged => "permission_changed",
+            Self::ApprovalChanged => "approval_changed",
+            Self::LeaseExpiredOrUnknown => "lease_expired_or_unknown",
+            Self::GuidanceChanged => "guidance_changed",
+            Self::QueueFailure => "queue_failure",
+            Self::RecheckRescheduleFailed => "recheck_reschedule_failed",
+            Self::RedundantUnchanged => "redundant_unchanged",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SuppressionRecord {
+    decision: WakeSuppressionDecision,
+    reason: WakeSuppressionReason,
+}
+
 /// Closed set of automatic and protected wake edges. Protected edges are observed only and can
 /// never be suppression candidates.
 #[derive(Clone, Debug)]
@@ -251,6 +316,10 @@ pub(crate) struct RecordedWakeObservation {
     pub target_role: &'static str,
     pub work_active: bool,
     pub enqueued: bool,
+    /// `None` for flag-off runs and non-CI edges (Slice A shape); `Some` only for an evaluated
+    /// `CiRecheck` when F1 is on. A suppressed skip is not an `enqueue_failed`.
+    pub suppression_decision: Option<&'static str>,
+    pub suppression_reason: Option<&'static str>,
     pub outcomes: OutcomeCounts,
 }
 /// Per-project cumulative counters. `saved_chief_calls_observed` stays zero in Slice A: no enqueue
@@ -267,6 +336,11 @@ pub(crate) struct ProjectCounters {
     pub automatic_enqueued: u64,
     pub protected_enqueued: u64,
     pub enqueue_failed: u64,
+    /// Actual CI-recheck skips (no wake, no reserve, cadence advanced, baseline unchanged).
+    pub suppressed_candidates: u64,
+    pub suppressed_ci_rechecks: u64,
+    /// Closed per-reason counts (both suppressed and not_suppressed decisions).
+    pub suppression_reasons: BTreeMap<&'static str, u64>,
     pub saved_chief_calls_observed: u64,
     last_seq: u64,
 }
@@ -319,12 +393,15 @@ struct WakeObservationState {
 pub(crate) struct WakeObservation {
     state: Mutex<WakeObservationState>,
     enabled: AtomicBool,
+    /// Test-only override for the opt-in F1 flag; production reads CoreConfig.
+    suppression_enabled: AtomicBool,
 }
 impl Default for WakeObservation {
     fn default() -> Self {
         Self {
             state: Mutex::new(WakeObservationState::default()),
             enabled: AtomicBool::new(true),
+            suppression_enabled: AtomicBool::new(false),
         }
     }
 }
@@ -350,6 +427,8 @@ struct PendingInner {
     work_active: bool,
     outcomes: OutcomeCounts,
     fingerprint: Option<PlanFingerprint>,
+    suppression: Option<SuppressionRecord>,
+    attempted: bool,
 }
 impl PendingWakeObservation {
     fn disabled() -> Self {
@@ -357,6 +436,25 @@ impl PendingWakeObservation {
     }
     fn new(inner: PendingInner) -> Self {
         Self { inner: Some(inner) }
+    }
+    /// True when observation is disabled or the target could not be attributed; the caller then
+    /// keeps the exact existing wake path and records nothing for suppression.
+    pub(in crate::crew) fn is_disabled(&self) -> bool {
+        self.inner.is_none()
+    }
+    pub(in crate::crew) fn set_suppression(
+        &mut self,
+        decision: WakeSuppressionDecision,
+        reason: WakeSuppressionReason,
+    ) {
+        if let Some(inner) = self.inner.as_mut() {
+            inner.suppression = Some(SuppressionRecord { decision, reason });
+        }
+    }
+    pub(in crate::crew) fn mark_not_attempted(&mut self) {
+        if let Some(inner) = self.inner.as_mut() {
+            inner.attempted = false;
+        }
     }
 }
 struct Gathered {
@@ -381,6 +479,8 @@ fn unavailable_pending(
         work_active: false,
         outcomes,
         fingerprint: None,
+        suppression: None,
+        attempted: true,
     })
 }
 /// Builds the batch/early-release edge from the coordinator's ready wake token without

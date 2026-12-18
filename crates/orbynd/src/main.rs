@@ -250,6 +250,9 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     )?;
     // Crew Preview is on by default; ORBYN_CREW_PREVIEW=0 or =false opts out.
     config.crew_preview = env_flag_default_on("ORBYN_CREW_PREVIEW");
+    // Order 4 Slice F1: opt-in, default OFF. ORBYN_CREW_WAKE_SUPPRESSION=1 or =true turns on
+    // CI-recheck wake suppression only; independent of Crew Preview, observation and execution policy.
+    config.crew_wake_suppression = env_flag("ORBYN_CREW_WAKE_SUPPRESSION");
     // Debug builds only: the web real-service specs seed a skill proposal through this test seam. A release build
     // has neither the flag nor the route.
     #[cfg(debug_assertions)]

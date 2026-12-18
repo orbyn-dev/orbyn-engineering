@@ -79,6 +79,10 @@ pub struct CoreConfig {
     pub account_backend: crate::account::AccountBackendKind,
     /// Whether the Crew tools exist. Ships `true` (`ORBYN_CREW_PREVIEW=0` or `=false` opts out).
     pub crew_preview: bool,
+    /// Order 4 Slice F1: opt-in CI-recheck wake suppression. Ships `false`
+    /// (`ORBYN_CREW_WAKE_SUPPRESSION=1` or `=true` opts in); independent of Crew Preview,
+    /// observation and execution policy. Off keeps every wake on today's path.
+    pub crew_wake_suppression: bool,
     /// Debug builds only: whether the test seam `POST /api/crew/dev/seed-proposal` is registered
     /// (`ORBYN_DEV_SEED_PROPOSALS` at service start). A release build has no field and no route.
     #[cfg(debug_assertions)]
@@ -160,6 +164,7 @@ impl CoreConfig {
             account_gate: crate::account::AccountGate::default(),
             account_backend: crate::account::AccountBackendKind::default(),
             crew_preview: true,
+            crew_wake_suppression: false,
             #[cfg(debug_assertions)]
             dev_seed_proposals: false,
             #[cfg(debug_assertions)]
