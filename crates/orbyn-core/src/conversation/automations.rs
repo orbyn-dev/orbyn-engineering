@@ -19,6 +19,7 @@ use crate::error::{CoreError, Result};
 use crate::store::AuditRecord;
 use crate::util::{hex, new_id, now, parse_time, random_bytes, random_token, sha256_hex, unix_now};
 
+pub(crate) mod kernel;
 mod schedule;
 pub use schedule::{next_after_fire, next_run};
 
@@ -238,6 +239,11 @@ pub enum Refusal {
 
 impl Core {
     pub fn tasks(&self) -> Result<Vec<ScheduledTask>> {
+        self.tasks_routed()
+    }
+
+    /// Original scheduled-tasks read, kept intact as the independent fallback.
+    pub(crate) fn tasks_original(&self) -> Result<Vec<ScheduledTask>> {
         self.store.tasks()
     }
 
@@ -428,22 +434,16 @@ impl Core {
 
     /// Whether the address takes requests, and the part of it that is not secret.
     pub fn webhook_address(&self, id: &str) -> Result<WebhookAddress> {
-        let (digest, _) = self.store.task_keys(id)?;
-        Ok(WebhookAddress {
-            configured: digest.is_some(),
-            path_prefix: format!("/hooks/{id}/"),
-        })
+        self.webhook_address_routed(id)
     }
 
     /// The task's last 50 firings, newest first.
     pub fn task_runs(&self, id: &str) -> Result<Vec<TaskRun>> {
-        self.store.task(id)?;
-        self.store.task_runs(id)
+        self.task_runs_routed(id)
     }
 
     pub fn deliveries(&self, id: &str) -> Result<Vec<WebhookDelivery>> {
-        self.store.task(id)?;
-        self.store.deliveries(id)
+        self.deliveries_routed(id)
     }
 
     /// Starts a task: in its thread, or in a new thread with its own engine.
