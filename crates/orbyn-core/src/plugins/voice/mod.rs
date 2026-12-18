@@ -1,6 +1,9 @@
 //! Streaming Voice runtime service, model availability probing, and transcript routing.
 
 mod driver;
+pub(crate) mod kernel;
+#[cfg(test)]
+mod kernel_tests;
 #[cfg(test)]
 mod tests;
 
