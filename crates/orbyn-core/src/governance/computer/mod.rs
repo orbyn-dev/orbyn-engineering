@@ -5,6 +5,7 @@
 mod browser_stderr;
 pub mod cdp;
 pub mod desktop;
+pub(crate) mod kernel;
 pub mod native;
 mod overlay;
 pub mod policy;
@@ -12,6 +13,8 @@ mod redact;
 
 #[cfg(test)]
 mod gateway_tests;
+#[cfg(test)]
+mod kernel_tests;
 #[cfg(test)]
 mod policy_tests;
 
@@ -29,6 +32,7 @@ use tokio::sync::{Mutex, Notify};
 
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::{ApprovalGate, RunScope, Verdict};
+use crate::plugins::kernel::{CallCancel, IntegrationRegistry};
 use crate::store::Store;
 use cdp::{BrowserSession, LaunchOptions};
 
@@ -102,6 +106,7 @@ pub struct ComputerGateway {
     store: Arc<Store>,
     gate: Arc<ApprovalGate>,
     backend: Arc<dyn ComputerBackend>,
+    integrations: Option<Arc<IntegrationRegistry>>,
     /// Actions that have passed their final gate and may still dispatch input.
     in_flight: AtomicUsize,
     /// Wakes waiters when `in_flight` reaches zero.
@@ -137,9 +142,15 @@ impl ComputerGateway {
             store,
             gate,
             backend,
+            integrations: None,
             in_flight: AtomicUsize::new(0),
             idle: Notify::new(),
         }
+    }
+
+    pub(crate) fn with_integrations(mut self, integrations: Arc<IntegrationRegistry>) -> Self {
+        self.integrations = Some(integrations);
+        self
     }
 
     pub fn status(&self) -> ComputerStatus {
@@ -176,20 +187,38 @@ impl ComputerGateway {
     }
 
     pub async fn act(&self, caller: Caller<'_>, action: ComputerAction) -> Result<ComputerResult> {
+        self.act_with_cancel(caller, action, CallCancel::default())
+            .await
+    }
+
+    pub(crate) async fn act_with_cancel(
+        &self,
+        caller: Caller<'_>,
+        action: ComputerAction,
+        cancel: CallCancel<'_>,
+    ) -> Result<ComputerResult> {
+        let check_cancel = || {
+            (!cancel.is_cancelled())
+                .then_some(())
+                .ok_or_else(|| CoreError::Internal("Computer action cancelled.".into()))
+        };
+        check_cancel()?;
         let resolved = self.backend.resolve(&action).await?;
         let resolved_target = self.backend.resolve_target(&action).await?;
-        let initial = policy::check_computer_gate(
+        let initial = kernel::dispatch_policy_gate(
             &self.store,
             &caller,
             &action,
             &resolved,
             resolved_target.as_ref(),
+            (self.integrations.as_deref(), cancel),
         )?;
         let redacted_target = policy::redact_target(&action.action, &resolved.target);
         let redacted_args = policy::redact_args(&action.action, &action.args);
         let ask = policy::build_ask(&action, &resolved, &redacted_target, &redacted_args);
         let (thread_id, run_id, actor, gate_decision, _in_flight) = match &caller {
             Caller::Run(scope) => {
+                check_cancel()?;
                 if let Verdict::Deny(reason) = self.gate.request(scope, ask).await {
                     return Err(CoreError::PolicyDenied(reason));
                 }
@@ -197,12 +226,13 @@ impl ComputerGateway {
                 // and then waits for in-flight actions, so an action that passes this check
                 // either finishes before pause confirms or sees the disabled config here.
                 let in_flight = self.begin_action();
-                let gate_decision = policy::check_computer_gate(
+                let gate_decision = kernel::dispatch_policy_gate(
                     &self.store,
                     &caller,
                     &action,
                     &resolved,
                     resolved_target.as_ref(),
+                    (self.integrations.as_deref(), cancel),
                 )?;
                 if initial.consume_allow_once.is_some() && gate_decision.app_consent == Some("ask")
                 {
@@ -217,14 +247,16 @@ impl ComputerGateway {
                 )
             }
             Caller::Direct { thread_id, actor } => {
+                check_cancel()?;
                 policy::check_direct(&self.store, thread_id, actor, &ask)?;
                 let in_flight = self.begin_action();
-                let gate_decision = policy::check_computer_gate(
+                let gate_decision = kernel::dispatch_policy_gate(
                     &self.store,
                     &caller,
                     &action,
                     &resolved,
                     resolved_target.as_ref(),
+                    (self.integrations.as_deref(), cancel),
                 )?;
                 (
                     (*thread_id).to_owned(),
@@ -235,6 +267,7 @@ impl ComputerGateway {
                 )
             }
         };
+        check_cancel()?;
         if let Some(ref id) = gate_decision.consume_allow_once
             && !self.store.consume_allow_once_grant(id)?
         {

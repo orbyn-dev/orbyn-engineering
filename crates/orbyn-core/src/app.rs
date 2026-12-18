@@ -114,7 +114,7 @@ pub struct Core {
     /// the original implementations remain the fallback (`app::kernel`).
     pub(crate) kernel: crate::plugins::kernel::Registry,
     /// Compiled Kernel integration adapter registry (default-off `Legacy`, rollback-safe).
-    pub(crate) integrations: crate::plugins::kernel::IntegrationRegistry,
+    pub(crate) integrations: Arc<crate::plugins::kernel::IntegrationRegistry>,
     /// Code Mode: the live and finished script runs (`tools::mcp::code`).
     pub(crate) code_runs: crate::tools::mcp::code::CodeRuns,
     /// Issue trackers: the keychain tokens, the sources and a short read cache (`issues`).
@@ -199,7 +199,11 @@ impl Core {
             workspace.clone(),
             config.data_dir.clone(),
         ));
-        let computer = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
+        let integrations = Arc::new(kernel::build_integrations(&config.kernel_integrations));
+        let computer = Arc::new(
+            ComputerGateway::new(store.clone(), gate.clone(), backend)
+                .with_integrations(integrations.clone()),
+        );
         let voice = Arc::new(crate::plugins::voice::VoiceService::new(&config.data_dir));
         let mcp = Arc::new(McpService::new(
             gate.clone(),
@@ -283,7 +287,6 @@ impl Core {
             http.clone(),
         ));
         let kernel = kernel::build(&config.kernel_reads);
-        let integrations = kernel::build_integrations(&config.kernel_integrations);
         let core = Self {
             config,
             timings,
