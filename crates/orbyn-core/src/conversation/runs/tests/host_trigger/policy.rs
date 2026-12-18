@@ -1,14 +1,14 @@
 //! Pure Slice 3 policy tests: capacity/reserve/threshold, host-trigger decisions, the
 //! context-rejection classifier, retry-once, occupancy reading and fallback route order.
 
-use orbyn_contracts::{AgUiEvent, ThreadEvent, ThreadUsage};
+use orbyn_contracts::{AgUiEvent, ModelInfo, ThreadEvent, ThreadUsage};
 use serde_json::json;
 
 use crate::agents::context_recovery::{
     CompactionRoute, ContextRejection, HOST_TRIGGER_RESERVE_CAP_TOKENS, HostTriggerDecision,
     HostTriggerInputs, RetryDecision, classify_context_rejection, decide_host_trigger,
-    decide_retry, effective_capacity, fallback_order_rank, read_occupancy, reserve_for,
-    run_had_native_reduction, run_turn_acted, threshold_for,
+    decide_retry, effective_capacity, fallback_order_rank, pick_model_window, read_occupancy,
+    reserve_for, run_had_native_reduction, run_turn_acted, threshold_for,
 };
 
 fn event(seq: i64, run: Option<&str>, event: AgUiEvent) -> ThreadEvent {
@@ -349,4 +349,41 @@ fn acted_and_native_reduction_are_read_from_this_runs_events_only() {
     assert!(run_turn_acted(&[tool], run));
     assert!(!run_had_native_reduction(&[text.clone(), other_run], run));
     assert!(run_had_native_reduction(&[text, compacted], run));
+}
+
+fn model(id: &str, label: &str, is_default: bool, context_window: Option<u64>) -> ModelInfo {
+    ModelInfo {
+        id: id.into(),
+        label: label.into(),
+        description: None,
+        is_default,
+        custom: false,
+        options: Vec::new(),
+        input_modalities: Vec::new(),
+        context_window,
+        supports_tools: None,
+        upgrade: None,
+    }
+}
+
+#[test]
+fn named_unknown_model_never_borrows_another_models_window() {
+    let models = vec![
+        model("listed", "Listed", true, Some(1000)),
+        model("other", "Other", false, Some(2000)),
+    ];
+    // Unnamed threads may use the catalog default (or first when no default is marked).
+    assert_eq!(pick_model_window(&models, None), Some(1000));
+    // A named model matches by id or label.
+    assert_eq!(pick_model_window(&models, Some("listed")), Some(1000));
+    assert_eq!(pick_model_window(&models, Some("Other")), Some(2000));
+    // A named model the catalog does not list is unknown capacity: no fallback to another model.
+    assert_eq!(pick_model_window(&models, Some("missing")), None);
+    // A named model with no reported window is unknown, even when another model has one.
+    let one = vec![model("plain", "Plain", true, None)];
+    assert_eq!(pick_model_window(&one, Some("plain")), None);
+    // Without a default, only an unnamed thread uses the first entry.
+    let no_default = vec![model("first", "First", false, Some(4000))];
+    assert_eq!(pick_model_window(&no_default, None), Some(4000));
+    assert_eq!(pick_model_window(&no_default, Some("absent")), None);
 }

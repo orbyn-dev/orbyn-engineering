@@ -1,7 +1,9 @@
 //! Order 3 Slice 3: bounded host trigger at a safe boundary, default OFF, and retry-once
 //! after a confirmed context rejection with one successful reduction.
 
+mod long_thread;
 mod policy;
+mod q4;
 mod usage;
 
 use super::*;
@@ -21,15 +23,34 @@ async fn wait_until(mut check: impl FnMut() -> bool, what: &str) {
 }
 
 fn recovery_events(core: &Core, thread: &str) -> Vec<Value> {
-    core.store
-        .events_after(thread, 0, 1_000)
-        .unwrap()
-        .into_iter()
-        .filter_map(|row| match row.event {
-            AgUiEvent::Custom { name, value } if name == "context.recovery" => Some(value),
-            _ => None,
-        })
-        .collect()
+    // Filtered and paged: long-thread tests put recovery records beyond the first 5,000 events.
+    let mut out = Vec::new();
+    let mut after = 0;
+    loop {
+        let page = core
+            .store
+            .custom_events_after(thread, "context.recovery", after, 1_000)
+            .unwrap();
+        let Some(last) = page.last().map(|row| row.seq) else {
+            return out;
+        };
+        for row in page {
+            if let AgUiEvent::Custom { value, .. } = row.event {
+                out.push(value);
+            }
+        }
+        after = last;
+    }
+}
+
+/// Seed thread-level filler events so later run/recovery records sit beyond the old
+/// first-5,000-events prefix.
+fn seed_filler_events(core: &Core, thread: &str, count: usize) {
+    for i in 0..count {
+        core.store
+            .note_thread_event(thread, "test.filler", json!({"i": i}))
+            .unwrap();
+    }
 }
 
 fn recovery_codes(core: &Core, thread: &str) -> Vec<String> {
@@ -46,38 +67,6 @@ fn count_code(core: &Core, thread: &str, code: &str) -> usize {
         .count()
 }
 
-fn event_kind(event: &AgUiEvent) -> String {
-    match event {
-        AgUiEvent::TextMessageContent { message_id, delta } => {
-            format!("text({message_id},{delta:?})")
-        }
-        AgUiEvent::ToolCallStart { .. } => "tool_start".into(),
-        AgUiEvent::ToolCallEnd { .. } => "tool_end".into(),
-        AgUiEvent::ToolCallResult { .. } => "tool_result".into(),
-        AgUiEvent::RunError { code, message } => format!("run_error({code:?},{message:?})"),
-        AgUiEvent::Custom { name, .. } => format!("custom({name})"),
-        AgUiEvent::RunStarted { .. } => "run_started".into(),
-        AgUiEvent::RunFinished { .. } => "run_finished".into(),
-        _ => "other".into(),
-    }
-}
-
-fn event_trace(core: &Core, thread: &str) -> Vec<String> {
-    core.store
-        .events_after(thread, 0, 1_000)
-        .unwrap()
-        .into_iter()
-        .map(|row| {
-            format!(
-                "{}:{}:{}",
-                row.seq,
-                row.run_id.as_deref().unwrap_or("-"),
-                event_kind(&row.event)
-            )
-        })
-        .collect()
-}
-
 async fn wait_code(core: &Core, thread: &str, code: &str) {
     let mut seen = Vec::new();
     let reached = poll_until(Duration::from_secs(30), || {
@@ -90,11 +79,7 @@ async fn wait_code(core: &Core, thread: &str, code: &str) {
         }
     })
     .await;
-    assert!(
-        reached.is_some(),
-        "{code} did not happen; codes={seen:?}; events={:?}",
-        event_trace(core, thread)
-    );
+    assert!(reached.is_some(), "{code} did not happen; codes={seen:?}");
 }
 
 fn enable_host_trigger(core: &Core, thread: &str) {
