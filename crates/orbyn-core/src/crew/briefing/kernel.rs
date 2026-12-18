@@ -1,5 +1,4 @@
-//! Return Briefing as compiled Kernel plugins: a project-scoped snapshot-provider service and the
-//! typed `crew.briefing.read.v1` query.
+//! Return Briefing as a compiled Kernel query: the typed `crew.briefing.read.v1` query.
 //!
 //! The host runs the Crew Preview and project-trust gates before issuing a scope and a
 //! [`BriefingReader`]; the reader exposes only the seven briefing store reads for its one project.
@@ -16,7 +15,7 @@ use orbyn_contracts::{
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
     BuildResult, Call, CallCancel, HOST_API, KernelPluginDescriptor, QueryHandler, ReadQuery,
-    RegistryBuilder, ScopeKind, ServiceAccess, ServiceKey,
+    RegistryBuilder, ScopeKind,
 };
 use crate::store::Store;
 
@@ -24,8 +23,6 @@ use super::read::{BriefingSnapshot, aggregate};
 
 /// Stable query key and host-selection name for the registered briefing read.
 pub(crate) const QUERY_KEY: &str = "crew.briefing.read.v1";
-/// Capability the snapshot-provider service supplies to the briefing query.
-pub(crate) const SNAPSHOT_CAPABILITY: &str = "crew.briefing.snapshot.v1";
 /// Stable client view id for the existing Return Briefing card.
 pub(crate) const CLIENT_VIEW_ID: &str = "crew.return-briefing.v1";
 
@@ -43,6 +40,21 @@ impl BriefingReader {
 
     pub(crate) fn project_id(&self) -> &str {
         &self.project_id
+    }
+
+    #[cfg(test)]
+    pub(super) fn untrust_for_test(&self) {
+        self.store.untrust_project_for_test(&self.project_id);
+    }
+
+    #[cfg(test)]
+    pub(super) fn decisions_for_test(&self) -> Result<Vec<CrewDecision>> {
+        self.decisions()
+    }
+
+    #[cfg(test)]
+    pub(super) fn checkpoints_for_test(&self) -> Result<Vec<CrewWorkerCheckpoint>> {
+        self.checkpoints()
     }
 
     fn decisions(&self) -> Result<Vec<CrewDecision>> {
@@ -96,64 +108,23 @@ impl ReadQuery for BriefingQuery {
     type Reader = BriefingReader;
 }
 
-/// The snapshot-provider service another plugin can require. Its loader performs the same seven
-/// reads in the same order as the original method, checking cancellation between reads.
-pub(crate) struct BriefingSnapshots {
-    load: fn(&BriefingReader, &str, CallCancel<'_>) -> Result<BriefingSnapshot>,
-}
-
-impl BriefingSnapshots {
-    pub(crate) fn new() -> Self {
-        Self {
-            load: load_snapshot,
-        }
-    }
-
-    /// Test seam: a registry test can register a loader that fails at a chosen read so the
-    /// fallback gates can be exercised without a broken store.
-    #[cfg(test)]
-    pub(crate) fn with_loader(
-        load: fn(&BriefingReader, &str, CallCancel<'_>) -> Result<BriefingSnapshot>,
-    ) -> Self {
-        Self { load }
-    }
-
-    fn snapshot(
-        &self,
-        reader: &BriefingReader,
-        generated_at: &str,
-        cancel: CallCancel<'_>,
-    ) -> Result<BriefingSnapshot> {
-        (self.load)(reader, generated_at, cancel)
-    }
-}
-
-/// The service key the briefing query requires from the snapshot-provider plugin.
-pub(crate) const SNAPSHOT_SERVICE: ServiceKey<BriefingSnapshots> =
-    ServiceKey::new(SNAPSHOT_CAPABILITY);
-
-pub(crate) const SNAPSHOT_PLUGIN: KernelPluginDescriptor = KernelPluginDescriptor {
-    id: "orbyn.crew.briefing-snapshot",
-    version: "1.0.0",
-    host_api: HOST_API,
-    scope: ScopeKind::Project,
-    provides: SNAPSHOT_CAPABILITY,
-    requires: &[],
-    client_view: None,
-};
-
 pub(crate) const BRIEFING_PLUGIN: KernelPluginDescriptor = KernelPluginDescriptor {
     id: "orbyn.crew.return-briefing",
     version: "1.0.0",
     host_api: HOST_API,
     scope: ScopeKind::Project,
     provides: QUERY_KEY,
-    requires: &[SNAPSHOT_CAPABILITY],
+    requires: &[],
     client_view: Some(CLIENT_VIEW_ID),
 };
 
+#[cfg(test)]
+pub(crate) type SnapshotLoader =
+    fn(&BriefingReader, &str, CallCancel<'_>) -> Result<BriefingSnapshot>;
+
 struct BriefingHandler {
-    snapshots: Arc<BriefingSnapshots>,
+    #[cfg(test)]
+    load: SnapshotLoader,
 }
 
 impl QueryHandler<BriefingQuery> for BriefingHandler {
@@ -163,9 +134,10 @@ impl QueryHandler<BriefingQuery> for BriefingHandler {
                 "the briefing reader and the host scope name different projects".into(),
             ));
         }
-        let snapshot =
-            self.snapshots
-                .snapshot(call.reader, &call.input.generated_at, call.cancel)?;
+        #[cfg(test)]
+        let snapshot = (self.load)(call.reader, &call.input.generated_at, call.cancel)?;
+        #[cfg(not(test))]
+        let snapshot = load_snapshot(call.reader, &call.input.generated_at, call.cancel)?;
         Ok(aggregate(snapshot))
     }
 }
@@ -222,24 +194,24 @@ pub(crate) fn load_snapshot(
     })
 }
 
-/// Registers both pilot plugins: the snapshot provider and the briefing query that requires it.
+/// Registers the Return Briefing query plugin.
 pub(crate) fn register_kernel(builder: &mut RegistryBuilder) -> BuildResult<()> {
-    register_snapshot_provider(builder, |_deps| Ok(BriefingSnapshots::new()))?;
-    register_briefing_query(builder)
+    builder.register_query::<BriefingQuery>(BRIEFING_PLUGIN, |_deps| {
+        Ok(Box::new(BriefingHandler {
+            #[cfg(test)]
+            load: load_snapshot,
+        }) as Box<dyn QueryHandler<BriefingQuery>>)
+    })
 }
 
-/// Registers the snapshot provider with a chosen factory, so tests can inject a failing loader.
-pub(crate) fn register_snapshot_provider(
+/// Test seam: registers the briefing query with a chosen snapshot loader so tests can exercise
+/// fallback gates on read failures without a broken store.
+#[cfg(test)]
+pub(crate) fn register_kernel_with_loader(
     builder: &mut RegistryBuilder,
-    factory: impl Fn(&ServiceAccess<'_>) -> BuildResult<BriefingSnapshots> + Send + Sync + 'static,
+    load: SnapshotLoader,
 ) -> BuildResult<()> {
-    builder.register_service::<BriefingSnapshots>(SNAPSHOT_PLUGIN, &SNAPSHOT_SERVICE, factory)
-}
-
-/// Registers the briefing query with its typed dependency on the snapshot provider.
-pub(crate) fn register_briefing_query(builder: &mut RegistryBuilder) -> BuildResult<()> {
-    builder.register_query::<BriefingQuery>(BRIEFING_PLUGIN, |deps| {
-        let snapshots = deps.required(&SNAPSHOT_SERVICE)?;
-        Ok(Box::new(BriefingHandler { snapshots }) as Box<dyn QueryHandler<BriefingQuery>>)
+    builder.register_query::<BriefingQuery>(BRIEFING_PLUGIN, move |_deps| {
+        Ok(Box::new(BriefingHandler { load }) as Box<dyn QueryHandler<BriefingQuery>>)
     })
 }

@@ -20,7 +20,7 @@ use super::connection::{
 };
 use super::delta::DeltaMapper;
 use super::frames::{AskFrame, ErrorKind, Reason};
-use super::outcome::{host_stopped, map_family};
+use super::outcome::{host_stopped, map_family_for};
 use super::pool::Pool;
 use crate::agents::driver::{
     EngineEvent, EngineOutcome, PermissionRequest, QuestionAsk, RunControl, SteerMessage,
@@ -453,6 +453,8 @@ impl Run {
                         let failed = !cancel_sent
                             && (!done.ok
                                 || matches!(done.reason, Some(Reason::Failed | Reason::MaxTurns | Reason::Refused)));
+                        let (outcome, extra) =
+                            map_family_for(&self.family, Some(&self.engine), &done);
                         if failed {
                             let kind = done
                                 .error
@@ -460,10 +462,25 @@ impl Run {
                                 .map(super::frames::HostError::effective_kind)
                                 .filter(|kind| *kind != ErrorKind::Unknown);
                             self.pool.note_run(kind);
-                        } else if !cancel_sent && done.reason == Some(Reason::Completed) {
+                            if self.family == "acp" {
+                                super::acp::sync_run_done_start_issue(
+                                    &self.engine,
+                                    true,
+                                    kind,
+                                    &outcome,
+                                );
+                            }
+                        } else if !cancel_sent && matches!(outcome, EngineOutcome::Completed) {
                             self.pool.note_run(None);
+                            if self.family == "acp" {
+                                super::acp::sync_run_done_start_issue(
+                                    &self.engine,
+                                    false,
+                                    None,
+                                    &outcome,
+                                );
+                            }
                         }
-                        let (outcome, extra) = map_family(&self.family, &done);
                         for event in extra {
                             let _ = self.events.send(event).await;
                         }

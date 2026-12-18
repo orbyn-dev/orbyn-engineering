@@ -194,46 +194,64 @@ pub(super) fn recover(cache_dir: &Path, state: &mut State) -> Result<()> {
         tracing::warn!("ignoring an unreadable skill library current pointer");
         return Ok(());
     };
-    if !valid_revision(&current.revision) || !expected_digest_ok(&current.tree_digest) {
-        tracing::warn!(revision = %current.revision, "ignoring an invalid skill library current pointer");
-        return Ok(());
-    }
     let revisions = cache_dir.join(REVISIONS_DIR);
-    let root = revisions.join(&current.revision);
-    match validate_published(&root, &current.revision, Some(&current.tree_digest)) {
-        Ok(_) => {}
-        Err(error) => {
-            tracing::warn!(%error, revision = %current.revision, "ignoring a damaged published skill library revision");
-            return Ok(());
+    let mut active = if valid_revision(&current.revision)
+        && expected_digest_ok(&current.tree_digest)
+    {
+        let root = revisions.join(&current.revision);
+        match validate_published(&root, &current.revision, Some(&current.tree_digest)) {
+            Ok(_) => Some(SkillLibraryCurrent {
+                revision: current.revision.clone(),
+                tree_digest: current.tree_digest.clone(),
+                root,
+            }),
+            Err(error) => {
+                tracing::warn!(%error, revision = %current.revision, "ignoring a damaged published skill library revision");
+                None
+            }
         }
-    }
+    } else {
+        tracing::warn!(revision = %current.revision, "ignoring an invalid skill library current pointer");
+        None
+    };
     let mut recent = Vec::new();
     for revision in current.recent {
         if revision == current.revision
+            || active.as_ref().map(|c| c.revision.as_str()) == Some(revision.as_str())
             || recent.contains(&revision)
-            || recent.len() >= RECENT_REVISIONS
+            || (active.is_some() && recent.len() >= RECENT_REVISIONS)
             || !valid_revision(&revision)
         {
             continue;
         }
         let root = revisions.join(&revision);
         match validate_published(&root, &revision, None) {
-            Ok(_) => recent.push(revision),
+            Ok((validated, _)) => {
+                if active.is_none() {
+                    tracing::warn!(damaged = %current.revision, promoted = %revision, "promoted recent skill library revision");
+                    active = Some(SkillLibraryCurrent {
+                        revision,
+                        tree_digest: validated.tree_digest,
+                        root,
+                    });
+                } else {
+                    recent.push(revision);
+                }
+            }
             Err(error) => {
                 tracing::warn!(%error, %revision, "discarding an unverified recent skill library revision");
                 let _ = remove_path_no_follow(&root);
             }
         }
     }
-    if let Err(error) = write_current(cache_dir, &current.revision, &current.tree_digest, &recent) {
+    let Some(active) = active else {
+        return Ok(());
+    };
+    if let Err(error) = write_current(cache_dir, &active.revision, &active.tree_digest, &recent) {
         tracing::warn!(%error, "could not rewrite the skill library current pointer after recovery");
     }
     state.generation = 1;
     state.recent = recent;
-    state.current = Some(SkillLibraryCurrent {
-        revision: current.revision,
-        tree_digest: current.tree_digest,
-        root,
-    });
+    state.current = Some(active);
     Ok(())
 }

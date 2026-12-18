@@ -7,6 +7,7 @@
 //! token and the smallest input the handler needs. A plugin never receives `Core`, a store handle or
 //! any write method.
 
+#[cfg(test)]
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -138,7 +139,16 @@ pub(crate) struct CallCancel<'a> {
     pub(super) deadline: Option<Instant>,
 }
 
-impl CallCancel<'_> {
+impl<'a> CallCancel<'a> {
+    #[cfg(test)]
+    pub(crate) fn from_token(token: &'a CancelToken) -> Self {
+        Self {
+            call_state: None,
+            request: Some(token),
+            deadline: None,
+        }
+    }
+
     pub(super) fn check(&self, plugin: &'static str) -> Option<KernelError> {
         if self.is_explicitly_cancelled() {
             Some(KernelError::Cancelled { plugin })
@@ -169,6 +179,7 @@ impl CallCancel<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KernelPluginKind {
     Query,
+    #[cfg(test)]
     Service,
 }
 
@@ -200,11 +211,13 @@ pub(crate) trait QueryHandler<Q: ReadQuery>: Send + Sync + 'static {
 
 /// Typed key for a capability one plugin supplies to another. The capability name is part of the
 /// plugin's declared dependencies, so a factory can only read what its descriptor requires.
+#[cfg(test)]
 pub(crate) struct ServiceKey<T: Send + Sync + 'static> {
     pub(crate) capability: &'static str,
     marker: PhantomData<fn() -> T>,
 }
 
+#[cfg(test)]
 impl<T: Send + Sync + 'static> ServiceKey<T> {
     pub(crate) const fn new(capability: &'static str) -> Self {
         Self {

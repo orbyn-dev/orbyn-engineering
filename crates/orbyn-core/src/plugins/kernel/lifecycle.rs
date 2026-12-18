@@ -7,6 +7,8 @@
 //! the process; all three must stay panic-free and locks/waiters drop before `Drop`.
 
 use std::any::Any;
+#[cfg(not(test))]
+use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
@@ -289,8 +291,12 @@ impl Registry {
             }
         }
         let access = ServiceAccess {
+            #[cfg(test)]
             registry: self,
+            #[cfg(test)]
             requester: index,
+            #[cfg(not(test))]
+            _marker: PhantomData,
         };
         match (record.build)(&access) {
             Ok(instance) => Ok(instance),

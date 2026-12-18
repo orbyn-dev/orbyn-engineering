@@ -4,19 +4,21 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use orbyn_contracts::{AlwaysOnObservationKind, CrewReturnBriefing, RecordObservationRequest};
+use orbyn_contracts::{
+    AlwaysOnObservationKind, CrewReturnBriefing, RecordDecisionRequest, RecordObservationRequest,
+};
 
 use super::super::kernel::{
-    BriefingInput, BriefingQuery, BriefingReader, BriefingSnapshots, register_briefing_query,
-    register_kernel, register_snapshot_provider,
+    BRIEFING_PLUGIN, BriefingInput, BriefingQuery, BriefingReader, load_snapshot, register_kernel,
+    register_kernel_with_loader,
 };
 use super::super::read::BriefingSnapshot;
 use crate::app::{Core, CoreConfig};
 use crate::crew::fixtures;
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
-    AvailabilityState, Call, CallCancel, HOST_API, KernelError, Outcome, QueryHandler, Registry,
-    RegistryBuilder, RequestScope, ScopeKind,
+    AvailabilityState, Call, CallCancel, CancelToken, HOST_API, KernelError, Outcome, QueryHandler,
+    Registry, RegistryBuilder, RequestScope, ScopeKind,
 };
 
 fn open_with(reads: &[&str]) -> (Core, crate::testing::TempDir) {
@@ -96,17 +98,13 @@ fn the_shipped_briefing_registrations_build_and_report_availability() {
     register_kernel(&mut builder).unwrap();
     let registry = builder.build().unwrap();
     let plugins = registry.plugins();
-    assert_eq!(plugins.len(), 2);
-    let snapshot = plugins
-        .iter()
-        .find(|report| report.descriptor.id == "orbyn.crew.briefing-snapshot")
-        .unwrap();
-    assert_eq!(snapshot.availability.state, AvailabilityState::Eligible);
+    assert_eq!(plugins.len(), 1);
     let query = plugins
         .iter()
         .find(|report| report.descriptor.id == "orbyn.crew.return-briefing")
         .unwrap();
     assert_eq!(query.availability.state, AvailabilityState::Eligible);
+    assert!(query.descriptor.requires.is_empty());
     assert_eq!(
         query.descriptor.client_view,
         Some("crew.return-briefing.v1")
@@ -162,11 +160,7 @@ fn a_failing_snapshot_loader_falls_back_to_the_original() {
     let (mut core, dir) = open_with(&["crew.briefing.read.v1"]);
     let project_id = trusted_project_with_record(&core, &dir);
     core.kernel = installed_registry(|builder| {
-        register_snapshot_provider(builder, |_| {
-            Ok(BriefingSnapshots::with_loader(failing_snapshot))
-        })
-        .unwrap();
-        register_briefing_query(builder).unwrap();
+        register_kernel_with_loader(builder, failing_snapshot).unwrap();
     });
 
     let expected = normalized(core.crew_return_briefing_original(&project_id).unwrap());
@@ -180,13 +174,15 @@ fn a_failing_snapshot_loader_falls_back_to_the_original() {
 }
 
 #[test]
-fn a_blocked_snapshot_provider_falls_back_to_the_original() {
+fn a_failing_briefing_factory_falls_back_to_the_original() {
     let (mut core, dir) = open_with(&["crew.briefing.read.v1"]);
     let project_id = trusted_project_with_record(&core, &dir);
     core.kernel = installed_registry(|builder| {
-        register_snapshot_provider(builder, |_| Err("snapshot provider unavailable".into()))
+        builder
+            .register_query::<BriefingQuery>(BRIEFING_PLUGIN, |_| {
+                Err("briefing factory unavailable".into())
+            })
             .unwrap();
-        register_briefing_query(builder).unwrap();
     });
 
     let expected = normalized(core.crew_return_briefing_original(&project_id).unwrap());
@@ -194,29 +190,39 @@ fn a_blocked_snapshot_provider_falls_back_to_the_original() {
     assert_eq!(normalized(actual), expected);
     let observations = core.kernel.observations();
     assert_eq!(observations.len(), 1);
-    assert_eq!(observations[0].outcome, Outcome::Unavailable);
+    assert_eq!(observations[0].outcome, Outcome::Failed);
     assert!(
         observations[0]
             .cause
             .as_deref()
-            .is_some_and(|reason| reason.contains("snapshot provider unavailable")),
+            .is_some_and(|reason| reason.contains("briefing factory unavailable")),
         "{:?}",
         observations[0].cause
-    );
-    assert_eq!(
-        core.kernel
-            .plugin_availability("orbyn.crew.briefing-snapshot")
-            .unwrap()
-            .state,
-        AvailabilityState::Failed
     );
     assert_eq!(
         core.kernel
             .plugin_availability("orbyn.crew.return-briefing")
             .unwrap()
             .state,
-        AvailabilityState::Blocked
+        AvailabilityState::Failed
     );
+}
+
+#[test]
+fn load_snapshot_stops_when_cancelled() {
+    let (core, dir) = open_with(&["crew.briefing.read.v1"]);
+    let project_id = trusted_project_with_record(&core, &dir);
+    let reader = BriefingReader::for_project(core.store.clone(), project_id);
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    assert!(matches!(
+        load_snapshot(
+            &reader,
+            "2026-12-17T00:00:00Z",
+            CallCancel::from_token(&cancel)
+        ),
+        Err(CoreError::Internal(_))
+    ));
 }
 
 struct ScriptedHandler {
@@ -240,9 +246,8 @@ fn refusals_never_fall_back_but_a_registered_result_is_used() {
     let calls = Arc::new(AtomicUsize::new(0));
     let scripted = Arc::clone(&calls);
     core.kernel = installed_registry(|builder| {
-        register_snapshot_provider(builder, |_| Ok(BriefingSnapshots::new())).unwrap();
         builder
-            .register_query::<BriefingQuery>(super::super::kernel::BRIEFING_PLUGIN, move |_deps| {
+            .register_query::<BriefingQuery>(BRIEFING_PLUGIN, move |_deps| {
                 Ok(Box::new(ScriptedHandler {
                     calls: Arc::clone(&scripted),
                 }) as Box<dyn QueryHandler<BriefingQuery>>)
@@ -431,4 +436,100 @@ fn two_trusted_projects_read_their_own_registered_briefing() {
     assert_eq!(two.project_id, second.id);
     assert!(two.discovered_regressions.is_empty());
     assert_eq!(core.kernel.observations().len(), 2);
+}
+
+fn seed_decision(core: &Core, project_id: &str) {
+    core.crew_record_decision(
+        project_id,
+        RecordDecisionRequest {
+            domain: "auth".into(),
+            setting_key: Some("session_ttl".into()),
+            title: "Keep JWT TTL at 15m".into(),
+            rule_summary: "Access tokens must expire within 15 minutes.".into(),
+            choice_kind: "policy".into(),
+            rationale: None,
+            assumptions: None,
+            invalidation_conditions: None,
+            source_kind: None,
+            source_ref_id: None,
+            origin_revision: Some("rev-2".into()),
+            scopes: None,
+        },
+    )
+    .unwrap();
+}
+
+fn untrust_before_decisions_read(
+    reader: &BriefingReader,
+    _generated_at: &str,
+    _cancel: CallCancel<'_>,
+) -> Result<BriefingSnapshot> {
+    reader.untrust_for_test();
+    let _decisions = reader.decisions_for_test()?;
+    unreachable!("read 1 (decisions) must refuse an untrusted project before reaching read 2")
+}
+
+fn untrust_before_checkpoints_read(
+    reader: &BriefingReader,
+    _generated_at: &str,
+    _cancel: CallCancel<'_>,
+) -> Result<BriefingSnapshot> {
+    let decisions = reader.decisions_for_test()?;
+    assert!(
+        !decisions.is_empty(),
+        "read 1 (decisions) must succeed while the project is still trusted"
+    );
+    reader.untrust_for_test();
+    let _checkpoints = reader.checkpoints_for_test()?;
+    unreachable!("read 2 (checkpoints) must refuse after mid-snapshot trust revocation")
+}
+
+#[test]
+fn trust_revoked_after_host_gate_before_first_read_refuses_without_fallback() {
+    let (mut core, dir) = open_with(&["crew.briefing.read.v1"]);
+    let project_id = trusted_project_with_record(&core, &dir);
+    seed_decision(&core, &project_id);
+    core.kernel = installed_registry(|builder| {
+        register_kernel_with_loader(builder, untrust_before_decisions_read).unwrap();
+    });
+
+    assert!(matches!(
+        core.crew_return_briefing(&project_id),
+        Err(CoreError::FolderUntrusted)
+    ));
+    let observations = core.kernel.observations();
+    assert_eq!(observations.len(), 1);
+    assert_eq!(observations[0].plugin_id, "orbyn.crew.return-briefing");
+    assert_eq!(observations[0].query_key, "crew.briefing.read.v1");
+    assert_eq!(observations[0].outcome, Outcome::Refused);
+    assert_eq!(observations[0].cause.as_deref(), Some("untrusted"));
+    assert_eq!(
+        core.kernel.read_availability::<BriefingQuery>().state,
+        AvailabilityState::Ready
+    );
+}
+
+#[test]
+fn trust_revoked_mid_snapshot_before_checkpoints_refuses_without_fallback() {
+    let (mut core, dir) = open_with(&["crew.briefing.read.v1"]);
+    let project_id = trusted_project_with_record(&core, &dir);
+    seed_decision(&core, &project_id);
+    core.kernel = installed_registry(|builder| {
+        register_kernel_with_loader(builder, untrust_before_checkpoints_read).unwrap();
+    });
+
+    assert!(matches!(
+        core.crew_return_briefing(&project_id),
+        Err(CoreError::FolderUntrusted)
+    ));
+    let observations = core.kernel.observations();
+    assert_eq!(observations.len(), 1);
+    assert_eq!(observations[0].plugin_id, "orbyn.crew.return-briefing");
+    assert_eq!(observations[0].query_key, "crew.briefing.read.v1");
+    assert_eq!(observations[0].outcome, Outcome::Refused);
+    assert_eq!(observations[0].cause.as_deref(), Some("untrusted"));
+    assert_eq!(
+        core.kernel.read_availability::<BriefingQuery>().state,
+        AvailabilityState::Ready
+    );
 }

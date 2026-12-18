@@ -397,12 +397,16 @@ fn plan_and_briefing_reads_are_independently_disableable_and_failable() {
         .collect();
     assert_eq!(outcomes, vec![Outcome::Unavailable, Outcome::Ok]);
 
-    // Briefing snapshot provider disabled: the briefing dependency blocks and falls back, while
-    // the independent plan read stays available.
+    // A failing briefing factory falls back and is recorded as Failed; the independent plan read
+    // stays available.
     core.kernel = installed(|builder| {
-        crate::crew::briefing::kernel::register_kernel(builder).unwrap();
+        builder
+            .register_query::<crate::crew::briefing::kernel::BriefingQuery>(
+                crate::crew::briefing::kernel::BRIEFING_PLUGIN,
+                |_deps| Err("briefing factory failed".into()),
+            )
+            .unwrap();
         register_kernel(builder).unwrap();
-        builder.disable("orbyn.crew.briefing-snapshot");
     });
     assert_eq!(
         core.crew_return_briefing(&project_id).unwrap().project_id,
@@ -415,7 +419,7 @@ fn plan_and_briefing_reads_are_independently_disableable_and_failable() {
         .iter()
         .map(|o| o.outcome)
         .collect();
-    assert_eq!(outcomes, vec![Outcome::Unavailable, Outcome::Ok]);
+    assert_eq!(outcomes, vec![Outcome::Failed, Outcome::Ok]);
 
     // A failing plan handler falls back and is recorded as Failed; briefing is unaffected.
     core.kernel = installed(|builder| {

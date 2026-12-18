@@ -38,22 +38,29 @@ describe("DisclosureRow", () => {
     expect(panelId).toBeTruthy();
     const panel = document.getElementById(panelId!);
     expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(panel).toHaveAttribute("hidden");
+    expect(panel).toHaveAttribute("data-open", "false");
+    expect(panel).toHaveAttribute("aria-hidden", "true");
+    expect(panel).toHaveAttribute("inert");
     expect(screen.getByText("4")).toBeInTheDocument();
     expect(screen.getByText("2m ago")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Stage all" }));
     expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(panel).toHaveAttribute("inert");
     expect(onOpenChange).not.toHaveBeenCalled();
 
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
-    expect(panel).not.toHaveAttribute("hidden");
+    expect(panel).toHaveAttribute("data-open", "true");
+    expect(panel).toHaveAttribute("aria-hidden", "false");
+    expect(panel).not.toHaveAttribute("inert");
     expect(onOpenChange).toHaveBeenCalledWith(true);
 
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(panel).toHaveAttribute("hidden");
+    expect(panel).toHaveAttribute("data-open", "false");
+    expect(panel).toHaveAttribute("aria-hidden", "true");
+    expect(panel).toHaveAttribute("inert");
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
 
@@ -89,7 +96,9 @@ describe("DisclosureRow", () => {
     const trigger = screen.getByRole("button", { name: "Initially open" });
     const panel = document.getElementById(trigger.getAttribute("aria-controls")!);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
-    expect(panel).not.toHaveAttribute("hidden");
+    expect(panel).toHaveAttribute("data-open", "true");
+    expect(panel).toHaveAttribute("aria-hidden", "false");
+    expect(panel).not.toHaveAttribute("inert");
     expect(screen.getByText("Expanded body")).toBeVisible();
   });
 });
