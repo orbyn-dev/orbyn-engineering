@@ -196,13 +196,14 @@ fn usage_134_to_140_reapplies_over_main_ledger_and_reopens() {
     let path = dir.path().join("usage.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
     drop(store);
-    // Rewind the reconciled usage/selection stack (134–140) while leaving main's 128–133 ledger,
-    // Counterexamples tables and the 141 plugins/computer ledger and 143 dispatch-intent index in place, then check that
-    // reopening reapplies only ours and keeps 141 and 143 recorded.
+    // Rewind the reconciled usage/selection stack (134–140) and E2's 142 checkpoint extension
+    // while leaving main's 128–133 ledger, Counterexamples tables, the 141 plugins/computer
+    // ledger and the 143 dispatch-intent index in place, then check that reopening reapplies
+    // only ours and keeps 141 and 143 recorded.
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.execute(
-            "DELETE FROM schema_migrations WHERE version >= 134 AND version <= 140",
+            "DELETE FROM schema_migrations WHERE (version >= 134 AND version <= 140) OR version = 142",
             [],
         )
         .unwrap();

@@ -28,8 +28,8 @@ function effortText(model: ModelInfo | null): { values: string; note: string; ad
   const advertised = option.values.find((value) => value.default) ?? null;
   return {
     values: ["Default", ...option.values.map((value) => value.label)].join(", "),
-    note: advertised ? `Default: ${advertised.label}` : "No advertised default",
-    advertised: advertised ? `${option.label} ${advertised.label} (advertised)` : null,
+    note: advertised ? `Default: ${advertised.label}` : "No default",
+    advertised: advertised ? `${option.label} ${advertised.label}` : null,
   };
 }
 
@@ -54,7 +54,7 @@ function toolsStateOf(model: ModelInfo): ToolsState {
 function toolsLine(state: ToolsState): string {
   return state === "supported" ? "Tools: Supported" : state === "not-supported" ? "Tools: Not supported" : "Tools not reported";
 }
-export function ModelsArea({ engine, engines, instances, matrix, onOpenConnections, onOpenBehavior, onOpenShared }: ModelsAreaProps) {
+export function ModelsArea({ engine, engines, instances, matrix, onOpenConnections, onOpenBehavior }: ModelsAreaProps) {
   const family = familyOf(engine);
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
   const showBase = instanceEngines.length === 0 || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
@@ -164,17 +164,9 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
       <SummaryStrip>
         <span>Account <b>{accountName}{account.account ? ` · ${account.account}` : ""}</b></span>
         <span>Last refresh <b>{models ? `${formatProbeTime(models.checked_at)}${relativeFrom(models.checked_at) ? ` · ${relativeFrom(models.checked_at)}` : ""} (${sourceText})` : "Not read yet"}</b></span>
-        <span>Default effort <b>{note.advertised ?? "Not advertised"}</b></span>
+        <span>Default effort <b>{note.advertised ?? "—"}</b></span>
       </SummaryStrip>
       {favouriteError ? <p className="pw-error" role="alert" data-favourites-error>{favouriteError}</p> : null}
-      <div className="pw-favourites-per-account">
-        <Callout title="Favourites are per account">
-          <p>
-            Favourites are saved per account or connection and read back from this provider as <code>favorites</code>. They do not change the
-            composer picker, Crew setup, Config ownership or Behavior; another account never borrows them. Browser-local show/hide remains separate.
-          </p>
-        </Callout>
-      </div>
       {storeError ? <p className="pw-error" role="alert">Couldn’t refresh models. {storeError} {list.length > 0 ? "Showing the last available list." : "Try refreshing again."}</p> : null}
       {models && models.error && !storeError ? <p className="pw-error" role="alert">Model discovery said: {models.error}</p> : null}
       {models === null ? <p className="pw-muted" role="status">Reading models…</p> : null}
@@ -244,7 +236,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                       {isDefault ? (
                         <>
                           <b>{accountName} · Default model</b>
-                          <small>{values.advertised ?? "No advertised effort"}</small>
+                          {values.advertised ? <small>{values.advertised}</small> : null}
                         </>
                       ) : isCustom ? (
                         <>
@@ -315,13 +307,6 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
           </Callout>
         </div>
       ) : null}
-      {favouritesKnown && favouriteIds.length === 0 ? (
-        <div className="pw-favourites-empty" data-favourites-empty>
-          <Callout title="Empty state">
-            <p>Favourites: None yet. Toggling a star is the only write; removing the last favourite leaves None yet and never invents a default.</p>
-          </Callout>
-        </div>
-      ) : null}
       {savedEffortMissing ? (
         <Callout
           title={`Saved choice ${savedEffortLabel ?? savedEffort} isn’t offered for ${effortSource?.label ?? "this model"}`}
@@ -334,23 +319,6 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
           </p>
         </Callout>
       ) : null}
-      {family === "codex" ? (
-        <Callout title="No silent Medium override" tone="warn">
-          <p>
-            The selector shows each model’s advertised default and every supported effort value; the value sent is the one chosen,
-            and the advertised default is sent as the default sentinel. Orbyn no longer hard-codes Medium for a model.
-          </p>
-        </Callout>
-      ) : null}
-      <Callout
-        title="Stale and unavailable entries stay visible"
-        actions={<NativeButton size="sm" onClick={onOpenShared}>Readiness states</NativeButton>}
-      >
-        <p>
-          A model that is not in the last refresh keeps its saved choice and asks for a replacement before sending. Orbyn does not
-          substitute a different paid model on failure.
-        </p>
-      </Callout>
       <h3 className="pw-h">Custom model IDs</h3>
       <div className="pw-inline-form">
         <label className="pw-field">
@@ -372,29 +340,22 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
         a default automatically.
       </p>
       {custom.error ? <p className="pw-error" role="alert">{custom.error}{custom.retry ? <NativeButton size="sm" onClick={custom.retry}>Retry</NativeButton> : null}</p> : null}
-      <h3 className="pw-h">Accounts and defaults</h3>
-      <Facts items={[
-        ["Account", `${accountName}${account.account ? ` · ${account.account}` : ""}`],
-        ["Default model", defaultModel ? `${defaultModel.label}${note.advertised ? ` · ${note.advertised}` : ""}` : "—"],
-        ["Models", `${list.length} listed${list.filter((model) => model.custom).length > 0 ? ` · ${list.filter((model) => model.custom).length} custom` : ""}`],
-        ["Saved choice", staleModel ? `${staleModel} · preserved, replacement requested` : rememberedModel ? `${rememberedModel.label}${savedEffort ? ` · ${savedEffort}` : ""}` : "None"],
-        ["Favourites", favouritesFact(favourites)],
-        ...(staleFavouriteFact ? [["Stale favourite", staleFavouriteFact] as [string, string]] : []),
-        ["Last refresh", models ? `${formatProbeTime(models.checked_at)} · ${sourceText}${models.fallback ? " · unverified" : ""}` : "Not read yet"],
-      ]} />
-      <Callout
-        title="Refresh does not spend tokens"
-        actions={<>
-          <NativeButton size="sm" busy={refreshing} onClick={() => void reload(account.id)}>Refresh models</NativeButton>
-          <NativeButton size="sm" onClick={onOpenConnections}>Connection and binding</NativeButton>
-        </>}
-      >
-        <p>
-          Refresh models asks the provider for its model list and sends no paid model traffic. A failed refresh keeps the last known
-          list and its timestamp. Favourites are saved per account or connection by the service; the picker’s show/hide choice is kept in
-          this browser and stays separate.
-        </p>
-      </Callout>
+      <details className="pw-disclosure">
+        <summary>Accounts &amp; defaults</summary>
+        <Facts items={[
+          ["Account", `${accountName}${account.account ? ` · ${account.account}` : ""}`],
+          ["Default model", defaultModel ? `${defaultModel.label}${note.advertised ? ` · ${note.advertised}` : ""}` : "—"],
+          ["Models", `${list.length} listed${list.filter((model) => model.custom).length > 0 ? ` · ${list.filter((model) => model.custom).length} custom` : ""}`],
+          ...(staleModel || rememberedModel ? [["Saved choice", staleModel ? `${staleModel} · preserved, replacement requested` : `${rememberedModel!.label}${savedEffort ? ` · ${savedEffort}` : ""}`] as [string, string]] : []),
+          ...(favourites !== null ? [["Favourites", favouritesFact(favourites)] as [string, string]] : []),
+          ...(staleFavouriteFact ? [["Stale favourite", staleFavouriteFact] as [string, string]] : []),
+          ["Last refresh", models ? `${formatProbeTime(models.checked_at)} · ${sourceText}${models.fallback ? " · unverified" : ""}` : "Not read yet"],
+        ]} />
+      </details>
+      <div className="pw-row-actions">
+        <NativeButton size="sm" busy={refreshing} onClick={() => void reload(account.id)}>Refresh models</NativeButton>
+        <NativeButton size="sm" onClick={onOpenConnections}>Connection and binding</NativeButton>
+      </div>
     </div>
   );
 }

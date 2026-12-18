@@ -1,9 +1,7 @@
 import { useRoute } from "../../../product/state/route";
-import { api } from "../api";
-import { useAsync } from "../../../lib/useAsync";
 import { Check, ChevronDown } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { NativeButton, NativeSelect } from "../../../ui/native";
+import { NativeButton } from "../../../ui/native";
 import { usePopover } from "../../../ui/usePopover";
 import { useSettingsScope } from "./SettingsScopeContext";
 
@@ -93,13 +91,6 @@ function ScopePicker({ axis, label, value, options, allLabel, disabled, onSelect
   </>;
 }
 
-/** This app has one device, so the select holds that one choice. */
-function LocalEnvironmentSelect() {
-  const info = useAsync("settings-environment-label", (signal) => api.info(signal), { keep: true });
-  if (info.error) return <span role="alert">{info.error.message} <NativeButton size="sm" onClick={info.reload}>Retry</NativeButton></span>;
-  return <NativeSelect ariaLabel="Device scope" value="this" options={[{ value: "this", label: info.data?.environment_label ?? "Loading…" }]} onChange={() => undefined} />;
-}
-
 /** The local project/checkouts axis; remote environment choices are outside this app's scope. */
 /** `project` draws the Projects frame: one line saying what applies, then the project picker. */
 export function ScopeSentence() {
@@ -128,8 +119,6 @@ export function ScopeSentence() {
           options={groups.map((group) => ({ key: group.key, label: group.label,
             path: groups.some((other) => other.key !== group.key && other.label === group.label) ? group.members[0]?.path ?? group.members[0]?.name : undefined }))}
           onSelect={(key) => scope.select(key === undefined ? undefined : { kind: "project_group", group_key: key })} />
-        <span>on</span><LocalEnvironmentSelect />
-
       </div>
       {scope.error ? <p role="alert">{scope.error.message} <NativeButton size="sm" onClick={scope.reload}>Retry</NativeButton></p> : null}
       {unsupported ? <p role="status">The linked device is unavailable. Choose a project on this computer to continue.</p>

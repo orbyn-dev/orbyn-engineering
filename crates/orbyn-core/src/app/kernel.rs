@@ -7,7 +7,9 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::app::Core;
-use crate::plugins::kernel::{Registry, RegistryBuilder};
+use crate::plugins::kernel::{KernelError, ReadQuery, Registry, RegistryBuilder};
+
+pub(crate) const CONTEXT_ASSEMBLE_KEY: &str = "context.assemble.v1";
 
 pub(super) fn build(kernel_reads: &[String]) -> Registry {
     if kernel_reads.is_empty() {
@@ -18,7 +20,9 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
     }
     build_with(|builder| {
         crate::crew::briefing::kernel::register_kernel(builder)?;
-        crate::conversation::plan_kernel::register_kernel(builder)
+        crate::conversation::plan_kernel::register_kernel(builder)?;
+        crate::crew::maintenance::kernel::register_kernel(builder)?;
+        crate::source_control::scm::watch_kernel::register_kernel(builder)
     })
 }
 
@@ -72,6 +76,33 @@ impl Core {
             .iter()
             .any(|entry| entry == "*" || entry == query_key)
     }
+
+    /// Whether the trusted local selector routes turn context assembly through ordered
+    /// contributors (`context.assemble.v1`). Default stays legacy until promoted.
+    pub(crate) fn kernel_context_selected(&self) -> bool {
+        self.kernel_read_selected(CONTEXT_ASSEMBLE_KEY)
+    }
+
+    /// Invokes registered read `Q`; surfaces refusals and falls back to `original` once-logged.
+    pub(crate) fn invoke_or_original<'a, Q: ReadQuery>(
+        &'a self,
+        reader: Q::Reader<'a>,
+        input: Q::Input,
+        warned: &'static std::sync::Once,
+        original: impl FnOnce() -> crate::error::Result<Q::Output>,
+    ) -> crate::error::Result<Q::Output> {
+        match self.kernel.invoke::<Q>(reader, input) {
+            Ok(value) => Ok(value),
+            Err(KernelError::Refused(error)) => Err(error),
+            Err(error) => {
+                debug_assert!(error.may_fall_back());
+                warned.call_once(|| {
+                    tracing::warn!(plugin = error.plugin(), query = Q::KEY, "kernel fallback");
+                });
+                original()
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -80,7 +111,8 @@ mod tests {
     use crate::app::CoreConfig;
     use crate::conversation::plan_kernel::PlanQuery;
     use crate::crew::briefing::kernel::BriefingQuery;
-    use crate::plugins::kernel::AvailabilityState;
+    use crate::crew::maintenance::kernel::MaintenanceQuery;
+    use crate::plugins::kernel::{AvailabilityState, Outcome};
 
     fn test_selection() -> Vec<String> {
         vec![
@@ -92,13 +124,23 @@ mod tests {
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
         let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 3);
+        assert_eq!(registry.plugins().len(), 4);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible
         );
         assert_eq!(
             registry.read_availability::<PlanQuery>().state,
+            AvailabilityState::Eligible
+        );
+        assert_eq!(
+            registry.read_availability::<MaintenanceQuery>().state,
+            AvailabilityState::Eligible
+        );
+        assert_eq!(
+            registry
+                .read_availability::<crate::source_control::scm::watch_kernel::PullWatchQuery>()
+                .state,
             AvailabilityState::Eligible
         );
     }
@@ -184,5 +226,96 @@ mod tests {
             core.session_plan("missing-thread-after-shutdown"),
             Err(crate::CoreError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn the_default_configuration_routes_both_pilot_reads_through_the_registry() {
+        use orbyn_contracts::{
+            AlwaysOnObservationKind, RecordObservationRequest, SessionPlan, SessionPlanStep,
+            UpdateSessionPlan,
+        };
+
+        use crate::crew::fixtures;
+
+        let dir = crate::testing::TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        assert_eq!(
+            config.kernel_reads,
+            vec![
+                "crew.briefing.read.v1".to_owned(),
+                "thread.plan.read.v1".to_owned()
+            ]
+        );
+        config.crew_preview = true;
+        config.crew_confine_workers = false;
+        let mut core = Core::open(config).unwrap();
+        let path = dir.path().join("default-project");
+        let project = fixtures::project(&core, &path.to_string_lossy(), "DefaultKernel", false);
+        core.store.trust_project(&project.id, "test").unwrap();
+        core.record_always_on_observation(
+            &project.id,
+            RecordObservationRequest {
+                kind: AlwaysOnObservationKind::CiFailure,
+                source_key: "github:ci".into(),
+                revision: "rev-2".into(),
+                dedup_key: "ci:main:unit".into(),
+                summary: "Unit suite failed".into(),
+                owned_paths: vec![],
+                evidence_uri: None,
+                status: None,
+            },
+            None,
+        )
+        .unwrap();
+        let thread = fixtures::thread(
+            &core,
+            fixtures::ThreadSeed::new(&project.id, "Chief", "codex", &path.to_string_lossy()),
+        )
+        .id;
+        core.update_session_plan(
+            &thread,
+            &UpdateSessionPlan {
+                expected_revision: 0,
+                plan: Some(SessionPlan {
+                    id: String::new(),
+                    title: "Default plan".into(),
+                    markdown: String::new(),
+                    constraints: String::new(),
+                    steps: vec![SessionPlanStep {
+                        id: "s1".into(),
+                        title: "Step".into(),
+                        completed: false,
+                        ..Default::default()
+                    }],
+                }),
+            },
+        )
+        .unwrap();
+
+        let briefing = core.crew_return_briefing(&project.id).unwrap();
+        let plan = core.session_plan(&thread).unwrap();
+        let observations = core.kernel.observations();
+        assert_eq!(observations.len(), 2);
+        assert_eq!(observations[0].query_key, "crew.briefing.read.v1");
+        assert_eq!(observations[0].outcome, Outcome::Ok);
+        assert_eq!(observations[1].query_key, "thread.plan.read.v1");
+        assert_eq!(observations[1].outcome, Outcome::Ok);
+        assert_eq!(briefing.project_id, project.id);
+        assert_eq!(plan.plan.as_ref().unwrap().title, "Default plan");
+
+        // Trusted local rollback: clearing the selection restores the original implementations
+        // without touching the kernel.
+        core.config.kernel_reads.clear();
+        let mut registered_briefing = briefing;
+        registered_briefing.generated_at.clear();
+        let mut rolled_briefing = core.crew_return_briefing(&project.id).unwrap();
+        rolled_briefing.generated_at.clear();
+        assert_eq!(rolled_briefing, registered_briefing);
+        assert_eq!(core.session_plan(&thread).unwrap(), plan);
+        assert_eq!(
+            core.kernel.observations().len(),
+            2,
+            "the legacy rollback must not call the kernel"
+        );
     }
 }

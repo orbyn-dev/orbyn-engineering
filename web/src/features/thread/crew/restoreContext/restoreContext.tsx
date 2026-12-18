@@ -8,12 +8,12 @@ import "./restoreContext.css";
 
 export type RestoreState = "requested" | "applied" | "cancelled" | "unavailable" | "superseded";
 
-export const RESTORE_NOTE = "Selected recorded context is restored once into the next sent worker run. It is recorded data, not instructions or permissions; provider history is untouched and no tool calls are replayed; the provider may or may not have retained or used it.";
-export const RESTORE_EXPLAINER = "Restore recorded items into the next worker run. Only Orbyn's recorded local copies can be restored; provider history is not read, changed or reconstructed. Restored items are data, not instructions or permissions, and no tool calls are replayed.";
-export const RESTORE_RECORDED_ONLY = "Recorded-only: nothing here is read from provider history, reconstructed or summarized. Items are copied from Orbyn's local record, once.";
-export const RESTORE_PLAN_NOTE = "Worker plan items restore through the existing F5 plan-restore path; a plan is restored at most once and never as a second block.";
-export const RESTORE_INSTRUCTION_NOTE = "Instruction items re-read the current trusted checkout file at apply time; no historical instruction body is stored or restored.";
-export const RESTORE_SECRET_NOTE = "Secret-bearing recorded items are omitted from candidates and cannot be selected.";
+export const RESTORE_NOTE = "Included once in the next run. Summaries only; tool calls aren’t replayed.";
+export const RESTORE_EXPLAINER = "Pick recorded items to include in the next worker run.";
+export const RESTORE_RECORDED_ONLY = "Summaries only; tool calls aren’t replayed.";
+export const RESTORE_PLAN_NOTE = "Restored at most once per episode.";
+export const RESTORE_INSTRUCTION_NOTE = "Re-reads the current checkout file at run start.";
+export const RESTORE_SECRET_NOTE = "Secret-bearing items are omitted.";
 
 export const RESTORE_LIMITS = { items: 8, itemBytes: 4096, blockBytes: 12288 } as const;
 
@@ -258,7 +258,7 @@ export const RESTORE_GROUP_LABEL: Record<RestoreGroup, string> = {
   verification: "Verification",
   summary: "Compaction summary",
   tool_results: "Tool results",
-  plan: "Worker plan (F5)",
+  plan: "Worker plan",
   instructions: "Instruction files",
   other: "Other recorded items",
 };
@@ -344,15 +344,15 @@ export function restoreStateLine(restore: RestoreSummary): string {
 export function restoreStateDetail(restore: RestoreSummary): string {
   switch (restore.state) {
     case "requested":
-      return "Pending · applies once at the next run start. Nothing has been sent yet; no run was started. A bare /compact does not consume it.";
+      return "Pending · included once in the next run.";
     case "applied":
-      return "Applied" + (shortClock(restore.appliedAt) ? " " + shortClock(restore.appliedAt) : "") + " · delivered once to the next run. Provider confirmation unknown; the provider may or may not have retained or used it.";
+      return "Applied" + (shortClock(restore.appliedAt) ? " " + shortClock(restore.appliedAt) : "") + " · included once in the run.";
     case "cancelled":
-      return "Cancelled · no run effect. Nothing was restored.";
+      return "Cancelled · no run effect.";
     case "unavailable":
-      return "Unavailable · " + reasonLong(restore.reason) + ". Nothing was restored.";
+      return "Unavailable · " + reasonLong(restore.reason) + ".";
     case "superseded":
-      return "Superseded · a newer compaction episode replaced this selection. Nothing was restored.";
+      return "Superseded · replaced by a newer compaction episode.";
   }
 }
 
@@ -492,7 +492,7 @@ export function RestoredContextSection({ restore }: { restore: RestoreSummary | 
       <p className="crew-restore-state-detail">{restoreStateDetail(restore)}</p>
       <RestoreItemsList restore={restore} scope="explain" />
       <small className="crew-restore-note">{restore.note}</small>
-      <small className="crew-restore-note">Recorded data only; included by Orbyn, provider confirmation unknown. No raw body is shown here, and no tool call is replayed. Provider history is never claimed as restored.</small>
+      <small className="crew-restore-note">Summaries only; tool calls aren’t replayed.</small>
     </section>
   );
 }

@@ -7,6 +7,7 @@
 mod agents;
 mod antigravity;
 mod billing;
+mod compaction;
 pub(crate) mod fingerprint;
 mod limits;
 #[cfg(test)]
@@ -39,6 +40,7 @@ mod scanner_tests;
 #[path = "usage/summarize_window_tests.rs"]
 mod summarize_window_tests;
 
+pub(crate) use compaction::record_compaction_usage;
 pub(crate) use profile::{history_root, pi_history_root};
 pub use scanners::{scan_claude, scan_codex, scan_muse, scan_pi};
 

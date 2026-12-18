@@ -66,12 +66,9 @@ const richReport = () => usageReport([
 
 it("groups accounts by engine family with tokens, cache, cost, models and coverage", async () => {
   render(<UsageAccounts report={richReport()} only={null} nameOf={nameOf} />);
-  expect(screen.getByRole("heading", { name: "Accounts" })).toBeVisible();
-  const strip = document.querySelector(".usage-summary-strip");
-  expect(strip).toHaveTextContent("Families 2");
-  expect(strip).toHaveTextContent("Accounts 7");
-  expect(strip).toHaveTextContent("Currencies EUR, USD");
-  expect(strip).toHaveTextContent("Coverage notes 3");
+  const region = screen.getByRole("region", { name: "Accounts" });
+  expect(within(region).getByText("7 accounts")).toBeVisible();
+  await userEvent.click(within(region).getByText("Accounts"));
 
   const claude = screen.getByRole("table", { name: "Accounts for Claude Code" });
   expect(screen.getByText("1,750,000 tokens · 5 accounts · 4 models")).toBeVisible();
@@ -131,8 +128,9 @@ it("groups accounts by engine family with tokens, cache, cost, models and covera
   expect(rowOf(codex, "linux-ws")).toHaveTextContent("No price sheet for this account.");
 });
 
-it("reports an honest empty scope instead of inventing account rows", () => {
+it("reports an honest empty scope instead of inventing account rows", async () => {
   const { rerender } = render(<UsageAccounts report={usageReport([])} only={null} nameOf={nameOf} />);
+  await userEvent.click(screen.getByText("Accounts"));
   expect(screen.getByText(/No account breakdown is reported for this scope/)).toBeVisible();
   expect(screen.queryByRole("table")).toBeNull();
 
@@ -146,17 +144,16 @@ it("reports an honest empty scope instead of inventing account rows", () => {
   expect(screen.getByRole("table", { name: "Accounts for Codex" })).toBeVisible();
 });
 
-it("shows an engine with no account breakdown beside engines that have one", () => {
+it("shows an engine with no account breakdown beside engines that have one", async () => {
   const report = usageReport([
     engine({ engine: "claude", accounts: [] }),
     engine({ engine: "codex", accounts: [account({ account: "codex", tokens: 10, models: ["m"] })] }),
   ]);
   render(<UsageAccounts report={report} only={null} nameOf={nameOf} />);
+  expect(screen.getByText("1 account")).toBeVisible();
+  await userEvent.click(screen.getByText("Accounts"));
   expect(screen.getByText("No account breakdown is reported for this engine.")).toBeVisible();
   expect(screen.getByRole("table", { name: "Accounts for Codex" })).toBeVisible();
-  const strip = document.querySelector(".usage-summary-strip");
-  expect(strip).toHaveTextContent("Families 2");
-  expect(strip).toHaveTextContent("Accounts 1");
 });
 
 let server: FakeUsageServer;
@@ -183,6 +180,7 @@ it("renders inside the Tokens overview and not on Cost", async () => {
   server.setRequests(page([requestRow({ request_id: "m-1", account: "claude-work", model: "claude-sonnet-4-5", input_tokens: 600, prompt_tokens: 600, total_tokens: 600, estimated_cost: null, pricing_source: "unpriced", cache_read_tokens: 0, output_tokens: 0, reasoning_tokens: 0 })]));
   render(<UsagePage />);
   const region = await screen.findByRole("region", { name: "Accounts" });
+  await userEvent.click(within(region).getByText("Accounts"));
   expect(within(region).getByText("claude-work")).toBeVisible();
   expect(within(region).getByText("claude-personal")).toBeVisible();
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));

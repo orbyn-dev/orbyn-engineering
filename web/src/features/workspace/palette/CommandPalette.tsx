@@ -1,7 +1,7 @@
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { canFocusChat, useFocusView } from "../../../product/shell/focusView";
 import { openProjectOverview } from "../overview/overviewState";
-import { Activity, LayoutDashboard, File, FolderPlus, GitPullRequest, Inbox, ListChecks, MessageSquare, Puzzle, RotateCcw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, SunMoon, TextSearch, Users } from "lucide-react";
+import { File, FolderPlus, GitPullRequest, LayoutDashboard, ListChecks, MessageSquare, RotateCcw, Search, Settings, Sparkles, SquarePen, SunMoon, TextSearch } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../api";
 import { compactAge } from "../../../lib/format";
@@ -20,6 +20,8 @@ import { eligiblePlanThread } from "../../../product/state/planStep";
 import { PlanStepSearch } from "./PlanStepSearch";
 import { usePlanSearch } from "./usePlanSearch";
 import { FilesNote, PullsNote, searchTitle, useCheckoutSearch, useMessageSearch, usePullSearch } from "./parts/paletteSearch";
+import { resolvePaletteCommandContributions } from "./contributions/paletteCommandContributions";
+import "./styles/palette.css";
 import "./quickJump.css";
 
 interface Entry {
@@ -144,6 +146,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         },
       }));
     }
+    const optional = resolvePaletteCommandContributions({ crewPreview });
     const actions: Entry[] = [
       ...(focusAllowed ? [{
         key: "focus", group: "Commands", label: focused ? "Exit Focus view" : "Focus view",
@@ -157,62 +160,14 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       ...(canSearch ? [{ key: "search-steps", group: "Commands", label: "Search plan steps", icon: <ListChecks size={16} aria-hidden />, route: "search-steps" as const }] : []),
       { key: "welcome", group: "Commands", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
       { key: "welcome-steps", group: "Commands", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
-      { key: "plugins", group: "Commands", label: "Plugins", meta: "Streaming Voice, Computer Use, MCP and connectors", search: "plugins voice computer use mcp connectors", icon: <Puzzle size={16} aria-hidden />, route: { name: "plugins" } as Route },
+      ...optional.commands,
       { key: "add", group: "Commands", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
       ...(parseRoute(window.location.hash).name === "thread"
         ? [
             { key: "restart", group: "Commands", label: "Restart agent session", icon: <RotateCcw size={16} aria-hidden />, route: "restart-session" as const },
           ]
         : []),
-      ...(crewPreview
-        ? [
-            {
-              key: "crew:team",
-              group: "Crew",
-              label: "Crew · Team",
-              meta: "Your project bot team",
-              search: "crew bots team chief of staff builder reviewer researcher",
-              icon: <Users size={16} aria-hidden />,
-              route: { name: "crew", tab: "team" } as Route,
-            },
-            {
-              key: "crew:activity",
-              group: "Crew",
-              label: "Crew · Activity",
-              meta: "Active runs and delegations",
-              search: "crew activity runs delegations",
-              icon: <Activity size={16} aria-hidden />,
-              route: { name: "crew", tab: "activity" } as Route,
-            },
-            {
-              key: "crew:reviewer-ledger",
-              group: "Crew",
-              label: "Crew · Reviewer ledger",
-              meta: "Review gate passes and blockers",
-              search: "crew reviewer ledger review gate blockers",
-              icon: <ShieldCheck size={16} aria-hidden />,
-              route: { name: "crew", tab: "activity", filter: "reviewer" } as Route,
-            },
-            {
-              key: "crew:inbox",
-              group: "Crew",
-              label: "Crew · Inbox",
-              meta: "Questions and held commands",
-              search: "crew inbox needs you approvals",
-              icon: <Inbox size={16} aria-hidden />,
-              route: { name: "crew", tab: "inbox" } as Route,
-            },
-            {
-              key: "crew:setup",
-              group: "Crew",
-              label: "Crew · Project setup",
-              meta: "Configure roles with Chief of Staff",
-              search: "crew project setup roles chief of staff",
-              icon: <SlidersHorizontal size={16} aria-hidden />,
-              route: { name: "crew", tab: "setup" } as Route,
-            },
-          ]
-        : []),
+      ...optional.crew,
       ...SETTINGS_SECTIONS.filter((section) => (section !== "account" || accountOn) && (section !== "crew" || crewPreview)).map((section) => ({
         key: `settings:${section}`,
         group: "Settings",

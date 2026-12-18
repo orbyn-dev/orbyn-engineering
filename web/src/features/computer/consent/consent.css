@@ -38,12 +38,6 @@
   background: currentColor;
 }
 
-.cc-wait {
-  margin-left: auto;
-  color: var(--color-muted);
-  font-size: var(--text-meta);
-}
-
 .cc-queued {
   display: flex;
   align-items: center;
@@ -107,14 +101,6 @@
   overflow-wrap: anywhere;
 }
 
-.cc-app-bundle {
-  color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-label);
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
 .cc-action-strip {
   display: flex;
   align-items: center;
@@ -133,13 +119,6 @@
   padding: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.cc-scope-note {
-  margin: 0;
-  color: var(--color-muted);
-  font-size: var(--text-meta);
-  line-height: 1.4;
 }
 
 .cc-actions {

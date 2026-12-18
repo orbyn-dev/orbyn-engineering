@@ -11,6 +11,7 @@ import { Menu, type MenuItem } from "../../../ui/Menu";
 import { NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import { Presence } from "../../../ui/Presence";
 import { listTextGenerators, queryPreferences, updatePreferences } from "../api";
+import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { SettingRow } from "../rows/SettingRow";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { settingsLabel } from "../settingsSearch";
@@ -243,15 +244,17 @@ export function TextGenerators() {
                   </div>
                 </div>
               ) : null}
-              <div className="setting-list">
-                {engines.map((engine) => {
-                  const { chosen, resolved, reason } = scopedTextGeneratorChoice(engine, project);
-                  return <Row key={engine.engine} engine={engine} project={project !== null}
-                    chosen={chosen} resolved={resolved} reason={reason}
-                    disabled={saving !== null} error={error?.engine === engine.engine ? error.message : null}
-                    save={(model) => save(engine, model)} />;
-                })}
-              </div>
+              <AdvancedGroup id="textgen-overrides" label="Per-provider overrides">
+                <div className="setting-list">
+                  {engines.map((engine) => {
+                    const { chosen, resolved, reason } = scopedTextGeneratorChoice(engine, project);
+                    return <Row key={engine.engine} engine={engine} project={project !== null}
+                      chosen={chosen} resolved={resolved} reason={reason}
+                      disabled={saving !== null} error={error?.engine === engine.engine ? error.message : null}
+                      save={(model) => save(engine, model)} />;
+                  })}
+                </div>
+              </AdvancedGroup>
             </>
           )}
         </>

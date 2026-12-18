@@ -99,10 +99,21 @@ export function ScanLine({
             </>
           )}
           {unreadable > 0 && !(pending && progress) ? ` · ${unreadable} unreadable` : ""}
+          {pending ? (
+            <span className="usage-scan-status" role="status">
+              {" · "}Refreshing usage…
+            </span>
+          ) : null}
         </span>
-        <button type="button" className="text-action" aria-expanded={open} aria-controls={open ? "usage-scan-details" : undefined} onClick={() => setOpen(!open)}>
+        <NativeButton
+          size="sm"
+          variant="secondary"
+          aria-expanded={open}
+          aria-controls={open ? "usage-scan-details" : undefined}
+          onClick={() => setOpen(!open)}
+        >
           Details
-        </button>
+        </NativeButton>
         <NativeButton
           size="sm"
           variant="secondary"

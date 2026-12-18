@@ -43,6 +43,7 @@ pub(crate) mod scope_hints;
 mod session_view;
 pub(crate) mod skill_inventory;
 pub mod skills;
+pub(crate) mod stall;
 mod start;
 mod task_lifecycle;
 mod tool_groups;

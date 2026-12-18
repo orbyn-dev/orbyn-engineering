@@ -260,7 +260,6 @@ impl Core {
         ))
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,6 +476,7 @@ mod tests {
             native_subagents: Default::default(),
             waiting_approval: false,
             turn_budget: 4,
+            execution_policy: Default::default(),
             turns_used: 1,
             step_count: 0,
             turn_budget_hit: false,

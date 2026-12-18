@@ -2,10 +2,12 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SemStatus } from "../../../generated/SemStatus";
+import { resetPluginsStore, usePluginsStore } from "../../plugins";
 import * as settingsApi from "../api";
 import { SemStatusCard } from "./SemStatusCard";
 
 afterEach(() => {
+  resetPluginsStore();
   vi.restoreAllMocks();
 });
 
@@ -90,5 +92,68 @@ describe("SemStatusCard", () => {
     expect(await screen.findByText("Not bundled in dev")).toBeVisible();
     expect(screen.getByText("Could not check local sem status")).toBeVisible();
     await waitFor(() => expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled());
+  });
+
+  it("renders identical DOM and does not fetch /api/plugins with or without Kernel catalog metadata", async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const spy = vi.spyOn(settingsApi, "semStatus").mockResolvedValue(BUNDLED_STATUS);
+
+    const withoutOverview = render(<SemStatusCard />);
+    expect(await screen.findByText("v0.30.1 · Bundled helper")).toBeVisible();
+    const htmlWithoutOverview = screen.getByRole("region", {
+      name: "Semantic VCS (sem) local status",
+    }).outerHTML;
+    expect(fetchSpy).not.toHaveBeenCalled();
+    withoutOverview.unmount();
+
+    usePluginsStore.setState({
+      overview: {
+        plugins: [
+          {
+            id: "sem",
+            name: "Semantic Code (sem)",
+            description: "Structural code entity search, semantic diffs, and impact analysis.",
+            group: "builtin",
+            beta: false,
+            enabled: true,
+            always_enableable: true,
+            configurable: true,
+            source: "builtin",
+            status_badge: "Built-in",
+            settings_route: "#/plugins/sem",
+            kernel_plugin_id: "orbyn.vcs.sem",
+            client_view: "sem.overview",
+            availability: "ready",
+          },
+        ],
+        computer_use: {
+          enabled: false,
+          mode: "off",
+          pointer_pause: true,
+          double_esc_abort: true,
+        },
+        voice: {
+          enabled: true,
+          engine: "builtin_sherpa",
+          hotkey: "Option+Space",
+          floating_pill: true,
+          tts_replies: false,
+          include_active_window_default: false,
+        },
+      },
+    });
+
+    render(<SemStatusCard />);
+    expect(await screen.findByText("v0.30.1 · Bundled helper")).toBeVisible();
+    const htmlWithKernel = screen.getByRole("region", {
+      name: "Semantic VCS (sem) local status",
+    }).outerHTML;
+    expect(htmlWithKernel).toBe(htmlWithoutOverview);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const callsBeforeVerify = spy.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    await waitFor(() => expect(spy.mock.calls.length).toBe(callsBeforeVerify + 1));
   });
 });

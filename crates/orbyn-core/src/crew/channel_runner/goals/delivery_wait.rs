@@ -1,12 +1,13 @@
 //! A timer can ask the interactive lead to recheck CI. Only a new, authorized
 //! lead tool call can enter the delivery adapter. No timer survives service exit.
 use crate::app::Core;
+use crate::crew::channel_runner::wake_observation::WakeEdge;
 use orbyn_contracts::CrewGoal;
 use std::{sync::Arc, time::Duration};
 
 const RECHECK_DELAYS: [u64; 3] = [30, 60, 120];
 
-fn pending(goal: &CrewGoal) -> Option<(&str, &str)> {
+pub(in crate::crew::channel_runner) fn pending(goal: &CrewGoal) -> Option<(&str, &str)> {
     if goal.state != "active" {
         return None;
     }
@@ -118,7 +119,7 @@ impl Core {
                 return;
             }
             core.persist_crew_wake_state();
-            if core.enqueue_for_lead(&thread,&format!("<crew-goal-wake id=\"{}\"/>\nCheck the pending delivery once. Read goal status and repeat the identical authorized delivery request. If the candidate or authority changed, ask for guidance. Do not poll.",goal.id)).is_err() {
+            if core.enqueue_for_lead_wake(&thread,&format!("<crew-goal-wake id=\"{}\"/>\nCheck the pending delivery once. Read goal status and repeat the identical authorized delivery request. If the candidate or authority changed, ask for guidance. Do not poll.",goal.id), WakeEdge::CiRecheck).is_err() {
                 core.pause_current_goal(&thread,"The lead could not recheck pending CI. Resume to try again.");
             }
         });

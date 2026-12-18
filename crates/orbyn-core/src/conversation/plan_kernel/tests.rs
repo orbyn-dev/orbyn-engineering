@@ -17,8 +17,8 @@ use crate::crew::briefing::kernel::BriefingQuery;
 use crate::crew::fixtures;
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
-    AvailabilityState, Call, KernelError, Outcome, QueryHandler, Registry, RegistryBuilder,
-    RequestScope, ScopeKind,
+    AvailabilityState, Call, Outcome, QueryHandler, Registry, RegistryBuilder, RequestScope,
+    ScopeKind, ScopedReader,
 };
 
 fn open_with(reads: &[&str]) -> (Core, crate::testing::TempDir) {
@@ -397,12 +397,16 @@ fn plan_and_briefing_reads_are_independently_disableable_and_failable() {
         .collect();
     assert_eq!(outcomes, vec![Outcome::Unavailable, Outcome::Ok]);
 
-    // Briefing snapshot provider disabled: the briefing dependency blocks and falls back, while
-    // the independent plan read stays available.
+    // A failing briefing factory falls back and is recorded as Failed; the independent plan read
+    // stays available.
     core.kernel = installed(|builder| {
-        crate::crew::briefing::kernel::register_kernel(builder).unwrap();
+        builder
+            .register_query::<crate::crew::briefing::kernel::BriefingQuery>(
+                crate::crew::briefing::kernel::BRIEFING_PLUGIN,
+                |_deps| Err("briefing factory failed".into()),
+            )
+            .unwrap();
         register_kernel(builder).unwrap();
-        builder.disable("orbyn.crew.briefing-snapshot");
     });
     assert_eq!(
         core.crew_return_briefing(&project_id).unwrap().project_id,
@@ -415,7 +419,7 @@ fn plan_and_briefing_reads_are_independently_disableable_and_failable() {
         .iter()
         .map(|o| o.outcome)
         .collect();
-    assert_eq!(outcomes, vec![Outcome::Unavailable, Outcome::Ok]);
+    assert_eq!(outcomes, vec![Outcome::Failed, Outcome::Ok]);
 
     // A failing plan handler falls back and is recorded as Failed; briefing is unaffected.
     core.kernel = installed(|builder| {
@@ -439,24 +443,13 @@ fn plan_and_briefing_reads_are_independently_disableable_and_failable() {
 }
 
 #[test]
-fn a_reader_for_another_thread_is_refused_as_an_internal_failure() {
+fn plan_reader_carries_validated_thread_scope_and_rejects_invalid_ids() {
     let (core, dir) = open_with(&["thread.plan.read.v1"]);
     let (_project_id, thread_id, _saved) = plan_fixture(&core, &dir);
-    let reader = PlanReader::for_thread(core.store.clone(), thread_id.clone());
-    let other = RequestScope::thread("another-thread").unwrap();
-    let error = core
-        .kernel
-        .invoke::<PlanQuery>(&other, &reader, ())
-        .unwrap_err();
-    match error {
-        KernelError::Failed { plugin, cause } => {
-            assert_eq!(plugin, "orbyn.thread.session-plan");
-            assert_eq!(cause, "internal");
-        }
-        other => panic!("expected an internal failure, got {other:?}"),
-    }
-    let observation = core.kernel.observations().pop().unwrap();
-    assert_eq!(observation.outcome, Outcome::Failed);
+    assert!(PlanReader::for_thread(&core.store, "").is_err());
+    assert!(PlanReader::for_thread(&core.store, "bad\nid").is_err());
+    let reader = PlanReader::for_thread(&core.store, &thread_id).unwrap();
+    assert_eq!(reader.scope(), RequestScope::thread(&thread_id).unwrap());
     start_normal_read(&core, &thread_id);
 }
 
@@ -499,17 +492,16 @@ struct BlockingPlanHandler {
 }
 
 impl QueryHandler<PlanQuery> for BlockingPlanHandler {
-    fn read(&self, _call: Call<'_, PlanQuery>) -> Result<SessionPlanState> {
+    fn read(&self, call: Call<'_, PlanQuery>) -> Result<SessionPlanState> {
         let _ = self
             .entered
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .send(());
-        let _ = self
-            .release
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .recv_timeout(Duration::from_secs(10));
+        while !call.cancel.is_cancelled() {
+            let _ = self.release.lock().unwrap().try_recv();
+            thread::yield_now();
+        }
         Ok(SessionPlanState {
             revision: 77,
             plan: None,
@@ -546,7 +538,7 @@ fn a_call_cancelled_by_disposal_falls_back_and_is_observed_as_cancelled() {
         .recv_timeout(Duration::from_secs(10))
         .expect("the registered handler started");
     core.kernel.shutdown();
-    release_tx.send(()).unwrap();
+    let _ = release_tx.send(());
     let actual = worker.join().unwrap().unwrap();
     // The cancelled registered result is discarded and the original serves the read.
     assert_eq!(actual, expected);

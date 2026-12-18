@@ -95,14 +95,14 @@ describe("ExplainPanel", () => {
     expect(within(panel).queryByText("src/AGENTS.md")).toBeNull();
     await user.click(within(panel).getByRole("button", { name: "Show 1 unchanged source" }));
     expect(within(panel).getByText("src/AGENTS.md")).toBeInTheDocument();
-    expect(within(panel).getAllByText(/Run context not sent \(bare run kind\)/).length).toBeGreaterThan(0);
+    expect(within(panel).getAllByText(/Context not sent for this run/).length).toBeGreaterThan(0);
     expect(within(panel).getByText(/Required restored: instructions, brief/)).toBeInTheDocument();
     expect(within(panel).getByText(/0 tool calls replayed/)).toBeInTheDocument();
     unmount();
     // Untrusted/imported threads hide context evidence instead of rendering it.
     setup({ evidenceEvents: events, trusted: false });
     await user.click(screen.getByRole("button", { name: /Explain execution/ }));
-    expect(screen.getByText(/Context evidence is hidden for an untrusted, imported or removed-project thread/)).toBeInTheDocument();
+    expect(screen.getByText(/Hidden for untrusted, imported, or removed-project threads/)).toBeInTheDocument();
     expect(screen.queryByText("AGENTS.md")).toBeNull();
   });
 
@@ -117,8 +117,6 @@ describe("ExplainPanel", () => {
     expect(within(panel).getByText("Affected history items: Not reported by this provider.")).toBeInTheDocument();
     expect(within(panel).queryByText("Affected history items")).toBeNull();
     expect(within(panel).getByText("Unavailable · the event carries no safe preview")).toBeInTheDocument();
-    expect(within(panel).getByText(/not a savings claim/)).toBeInTheDocument();
-    expect(within(panel).getByText(/replay fixture fields are not live telemetry/)).toBeInTheDocument();
     expect(within(panel).queryByText(/3 history items/)).toBeNull();
   });
 
@@ -146,10 +144,10 @@ describe("ExplainPanel", () => {
     await user.click(screen.getByRole("button", { name: /Explain execution/ }));
     await user.click(screen.getByRole("tab", { name: "Compaction" }));
     expect(screen.getByText("Compaction cancelled")).toBeInTheDocument();
-    expect(screen.getByText(/never complete/)).toBeInTheDocument();
+    expect(screen.getByText("Stopped before commit. History is unchanged.")).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Context" }));
     expect(screen.getAllByText(/Context unavailable\./).length).toBeGreaterThan(0);
-    expect(screen.getByText(/No valid context record is available for this worker yet/)).toBeInTheDocument();
+    expect(screen.getByText(/No context record for this worker yet/)).toBeInTheDocument();
   });
 
   it("groups tool calls, shows the outline and the event timeline, and searches only loaded records", async () => {
@@ -177,7 +175,7 @@ describe("ExplainPanel", () => {
     expect(screen.queryByRole("button", { name: "Jump" })).toBeNull();
     await user.click(screen.getByRole("tab", { name: "History" }));
     expect(screen.getByText(/brief only/)).toBeInTheDocument();
-    expect(screen.getByText(/never inherits the Chief's unfinished context or permissions/)).toBeInTheDocument();
+    expect(screen.getByText(/unfinished turns, later messages, other workspaces, and inherited permissions/)).toBeInTheDocument();
   });
 
   it("shows skill load receipts, partial reads and unavailable pinned skills as delivery evidence only", async () => {
@@ -202,8 +200,8 @@ describe("ExplainPanel", () => {
     expect(within(panel).getByText("review")).toBeInTheDocument();
     expect(within(panel).getByText("Unavailable")).toBeInTheDocument();
     expect(within(panel).getByText(/Library · revoked/)).toBeInTheDocument();
-    expect(within(panel).getByText(/never replaced by a same-named skill/)).toBeInTheDocument();
-    expect(within(panel).getByText(/Delivery proves the skill body was served, not that the model used or followed it/)).toBeInTheDocument();
+    expect(within(panel).getByText("Not loaded.")).toBeInTheDocument();
+    expect(within(panel).getByText("Skill body delivered.")).toBeInTheDocument();
   });
 
   it("prefers the session view's service-attested context record and shows bytes, counts, discovery, omissions and restore", async () => {
@@ -230,7 +228,7 @@ describe("ExplainPanel", () => {
     expect(panel).toHaveTextContent("Context Sent");
     expect(panel).toHaveTextContent("Restored after compaction");
     expect(within(panel).getByText("Instruction discovery: partial")).toBeInTheDocument();
-    expect(within(panel).getByText(/Absence is not deletion/)).toBeInTheDocument();
+    expect(within(panel).getByText("Partial scan of checkout instruction files.")).toBeInTheDocument();
     expect(within(panel).getByText("Omitted instructions · 1")).toBeInTheDocument();
     expect(within(panel).getByText("docs/CLAUDE.md")).toBeInTheDocument();
     expect(within(panel).getByText(/Required restored: instructions, brief, orbyn_context/)).toBeInTheDocument();
@@ -242,8 +240,6 @@ describe("ExplainPanel", () => {
     expect(within(panel).getAllByText(/required: orbyn-ui-design/).length).toBeGreaterThan(0);
     expect(within(panel).getByText("Selected skills · 12")).toBeInTheDocument();
     expect(within(panel).getByText(/Context unavailable · The provider owns its prompt/)).toBeInTheDocument();
-    expect(within(panel).getAllByText(/Originals are not retained here/).length).toBeGreaterThan(0);
-    expect(within(panel).getByText(/never proof the model used or followed a source/)).toBeInTheDocument();
     // The session record for a different attempt is never merged with the raw event (which has r1 here).
     expect(panel).not.toHaveTextContent("Task T000");
   });
@@ -262,7 +258,7 @@ describe("ExplainPanel", () => {
     const panel = screen.getByRole("tabpanel", { name: "Context" });
     expect(panel).toHaveTextContent("Context Not sent");
     expect(within(panel).getByText("Instruction discovery: complete")).toBeInTheDocument();
-    expect(within(panel).getByText(/Run context not sent \(bare run kind\)/)).toBeInTheDocument();
+    expect(within(panel).getByText(/Context not sent for this run/)).toBeInTheDocument();
     expect(within(panel).getByText("Orbyn context")).toBeInTheDocument();
     expect(within(panel).getByText(/This run kind reaches the engine bare/)).toBeInTheDocument();
   });
@@ -306,7 +302,6 @@ describe("ExplainPanel", () => {
     expect(within(panel).queryByText("staging passcode")).toBeNull();
     expect(within(panel).getAllByText("Worker thread w2").length).toBeGreaterThan(0);
     expect(within(panel).getByText("Task T1")).toBeInTheDocument();
-    expect(within(panel).getByText(/injected context, retries and tool output are never treated as questions/)).toBeInTheDocument();
     expect(within(panel).getByText("3 · 1 pending · 2 answered")).toBeInTheDocument();
   });
 
@@ -318,7 +313,7 @@ describe("ExplainPanel", () => {
     await user.click(screen.getByRole("tab", { name: "Questions" }));
     const panel = screen.getByRole("tabpanel", { name: "Questions" });
     expect(within(panel).getByText("Questions unavailable.")).toBeInTheDocument();
-    expect(within(panel).getByText(/A missing row is never treated as no question/)).toBeInTheDocument();
+    expect(within(panel).getByText(/Not reported for this worker/)).toBeInTheDocument();
   });
 
   it("says no recorded questions on this worker when the session view reports an empty list", async () => {
@@ -327,8 +322,7 @@ describe("ExplainPanel", () => {
     await user.click(screen.getByRole("button", { name: /Explain execution/ }));
     await user.click(screen.getByRole("tab", { name: "Questions" }));
     const panel = screen.getByRole("tabpanel", { name: "Questions" });
-    expect(within(panel).getByText("No recorded engine questions")).toBeInTheDocument();
-    expect(within(panel).getByText(/none are attributed to this worker by guessing/)).toBeInTheDocument();
+    expect(within(panel).getByText("No questions yet.")).toBeInTheDocument();
   });
 
   it("shows a since-previous-checkpoint progress report in the Timeline tab from the loaded records only", async () => {
@@ -395,10 +389,8 @@ describe("ExplainPanel", () => {
     expect(panel).toHaveTextContent("Added 1 · Changed 2");
     expect(within(panel).getByText("Document controls")).toBeInTheDocument();
     expect(panel).toHaveTextContent("in progress → complete");
-    expect(panel).toHaveTextContent("Latest worker plan: 2 complete · 1 in progress · 1 pending");
-    expect(panel).toHaveTextContent("Bot-local to-dos only; not the Chief's checklist or the shared task board");
-    // The card never claims to be live or to have interrupted the run.
-    expect(panel).toHaveTextContent("never interrupts the run and is not a second board");
+    expect(panel).toHaveTextContent("Worker to-dos");
+    expect(panel).toHaveTextContent("Latest worker to-dos: 2 complete · 1 in progress · 1 pending");
     // The event timeline below the card is unchanged in order.
     expect(within(panel).getByText(/Conversation compacted/)).toBeInTheDocument();
   });
@@ -410,9 +402,7 @@ describe("ExplainPanel", () => {
     await user.click(screen.getByRole("tab", { name: "Timeline" }));
     const firstPanel = screen.getByRole("tabpanel", { name: "Timeline" });
     expect(within(firstPanel).getByText("Since previous checkpoint")).toBeInTheDocument();
-    expect(firstPanel).toHaveTextContent("No prior committed checkpoint.");
-    expect(firstPanel).toHaveTextContent("A committed compaction checkpoint is the only checkpoint counted here");
-    expect(firstPanel).toHaveTextContent("never interrupts the run and is not a second board");
+    expect(firstPanel).toHaveTextContent("No checkpoints yet.");
     first.unmount();
 
     setup({ items: [], evidenceEvents: [custom(1, "context.compacting", {}, at(10, 0)), custom(2, "context.compacted", { beforeTokens: 1800, afterTokens: 900 }, at(10, 1))], questions: [] });
@@ -420,6 +410,6 @@ describe("ExplainPanel", () => {
     await user.click(screen.getByRole("tab", { name: "Timeline" }));
     const secondPanel = screen.getByRole("tabpanel", { name: "Timeline" });
     expect(secondPanel).toHaveTextContent("Previous committed checkpoint 10:01 · 1,800 → 900 tokens");
-    expect(secondPanel).toHaveTextContent("No loaded activity follows the checkpoint at 10:01 yet.");
+    expect(secondPanel).toHaveTextContent("No activity since checkpoint 10:01.");
   });
 });

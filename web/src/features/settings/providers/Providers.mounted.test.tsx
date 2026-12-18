@@ -27,10 +27,10 @@ it("reads the catalogue again when a check finishes while the page is mounted", 
   const user = userEvent.setup();
   render(<ProvidersSection />);
   // The list replaces its rows when the catalogue arrives, so wait for the page's own controls instead.
-  await screen.findByRole("button", { name: "Check again" });
+  await screen.findByRole("button", { name: "Recheck" });
   await waitFor(() => expect(reads()).toBe(1));
 
-  await user.click(screen.getByRole("button", { name: "Check again" }));
+  await user.click(screen.getByRole("button", { name: "Recheck" }));
 
   // The check refreshed the engines and then read the catalogue again: the mounted guard let it through.
   await waitFor(() => expect(reads()).toBe(2));
@@ -39,12 +39,12 @@ it("reads the catalogue again when a check finishes while the page is mounted", 
 it("starts no catalogue read when the page is unmounted during a check", async () => {
   const user = userEvent.setup();
   const page = render(<ProvidersSection />);
-  await screen.findByRole("button", { name: "Check again" });
+  await screen.findByRole("button", { name: "Recheck" });
   await waitFor(() => expect(reads()).toBe(1));
 
   // The service has not answered the check yet: the page is unmounted while the read is in flight.
   const slow = holdFetch("POST", "/api/engines/refresh");
-  await user.click(screen.getByRole("button", { name: "Check again" }));
+  await user.click(screen.getByRole("button", { name: "Recheck" }));
   // A write carries no abort signal, so the held request itself says it is in flight.
   await waitFor(() => expect(wire()).toContainEqual({ method: "POST", path: "/api/engines/refresh" }));
   page.unmount();

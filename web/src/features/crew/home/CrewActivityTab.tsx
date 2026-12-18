@@ -15,8 +15,7 @@ import { BotFace, useBotSessionFocus, type BotReaction } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
 import { StepWatchHistory } from "../stepWatch/StepWatches";
-import { KernelView } from "../../../product/kernel/contributions";
-import { ProjectReturnBriefing, RETURN_BRIEFING_VIEW_ID } from "../nextgen";
+import { ProjectReturnBriefing } from "../nextgen";
 import { ActivityRecords } from "../nextgen/ActivityRecords";
 import { CrewGoalActivity } from "./CrewGoalActivity";
 import { RunDiagramAction } from "./RunDiagram";
@@ -319,29 +318,25 @@ function CrewActivityContent({
         <BackgroundActivityReader key={backgroundAttempt} projectId={project.id} onData={onInternalBg} onError={onInternalBgError} />
       ) : null}
 
-      <div className="ch-activity-coverage">
-        <div>
-          <strong role="status">Recent activity{unavailable ? ` · ${unavailable} ${unavailable === 1 ? "source" : "sources"} unavailable` : ""}</strong>
-          <p>Recent project sessions and workspace tasks. Counts cover loaded activity only.</p>
-          {activityData.loading && items.length > 0 && <p role="status">Updating activity. Showing last known results.</p>}
-          {activityData.truncated ? <p>Some older tasks are outside the available history.</p> : null}
+      {unavailable > 0 || activityData.truncated ? (
+        <div className="ch-activity-coverage" role="status">
+          <div>
+            {unavailable > 0 ? (
+              <strong>Recent activity · {unavailable} {unavailable === 1 ? "source" : "sources"} unavailable</strong>
+            ) : null}
+            {activityData.truncated ? <p>Some older tasks are outside the available history.</p> : null}
+          </div>
+          {unavailable > 0 && !partialFailure && !(flowError && !items.length) ? <Button small tone="quiet" onClick={retry}>Retry</Button> : null}
         </div>
-        {unavailable > 0 && !partialFailure && !(flowError && !items.length) ? <Button small tone="quiet" onClick={retry}>Retry</Button> : null}
-      </div>
+      ) : null}
       <div className="ch-filter-bar" role="group" aria-label="Filter activity">
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "all"} onClick={() => pickFilter("all")}>All</button>
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
       </div>
 
       {project?.trusted && filter === "all" && !remote && (
-        <KernelView
-          key={`briefing-${project.id}`}
-          id={RETURN_BRIEFING_VIEW_ID}
-          fallback={ProjectReturnBriefing}
-          projectId={project.id}
-        />
+        <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} />
       )}
-      {project?.trusted && filter === "all" && !remote && <ActivityRecords key={`activity-${project.id}`} projectId={project.id} />}
       {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={`steps-${project.id}`} project={project.id} />}
       {filter === "all" && project && (
         <CrewGoalActivity
@@ -351,17 +346,19 @@ function CrewActivityContent({
         />
       )}
 
-      <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
-        <div className="ch-ledger-head">
-          <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
-          <strong>Reviewer ledger</strong>
-        </div>
-        <div className="ch-ledger-counts">
-          <span className="ch-ledger-stat ch-ledger-tone-ok">Finished {finishedCount}</span>
-          <span className="ch-ledger-stat ch-ledger-tone-no">Blocked {blockedCount}</span>
-          <span className="ch-ledger-stat ch-ledger-tone-am">Needs attention {attentionCount}</span>
-        </div>
-      </section>
+      {filter === "reviewer" || reviewerItems.length > 0 ? (
+        <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
+          <div className="ch-ledger-head">
+            <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
+            <strong>Reviewer ledger</strong>
+          </div>
+          <div className="ch-ledger-counts">
+            <span className="ch-ledger-stat ch-ledger-tone-ok">Finished {finishedCount}</span>
+            <span className="ch-ledger-stat ch-ledger-tone-no">Blocked {blockedCount}</span>
+            <span className="ch-ledger-stat ch-ledger-tone-am">Needs attention {attentionCount}</span>
+          </div>
+        </section>
+      ) : null}
 
       {project?.is_git && (filter === "all" || filter === "reviewer") ? (
         <SemReviewCertificate
@@ -458,6 +455,12 @@ function CrewActivityContent({
       {activityData.hasMore ? (
         <Button small tone="quiet" disabled={activityData.loading} onClick={activityData.loadOlder}>Load older</Button>
       ) : null}
+      {project?.trusted && filter === "all" && !remote && (
+        <details className="ch-records-disclosure">
+          <summary>Project records</summary>
+          <ActivityRecords key={`activity-${project.id}`} projectId={project.id} />
+        </details>
+      )}
       <CrewTaskDetailDrawer
         taskId={selectedTaskId}
         projectId={project?.id ?? null}

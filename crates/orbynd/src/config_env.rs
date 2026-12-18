@@ -110,12 +110,15 @@ pub(crate) fn crew_merge_config(
     Ok((required, every))
 }
 
+const DEFAULT_KERNEL_READS: [&str; 2] = ["crew.briefing.read.v1", "thread.plan.read.v1"];
+const CONTEXT_ASSEMBLE_KEY: &str = "context.assemble.v1";
+
 /// Pure Kernel read-selector parser. `legacy`/`0`/`false`/`off` or an empty value keeps every
-/// original path; `registered`/`1`/`true`/`on` routes every registered pilot read through the
+/// original path; `registered`/`1`/`true`/`on`/`*` routes every registered pilot read through the
 /// Kernel; a comma-separated list selects exact query keys (whitespace trimmed). Keywords are
 /// recognized only as the whole value: a mixed list such as `legacy,crew.briefing.read.v1` is
 /// treated as exact keys, so do not mix keywords and keys. Unset (`None`) keeps the compiled
-/// default. This is a trusted local recovery control, not a user setting.
+/// default (both pilot reads). This is a trusted local recovery control, not a user setting.
 pub(crate) fn parse_kernel_reads(raw: Option<&str>) -> Option<Vec<String>> {
     let raw = raw?;
     let trimmed = raw.trim();
@@ -133,14 +136,48 @@ pub(crate) fn parse_kernel_reads(raw: Option<&str>) -> Option<Vec<String>> {
     }
 }
 
-/// Reads the trusted local Kernel read selector from the service environment.
+/// Applies `ORBYN_KERNEL_CONTEXT` (`contributors`/`1`/`true`/`on` appends `context.assemble.v1`;
+/// `legacy`/`0`/`false`/`off` strips it; unset preserves `ORBYN_KERNEL_READS`).
+pub(crate) fn parse_kernel_reads_with_context(
+    reads_raw: Option<&str>,
+    context_raw: Option<&str>,
+) -> Option<Vec<String>> {
+    let base = parse_kernel_reads(reads_raw);
+    let ctx = context_raw.map(|s| s.trim().to_ascii_lowercase());
+    let enable = match ctx.as_deref() {
+        Some("contributors" | "1" | "true" | "on") => true,
+        Some("legacy" | "0" | "false" | "off") => false,
+        _ => return base,
+    };
+    let mut keys = match base {
+        Some(list) => list,
+        None if !enable => return None,
+        None => DEFAULT_KERNEL_READS.map(str::to_owned).to_vec(),
+    };
+    if enable {
+        if !keys.iter().any(|k| k == "*" || k == CONTEXT_ASSEMBLE_KEY) {
+            keys.push(CONTEXT_ASSEMBLE_KEY.to_owned());
+        }
+    } else {
+        if keys.iter().any(|k| k == "*") {
+            keys = DEFAULT_KERNEL_READS.map(str::to_owned).to_vec();
+        }
+        keys.retain(|k| k != CONTEXT_ASSEMBLE_KEY);
+    }
+    Some(keys)
+}
+
+/// Reads the trusted local Kernel read and context selectors from the service environment.
 pub(crate) fn kernel_reads_from_env() -> Option<Vec<String>> {
-    parse_kernel_reads(std::env::var("ORBYN_KERNEL_READS").ok().as_deref())
+    parse_kernel_reads_with_context(
+        std::env::var("ORBYN_KERNEL_READS").ok().as_deref(),
+        std::env::var("ORBYN_KERNEL_CONTEXT").ok().as_deref(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_kernel_reads;
+    use super::{parse_kernel_reads, parse_kernel_reads_with_context};
 
     #[test]
     fn kernel_read_selector_parses_every_documented_form() {
@@ -185,5 +222,26 @@ mod tests {
                 "crew.briefing.read.v1".to_owned()
             ])
         );
+    }
+
+    #[test]
+    fn kernel_context_selector_appends_strips_and_preserves_defaults() {
+        let (p, k) = (parse_kernel_reads_with_context, "context.assemble.v1");
+        let def: Vec<String> = ["crew.briefing.read.v1", "thread.plan.read.v1"]
+            .map(str::to_owned)
+            .to_vec();
+        let with_ctx = [def.as_slice(), &[k.into()]].concat();
+        for on in ["contributors", "1", "true", "on"] {
+            assert_eq!(p(None, Some(on)), Some(with_ctx.clone()));
+        }
+        for off in ["legacy", "0", "false", "off"] {
+            assert_eq!(p(None, Some(off)), None);
+        }
+        let one = |s: &str| Some(vec![s.to_owned()]);
+        assert_eq!(p(None, None), None);
+        assert_eq!(p(Some("legacy"), None), Some(vec![]));
+        assert_eq!(p(Some("legacy"), Some("contributors")), one(k));
+        assert_eq!(p(Some("a,context.assemble.v1"), Some("off")), one("a"));
+        assert_eq!(p(Some("*"), Some("legacy")), Some(def));
     }
 }

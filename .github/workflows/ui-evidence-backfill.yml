@@ -1,6 +1,10 @@
 name: Backfill UI screenshots
 on:
   workflow_dispatch:
+  # This description check already runs on edits in older PR snapshots.
+  workflow_run:
+    workflows: ["PR AI usage"]
+    types: [completed]
 
 permissions:
   contents: read
@@ -8,12 +12,17 @@ permissions:
   checks: write
 
 concurrency:
-  group: ui-evidence-backfill
+  group: ui-evidence-backfill-${{ github.event.workflow_run.pull_requests[0].number || 'manual' }}
   cancel-in-progress: false
 
 jobs:
   backfill:
-    if: github.ref == 'refs/heads/main'
+    # Older PRs can still use merge snapshots from before #3657.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.pull_requests[0].number > 0 &&
+       github.event.workflow_run.pull_requests[0].number <= 3656)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -25,6 +34,7 @@ jobs:
           sparse-checkout: /scripts/ci/check_ui_evidence.py
       - name: Check open PR descriptions against the trusted validator
         env:
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY'
@@ -33,10 +43,13 @@ jobs:
           from check_ui_evidence import visible_change, has_screenshots
 
           repo = "repos/" + os.environ["GITHUB_REPOSITORY"]
-          numbers = subprocess.check_output([
-              "gh", "api", "--paginate", repo + "/pulls?state=open&per_page=100",
-              "--jq", ".[].number"
-          ], text=True).split()
+          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+              numbers = subprocess.check_output([
+                  "gh", "api", "--paginate", repo + "/pulls?state=open&per_page=100",
+                  "--jq", ".[].number"
+              ], text=True).split()
+          else:
+              numbers = [int(os.environ["PR_NUMBER"])]
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               for number in numbers:
                   pr = json.loads(subprocess.check_output([

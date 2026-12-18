@@ -47,6 +47,7 @@ use jobs::session_jobs;
 #[allow(unused_imports)]
 pub(crate) use monitor::{
     PlanHealth, ProgressScan, QuietPolicy, classify_worker_plan, notice_of_progress, scan_progress,
+    scan_progress_for,
 };
 use monitoring::monitoring_records;
 pub(crate) use monitoring::{MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE};
@@ -311,6 +312,7 @@ impl Core {
 
         let notices = collect_notices(NoticeInputs {
             core: self,
+            thread_id,
             goal: goal.as_ref(),
             profile: profile.as_ref(),
             bots: &channel.bots,

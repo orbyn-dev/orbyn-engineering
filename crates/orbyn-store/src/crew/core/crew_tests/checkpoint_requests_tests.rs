@@ -48,8 +48,8 @@ fn request<'a>(
     NewCrewCheckpointRequest {
         parent_thread_id: parent,
         project_id: project,
-        goal_id: "goal-1",
-        step_id: "T-controls",
+        goal_id: Some("goal-1"),
+        step_id: Some("T-controls"),
         task_id: task,
         bot_id: "builder",
         worker_thread_id: "worker-thread",
@@ -278,4 +278,175 @@ fn checkpoint_requests_and_ack_survive_a_reopen() {
         .unwrap();
     assert!(!created);
     assert_eq!(again.id, first.id);
+}
+
+#[test]
+fn non_goal_rows_allow_nullable_goal_step_and_repeated_failure_kind() {
+    let (dir, store) = open();
+    let (project, parent) = parent(&store, &dir);
+    let non_goal = NewCrewCheckpointRequest {
+        parent_thread_id: &parent,
+        project_id: &project,
+        goal_id: None,
+        step_id: None,
+        task_id: "task-nongoal",
+        bot_id: "builder",
+        worker_thread_id: "worker-thread",
+        episode_key: "failure-1",
+        episode_kind: "repeated_failure",
+        note: Some("Repeated failure ask."),
+        requested_by: "stall",
+        event_marker: 4,
+    };
+    let (row, created) = store.record_crew_checkpoint_request(&non_goal).unwrap();
+    assert!(created);
+    assert_eq!(row.goal_id, None);
+    assert_eq!(row.step_id, None);
+    assert_eq!(row.episode_kind, "repeated_failure");
+    assert_eq!(row.requested_by, "stall");
+    assert_eq!(row.task_id, "task-nongoal");
+    assert_eq!(row.bot_id, "builder");
+    assert_eq!(row.worker_thread_id, "worker-thread");
+    assert_eq!(row.event_marker, 4);
+    // Same task + episode dedupes; a quiet kind for a non-goal worker is also storable.
+    let (again, created) = store.record_crew_checkpoint_request(&non_goal).unwrap();
+    assert!(!created);
+    assert_eq!(again.id, row.id);
+    let (quiet, created) = store
+        .record_crew_checkpoint_request(&NewCrewCheckpointRequest {
+            episode_key: "quiet-1",
+            episode_kind: "stuck_quiet",
+            ..non_goal.clone()
+        })
+        .unwrap();
+    assert!(created);
+    assert_eq!(quiet.goal_id, None);
+    assert_eq!(quiet.step_id, None);
+    assert_eq!(store.crew_checkpoint_requests(&parent).unwrap().len(), 2);
+    assert_eq!(
+        store
+            .pending_crew_checkpoint_requests_for_worker("worker-thread")
+            .unwrap()
+            .len(),
+        2
+    );
+    store
+        .acknowledge_crew_checkpoint_request(&row.id, "2026-12-17T01:00:00Z", "progress")
+        .unwrap();
+    let acked = store.crew_checkpoint_request(&row.id).unwrap().unwrap();
+    assert_eq!(acked.acknowledged_by.as_deref(), Some("progress"));
+
+    // Goal and step must be both present or both absent.
+    let mut half = non_goal.clone();
+    half.goal_id = Some("goal-1");
+    assert!(store.record_crew_checkpoint_request(&half).is_err());
+    let mut half = non_goal.clone();
+    half.step_id = Some("step-1");
+    assert!(store.record_crew_checkpoint_request(&half).is_err());
+    // Empty strings are rejected when present.
+    let mut empty = non_goal.clone();
+    empty.goal_id = Some(" ");
+    empty.step_id = Some("step-1");
+    assert!(store.record_crew_checkpoint_request(&empty).is_err());
+}
+
+#[test]
+fn migration_142_preserves_rows_and_adds_nullable_goal_and_repeated_failure() {
+    let dir = TempDir::new();
+    let path = dir.path().join("checkpoint-142.sqlite3");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         CREATE TABLE projects (id TEXT PRIMARY KEY);
+         CREATE TABLE threads (id TEXT PRIMARY KEY);
+         INSERT INTO projects (id) VALUES ('proj-1');
+         INSERT INTO threads (id) VALUES ('thread-1');",
+    )
+    .unwrap();
+    conn.execute_batch(include_str!(
+        "../../../sql/crew_planning/checkpoints/crew_checkpoint_requests.sql"
+    ))
+    .unwrap();
+    conn.execute(
+        "INSERT INTO crew_checkpoint_requests
+         (id, parent_thread_id, project_id, goal_id, step_id, task_id, bot_id, worker_thread_id,
+          episode_key, episode_kind, note, requested_by, requested_at, event_marker)
+         VALUES ('old-row', 'thread-1', 'proj-1', 'goal-1', 'step-1', 'task-old', 'builder',
+                 'worker-old', 'old-episode', 'possible_stall', 'old note', 'chief', 't', 3)",
+        [],
+    )
+    .unwrap();
+    conn.execute_batch(include_str!(
+        "../../../sql/crew_planning/checkpoints/crew_checkpoint_requests_all_channel.sql"
+    ))
+    .unwrap();
+    let (goal, step, kind, note, marker): (
+        Option<String>,
+        Option<String>,
+        String,
+        Option<String>,
+        i64,
+    ) = conn
+        .query_row(
+            "SELECT goal_id, step_id, episode_kind, note, event_marker
+             FROM crew_checkpoint_requests WHERE id = 'old-row'",
+            [],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(goal.as_deref(), Some("goal-1"));
+    assert_eq!(step.as_deref(), Some("step-1"));
+    assert_eq!(kind, "possible_stall");
+    assert_eq!(note.as_deref(), Some("old note"));
+    assert_eq!(marker, 3);
+
+    // A non-goal repeated_failure row is accepted; a half goal/step pair or unknown kind is not.
+    let insert = |id: &str, goal: Option<&str>, step: Option<&str>, kind: &str| {
+        conn.execute(
+            "INSERT INTO crew_checkpoint_requests
+             (id, parent_thread_id, project_id, goal_id, step_id, task_id, bot_id,
+              worker_thread_id, episode_key, episode_kind, requested_by, requested_at)
+             VALUES (?1, 'thread-1', 'proj-1', ?2, ?3, ?4, 'builder', 'worker-new', ?5, ?6, 'stall', 't')",
+            rusqlite::params![id, goal, step, id, id, kind],
+        )
+    };
+    insert("new-row", None, None, "repeated_failure").unwrap();
+    insert("second-row", None, None, "stuck_quiet").unwrap();
+    assert!(insert("half-row", Some("goal-1"), None, "stuck_quiet").is_err());
+    assert!(insert("bad-kind", None, None, "tired").is_err());
+    assert!(
+        insert("new-row", None, None, "possible_stall").is_err(),
+        "UNIQUE(task_id, episode_key)"
+    );
+    for index in [
+        "crew_checkpoint_requests_by_parent",
+        "crew_checkpoint_requests_by_worker",
+        "crew_checkpoint_requests_by_task",
+    ] {
+        let exists: i64 = conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='index' AND name=?1)",
+                [index],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(exists, 1, "{index}");
+    }
+    // Foreign keys are preserved: deleting the parent thread cascades the rows.
+    conn.execute("DELETE FROM threads WHERE id='thread-1'", [])
+        .unwrap();
+    let remaining: i64 = conn
+        .query_row("SELECT COUNT(*) FROM crew_checkpoint_requests", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(remaining, 0, "rows cascade with their parent thread");
 }

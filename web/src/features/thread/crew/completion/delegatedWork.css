@@ -1,8 +1,10 @@
 /* G11 delegated-work/completion status: Chief reply footer + Session panel section. */
 .crew-g11-reply { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0; padding: 6px 10px; border: 1px solid var(--color-divider); border-radius: 8px; background: var(--color-surface); color: var(--color-textSoft); font-size: 12px; }
-.crew-g11-reply[data-g11-state="complete"] { color: var(--color-goodText, var(--color-text)); }
 .crew-g11-reply[data-g11-state="unknown"] { color: var(--color-warnText); }
-.crew-g11-reply-text { min-width: 0; overflow-wrap: anywhere; }
+.crew-g11-reply-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.crew-g11-reply-action { flex: none; margin-inline-start: auto; padding: 2px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-pill); background: transparent; color: var(--color-textSoft); font: inherit; font-size: 11.5px; line-height: 1.4; cursor: pointer; }
+.crew-g11-reply-action:hover { border-color: var(--color-outline); background: var(--color-rowHover); color: var(--color-text); }
+.crew-g11-reply-action:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .crew-g11-section { min-width: 0; }
 .crew-g11-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .crew-g11-text { margin: 0; color: var(--color-text); overflow-wrap: anywhere; }

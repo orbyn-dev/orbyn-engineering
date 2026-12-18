@@ -2,8 +2,10 @@
    Tokens come from the app's themes; the layout is rebuilt inside the existing Settings shell so Light, Dark and Dim all follow the
    shared colour roles. */
 
-/* The provider workspace needs the room the five-column frames use; other Settings pages keep their 680px column. */
-.settings-body:has(.provider-workspace) {
+/* The provider workspace needs the room the five-column frames use; other Settings pages keep their 760px column. */
+.settings-page:has(.provider-workspace) .settings-head,
+.settings-page:has(.provider-workspace) .preferences-details,
+.settings-page .settings-body:has(.provider-workspace) {
   max-width: 1120px;
 }
 
@@ -14,8 +16,8 @@
 
 .pw-layout {
   display: grid;
-  grid-template-columns: 164px minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: 156px minmax(0, 1fr);
+  gap: 16px;
   align-items: start;
 }
 
@@ -165,9 +167,6 @@
   border: 1px solid var(--color-border);
   background: var(--color-raised);
   color: var(--color-text);
-  font-size: var(--text-caption);
-  font-weight: 700;
-  letter-spacing: 0.02em;
 }
 
 .pw-tabs {
@@ -526,3 +525,56 @@
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
+
+/* Narrow index table compaction at <= 720px so IN USE and toggles stay inside 640px viewports without clipping. */
+@container (max-width: 720px) {
+  .pw-main .pw-table[aria-label="Providers"] th[scope="col"],
+  .pw-main .pw-table[aria-label="Other providers"] th[scope="col"] { padding: 6px 4px; font-size: 10px; white-space: normal; }
+  .pw-main .pw-table[aria-label="Providers"] :is(td, th[scope="row"]),
+  .pw-main .pw-table[aria-label="Other providers"] :is(td, th[scope="row"]) { padding: 8px 4px; font-size: var(--text-meta); }
+  .pw-main .pw-table[aria-label="Providers"] .pw-row-provider,
+  .pw-main .pw-table[aria-label="Other providers"] .pw-row-provider,
+  .pw-main .pw-table[aria-label="Providers"] td:nth-child(4),
+  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(4),
+  .pw-main .pw-table[aria-label="Providers"] td:nth-child(5),
+  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(5) { min-width: 0; }
+  .pw-main .pw-table[aria-label="Providers"] td:nth-child(2),
+  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(2) { white-space: normal; }
+  .pw-main .pw-table[aria-label="Providers"] td:nth-child(6),
+  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(6) { width: auto; }
+  .pw-main .pw-table[aria-label="Providers"] :is(.pw-row-open, .pw-row-static),
+  .pw-main .pw-table[aria-label="Other providers"] :is(.pw-row-open, .pw-row-static) { gap: 6px; }
+  .pw-main .pw-table[aria-label="Providers"] .pw-mark,
+  .pw-main .pw-table[aria-label="Other providers"] .pw-mark { width: 28px; height: 28px; }
+}
+
+.pw-disclosure {
+  margin: 14px 0 8px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-sidebar);
+}
+.pw-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 0;
+  color: var(--color-textSoft);
+  font-size: var(--text-small);
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+.pw-disclosure > summary::-webkit-details-marker { display: none; }
+.pw-disclosure > summary::before {
+  content: "▸";
+  color: var(--color-muted);
+  font-size: 11px;
+}
+.pw-disclosure[open] > summary::before { content: "▾"; }
+.pw-disclosure[open] > summary {
+  color: var(--color-text);
+  border-bottom: 1px solid var(--color-border);
+}
+.pw-disclosure > :not(summary) { margin-block: 10px; }

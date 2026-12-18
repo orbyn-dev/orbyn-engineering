@@ -161,6 +161,12 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (140, sql!("crew_planning/crew_workflows.sql")),
     (141, sql!("core/plugins_and_computer_grants.sql")),
+    // 142 Order 4 E2 all-channel stall asks (existing checkpoint table extended); C #3685
+    // renumbered to 143 when E2 landed first (E1/E1t -> E2/E2t -> C/Ct).
+    (
+        142,
+        sql!("crew_planning/checkpoints/crew_checkpoint_requests_all_channel.sql"),
+    ),
     (143, sql!("crew_background/crew_dispatch_intents.sql")),
 ];
 

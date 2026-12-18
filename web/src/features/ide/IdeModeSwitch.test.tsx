@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ideApi } from "./api";
@@ -206,5 +208,11 @@ describe("IdeModeSwitch", () => {
     ).resolves.toBeUndefined();
     expect(useIdeMode.getState().busy).toBe(false);
     expect(useIdeMode.getState().status).toEqual(AVAILABLE_ADE);
+  });
+
+  it("keeps Chat and Code toggle buttons at least 24px tall inside the titlebar switch", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/ide/ideMode.css"), "utf8");
+    expect(css).toMatch(/\.ide-mode-switch\s*\{[^}]*height:\s*30px;/s);
+    expect(css).toMatch(/\.ide-mode-switch\s+\.ide-mode-btn\s*\{[^}]*min-height:\s*24px;/s);
   });
 });

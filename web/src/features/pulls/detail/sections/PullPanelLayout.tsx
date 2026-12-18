@@ -5,7 +5,7 @@ import { Button, IconButton, Pill } from "../../../../ui/controls";
 import { tabKeys } from "../../../../ui/tabKeys";
 import { PullConversation } from "../PullConversation";
 import type { Tab } from "../PullDetailParts";
-import { PullHost } from "../pullHost";
+import { hostName, openHostLabel, PullHost } from "../pullHost";
 import { Stack } from "../PullStack";
 import { Checks } from "../PullSummaryCards";
 import type { usePullChecks } from "../usePullChecks";
@@ -115,7 +115,7 @@ export function PullPanelLayout({
           <span className="pull-detail-actions">
             {moreActions}
             {link ? (
-              <a className="icon-btn" href={link} target="_blank" rel="noreferrer" aria-label="Open on the forge">
+              <a className="icon-btn" href={link} target="_blank" rel="noreferrer" aria-label={openHostLabel(hostName(current))}>
                 <ExternalLink size={14} aria-hidden />
               </a>
             ) : null}

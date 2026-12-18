@@ -170,21 +170,20 @@ export function PullsToolbar(props: ToolbarProps) {
           </div>
         </div>
       </div>
-      <div className="pull-personal" role="group" aria-label="Personal filters">
-        <span>Open includes drafts</span>
-        {has.reviewRequests && has.viewerLogin ? (
-          <button type="button" className="pulls-pill" aria-pressed={filters.review.includes("review_required")}
-            onClick={() => onFilters({ ...filters, review: toggle(filters.review, "review_required") })}>
-            Review requested
-          </button>
-        ) : null}
-        {has.viewerLogin ? (
+      {has.viewerLogin ? (
+        <div className="pull-personal" role="group" aria-label="Personal filters">
+          {has.reviewRequests ? (
+            <button type="button" className="pulls-pill" aria-pressed={filters.review.includes("review_required")}
+              onClick={() => onFilters({ ...filters, review: toggle(filters.review, "review_required") })}>
+              Review requested
+            </button>
+          ) : null}
           <button type="button" className="pulls-pill" aria-pressed={filters.me}
             onClick={() => onFilters({ ...filters, me: !filters.me, author: null })}>
             Authored by me
           </button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
       {chips.length > 0 ? (
         <div className="pulls-chiprow" role="group" aria-label="Active filters">
           {chips.map((chip) => {

@@ -53,6 +53,20 @@ it("retries unavailable plans without removing the new session action", async ()
   expect(await screen.findByRole("button", { name: /Invoice exports/ })).toBeVisible();
 });
 
+it("collapses multiple load failures into one summary alert with a single Retry button", async () => {
+  const user = userEvent.setup();
+  api.fail(path, 1, 503, "unavailable", "Summary unavailable", "GET");
+  api.fail("/api/tasks", 1, 503, "unavailable", "Tasks unavailable", "GET");
+  open();
+  const alert = await screen.findByRole("alert");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(alert).toHaveTextContent("Couldn’t read session plans, scheduled jobs");
+  const retryButtons = within(alert).getAllByRole("button", { name: "Retry" });
+  expect(retryButtons).toHaveLength(1);
+  await user.click(retryButtons[0]!);
+  expect(await screen.findByRole("button", { name: /Invoice exports/ })).toBeVisible();
+});
+
 it("waits for trust before fetching project data", () => {
   open("p-new");
   expect(screen.getByRole("button", { name: /Review trust/ })).toBeVisible();

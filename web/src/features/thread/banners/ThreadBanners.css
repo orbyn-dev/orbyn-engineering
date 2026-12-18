@@ -114,3 +114,36 @@
 @media (max-width: 599px) {
   .thread-error.thread-limit { --inset: 8px; }
 }
+
+.setup-card.setup-bar {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  min-height: 36px;
+}
+.setup-card.setup-bar > svg:first-child {
+  flex: none;
+  color: var(--color-muted);
+}
+.setup-card.setup-bar.failed > svg:first-child {
+  color: var(--color-danger);
+}
+.setup-card.setup-bar .setup-bar-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.setup-card.setup-bar.failed .setup-bar-text {
+  color: var(--color-danger);
+}
+.setup-card.setup-bar .setup-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+}

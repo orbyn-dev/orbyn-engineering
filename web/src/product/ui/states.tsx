@@ -46,6 +46,12 @@ export function ErrorState({
   onRetry?: () => void;
   compact?: boolean;
 }) {
+  const code = failure.code.trim();
+  const showDetails =
+    code.length > 0 &&
+    code !== NETWORK_ERROR &&
+    code !== "unknown" &&
+    code !== "http_error";
   return (
     <div className={compact ? "error-state error-compact" : "error-state"} role="alert">
       <AlertTriangle size={16} aria-hidden />
@@ -54,10 +60,10 @@ export function ErrorState({
         <span>
           {failure.code === NETWORK_ERROR ? "Check that the Orbyn service is running." : failure.message}
         </span>
-        {failure.code !== NETWORK_ERROR ? (
+        {showDetails ? (
           <details>
             <summary>Details</summary>
-            <code>{failure.code}</code>
+            <code>{code}</code>
           </details>
         ) : null}
       </div>

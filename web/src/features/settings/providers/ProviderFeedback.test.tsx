@@ -186,7 +186,7 @@ describe("update all", () => {
   it("does not offer update all for a single engine or one already current", async () => {
     await report([engine({ ...owned }), engine({ ...owned, id: "claude", name: "Claude", latest: "1.0.0" })]);
     render(<ProvidersSection />);
-    expect(await screen.findByRole("button", { name: "Check again" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Recheck" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Update all" })).toBeNull();
   });
 });

@@ -10,7 +10,7 @@ import { HELD } from "../autopilot/approvals/copy";
 import { BackgroundTab } from "../autopilot/approvals/Background";
 import { inApp, randomNonce, trustedClick } from "../autopilot/approvals/test-support";
 import { renderPreviewFrame } from "../shared/test-support";
-import { NeedsYouInbox } from "./NeedsYouInbox";
+import { NeedsYouInbox, resetInboxContinuity } from "./NeedsYouInbox";
 import { NEEDS_REFRESH_MS } from "./useNeedsYou";
 
 let mock: MockApi;
@@ -20,6 +20,7 @@ const invoke = vi.fn<(command: string, args?: Record<string, unknown>) => unknow
 // and the frame's own 15 s wait for the cold app chunk then cannot finish. Every test installs the owned mock in
 // beforeEach, before it renders or reads anything.
 beforeEach(async () => {
+  resetInboxContinuity();
   mock = installMockFetch();
   useConnection.setState({ remote: false });
   window.location.hash = "";
@@ -86,7 +87,7 @@ describe("the Needs you inbox on live data", () => {
     expect(items[4]).toHaveTextContent("DELETE FROM orders");
     const bar = screen.getByRole("group", { name: "Filter the inbox" });
     expect(within(bar).getAllByRole("button").map((one) => one.textContent)).toEqual(["Needs you 5", "Approvals 3", "Main 1", "Background 1"]);
-    expect(bar).toHaveTextContent("Risk and reversibility only where the item’s data has them");
+    expect(bar).not.toHaveTextContent("Risk and reversibility");
   });
 
   it("a filter shows one kind and says which is pressed", async () => {

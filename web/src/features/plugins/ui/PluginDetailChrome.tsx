@@ -1,8 +1,6 @@
-import { ArrowLeft } from "lucide-react";
 import type { ReactNode } from "react";
 import type { PluginDescriptor } from "../../../api/types";
 import { navigate, routeHref } from "../../../product/state/route";
-import { LinkButton } from "../../../ui/controls";
 import { ToggleSwitch } from "../../../ui/native";
 import { PluginBadge, iconForPlugin } from "./PluginBadge";
 
@@ -20,6 +18,14 @@ export interface PluginDetailChromeProps {
   headerExtra?: ReactNode;
   children: ReactNode;
 }
+
+const NON_READY_AVAILABILITY = new Set([
+  "disabled",
+  "unavailable",
+  "blocked",
+  "failed",
+  "stopped",
+]);
 
 /**
  * Shared header + breadcrumb + scroll frame for inline plugin detail pages (`#/plugins/:plugin`).
@@ -42,6 +48,10 @@ export function PluginDetailChrome({
   const resolvedBadge = badge ?? descriptor?.status_badge;
   const isBeta = beta ?? descriptor?.beta ?? false;
   const backHref = routeHref({ name: "plugins" });
+  const availability = descriptor?.availability?.trim().toLowerCase() ?? "";
+  const unavailableReason = descriptor?.unavailable_reason?.trim() ?? "";
+  const showAvailabilityBanner =
+    NON_READY_AVAILABILITY.has(availability) && unavailableReason.length > 0;
 
   return (
     <>
@@ -61,19 +71,6 @@ export function PluginDetailChrome({
             <span aria-hidden>/</span>
             <span aria-current="page">{title}</span>
           </nav>
-          <LinkButton
-            small
-            tone="quiet"
-            href={backHref}
-            icon={<ArrowLeft size={14} aria-hidden />}
-            onClick={(event) => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-              event.preventDefault();
-              navigate({ name: "plugins" });
-            }}
-          >
-            Back to Plugins
-          </LinkButton>
         </div>
 
         <div className="plugins-detail-title-row">
@@ -107,7 +104,14 @@ export function PluginDetailChrome({
       </header>
 
       <div className="plugins-scroll">
-        <div className="plugins-stack">{children}</div>
+        <div className="plugins-stack">
+          {showAvailabilityBanner ? (
+            <div className="plugins-banner" role="status" data-plugin-availability={availability}>
+              <span>{unavailableReason}</span>
+            </div>
+          ) : null}
+          {children}
+        </div>
       </div>
     </>
   );

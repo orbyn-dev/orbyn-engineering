@@ -156,3 +156,26 @@ fn transport_errors_classify_as_network_with_retry_info() {
         );
     }
 }
+
+#[test]
+fn bundled_deepseek_auth_failure_uses_connection_settings_message() {
+    let payload = serde_json::json!({
+        "type": "runDone",
+        "sendId": 1,
+        "ok": false,
+        "error": { "method": "send", "cause": { "name": "AcpError", "message": "401 Unauthorized", "kind": "auth" } },
+        "result": { "reason": "failed", "threadDisposition": "reusable" }
+    })
+    .to_string();
+    let (outcome, _) = map_family_for("acp", Some("deepseek"), &done(&payload));
+    assert_eq!(
+        failure(outcome).message,
+        crate::agents::driver::diagnostics::BUNDLED_DEEPSEEK_AUTH_MESSAGE
+    );
+
+    let (external, _) = map_family_for("acp", Some("opencode"), &done(&payload));
+    assert_eq!(
+        failure(external).message,
+        "This engine is not signed in. Sign in through its own CLI, then try again."
+    );
+}

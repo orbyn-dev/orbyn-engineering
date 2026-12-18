@@ -40,6 +40,7 @@ describe("behavior readback and account defaults", () => {
     render(<ProvidersSection />);
     await openProvider(user, "DeepSeek Harness");
     await openTab(user, "Behavior");
+    await user.click(await screen.findByText("Resolution details", { selector: "summary" }));
     const table = await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
     const row = (label: string) => within(table).getByText(label, { selector: "b" }).closest("tr") as HTMLElement;
     await waitFor(() => expect(within(row("Reasoning effort")).getAllByText("High").length).toBeGreaterThan(0));
@@ -100,6 +101,7 @@ describe("behavior readback and account defaults", () => {
     await openProvider(user, "Pi");
     await openTab(user, "Behavior");
     expect(await screen.findByText("Saved choice Max isn’t offered for example/atlas-coder-2")).toBeVisible();
+    await user.click(screen.getByText("Resolution details", { selector: "summary" }));
     const table = await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
     const effort = within(table).getByText("Thinking", { selector: "b" }).closest("tr") as HTMLElement;
     expect(within(effort).getByText("Max (not offered)")).toBeVisible();
@@ -138,6 +140,7 @@ describe("behavior readback and account defaults", () => {
     render(<ProvidersSection />);
     await openProvider(user, "Claude Code");
     await openTab(user, "Behavior");
+    await user.click(await screen.findByText("Resolution details", { selector: "summary" }));
     await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
     const roles = await screen.findByRole("table", { name: "Project role defaults" });
     expect(within(roles).getByText("reviewer", { selector: "b" })).toBeVisible();
@@ -145,12 +148,14 @@ describe("behavior readback and account defaults", () => {
 
     // Preview the project-role layer for reviewer: it replaces the account default's effort and model.
     await user.selectOptions(screen.getByRole("combobox", { name: "Layer preview role" }), "reviewer");
+    await waitFor(() => expect(wire().some((call) => call.path.includes("/behavior?") && call.path.includes("role=reviewer"))).toBe(true));
+    const reviewerDetails = (await screen.findByText("Resolution details", { selector: "summary" })).closest("details")!;
+    if (!reviewerDetails.open) await user.click(within(reviewerDetails).getByText("Resolution details", { selector: "summary" }));
     const layers = await screen.findByRole("table", { name: "Selection layers" });
     const layerRow = (name: string) => within(layers).getByText(name, { selector: "b" }).closest("tr") as HTMLElement;
     await waitFor(() => expect(within(layerRow("Project role")).getByText("Applied")).toBeVisible());
     expect(within(layerRow("Account default")).getByText("Not applied")).toBeVisible();
     expect(within(layerRow("Project role")).getByText(/opus-4\.6 · high/)).toBeVisible();
-    expect(wire().some((call) => call.path.includes("/behavior?") && call.path.includes("role=reviewer"))).toBe(true);
 
     // Save a role default: PUT with a version-2 selection record naming the provider.
     await user.type(screen.getByLabelText("Role slug"), "builder");
@@ -182,6 +187,7 @@ describe("behavior readback and account defaults", () => {
     render(<ProvidersSection />);
     await openProvider(user, "Pi");
     await openTab(user, "Behavior");
+    await user.click(await screen.findByText("Resolution details", { selector: "summary" }));
     await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
     await screen.findByRole("table", { name: "Project role defaults" });
     // Re-query after each layer change: the behavior read reloads and the section remounts.
@@ -201,6 +207,11 @@ describe("behavior readback and account defaults", () => {
     expect(within(row("builder")).getByText("Layer preview")).toBeVisible();
     expect(within(row("reviewer")).queryByText("Replacement required")).toBeNull();
     expect(screen.getByText("Saved choice Max isn’t offered for example/atlas-coder-2")).toBeVisible();
+    const openDetails = async () => {
+      const details = (await screen.findByText("Resolution details", { selector: "summary" })).closest("details")!;
+      if (!details.open) await user.click(within(details).getByText("Resolution details", { selector: "summary" }));
+    };
+    await openDetails();
     const layerRow = (name: string) => within(screen.getByRole("table", { name: "Selection layers" })).getByText(name, { selector: "b" }).closest("tr") as HTMLElement;
     await waitFor(() => expect(within(layerRow("Project role")).getByText("Applied")).toBeVisible());
     expect(within(layerRow("Account default")).getByText("Not applied")).toBeVisible();
@@ -219,6 +230,7 @@ describe("behavior readback and account defaults", () => {
     await waitFor(() => expect(screen.getByText("Saved choice Max isn’t offered for example/atlas-coder-2")).toBeVisible());
     expect(within(row("builder")).queryByText("Replacement required")).toBeNull();
     expect(within(row("reviewer")).queryByText("Layer preview")).toBeNull();
+    await openDetails();
     await waitFor(() => expect(within(layerRow("Project role")).getByText("Not applied")).toBeVisible());
   });
 });
