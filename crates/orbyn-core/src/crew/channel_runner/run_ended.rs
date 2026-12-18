@@ -29,6 +29,19 @@ impl Core {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let active = reg.active_by_child.remove(child_thread_id);
+            if let Some(active) = &active {
+                reg.retain_last_launch_turns(
+                    &active.task_id,
+                    crate::crew::channel_runner::LastLaunchTurns {
+                        execution_policy: active.execution_policy.clone(),
+                        turn_budget: active.turn_budget,
+                        turns_used: active
+                            .turns_used
+                            .saturating_add(active.step_count.saturating_sub(1)),
+                        turn_budget_hit: active.turn_budget_hit,
+                    },
+                );
+            }
             let stall_pause = active.as_ref().and_then(|active| {
                 reg.stall_episodes
                     .remove(&active.task_id)

@@ -16,7 +16,10 @@ use orbyn_contracts::{
 
 use crate::app::Core;
 use crate::crew::channel_runner::checkpoint::session_checkpoint;
-use crate::crew::policy_read::project_policy;
+use crate::crew::policy_read::{
+    launch_read, project_policy, worker_policy, worker_stall_cause, worker_stop_code,
+    worker_turns_used,
+};
 use crate::crew::profile::ProjectCrewStore;
 use crate::error::{CoreError, Result};
 use crate::util::now;
@@ -139,6 +142,19 @@ impl Core {
                 .as_deref()
                 .and_then(|w| self.store.thread(w).ok())
                 .and_then(|t| mode_of(&t));
+            // P0 read-only projection: launch snapshot policy only when it still matches the
+            // current profile; effective turns formula from observe; closed stop code only from
+            // recorded causes/labels. Unknowns stay absent.
+            let launch = launch_read(self, worker.as_deref(), bot.active_task_id.as_deref());
+            let stall_cause = worker_stall_cause(self, bot.active_task_id.as_deref());
+            let policy = worker_policy(profile.as_ref(), launch.as_ref());
+            let turns_used = worker_turns_used(launch.as_ref());
+            let stop_code = worker_stop_code(
+                &bot.status_label,
+                None,
+                stall_cause,
+                launch.as_ref().is_some_and(|launch| launch.turn_budget_hit),
+            );
             workers.push(SessionWorker {
                 worker_thread_id: worker.clone(),
                 task_id: bot.active_task_id.clone(),
@@ -174,6 +190,9 @@ impl Core {
                 progress: None,
                 stats: None,
                 context_restore: None,
+                policy,
+                turns_used,
+                stop_code,
             });
         }
         if let Some(goal) = &goal {
@@ -209,6 +228,17 @@ impl Core {
                     if existing.checkpoint.is_none() {
                         existing.checkpoint = checkpoints.get(&attempt.task_id).cloned();
                     }
+                    // A goal attempt may carry the human-stop evidence while the channel label
+                    // is only the generic Stopped; upgrade only from a real recorded fact.
+                    let attempt_stop = worker_stop_code(
+                        &existing.status_label,
+                        Some(attempt),
+                        worker_stall_cause(self, Some(&attempt.task_id)),
+                        false,
+                    );
+                    if attempt_stop.is_some() {
+                        existing.stop_code = attempt_stop;
+                    }
                     continue;
                 }
                 // A held task keeps its worker in attention and says so; a crash-loop hold (the
@@ -236,6 +266,12 @@ impl Core {
                     .as_deref()
                     .and_then(|w| self.store.thread(w).ok())
                     .and_then(|t| mode_of(&t));
+                let stop_code = worker_stop_code(
+                    label,
+                    Some(attempt),
+                    worker_stall_cause(self, Some(&attempt.task_id)),
+                    false,
+                );
                 workers.push(SessionWorker {
                     worker_thread_id: worker.clone(),
                     task_id: Some(attempt.task_id.clone()),
@@ -268,6 +304,9 @@ impl Core {
                     progress: None,
                     stats: None,
                     context_restore: None,
+                    policy: None,
+                    turns_used: None,
+                    stop_code,
                 });
             }
         }

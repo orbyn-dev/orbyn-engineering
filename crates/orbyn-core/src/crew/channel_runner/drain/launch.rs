@@ -281,6 +281,7 @@ impl Core {
                             .channel_runs
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        reg.clear_last_launch_turns(&active_entry.task_id);
                         reg.active_by_child
                             .insert(child_id.clone(), active_entry.clone());
                         reg.last_owned_paths_by_child
@@ -371,6 +372,7 @@ impl Core {
                         .channel_runs
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    reg.clear_last_launch_turns(&active_entry.task_id);
                     reg.active_by_child
                         .insert(child.id.clone(), active_entry.clone());
                     reg.last_owned_paths_by_child

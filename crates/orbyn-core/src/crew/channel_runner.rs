@@ -111,6 +111,21 @@ impl ReviewGateMeta {
     }
 }
 
+/// Bounded in-memory launch snapshot retained when a run ends (or an admission turn-budget pause
+/// occurs), so paused/stopped rows can still show the launch policy, effective turns and hit
+/// flag. Never persisted; after restart the row honestly shows Unknown instead.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LastLaunchTurns {
+    pub execution_policy: orbyn_contracts::CrewExecutionPolicy,
+    pub turn_budget: u32,
+    /// Effective window turns: `turns_used + step_count - 1` at run end, or the prior window
+    /// count at an admission turn-budget pause.
+    pub turns_used: u32,
+    pub turn_budget_hit: bool,
+}
+
+const MAX_LAST_LAUNCH_TURNS: usize = 256;
+
 /// Tracks active child bot runs and persistent `(parent_thread_id, bot_id) -> child_thread_id`
 /// sessions so follow-ups reuse the same child thread when engine and checkout match.
 #[derive(Default)]
@@ -129,6 +144,8 @@ pub(crate) struct ChannelRunRegistry {
     pub wake: ChannelWakeCoordinator,
     /// In-memory goal-attempt stall episodes (E1); cleared on progress/human/stop/run end/restart.
     pub stall_episodes: HashMap<String, crate::crew::stall::StallAttemptState>,
+    /// Bounded last-launch snapshots keyed by task id; cleared on the next launch, never persisted.
+    pub(crate) last_launch_turns: HashMap<String, LastLaunchTurns>,
     /// Verification signals for the current attempt only, keyed by its unique task ID.
     goal_proofs: HashMap<String, goals::GoalProof>,
     /// At most one corrective idle reminder per (goal ID, progress key), subject to the wake ceiling.
@@ -137,6 +154,27 @@ pub(crate) struct ChannelRunRegistry {
 }
 
 impl ChannelRunRegistry {
+    /// Retains one bounded launch snapshot for a task; evicts a deterministic key when full.
+    pub(crate) fn retain_last_launch_turns(&mut self, task: &str, snapshot: LastLaunchTurns) {
+        if !self.last_launch_turns.contains_key(task)
+            && self.last_launch_turns.len() >= MAX_LAST_LAUNCH_TURNS
+            && let Some(oldest) = self.last_launch_turns.keys().min().cloned()
+        {
+            self.last_launch_turns.remove(&oldest);
+        }
+        self.last_launch_turns.insert(task.to_owned(), snapshot);
+    }
+
+    /// Reads the retained launch snapshot for a task, if any.
+    pub(crate) fn last_launch_turns(&self, task: &str) -> Option<LastLaunchTurns> {
+        self.last_launch_turns.get(task).cloned()
+    }
+
+    /// Clears a retained snapshot when a new launch starts for the same task.
+    pub(crate) fn clear_last_launch_turns(&mut self, task: &str) {
+        self.last_launch_turns.remove(task);
+    }
+
     pub(crate) fn load(store: &Store) -> Self {
         Self {
             wake: load_wake_coordinator(store),
