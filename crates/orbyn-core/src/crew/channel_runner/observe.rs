@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use orbyn_contracts::{AgUiEvent, FlowSubagents, ThreadUsage};
 use serde_json::Value;
 
@@ -11,7 +9,7 @@ impl Core {
     /// Mirrors live AG-UI tool/compaction events from a channel bot's child run onto its
     /// parent thread's `DelegatedBotSummary` and SSE stream.
     pub(crate) fn crew_channel_observe_event(
-        self: &Arc<Self>,
+        self: &std::sync::Arc<Self>,
         child_thread_id: &str,
         event: &AgUiEvent,
     ) {
