@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -519,4 +521,9 @@ describe("Memory dev preview frames", () => {
       expect(auditA11y(container)).toEqual([]);
     },
   );
+
+  it("keeps Search memory input at least 26px tall", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/memory/memory.css"), "utf8");
+    expect(css).toMatch(/\.mem-search-wrap\s+\.native-search-input\s*\{[^}]*min-height:\s*26px;/s);
+  });
 });

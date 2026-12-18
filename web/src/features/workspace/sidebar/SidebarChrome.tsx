@@ -168,7 +168,7 @@ export function SlimSidebar({ route }: { route: Route }) {
   return (
     <nav className="sidebar-slim" aria-label="Chat shortcuts">
       <SidebarTopBar route={route} onQuickJump={() => setPalette("root")} />
-      <CrewNavRow route={route} />
+      <CrewNavRow route={route} compact />
       <NavRow label="Settings" icon={<Settings size={16} aria-hidden />} route={{ name: "settings", section: null }} current={false} />
     </nav>
   );

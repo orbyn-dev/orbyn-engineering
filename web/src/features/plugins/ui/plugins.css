@@ -74,6 +74,7 @@
 .plugins-tab:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .plugins-tab-count { font-variant-numeric: tabular-nums; opacity: 0.78; }
 .plugins-search-wrap { min-width: 220px; flex: 0 1 280px; }
+.plugins-search-wrap .native-search-input { min-height: 26px; }
 
 .plugins-scroll { flex: 1; min-height: 0; overflow: auto; padding: 18px 32px 32px; }
 .plugins-stack { display: flex; flex-direction: column; gap: 24px; max-width: 920px; }
@@ -187,7 +188,7 @@
 .plugins-detail-head { display: flex; flex-direction: column; gap: 10px; padding: 14px 32px; border-bottom: 1px solid var(--color-border); }
 .plugins-crumb-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .plugins-crumbs { display: inline-flex; align-items: center; gap: 6px; color: var(--color-muted); font-size: var(--text-meta); }
-.plugins-crumbs a { color: var(--color-muted); text-decoration: none; }
+.plugins-crumbs a { display: inline-flex; align-items: center; min-height: 24px; min-width: 24px; color: var(--color-muted); text-decoration: none; }
 .plugins-crumbs a:hover { color: var(--color-text); text-decoration: underline; }
 .plugins-crumbs span[aria-current="page"] { color: var(--color-text); font-weight: 500; }
 
@@ -351,6 +352,9 @@
   font-size: var(--text-meta);
 }
 .plugins-history-thread {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   color: var(--color-textSoft);
   font-family: var(--font-mono);
   font-size: var(--text-caption);

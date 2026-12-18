@@ -405,7 +405,7 @@
 
 .pulls-rail-tools { display: flex; align-items: center; gap: 2px; }
 .pulls-rail-tools .pulls-rail-search { flex: 1; min-width: 0; }
-.pulls-rail-tools input { width: 100%; min-width: 0; }
+.pulls-rail-tools input { width: 100%; min-width: 0; min-height: 26px; }
 .pulls-rail-meta > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pulls-rail-meta > .pulls-rail-num { flex-shrink: 0; }
 

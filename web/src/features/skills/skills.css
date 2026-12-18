@@ -12,6 +12,7 @@
 .skills-filter:hover { background: var(--color-hover); color: var(--color-text); }
 .skills-filter[aria-pressed="true"] { background: var(--color-primary); color: var(--color-onAccent); }
 .skills-search { margin-left: auto; min-width: 200px; }
+.skills-search .native-search-input { min-height: 26px; }
 .skills-filter:focus-visible, .skills-card:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .skills-content { padding: 0 32px 24px; overflow: auto; }
 .skills-page > .skills-content:first-child { padding-top: calc(var(--titlebar-h) + 12px); }

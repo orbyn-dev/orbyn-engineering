@@ -72,6 +72,10 @@
   max-width: min(420px, 100%);
 }
 
+.mem-search-wrap .native-search-input {
+  min-height: 26px;
+}
+
 .mem-banner {
   display: flex;
   align-items: flex-start;
