@@ -39,7 +39,7 @@ function accountLines(engine: EngineStatus | null, record: ReturnType<typeof use
   const instanceEngines = allEngines.filter((entry) => entry.instance_of === family);
   if (instanceEngines.length > 0) {
     const lines: string[] = [];
-    const includeBase = engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account);
+    const includeBase = family === "deepseek" || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
     if (includeBase) lines.push(authText(engine, record));
     for (const instance of instanceEngines) {
       const stored = instances.find((entry) => entry.id === instance.id);

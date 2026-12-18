@@ -368,7 +368,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
   const [localFocus, setLocalFocus] = useState(0);
   const inUse = useProvidersInUse();
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
-  const showBase = instanceEngines.length === 0 || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
+  const showBase = instanceEngines.length === 0 || family === "deepseek" || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
   const accountEngines = [...(showBase ? [engine] : []), ...instanceEngines];
   const methods = limited ? [] : addMethods(family);
   const focusSignIn = () => setLocalFocus((value) => value + 1);

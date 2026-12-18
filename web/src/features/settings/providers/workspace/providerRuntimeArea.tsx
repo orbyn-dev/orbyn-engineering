@@ -256,7 +256,7 @@ export function RuntimeArea(props: RuntimeAreaProps) {
           ["Runtime source", record ? runtimeSourceText(record) : "Not read yet"],
           ["Last probe", record ? `${formatProbeTime(record.probed_at)}${relativeFrom(record.probed_at) ? ` · ${relativeFrom(record.probed_at)}` : ""} · ${evidenceText(record)}` : "Not read yet"],
           ["Last good probe", record ? (record.last_good_at ? `${formatProbeTime(record.last_good_at)}${relativeFrom(record.last_good_at) ? ` · ${relativeFrom(record.last_good_at)}` : ""}` : "None recorded (set only by a live probe with no failed stage)") : "Not read yet"],
-          ["Auth", authText(engine, record)],
+          ["Auth", engine.id === "deepseek" && !engine.instance_of && engine.auth === "logged_in" && !(record?.account ?? engine.account) ? "Connected · DEEPSEEK_API_KEY" : authText(engine, record)],
           ...(record?.runtime.path ? [["Executable", shortenHome(record.runtime.path)] as const] : []),
         ]} />
       </details>

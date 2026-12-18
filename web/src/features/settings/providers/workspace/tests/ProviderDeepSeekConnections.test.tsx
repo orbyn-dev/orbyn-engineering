@@ -124,7 +124,7 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
     }));
     const onAddAccount = vi.fn();
     const user = userEvent.setup();
-    const base = baseDeepSeek({ auth: "logged_in", account: "built-in" });
+    const base = baseDeepSeek({ auth: "logged_in" });
     const namedEngine = baseDeepSeek({
       id: "deepseek:work",
       name: "DeepSeek Work",
@@ -160,6 +160,9 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
     );
 
     expect(await screen.findByText("Saved")).toBeVisible();
+    const builtInRow = screen.getByRole("heading", { name: "DeepSeek Harness" }).closest(".pw-account") as HTMLElement;
+    expect(builtInRow).not.toBeNull();
+    expect(within(builtInRow).getByText("Connected")).toBeVisible();
     expect(screen.getByText("DeepSeek Work · router endpoint")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Named account" }));
     expect(onAddAccount).toHaveBeenCalledExactlyOnceWith("deepseek");
