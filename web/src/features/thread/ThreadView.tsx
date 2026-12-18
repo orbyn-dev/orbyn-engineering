@@ -199,13 +199,19 @@ export function ThreadView({ id }: { id: string }) {
     wasFocused.current = focused;
   }, [focused, panelPref, maximized]);
   const effectivePanelOpen = panelOpen && !ideIntegrated;
-  // The session panel is thread-scoped: Escape closes it and returns focus to its own trigger.
-  useEscapeClose(effectivePanelOpen && panelTab === SESSION_TAB && !maximized, () => setPanelOpen(false), () =>
-    document.querySelector<HTMLElement>("[data-crew-session-trigger]"),
-  );
-  // Over the thread, Escape closes the panel and focus goes back to the header button.
-  useEscapeClose(effectivePanelOpen && overlays && !maximized, () => setPanelOpen(false), () =>
-    document.querySelector<HTMLElement>("[data-panel-toggle]"),
+  const panelTriggerRef = useRef<"session" | "panel">(panelTab === SESSION_TAB ? "session" : "panel");
+  const panelReturnTarget = () => {
+    if (panelTriggerRef.current === "session") {
+      const sessionTrigger = document.querySelector<HTMLElement>("[data-crew-session-trigger]");
+      if (sessionTrigger) return sessionTrigger;
+    }
+    return document.querySelector<HTMLElement>("[data-panel-toggle]");
+  };
+  // Close the overlay or thread-scoped session panel on Escape, returning focus to whichever trigger opened it.
+  useEscapeClose(
+    effectivePanelOpen && !maximized && (panelTab === SESSION_TAB || overlays),
+    () => setPanelOpen(false),
+    panelReturnTarget,
   );
   // A small window has room for the sidebar drawer or the panel, not both: opening one closes the other.
   useEffect(() => {
@@ -220,7 +226,7 @@ export function ThreadView({ id }: { id: string }) {
     focusToggleOnClose.current = false;
     const active = document.activeElement;
     if (!phone && active && active !== document.body && !active.closest(".context, .context-scrim")) return;
-    document.querySelector<HTMLElement>("[data-panel-toggle]")?.focus();
+    panelReturnTarget()?.focus();
   }, [effectivePanelOpen, phone, overlays]);
   // Leave one frame of slack after the dock reaches zero. A reversal reuses the same pane.
   const panelPresent = useLingering(effectivePanelOpen, motion.enabled ? motion.exitMs : 0);
@@ -285,12 +291,20 @@ export function ThreadView({ id }: { id: string }) {
           detailsShown={panelOpen && panelTab === "activity"}
           panelShown={panelOpen && !phone}
           ideIntegrated={ideIntegrated}
-          onToggleDetails={() => { if (focused) useFocusView.getState().leave(); openActivityDetails(thread.id); }}
-          onTogglePanel={() => { if (focused) useFocusView.getState().leave(); setPanelOpen(!panelOpen); }}
+          onToggleDetails={() => { if (focused) useFocusView.getState().leave(); panelTriggerRef.current = "panel"; openActivityDetails(thread.id); }}
+          onTogglePanel={() => {
+            if (focused) useFocusView.getState().leave();
+            if (!panelOpen) panelTriggerRef.current = "panel";
+            setPanelOpen(!panelOpen);
+          }}
           onToggleSession={() => {
             if (focused) useFocusView.getState().leave();
-            if (panelOpen && panelTab === SESSION_TAB && !maximized) setPanelOpen(false);
-            else openPanelTab(SESSION_TAB);
+            if (panelOpen && panelTab === SESSION_TAB && !maximized) {
+              setPanelOpen(false);
+            } else {
+              panelTriggerRef.current = "session";
+              openPanelTab(SESSION_TAB);
+            }
           }}
           sessionShown={panelOpen && panelTab === SESSION_TAB}
           bots={crewChannel.bots}
@@ -319,6 +333,7 @@ export function ThreadView({ id }: { id: string }) {
               readUpTo={lastVisit}
               onOpenSession={() => {
                 if (focused) useFocusView.getState().leave();
+                panelTriggerRef.current = "session";
                 openPanelTab(SESSION_TAB);
               }}
               header={
@@ -403,7 +418,7 @@ export function ThreadView({ id }: { id: string }) {
           botTabMeta={botPanelTabs.botTabMeta}
           renderBotTab={botPanelTabs.renderBotTab}
           renderSessionPanel={() => (
-            <SessionPanel key={thread.id} thread={thread} goal={crewChannel.goal ?? null} />
+            <SessionPanel key={thread.id} thread={thread} goal={crewChannel.goal ?? null} bots={crewChannel.bots} />
           )}
           activitySections={{
             details: <DetailsPanel thread={thread} project={project} />,

@@ -79,15 +79,33 @@ describe("ToDoDock", () => {
       id: "p1", title: "Shared controls", markdown: "", constraints: "",
       steps: [
         { id: "s1", title: "Read the dialog code", completed: true },
-        { id: "s2", title: "Add the focus trap", completed: false, status: "in_progress" },
+        { id: "s2", title: "Add the focus trap", completed: false, status: "in_progress", owner_bot: "builder", evidence: "Full instruction for adding focus trap" },
         { id: "s3", title: "Run the fixture", completed: false },
       ],
     };
     expect(planTodoSteps(plan)).toEqual([
-      { text: "Read the dialog code", status: "completed" },
-      { text: "Add the focus trap", status: "in_progress" },
-      { text: "Run the fixture", status: "pending" },
+      { id: "s1", text: "Read the dialog code", status: "completed" },
+      { id: "s2", text: "Add the focus trap", owner: "builder", detail: "Full instruction for adding focus trap", status: "in_progress" },
+      { id: "s3", text: "Run the fixture", status: "pending" },
     ]);
     expect(planTodoSteps(null)).toEqual([]);
+  });
+
+  it("renders owner chips, expandable detail notes, and inline header actions", async () => {
+    const user = userEvent.setup();
+    render(
+      <ToDoDock
+        steps={[
+          { id: "step-1", text: "Short step title", owner: "builder", detail: "Longer original prompt detail", status: "in_progress" },
+        ]}
+        actions={<button type="button">Custom action</button>}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Custom action" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /To-dos ·/ }));
+    expect(screen.getByText("@builder")).toBeInTheDocument();
+    expect(screen.queryByText("Longer original prompt detail")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Note" }));
+    expect(screen.getByText("Longer original prompt detail")).toBeInTheDocument();
   });
 });

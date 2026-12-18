@@ -1,9 +1,12 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import "./todos.css";
 
 export interface TodoStep {
+  id?: string;
   text: string;
+  owner?: string | null;
+  detail?: string | null;
   status?: string | null;
 }
 
@@ -43,30 +46,81 @@ export function todoSummary(steps: readonly (TodoStep & { completed?: boolean })
  * One local to-do list above its composer. Renders nothing for zero items (no reserved space);
  * collapsed by default; expands in source order; announces state changes politely.
  */
-export function ToDoDock({ steps, title = "To-dos" }: { steps: readonly TodoStep[]; title?: string }) {
+export function ToDoDock({
+  steps,
+  title = "To-dos",
+  actions,
+}: {
+  steps: readonly TodoStep[];
+  title?: string;
+  actions?: ReactNode;
+}) {
   const [expanded, setExpanded] = useState(false);
+  const [openDetails, setOpenDetails] = useState<ReadonlySet<string>>(() => new Set());
   if (steps.length === 0) return null;
+
+  const summary = todoSummary(steps);
+  const hasFailed = steps.some((step) => todoStateOf(step) === "failed");
+  const hasActive = steps.some((step) => todoStateOf(step) === "in_progress");
+
+  const toggleDetail = (key: string) => {
+    setOpenDetails((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
   return (
-    <div className="crew-todo-dock">
-      <button
-        type="button"
-        className="crew-todo-head"
-        aria-expanded={expanded}
-        aria-label={title + " · " + todoSummary(steps)}
-        onClick={() => setExpanded((open) => !open)}
-      >
-        <b>{title}</b>
-        <span className="crew-todo-summary" aria-live="polite">{todoSummary(steps)}</span>
-        <span className="chev" aria-hidden="true">{expanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}</span>
-      </button>
+    <div
+      className="crew-todo-dock"
+      data-has-failed={hasFailed || undefined}
+      data-has-active={(!hasFailed && hasActive) || undefined}
+    >
+      <div className="crew-todo-bar">
+        <button
+          type="button"
+          className="crew-todo-head"
+          aria-expanded={expanded}
+          aria-label={title + " · " + summary}
+          onClick={() => setExpanded((open) => !open)}
+        >
+          <b>{title}</b>
+          <span className="crew-todo-summary" aria-live="polite">{summary}</span>
+          <span className="chev" aria-hidden="true">{expanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}</span>
+        </button>
+        {actions}
+      </div>
       {expanded ? (
         <ul className="crew-todo-list" aria-label={title + " in source order"}>
           {steps.map((step, index) => {
             const state = todoStateOf(step);
+            const rowKey = step.id ?? String(index);
+            const detail = step.detail?.trim() ?? "";
+            const hasDetail = detail !== "" && detail !== step.text.trim();
+            const detailOpen = hasDetail && openDetails.has(rowKey);
             return (
-              <li key={index} data-status={state}>
+              <li key={rowKey} data-status={state}>
                 <span className={"crew-todo-state " + state}>{STATE_LABEL[state]}</span>
-                <span className="crew-todo-text">{step.text}</span>
+                <div className="crew-todo-main">
+                  <div className="crew-todo-row-line">
+                    <span className="crew-todo-text">{step.text}</span>
+                    {step.owner ? <span className="crew-todo-owner">@{step.owner}</span> : null}
+                    {hasDetail ? (
+                      <button
+                        type="button"
+                        className="crew-todo-detail-btn"
+                        aria-expanded={detailOpen}
+                        title={detail}
+                        onClick={() => toggleDetail(rowKey)}
+                      >
+                        {detailOpen ? "Hide note" : "Note"}
+                      </button>
+                    ) : null}
+                  </div>
+                  {detailOpen ? <p className="crew-todo-detail">{detail}</p> : null}
+                </div>
               </li>
             );
           })}

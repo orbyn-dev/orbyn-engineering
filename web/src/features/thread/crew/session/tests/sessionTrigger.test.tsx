@@ -6,7 +6,7 @@ import { useConnection } from "../../../../../product/state/connection";
 import { useThreadLogs } from "../../../../../product/state/threadLogs";
 import { useUi } from "../../../../../product/state/ui";
 import { useWorkspace } from "../../../../../product/state/workspace";
-import { installMockFetch } from "../../../../../test-support";
+import { installMockFetch, setViewportWidth } from "../../../../../test-support";
 import { ThreadView } from "../../../ThreadView";
 
 vi.mock("../../../../../product/state/threadLogs", async (importOriginal) => {
@@ -103,15 +103,17 @@ afterEach(() => {
 });
 
 describe("ThreadView session panel trigger", () => {
-  it("opens the thread-scoped panel only while Crew Preview is on, and opening reads without posting", async () => {
+  it("opens the thread-scoped panel only while Crew Preview is on, eliminates duplicate Session icon, and opening reads without posting", async () => {
     useConnection.setState({ crewPreview: false });
     const off = render(<ThreadView id={thread.id} />);
-    expect(screen.queryByRole("button", { name: "Session panel" })).toBeNull();
+    expect(document.querySelector("[data-crew-session-trigger]")).toBeNull();
     off.unmount();
 
     useConnection.setState({ crewPreview: true });
     render(<ThreadView id={thread.id} />);
-    const trigger = await screen.findByRole("button", { name: "Session panel" });
+    const trigger = await screen.findByRole("button", { name: "Session" });
+    expect(trigger).toHaveAttribute("data-crew-session-trigger");
+    expect(screen.getAllByRole("button", { name: "Session" })).toHaveLength(1);
     expect(trigger).toHaveAttribute("aria-pressed", "false");
     const user = userEvent.setup();
     await user.click(trigger);
@@ -125,7 +127,8 @@ describe("ThreadView session panel trigger", () => {
   it("closes the session panel on Escape and returns focus to its trigger", async () => {
     render(<ThreadView id={thread.id} />);
     const user = userEvent.setup();
-    const trigger = await screen.findByRole("button", { name: "Session panel" });
+    const trigger = await screen.findByRole("button", { name: "Session" });
+    expect(trigger).toHaveAttribute("data-crew-session-trigger");
     await user.click(trigger);
     expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
     trigger.blur();
@@ -133,5 +136,25 @@ describe("ThreadView session panel trigger", () => {
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
     expect(document.activeElement).toBe(trigger);
     expect(trigger).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("returns focus to Show side panel on Escape when opened via the side panel toggle at overlay width", async () => {
+    setViewportWidth(800);
+    render(<ThreadView id={thread.id} />);
+    const user = userEvent.setup();
+    const sessionTrigger = await screen.findByRole("button", { name: "Session" });
+    await user.click(sessionTrigger);
+    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
+    expect(document.activeElement).toBe(sessionTrigger);
+
+    const panelToggle = screen.getByRole("button", { name: "Show side panel" });
+    await user.click(panelToggle);
+    expect(await screen.findByRole("complementary", { name: "Thread context" })).toBeInTheDocument();
+    panelToggle.blur();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Thread context" })).toBeNull());
+    expect(document.activeElement).toBe(panelToggle);
   });
 });

@@ -14,10 +14,17 @@ export const CHIEF_PLAN_VIEW_ID = "thread.chief-plan.v1";
 /** Converts the attached SessionPlan's steps into the dock's to-do list, keeping source order. */
 export function planTodoSteps(plan: SessionPlan | null | undefined): TodoStep[] {
   if (!plan) return [];
-  return plan.steps.map((step) => ({
-    text: step.title,
-    status: step.completed ? "completed" : (step.status ?? "pending"),
-  }));
+  return plan.steps.map((step) => {
+    const rawDetail = step.evidence?.trim() || step.acceptance?.trim() || "";
+    const detail = rawDetail && rawDetail !== step.title.trim() ? rawDetail : undefined;
+    return {
+      id: step.id,
+      text: step.title,
+      ...(step.owner_bot ? { owner: step.owner_bot } : {}),
+      ...(detail ? { detail } : {}),
+      status: step.completed ? "completed" : (step.status ?? "pending"),
+    };
+  });
 }
 
 /** The Chief's attached plan above the Chief composer; absent or empty plans reserve no space. */
@@ -36,11 +43,15 @@ export function ChiefPlanDock({ threadId }: { threadId: string }) {
   const steps = useMemo(() => planTodoSteps(read.data?.plan), [read.data]);
   const plan = read.data?.plan ?? null;
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
+  if (steps.length === 0) return null;
+  const actions =
+    plan && plan.steps.length > 0 && projectId ? (
+      <WorkflowPlanActions threadId={threadId} projectId={projectId} plan={plan} />
+    ) : null;
   return (
-    <>
-      <ToDoDock steps={steps} title="To-dos" />
-      {plan && plan.steps.length > 0 && projectId ? <WorkflowPlanActions threadId={threadId} projectId={projectId} plan={plan} /> : null}
-    </>
+    <div className="crew-chief-plan">
+      <ToDoDock steps={steps} title="To-dos" actions={actions} />
+    </div>
   );
 }
 

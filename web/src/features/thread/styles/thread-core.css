@@ -143,10 +143,10 @@
   color: var(--color-text);
 }
 .topbar-branch {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   height: 22px;
   max-width: min(22ch, 200px);
-  min-width: 0;
+  min-width: 5ch;
   padding: 0 8px;
   border-radius: var(--radius-sm);
   background: var(--color-chip);
@@ -154,6 +154,19 @@
   font-size: var(--text-caption);
   color: var(--color-muted);
   overflow: hidden;
+}
+.thread-main > .topbar .session-follow-title[data-follow] {
+  min-width: min(14ch, 100%);
+}
+.thread-main > .topbar button.session-follow {
+  min-height: 24px;
+  line-height: 24px;
+  margin-block: -3px;
+}
+@container (max-width: 620px) {
+  .thread-main > .topbar .session-follow {
+    display: none;
+  }
 }
 .topbar-branch > svg {
   flex: none;

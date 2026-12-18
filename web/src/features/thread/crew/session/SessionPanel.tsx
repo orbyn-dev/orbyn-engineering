@@ -1,12 +1,14 @@
-import { RefreshCw, X } from "lucide-react";
+import { FileText, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Thread } from "../../../../api/types";
 import type { CrewGoal } from "../../../../generated/CrewGoal";
+import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import { useNow } from "../../../../lib/useNow";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { botTabId, useUi } from "../../../../product/state/ui";
 import type { BackgroundTaskState } from "../../../../product/timeline/types";
 import { IconButton } from "../../../../ui/controls";
+import { SessionPlanDialog } from "../../session-plan/SessionPlanDialog";
 import { QuestionList } from "../questions/QuestionList";
 import { questionCountSummary, questionOutlineOf } from "../questions/questionOutline";
 import { DeliverablesSection } from "../deliverables/DeliverablesSection";
@@ -97,7 +99,17 @@ function FoldControl({
  * order, with full counts when folded. Selecting a worker opens its own conversation; reading the
  * panel starts no run.
  */
-export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; goal: CrewGoal | null; refreshToken?: string | number }) {
+export function SessionPanel({
+  thread,
+  goal,
+  bots,
+  refreshToken,
+}: {
+  thread: Thread;
+  goal: CrewGoal | null;
+  bots?: readonly DelegatedBotSummary[];
+  refreshToken?: string | number;
+}) {
   const { view, status, error, lastUpdatedAt, refreshing, refresh } = useThreadSessionView(thread.id, refreshToken);
   // W5's optional Chief monitoring delivery/clear record; absent on older payloads / worker threads.
   const monitoringRecords = sessionMonitoringOf(view?.monitoring);
@@ -107,11 +119,13 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
   const skillInventory = sessionSkillInventoryOf(view?.skill_inventory);
   const [expandedSections, setExpandedSections] = useState<ReadonlySet<SectionKey>>(() => new Set());
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
+  const [planOpen, setPlanOpen] = useState(false);
 
   useEffect(() => {
     // Switching threads clears the old selection before showing new data.
     setExpandedSections(new Set());
     setExpandedTaskId(null);
+    setPlanOpen(false);
   }, [thread.id]);
 
   const openBot = useCallback((botId: string) => {
@@ -194,6 +208,15 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
           <small title={subtitle}>{subtitle}</small>
         </div>
         <div className="crew-sp-head-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-small crew-sp-plan-btn"
+            aria-haspopup="dialog"
+            onClick={() => setPlanOpen(true)}
+          >
+            <FileText size={13} aria-hidden />
+            <span>View / Edit plan</span>
+          </button>
           <IconButton label="Refresh session" busy={refreshing} onClick={refresh}>
             <RefreshCw size={14} aria-hidden />
           </IconButton>
@@ -369,6 +392,7 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
       <div className="crew-sp-foot">
         <span>{lastRead ? "Last read " + lastRead : "Not read yet"} · Opening this panel starts no run.</span>
       </div>
+      {planOpen ? <SessionPlanDialog key={thread.id} threadId={thread.id} bots={bots} onClose={() => setPlanOpen(false)} /> : null}
     </aside>
   );
 }
