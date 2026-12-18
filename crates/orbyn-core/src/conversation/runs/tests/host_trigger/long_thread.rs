@@ -10,6 +10,7 @@ use crate::agents::context_recovery::{
     OwnerLabel, current_generation, generation_owner, latest_injection_task,
 };
 use crate::agents::driver::{Failure, ThreadDisposition};
+use crate::crew::channel_runner::context_restore;
 
 const OLD_PREFIX_FILLERS: usize = 5_001;
 
@@ -389,4 +390,68 @@ async fn run_error_code_at_run_end_survives_acted_and_reduced() {
         count_code(&f.core, &f.thread, "host_compaction_requested"),
         0
     );
+}
+
+/// S3 pending-restore read on a >5,001-event thread: the selection and its compacted episode sit
+/// beyond the old first-5,000-events prefix, with trailing filler after the pending request. The
+/// same store-backed read that restart reconciliation uses for pending_restore must still see the
+/// pending request (newest compacted row + filtered/paged selection rows, never the prefix).
+#[tokio::test]
+async fn pending_context_restore_beyond_old_prefix_is_read() {
+    let script: Script = Arc::new(move |_, events, _| {
+        tokio::spawn(async move {
+            let _ = events
+                .send(EngineEvent::Session("s-long-restore".into()))
+                .await;
+            let _ = events.send(text("hello")).await;
+            let _ = events
+                .send(EngineEvent::Finished(EngineOutcome::Completed))
+                .await;
+        })
+    });
+    let f = fixture_family("kiro-long-restore", "kiro", script).await;
+    enable_host_trigger(&f.core, &f.thread);
+    seed_filler_events(&f.core, &f.thread, OLD_PREFIX_FILLERS);
+    f.core
+        .store
+        .note_thread_event(&f.thread, "context.compacted", json!({"trigger": "auto"}))
+        .unwrap();
+    let compacted_seq = f
+        .core
+        .store
+        .thread_event_tail(&f.thread, 1)
+        .unwrap()
+        .last()
+        .expect("compacted row")
+        .seq;
+    assert!(
+        compacted_seq > OLD_PREFIX_FILLERS as i64,
+        "the compacted episode must be beyond the old prefix, was seq {compacted_seq}"
+    );
+    f.core
+        .store
+        .note_thread_event(
+            &f.thread,
+            "crew.context_restore",
+            json!({
+                "state": "requested",
+                "episode": format!("compaction:{compacted_seq}"),
+                "selection_id": "sel-long",
+                "actor": "person",
+                "at": "2026-12-19T00:00:00Z",
+                "item_count": 0,
+                "bytes": 0,
+                "items": []
+            }),
+        )
+        .unwrap();
+    // The pending request is not the newest row either: trailing fillers keep it clear of a
+    // tail-only shortcut, so the read must page/filter beyond both the prefix and the tail.
+    seed_filler_events(&f.core, &f.thread, 7);
+    let state = context_restore::read_state_from_store(&f.core.store, &f.thread)
+        .expect("pending restore must be readable beyond the old prefix and trailing filler");
+    assert_eq!(state.state, "requested");
+    assert_eq!(state.episode, format!("compaction:{compacted_seq}"));
+    assert_eq!(state.selection_id, "sel-long");
+    assert!(state.requested_at.starts_with("20"));
 }

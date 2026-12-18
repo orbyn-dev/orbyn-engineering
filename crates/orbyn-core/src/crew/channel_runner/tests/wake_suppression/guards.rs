@@ -2,7 +2,9 @@
 //! permission change, baseline invalidation, and non-CI edge exclusion.
 
 use super::*;
-use orbyn_contracts::UpdateThread;
+use crate::crew::workspace::leases::Grant;
+use crate::util::unix_now;
+use orbyn_contracts::{CrewId, CrewMember, CrewObject, UpdateThread};
 
 /// At the wake ceiling the existing budget pause must run: no skip, no reserve, no budget
 /// consumption, and a closed `not_suppressed`/`budget_at_cap` record that is not
@@ -264,6 +266,111 @@ async fn other_automatic_edges_never_receive_a_suppression_decision() {
         "a redundant non-CI edge is still never suppressed and carries no decision"
     );
     assert!(snap.records.last().is_some_and(|row| row.enqueued));
+    assert!(skip_events(&core, &thread).is_empty());
+    core.runs.shutdown().await;
+}
+
+/// Live lease-expiry refusal: a formal lease that is lazily still Granted but whose
+/// expires_at is already past must refuse suppression (closed lease_expired_or_unknown
+/// reason) and the CI recheck must still wake the lead — no risky skip, no skip event, no
+/// budget change beyond the real wake. The baseline is seeded while the expired lease is
+/// already present, so the ten-field fingerprint (which intentionally omits expiry) is
+/// redundant_candidate; only the live clock read can refuse it.
+#[tokio::test]
+async fn expired_granted_lease_refuses_suppression_and_wakes() {
+    tokio::time::pause();
+    let dir = TempDir::new();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let core = core_with(&dir, starts.clone());
+    core.set_wake_suppression_enabled(true);
+    let (project, thread) = setup(&core, &dir, vec!["check".into()]).await;
+    // Real Brief/AnswerKey from the protocol examples; a live crew task carries the lease.
+    let parse = |text: &str| CrewObject::parse(&serde_json::from_str(text).unwrap()).unwrap();
+    let CrewObject::Brief(brief) = parse(include_str!(
+        "../../../../../../../docs/crew/protocol/schemas/examples/brief.valid.basic.json"
+    )) else {
+        unreachable!("brief example")
+    };
+    let CrewObject::AnswerKey(answer_key) = parse(include_str!(
+        "../../../../../../../docs/crew/protocol/schemas/examples/answer-key.valid.basic.json"
+    )) else {
+        unreachable!("answer key example")
+    };
+    let task = core
+        .store
+        .create_crew_task(&brief, &answer_key, "run-f1-lease")
+        .unwrap();
+    let run_id = CrewId::new(task.run_id.clone()).unwrap();
+    let holder = CrewMember::new("worker-01").unwrap();
+    // now two hours in the past with the brief 30-minute budget: both leases are recorded
+    // Granted with expires_at well before the CI timer gate. add_crew_lease_grant accepts the
+    // recorded state without consulting the clock (the lazy state F1 must not trust).
+    for lease in (Grant {
+        brief: &brief,
+        run_id: &run_id,
+        holder: &holder,
+        now: unix_now() - 7_200,
+    })
+    .leases()
+    .unwrap()
+    {
+        assert_eq!(lease.state, orbyn_contracts::LeaseState::Granted);
+        assert!(lease.expires_at.as_str() < crate::util::format_unix(unix_now()).as_str());
+        core.store.add_crew_lease_grant(&task.id, &lease).unwrap();
+    }
+    let lease_attempt = json!({
+        "task_id": task.id,
+        "step_id": "work-1",
+        "bot_id": "builder",
+        "bot_name": "Builder",
+        "reason": "work",
+        "state": "running",
+        "queued_at": "2026-12-18T00:00:00Z",
+        "started_at": "2026-12-18T00:00:01Z"
+    });
+    core.store
+        .insert_crew_goal_record(
+            &thread,
+            None,
+            goal(vec![ci_attempt(), lease_attempt], vec!["check"]),
+        )
+        .unwrap();
+    // Baseline is seeded with the expired lease already in the fingerprint: the probe sees
+    // redundant_candidate, so refusal must come from the live expiry recheck.
+    seed_ci_baseline(&core, &thread).await;
+    assert_eq!(snapshot(&core, &project).baselines, 1);
+    core.schedule_goal_ci_recheck(&thread, "run1");
+    settle(8).await;
+    tick(30).await;
+    wait_wake(&core, &starts, 1, &thread).await;
+    let snap = snapshot(&core, &project);
+    assert_eq!(starts.load(Ordering::SeqCst), 1, "CI wake still happens");
+    assert_eq!(
+        consecutive(&core, &thread),
+        1,
+        "the real wake consumed one budget"
+    );
+    assert_eq!(
+        ci_count(&core, &thread),
+        Some(1),
+        "recheck count not advanced by a skip"
+    );
+    assert_eq!(snap.counters.suppressed_candidates, 0, "no risky skip");
+    assert_eq!(snap.counters.suppressed_ci_rechecks, 0);
+    assert_eq!(
+        snap.counters
+            .suppression_reasons
+            .get("lease_expired_or_unknown"),
+        Some(&1)
+    );
+    let last = record(&core, &project);
+    assert_eq!(
+        last.class, "redundant_candidate",
+        "fingerprint ignores expiry"
+    );
+    assert_eq!(last.suppression_decision, Some("not_suppressed"));
+    assert_eq!(last.suppression_reason, Some("lease_expired_or_unknown"));
+    assert!(last.enqueued);
     assert!(skip_events(&core, &thread).is_empty());
     core.runs.shutdown().await;
 }
