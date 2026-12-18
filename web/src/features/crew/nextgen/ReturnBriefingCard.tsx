@@ -4,6 +4,8 @@ import type { BriefingItem } from "../../../generated/BriefingItem";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
 import { ReturnBriefingProofRows } from "../home/proof/ProofRows";
+import { ReturnBriefingRunRows } from "../home/continuity/ActivityRunRows";
+import type { ActivityRunRow } from "../home/continuity/activityRunRowsModel";
 import type { ProofRow } from "../home/proof/proofRowsModel";
 import { getBriefing } from "./api";
 import "./nextgen.css";
@@ -12,6 +14,8 @@ export interface ReturnBriefingCardProps {
   briefing: CrewReturnBriefing;
   /** S4 task run-proof rows (proofSummary only); kept separate from the ledger buckets below. */
   proofRows?: readonly ProofRow[];
+  /** S2 run-state rows (turn budget, fallback, stopped, goal pause/stop); separate from ledger/proof. */
+  runRows?: readonly ActivityRunRow[];
   onApproveRoutine?: (routine: CrewRoutineChain) => void;
   onKeepRoutinePaused?: (routine: CrewRoutineChain) => void;
   onStopRoutine?: (routine: CrewRoutineChain) => void;
@@ -52,6 +56,7 @@ export function hasBriefingContent(briefing: CrewReturnBriefing): boolean {
 export function ReturnBriefingCard({
   briefing,
   proofRows = [],
+  runRows = [],
   onApproveRoutine,
   onKeepRoutinePaused,
   onStopRoutine,
@@ -97,6 +102,7 @@ export function ReturnBriefingCard({
 
   return (
     <section className="cng-section" aria-label="Return Briefing">
+      {runRows.length > 0 ? <ReturnBriefingRunRows rows={runRows} /> : null}
       {proofRows.length > 0 ? (
         <div className="cng-card cng-card-surface cng-proof-card">
           <ReturnBriefingProofRows rows={proofRows} />
@@ -196,11 +202,11 @@ export function ReturnBriefingCard({
 }
 
 /** Keep the activity feed independent of the project briefing until it is opened. */
-export function ProjectReturnBriefing({ projectId, proofRows = [] }: { projectId: string; proofRows?: readonly ProofRow[] }): JSX.Element {
+export function ProjectReturnBriefing({ projectId, proofRows = [], runRows = [] }: { projectId: string; proofRows?: readonly ProofRow[]; runRows?: readonly ActivityRunRow[] }): JSX.Element {
   return (
     <RecordSection title="While you were away" projectId={projectId} load={getBriefing}>
-      {(briefing) => proofRows.length > 0 || hasBriefingContent(briefing)
-        ? <ReturnBriefingCard briefing={briefing} proofRows={proofRows} />
+      {(briefing) => proofRows.length > 0 || runRows.length > 0 || hasBriefingContent(briefing)
+        ? <ReturnBriefingCard briefing={briefing} proofRows={proofRows} runRows={runRows} />
         : <p>No updates yet.</p>}
     </RecordSection>
   );

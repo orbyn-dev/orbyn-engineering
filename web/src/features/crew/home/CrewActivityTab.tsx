@@ -35,6 +35,10 @@ import { useCrewProfiles } from "./crewProfileStore";
 import { useCrewActivityData, type CrewActivityData } from "./useCrewActivityData";
 import { ActivityProofRows } from "./proof/ProofRows";
 import type { ProofRow } from "./proof/proofRowsModel";
+import { ActivityRunRows } from "./continuity/ActivityRunRows";
+import { liveBotIdsFromItems, type ActivityRunRow } from "./continuity/activityRunRowsModel";
+import { useActivityRunRows } from "./continuity/useActivityRunRows";
+import { liveHumanStopOf } from "../shared/liveStop";
 import { useProjectProofRows } from "./proof/useProjectProofRows";
 
 export {
@@ -77,6 +81,8 @@ export interface CrewActivityTabProps {
   initialTaskId?: string;
   /** Test/preview override: rows already built from proofSummary; omit to use the bounded project reads. */
   proofRows?: readonly ProofRow[];
+  /** Test/preview override for S2 run rows; omit to use the bounded thread reads. */
+  runRows?: readonly ActivityRunRow[];
 }
 
 function readHashTaskId(): string | null {
@@ -234,6 +240,7 @@ function CrewActivityContent({
   initialFilter,
   initialTaskId,
   proofRows: proofRowsProp,
+  runRows: runRowsProp,
 }: Omit<CrewActivityTabProps, "flowCrews" | "activityData"> & {
   flowCrews: ReturnType<typeof useFlowCrews>;
   bgError: ApiFailure | null;
@@ -276,6 +283,27 @@ function CrewActivityContent({
     proofRowsProp === undefined && filter === "all" && Boolean(project?.id) && Boolean(project?.is_git) && !remote,
   );
   const proofRows = proofRowsProp ?? fetchedProofRows;
+  const runThreadIds = useMemo(
+    () => [...new Set(items.map((item) => item.threadId).filter((value): value is string => Boolean(value)))].slice(0, 4),
+    [items],
+  );
+  const runTitles = useMemo(() => {
+    const next: Record<string, string> = {};
+    for (const item of items) {
+      if (item.threadId && item.title && !next[item.threadId]) next[item.threadId] = item.title;
+    }
+    return next;
+  }, [items]);
+  const runLiveBotIds = useMemo(() => liveBotIdsFromItems(items, liveHumanStopOf), [items]);
+  const fetchedRunRows = useActivityRunRows(
+    project?.id ?? null,
+    runThreadIds,
+    runTitles,
+    runLiveBotIds,
+    activityData.goals,
+    runRowsProp === undefined && filter === "all" && Boolean(project?.id) && Boolean(project?.is_git) && !remote,
+  );
+  const runRows = runRowsProp ?? fetchedRunRows;
   const failureReactions = useActivityFailureReactions(items);
   const [backgroundAttempt, setBackgroundAttempt] = useState(0);
   const reviewerItems = useMemo(() => items.filter((item) => item.role === "review" || item.bots?.some((bot) => bot.role === "review")), [items]);
@@ -347,10 +375,11 @@ function CrewActivityContent({
       </div>
 
       {project?.trusted && filter === "all" && !remote && (
-        <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} proofRows={proofRows} />
+        <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} proofRows={proofRows} runRows={runRows} />
       )}
       {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={`steps-${project.id}`} project={project.id} />}
       {filter === "all" && !remote ? <ActivityProofRows rows={proofRows} /> : null}
+      {filter === "all" && !remote && project ? <ActivityRunRows rows={runRows} projectId={project.id} /> : null}
       {filter === "all" && project && (
         <CrewGoalActivity
           projectId={project.id}
