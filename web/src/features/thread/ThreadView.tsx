@@ -33,7 +33,7 @@ import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard"
 import { isDelegatedBotLive } from "./crew/botMapping";
 import { SessionPanel } from "./crew/session/SessionPanel";
 import { KernelView } from "../../product/kernel/contributions";
-import { CHIEF_PLAN_VIEW_ID, ChiefPlanDock, ChiefStats } from "./crew/todos/ChiefPlanDock";
+import { CHIEF_PLAN_VIEW_ID, ChiefPlanDock } from "./crew/todos/ChiefPlanDock";
 import { CrewQuoteContext, liveBotTarget, quoteToBotAction } from "./crew/direct/quoteContext";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
@@ -317,6 +317,10 @@ export function ThreadView({ id }: { id: string }) {
               active={thread.active_run !== null || crewChannel.bots.some(isDelegatedBotLive)}
               crewRefreshToken={crewChannel.bots.map((bot) => bot.bot_id + ":" + bot.state + ":" + (bot.active_task_id ?? "")).join("|")}
               readUpTo={lastVisit}
+              onOpenSession={() => {
+                if (focused) useFocusView.getState().leave();
+                openPanelTab(SESSION_TAB);
+              }}
               header={
                 <>
                   <EarlierMessages threadId={id} imported={thread.imported_at !== undefined} />
@@ -384,7 +388,6 @@ export function ThreadView({ id }: { id: string }) {
                   )}
                 </div>
               </div>
-              {!hero && !record && !thread.lifecycle?.archived_at ? <ChiefStats threadId={id} /> : null}
             </div>
           </div>
         </div>
