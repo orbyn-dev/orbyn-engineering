@@ -60,8 +60,12 @@ li[data-highlight] .thread-row {
 .folder-head:first-child {
   margin-top: 0;
 }
-/* The toggle, decision link and new-chat button occupy independent columns. */
-.folder-head { padding-inline-end: 34px; }
+/* Reserve right space for the new-chat button only when it is visible. */
+.folder-head[data-empty],
+.folder-head:hover,
+.folder-head:focus-within {
+  padding-inline-end: 34px;
+}
 .folder-toggle {
   position: relative;
   display: flex;
@@ -91,13 +95,13 @@ li[data-highlight] .thread-row {
 .folder-toggle:hover {
   background: var(--color-rowHover);
 }
-/* The collapse chevron sits at the left of the row and shows on hover and keyboard focus. */
+/* The collapse chevron sits at the left of the row with a subtle resting tint and brightens on hover or focus. */
 .folder-chev {
   position: absolute;
   top: 50%;
   left: 0;
   margin-top: -6px;
-  opacity: 0;
+  opacity: 0.45;
   transition: opacity var(--m-fast) var(--m-io), transform var(--m-fast) var(--m-io);
 }
 .folder-toggle:hover .folder-chev,
@@ -143,7 +147,10 @@ li[data-highlight] .thread-row {
   opacity: 1;
   pointer-events: auto;
 }
-@media (hover: none) { .folder-head > .folder-new { opacity: 1; pointer-events: auto; } }
+@media (hover: none) {
+  .folder-head { padding-inline-end: 34px; }
+  .folder-head > .folder-new { opacity: 1; pointer-events: auto; }
+}
 .folder-head > .folder-new:hover {
   background: var(--color-hover);
   color: var(--color-text);
