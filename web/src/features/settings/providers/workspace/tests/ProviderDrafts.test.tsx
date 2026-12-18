@@ -60,8 +60,7 @@ describe("unsent provider workspace drafts survive refreshes", () => {
     render(<ProvidersSection />);
     await openProvider(user, "Codex");
     await openTab(user, "Config");
-    expect(await screen.findByText("Ownership is an explicit choice")).toBeVisible();
-    await user.click(screen.getByRole("radio", { name: /Edit supported profile/ }));
+    await user.click(await screen.findByRole("radio", { name: /Edit supported profile/ }));
     const model = await screen.findByRole("textbox", { name: "Model value" });
     await user.clear(model);
     await user.type(model, "gpt-6-max");

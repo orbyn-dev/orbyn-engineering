@@ -69,11 +69,13 @@ export function SecretsSection() {
     );
   }
 
+  const enabledFormats = settings.formats.filter((format) => format.enabled).length;
+
   // Terminal blocks are masked by the service: crates/orbyn-core/src/host/blocks/store.rs, test `a_secret_printed_across_two_reads_is_never_stored_or_answered`.
   return (
     <>
       <p className="secrets-intro">
-        Hides secret-like values in the Crew ledger, Crew objects, terminal blocks, and agent inputs (replaced with “[hidden: …]” for engines while your thread keeps what you typed).
+        Automatically hides API keys and secrets in terminal output, Crew records, and agent inputs.
       </p>
       {error ? <SettingsBanner tone="err">{error}</SettingsBanner> : null}
       <SettingGroup title="Where values are hidden">
@@ -105,19 +107,6 @@ export function SecretsSection() {
         >
           <Button small onClick={() => setProjects(true)}>Manage</Button>
         </SettingRow>
-      </SettingGroup>
-
-      <SettingGroup title="Recognised formats" description="They apply to terminal blocks and to what agents read. Crew uses every format whatever is set here.">
-        {settings.formats.map((format) => (
-          <SettingRow key={format.id} title={format.label} description={format.example}>
-            <ToggleSwitch
-              checked={format.enabled}
-              onChange={(checked) => (checked ? void quiet(changeSecretFormat(format.id, true)) : setTurningOff(format))}
-              label={format.label}
-              className="setting-toggle-bare"
-            />
-          </SettingRow>
-        ))}
       </SettingGroup>
 
       <SettingGroup title="Your patterns" description="Applies to Crew ledger reads (including old rows), agent inputs, and terminal blocks.">
@@ -155,9 +144,28 @@ export function SecretsSection() {
         </div>
       </SettingGroup>
 
-      <SettingGroup title="Redaction ledger" description="Recent Crew ledger and settings redaction records. Values stay masked with no reveal control.">
-        <RedactionLedger showLockBadge={false} title={null} />
-      </SettingGroup>
+      <details className="secrets-disclosure">
+        <summary>Built-in formats ({enabledFormats} on)</summary>
+        <SettingGroup title="Recognised formats" description="They apply to terminal blocks and to what agents read. Crew uses every format whatever is set here.">
+          {settings.formats.map((format) => (
+            <SettingRow key={format.id} title={format.label} description={format.example}>
+              <ToggleSwitch
+                checked={format.enabled}
+                onChange={(checked) => (checked ? void quiet(changeSecretFormat(format.id, true)) : setTurningOff(format))}
+                label={format.label}
+                className="setting-toggle-bare"
+              />
+            </SettingRow>
+          ))}
+        </SettingGroup>
+      </details>
+
+      <details className="secrets-disclosure">
+        <summary>Recent redaction log</summary>
+        <SettingGroup title="Redaction ledger" description="Recent Crew ledger and settings redaction records. Values stay masked with no reveal control.">
+          <RedactionLedger showLockBadge={false} title={null} />
+        </SettingGroup>
+      </details>
 
       <Presence>
         {menu ? (

@@ -548,3 +548,34 @@
   .pw-main .pw-table[aria-label="Providers"] .pw-mark,
   .pw-main .pw-table[aria-label="Other providers"] .pw-mark { width: 28px; height: 28px; }
 }
+
+.pw-disclosure {
+  margin: 14px 0 8px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-sidebar);
+}
+.pw-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 0;
+  color: var(--color-textSoft);
+  font-size: var(--text-small);
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+.pw-disclosure > summary::-webkit-details-marker { display: none; }
+.pw-disclosure > summary::before {
+  content: "▸";
+  color: var(--color-muted);
+  font-size: 11px;
+}
+.pw-disclosure[open] > summary::before { content: "▾"; }
+.pw-disclosure[open] > summary {
+  color: var(--color-text);
+  border-bottom: 1px solid var(--color-border);
+}
+.pw-disclosure > :not(summary) { margin-block: 10px; }
