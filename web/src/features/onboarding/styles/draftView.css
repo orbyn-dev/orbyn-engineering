@@ -1,5 +1,9 @@
 /* DraftView calm start screen: compact phone-only topbar, single-row composer bar, crew banner, and Suggestions toggle. */
 
+.draft-topbar {
+  align-items: center;
+}
+
 .draft-topbar-title {
   flex: 0 1 auto;
   min-width: 0;
