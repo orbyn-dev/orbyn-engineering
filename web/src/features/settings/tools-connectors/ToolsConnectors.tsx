@@ -61,11 +61,7 @@ function EnginePanel({ engine, name }: { engine: string; name: string }) {
       {data ? (
         <div className={failed ? "tg-stale" : undefined} aria-disabled={failed || undefined}>
           <p className="tg-note tg-lead">
-            {data.source === "run"
-              ? `Read from ${name} on each run; projects may differ. Read-only; configure in ${name}.`
-              : data.source === "check+run"
-                ? `Servers and connectors are read from ${name} when this page opens; tools and skills on each run. Read-only; configure in ${name}.`
-                : `Read from ${name} when this page opens. Read-only; configure in ${name}.`}
+            {at ? `Read-only from ${name} · Last checked ${at}` : `Read-only from ${name}`}
           </p>
           <ToolsList tools={data} engineName={name} mode="settings" />
         </div>

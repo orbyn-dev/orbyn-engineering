@@ -40,11 +40,10 @@ describe("config ownership and conflict", () => {
     render(<ProvidersSection />);
     await openProvider(user, "Codex");
     await openTab(user, "Config");
-    expect(await screen.findByText("Ownership is an explicit choice")).toBeVisible();
+    const orbyn = await screen.findByRole("radio", { name: /Orbyn-only defaults/ });
     // W10 base Codex is shared: the shared warning and no-local note are shown without changing existing editor behaviour.
     expect(screen.getByText("This is the shared Codex config used by Codex connections without their own isolated home. Edits here can change those other connections.")).toBeVisible();
     expect(screen.getByText("No local admin file", { selector: "b" })).toBeVisible();
-    const orbyn = screen.getByRole("radio", { name: /Orbyn-only defaults/ });
     const edit = screen.getByRole("radio", { name: /Edit supported profile/ });
     expect(orbyn).toBeChecked();
     expect(edit).not.toBeChecked();
@@ -219,7 +218,7 @@ describe("config ownership and conflict", () => {
     await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "All providers" }));
     await openProvider(user, "Codex");
     await openTab(user, "Config");
-    expect(await screen.findByText("Ownership is an explicit choice")).toBeVisible();
+    expect(await screen.findByRole("radio", { name: /Orbyn-only defaults/ })).toBeVisible();
     // The unsent edit stays, but the stale conflict and its preview from the previous mount do not.
     expect(await screen.findByRole("textbox", { name: "Model value" })).toHaveValue("gpt-6-max");
     expect(screen.queryByText("Conflict: model differs")).toBeNull();
@@ -245,7 +244,7 @@ describe("config ownership and conflict", () => {
     await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "All providers" }));
     await openProvider(user, "Codex");
     await openTab(user, "Config");
-    expect(await screen.findByText("Ownership is an explicit choice")).toBeVisible();
+    expect(await screen.findByRole("radio", { name: /Orbyn-only defaults/ })).toBeVisible();
     expect(screen.queryByText("Written · 1 change")).toBeNull();
     expect(screen.queryByText(/Prior generation:/)).toBeNull();
     expect(screen.queryByRole("table", { name: "Preview changes" })).toBeNull();
@@ -432,7 +431,7 @@ describe("config ownership and conflict", () => {
     render(<ProvidersSection />);
     await openProvider(user, "Claude Code");
     await openTab(user, "Config");
-    expect(await screen.findByText("Ownership is an explicit choice")).toBeVisible();
+    expect(await screen.findByRole("radio", { name: /Orbyn-only defaults/ })).toBeVisible();
     expect(document.querySelector(".pw-config")).not.toHaveAttribute("data-config-ownership");
     expect(screen.queryByText("Shared Codex config", { selector: "b" })).toBeNull();
     expect(screen.queryByText("No local admin file")).toBeNull();

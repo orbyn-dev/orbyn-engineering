@@ -47,7 +47,6 @@ describe("model favourites", () => {
   it("shows per-account favourites, custom and stale IDs; ordinary toggles write full ordered replace only", async () => {
     const user = await show("providers-models-favourites", "Codex", ["codex"]);
     const table = await screen.findByRole("table", { name: "Models for Codex" });
-    expect(screen.getByText("Favourites are per account")).toBeVisible();
     expect(within(rowOf(table, "gpt-6-astra")).getByText("Favourited")).toBeVisible();
     expect(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove favourite" })).toHaveAttribute("data-favourite-state", "favourited");
     expect(within(rowOf(table, "atlas-custom-1")).getByText("Custom")).toBeVisible();
@@ -89,8 +88,6 @@ describe("model favourites", () => {
     const user = await show("providers-models-favourites-empty", "Codex", ["codex"]);
     const table = await screen.findByRole("table", { name: "Models for Codex" });
     expect(screen.getByText("None yet")).toBeVisible();
-    expect(screen.getByText("Empty state", { selector: "b" })).toBeVisible();
-    expect(screen.getByText(/Favourites: None yet\. Toggling a star is the only write/)).toBeVisible();
     const defaultBefore = screen.getByText("Default model", { selector: "small" }).parentElement?.textContent;
 
     await user.click(screen.getByRole("button", { name: "Favourite gpt-6-astra" }));

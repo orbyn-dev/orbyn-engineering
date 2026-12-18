@@ -119,13 +119,11 @@ describe("selected harness", () => {
     // showed all roles and a native account; the matrix/readiness record is authoritative).
     expect(within(caps).getByText("Chat works · role limited")).toBeVisible();
     expect(screen.getByText(/Sign-in is not required for this adapter/)).toBeVisible();
-    expect(screen.getByText("Sign-in not required")).toBeVisible();
-    expect(screen.getByText("Last good probe")).toBeVisible();
-    expect(screen.getByText("One capability at a time")).toBeVisible();
     // Bundled: no path picker anywhere; external dsh/PATH is never invoked.
     expect(screen.queryByRole("button", { name: "Locate executable" })).toBeNull();
-    expect(screen.getByText("No Locate executable for DeepSeek Harness")).toBeVisible();
-    expect(screen.getByText(/An external dsh on PATH, a saved path override or another app installation is ignored/)).toBeVisible();
+    await user.click(screen.getByText("Runtime diagnostics", { selector: "summary" }));
+    expect(screen.getByText("Sign-in not required")).toBeVisible();
+    expect(screen.getByText("Last good probe")).toBeVisible();
     expect(screen.getByText("Execution host")).toBeVisible();
     expect(screen.getAllByText("Orbyn package (bundled)").length).toBeGreaterThan(0);
 
@@ -277,8 +275,6 @@ describe("models, behavior and connections", () => {
     expect(within(row("gpt-5-legacy")).getByText("Stale")).toBeVisible();
     expect(within(row("gpt-5-legacy")).getByText("Saved choice preserved")).toBeVisible();
     expect(within(row("gpt-5-legacy")).getByText("Ask for a replacement before sending")).toBeVisible();
-    expect(screen.getByText("No silent Medium override")).toBeVisible();
-    expect(screen.getByText("Stale and unavailable entries stay visible")).toBeVisible();
     expect(screen.getByText("Refresh does not spend tokens")).toBeVisible();
     expect(screen.getByText("Custom model IDs")).toBeVisible();
     // ModelInfo carries only id/label/description/default/custom/options/input modalities/upgrade: no context limit
@@ -291,13 +287,13 @@ describe("models, behavior and connections", () => {
     render(<ProvidersSection />);
     await openProvider(user, "Claude Code");
     await openTab(user, "Behavior");
+    await user.click(await screen.findByText("Resolution details", { selector: "summary" }));
     const controls = await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
     const effort = within(controls).getByText("Effort", { selector: "b" }).closest("tr") as HTMLElement;
     expect(within(effort).getByText("High")).toBeVisible();
     expect(within(effort).getByText("effort=high")).toBeVisible();
     // The capability matrix declares Claude's readback unconfirmed; the UI never presents it as confirmed.
     expect(within(effort).getByText("Unconfirmed")).toBeVisible();
-    expect(screen.getByText("Unconfirmed is a visible state, not a failure")).toBeVisible();
     expect(screen.getByText("Effective source")).toBeVisible();
     expect(screen.getByText(/Claude Code’s own settings; precedence is not read by Orbyn/)).toBeVisible();
     const modifiers = screen.getByRole("table", { name: "Prompt modifiers" });
@@ -314,6 +310,7 @@ describe("models, behavior and connections", () => {
     await openProvider(user, "Pi");
     await openTab(user, "Behavior");
     expect(await screen.findByText("Saved choice Max isn’t offered for example/atlas-coder-2")).toBeVisible();
+    await user.click(screen.getByText("Resolution details", { selector: "summary" }));
     expect(screen.getByText("Max (not offered)")).toBeVisible();
     expect(screen.getByText("Not sent — replacement requested")).toBeVisible();
     expect(screen.getByText("Provider and model are selected together; changing one re-reads the other.")).toBeVisible();
@@ -321,7 +318,6 @@ describe("models, behavior and connections", () => {
     const map = screen.getByRole("table", { name: "Thinking values per model" });
     expect(within(map).getByText(/Off · Minimal · Low · Medium · High/)).toBeVisible();
     expect(within(map).getAllByText(/Max excluded/).length).toBeGreaterThan(0);
-    expect(screen.getByText("Default and Off are different")).toBeVisible();
     expect(screen.getByText("A pair change re-reads the map")).toBeVisible();
     // Off/Minimal are offered as their own values, never merged into Low.
     expect(screen.getByText(/Offered: Default, Off, Minimal, Low, Medium, High/)).toBeVisible();
@@ -335,8 +331,7 @@ describe("models, behavior and connections", () => {
     await openProvider(user, "OpenCode");
     await openTab(user, "Connections");
     // The binding comes from GET .../binding: saved alias, host and bound state, never a value.
-    await waitFor(() => expect(screen.getByText(/OPENAI_API_KEY is bound to api\.example\.com\. Changing the endpoint does not move the credential/)).toBeVisible());
-    expect(screen.getByText("Bound to api.example.com · OPENAI_API_KEY")).toBeVisible();
+    await waitFor(() => expect(screen.getByText("Bound to api.example.com · OPENAI_API_KEY")).toBeVisible());
     expect(screen.getByRole("heading", { name: "Work · compatible endpoint" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Personal · native login" })).toBeVisible();
     expect(screen.getByText("Orbyn secret store · OPENAI_API_KEY")).toBeVisible();
@@ -345,7 +340,6 @@ describe("models, behavior and connections", () => {
     expect(screen.getByRole("button", { name: "Native login" })).toBeVisible();
     expect(screen.getByRole("button", { name: "API key" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Compatible endpoint" })).toBeVisible();
-    expect(screen.getByText("Not the same as the direct API")).toBeVisible();
 
     // Test connection calls POST .../test: one empty GET plus the shared readiness probe, no prompt.
     const test = screen.getAllByRole("button", { name: "Test connection" })[0]!;
@@ -434,6 +428,7 @@ describe("models, behavior and connections", () => {
     render(<ProvidersSection />);
     await openProvider(user, "OpenCode");
     await openTab(user, "Behavior");
+    await user.click(await screen.findByText("Resolution details", { selector: "summary" }));
     const controls = await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
     const variant = within(controls).getByText("Variant", { selector: "b" }).closest("tr") as HTMLElement;
     expect(within(variant).getByText("team-review (not offered)")).toBeVisible();
@@ -456,6 +451,7 @@ describe("models, behavior and connections", () => {
     render(<ProvidersSection />);
     await openProvider(user, "Antigravity");
     await openTab(user, "Behavior");
+    await user.click(await screen.findByText("Resolution details", { selector: "summary" }));
     const controls = await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
     // Core's matrix declares Antigravity readback Confirmed but option_id None. With no stable option id the applied
     // value cannot be read back, so the UI keeps Unconfirmed (lead decision; the design frame matches).

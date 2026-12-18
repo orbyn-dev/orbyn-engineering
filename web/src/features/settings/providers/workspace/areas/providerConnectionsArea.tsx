@@ -75,8 +75,7 @@ function addMethods(family: string): { label: string; kind: "signin" | "account"
 
 /** Changing an endpoint never moves a stored credential silently; the instance editor asks for explicit binding. */
 /** Changing an endpoint never moves a stored credential silently; the service keeps the binding and asks for explicit rebind. */
-function EndpointBinding({ account, endpointKey, binding, loading, error, covers, onEdit, onRebind, rebinding }: {
-  account: EngineStatus;
+function EndpointBinding({ endpointKey, binding, loading, error, covers, onEdit, onRebind, rebinding }: {
   endpointKey: string;
   binding: ReturnType<typeof useInstanceBinding>;
   loading: boolean;
@@ -89,38 +88,26 @@ function EndpointBinding({ account, endpointKey, binding, loading, error, covers
   let host = endpointKey;
   try { host = new URL(endpointKey).host; } catch { /* keep the entered text */ }
   const saved = binding.data?.saved_credential_aliases ?? [];
-  if (!endpointKey && saved.length === 0) return null;
-  const boundHost = binding.data?.host ?? binding.data?.endpoint ?? "the provider default endpoint";
   const bound = binding.data?.bound === true;
-  const title = loading
-    ? "Credential binding"
-    : saved.length === 0
-      ? "No stored credential to bind"
-      : bound && covers
-        ? "Credential bound to this endpoint"
-        : "Credential is not bound to this endpoint";
-  const tone = saved.length > 0 && !loading && !(bound && covers) ? "alert" as const : "warn" as const;
+  const unbound = saved.length > 0 && !loading && !(bound && covers);
+  if (!error && !unbound) return null;
+  const boundHost = binding.data?.host ?? binding.data?.endpoint ?? "the provider default endpoint";
+  const title = error ? "Credential binding" : "Credential is not bound to this endpoint";
   return (
     <Callout
       title={title}
-      tone={tone}
+      tone={unbound ? "alert" : "warn"}
       actions={<>
-        {saved.length > 0 && !loading && !(bound && covers) ? (
+        {unbound ? (
           <NativeButton size="sm" variant="primary" busy={rebinding} onClick={onRebind}>Rebind saved credentials</NativeButton>
         ) : null}
-        <NativeButton size="sm" variant={saved.length > 0 && !(bound && covers) ? "secondary" : "primary"} onClick={onEdit}>Change endpoint</NativeButton>
+        <NativeButton size="sm" variant={unbound ? "secondary" : "primary"} onClick={onEdit}>Change endpoint</NativeButton>
       </>}
     >
       <p>
-        {loading
-          ? "Reading the saved endpoint binding…"
-          : error
-            ? `The endpoint binding could not be read: ${error}`
-            : saved.length === 0
-              ? `No credential is stored in Orbyn for this account. Changing the endpoint changes the URL only; ${account.name} keeps its own login.`
-              : bound && covers
-                ? `${saved.join(", ")} is bound to ${boundHost}. Changing the endpoint does not move the credential: Orbyn asks you to bind it explicitly, and the service withholds a saved credential that is not bound to the current endpoint.`
-                : `${saved.join(", ")} is stored for this account but is not bound to ${host || "the current endpoint"} (bound: ${boundHost}). The service withholds it and refuses a connection test until every saved credential is rebound explicitly.`}
+        {error
+          ? `The endpoint binding could not be read: ${error}`
+          : `${saved.join(", ")} is stored for this account but is not bound to ${host || "the current endpoint"} (bound: ${boundHost}). The service withholds it and refuses a connection test until every saved credential is rebound explicitly.`}
       </p>
     </Callout>
   );
@@ -279,13 +266,12 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
               {testResult.ok ? "Passed" : "Failed"} · {testResult.stage} · {formatProbeTime(testResult.checked_at)} · {testResult.message} No prompt or paid model traffic was sent.
             </span>
           ) : (
-            <span className="pw-muted">Sends one empty GET and the shared readiness probe; no credential, prompt or paid model traffic.</span>
+            <span className="pw-muted">Read-only check; no prompts or paid traffic.</span>
           )}
         </div>
       ) : null}
       {instance ? (
         <EndpointBinding
-          account={account}
           endpointKey={endpointKey}
           binding={binding}
           loading={bindingLoading}
@@ -317,12 +303,11 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
   );
 }
 
-function SignInSection({ engine, onRecheck, focusToken, focusRef, onAddProvider }: {
+function SignInSection({ engine, onRecheck, focusToken, focusRef }: {
   engine: EngineStatus;
   onRecheck(): void;
   focusToken: number;
   focusRef: RefObject<HTMLDivElement | null>;
-  onAddProvider(): void;
 }) {
   const family = familyOf(engine);
   useEffect(() => {
@@ -349,43 +334,10 @@ function SignInSection({ engine, onRecheck, focusToken, focusRef, onAddProvider 
           <ClaudeRouterTokenRow engineId={engine.id} />
         </>
       ) : family === "codex" ? (
-        <>
-          <CodexCard engine={engine} onChanged={onRecheck} />
-          <Callout
-            title="Not the same as the direct API or a custom provider"
-            actions={<NativeButton size="sm" onClick={onAddProvider}>Add custom provider</NativeButton>}
-          >
-            <p>
-              Signing in with a ChatGPT account, sending an API key and configuring a custom provider are separate choices.
-              A custom provider is a separate OpenAI-compatible endpoint, not an account login; its backend and accounting stay its own.
-            </p>
-          </Callout>
-        </>
+        <CodexCard engine={engine} onChanged={onRecheck} />
       ) : family === "antigravity" ? (
         <AntigravityCard instanceId={engine.instance_of ? engine.id : undefined} onRefresh={onRecheck} />
-      ) : family === "opencode" ? (
-        <Callout title="OpenCode keeps its own sessions">
-          <p>
-            A native OpenCode login is held by OpenCode; Orbyn stores no credential for it. Compatible-endpoint accounts keep
-            their own secret keys in the account editor and never share them with another account. Changing an endpoint asks
-            for explicit binding before a stored key can be used there.
-          </p>
-        </Callout>
-      ) : family === "deepseek" ? (
-        <Callout title="DeepSeek Harness signs in through its own runtime">
-          <p>
-            Orbyn runs the bundled runtime with an Orbyn-owned ACP profile and stores no DeepSeek credential in public settings.
-            An external dsh on PATH, a saved path override or another app installation is ignored and never invoked.
-          </p>
-        </Callout>
-      ) : (
-        <Callout title="Sign-in stays with the provider">
-          <p>
-            Orbyn shows {engine.name}’s sign-in state and never stores its credential or runs its sign-in command unless you copy it.
-            A named account can add its own endpoint and secret keys.
-          </p>
-        </Callout>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -393,7 +345,7 @@ function SignInSection({ engine, onRecheck, focusToken, focusRef, onAddProvider 
 export function ConnectionsArea(props: ConnectionsAreaProps) {
   const {
     engine, engines, instances, store, limited, offline, focusSignInToken, onRecheck, onEditInstance, onAddAccount,
-    onAddProvider, onOpenShared, onOpenStates,
+    onAddProvider,
   } = props;
   const family = familyOf(engine);
   const signInRef = useRef<HTMLDivElement | null>(null);
@@ -454,7 +406,6 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
             onRecheck={onRecheck}
             focusToken={focusSignInToken + localFocus}
             focusRef={signInRef}
-            onAddProvider={onAddProvider}
           />
           {family === "deepseek" ? (
             <p className="pw-muted">Dynamic DSH_PERMISSION_MODE per run · zero keys stored in Orbyn.</p>
@@ -488,18 +439,6 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
           ) : null}
         </>
       )}
-      <Callout
-        title="Not the same as the direct API"
-        actions={<>
-          <NativeButton size="sm" onClick={onOpenShared}>Shared readiness record</NativeButton>
-          <NativeButton size="sm" onClick={onOpenStates}>Readiness states</NativeButton>
-        </>}
-      >
-        <p>
-          An OpenCode session on a compatible endpoint is distinct from using that provider’s API directly, and a DeepSeek Harness
-          session on a third-party model is distinct from the DeepSeek API. Each keeps its own backend, accounting and controls.
-        </p>
-      </Callout>
     </div>
   );
 }

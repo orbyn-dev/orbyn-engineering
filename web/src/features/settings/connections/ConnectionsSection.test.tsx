@@ -175,7 +175,9 @@ describe("ConnectionsSection live status mapping", () => {
       },
     });
 
+    const user = userEvent.setup();
     const { container } = render(<ConnectionsSection />);
+    await user.click(screen.getByText("Provider & host details"));
 
     const hostsTable = await screen.findByRole("table", { name: "Engine hosts" });
     const hostRow = (name: string) => within(hostsTable).getByText(name, { selector: ".conn-row-title" }).closest("[role=row]") as HTMLElement;
