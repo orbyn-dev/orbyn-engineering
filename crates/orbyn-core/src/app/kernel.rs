@@ -7,7 +7,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::app::Core;
-use crate::plugins::kernel::{Registry, RegistryBuilder};
+use crate::plugins::kernel::{KernelError, ReadQuery, Registry, RegistryBuilder};
 
 pub(super) fn build(kernel_reads: &[String]) -> Registry {
     if kernel_reads.is_empty() {
@@ -71,6 +71,33 @@ impl Core {
             .kernel_reads
             .iter()
             .any(|entry| entry == "*" || entry == query_key)
+    }
+
+    /// Invokes registered read `Q`, surfacing refusals unchanged and falling back to `original`
+    /// (logging once via `warned`) on any other [`KernelError`]. Callers check
+    /// `kernel_read_selected` first.
+    pub(crate) fn invoke_or_original<'a, Q: ReadQuery>(
+        &'a self,
+        reader: Q::Reader<'a>,
+        input: Q::Input,
+        warned: &'static std::sync::Once,
+        original: impl FnOnce() -> crate::error::Result<Q::Output>,
+    ) -> crate::error::Result<Q::Output> {
+        match self.kernel.invoke::<Q>(reader, input) {
+            Ok(value) => Ok(value),
+            Err(KernelError::Refused(error)) => Err(error),
+            Err(error) => {
+                debug_assert!(error.may_fall_back());
+                warned.call_once(|| {
+                    tracing::warn!(
+                        plugin = error.plugin(),
+                        query = Q::KEY,
+                        "kernel read fallback"
+                    );
+                });
+                original()
+            }
+        }
     }
 }
 

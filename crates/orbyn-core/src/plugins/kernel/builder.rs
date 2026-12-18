@@ -6,7 +6,7 @@
 
 use std::any::Any;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use super::contract::{
     BuildResult, HOST_API, KernelPluginDescriptor, KernelPluginKind, QueryHandler, ReadQuery,
@@ -210,6 +210,7 @@ impl RegistryBuilder {
                     kind: plugin.kind,
                     dependencies: dependencies[index].clone(),
                     state: Mutex::new(state),
+                    ready: RwLock::new(None),
                 }
             })
             .collect();

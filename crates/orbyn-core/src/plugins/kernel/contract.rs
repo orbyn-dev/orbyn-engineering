@@ -57,28 +57,28 @@ pub(crate) struct KernelPluginDescriptor {
 }
 
 /// A scope issued by the host for one call after the route's own authority checks.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RequestScope {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RequestScope<'a> {
     kind: ScopeKind,
-    id: String,
+    id: &'a str,
 }
 
-impl RequestScope {
+impl<'a> RequestScope<'a> {
     /// A project the caller has already resolved and authorized (project trust, Crew Preview).
-    pub(crate) fn project(id: &str) -> Result<Self> {
+    pub(crate) fn project(id: &'a str) -> Result<Self> {
         validate_scope_id(id)?;
         Ok(Self {
             kind: ScopeKind::Project,
-            id: id.to_owned(),
+            id,
         })
     }
 
     /// A thread the caller has already resolved through the route's own lookup.
-    pub(crate) fn thread(id: &str) -> Result<Self> {
+    pub(crate) fn thread(id: &'a str) -> Result<Self> {
         validate_scope_id(id)?;
         Ok(Self {
             kind: ScopeKind::Thread,
-            id: id.to_owned(),
+            id,
         })
     }
 
@@ -86,8 +86,8 @@ impl RequestScope {
         self.kind
     }
 
-    pub(crate) fn id(&self) -> &str {
-        &self.id
+    pub(crate) fn id(&self) -> &'a str {
+        self.id
     }
 }
 
@@ -98,6 +98,17 @@ fn validate_scope_id(id: &str) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// A narrow, host-issued reader bound to its validated [`RequestScope`].
+pub(crate) trait ScopedReader<'a>: Send + Sync {
+    fn scope(&self) -> RequestScope<'a>;
+}
+
+impl<'a> ScopedReader<'a> for RequestScope<'a> {
+    fn scope(&self) -> RequestScope<'a> {
+        *self
+    }
 }
 
 /// A cancellation flag for one in-flight call or plugin lifetime. The host cancels it on
@@ -182,13 +193,12 @@ pub(crate) trait ReadQuery: 'static {
     type Output: Send + 'static;
     /// The narrow, host-issued reader this query may use. A query cannot reach another
     /// feature's reader or the store.
-    type Reader: Send + Sync + 'static;
+    type Reader<'a>: ScopedReader<'a>;
 }
 
-/// One call as a handler sees it: host-issued scope, narrow reader, cancellation token and input.
+/// One call as a handler sees it: scoped narrow reader, cancellation token and input.
 pub(crate) struct Call<'a, Q: ReadQuery> {
-    pub(crate) scope: &'a RequestScope,
-    pub(crate) reader: &'a Q::Reader,
+    pub(crate) reader: Q::Reader<'a>,
     pub(crate) cancel: CallCancel<'a>,
     pub(crate) input: Q::Input,
 }

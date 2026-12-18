@@ -7,16 +7,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use orbyn_contracts::{AlwaysOnObservationKind, CrewReturnBriefing, RecordObservationRequest};
 
 use super::super::kernel::{
-    BriefingInput, BriefingQuery, BriefingReader, BriefingSnapshots, register_briefing_query,
-    register_kernel, register_snapshot_provider,
+    BriefingQuery, BriefingReader, BriefingSnapshots, register_briefing_query, register_kernel,
+    register_snapshot_provider,
 };
 use super::super::read::BriefingSnapshot;
 use crate::app::{Core, CoreConfig};
 use crate::crew::fixtures;
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
-    AvailabilityState, Call, CallCancel, HOST_API, KernelError, Outcome, QueryHandler, Registry,
-    RegistryBuilder, RequestScope, ScopeKind,
+    AvailabilityState, Call, CallCancel, HOST_API, Outcome, QueryHandler, Registry,
+    RegistryBuilder, RequestScope, ScopeKind, ScopedReader,
 };
 
 fn open_with(reads: &[&str]) -> (Core, crate::testing::TempDir) {
@@ -59,7 +59,7 @@ fn normalized(mut briefing: CrewReturnBriefing) -> CrewReturnBriefing {
 }
 
 fn failing_snapshot(
-    _reader: &BriefingReader,
+    _reader: &BriefingReader<'_>,
     _generated_at: &str,
     _cancel: CallCancel<'_>,
 ) -> Result<BriefingSnapshot> {
@@ -228,7 +228,7 @@ impl QueryHandler<BriefingQuery> for ScriptedHandler {
         match self.calls.fetch_add(1, Ordering::SeqCst) {
             0 => Err(CoreError::FolderUntrusted),
             1 => Err(CoreError::NotFound("project".into())),
-            _ => Ok(fake_briefing(call.scope.id())),
+            _ => Ok(fake_briefing(call.reader.project_id())),
         }
     }
 }
@@ -383,31 +383,13 @@ fn registered_selection_keeps_preview_and_trust_gates_before_the_kernel() {
 }
 
 #[test]
-fn a_reader_for_another_project_is_refused_as_an_internal_failure() {
+fn briefing_reader_carries_validated_project_scope_and_rejects_invalid_ids() {
     let (core, dir) = open_with(&["crew.briefing.read.v1"]);
     let project_id = trusted_project_with_record(&core, &dir);
-    let reader = BriefingReader::for_project(core.store.clone(), project_id.clone());
-    let other_scope = RequestScope::project("another-project").unwrap();
-    let error = core
-        .kernel
-        .invoke::<BriefingQuery>(
-            &other_scope,
-            &reader,
-            BriefingInput {
-                generated_at: "2026-12-17T00:00:00Z".into(),
-            },
-        )
-        .unwrap_err();
-    match error {
-        KernelError::Failed { plugin, cause } => {
-            assert_eq!(plugin, "orbyn.crew.return-briefing");
-            assert_eq!(cause, "internal");
-        }
-        other => panic!("expected an internal failure, got {other:?}"),
-    }
-    let observation = core.kernel.observations().pop().unwrap();
-    assert_eq!(observation.outcome, Outcome::Failed);
-    // The normal host path still uses the matching scope and succeeds.
+    assert!(BriefingReader::for_project(&core.store, "").is_err());
+    assert!(BriefingReader::for_project(&core.store, "bad\nid").is_err());
+    let reader = BriefingReader::for_project(&core.store, &project_id).unwrap();
+    assert_eq!(reader.scope(), RequestScope::project(&project_id).unwrap());
     core.crew_return_briefing(&project_id).unwrap();
 }
 
