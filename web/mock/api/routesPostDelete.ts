@@ -83,21 +83,39 @@ export function handlePostDeleteRoutes(
         return { status: 204 };
       }
       if (seg[1] === "threads" && seg[3] === "steer") return { status: 202 };
+      if (seg[1] === "threads" && seg[3] === "switch-engine") {
+        const thread = ctx.threads.find((t) => t.id === seg[2]);
+        if (!thread) return err(404, "not_found", "Thread not found.");
+        if (thread.active_run) return err(409, "thread_busy", "Wait for the current run.");
+        const engine = ctx.engines.find((e) => e.id === data.engine);
+        if (!engine) return err(400, "invalid_request", "Unknown engine.");
+        thread.engine = engine.id;
+        thread.model = typeof data.model === "string" ? data.model : null;
+        delete thread.effort;
+        delete thread.options;
+        return { status: 200, body: thread };
+      }
       if (seg[1] === "threads" && seg[3] === "fork") {
         const source = ctx.threads.find((t) => t.id === seg[2]);
         if (!source) return err(404, "not_found", "Thread not found.");
         const side = data.side === true;
+        if (side && ["side_chat", "side", "crew", "subagent"].includes(source.lifecycle?.relation ?? "")) {
+          return err(400, "invalid_request", "Start a side chat from the main conversation.");
+        }
         const fork: Thread = {
           ...source,
           id: ctx.nextId("t"),
-          title: side ? `Side chat: ${source.title}` : `${source.title} (fork)`,
+          title: typeof data.title === "string" ? data.title : side ? "Side chat" : `${source.title} (fork)`,
           active_run: null,
           last_run_state: null,
           created_at: ctx.now(),
           updated_at: ctx.now(),
-          lifecycle: source.lifecycle
-            ? { ...source.lifecycle, parent_thread_id: source.id, relation: side ? "side" : null, pinned_at: null, settled_at: null }
-            : source.lifecycle,
+          lifecycle: {
+            ...fixtures.lifecycle(),
+            parent_thread_id: source.id,
+            relation: side ? "side_chat" : "fork",
+            permission_mode: side ? "supervised" : source.lifecycle?.permission_mode ?? "supervised",
+          },
         };
         ctx.threads = [...ctx.threads, fork];
         return { status: 201, body: fork };

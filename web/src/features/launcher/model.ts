@@ -214,7 +214,7 @@ export function buildPopoverGroups(input: {
   const finishedAll: PopoverThreadItem[] = [];
 
   const sorted = [...input.threads]
-    .filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side")
+    .filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side" && thread.lifecycle?.relation !== "side_chat")
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 
   for (const thread of sorted) {
@@ -330,7 +330,7 @@ export function buildQuickLauncherModel(input: {
 
   const words = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
   const matching = [...input.threads]
-    .filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side")
+    .filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side" && thread.lifecycle?.relation !== "side_chat")
     .map((thread) => {
       const info = classifyOne(thread, projectsById, approvalThreadIds, terminalWaitingIds, now);
       return { thread, info };

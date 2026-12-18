@@ -56,7 +56,7 @@ export function ArchivedBanner({ thread }: { thread: Thread }) {
         This thread is archived and read-only.
       </span>
       <span className="archived-actions">
-        {lastRun ? (
+        {lastRun && thread.lifecycle?.relation !== "side_chat" ? (
           <Button small tone="quiet" icon={<GitFork size={14} aria-hidden />} onClick={() => void fork()}>
             Fork to new thread
           </Button>

@@ -10,6 +10,7 @@ import { providerMatrix, providerReadiness } from "../providers/providerWorkspac
 import { noteSetupProbe } from "../providers/workspaceSetup.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
+import { threadFamily } from "./workspaceHelpers.ts";
 import { capabilityMatrix, readinessFor } from "./readiness.ts";
 
 
@@ -374,6 +375,7 @@ export function handleWorkspaceRoutes(
           if (seg[3] === "previews") return { status: 200, body: [] };
           const thread = ctx.threads.find((t) => t.id === seg[2]);
           if (!thread) return err(404, "not_found", "Thread not found.");
+          if (seg[3] === "family") return { status: 200, body: threadFamily(ctx, thread) };
           if (seg[3] === "diff") return { status: 200, body: fixtures.diffs[thread.id] ?? [] };
           // Mock threads are Git checkouts with no worktree setup.
           if (seg[3] === "jj" || seg[3] === "setup") return { status: 200, body: null };

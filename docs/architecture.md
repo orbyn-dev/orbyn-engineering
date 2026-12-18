@@ -227,10 +227,20 @@ Issue and pull request conversations use the same Chief selection. Scheduled
 tasks, webhook deliveries and review guide generation keep their own engine and
 model through a service-only job path. Imported transcripts retain their history.
 
-New side chats are closed to creation. Old `side`, `subagent` and `crew` records
-remain readable and refuse direct user messages, steering and queued sends.
-Bring back adds a legacy side chat's own messages to the idle parent's next handoff
-once and leaves its engine session alone. Ordinary independent forks remain available.
+**Side chat.** A person can open Side chat from the thread panel and ask a
+question even during a parent run. A side fork starts a supervised `side_chat`
+child with up to 16,000 characters from the last 128 nonempty user and
+assistant messages in the parent conversation. It has its own
+transcript, provider, model and engine session. The family endpoint retains
+these children for reopening while the sidebar hides them. Switching
+models or sending another side message leaves the parent run alone.
+
+Bringing an answer back appends the chosen text to the parent's draft for
+review. It does not submit, queue or steer a turn. The histories stay separate.
+Legacy `side`, `subagent` and `crew` records still refuse direct user messages,
+steering and queued sends. The legacy Bring back endpoint copies an old side
+chat's messages to the idle parent's next handoff once. Ordinary independent
+forks remain available.
 
 Project folders in the thread sidebar use the same local project-scope catalog as
 settings. The client sends its repository, repository-path or separate recipe and
@@ -6793,7 +6803,7 @@ every method, path and which routes need a credential.
 | `DELETE /api/projects/:id?delete_files=&confirm=` | `ProjectRemoval`: unregisters; `delete_files` is `400` unless Orbyn made the folder, and can be `409 project_has_work` |
 | `GET /api/fs/browse?path=` | `FsListing` for the folder picker; no `path` means home. Folders only, never a `.`-named one, and on Windows never one marked hidden or system and never a junction or link, which a person does not pick as a project and some of which loop when opened. A filesystem root, a Windows drive or a share, also lists the mounted drives that can be read, first, because nothing is above a root |
 | `GET /api/threads?project_id=&archived=`, `POST /api/threads`, `GET, DELETE /api/threads/:id` | Threads; no `project_id` on create makes a scratch folder |
-| `GET /api/threads/:id/family` | `ThreadFamily`: the topmost thread and every thread below it, so any member answers the same tree; the stored edge is `parent_thread_id` with its `fork`, `side` or `subagent` relation, and archived members stay |
+| `GET /api/threads/:id/family` | `ThreadFamily`: the topmost thread and every thread below it, so any member answers the same tree; the stored edge is `parent_thread_id` with its `fork`, `side_chat`, legacy `side`, `crew` or `subagent` relation, and archived members stay |
 | `POST /api/threads/batch` | `BatchThreads` to `BatchThreadResult[]`; at most 100 entries, oversized batches return `400 invalid_input` before creating any thread; one item failure does not stop an accepted batch |
 | `POST /api/threads/:id/delegate` | `DelegateTask`: a child thread that reports back |
 | `POST /api/threads/:id/project` | `MoveThread`, before the first run; no `project_id` means a new scratch folder |

@@ -75,7 +75,7 @@ export function ComposerField({
       onPaste={onPaste}
       dir="auto"
       aria-label={`Message ${thread.title}`}
-      aria-describedby="composer-help"
+      aria-describedby={thread.lifecycle?.relation === "side_chat" ? "side-composer-help" : "composer-help"}
       aria-autocomplete="list"
       aria-expanded={suggestOpen}
       aria-controls={suggestOpen ? listboxId : undefined}

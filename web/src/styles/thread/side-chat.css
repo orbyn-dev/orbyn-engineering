@@ -1,0 +1,63 @@
+.side-chat-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+/* The other tabs inset their empty states 16px from the panel edge; Empty itself has no side padding. */
+.side-chat-panel > .empty {
+  padding: 12px 16px;
+}
+.side-chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.side-chat-panel > .chips {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 8px 12px 0;
+}
+.side-chat-panel .chip {
+  flex: none;
+  overflow: hidden;
+  max-width: 18ch;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-chat-panel .empty .side-chat-start {
+  display: block;
+  margin: 12px auto;
+}
+.side-chat-head .side-chat-start {
+  margin-inline-end: auto;
+}
+.side-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-divider);
+}
+.side-chat .transcript-wrap {
+  flex: 1;
+  min-height: 0;
+}
+.side-chat .composer {
+  padding: 0 12px 12px;
+}
+.side-chat .transcript-inner {
+  padding: 12px 14px;
+  gap: 12px;
+}
+.side-chat-head .btn {
+  min-height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.side-chat-panel > [role="alert"] {
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}

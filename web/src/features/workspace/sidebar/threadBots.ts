@@ -142,7 +142,7 @@ export function visibleParentIdsOf(threads: readonly Thread[]): Set<string> {
       !life?.archived_at &&
       !life?.settled_at &&
       !life?.snoozed_until &&
-      life?.relation !== "side" &&
+      life?.relation !== "side" && life?.relation !== "side_chat" &&
       life?.relation !== "subagent"
     ) {
       ids.add(thread.id);
@@ -155,7 +155,7 @@ function attachableParentIdsOf(threads: readonly Thread[]): Set<string> {
   const ids = new Set<string>();
   for (const thread of threads) {
     const life = thread.lifecycle;
-    if (!life?.archived_at && life?.relation !== "side" && life?.relation !== "subagent") {
+    if (!life?.archived_at && life?.relation !== "side" && life?.relation !== "side_chat" && life?.relation !== "subagent") {
       ids.add(thread.id);
     }
   }

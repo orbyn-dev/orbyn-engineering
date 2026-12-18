@@ -336,7 +336,7 @@ export function Composer({
               onKeyDown={onKeyDown}
               onPaste={onPaste}
             />
-            <span id="composer-help" className="sr-only">
+            <span id={thread.lifecycle?.relation === "side_chat" ? "side-composer-help" : "composer-help"} className="sr-only">
               Enter to send, Shift+Enter for a new line
             </span>
             <ComposerBar

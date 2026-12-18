@@ -30,9 +30,8 @@ async function closeOpenTab(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("menuitem", { name: /^Close tab/ }));
 }
 let mock: MockApi;
-
 const ALL_CLOSED: BuiltinTab[] = [...RIGHT_TAB_IDS];
-const DEFAULT_CLOSED: BuiltinTab[] = ["terminal", "tools", "devices"];
+const DEFAULT_CLOSED: BuiltinTab[] = ["terminal", "tools", "side-chat", "devices"];
 
 beforeEach(() => {
   mock = installMockFetch();
@@ -131,7 +130,7 @@ describe("surface tabs", () => {
   });
 
   it("slots the Tools tab in once it is open, with its label and tooltip", () => {
-    useUi.setState({ panelTabsClosed: ["terminal", "devices"] });
+    useUi.setState({ panelTabsClosed: ["terminal", "side-chat", "devices"] });
     panel();
     expect(names()).toEqual(["Changes", "Browser", "Review", "Activity", "Tools", "notes.md"]);
     expect(screen.getByRole("tab", { name: "Tools" })).toHaveTextContent("Tools");
@@ -289,7 +288,7 @@ describe("surface tabs", () => {
     mock.reset("crew");
     useUi.setState({
       panelTabOrder: [...RIGHT_TAB_IDS, FILE],
-      panelTabsClosed: ["terminal", "crew", "tools", "devices"],
+      panelTabsClosed: ["terminal", "crew", "tools", "side-chat", "devices"],
       panelTab: null,
     });
     const user = userEvent.setup();
@@ -316,7 +315,7 @@ describe("surface tabs", () => {
     useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as never], error: null, loading: false } });
     useUi.setState({
       panelTabOrder: [...RIGHT_TAB_IDS, FILE],
-      panelTabsClosed: ["terminal", "crew", "tools", "devices"],
+      panelTabsClosed: ["terminal", "crew", "tools", "side-chat", "devices"],
       panelTab: null,
     });
     const user = userEvent.setup();
@@ -341,7 +340,7 @@ describe("surface tabs", () => {
     mock.reset("crew-review-queue");
     useUi.setState({
       panelTabOrder: [...RIGHT_TAB_IDS, FILE],
-      panelTabsClosed: ["terminal", "crew", "tools", "devices"],
+      panelTabsClosed: ["terminal", "crew", "tools", "side-chat", "devices"],
       panelTab: null,
     });
     const user = userEvent.setup();
@@ -366,7 +365,7 @@ describe("surface tabs", () => {
     useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as never], error: null, loading: false } });
     useUi.setState({
       panelTabOrder: [...RIGHT_TAB_IDS, FILE],
-      panelTabsClosed: ["terminal", "crew", "tools", "devices"],
+      panelTabsClosed: ["terminal", "crew", "tools", "side-chat", "devices"],
       panelTab: null,
     });
     const user = userEvent.setup();
@@ -427,17 +426,17 @@ describe("surface tabs", () => {
       "BrowserOpenCtrl+Shift+J",
       "ReviewOpen",
       "ActivityOpen",
-      "Tools",
+      "Tools", "Side chat",
       "Devices BetaDevices are not available on this service.",
     ]);
     await user.click(screen.getByRole("menuitem", { name: "Tools" }));
     expect(useUi.getState().panelTab).toBe("tools");
-    expect(useUi.getState().panelTabsClosed).toEqual(["terminal", "devices"]);
+    expect(useUi.getState().panelTabsClosed).toEqual(["terminal", "side-chat", "devices"]);
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
     expect(screen.queryByRole("menuitem", { name: "Reset tab order" })).not.toBeInTheDocument();
   });
 
-  it("renders the streamlined 8-tab launcher without any of the 6 removed tabs", async () => {
+  it("lists Side chat in the launcher and omits retired tabs", async () => {
     mock.reset("crew");
     const user = userEvent.setup();
     panel();
@@ -452,10 +451,11 @@ describe("surface tabs", () => {
       "Review",
       "Activity",
       "Tools",
+      "Side chat",
       "Devices",
       "Crew",
     ]);
-    for (const removed of ["Details", "Memory", "Side chat", "Linked threads", "Library", "Review gate"]) {
+    for (const removed of ["Details", "Memory", "Linked threads", "Library", "Review gate"]) {
       expect(labels).not.toContain(removed);
     }
   });
@@ -946,7 +946,7 @@ describe("tabs that do not fit", () => {
   it("opens and promotes overflowed Terminal and Activity tabs from the More tabs menu", async () => {
     const user = userEvent.setup();
     restore = narrow(380);
-    useUi.setState({ panelTabsClosed: ["tools", "devices"] });
+    useUi.setState({ panelTabsClosed: ["tools", "side-chat", "devices"] });
     panel();
     expect(ids()).toEqual(["diff", "terminal"]);
     await user.click(screen.getByRole("button", { name: "More tabs" }));
@@ -991,7 +991,7 @@ describe("tabs that do not fit", () => {
 
   it("panel-tabs-narrow: folds at 380px under 92px labelled slot math and fits six tabs at 750px", () => {
     restore = narrow(380);
-    useUi.setState({ panelTabsClosed: ["terminal", "devices"] });
+    useUi.setState({ panelTabsClosed: ["terminal", "side-chat", "devices"] });
     const first = panel();
     expect(ids()).toEqual(["diff", "browser"]);
     expect(screen.getByRole("button", { name: "More tabs" })).toBeInTheDocument();

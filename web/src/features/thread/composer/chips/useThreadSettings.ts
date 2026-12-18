@@ -20,7 +20,7 @@ export function useThreadSettings(thread: Thread, setError: (message: string | n
     setError(null);
     try {
       putThread(await api.patchThread(thread.id, { effort }));
-      setPrefs({ lastModel: { engine: thread.engine, model: thread.model, effort } });
+      if (thread.lifecycle?.relation !== "side_chat") setPrefs({ lastModel: { engine: thread.engine, model: thread.model, effort } });
     } catch (failure) {
       setError(`Couldn't change the effort. ${toFailure(failure).message}`);
     }
@@ -33,7 +33,7 @@ export function useThreadSettings(thread: Thread, setError: (message: string | n
           ? await api.patchThread(thread.id, next.model ? { model: next.model } : {})
           : await api.switchEngine(thread.id, next.engine, next.model);
       putThread(updated);
-      setPrefs({ lastModel: { ...next, effort: updated.effort ?? null } });
+      if (thread.lifecycle?.relation !== "side_chat") setPrefs({ lastModel: { ...next, effort: updated.effort ?? null } });
     } catch (failure) {
       setError(`Couldn't change the model. ${toFailure(failure).message}`);
     }

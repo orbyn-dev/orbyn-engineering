@@ -58,6 +58,15 @@ pub(crate) fn is_chief_bot(bot: &CrewBotConfig) -> bool {
     bot.id.eq_ignore_ascii_case("chief")
 }
 
+// Side chats have their own composer and never coordinate project workers,
+// even when the project or the main conversation defaults to Team.
+fn is_side_chat(thread: &Thread) -> bool {
+    thread
+        .lifecycle
+        .as_ref()
+        .is_some_and(|life| life.relation.as_deref() == Some("side_chat"))
+}
+
 /// Live state for one currently executing channel-delegated Crew bot run.
 #[derive(Clone, Debug)]
 pub(crate) struct ActiveChannelBotRun {
@@ -383,6 +392,9 @@ impl Core {
         if !self.crew_enabled() {
             return false;
         }
+        if is_side_chat(thread) {
+            return true;
+        }
         let crew_store = ProjectCrewStore::new(self.store.clone());
         let Ok(profile) = crew_store.profile(&thread.project_id) else {
             return false;
@@ -405,7 +417,7 @@ impl Core {
         &self,
         thread: &Thread,
     ) -> Option<ProjectCrewProfile> {
-        if !self.crew_enabled() {
+        if !self.crew_enabled() || is_side_chat(thread) {
             return None;
         }
         let crew_store = ProjectCrewStore::new(self.store.clone());
