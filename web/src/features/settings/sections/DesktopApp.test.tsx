@@ -96,7 +96,7 @@ describe("DesktopApp", () => {
     vi.spyOn(api, "shell").mockResolvedValue(status(true, { cli: null, permissions: [{ id: "accessibility", granted: true }] }));
     render(<DesktopApp />);
     expect(await screen.findByText("Granted")).toBeInTheDocument();
-    expect(screen.getByText(/macOS asks the first time a thread needs one/)).toBeInTheDocument();
+    expect(screen.queryByText(/macOS asks the first time a thread needs one/)).not.toBeInTheDocument();
     expect(screen.queryByText("Command line tool")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Install|Remove/ })).not.toBeInTheDocument();
   });
@@ -114,8 +114,9 @@ describe("DesktopApp", () => {
     );
     const run = vi.spyOn(api, "shellAction").mockResolvedValue(undefined);
     render(<DesktopApp />);
-    expect(await screen.findByText("Not granted. Needed to capture the screen for a thread.")).toBeInTheDocument();
-    expect(screen.getByText(/macOS asks the first time a thread needs one/)).toBeInTheDocument();
+    expect(await screen.findByText("Needed to capture the screen for a thread.")).toBeInTheDocument();
+    expect(screen.getByText("Not granted")).toBeInTheDocument();
+    expect(screen.queryByText(/macOS asks the first time a thread needs one/)).not.toBeInTheDocument();
     expect(screen.getByText("Granted by macOS")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Open System Settings" })).toHaveLength(1);
     expect(screen.queryByText("camera")).not.toBeInTheDocument();
@@ -127,7 +128,8 @@ describe("DesktopApp", () => {
     vi.spyOn(api, "shell").mockResolvedValue(status(true, { cli: null, permissions: [{ id: "accessibility", granted: false }] }));
     const run = vi.spyOn(api, "shellAction").mockResolvedValue(undefined);
     render(<DesktopApp />);
-    expect(await screen.findByText("Not granted.")).toBeInTheDocument();
+    expect(await screen.findByText("Not granted")).toBeInTheDocument();
+    expect(screen.queryByText("Not granted.")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Open System Settings" }));
     expect(run).toHaveBeenCalledWith("open_accessibility_settings");
   });

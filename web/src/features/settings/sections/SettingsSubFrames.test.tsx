@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { AppearanceSection } from "../pages/Appearance";
+import { ACTIVITY_PROFILE_DESCRIPTION } from "./BackgroundPauseBlock";
 import { ChatSection } from "./ChatSection";
 import { DiffsSection } from "./DiffsSection";
 import { GeneralSection } from "./GeneralSection";
@@ -91,7 +92,9 @@ it("s-x-chat-display: reading and composer rows carry the design's labels and no
 });
 
 it("s-x-appearance-display: Light and Dark theme, Contrast, Font smoothing, Effort display, Panel animations and the Theme editor row", async () => {
+  const user = userEvent.setup();
   render(<AppearanceSection />);
+  await user.click(screen.getByRole("button", { name: /^More appearance/ }));
   expect(screen.getByRole("button", { name: "Light theme" })).toHaveTextContent("Orbyn Light");
   expect(screen.getByRole("button", { name: "Dark theme" })).toHaveTextContent("Orbyn Dark");
   const contrast = screen.getByRole("radiogroup", { name: "Contrast" });
@@ -110,33 +113,39 @@ it("s-x-appearance-display: Light and Dark theme, Contrast, Font smoothing, Effo
   expect(screen.getByRole("button", { name: "Edit…" })).toBeVisible();
 });
 
-it("s-x-appearance-sizes: each size says its range and default, has a px field and Reset, and a Preview card shows the chat and code sizes", () => {
+it("s-x-appearance-sizes: each size has a px field, hides Reset at default, shows Reset when changed, and updates the Preview card", async () => {
+  const user = userEvent.setup();
   useUi.getState().setPrefs({ typography: { ...useUi.getState().typography, uiSize: 16, chatSize: 16, codeSize: 13, terminalSize: 12 } });
   render(<AppearanceSection />);
-  const expected: [string, string, string][] = [
-    ["Interface size", "Sidebar, settings and menus. Applied as page zoom: 16 = 100%.", "12–22 · default 16"],
-    ["Chat size", "Messages and tool calls", "11–22 · default 16"],
-    ["Code size", "Diffs, code blocks and files", "10–22 · default 13"],
-    ["Terminal size", "The terminal tab", "8–24 · default 12"],
+  const expected: [string, string][] = [
+    ["Interface size", "Sidebar, settings and menus. Applied as page zoom: 16 = 100%."],
+    ["Chat size", "Messages and tool calls"],
+    ["Code size", "Diffs, code blocks and files"],
+    ["Terminal size", "The terminal tab"],
   ];
-  for (const [title, note, range] of expected) {
+  for (const [title, note] of expected) {
     expect(screen.getByRole("spinbutton", { name: title })).toBeVisible();
     expect(screen.getByText(note)).toBeVisible();
-    expect(screen.getByText(range)).toBeVisible();
-    expect(screen.getByRole("button", { name: `Reset ${title}` })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: `Reset ${title}` })).toBeNull();
   }
+  expect(screen.queryByText(/default 16/)).toBeNull();
   expect(screen.getByText("Preview")).toBeVisible();
   expect(screen.getByText("The redirect ignores the next parameter.")).toBeVisible();
   expect(screen.getByText('const next = params.get("next");')).toBeVisible();
   const chat = screen.getByRole("spinbutton", { name: "Chat size" });
   fireEvent.change(chat, { target: { value: "18" } });
-  expect(screen.getByRole("button", { name: "Reset Chat size" })).toBeEnabled();
+  const reset = screen.getByRole("button", { name: "Reset Chat size" });
+  expect(reset).toBeEnabled();
+  await user.click(reset);
+  expect(screen.queryByRole("button", { name: "Reset Chat size" })).toBeNull();
 });
 
 it("s-x-appearance-env: the environment group says it is published to every viewer and offers Default theme, Environment icon and Environment identification", async () => {
   const user = userEvent.setup();
   render(<AppearanceSection />);
-  expect(screen.getByText("Published to every viewer of this computer")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /^More appearance/ }));
+  expect(screen.getByText("Published to every viewer of this computer.")).toBeVisible();
+  expect(screen.queryByText("Anyone who opens this computer’s threads from another device sees this theme and icon.")).toBeNull();
   const theme = await screen.findByRole("button", { name: "Default theme" });
   await user.click(theme);
   expect(screen.getByRole("option", { name: "Dark" })).toBeInTheDocument();
@@ -147,7 +156,6 @@ it("s-x-appearance-env: the environment group says it is published to every view
   expect(screen.getByRole("option", { name: "Laptop" })).toBeInTheDocument();
   await user.click(icon);
   expect(screen.getByText("Shown next to this computer’s name")).toBeVisible();
-  expect(screen.getByText("Anyone who opens this computer’s threads from another device sees this theme and icon.")).toBeVisible();
   const identification = screen.getByRole("radiogroup", { name: "Environment identification" });
   for (const name of ["Artwork", "Version pill", "None"]) expect(within(identification).getByRole("radio", { name })).toBeVisible();
   expect(screen.getByText("How the sidebar marks a Dev or Nightly build of this environment.")).toBeVisible();
@@ -170,7 +178,7 @@ it("s-x-general-lists: Project grouping, Project order, Thread order, Working se
   expect(screen.getByText("Details tab rows")).toBeVisible();
   expect(screen.getByText("Pick which details show in the Details tab.")).toBeVisible();
   expect(screen.getByRole("button", { name: /\d+ of \d+ on$/ })).toBeVisible();
-  expect(await screen.findByText("How often the app refreshes data in the background.")).toBeVisible();
+  expect(await screen.findByText(ACTIVITY_PROFILE_DESCRIPTION)).toBeVisible();
   const profile = screen.getByRole("radiogroup", { name: "Activity profile" });
   for (const name of ["Balanced", "Saver", "Performance"]) expect(within(profile).getByRole("radio", { name })).toBeVisible();
 });
