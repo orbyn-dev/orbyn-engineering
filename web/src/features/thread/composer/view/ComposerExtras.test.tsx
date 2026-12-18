@@ -161,7 +161,6 @@ describe("ContextMeter", () => {
     expect(within(dialog).getByText("Context window")).toBeVisible();
     expect(within(dialog).getByText("43,520 / 128,000 tokens")).toBeVisible();
     expect(within(dialog).getByText("34%")).toBeVisible();
-    expect(within(dialog).getByText("Current prompt and conversation, not cumulative spend")).toBeVisible();
     expect(within(dialog).getByText("Session usage")).toBeVisible();
     expect(await within(dialog).findByText("8,049,685 tokens · 85.87% cache hit · ~65 tok/s · 6 turns · 141 steps")).toBeVisible();
 

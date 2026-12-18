@@ -33,18 +33,12 @@ export function QuestionList({
   if (!outline.known) {
     return (
       <p className="crew-q-note">
-        <b>Questions unavailable.</b> The session view did not report question rows for this {scope === "worker" ? "worker" : "thread"} yet. A missing row is never treated as no question.
+        <b>Questions unavailable.</b> Not reported for this {scope === "worker" ? "worker" : "thread"}.
       </p>
     );
   }
   if (outline.rows.length === 0) {
-    return (
-      <p className="crew-q-note">
-        <b>No recorded engine questions</b> on {scope === "worker" ? "this worker" : "this thread or its workers"} yet.
-        {" "}Injected context, retries and tool output are never treated as questions.
-        {scope === "worker" ? " Questions asked on the selected thread appear in the session panel; none are attributed to this worker by guessing." : ""}
-      </p>
-    );
+    return <p className="crew-q-note">No questions yet.</p>;
   }
   return (
     <>
@@ -62,9 +56,6 @@ export function QuestionList({
           />
         ))}
       </ul>
-      <p className="crew-q-note">
-        Recorded engine question requests only; injected context, retries and tool output are never treated as questions. Only advertised option labels are shown as choices; typed free text and secret answers never appear, and no answer is fabricated.
-      </p>
     </>
   );
 }

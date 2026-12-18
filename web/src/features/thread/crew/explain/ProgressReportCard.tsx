@@ -19,12 +19,7 @@ export function ProgressReportCard({ report }: { report: ProgressReport }) {
           <b>Since previous checkpoint</b>
           <span className="crew-pr-chip">Loaded records only</span>
         </div>
-        <p className="crew-pr-note">
-          <b>No prior committed checkpoint.</b> A committed compaction checkpoint is the only checkpoint counted here, and none is recorded in the loaded events yet; there is nothing to report since one.
-        </p>
-        <p className="crew-pr-note">
-          This card reads this worker's loaded transcript and events only: it never interrupts the run and is not a second board. Records that are not loaded stay Unknown.
-        </p>
+        <p className="crew-pr-note">No checkpoints yet.</p>
       </section>
     );
   }
@@ -40,7 +35,7 @@ export function ProgressReportCard({ report }: { report: ProgressReport }) {
           {report.checkpoint?.tokens ? " · " + report.checkpoint.tokens : ""}
         </p>
         <p className="crew-pr-note">
-          <b>No loaded activity follows the checkpoint at {report.checkpoint?.clock ?? "Unknown"} yet.</b> There is nothing to show since it; activity not in the loaded records stays Unknown. This report never interrupts the run and is not a second board.
+          No activity since checkpoint {report.checkpoint?.clock ?? "Unknown"}.
         </p>
       </section>
     );
@@ -60,7 +55,7 @@ export function ProgressReportCard({ report }: { report: ProgressReport }) {
       <div className="crew-pr-section">
         <div className="crew-pr-label">Tools run</div>
         {report.tools.total === 0 ? (
-          <p className="crew-pr-note">No tool calls recorded since the checkpoint in the loaded events.</p>
+          <p className="crew-pr-note">No tool calls since checkpoint.</p>
         ) : (
           <>
             <div className="crew-pr-value">{report.tools.total} call{report.tools.total === 1 ? "" : "s"}</div>
@@ -113,12 +108,11 @@ export function ProgressReportCard({ report }: { report: ProgressReport }) {
             </ul>
           </>
         ) : (
-          <p className="crew-pr-note">No check result arrived since the previous checkpoint in the loaded records. Checks run outside the loaded transcript stay Unknown.</p>
+          <p className="crew-pr-note">No check results since checkpoint.</p>
         )}
         {report.checks.failedCalls.length > 0 ? (
           <p className="crew-pr-note">
             Failed tool call{report.checks.failedCalls.length === 1 ? "" : "s"} ({report.checks.failedCalls.length}): {report.checks.failedCalls.map((call) => call.label).join(", ")}.
-            {report.checks.rows.length === 0 ? " These are not check results; no check outcome is claimed." : ""}
           </p>
         ) : null}
       </div>
@@ -136,7 +130,7 @@ export function ProgressReportCard({ report }: { report: ProgressReport }) {
             ))}
           </ul>
         ) : report.blockers.unknowns.length === 0 ? (
-          <p className="crew-pr-note">No blocker or wait observed in the loaded records since the previous checkpoint.</p>
+          <p className="crew-pr-note">No blockers or waits since checkpoint.</p>
         ) : null}
         {report.blockers.unknowns.map((unknown) => <p key={unknown} className="crew-pr-note">{unknown}</p>)}
         {report.blockers.truncated > 0 ? (
@@ -145,10 +139,10 @@ export function ProgressReportCard({ report }: { report: ProgressReport }) {
       </div>
 
       <div className="crew-pr-section">
-        <div className="crew-pr-label">Worker plan changes</div>
+        <div className="crew-pr-label">Worker to-dos</div>
         <div className={"crew-pr-value" + (report.plan.state === "unknown" ? " unknown" : "")}>{report.plan.summary}</div>
         {report.plan.rows.length > 0 ? (
-          <ul className="crew-pr-list" aria-label="Worker plan changes since previous checkpoint">
+          <ul className="crew-pr-list" aria-label="Worker to-dos since previous checkpoint">
             {report.plan.rows.map((row) => (
               <li key={row.key} className="crew-pr-plan-row">
                 <span className={"crew-pr-pill " + (PLAN_TONE[row.kind] ?? "muted")}>{row.kindLabel}</span>
@@ -159,15 +153,10 @@ export function ProgressReportCard({ report }: { report: ProgressReport }) {
           </ul>
         ) : null}
         {report.plan.truncated > 0 ? (
-          <p className="crew-pr-note">+{report.plan.truncated} more plan change{report.plan.truncated === 1 ? "" : "s"} not shown.</p>
+          <p className="crew-pr-note">+{report.plan.truncated} more to-do change{report.plan.truncated === 1 ? "" : "s"} not shown.</p>
         ) : null}
-        {report.plan.currentSummary ? <p className="crew-pr-note">Latest worker plan: {report.plan.currentSummary}.</p> : null}
-        <p className="crew-pr-note">Bot-local to-dos only; not the Chief's checklist or the shared task board.</p>
+        {report.plan.currentSummary ? <p className="crew-pr-note">Latest worker to-dos: {report.plan.currentSummary}.</p> : null}
       </div>
-
-      <p className="crew-pr-note">
-        Read from this worker's loaded transcript, events and checkpoints only; it never interrupts the run and is not a second board. Records that are not loaded stay Unknown, and missing counts are never filled in.
-      </p>
     </section>
   );
 }
