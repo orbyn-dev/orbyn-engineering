@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { JsonValue } from "../../../api/types";
 import type { PreferenceEdit } from "../../../generated/PreferenceEdit";
+import type { ProjectScopesQuery } from "../../../generated/ProjectScopesQuery";
 import type { ScopedPreferenceRow } from "../../../generated/ScopedPreferenceRow";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
@@ -116,6 +117,11 @@ type FailedEdit = { message: string; edit: PreferenceEdit; canRetry: boolean; re
 export function SourceControlWriting() {
   const scope = useSettingsScope();
   const query = scope?.active ? scope.query : {};
+  return <ScopedWritingStyle key={JSON.stringify(query)} query={query} />;
+}
+
+function ScopedWritingStyle({ query }: { query: ProjectScopesQuery }) {
+  const scope = useSettingsScope();
   const showInheritance = scope?.inheritance ?? false;
   const list = useAsync(JSON.stringify([query, [KEY]]), (signal) =>
     queryPreferences({ scope: query, keys: [KEY] }, signal), { keep: true });
