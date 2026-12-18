@@ -23,7 +23,7 @@ pub enum ContextStage {
     TurnAttachmentsAndHandoff,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContextOrigin {
     Host,
@@ -101,11 +101,13 @@ fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
     &text[..end]
 }
 
-/// Sort contributors deterministically by `(stage, priority, id)` and assemble
-/// within per-contributor and total byte budgets.
+/// Sort contributors deterministically by `(stage, priority, id, origin, budget_bytes, body)`
+/// and assemble within per-contributor and total byte budgets.
 pub fn assemble(mut inputs: Vec<ContributorInput>, budget_bytes: usize) -> AssembledContext {
     inputs.sort_by(|a, b| {
-        (a.stage, a.priority, a.id.as_str()).cmp(&(b.stage, b.priority, b.id.as_str()))
+        (a.stage, a.priority, a.id.as_str(), a.origin, a.budget_bytes)
+            .cmp(&(b.stage, b.priority, b.id.as_str(), b.origin, b.budget_bytes))
+            .then_with(|| a.body.as_deref().cmp(&b.body.as_deref()))
     });
     let mut text = String::new();
     let mut contributors = Vec::with_capacity(inputs.len());
