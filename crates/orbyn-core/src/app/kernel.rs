@@ -35,7 +35,8 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::crew::needs_you_kernel::register_kernel(builder)?;
         crate::conversation::automations::kernel::register_kernel(builder)?;
         crate::tools::mcp::kernel::register_kernel(builder)?;
-        crate::browser::preview::kernel::register_kernel(builder)
+        crate::browser::preview::kernel::register_kernel(builder)?;
+        crate::issues::kernel::register_kernel(builder)
     })
 }
 
@@ -51,6 +52,7 @@ pub(super) fn build_integrations(kernel_integrations: &[String]) -> IntegrationR
         crate::tools::mcp::kernel::APP_TOOL_INFO_INTEGRATION,
         crate::browser::preview::kernel::INTEGRATION,
         crate::governance::computer::kernel::POLICY_EVAL_INTEGRATION,
+        crate::issues::kernel::INTEGRATION,
     ] {
         if let Err(error) = registry.register(descriptor) {
             tracing::error!(
@@ -181,7 +183,7 @@ mod tests {
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
         let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 16);
+        assert_eq!(registry.plugins().len(), 17);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible
@@ -236,11 +238,14 @@ mod tests {
         let mcp = registry
             .read_availability::<crate::tools::mcp::kernel::McpCatalogToolsReadQuery>()
             .state;
+        let is = registry
+            .read_availability::<crate::issues::kernel::IssuesThreadStateReadQuery>()
+            .state;
         assert_eq!(
-            (sw, lp, vc, bp, cap, ny, at, ah, mcp),
+            (sw, lp, vc, bp, cap, ny, at, ah, mcp, is),
             (
                 eligible, eligible, eligible, eligible, eligible, eligible, eligible, eligible,
-                eligible
+                eligible, eligible
             )
         );
     }
