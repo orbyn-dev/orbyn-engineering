@@ -433,9 +433,6 @@ export function MaintenanceSection() {
       {library ? <Library library={library} /> : null}
       <LibraryChoice />
       <SettingGroup title="App updates" dataUpdateState={noChannel ? "unavailable" : "configured"}>
-        {noChannel ? (
-          <SettingRow title="App updates" description="Updates aren't set up for this build." />
-        ) : null}
         {!noChannel && offline && !available ? <SettingsBanner>You’re offline. Updates are checked when you’re back.</SettingsBanner> : null}
         {!noChannel && failure ? <SettingsBanner tone="err" actions={<NativeButton size="sm" icon={<RefreshCw size={14} strokeWidth={1.5} aria-hidden />} disabled={checking} onClick={() => void check()}>Retry</NativeButton>}>
           Couldn’t check for updates. {failure}
@@ -462,12 +459,6 @@ export function MaintenanceSection() {
             : <NativeButton size="sm" disabled={offline} onClick={() => void check()}>Check for updates</NativeButton>}
         </SettingRow>
         {noChannel ? <p className="set-muted" data-update-note="no-channel" role="note">This build has no update channel.</p> : null}
-        <SemStatusCard />
-        <PluginAliasBanner
-          route={{ name: "plugins", plugin: "sem" }}
-          label="Semantic Code (sem)"
-          prefix="Open in Plugins"
-        />
         <UpdateTrack
           app={app}
           settings={settings.data ?? undefined}
@@ -497,6 +488,14 @@ export function MaintenanceSection() {
             }}
           />
         </SettingRow>
+      </SettingGroup>
+      <SettingGroup title="Semantic Code">
+        <SemStatusCard />
+        <PluginAliasBanner
+          route={{ name: "plugins", plugin: "sem" }}
+          label="Semantic Code (sem)"
+          prefix="Open in Plugins"
+        />
       </SettingGroup>
       <ResetAppGroup />
     </>
