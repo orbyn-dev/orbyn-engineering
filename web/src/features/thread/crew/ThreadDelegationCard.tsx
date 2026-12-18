@@ -4,6 +4,7 @@ import type { Thread } from "../../../api/types";
 import { routeHref } from "../../../product/state/route";
 import { LinkButton } from "../../../ui/controls";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
+import type { CrewPolicyRead } from "../../../generated/CrewPolicyRead";
 import { BotFace, DEFAULT_BOT_FACE_STYLE, useCrewFlag, useCrewProfiles } from "../../crew";
 import {
   botDotClassOf,
@@ -20,6 +21,7 @@ import type { LiveHandoff } from "./liveHandoff";
 import { useSessionReactions } from "./session/sessionMotion";
 import { useThreadSessionView } from "./session/useThreadSessionView";
 import { workerSummary } from "./delegation/workerSummary";
+import { RunStateCard, type WorkerRunRead } from "./continuity/RunStateCard";
 import "./crewThread.css";
 
 export function CrewGoalLink({ thread, state }: { thread: Thread; state: string }) {
@@ -44,6 +46,10 @@ export function ThreadDelegationCard({
   selectedBotId,
   onSelectBot,
   onStopAll,
+  onStopBot,
+  onContinueBot,
+  policy,
+  goalState,
 }: {
   bots: readonly DelegatedBotSummary[];
   /** The parent thread; when given, session-view transitions drive row reactions (attempt/question/failure/verified ids). */
@@ -53,6 +59,12 @@ export function ThreadDelegationCard({
   worktreeByBotId?: Readonly<Record<string, string | null | undefined>>;
   onSelectBot: (botId: string) => void;
   onStopAll?: () => Promise<unknown> | void;
+  onStopBot?: (botId: string) => Promise<unknown> | void;
+  onContinueBot?: (worker: WorkerRunRead) => void;
+  /** P0 A thread policy when the bots read answered; the session view policy is the fallback. */
+  policy?: CrewPolicyRead | null;
+  /** Goal state for the turn-budget card's goal-stays-Active copy. */
+  goalState?: string | null;
 }) {
   const id = useId();
   const [expanded, setExpanded] = useState(false);
@@ -70,6 +82,7 @@ export function ThreadDelegationCard({
   // Only Crew threads with bots read the session view; an ordinary thread never polls a Crew route.
   const sessionRead = useThreadSessionView(crewPreview && bots.length > 0 && threadId ? threadId : "", sessionToken);
   const sessionReactions = useSessionReactions(threadId ?? "", sessionRead.view);
+  const openPanelTab = useUi((state) => state.openPanelTab);
   if (!primary) return null;
 
   const handleStopAll = async () => {
@@ -89,6 +102,16 @@ export function ThreadDelegationCard({
     ? primary.bot_name + " · " + (action?.label || botStatusLabelOf(primary))
     : primary.bot_name;
   return (
+    <>
+    <RunStateCard
+      policy={policy ?? sessionRead.view?.policy ?? null}
+      workers={sessionRead.view?.workers ?? []}
+      goalState={goalState}
+      live={live > 0}
+      onContinue={onContinueBot ?? ((worker) => { if (worker.bot_id) onSelectBot(worker.bot_id); })}
+      onStop={onStopBot ? (worker) => { if (worker.bot_id) void onStopBot(worker.bot_id); } : undefined}
+      onReviewChanges={() => openPanelTab("diff")}
+    />
     <div className="crew-delcard" role="region" aria-label="Delegated bots">
       <div className="crew-delhead">
         <button type="button" className="crew-disclosure" aria-expanded={expanded} aria-controls={id}
@@ -162,5 +185,6 @@ export function ThreadDelegationCard({
         })}
       </div>
     </div>
+    </>
   );
 }

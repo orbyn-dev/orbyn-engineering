@@ -35,6 +35,7 @@ import {
   type DelegatedBotSummaryExt,
 } from "./botSessionTypes";
 import { useBotSessionTranscript } from "./useBotSessionTranscript";
+import { DirectStopNotice } from "./continuity/DirectStopNotice";
 import "./crewThread.css";
 
 export type { BotSessionPanelProps, BotToolCallItem, DelegatedBotSummaryExt };
@@ -270,6 +271,17 @@ export function BotSessionPanel({
           </>
         ) : null}
       </div>
+
+      <DirectStopNotice
+        threadId={parentId}
+        botId={bot.bot_id}
+        statusLabel={statusLabel}
+        botState={bot.state}
+        stopCode={worker?.stop_code ?? null}
+        policy={session.view?.policy ?? null}
+        worker={worker}
+        contextPercent={pct}
+      />
 
       <RestoreContextAction
         threadId={parentId}
