@@ -3,11 +3,15 @@ import { RecordSection } from "./ActivityRecords";
 import type { BriefingItem } from "../../../generated/BriefingItem";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
+import { ReturnBriefingProofRows } from "../home/proof/ProofRows";
+import type { ProofRow } from "../home/proof/proofRowsModel";
 import { getBriefing } from "./api";
 import "./nextgen.css";
 
 export interface ReturnBriefingCardProps {
   briefing: CrewReturnBriefing;
+  /** S4 task run-proof rows (proofSummary only); kept separate from the ledger buckets below. */
+  proofRows?: readonly ProofRow[];
   onApproveRoutine?: (routine: CrewRoutineChain) => void;
   onKeepRoutinePaused?: (routine: CrewRoutineChain) => void;
   onStopRoutine?: (routine: CrewRoutineChain) => void;
@@ -47,6 +51,7 @@ export function hasBriefingContent(briefing: CrewReturnBriefing): boolean {
 /** Pass 614 (`crew-return-briefing`): Deterministic, LLM-free Return Briefing card. */
 export function ReturnBriefingCard({
   briefing,
+  proofRows = [],
   onApproveRoutine,
   onKeepRoutinePaused,
   onStopRoutine,
@@ -54,7 +59,10 @@ export function ReturnBriefingCard({
 }: ReturnBriefingCardProps): JSX.Element {
   const buckets: BucketSpec[] = [
     {
-      label: "Verified outcomes",
+      // The ledger's verified outcomes are decisions/checkpoints/observations/feature/routine
+      // receipts, never task check receipts; `Verified outcomes` now names the task run-proof row
+      // in the separate Run proof block above, so the ledger bucket says what it is.
+      label: "Ledger outcomes",
       items: briefing.verifiedOutcomes,
       countLabel: (n) => `${n} verified`,
       tone: "ink",
@@ -89,6 +97,11 @@ export function ReturnBriefingCard({
 
   return (
     <section className="cng-section" aria-label="Return Briefing">
+      {proofRows.length > 0 ? (
+        <div className="cng-card cng-card-surface cng-proof-card">
+          <ReturnBriefingProofRows rows={proofRows} />
+        </div>
+      ) : null}
       <div className="cng-card cng-card-surface">
         <div className="cng-line">
           <h3 className="cng-title">Return Briefing</h3>
@@ -183,11 +196,11 @@ export function ReturnBriefingCard({
 }
 
 /** Keep the activity feed independent of the project briefing until it is opened. */
-export function ProjectReturnBriefing({ projectId }: { projectId: string }): JSX.Element {
+export function ProjectReturnBriefing({ projectId, proofRows = [] }: { projectId: string; proofRows?: readonly ProofRow[] }): JSX.Element {
   return (
     <RecordSection title="While you were away" projectId={projectId} load={getBriefing}>
-      {(briefing) => hasBriefingContent(briefing)
-        ? <ReturnBriefingCard briefing={briefing} />
+      {(briefing) => proofRows.length > 0 || hasBriefingContent(briefing)
+        ? <ReturnBriefingCard briefing={briefing} proofRows={proofRows} />
         : <p>No updates yet.</p>}
     </RecordSection>
   );

@@ -1,0 +1,134 @@
+/* Order 5 S4: Activity + Return Briefing run-proof rows. No green tone here: green is reserved
+   for the Run-page proof detail after explicit device Verify (S3). Stale is amber, unknown and
+   not-recorded are neutral, and historical is a separate neutral pill. */
+
+.ch-proof-list {
+  margin: 2px 0 10px;
+}
+
+.ch-proof-row {
+  align-items: start;
+}
+
+.ch-proof-row .bf-root {
+  flex: none;
+  aspect-ratio: 1;
+  align-self: start;
+}
+
+.ch-proof-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.ch-proof-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 1px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-size: var(--text-label);
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.ch-proof-pill[data-tone="fresh"] {
+  border-color: transparent;
+  background: var(--color-blueSoft);
+  color: var(--color-blue);
+}
+
+.ch-proof-pill[data-tone="stale"] {
+  border-color: var(--color-warnBorder);
+  background: var(--color-warnSoft);
+  color: var(--color-warnText);
+}
+
+.ch-proof-pill[data-tone="unknown"],
+.ch-proof-pill[data-tone="not-recorded"],
+.ch-proof-pill[data-tone="historical"] {
+  background: var(--color-sunken);
+  color: var(--color-muted);
+}
+
+/* A fresh receipt whose checks failed is never positive: the Fresh pill turns amber. */
+.ch-proof-row[data-proof-claim="failed"] .ch-proof-pill[data-tone="fresh"],
+.cng-proof-row[data-proof-claim="failed"] .ch-proof-pill[data-tone="fresh"] {
+  border-color: var(--color-warnBorder);
+  background: var(--color-warnSoft);
+  color: var(--color-warnText);
+}
+
+.cng-proof-card {
+  gap: 8px;
+}
+
+.cng-proof {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cng-proof > .cng-line strong {
+  color: var(--color-text);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.cng-proof-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cng-proof-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+
+.cng-proof-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.cng-proof-main {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.cng-proof-main .cng-line {
+  justify-content: flex-start;
+  gap: 4px 8px;
+}
+
+.cng-proof-main strong {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.cng-proof-main .cng-muted {
+  margin: 0;
+}
+
+.cng-proof-row > .btn {
+  flex: none;
+}
