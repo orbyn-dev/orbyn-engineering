@@ -78,6 +78,8 @@ pub struct EngineConfig {
     /// Trusted local selector for compiled Kernel driver factories (`ORBYN_KERNEL_DRIVERS`).
     /// Defaults to `Legacy`, which keeps every legacy driver path unchanged.
     pub kernel_drivers: factory::KernelDriverSelector,
+    /// Trusted local selector for compiled Kernel provider adapters (`ORBYN_KERNEL_PROVIDERS`).
+    pub kernel_providers: crate::agents::providers::adapter::KernelProviderSelector,
 }
 
 impl Default for EngineConfig {
@@ -98,6 +100,7 @@ impl Default for EngineConfig {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
             kernel_drivers: factory::KernelDriverSelector::from_env(),
+            kernel_providers: crate::agents::providers::adapter::KernelProviderSelector::from_env(),
         }
     }
 }
@@ -118,6 +121,7 @@ pub struct EngineManager {
     registered_drivers: Mutex<Vec<Arc<dyn EngineDriver>>>,
     legacy_drivers: Vec<Arc<dyn EngineDriver>>,
     driver_registry: factory::DriverFactoryRegistry,
+    provider_registry: crate::agents::providers::adapter::ProviderAdapterRegistry,
     /// The engine host's pools, when the service uses the host.
     host: Option<Arc<crate::agents::driver::host::HostHub>>,
     /// Engines being updated. This lock also serializes the admission check
@@ -230,7 +234,11 @@ impl EngineManager {
             );
         }
         let legacy_drivers = drivers.clone();
-        let driver_registry = factory::DriverFactoryRegistry::empty(config.kernel_drivers.clone());
+        let driver_registry =
+            factory::DriverFactoryRegistry::shipped(config.kernel_drivers.clone());
+        let provider_registry = crate::agents::providers::adapter::ProviderAdapterRegistry::shipped(
+            config.kernel_providers.clone(),
+        );
         Self {
             catalog: CatalogCache::new(config.cache_dir.clone()),
             store,
@@ -248,6 +256,7 @@ impl EngineManager {
             registered_drivers: Mutex::new(Vec::new()),
             legacy_drivers,
             driver_registry,
+            provider_registry,
             host,
             updating: Mutex::new(HashSet::new()),
             native_operations: Arc::default(),
@@ -319,12 +328,22 @@ impl EngineManager {
         &self.driver_registry
     }
 
+    pub fn provider_registry(&self) -> &crate::agents::providers::adapter::ProviderAdapterRegistry {
+        &self.provider_registry
+    }
+
+    pub fn force_legacy_providers(&self) {
+        self.provider_registry.force_legacy();
+    }
+
     pub fn factory_context(&self) -> factory::DriverFactoryContext<'_> {
         factory::DriverFactoryContext {
             config: &self.config,
             host: self.host.as_deref(),
             terminals: &self.terminals,
             http: &self.http,
+            store: &self.store,
+            credentials: self.credentials(),
         }
     }
 
@@ -350,11 +369,45 @@ impl EngineManager {
         guard.iter().find(|d| d.descriptor().id == id).cloned()
     }
 
-    pub(in crate::agents::engines) fn resolve_factory_base(
+    pub(in crate::agents::engines) fn custom_shadow_for_factory(
+        &self,
+        id: &str,
+    ) -> crate::error::Result<Option<orbyn_contracts::CustomEngine>> {
+        let hosted = lock(&self.drivers).iter().any(|d| d.descriptor().id == id);
+        if matches!(id, "claude" | "codex" | "deepseek") || hosted {
+            return Ok(None);
+        }
+        let rows = self.store.list_custom_engines()?;
+        Ok(rows
+            .into_iter()
+            .find(|e| e.id == id && !known::is_bundled(&e.id)))
+    }
+
+    pub(in crate::agents::engines) fn resolve_custom_driver(
+        &self,
+        engine: orbyn_contracts::CustomEngine,
+    ) -> crate::error::Result<Arc<dyn EngineDriver>> {
+        let cf = factory::custom::CUSTOM_FAMILY;
+        if !self.driver_registry.is_active_for(cf) {
+            return self.custom_driver(engine);
+        }
+        let p = self.executable_override_for(&engine.id, &engine.id)?;
+        let (ctx, base) = (self.factory_context(), engine.id.clone());
+        factory::custom::build_driver(&ctx, engine, &base, p.as_deref(), Default::default())
+    }
+
+    pub(in crate::agents::engines) fn resolve_factory_base_or_shadow(
         &self,
         id: &str,
         program: Option<&str>,
     ) -> crate::error::Result<Option<Arc<dyn EngineDriver>>> {
+        let cf = factory::custom::CUSTOM_FAMILY;
+        if !self.driver_registry.is_active_for(cf) && !self.driver_registry.is_active_for(id) {
+            return Ok(None);
+        }
+        if let Some(own) = self.custom_shadow_for_factory(id)? {
+            return self.resolve_custom_driver(own).map(Some);
+        }
         self.driver_registry
             .resolve_base(id, &self.factory_context(), program)
     }
@@ -363,27 +416,51 @@ impl EngineManager {
         &self,
         inst: &orbyn_contracts::ProviderInstance,
     ) -> crate::error::Result<Option<Arc<dyn EngineDriver>>> {
-        if self.registered_driver(&inst.driver).is_some()
-            || !self.driver_registry.is_active_for(&inst.driver)
-        {
+        if self.registered_driver(&inst.driver).is_some() {
+            return Ok(None);
+        }
+        let custom = self.custom_shadow_for_factory(&inst.driver)?.is_some();
+        if !custom && !self.driver_registry.is_active_for(&inst.driver) {
             return Ok(None);
         }
         let prog = self.executable_override_for(&inst.id, &inst.driver)?;
         let env = self.instance_launch_env(inst);
-        self.driver_registry
-            .resolve_instance(inst, &self.factory_context(), prog.as_deref(), &env)
+        let (r, ctx, p) = (
+            &self.driver_registry,
+            self.factory_context(),
+            prog.as_deref(),
+        );
+        if custom {
+            return r.resolve_custom_instance(inst, &ctx, p, &env);
+        }
+        r.resolve_instance(inst, &ctx, p, &env)
     }
 
-    pub(in crate::agents::engines) fn active_factory_drivers(
+    pub(in crate::agents::engines) fn active_factory_drivers_with(
         &self,
+        custom_ids: &HashSet<String>,
+        is_installed: &mut dyn FnMut(&known::KnownEngine) -> bool,
     ) -> crate::error::Result<Vec<Arc<dyn EngineDriver>>> {
         let mut drivers = lock(&self.registered_drivers).clone();
+        let ctx = self.factory_context();
         for family in self.driver_registry.active_families() {
             if drivers.iter().any(|d| d.descriptor().id == family) {
                 continue;
             }
             let prog = self.executable_override_for(family, family)?;
-            if let Some(driver) = self.resolve_factory_base(family, prog.as_deref())? {
+            if !self.driver_registry.include_in_base_listing(
+                family,
+                &ctx,
+                prog.is_some(),
+                custom_ids,
+                is_installed,
+            ) {
+                continue;
+            }
+            if let Some(driver) =
+                self.driver_registry
+                    .resolve_base(family, &ctx, prog.as_deref())?
+            {
                 drivers.push(driver);
             }
         }

@@ -7,6 +7,7 @@ pub(crate) mod code;
 mod computer;
 mod flight;
 mod instructions_read;
+pub(crate) mod kernel;
 mod results;
 pub mod tools;
 
@@ -98,16 +99,16 @@ pub struct McpService {
     gate: Arc<ApprovalGate>,
     questions: Arc<QuestionDesk>,
     skills: Arc<SkillService>,
-    computer: Arc<ComputerGateway>,
+    pub(super) computer: Arc<ComputerGateway>,
     /// Set once the core exists, which is built after this service. Weak, since
     /// the core owns this service.
-    host: OnceLock<Weak<Core>>,
+    pub(super) host: OnceLock<Weak<Core>>,
 }
 
 impl McpService {
     /// Whether the Crew Preview tools exist. They are off until the flag is on, and then
     /// they are listed and callable for every run.
-    fn crew_enabled(&self) -> bool {
+    pub(super) fn crew_enabled(&self) -> bool {
         self.host
             .get()
             .and_then(Weak::upgrade)
@@ -116,7 +117,7 @@ impl McpService {
 
     /// Whether this machine has a platform's device tools, so the agent device tools
     /// exist; without them the list hides them and a call is unknown.
-    fn devices_available(&self) -> bool {
+    pub(super) fn devices_available(&self) -> bool {
         self.host
             .get()
             .and_then(Weak::upgrade)
@@ -125,7 +126,7 @@ impl McpService {
 
     /// Whether the Code Mode tools exist for `engine`: off until `CoreConfig::code_mode`, then only for an engine whose
     /// own switch is on.
-    fn code_mode_enabled(&self, engine: &str) -> bool {
+    pub(super) fn code_mode_enabled(&self, engine: &str) -> bool {
         self.host
             .get()
             .and_then(Weak::upgrade)
@@ -236,22 +237,7 @@ impl McpService {
                 "serverInfo": { "name": MCP_SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
             })),
             "ping" => Ok(json!({})),
-            "tools/list" => {
-                let mut tools = tool_list(binding.permission_prompt, self.devices_available());
-                if self.crew_enabled() {
-                    if let Some(core) = self.host.get().and_then(Weak::upgrade) {
-                        tools.extend(core.crew_tool_specs_for_thread(&binding.scope.thread_id));
-                        tools.extend(core.crew_accept_step_spec(&binding));
-                    } else {
-                        tools.extend(crate::crew::tool_specs_for_thread(true));
-                    }
-                }
-                if self.code_mode_enabled(&binding.scope.engine) {
-                    tools.extend(code::specs());
-                }
-                tools.extend(computer::computer_tool_specs(&self.computer.config()));
-                Ok(json!({ "tools": tools }))
-            }
+            "tools/list" => Ok(json!({ "tools": kernel::list_tools(self, &binding) })),
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str).unwrap_or("");
                 match budget_for(name) {
@@ -528,7 +514,7 @@ pub(super) fn complete_skill(file: Option<&str>, text: &str) -> bool {
     file.unwrap_or("SKILL.md") == "SKILL.md" && text.len() <= MAX_RESULT_BYTES
 }
 
-fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
+pub(super) fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
     let object = |properties: Value, required: Value| json!({ "type": "object", "properties": properties, "required": required });
     let mut tools: Vec<Value> = crate::tools::mcp_tools::tool_specs(devices_available).collect();
     tools.extend([
@@ -581,6 +567,8 @@ fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
 
 #[cfg(test)]
 mod computer_tests;
+#[cfg(test)]
+mod kernel_tests;
 #[cfg(test)]
 mod schema_tests;
 #[cfg(test)]

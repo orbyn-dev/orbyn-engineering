@@ -14,47 +14,49 @@ use crate::host::process::ResolvedCommand;
 /// Max size of a `DSH_HOME` credential file inspected during probe.
 const MAX_CREDENTIAL_FILE_BYTES: u64 = 256 * 1024;
 
-/// Candidate credential files under `DSH_HOME` that indicate a stored DeepSeek Harness credential.
-const DSH_CREDENTIAL_FILES: &[&str] = &[
-    "credentials.json",
-    "auth.json",
-    "profiles/acp/credentials.json",
-    "profiles/acp/auth.json",
-];
+/// Credential files under `DSH_HOME` used by pinned DeepSeek Harness (`22a53e17`).
+const DSH_CREDENTIALS_YAML: &str = ".credentials.yaml";
+const DSH_DOTENV: &str = ".env";
+
+fn read_small_file(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_CREDENTIAL_FILE_BYTES {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+fn has_yaml_credentials(text: &str) -> bool {
+    text.lines().any(|line| {
+        let trimmed = line.trim();
+        !trimmed.is_empty()
+            && !trimmed.starts_with('#')
+            && !matches!(trimmed, "{}" | "[]" | "null" | "~" | "---" | "...")
+    })
+}
+
+fn has_dotenv_deepseek_key(text: &str) -> bool {
+    text.lines().any(|line| {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            return false;
+        }
+        let body = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
+        let Some((key, value)) = body.split_once('=') else {
+            return false;
+        };
+        let value = value.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+        key.trim().eq_ignore_ascii_case("DEEPSEEK_API_KEY") && !value.is_empty()
+    })
+}
 
 fn has_dsh_home_credentials(dsh_home: &Path) -> bool {
-    for rel in DSH_CREDENTIAL_FILES {
-        let path = dsh_home.join(rel);
-        let Ok(meta) = std::fs::metadata(&path) else {
-            continue;
-        };
-        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_CREDENTIAL_FILE_BYTES {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
-            let non_empty = match value {
-                serde_json::Value::Object(map) => !map.is_empty(),
-                serde_json::Value::Array(arr) => !arr.is_empty(),
-                serde_json::Value::String(s) => !s.trim().is_empty(),
-                serde_json::Value::Null => false,
-                serde_json::Value::Bool(b) => b,
-                serde_json::Value::Number(_) => true,
-            };
-            if non_empty {
-                return true;
-            }
-        } else {
-            return true;
-        }
+    if read_small_file(&dsh_home.join(DSH_CREDENTIALS_YAML))
+        .is_some_and(|text| has_yaml_credentials(&text))
+    {
+        return true;
     }
-    false
+    read_small_file(&dsh_home.join(DSH_DOTENV)).is_some_and(|text| has_dotenv_deepseek_key(&text))
 }
 
 impl AcpDriver {
@@ -75,22 +77,18 @@ impl AcpDriver {
     }
 
     /// Whether a credential source is present for this bundled DeepSeek driver:
-    /// (a) Orbyn keychain / bound instance secret or `DEEPSEEK_API_KEY` in launch env,
-    /// (b) a non-empty `DSH_HOME` credentials store, or
+    /// (a) `DEEPSEEK_API_KEY` in Orbyn keychain / bound instance secrets or launch env,
+    /// (b) a non-empty `DSH_HOME` credentials store (`.credentials.yaml` or `.env`), or
     /// (c) a non-empty ambient `DEEPSEEK_API_KEY` environment variable.
     pub(super) fn bundled_has_credential(&self, ambient_api_key: Option<&str>) -> bool {
-        if self
-            .launch_secrets
-            .iter()
-            .any(|(_, value)| !value.trim().is_empty())
-        {
+        if self.launch_secrets.iter().any(|(key, value)| {
+            key.eq_ignore_ascii_case("DEEPSEEK_API_KEY") && !value.trim().is_empty()
+        }) {
             return true;
         }
-        if self
-            .launch_env
-            .iter()
-            .any(|(key, value)| key == "DEEPSEEK_API_KEY" && !value.trim().is_empty())
-        {
+        if self.launch_env.iter().any(|(key, value)| {
+            key.eq_ignore_ascii_case("DEEPSEEK_API_KEY") && !value.trim().is_empty()
+        }) {
             return true;
         }
         if let Some(Bundled::Ready(launch)) = self.bundled.as_ref()
@@ -177,12 +175,15 @@ mod tests {
         .with_bundled(Bundled::Ready(Box::new(launch)))
     }
 
+    fn probe_auth(driver: &AcpDriver, ambient: Option<&str>) -> Option<AuthState> {
+        driver.bundled_probe_with_ambient(ambient).unwrap().auth
+    }
+
     #[test]
     fn bundled_probe_reports_logged_out_with_zero_credentials() {
         let temp = crate::testing::TempDir::new();
         let driver = ready_driver(temp.path().join("dsh-home"));
-        let probe = driver.bundled_probe_with_ambient(None).unwrap();
-        assert_eq!(probe.auth, Some(AuthState::LoggedOut));
+        assert_eq!(probe_auth(&driver, None), Some(AuthState::LoggedOut));
     }
 
     #[test]
@@ -190,8 +191,7 @@ mod tests {
         let temp = crate::testing::TempDir::new();
         let driver = ready_driver(temp.path().join("dsh-home"))
             .with_launch_secrets(vec![("DEEPSEEK_API_KEY".into(), "sk-test-secret".into())]);
-        let probe = driver.bundled_probe_with_ambient(None).unwrap();
-        assert_eq!(probe.auth, Some(AuthState::LoggedIn));
+        assert_eq!(probe_auth(&driver, None), Some(AuthState::LoggedIn));
     }
 
     #[test]
@@ -199,8 +199,21 @@ mod tests {
         let temp = crate::testing::TempDir::new();
         let driver = ready_driver(temp.path().join("dsh-home"))
             .with_launch_env(vec![("DEEPSEEK_API_KEY".into(), "sk-env-key".into())]);
-        let probe = driver.bundled_probe_with_ambient(None).unwrap();
-        assert_eq!(probe.auth, Some(AuthState::LoggedIn));
+        assert_eq!(probe_auth(&driver, None), Some(AuthState::LoggedIn));
+    }
+
+    #[test]
+    fn bundled_probe_ignores_unrelated_launch_secrets() {
+        let temp = crate::testing::TempDir::new();
+        let unrelated = ready_driver(temp.path().join("dsh-home"))
+            .with_launch_secrets(vec![("OTHER_SECRET".into(), "not-deepseek".into())]);
+        assert_eq!(probe_auth(&unrelated, None), Some(AuthState::LoggedOut));
+        let case_insensitive = ready_driver(temp.path().join("dsh-home"))
+            .with_launch_secrets(vec![("deepseek_api_key".into(), "sk-case".into())]);
+        assert_eq!(
+            probe_auth(&case_insensitive, None),
+            Some(AuthState::LoggedIn)
+        );
     }
 
     #[test]
@@ -208,38 +221,29 @@ mod tests {
         let temp = crate::testing::TempDir::new();
         let dsh_home = temp.path().join("dsh-home");
         std::fs::create_dir_all(&dsh_home).unwrap();
-        // Empty JSON object is not a valid credential.
-        std::fs::write(dsh_home.join("credentials.json"), "{}").unwrap();
         let driver = ready_driver(dsh_home.clone());
-        assert_eq!(
-            driver.bundled_probe_with_ambient(None).unwrap().auth,
-            Some(AuthState::LoggedOut)
-        );
-        // Populated credentials file counts as logged in.
+        std::fs::write(dsh_home.join(".credentials.yaml"), "# empty\n{}\n").unwrap();
+        assert_eq!(probe_auth(&driver, None), Some(AuthState::LoggedOut));
         std::fs::write(
-            dsh_home.join("credentials.json"),
-            r#"{"deepseek-official":{"apiKey":"sk-stored"}}"#,
+            dsh_home.join(".credentials.yaml"),
+            "deepseek-official:\n  apiKey: sk-stored\n",
         )
         .unwrap();
-        assert_eq!(
-            driver.bundled_probe_with_ambient(None).unwrap().auth,
-            Some(AuthState::LoggedIn)
-        );
+        assert_eq!(probe_auth(&driver, None), Some(AuthState::LoggedIn));
+        std::fs::remove_file(dsh_home.join(".credentials.yaml")).unwrap();
+        std::fs::write(dsh_home.join(".env"), "OTHER_KEY=1\nDEEPSEEK_API_KEY=\n").unwrap();
+        assert_eq!(probe_auth(&driver, None), Some(AuthState::LoggedOut));
+        std::fs::write(dsh_home.join(".env"), "DEEPSEEK_API_KEY=\"sk-dotenv\"\n").unwrap();
+        assert_eq!(probe_auth(&driver, None), Some(AuthState::LoggedIn));
     }
 
     #[test]
     fn bundled_probe_reports_logged_in_with_ambient_api_key() {
         let temp = crate::testing::TempDir::new();
         let driver = ready_driver(temp.path().join("dsh-home"));
+        assert_eq!(probe_auth(&driver, Some("   ")), Some(AuthState::LoggedOut));
         assert_eq!(
-            driver.bundled_probe_with_ambient(Some("   ")).unwrap().auth,
-            Some(AuthState::LoggedOut)
-        );
-        assert_eq!(
-            driver
-                .bundled_probe_with_ambient(Some("sk-ambient"))
-                .unwrap()
-                .auth,
+            probe_auth(&driver, Some("sk-ambient")),
             Some(AuthState::LoggedIn)
         );
     }

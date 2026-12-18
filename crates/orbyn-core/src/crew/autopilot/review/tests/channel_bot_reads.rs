@@ -173,6 +173,7 @@ async fn autopilot_approves_sem_read_tools_inside_worktree_and_rejects_escaped_f
                 native_subagents: Default::default(),
                 waiting_approval: false,
                 turn_budget: 20,
+                execution_policy: Default::default(),
                 turns_used: 1,
                 step_count: 0,
                 turn_budget_hit: false,

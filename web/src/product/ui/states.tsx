@@ -46,7 +46,7 @@ export function ErrorState({
   onRetry?: () => void;
   compact?: boolean;
 }) {
-  const code = failure.code.trim();
+  const code = (failure.code ?? "").trim();
   const showDetails =
     code.length > 0 &&
     code !== NETWORK_ERROR &&

@@ -28,6 +28,7 @@
 mod access;
 mod builder;
 mod contract;
+mod integrations;
 mod lifecycle;
 mod registry;
 
@@ -42,5 +43,9 @@ pub(crate) use contract::{AvailabilityState, CallOptions, CancelToken, Outcome, 
 pub(crate) use contract::{
     BuildResult, Call, CallCancel, HOST_API, KernelError, KernelPluginDescriptor,
     KernelPluginReport, QueryHandler, ReadQuery, RequestScope, ScopeKind, ScopedReader,
+};
+#[allow(unused_imports)]
+pub(crate) use integrations::{
+    IntegrationDescriptor, IntegrationRegistry, KernelIntegrationSelector,
 };
 pub(crate) use registry::Registry;

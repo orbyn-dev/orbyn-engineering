@@ -55,7 +55,7 @@ fn secret_reason_is_redacted_or_withheld_and_long_values_are_clipped() {
 }
 
 #[test]
-fn quiet_minutes_do_not_change_identity_but_stall_and_escalation_do() {
+fn quiet_minutes_and_repeat_escalation_do_not_change_identity_but_stall_does() {
     let mut quiet = SessionNotice {
         code: "stuck_quiet".into(),
         tone: "warning".into(),
@@ -76,5 +76,11 @@ fn quiet_minutes_do_not_change_identity_but_stall_and_escalation_do() {
     repeat.reason = "Repeated identical Read calls (3) are activity without progress.".into();
     let at_three = notice_key(&repeat);
     repeat.reason = "Repeated identical Read calls (5) are still making no progress; use the previous result or different arguments.".into();
+    // E1: 3/5/8 escalation updates the same active notice in place, so it keeps one delivery key.
+    assert_eq!(at_three, notice_key(&repeat));
+    repeat.reason = "Loop warning: Read was called 8 times in a row with identical arguments and is not making progress; stop repeating it and use a different approach.".into();
+    assert_eq!(at_three, notice_key(&repeat));
+    // A different episode (another task/attempt) has its own key.
+    repeat.attempt_id = Some("task-2".into());
     assert_ne!(at_three, notice_key(&repeat));
 }

@@ -110,7 +110,9 @@ pub(crate) fn crew_merge_config(
     Ok((required, every))
 }
 
-/// Pure Kernel read-selector parser. `legacy`/`0`/`false`/`off` or an empty value keeps every
+const DEFAULT_KERNEL_READS: [&str; 2] = ["crew.briefing.read.v1", "thread.plan.read.v1"];
+const CONTEXT_ASSEMBLE_KEY: &str = "context.assemble.v1";
+
 /// Pure Kernel read-selector parser. `legacy`/`0`/`false`/`off` or an empty value keeps every
 /// original path; `registered`/`1`/`true`/`on`/`*` routes every registered pilot read through the
 /// Kernel; a comma-separated list selects exact query keys (whitespace trimmed). Keywords are
@@ -134,14 +136,80 @@ pub(crate) fn parse_kernel_reads(raw: Option<&str>) -> Option<Vec<String>> {
     }
 }
 
-/// Reads the trusted local Kernel read selector from the service environment.
+/// Applies `ORBYN_KERNEL_CONTEXT` (`contributors`/`1`/`true`/`on` appends `context.assemble.v1`;
+/// `legacy`/`0`/`false`/`off` strips it; unset preserves `ORBYN_KERNEL_READS`).
+pub(crate) fn parse_kernel_reads_with_context(
+    reads_raw: Option<&str>,
+    context_raw: Option<&str>,
+) -> Option<Vec<String>> {
+    let base = parse_kernel_reads(reads_raw);
+    let ctx = context_raw.map(|s| s.trim().to_ascii_lowercase());
+    let enable = match ctx.as_deref() {
+        Some("contributors" | "1" | "true" | "on") => true,
+        Some("legacy" | "0" | "false" | "off") => false,
+        _ => return base,
+    };
+    let mut keys = match base {
+        Some(list) => list,
+        None if !enable => return None,
+        None => DEFAULT_KERNEL_READS.map(str::to_owned).to_vec(),
+    };
+    if enable {
+        if !keys.iter().any(|k| k == "*" || k == CONTEXT_ASSEMBLE_KEY) {
+            keys.push(CONTEXT_ASSEMBLE_KEY.to_owned());
+        }
+    } else {
+        if keys.iter().any(|k| k == "*") {
+            keys = DEFAULT_KERNEL_READS.map(str::to_owned).to_vec();
+        }
+        keys.retain(|k| k != CONTEXT_ASSEMBLE_KEY);
+    }
+    Some(keys)
+}
+
+/// Reads the trusted local Kernel read and context selectors from the service environment.
 pub(crate) fn kernel_reads_from_env() -> Option<Vec<String>> {
-    parse_kernel_reads(std::env::var("ORBYN_KERNEL_READS").ok().as_deref())
+    parse_kernel_reads_with_context(
+        std::env::var("ORBYN_KERNEL_READS").ok().as_deref(),
+        std::env::var("ORBYN_KERNEL_CONTEXT").ok().as_deref(),
+    )
+}
+
+/// Pure Kernel integration-selector parser (`ORBYN_KERNEL_INTEGRATIONS`). Unset, empty, or
+/// `legacy`/`0`/`false`/`off` returns an empty list (never auto-enables anything);
+/// `registered`/`1`/`true`/`on`/`*` selects all (`["*"]`); a comma-separated list selects
+/// trimmed, lowercased integration adapter keys.
+pub(crate) fn parse_kernel_integrations(raw: Option<&str>) -> Vec<String> {
+    let Some(trimmed) = raw.map(str::trim) else {
+        return Vec::new();
+    };
+    match trimmed.to_ascii_lowercase().as_str() {
+        "" | "legacy" | "0" | "false" | "off" => Vec::new(),
+        "registered" | "1" | "true" | "on" | "*" => vec!["*".to_owned()],
+        _ => trimmed
+            .split(',')
+            .map(|key| key.trim().to_ascii_lowercase())
+            .filter(|key| !key.is_empty())
+            .collect(),
+    }
+}
+
+/// Reads the trusted local Kernel integration selector from `ORBYN_KERNEL_INTEGRATIONS`.
+pub(crate) fn kernel_integrations_from_env() -> Vec<String> {
+    parse_kernel_integrations(std::env::var("ORBYN_KERNEL_INTEGRATIONS").ok().as_deref())
+}
+
+/// Applies trusted local Kernel read, context, and integration selectors to `CoreConfig`.
+pub(crate) fn apply_kernel_env(config: &mut orbyn_core::CoreConfig) {
+    if let Some(reads) = kernel_reads_from_env() {
+        config.kernel_reads = reads;
+    }
+    config.kernel_integrations = kernel_integrations_from_env();
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_kernel_reads;
+    use super::{parse_kernel_integrations, parse_kernel_reads, parse_kernel_reads_with_context};
 
     #[test]
     fn kernel_read_selector_parses_every_documented_form() {
@@ -185,6 +253,42 @@ mod tests {
                 "legacy".to_owned(),
                 "crew.briefing.read.v1".to_owned()
             ])
+        );
+    }
+
+    #[test]
+    fn kernel_context_selector_appends_strips_and_preserves_defaults() {
+        let (p, k) = (parse_kernel_reads_with_context, "context.assemble.v1");
+        let def: Vec<String> = ["crew.briefing.read.v1", "thread.plan.read.v1"]
+            .map(str::to_owned)
+            .to_vec();
+        let with_ctx = [def.as_slice(), &[k.into()]].concat();
+        for on in ["contributors", "1", "true", "on"] {
+            assert_eq!(p(None, Some(on)), Some(with_ctx.clone()));
+        }
+        for off in ["legacy", "0", "false", "off"] {
+            assert_eq!(p(None, Some(off)), None);
+        }
+        let one = |s: &str| Some(vec![s.to_owned()]);
+        assert_eq!(p(None, None), None);
+        assert_eq!(p(Some("legacy"), None), Some(vec![]));
+        assert_eq!(p(Some("legacy"), Some("contributors")), one(k));
+        assert_eq!(p(Some("a,context.assemble.v1"), Some("off")), one("a"));
+        assert_eq!(p(Some("*"), Some("legacy")), Some(def));
+    }
+
+    #[test]
+    fn kernel_integration_selector_defaults_legacy_and_normalizes_keys() {
+        assert_eq!(parse_kernel_integrations(None), Vec::<String>::new());
+        for raw in ["", "   ", "legacy", " LEGACY ", "off", "OFF", "0", "false"] {
+            assert_eq!(parse_kernel_integrations(Some(raw)), Vec::<String>::new());
+        }
+        for raw in ["registered", "1", "true", "on", "*", " * "] {
+            assert_eq!(parse_kernel_integrations(Some(raw)), vec!["*".to_owned()]);
+        }
+        assert_eq!(
+            parse_kernel_integrations(Some(" Browser.Adapter.V1 ,  VOICE.ADAPTER.V1 , ")),
+            vec!["browser.adapter.v1", "voice.adapter.v1"]
         );
     }
 }

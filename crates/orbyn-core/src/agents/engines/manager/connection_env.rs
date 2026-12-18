@@ -57,20 +57,6 @@ impl EngineManager {
         self.instance_launch_env(&instance).all()
     }
 
-    /// The bundled DeepSeek runtime as this manager can launch it. The manager's
-    /// cache folder sits inside the data folder, so its parent is Orbyn's data folder.
-    pub(super) fn deepseek_bundled(&self) -> crate::agents::deepseek::runtime::Bundled {
-        let data_dir = self
-            .config
-            .cache_dir
-            .as_deref()
-            .and_then(std::path::Path::parent);
-        crate::agents::deepseek::runtime::resolve(self.config.deepseek_runtime.as_deref(), data_dir)
-            .unwrap_or_else(|| crate::agents::deepseek::runtime::Bundled::Unavailable {
-                problem: "This Orbyn build does not include the DeepSeek runtime. Install a release build of Orbyn to use DeepSeek.".to_owned(),
-            })
-    }
-
     /// Applies Orbyn's bundled DeepSeek launch and built-in keychain secret (when `engine.id == "deepseek"`),
     /// preserving any user/instance env while keeping `DSH_HOME` / `DSH_AGENTS_HOME` authoritative.
     pub(super) fn apply_deepseek_bundled(

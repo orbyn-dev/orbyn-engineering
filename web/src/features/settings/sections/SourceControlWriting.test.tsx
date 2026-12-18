@@ -23,3 +23,12 @@ it("represents mixed settings without silently choosing a mode", () => {
   expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "mixed");
   expect(save).not.toHaveBeenCalled();
 });
+
+it("renders Writing style and Follow change request templates in separate setting rows", () => {
+  render(<WritingStyleControl value={{ mode: "repo_conventions", custom_instructions: "", follow_templates: true }} save={vi.fn()} />);
+  const styleRow = screen.getByRole("button", { name: "Source control writing style" }).closest(".setting-line");
+  const templatesRow = screen.getByRole("switch", { name: "Follow change request templates" }).closest(".setting-line");
+  expect(styleRow).not.toBeNull();
+  expect(templatesRow).not.toBeNull();
+  expect(styleRow).not.toBe(templatesRow);
+});

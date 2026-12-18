@@ -581,7 +581,10 @@ pub fn build_with_provenance(
 
 /// Build and append the service-attested record for an active run.
 pub fn record_for_run(store: &Store, run_id: &str, input: &Injection<'_>) -> Result<Value> {
-    let value = build(store, input)?;
+    let value = match provenance::take(run_id) {
+        Some(prov) => build_with_provenance(store, input, Some(&prov))?,
+        None => build(store, input)?,
+    };
     store.append_run_event(
         run_id,
         &orbyn_contracts::AgUiEvent::Custom {

@@ -53,7 +53,8 @@ function failingLabel(record: ReadinessRecord): string | null {
   const first = record.first_failing_step;
   if (!first) return null;
   const stage = stageOf(record, first);
-  return `${STEP_LABELS[first]}${stage?.status === "unknown" ? " (not verified)" : ""}`;
+  if (stage?.status === "unknown") return null;
+  return STEP_LABELS[first];
 }
 
 /** The bundled runtime cannot start: Repair Orbyn, never an external installer or PATH runtime. */
@@ -186,69 +187,78 @@ export function RuntimeArea(props: RuntimeAreaProps) {
   if (record && limited) return <LimitedRuntime engine={engine} record={record} matrix={matrix} callbacks={callbacks} />;
 
   const ready = record !== null && !record.first_failing_step;
-  const failing = record ? failingLabel(record) : null;
+  const healthy = record !== null && status.tone === "good";
+  const failing = record && !healthy ? failingLabel(record) : null;
   const actions = record ? displayedActions(record, engine, limited) : ["recheck" as const];
-  const failingStage = record && record.first_failing_step ? stageOf(record, record.first_failing_step) : null;
+  const recoveryActions = actions.filter((action) => action !== "recheck");
+  const showSignInCommand = Boolean(engine.sign_in_command) && (
+    engine.auth === "logged_out"
+    || engine.start_issue?.kind === "signed_out"
+    || record?.first_failing_step === "authenticated"
+    || (engine.tier === "acp" && engine.auth === "not_applicable")
+  );
+
+  const summaryStrip = record ? (
+    <SummaryStrip>
+      <span>Last probe <b>{formatProbeTime(record.probed_at)}</b>{relativeFrom(record.probed_at) ? ` · ${relativeFrom(record.probed_at)}` : ""}</span>
+      <span>Runtime source <b>{runtimeSourceText(record)}</b></span>
+      {record.runtime.path ? <span>Executable <b>{shortenHome(record.runtime.path)}</b></span> : null}
+      {failing ? <span>Failing at <b>{failing}</b></span> : null}
+      <span>Evidence <b>{evidenceText(record)}</b></span>
+    </SummaryStrip>
+  ) : null;
 
   return (
     <>
-      {record ? (
-        <SummaryStrip>
-          <span>Last probe <b>{formatProbeTime(record.probed_at)}</b>{relativeFrom(record.probed_at) ? ` · ${relativeFrom(record.probed_at)}` : ""}</span>
-          <span>Runtime source <b>{runtimeSourceText(record)}</b></span>
-          {record.runtime.path ? <span>Executable <b>{shortenHome(record.runtime.path)}</b></span> : null}
-          {failing ? <span>Failing at <b>{failing}</b></span> : null}
-          <span>Evidence <b>{evidenceText(record)}</b></span>
-        </SummaryStrip>
+      {!healthy ? (
+        <>
+          {summaryStrip}
+          <h3 className="pw-h">Readiness</h3>
+          {record ? (
+            <ReadinessSteps engine={engine} record={record} models={models} />
+          ) : error ? (
+            <Callout title="Readiness couldn’t be read" tone="alert" role="alert" actions={<NativeButton size="sm" onClick={callbacks.onRecheck}>Recheck</NativeButton>}>
+              <p>{error}</p>
+            </Callout>
+          ) : (
+            <p className="pw-muted" role="status">Reading readiness…</p>
+          )}
+        </>
       ) : null}
-      <h3 className="pw-h">Readiness</h3>
-      {record ? (
-        <ReadinessSteps engine={engine} record={record} models={models} />
-      ) : error ? (
-        <Callout title="Readiness couldn’t be read" tone="alert" role="alert" actions={<NativeButton size="sm" onClick={callbacks.onRecheck}>Recheck</NativeButton>}>
-          <p>{error}</p>
-        </Callout>
-      ) : (
-        <p className="pw-muted" role="status">Reading readiness…</p>
-      )}
       {checking && record ? <p className="pw-muted" role="status">Checking again…</p> : null}
       {offline && record ? <p className="pw-muted">Offline · showing the last known result from {formatProbeTime(record.probed_at)}.</p> : null}
-      {record && status.label === "Installed · not usable" ? (
-        <Callout
-          title="Installed does not mean usable"
-          tone="warn"
-          actions={<>
-            {actions.filter((action) => action !== "recheck").map((action) => {
-              if (action === "sign_in") return <NativeButton key={action} size="sm" variant="primary" onClick={callbacks.onSignIn}>Sign in</NativeButton>;
-              if (action === "locate_executable") return <NativeButton key={action} size="sm" onClick={callbacks.onLocate}>Locate executable</NativeButton>;
-              if (action === "refresh_models") return <NativeButton key={action} size="sm" onClick={callbacks.onRefreshModels}>Refresh models</NativeButton>;
-              if (action === "repair") return <NativeButton key={action} size="sm" variant="primary" onClick={callbacks.onRepair}>Repair Orbyn</NativeButton>;
-              return null;
-            })}
-          </>}
-        >
-          <p>
-            {engine.name} is installed{failingStage?.detail ? `, but ${failingStage.detail.replace(/\.$/, "")}` : ", but it is not ready to start a session."}
-            {" "}Installed, reachable, authenticated, model available and able to start a session are separate steps.
-          </p>
-        </Callout>
+      {record && status.tone !== "good" && recoveryActions.length > 0 ? (
+        <div className="pw-row-actions">
+          {recoveryActions.map((action) => {
+            if (action === "sign_in") return <NativeButton key={action} size="sm" variant="primary" onClick={callbacks.onSignIn}>Sign in</NativeButton>;
+            if (action === "locate_executable") return <NativeButton key={action} size="sm" onClick={callbacks.onLocate}>Locate executable</NativeButton>;
+            if (action === "refresh_models") return <NativeButton key={action} size="sm" onClick={callbacks.onRefreshModels}>Refresh models</NativeButton>;
+            if (action === "repair") return <NativeButton key={action} size="sm" variant="primary" onClick={callbacks.onRepair}>Repair Orbyn</NativeButton>;
+            return null;
+          })}
+        </div>
       ) : null}
-      <h3 className="pw-h">Role capabilities</h3>
-      <RoleCapabilities engine={engine} record={record} ready={ready} limited={limited} />
-      {engine.sign_in_command ? (
+      {showSignInCommand && engine.sign_in_command ? (
         <div className="pw-row-actions">
           <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" />
-          <span className="pw-muted">Orbyn shows the provider’s own sign-in command and never runs it.</span>
         </div>
       ) : null}
       {engine.update_command || engine.compatibility?.recommended_command ? (
         <div className="pw-row-actions">
-          <span className="pw-muted">An update is applied through the installer that owns this binary; no engine is reinstalled for an authentication failure.</span>
           <UpdateAction engine={engine} />
         </div>
       ) : null}
       <details className="pw-disclosure">
         <summary>Runtime diagnostics</summary>
+        {healthy && record ? (
+          <>
+            {summaryStrip}
+            <h3 className="pw-h">Readiness</h3>
+            <ReadinessSteps engine={engine} record={record} models={models} />
+          </>
+        ) : null}
+        <h3 className="pw-h">Role capabilities</h3>
+        <RoleCapabilities engine={engine} record={record} ready={ready} limited={limited} />
         <Facts items={[
           ["Version", engine.version ?? record?.runtime.version ?? "Unknown"],
           ["Execution host", record ? (record.host === "local" ? "Local service · this Mac" : record.host) : "Local service · this Mac"],

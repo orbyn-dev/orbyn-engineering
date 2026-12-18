@@ -192,9 +192,13 @@
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
-.pw-account .pw-facts {
-  margin: 8px 0;
-  padding: 10px 0;
+.pw-account-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
 }
 
 .pw-stat-grid {

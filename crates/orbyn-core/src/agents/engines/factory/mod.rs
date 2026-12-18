@@ -1,5 +1,11 @@
 //! Compiled driver-factory registry seam and `ORBYN_KERNEL_DRIVERS` rollback control.
 
+pub mod claude;
+pub mod codex;
+pub mod cursor;
+pub mod custom;
+pub mod known_acp;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,9 +13,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use orbyn_contracts::ProviderInstance;
 
 use super::EngineConfig;
+use super::known::KnownEngine;
 use crate::agents::driver::{EngineDriver, InstanceEnv};
+use crate::credentials::Credentials;
 use crate::error::{CoreError, Result};
 use crate::host::terminal::TerminalManager;
+use crate::store::Store;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum KernelDriverSelector {
@@ -60,17 +69,28 @@ pub fn parse_kernel_drivers(raw: Option<&str>) -> KernelDriverSelector {
     KernelDriverSelector::Only(families)
 }
 
-/// Narrow read-only config/deps snapshot (no `Core` or `&Store` write handles).
+/// Narrow config/deps snapshot passed to compiled driver factories.
 pub struct DriverFactoryContext<'a> {
     pub config: &'a EngineConfig,
     pub host: Option<&'a crate::agents::driver::host::HostHub>,
     pub terminals: &'a Arc<TerminalManager>,
     pub http: &'a reqwest::Client,
+    pub store: &'a Arc<Store>,
+    pub credentials: Credentials,
 }
 
 pub trait DriverFactory: Send + Sync {
     fn id(&self) -> &'static str;
     fn family(&self) -> &'static str;
+    fn include_in_base_listing(
+        &self,
+        _ctx: &DriverFactoryContext<'_>,
+        _overridden: bool,
+        _custom_ids: &HashSet<String>,
+        _is_installed: &mut dyn FnMut(&KnownEngine) -> bool,
+    ) -> bool {
+        true
+    }
     fn build_base(
         &self,
         ctx: &DriverFactoryContext<'_>,
@@ -136,6 +156,25 @@ impl DriverFactoryRegistry {
         DriverFactoryBuilder::new().build(selector)
     }
 
+    /// Default compiled driver registry shipped with Orbyn Core.
+    /// Keeps `Legacy` selector zero-cost by never invoking factory builders while inactive.
+    pub fn shipped(selector: KernelDriverSelector) -> Self {
+        let mut builder = DriverFactoryBuilder::new();
+        type Register = fn(&mut DriverFactoryBuilder) -> Result<()>;
+        for (name, reg) in [
+            ("Claude", claude::register as Register),
+            ("Codex", codex::register as Register),
+            ("Cursor", cursor::register as Register),
+            ("KnownAcp", known_acp::register as Register),
+            ("Custom", custom::register as Register),
+        ] {
+            if let Err(err) = reg(&mut builder) {
+                tracing::error!(%err, family = name, "failed to register shipped driver factory");
+            }
+        }
+        builder.build(selector)
+    }
+
     pub(crate) fn selector(&self) -> &KernelDriverSelector {
         &self.selector
     }
@@ -148,7 +187,15 @@ impl DriverFactoryRegistry {
         self.legacy_forced.store(true, Ordering::Release);
     }
 
+    fn normalize_family(family: &str) -> &str {
+        match family {
+            super::instances::LOCAL_ACP_DRIVER => custom::CUSTOM_FAMILY,
+            _ => family,
+        }
+    }
+
     pub fn is_active_for(&self, family: &str) -> bool {
+        let family = Self::normalize_family(family);
         !self.is_legacy_forced()
             && self.selector.selects(family)
             && self.by_family.contains_key(family)
@@ -165,12 +212,28 @@ impl DriverFactoryRegistry {
             .collect()
     }
 
+    pub fn include_in_base_listing(
+        &self,
+        family: &str,
+        ctx: &DriverFactoryContext<'_>,
+        overridden: bool,
+        custom_ids: &HashSet<String>,
+        is_installed: &mut dyn FnMut(&KnownEngine) -> bool,
+    ) -> bool {
+        let family = Self::normalize_family(family);
+        if !self.is_active_for(family) {
+            return false;
+        }
+        self.by_family[family].include_in_base_listing(ctx, overridden, custom_ids, is_installed)
+    }
+
     pub fn resolve_base(
         &self,
         family: &str,
         ctx: &DriverFactoryContext<'_>,
         program_override: Option<&str>,
     ) -> Result<Option<Arc<dyn EngineDriver>>> {
+        let family = Self::normalize_family(family);
         if !self.is_active_for(family) {
             return Ok(None);
         }
@@ -184,15 +247,24 @@ impl DriverFactoryRegistry {
         program_override: Option<&str>,
         launch_env: &InstanceEnv,
     ) -> Result<Option<Arc<dyn EngineDriver>>> {
-        if !self.is_active_for(&instance.driver) {
+        let family = Self::normalize_family(&instance.driver);
+        if !self.is_active_for(family) {
             return Ok(None);
         }
-        self.by_family[instance.driver.as_str()].build_instance(
-            ctx,
-            instance,
-            program_override,
-            launch_env,
-        )
+        self.by_family[family].build_instance(ctx, instance, program_override, launch_env)
+    }
+
+    pub fn resolve_custom_instance(
+        &self,
+        inst: &ProviderInstance,
+        ctx: &DriverFactoryContext<'_>,
+        prog: Option<&str>,
+        env: &InstanceEnv,
+    ) -> Result<Option<Arc<dyn EngineDriver>>> {
+        if !self.is_active_for(custom::CUSTOM_FAMILY) {
+            return Ok(None);
+        }
+        self.by_family[custom::CUSTOM_FAMILY].build_instance(ctx, inst, prog, env)
     }
 }
 

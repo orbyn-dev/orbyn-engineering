@@ -26,7 +26,9 @@ mod recovery;
 #[cfg(test)]
 mod tests;
 
-pub use lease::{paths_overlap, validate_helper_spawn_depth, validate_task_transition};
+pub use lease::{
+    normalize_lease_path, paths_overlap, validate_helper_spawn_depth, validate_task_transition,
+};
 
 /// Optional explicit override when a Crew Bot (Task Lead) spawns a bounded sub-worker (`depth = 1`)
 /// or when Chief of Staff retries/escalates a failed delegated task.

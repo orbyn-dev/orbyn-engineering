@@ -6,11 +6,22 @@ use super::runtime::{
 use crate::agents::driver::ProbeDir;
 use crate::agents::driver::pipes::one_shot_at;
 use crate::error::Result;
-use orbyn_contracts::ProviderInstance;
+use orbyn_contracts::{AuthState, ProviderInstance};
 use std::path::Path;
+
+pub(super) fn parse_login(status: i32, stdout: &str) -> AuthState {
+    if status == 0 && stdout.to_ascii_lowercase().contains("logged in") {
+        AuthState::LoggedIn
+    } else if status != 0 || stdout.to_ascii_lowercase().contains("not logged in") {
+        AuthState::LoggedOut
+    } else {
+        AuthState::Unknown
+    }
+}
 
 pub(super) fn exec_args<'a>(
     sh_args: &'a [String],
+    endpoint_args: &'a [String],
     model: Option<&'a str>,
     disable_mcp: bool,
 ) -> Vec<&'a str> {
@@ -29,6 +40,7 @@ pub(super) fn exec_args<'a>(
         args.extend(["-c", "mcp_servers={}"]);
     }
     args.extend(sh_args.iter().map(String::as_str));
+    args.extend(endpoint_args.iter().map(String::as_str));
     if let Some(model) = model {
         args.extend(["--model", model]);
     }
@@ -57,8 +69,7 @@ async fn run(
         None => Vec::new(),
     };
     let endpoint_args = codex_endpoint_args(driver.base_url.as_deref());
-    let mut args = exec_args(&sh_args, model, disable_mcp);
-    args.extend(endpoint_args.iter().map(String::as_str));
+    let args = exec_args(&sh_args, &endpoint_args, model, disable_mcp);
     let dir = ProbeDir::new()?;
     let env_home = driver
         .shadow_home
@@ -235,7 +246,7 @@ mod tests {
 
     #[test]
     fn write_text_args_disable_mcp_servers_and_stay_read_only() {
-        let args = exec_args(&[], Some("gpt-5.4-mini"), true);
+        let args = exec_args(&[], &[], Some("gpt-5.4-mini"), true);
         assert_eq!(
             args,
             vec![
@@ -255,6 +266,23 @@ mod tests {
                 "-",
             ]
         );
+    }
+
+    #[test]
+    fn endpoint_args_are_inserted_before_stdin_prompt_dash() {
+        let endpoint = codex_endpoint_args(Some("https://codex.example/v1"));
+        let args = exec_args(&[], &endpoint, Some("gpt-5.4-mini"), false);
+        assert_eq!(args.last().copied(), Some("-"));
+        let dash_pos = args.iter().position(|&arg| arg == "-").unwrap();
+        let override_pos = args
+            .iter()
+            .position(|&arg| arg == "openai_base_url=\"https://codex.example/v1\"")
+            .unwrap();
+        assert!(
+            override_pos < dash_pos,
+            "endpoint override must precede positional '-': {args:?}"
+        );
+        assert_eq!(args[override_pos - 1], "-c");
     }
 
     #[test]

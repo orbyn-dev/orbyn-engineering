@@ -1,7 +1,13 @@
+mod continuity_replay;
 mod delegation;
+mod dispatch_intent;
 mod drain_failures;
+mod e2_stall;
+mod execution_policy;
+mod goal_outcome;
 mod goals;
 mod handoff;
+mod owner_recovery;
 mod parallel;
 mod prompts;
 mod recursion;
@@ -11,9 +17,15 @@ mod reuse_recovery;
 mod review_gate;
 mod session_plan_sync;
 mod solo_mode;
+mod stall;
 mod wake_batches;
+mod wake_ceiling;
+mod wake_observation;
+mod wake_observation_safety;
 mod wake_parent;
 mod wake_settlement;
+mod wake_suppression;
+mod worker_brief;
 mod workflows;
 
 use std::sync::Arc;
@@ -38,6 +50,7 @@ pub(super) use crate::testing::TempDir;
 
 struct StubDriver {
     id: String,
+    family: Option<String>,
     models: Vec<ModelInfo>,
 }
 
@@ -60,6 +73,10 @@ impl EngineDriver for StubDriver {
                 ..Default::default()
             },
         }
+    }
+
+    fn family(&self) -> String {
+        self.family.clone().unwrap_or_else(|| self.id.clone())
     }
 
     async fn probe(&self) -> EngineProbe {
@@ -95,8 +112,18 @@ pub(super) fn stub_core(dir: &TempDir, models: Vec<ModelInfo>) -> Arc<Core> {
 }
 
 pub(super) fn register_stub_engine(core: &Core, id: &str, models: Vec<ModelInfo>) {
+    register_stub_family(core, id, None, models);
+}
+
+pub(super) fn register_stub_family(
+    core: &Core,
+    id: &str,
+    family: Option<&str>,
+    models: Vec<ModelInfo>,
+) {
     core.engines.register(Arc::new(StubDriver {
         id: id.to_owned(),
+        family: family.map(str::to_owned),
         models,
     }));
 }
@@ -128,6 +155,8 @@ pub(super) fn test_profile(project_id: &str, bot: CrewBotConfig) -> ProjectCrewP
         roster: vec![bot],
         max_parallel_bots: 4,
         turn_budget: 20,
+        chief_wake_ceiling: None,
+        execution_policy: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),

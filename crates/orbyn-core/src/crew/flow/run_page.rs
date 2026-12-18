@@ -1,17 +1,6 @@
-//! Crew Run page (Preview): one work task's own page, read from what this device already stores. Nothing here writes,
-//! starts a process or reads a file: the store's read connection answers every list.
-//!
-//! What it shows is `docs/crew-run-page.md`: the person's prompt, the checks of the latest verification round, what was not
-//! verified and the pull request the task made. The route is Local, so a worker that reads `service.json` can call it; a
-//! check's command and what it proves are the key's own words, so they are withheld until the task is final (`passed`,
-//! `stopped` or `cancelled`, the same rule as the Flow task read, H1), and a finished task never names a key of a task of
-//! the same crew that has not ended. Repro and finding evidence is not a check on this page at all. Every other text passes
-//! the ordinary scrub, which withholds a text that still holds a key (H1, H2), and the web cleans it again.
-//!
-//! The plan is the worker's own: the last plan its engine reported, read from the events the run already stores.
-//!
-//! The pull request carries the forge's address and the head the run published (both recorded at publish); the pull
-//! request's current head is the web's to read, since this read starts no process.
+//! Crew Run page (Preview): one work task's own page, read from what this device already stores.
+//! Check commands and proves lines stay withheld until final (H1); sibling live keys and repros
+//! stay scrubbed (`docs/crew-run-page.md`).
 
 use std::collections::HashMap;
 
@@ -55,20 +44,39 @@ impl Core {
         Ok(wire::FlowRunLink { task })
     }
 
-    /// One work task's Run page: its prompt, the checks of its latest verification round, what was not verified and the
-    /// pull request it made. A read: no state changes, so Autopilot's rule refuses nothing here.
     pub fn crew_flow_run(&self, id: &str) -> Result<wire::FlowRunPage> {
+        if !self.kernel_read_selected(super::kernel::FLOW_RUN_QUERY_KEY) {
+            return self.crew_flow_run_original(id);
+        }
         self.crew_preview_only()?;
+        let r = super::kernel::FlowRunReader::for_device(&self.store);
+        static FB: std::sync::Once = std::sync::Once::new();
+        self.invoke_or_original::<super::kernel::FlowRunReadQuery>(r, id.to_owned(), &FB, || {
+            self.crew_flow_run_original(id)
+        })
+    }
+
+    pub(crate) fn crew_flow_run_original(&self, id: &str) -> Result<wire::FlowRunPage> {
+        self.crew_preview_only()?;
+        Self::flow_run_from_store(&self.store, id, None)
+    }
+
+    pub(super) fn flow_run_from_store(
+        store: &crate::store::Store,
+        id: &str,
+        cancel: Option<crate::plugins::kernel::CallCancel<'_>>,
+    ) -> Result<wire::FlowRunPage> {
+        super::kernel::check_cancel(cancel)?;
         valid_id(id)?;
-        let Some(task) = self.store.crew_task(id)? else {
+        let Some(task) = store.crew_task(id)? else {
             return Err(CoreError::NotFound("task".into()));
         };
-        if !self.store.crew_task_is_work(id)? {
+        if !store.crew_task_is_work(id)? {
             return Err(CoreError::NotFound("task".into()));
         }
-        let person = self.display_redactor()?;
-        let facts = self.flow_facts(task)?;
-        let scrub = Scrub::of_run(self, &person, &facts.task.crew_id, &facts.task.id)?;
+        let person = orbyn_redaction::display_redactor(store)?;
+        let facts = Facts::from_store(store, task, serde_json::Value::Null)?;
+        let scrub = Scrub::of_run(store, &person, &facts.task.crew_id, &facts.task.id)?;
         let finished = is_final(&facts.task.state);
         let mut truncated = false;
 
@@ -83,8 +91,10 @@ impl Core {
 
         // The checks, commit and not-verified lines are one round: the latest checks gate of the build now under way (the
         // latest fix when it has one, else the task), and the result that round wrote. Never every evidence row of the task.
-        let (round_task, round_state, round_evidence, round_gate) = self.run_page_round(&facts)?;
-        let results = self.store.crew_results(&round_task)?;
+        super::kernel::check_cancel(cancel)?;
+        let (round_task, round_state, round_evidence, round_gate) =
+            Self::run_page_round(store, &facts)?;
+        let results = store.crew_results(&round_task)?;
         // The gate names the checks the verifier ran; a result written after it may name a newer round when the gate is
         // missing or older. A later result with no checks (a cancel) is not a round of its own: the last checks stay.
         let gate_index = round_gate.as_ref().and_then(|gate| {
@@ -138,8 +148,7 @@ impl Core {
                     .filter_map(|check| by_id.get(check.evidence.as_str()).copied()),
             );
         }
-        let repros: Vec<(String, String)> = self
-            .store
+        let repros: Vec<(String, String)> = store
             .crew_repros_of(&facts.task.id)?
             .iter()
             .filter_map(|repro| serde_json::from_str::<wire::CrewCheck>(&repro.repro).ok())
@@ -188,24 +197,25 @@ impl Core {
             .map(|branch| branch.as_str().to_owned());
 
         // Only the forge intent says Orbyn opened a pull request for this task: no match by branch name or title.
-        let mut pull = self.store.crew_forge_merge(&facts.task.id)?.map(|forge| {
+        super::kernel::check_cancel(cancel)?;
+        let mut pull = store.crew_forge_merge(&facts.task.id)?.map(|forge| {
             let url = shown_url(&forge, &scrub);
             pull_of(&forge, url, branch.as_deref(), commit.as_deref())
         });
         // The newest proof a person stored for a head of this pull request. A stored row only: this read asks the forge nothing,
         // so it cannot say which head the pull request is at now. The page compares the proof's head with the pull request's own.
         if let Some(pull) = pull.as_mut().filter(|pull| pull.number.is_some())
-            && let Some(proof) = self.store.crew_head_proof(&facts.task.id)?
+            && let Some(proof) = store.crew_head_proof(&facts.task.id)?
         {
             pull.proof = Some(proof_of(&proof, &scrub, finished, &mut truncated));
         }
 
-        let (plan, plan_cut) = self.run_page_plan(&facts.task.id, &scrub)?;
+        let (plan, plan_cut) = Self::run_page_plan(store, &facts.task.id, &scrub)?;
         truncated |= plan_cut;
 
         let mut added_checks = Vec::new();
         if finished {
-            let saved_rows = self.store.crew_task_checks(&facts.task.id)?;
+            let saved_rows = store.crew_task_checks(&facts.task.id)?;
             truncated |= saved_rows.len() > CHECKS_MAX;
             for row in saved_rows.into_iter().take(CHECKS_MAX) {
                 if let Some(formatted) =
@@ -237,18 +247,14 @@ impl Core {
     /// The words are the worker's, so each passes the same scrub as the page's other texts; the page keeps the first
     /// [`PLAN_STEPS_MAX`] steps and says when it cut.
     fn run_page_plan(
-        &self,
+        store: &crate::store::Store,
         task: &str,
         scrub: &Scrub,
     ) -> Result<(Option<Vec<wire::FlowRunStep>>, bool)> {
-        let Some(thread) = self
-            .store
-            .crew_run(task)?
-            .and_then(|run| run.worker_thread_id)
-        else {
+        let Some(thread) = store.crew_run(task)?.and_then(|run| run.worker_thread_id) else {
             return Ok((None, false));
         };
-        let Some((engine, content)) = self.store.crew_worker_last_plan(&thread)? else {
+        let Some((engine, content)) = store.crew_worker_last_plan(&thread)? else {
             return Ok((None, false));
         };
         Ok(plan_steps(&engine, &content, scrub))
@@ -259,7 +265,7 @@ impl Core {
     /// evidence later, so the checks, commit and not-verified lines agree.
     #[allow(clippy::type_complexity)]
     fn run_page_round(
-        &self,
+        store: &crate::store::Store,
         facts: &Facts,
     ) -> Result<(String, String, Vec<wire::Evidence>, Option<wire::Gate>)> {
         if let Some((fix, state)) = facts.fixes.last() {
@@ -273,7 +279,7 @@ impl Core {
             }
             // A fix whose verification gate is not readable still has its own result; never fall back to the original
             // task's round when the fix has already written one.
-            if !self.store.crew_results(&fix.fix_task_id)?.is_empty() {
+            if !store.crew_results(&fix.fix_task_id)?.is_empty() {
                 return Ok((
                     fix.fix_task_id.clone(),
                     state.clone(),
@@ -295,7 +301,7 @@ impl Core {
         Ok((
             facts.task.id.clone(),
             facts.task.state.clone(),
-            self.store.crew_evidence(&facts.task.id)?,
+            store.crew_evidence(&facts.task.id)?,
             gate,
         ))
     }

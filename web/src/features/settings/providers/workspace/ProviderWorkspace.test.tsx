@@ -9,6 +9,9 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { wire, wireWrites } from "../../../../wire.test-support";
 import { ProvidersSection } from "../Providers";
+import { RuntimeArea } from "./providerRuntimeArea";
+import type { ReadinessRecord } from "./providerWorkspaceData";
+import type { EngineStatus } from "../../../../api/types";
 
 /** Settings → Providers against the committed provider frames (providers-index, provider-*, provider-readiness-*). */
 let mock: MockApi;
@@ -44,13 +47,14 @@ describe("providers index", () => {
     const table = await screen.findByRole("table", { name: "Providers" });
     const row = (name: string) => within(table).getByRole("button", { name: `Open ${name}` }).closest("tr") as HTMLElement;
 
-    await waitFor(() => expect(within(row("Codex")).getByText("Ready · session unverified")).toBeVisible());
-    expect(within(row("Codex")).getByText("0.14.2 · found")).toBeVisible();
+    await waitFor(() => expect(within(row("Codex")).getByText("Ready")).toBeVisible());
+    expect(within(row("Codex")).getByText("0.14.2")).toBeVisible();
     expect(within(row("Codex")).getByText("Signed in · w•••@example.com")).toBeVisible();
     expect(within(row("Codex")).getByText("gpt-6-astra")).toBeVisible();
-    expect(within(row("Codex")).getByText("Effort Medium (advertised)")).toBeVisible();
+    expect(within(row("Codex")).getByText("Effort Medium")).toBeVisible();
+    expect(row("Codex").querySelector(".pw-mark svg.provider-logo")).not.toBeNull();
 
-    expect(within(row("Claude Code")).getByText("Ready · session unverified")).toBeVisible();
+    expect(within(row("Claude Code")).getByText("Ready")).toBeVisible();
     expect(within(row("Claude Code")).getByText("Sonnet 4.6")).toBeVisible();
     expect(within(row("Claude Code")).getByText("Effort High")).toBeVisible();
 
@@ -60,14 +64,13 @@ describe("providers index", () => {
 
     // DeepSeek is bundled: the ready runtime has no account evidence, so the row says sign-in is not required.
     expect(within(row("DeepSeek Harness")).getByText("Ready")).toBeVisible();
-    expect(within(row("DeepSeek Harness")).getByText("0.3.0-rc.2 · bundled")).toBeVisible();
+    expect(within(row("DeepSeek Harness")).getByText("0.3.0-rc.2")).toBeVisible();
     expect(within(row("DeepSeek Harness")).getByText("Sign-in not required")).toBeVisible();
     expect(within(row("DeepSeek Harness")).getByText("deepseek-chat")).toBeVisible();
 
-    // Antigravity is installed but unusable: the first failing step is named instead of a model.
-    await waitFor(() => expect(within(row("Antigravity")).getByText("Installed · not usable")).toBeVisible());
-    expect(within(row("Antigravity")).getByText("Sign in required")).toBeVisible();
-    expect(within(row("Antigravity")).getByText("First failing step: Authenticated")).toBeVisible();
+    // Antigravity is installed but signed out: readiness, account and default model stay plain without raw step prefixes.
+    await waitFor(() => expect(within(row("Antigravity")).getAllByText("Sign in required").length).toBeGreaterThan(0));
+    expect(within(row("Antigravity")).queryByText(/First failing step/)).toBeNull();
 
     // OpenCode lists its accounts and is keyed by account: Work endpoint, Personal native login.
     expect(within(row("OpenCode")).getByText("Ready")).toBeVisible();
@@ -112,7 +115,14 @@ describe("selected harness", () => {
     expect(heading).toBeVisible();
     await waitFor(() => expect(screen.getAllByText("Ready").length).toBeGreaterThan(0));
     expect(await screen.findByText("Bundled runtime · Orbyn-owned ACP profile · Local service on this Mac")).toBeVisible();
+    // Healthy Ready providers keep the 5-step Readiness checklist and probe strip inside the collapsed Runtime diagnostics disclosure.
+    expect(screen.getByText((_, element) => element?.tagName === "P" && element.textContent === "First failing step: none. All five steps passed.")).not.toBeVisible();
+    // Bundled: no path picker anywhere; external dsh/PATH is never invoked.
+    expect(screen.queryByRole("button", { name: "Locate executable" })).toBeNull();
+    // Readiness steps and role capabilities live inside the collapsed Runtime diagnostics disclosure.
+    await user.click(screen.getByText("Runtime diagnostics", { selector: "summary" }));
     expect(screen.getByText((_, element) => element?.tagName === "P" && element.textContent === "First failing step: none. All five steps passed.")).toBeVisible();
+    expect(screen.getByText(/Sign-in is not required for this adapter/)).toBeVisible();
     const caps = screen.getByRole("group", { name: "Role capabilities for DeepSeek Harness" });
     expect(within(caps).getAllByText("Supported").length).toBeGreaterThan(0);
     expect(within(caps).getByText("Unavailable")).toBeVisible();
@@ -120,10 +130,6 @@ describe("selected harness", () => {
     // evidence and auth=not_applicable, so role fit is limited and Auth reads "Sign-in not required" (design frame
     // showed all roles and a native account; the matrix/readiness record is authoritative).
     expect(within(caps).getByText("Chat works · role limited")).toBeVisible();
-    expect(screen.getByText(/Sign-in is not required for this adapter/)).toBeVisible();
-    // Bundled: no path picker anywhere; external dsh/PATH is never invoked.
-    expect(screen.queryByRole("button", { name: "Locate executable" })).toBeNull();
-    await user.click(screen.getByText("Runtime diagnostics", { selector: "summary" }));
     expect(screen.getByText("Sign-in not required")).toBeVisible();
     expect(screen.getByText("Last good probe")).toBeVisible();
     expect(screen.getByText("Execution host")).toBeVisible();
@@ -166,10 +172,11 @@ describe("selected harness", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "Antigravity");
-    await waitFor(() => expect(screen.getAllByText("Installed · not usable").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText("Sign in required").length).toBeGreaterThan(0));
     expect(await screen.findByText(/External CLI · ~\/.local\/bin\/agy · v2\.4\.0/)).toBeVisible();
-    expect(screen.getByText("Installed does not mean usable")).toBeVisible();
+    expect(screen.queryByText("Installed does not mean usable")).toBeNull();
     expect(screen.getByText(/Session expired at 10:42\. Sign in again in your browser\./)).toBeVisible();
+    await user.click(screen.getByText("Runtime diagnostics", { selector: "summary" }));
     const caps = screen.getByRole("group", { name: "Role capabilities for Antigravity" });
     expect(within(caps).getAllByText("Declared · not verified").length).toBeGreaterThan(0);
     expect(within(caps).getByText("Crew unavailable until sign-in")).toBeVisible();
@@ -222,13 +229,14 @@ describe("selected harness", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "Antigravity");
+    await openTab(user, "Config");
     await user.click((await screen.findAllByRole("button", { name: "Shared readiness record" }))[0]!);
     const heading = await screen.findByRole("heading", { name: "One readiness record" });
     await waitFor(() => expect(heading).toHaveFocus());
     await waitFor(() => expect(screen.getByText("Last probe")).toBeVisible());
     // The live record for the installed-but-unusable provider, shared with Settings.
     const card = screen.getByRole("region", { name: /Settings → Providers: Antigravity/ });
-    expect(await within(card).findByText("Installed · not usable")).toBeVisible();
+    expect(await within(card).findByText("Sign in required")).toBeVisible();
     expect(within(card).getByText(/First failing step/)).toBeVisible();
     expect(within(card).getByText("Authenticated")).toBeVisible();
     expect(within(card).getByRole("button", { name: "Sign in" })).toBeVisible();
@@ -243,6 +251,7 @@ describe("selected harness", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "DeepSeek Harness");
+    await openTab(user, "Config");
     await user.click((await screen.findAllByRole("button", { name: "Readiness states" }))[0]!);
     const heading = await screen.findByRole("heading", { name: "Provider readiness states" });
     await waitFor(() => expect(heading).toHaveFocus());
@@ -269,7 +278,7 @@ describe("models, behavior and connections", () => {
     await waitFor(() => expect(within(row("gpt-6-astra")).getByText("Default, Low, Medium, High, Max")).toBeVisible());
     expect(within(row("gpt-6-astra")).getByText("Default: Medium")).toBeVisible();
     expect(within(row("gpt-6-astra")).getByText("Codex · Default model")).toBeVisible();
-    expect(within(row("gpt-6-astra")).getByText("Effort Medium (advertised)")).toBeVisible();
+    expect(within(row("gpt-6-astra")).getByText("Effort Medium")).toBeVisible();
     expect(within(row("gpt-6-mini")).getByText("Default: Low")).toBeVisible();
     expect(within(row("atlas-custom-1")).getByText("Custom ID")).toBeVisible();
     expect(within(row("atlas-custom-1")).getByText("Unverified")).toBeVisible();
@@ -277,7 +286,7 @@ describe("models, behavior and connections", () => {
     expect(within(row("gpt-5-legacy")).getByText("Stale")).toBeVisible();
     expect(within(row("gpt-5-legacy")).getByText("Saved choice preserved")).toBeVisible();
     expect(within(row("gpt-5-legacy")).getByText("Ask for a replacement before sending")).toBeVisible();
-    expect(screen.getByText("Refresh does not spend tokens")).toBeVisible();
+    expect(screen.queryByText("Refresh does not spend tokens")).toBeNull();
     expect(screen.getByText("Custom model IDs")).toBeVisible();
     // ModelInfo carries only id/label/description/default/custom/options/input modalities/upgrade: no context limit
     // and no tool list. Context reads Unknown and Tools "not reported" rather than inventing 400,000 or Tools yes.
@@ -304,6 +313,25 @@ describe("models, behavior and connections", () => {
     expect(within(ultra).getByText("Not reportable")).toBeVisible();
     expect(within(modifiers).getByText("ultrathink", { selector: "b" })).toBeVisible();
     expect(screen.getByText("Keep prompt modifiers separate from native settings")).toBeVisible();
+
+    // Config tab uses a clean "Config" heading rather than "Config ownership".
+    await openTab(user, "Config");
+    expect(await screen.findByRole("heading", { name: "Claude Code · Config" })).toBeVisible();
+
+    // Connections tab keeps the base account card compact without the 6-field grid or defensive sign-in sentence.
+    await openTab(user, "Connections");
+    expect(screen.queryByText("Masked alias")).toBeNull();
+    expect(screen.queryByText("Organization / project")).toBeNull();
+    expect(screen.queryByText(/Orbyn shows the provider’s own sign-in command and never runs it/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
+
+    // Runtime tab on a signed-in healthy Ready provider hides Copy sign-in command and never flags an unknown session_startable step as failing.
+    await openTab(user, "Runtime");
+    expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
+    expect(screen.queryByText(/Failing at/)).toBeNull();
+    await user.click(screen.getByText("Runtime diagnostics", { selector: "summary" }));
+    expect(screen.queryByText("First failing step")).toBeNull();
+    expect(screen.queryByText(/First failing step: Able to start a session/)).toBeNull();
   });
 
   it("provider-pi: provider and model pair, Off/Minimal preserved and an unavailable saved Max kept visible", async () => {
@@ -339,7 +367,9 @@ describe("models, behavior and connections", () => {
     expect(screen.getByText("Orbyn secret store · OPENAI_API_KEY")).toBeVisible();
     expect(screen.getAllByText("https://api.example.com/v1").length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "Add an account" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Native login" })).toBeVisible();
+    // OpenCode is already signed in and has no in-app sign-in card, so the empty Sign in section and dead Native login button are omitted.
+    expect(screen.queryByRole("heading", { name: "Sign in and connection" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Native login" })).toBeNull();
     expect(screen.getByRole("button", { name: "API key" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Compatible endpoint" })).toBeVisible();
 
@@ -465,5 +495,75 @@ describe("models, behavior and connections", () => {
     expect(screen.getByText(/ACP returns no stable option id, so Orbyn shows Unconfirmed even after a turn/)).toBeVisible();
     expect(screen.getByText("Effort is scoped to the current model")).toBeVisible();
     expect(screen.getByText("What this adapter does not declare")).toBeVisible();
+  });
+
+  it("ready runtime with unknown session_startable hides probe wall in diagnostics, omits failing-step flags and hides sign-in command when signed in", async () => {
+    const user = userEvent.setup();
+    const baseEngine = {
+      id: "claude", name: "Claude Code", tier: "native", support: "supported", installed: true,
+      auth: "logged_in", account: "sam@example.com", sign_in_command: "claude auth login",
+      version: "2.1.0", path: "/usr/local/bin/claude",
+    } as unknown as EngineStatus;
+    const record: ReadinessRecord = {
+      key: "claude:local", engine: "claude", host: "local", account: "sam@example.com",
+      evidence: "live", probed_at: "2026-04-01T12:00:00Z", last_good_at: "2026-04-01T12:00:00Z", generation: 1n,
+      runtime: { source: "external", version: "2.1.0", path: "/usr/local/bin/claude" },
+      first_failing_step: "session_startable",
+      actions: ["recheck"],
+      stages: [
+        { step: "runtime_installed", status: "ready" },
+        { step: "runtime_reachable", status: "ready" },
+        { step: "authenticated", status: "ready" },
+        { step: "model_available", status: "ready" },
+        { step: "session_startable", status: "unknown", detail: "No session has started yet." },
+      ],
+      role_capabilities: { follow_up: true, steer: true, stop: true, resume: true, skills: true },
+    };
+    const noop = () => {};
+    const callbacks = {
+      onRecheck: noop, onRefreshModels: noop, onSignIn: noop, onLocate: noop, onRepair: noop,
+      onCopyDiagnostics: noop, onAddProvider: noop, onOpenStates: noop, onOpenShared: noop, onRemoveAdapter: noop,
+    };
+
+    const { rerender } = render(
+      <RuntimeArea
+        engine={baseEngine}
+        record={record}
+        models={null}
+        matrix={null}
+        checking={false}
+        error={null}
+        offline={false}
+        limited={false}
+        status={{ label: "Ready", tone: "good", failing: "Able to start a session" }}
+        {...callbacks}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
+    expect(screen.queryByText(/Failing at/)).toBeNull();
+    expect(screen.getByRole("list", { name: "Readiness steps" })).not.toBeVisible();
+
+    await user.click(screen.getByText("Runtime diagnostics", { selector: "summary" }));
+    expect(screen.getByRole("list", { name: "Readiness steps" })).toBeVisible();
+    expect(screen.queryByText("First failing step")).toBeNull();
+    expect(screen.queryByText(/First failing step: Able to start a session/)).toBeNull();
+
+    // When actually signed out, Copy sign-in command appears.
+    rerender(
+      <RuntimeArea
+        engine={{ ...baseEngine, auth: "logged_out" }}
+        record={{ ...record, first_failing_step: "authenticated" }}
+        models={null}
+        matrix={null}
+        checking={false}
+        error={null}
+        offline={false}
+        limited={false}
+        status={{ label: "Sign in required", tone: "wait", failing: "Authenticated" }}
+        {...callbacks}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Copy sign-in command" })).toBeVisible();
   });
 });

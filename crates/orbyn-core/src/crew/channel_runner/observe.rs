@@ -1,4 +1,4 @@
-use orbyn_contracts::{AgUiEvent, FlowSubagents, ThreadUsage};
+use orbyn_contracts::{AgUiEvent, CrewExecutionMode, FlowSubagents, ThreadUsage};
 use serde_json::Value;
 
 use super::ChannelRunRegistry;
@@ -8,7 +8,11 @@ use crate::crew::flow::helpers::scrub_display_text;
 impl Core {
     /// Mirrors live AG-UI tool/compaction events from a channel bot's child run onto its
     /// parent thread's `DelegatedBotSummary` and SSE stream.
-    pub(crate) fn crew_channel_observe_event(&self, child_thread_id: &str, event: &AgUiEvent) {
+    pub(crate) fn crew_channel_observe_event(
+        self: &std::sync::Arc<Self>,
+        child_thread_id: &str,
+        event: &AgUiEvent,
+    ) {
         let Some((parent_thread_id, bot_id)) = self.active_channel_bot_key(child_thread_id) else {
             return;
         };
@@ -164,10 +168,13 @@ impl Core {
             }
             _ => {}
         }
+        crate::crew::stall::note_event(self, child_thread_id, event);
     }
 
     /// Mirrors context usage percentage from a channel bot's child run onto its parent thread,
-    /// and enforces per-task `turn_budget` (`TurnBudgetHit`) across engine steps.
+    /// and enforces the per-task `turn_budget` (`TurnBudgetHit`) across engine steps under a
+    /// finite launch policy. A continuous launch still counts steps and mirrors context, but
+    /// never hits or cancels for the window.
     pub(crate) fn crew_channel_observe_usage(
         &self,
         child_thread_id: &str,
@@ -193,7 +200,8 @@ impl Core {
                 let effective_turns = entry
                     .turns_used
                     .saturating_add(entry.step_count.saturating_sub(1));
-                if entry.turn_budget > 0
+                if entry.execution_policy.mode == CrewExecutionMode::Finite
+                    && entry.turn_budget > 0
                     && effective_turns > entry.turn_budget
                     && !entry.turn_budget_hit
                 {
@@ -224,7 +232,7 @@ impl Core {
     /// Mirrors approval wait/resume transitions from a channel bot's child run onto its parent
     /// thread and `BotDrainScheduler`.
     pub(crate) fn crew_channel_observe_approval(&self, child_thread_id: &str, waiting: bool) {
-        let (parent_thread_id, bot_id, changed) = {
+        let (parent_thread_id, bot_id, changed, task_id) = {
             let mut reg = self
                 .crew
                 .channel_runs
@@ -239,8 +247,18 @@ impl Core {
                 entry.parent_thread_id.clone(),
                 entry.bot_id.clone(),
                 changed,
+                waiting.then(|| entry.task_id.clone()),
             )
         };
+        // Approval wait wins: a pending episode/timer cannot ask or pause while approval is open.
+        if let Some(task_id) = task_id {
+            let mut reg = self
+                .crew
+                .channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            crate::crew::stall::clear_task(&mut reg, &task_id);
+        }
         if !changed {
             return;
         }

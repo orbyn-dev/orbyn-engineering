@@ -6,6 +6,7 @@ pub(in crate::crew::autopilot) use orbyn_crew::autopilot::blast;
 mod engine;
 mod hard;
 mod held;
+pub(in crate::crew) use held::HeldWaiting;
 pub(in crate::crew::autopilot) use orbyn_crew::autopilot::hosts;
 pub(super) mod ledger;
 pub(super) mod merge;

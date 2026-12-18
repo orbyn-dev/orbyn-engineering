@@ -188,6 +188,54 @@ fn mcp_read_lists_names_and_transport_only_and_never_echoes_values() {
 }
 
 #[test]
+fn mcp_protected_origin_is_checked_in_preview_and_write() {
+    for field in [
+        r#"http_headers = { Authorization = "Bearer secret-header" }"#,
+        r#"env_http_headers = { Authorization = "KEY" }"#,
+        r#"bearer_token_env_var = "KEY""#,
+    ] {
+        let dir = TempDir::new();
+        let path = dir.path().join("config.toml");
+        let original = format!("[mcp_servers.docs]\nurl = \"https://example.org/mcp\"\n{field}\n");
+        std::fs::write(&path, &original).unwrap();
+        let plan = codex_plan(&dir);
+        let generation = codex_view(&plan).generation.unwrap();
+        for url in [
+            "http://example.org/mcp",
+            "https://other.example/mcp",
+            "https://example.org:8443",
+        ] {
+            let change = update("docs", None, None, None, None, Some(url));
+            let error = preview(&plan, vec![change.clone()])
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(
+                error.contains("origin")
+                    && !error.contains(url)
+                    && !error.contains("secret-header")
+            );
+            assert!(
+                plan.write_with_mcp(&[], &[change], false, &generation)
+                    .is_err()
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        }
+        let same = update(
+            "docs",
+            None,
+            None,
+            None,
+            None,
+            Some("https://EXAMPLE.org:443/v2"),
+        );
+        plan.write_with_mcp(&[], &[same], false, &generation)
+            .unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains(field));
+    }
+}
+
+#[test]
 fn mcp_add_update_rename_transport_remove_preview_apply_restore_and_reset() {
     let dir = TempDir::new();
     let path = dir.path().join("config.toml");

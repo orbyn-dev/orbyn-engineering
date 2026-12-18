@@ -1,0 +1,222 @@
+use super::*;
+
+fn route() -> CompactionRoute {
+    CompactionRoute::native_auto("claude-cli")
+}
+
+fn observation(code: RecoveryCode, episode: Option<&'static str>) -> Value {
+    let route = route();
+    payload(&Observation {
+        thread: "t1",
+        run: Some("r1"),
+        generation: "session:claude:s1",
+        episode,
+        route: &route,
+        owner: owner_label_for(code, &route),
+        code,
+        compaction: u8::from(matches!(
+            code,
+            RecoveryCode::NativeCompacted
+                | RecoveryCode::NativeCompactionFailed
+                | RecoveryCode::HostCompactionFailed
+                | RecoveryCode::ManualCompactionFailed
+        )),
+    })
+}
+
+#[test]
+fn records_carry_closed_values_and_round_trip() {
+    let value = observation(RecoveryCode::NativeCompacted, Some("compaction:9"));
+    let record = parse_record(&value).unwrap();
+    assert_eq!(record.code, RecoveryCode::NativeCompacted);
+    assert_eq!(record.route_owner, CompactionOwner::NativeAuto);
+    assert_eq!(record.owner, OwnerLabel::Native);
+    assert_eq!(record.route_version, "claude-cli");
+    assert_eq!(record.generation, "session:claude:s1");
+    assert_eq!(record.episode.as_deref(), Some("compaction:9"));
+    assert!(record.after_compaction && record.compaction == 1 && record.retry == 0);
+    let manual = observation(RecoveryCode::ManualCompactionRecorded, None);
+    let manual = parse_record(&manual).unwrap();
+    assert_eq!(manual.owner, OwnerLabel::Manual);
+    assert!(!manual.after_compaction);
+    let unsupported = payload(&Observation {
+        thread: "t1",
+        run: None,
+        generation: "thread:t1",
+        episode: None,
+        route: &CompactionRoute::unsupported(),
+        owner: OwnerLabel::Unsupported,
+        code: RecoveryCode::UnsupportedRoute,
+        compaction: 0,
+    });
+    let record = parse_record(&unsupported).unwrap();
+    assert_eq!(record.owner, OwnerLabel::Unsupported);
+    assert_eq!(record.route_owner, CompactionOwner::Unsupported);
+    assert_eq!(record.generation, "thread:t1");
+}
+
+#[test]
+fn unknown_codes_and_malformed_closed_values_fail_parsing() {
+    let valid = observation(RecoveryCode::NativeCompacted, Some("compaction:9"));
+    let mut unknown = valid.clone();
+    unknown["code"] = json!("future_code");
+    assert!(parse_record(&unknown).is_none());
+    let mut bad_route = valid.clone();
+    bad_route["routeOwner"] = json!("someone_else");
+    assert!(parse_record(&bad_route).is_none());
+    let mut bad_owner = valid.clone();
+    bad_owner["owner"] = json!("robot");
+    assert!(parse_record(&bad_owner).is_none());
+    let mut bad_attempt = valid.clone();
+    bad_attempt["attempt"] = json!({"compaction": 2, "retry": 0});
+    assert!(parse_record(&bad_attempt).is_none());
+    let mut bad_retry = valid.clone();
+    bad_retry["attempt"] = json!({"compaction": 1, "retry": 1});
+    assert!(parse_record(&bad_retry).is_none());
+    let mut bad_schema = valid.clone();
+    bad_schema["schema"] = json!(2);
+    assert!(parse_record(&bad_schema).is_none());
+    let mut bad_episode = valid.clone();
+    bad_episode["episode"] = json!("not-an-episode");
+    assert!(parse_record(&bad_episode).is_none());
+}
+
+#[test]
+fn tracker_collapses_duplicate_terminal_events_for_one_episode() {
+    let mut tracker = RecoveryTracker::default();
+    let first = json!({"trigger": "auto", "afterTokens": 10});
+    assert!(!tracker.terminal(None, &first));
+    assert!(tracker.terminal(None, &first));
+    assert!(!tracker.terminal(None, &json!({"trigger": "auto", "afterTokens": 11})));
+    // A new compacting marker opens the next episode even when the payload repeats.
+    tracker.on_compacting();
+    assert!(!tracker.terminal(None, &first));
+    // A provider compaction id is the episode identity when present.
+    let mut tracker = RecoveryTracker::default();
+    assert!(!tracker.terminal(Some("comp-1"), &json!({"trigger": "auto"})));
+    assert!(tracker.terminal(Some("comp-1"), &json!({"trigger": "manual"})));
+    assert!(!tracker.terminal(Some("comp-2"), &json!({"trigger": "auto"})));
+    // An id-bearing row followed by an id-less row is not provably the same episode: not collapsed.
+    let mut tracker = RecoveryTracker::default();
+    assert!(!tracker.terminal(Some("comp-3"), &json!({"trigger": "auto"})));
+    assert!(!tracker.terminal(None, &json!({"trigger": "auto"})));
+}
+
+#[test]
+fn failure_codes_distinguish_owner_manual_and_unsupported() {
+    let native = CompactionRoute::native_auto("claude-cli");
+    let host = CompactionRoute::host_triggered("kiro-extension");
+    let generic = CompactionRoute::opencode(None);
+    assert_eq!(
+        failure_code(
+            &native,
+            &json!({"trigger": "auto", "message": "boom"}),
+            false
+        ),
+        RecoveryCode::NativeCompactionFailed
+    );
+    assert_eq!(
+        failure_code(
+            &native,
+            &json!({"trigger": "manual", "message": "boom"}),
+            true
+        ),
+        RecoveryCode::ManualCompactionFailed
+    );
+    assert_eq!(
+        failure_code(&host, &json!({"trigger": "auto", "message": "boom"}), false),
+        RecoveryCode::HostCompactionFailed
+    );
+    assert_eq!(
+        failure_code(
+            &host,
+            &json!({"trigger": "manual", "message": "boom"}),
+            true
+        ),
+        RecoveryCode::ManualCompactionFailed
+    );
+    assert_eq!(
+        failure_code(
+            &generic,
+            &json!({"trigger": "manual", "message": UNSUPPORTED_COMPACT_MESSAGE}),
+            true
+        ),
+        RecoveryCode::UnsupportedRoute
+    );
+    assert_eq!(
+        failure_code(
+            &host,
+            &json!({"trigger": "manual", "message": UNSUPPORTED_KIRO_COMPACT_MESSAGE}),
+            true
+        ),
+        RecoveryCode::UnsupportedRoute
+    );
+    // A missing trigger falls back to whether the run was an explicit manual request.
+    assert_eq!(
+        failure_code(&native, &json!({"message": "boom"}), true),
+        RecoveryCode::ManualCompactionFailed
+    );
+    assert_eq!(
+        failure_code(&host, &json!({"message": "boom"}), false),
+        RecoveryCode::HostCompactionFailed
+    );
+}
+
+#[test]
+fn failure_codes_round_trip_with_their_owner_labels() {
+    for (route, code, owner) in [
+        (
+            CompactionRoute::host_triggered("kiro-extension"),
+            RecoveryCode::HostCompactionFailed,
+            OwnerLabel::Host,
+        ),
+        (
+            CompactionRoute::native_auto("claude-cli"),
+            RecoveryCode::ManualCompactionFailed,
+            OwnerLabel::Manual,
+        ),
+    ] {
+        let value = payload(&Observation {
+            thread: "t1",
+            run: Some("r1"),
+            generation: "session:claude:s1",
+            episode: Some("compaction:7"),
+            route: &route,
+            owner: owner_label_for(code, &route),
+            code,
+            compaction: 1,
+        });
+        let record = parse_record(&value).unwrap();
+        assert_eq!(record.code, code);
+        assert_eq!(record.owner, owner);
+        assert_eq!(record.route_owner, route.owner);
+        assert!(!record.after_compaction);
+        assert_eq!((record.compaction, record.retry), (1, 0));
+        assert_eq!(record.code.as_str(), code.as_str());
+    }
+}
+
+#[test]
+fn generation_key_includes_engine_and_escapes_components() {
+    assert_eq!(
+        generation_for("claude", "t1", Some("s1"), Some("r1")),
+        "session:claude:s1"
+    );
+    assert_ne!(
+        generation_for("claude", "t1", Some("s1"), Some("r1")),
+        generation_for("codex", "t1", Some("s1"), Some("r1")),
+        "the same session id under another engine is another generation"
+    );
+    assert_eq!(
+        generation_for("claude", "t1", None, Some("r1")),
+        "fresh:claude:r1"
+    );
+    assert_eq!(
+        generation_for("claude", "t1", None, None),
+        "thread:claude:t1"
+    );
+    assert_eq!(
+        generation_for("eng:1", "t:1", Some("a:b%c"), None),
+        "session:eng%3A1:a%3Ab%25c"
+    );
+}
