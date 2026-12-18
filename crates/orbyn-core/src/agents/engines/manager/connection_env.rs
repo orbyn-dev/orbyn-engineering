@@ -86,6 +86,11 @@ impl EngineManager {
             bundled_engine.id.clone_from(&engine.id);
             bundled_engine.name.clone_from(&engine.name);
             *engine = bundled_engine;
+            let not_dsh_path = |(k, _): &(String, String)| {
+                !k.eq_ignore_ascii_case("DSH_HOME") && !k.eq_ignore_ascii_case("DSH_AGENTS_HOME")
+            };
+            launch_env.retain(not_dsh_path);
+            extra_secrets.retain(not_dsh_path);
             crate::agents::agent_access::merge_env(launch_env, launch.env.clone());
         }
         if engine.id == "deepseek"

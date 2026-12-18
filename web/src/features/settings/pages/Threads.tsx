@@ -1,9 +1,8 @@
 import { settingsLabel } from "../settingsSearch";
 import { useState } from "react";
-import { api, listTextGenerators } from "../api";
+import { api } from "../api";
 import type { ServerSettings } from "../../../api/types";
 import type { SnoozePreset } from "../../../generated/SnoozePreset";
-import type { TextGeneratorEngine } from "../../../generated/TextGeneratorEngine";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
 import { ErrorState, Loading } from "../../../product/ui/states";
@@ -25,17 +24,6 @@ const AFTER_DAYS: { value: number | null; label: string }[] = [
 
 const MAX_PRESETS = 8;
 const MAX_MINUTES = 30 * 24 * 60;
-
-/** Automatic first, then every model the enabled engines list once, by id. The service's order is kept. */
-function titleModelChoices(engines: TextGeneratorEngine[]): { value: string; label: string }[] {
-  const models = new Map<string, string>();
-  for (const engine of engines) {
-    for (const model of engine.models) {
-      if (!models.has(model.id)) models.set(model.id, model.label);
-    }
-  }
-  return [{ value: "", label: "Automatic" }, ...[...models].map(([value, label]) => ({ value, label }))];
-}
 
 /** The choices a thread's Snooze menu offers, in this order. */
 const lengthText = (minutes: number) =>
@@ -80,11 +68,6 @@ function SnoozePresets({ presets, save }: { presets: SnoozePreset[]; save(next: 
 
 export function ThreadsSection() {
   const scope = useSettingsScope();
-  // The model list follows the same scope the Text generators group reads, and this row's choice saves through PreferenceGroups.
-  const selection = scope?.query.selection;
-  const project = scope?.active && selection?.kind === "checkout" ? selection.project_id : null;
-  const models = useAsync(`threads-title-model:${project ?? "global"}`, (signal) => listTextGenerators(project, signal), { keep: true });
-  const titleModelOptions = models.status === "ready" ? titleModelChoices(models.data.engines) : titleModelChoices([]);
   const settings = useAsync("server-settings", (signal) => api.settings(signal), { keep: true });
   const [error, setError] = useState<string | null>(null);
   const folders = useUi((state) => state.projectFolders);
@@ -132,9 +115,6 @@ export function ThreadsSection() {
           description: "Resume threads the update interrupted" },
         { key: "project_title_instructions", title: settingsLabel("threads-title-instructions"),
           description: "How a thread’s name is written", multiline: true },
-      ] }]} />
-      <PreferenceGroups groups={[{ title: "", rows: [
-        { key: "text_generation_model", title: settingsLabel("threads-title-model"), options: titleModelOptions },
       ] }]} />
       <TextGenerators />
       <fieldset className="preference-control" disabled={Boolean(projectScoped)}>

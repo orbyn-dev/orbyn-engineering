@@ -44,12 +44,12 @@ export function ToolVersions({ onBack, initialOpenSteps = [] }: { onBack(): void
       ) : null}
       {checking ? <p className="dev-note" role="status">{waited ? <Loader2 size={14} strokeWidth={1.5} className="spin" aria-hidden /> : null} Checking…</p> : null}
       {planned ? (
-        <p className="dev-planned-line" role="status"><span>Tool versions are not available on this service yet. Orbyn shows the versions it finds once the service has a check; it never downloads or installs a toolchain.</span></p>
+        <p className="dev-planned-line" role="status"><span>Tool versions aren’t available on this service yet.</span></p>
       ) : null}
       {versions?.offline ? <p className="dev-setup-message" role="status">Could not check for updates. You are offline, so these are the versions found on this computer.</p> : null}
       {versions && !versions.offline && compared && versions.tools.some((tool) => tool.state === "update") ? (
         <p className="dev-setup-message" role="status">
-          {`The installed version of ${versions.tools.filter((tool) => tool.state === "update").map((tool) => plain(tool.name, 80)).join(", ")} is older than the version Orbyn was tested with. Devices still start; some screens may look different.`}
+          {`${versions.tools.filter((tool) => tool.state === "update").map((tool) => plain(tool.name, 80)).join(", ")} is older than tested. Update with the vendor’s installer, then re-check.`}
         </p>
       ) : null}
       {versions ? (

@@ -34,6 +34,9 @@ const setApp = async (extra: AppUpdate = {}, status: { checked_at?: string } = {
   await useWorkspace.getState().refreshUpdates();
 };
 const downloads = () => wireWrites().filter((call) => call.path === "/api/updates/app/download");
+const openDiagnostics = async (user = userEvent.setup()) => {
+  await user.click(screen.getByRole("button", { name: "Diagnostics & processes" }));
+};
 
 beforeEach(async () => {
   mock = installMockFetch();
@@ -48,6 +51,7 @@ it("s-x-maint-diagnostics: shows the service facts and lists recent problems fro
     { at: hour(30), level: "ERROR", target: "t", message: "Too old to list." }] });
   const user = userEvent.setup();
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   const card = await screen.findByRole("group", { name: "Service" });
   expect(within(card).getByText("Running · 0.42.1")).toBeVisible();
   expect(within(card).getByText("2 threads running")).toBeVisible();
@@ -63,6 +67,7 @@ it("s-x-maint-diagnostics: shows the service facts and lists recent problems fro
 it("s-x-maint-diag-states: says there are no problems instead of showing an empty list", async () => {
   mock.patchDiagnostics({ events: [] });
   render(<MaintenanceSection />);
+  await openDiagnostics();
   expect(await screen.findByText("Nothing went wrong in the last 24 hours.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Show" })).toBeNull();
 });
@@ -70,6 +75,7 @@ it("s-x-maint-diag-states: says there are no problems instead of showing an empt
 it("s-x-maint-diag-states: says so when the service can't be asked", async () => {
   mock.fail("/api/diagnostics", 1, 500, "internal", internal);
   render(<MaintenanceSection />);
+  await openDiagnostics();
   expect(await screen.findByText("Can’t reach the Orbyn service, so there is nothing to show.")).toBeVisible();
 });
 
@@ -107,6 +113,7 @@ it("shows the download with its percentage and no button, then Restart to update
 it("s-x-maint-repair-confirm: asks before repairing the database, with Cancel focused", async () => {
   const user = userEvent.setup();
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   await user.click(await screen.findByRole("button", { name: "Repair database" }));
   const ask = await screen.findByRole("dialog", { name: "Repair the database?" });
   expect(within(ask).getByText("Orbyn will check and repair its local database. Threads aren’t deleted.")).toBeVisible();
@@ -120,6 +127,7 @@ it("s-x-maint-stop-confirm, s-x-maint-processes-empty: lists running processes w
   mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700)] });
   const user = userEvent.setup();
   const { unmount } = render(<MaintenanceSection />);
+  await openDiagnostics(user);
   expect(await screen.findByText("Running 1h")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Stop orbynd" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Stop claude" }));
@@ -132,12 +140,14 @@ it("s-x-maint-stop-confirm, s-x-maint-processes-empty: lists running processes w
   unmount();
   mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000)] });
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   expect(await screen.findByText("Nothing is running long.")).toBeVisible();
 });
 
 it("lists only processes that have run over 2 s, and says nothing is running long otherwise", async () => {
   mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 5), proc(8, "git", 1), proc(9, "sh", 2)] });
   render(<MaintenanceSection />);
+  await openDiagnostics();
   expect(await screen.findByRole("button", { name: "Stop claude" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Stop git" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Stop sh" })).toBeNull();
@@ -149,6 +159,7 @@ it("pauses then resumes a process, before Stop and with its own start time", asy
   mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700, { started })] });
   const user = userEvent.setup();
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   const pause = await screen.findByRole("button", { name: "Pause claude" });
   expect(screen.getByText("Running 1h")).toBeVisible();
   expect(within(pause.closest(".setting-line") as HTMLElement).getAllByRole("button").map((button) => button.textContent)).toEqual(["Pause", "Stop"]);
@@ -176,6 +187,7 @@ it.each([404, 409])("says the process has ended when pause answers %i, and reads
   mock.fail("/api/diagnostics/processes/7/pause", 1, status, status === 404 ? "not_found" : "stale", "The process is gone.");
   const user = userEvent.setup();
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   const pause = await screen.findByRole("button", { name: "Pause claude" });
   mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000)] });
   await user.click(pause);
@@ -188,6 +200,7 @@ it("shows the service's own reason when a pause is refused", async () => {
   mock.fail("/api/diagnostics/processes/7/pause", 1, 500, "internal", "The process did not pause.");
   const user = userEvent.setup();
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   await user.click(await screen.findByRole("button", { name: "Pause claude" }));
   expect(await screen.findByText("Couldn’t pause it. The process did not pause.")).toBeVisible();
 });
@@ -197,6 +210,7 @@ it("says a resume has ended too", async () => {
   mock.fail("/api/diagnostics/processes/7/resume", 1, 404, "not_found", "The process is gone.");
   const user = userEvent.setup();
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   await user.click(await screen.findByRole("button", { name: "Resume claude" }));
   expect(await screen.findByText("Couldn’t resume it. That process has ended.")).toBeVisible();
 });
@@ -205,6 +219,7 @@ it("draws no Pause or Resume button on Windows", async () => {
   mock.patchInfo({ platform: "windows" });
   mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700), proc(8, "node", 100, { paused_seconds: 30 })] });
   render(<MaintenanceSection />);
+  await openDiagnostics();
   await screen.findByRole("group", { name: "Service" });
   expect(await screen.findByRole("button", { name: "Stop claude" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Pause claude" })).toBeNull();
@@ -221,6 +236,7 @@ it("keeps recent requests closed by default, then lists their duration, time and
   ] });
   const user = userEvent.setup();
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   await screen.findByRole("group", { name: "Service" });
   expect(screen.queryByRole("table", { name: "Recent requests" })).toBeNull();
   expect(screen.queryByText("No requests yet.")).toBeNull();
@@ -243,6 +259,7 @@ it("says there are no recent requests and leaves out the count", async () => {
   mock.setRecentRequests({ requests: [] });
   const user = userEvent.setup();
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   await screen.findByRole("group", { name: "Service" });
   await user.click(screen.getByRole("button", { name: "Show recent requests" }));
   expect(await screen.findByText("No requests yet.")).toBeVisible();
@@ -257,6 +274,7 @@ it("says recent requests couldn’t be read, and Try again reads them", async ()
   mock.fail("/api/diagnostics/trace", 1, 500, "internal", internal);
   const user = userEvent.setup();
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   await screen.findByRole("group", { name: "Service" });
   await user.click(screen.getByRole("button", { name: "Show recent requests" }));
   const banner = await screen.findByRole("alert");
@@ -485,6 +503,7 @@ it("s-x-maint-updates: App updates reads Version with Check for updates, then th
   // The nightly track is dimmed and unavailable: clicking it changes nothing.
   expect(within(tracks).getByRole("radio", { name: /Nightly/ })).toHaveAttribute("aria-disabled", "true");
   expect(screen.queryByText("This build has no update channel.")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Semantic Code (sem)" }));
   const semGroup = screen.getByRole("heading", { name: "Semantic Code" }).closest("section");
   const updatesGroup = screen.getByRole("heading", { name: "App updates" }).closest("section");
   expect(semGroup).not.toBeNull();

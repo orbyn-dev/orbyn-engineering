@@ -219,9 +219,16 @@ impl EngineManager {
     /// A built-in, custom or known engine: anything that is not an instance. Custom
     /// comes before known, so a person's own launch of an agent wins.
     fn base_driver(&self, id: &str) -> Result<Option<Arc<dyn EngineDriver>>> {
+        if let Some(driver) = self.registered_driver(id) {
+            return Ok(Some(driver));
+        }
         // A saved executable override builds the driver with that program, ahead of the
         // cached default driver, so status, probes and runs all see the chosen executable.
-        if let Some(program) = self.executable_override_for(id, id)? {
+        let program = self.executable_override_for(id, id)?;
+        if let Some(driver) = self.resolve_factory_base(id, program.as_deref())? {
+            return Ok(Some(driver));
+        }
+        if let Some(program) = program {
             if let Some(driver) = self.native_driver_with_program(id, &program) {
                 return Ok(Some(driver));
             }
@@ -261,6 +268,9 @@ impl EngineManager {
         &self,
         instance: &ProviderInstance,
     ) -> Result<Arc<dyn EngineDriver>> {
+        if let Some(driver) = self.resolve_factory_instance(instance)? {
+            return Ok(driver);
+        }
         // The connection's non-secret environment and bound keychain secrets, released only
         // while its endpoint binding matches. Native Claude and Codex attach these to their
         // CLI process; ACP connections get them in their launch environment.
@@ -509,9 +519,12 @@ impl EngineManager {
         &self,
         mut is_installed: impl FnMut(&KnownEngine) -> bool,
     ) -> Result<Vec<Arc<dyn EngineDriver>>> {
-        let mut drivers: Vec<Arc<dyn EngineDriver>> = Vec::new();
+        let mut drivers = self.active_factory_drivers()?;
         for driver in lock(&self.drivers).clone() {
             let id = driver.descriptor().id;
+            if drivers.iter().any(|d| d.descriptor().id == id) {
+                continue;
+            }
             // Rebuild a cached driver whose connection has a saved executable override so
             // status, probes and model lists follow the chosen program.
             if let Some(program) = self.executable_override_for(&id, &id)? {

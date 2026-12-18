@@ -76,7 +76,7 @@ describe("the item", () => {
     render(<TerminalAttention threadId="t1" onOpen={() => undefined} />);
     expect(screen.getByText("3 terminals are waiting for you.")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /^Open terminal/ })).toHaveLength(3);
-    expect(screen.getByText("Each terminal is answered on its own. Orbyn does not answer several at once.")).toBeInTheDocument();
+    expect(screen.getByText("Answer one terminal at a time.")).toBeInTheDocument();
   });
   it("shows only its own thread", () => {
     act(() => useAttention.getState().receive(at(1, waiting(), "other")));

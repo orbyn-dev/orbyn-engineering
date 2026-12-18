@@ -7,7 +7,7 @@ import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
 import { navigate, useRoute } from "../../product/state/route";
-import { ArrowLeft, ArrowUpRight, ChevronRight, Folder, Info, MessageSquare, Plug, Search, SlidersHorizontal, User, Users, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronRight, Folder, MessageSquare, Plug, Search, SlidersHorizontal, User, Users, X, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { SettingsCrumbs } from "./SettingsCrumbs";
@@ -385,7 +385,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
       <div className="settings-main">
         {/* The page owns the only h1; its sections start at h2. */}
         <h1 className="sr-only" tabIndex={-1} data-page-title>{open ? SUBPAGES[open].label : labels[current]}</h1>
-        <SettingsCrumbs section={current} label={labels[current]} sub={open} narrow={narrow} labelOf={(entry) => labels[entry]} />
+        {open ? <SettingsCrumbs section={current} label={labels[current]} sub={open} narrow={narrow} labelOf={(entry) => labels[entry]} /> : null}
         <header className="settings-head">
           <span className="settings-title" aria-hidden>{open ? SUBPAGES[open].label : labels[current]}</span>
         </header>
@@ -407,8 +407,6 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
               </div>
             ) : null}
             {SCOPE_LINE_SECTIONS.has(current) ? <ScopeSentence /> : null}
-            {current === "general" ? <p className="settings-scope"><Info size={13} aria-hidden />{shell.data?.attached ? "Desktop app · applies to this computer" : "Applies to this computer"}</p> : null}
-            {current === "maintenance" ? <p className="settings-scope"><Info size={13} aria-hidden />Applies to this computer</p> : null}
             <SettingRowIds.Provider value={(title) => settingSearchId(current, title)}>
               <SettingsSubPageContext.Provider value={open}><View key={current} /></SettingsSubPageContext.Provider>
             </SettingRowIds.Provider>

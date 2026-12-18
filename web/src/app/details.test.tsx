@@ -567,7 +567,6 @@ describe("Updates no-channel truth (packaged R31/R32)", () => {
       expect(within(tracks).getByRole("radio", { name: /^Stable/ })).toHaveAttribute("aria-disabled", "true");
       expect(within(tracks).getByRole("radio", { name: /Nightly/ })).toHaveAttribute("aria-disabled", "true");
       expect(screen.getByRole("switch", { name: "Background checks" })).toBeDisabled();
-      expect(screen.getByText("On; with no update channel no check runs and no update is offered.")).toBeVisible();
       // The R31 API shape really is the legacy one; the UI treats its exact error as no-channel.
       expect(mock.updates.app.unconfigured).toBe(false);
       expect(mock.updates.error).toBe("This build has no update channel.");

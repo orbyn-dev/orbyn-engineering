@@ -19,11 +19,18 @@ struct Served {
 }
 
 async fn serve() -> Served {
+    serve_with(None).await
+}
+
+async fn serve_with(kernel_reads: Option<Vec<String>>) -> Served {
     let folder = TempDir::new("orbynd-crew-maintenance");
     let dir = folder.path().to_owned();
     let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
     config.crew_preview = true;
     config.crew_confine_workers = false;
+    if let Some(reads) = kernel_reads {
+        config.kernel_reads = reads;
+    }
     let core = Arc::new(Core::open(config).unwrap());
     let app = router(AppState {
         core: core.clone(),
@@ -160,4 +167,45 @@ async fn maintenance_http_trust_person_gate_and_watcher_toggle() {
     assert_eq!(toggled["watcherEnabled"], json!(false));
     assert!(toggled["verifiedRevision"].is_null());
     assert!(toggled["evidenceUri"].is_null());
+}
+
+#[tokio::test]
+async fn maintenance_http_kernel_read_matches_legacy_and_refuses_untrusted() {
+    let kernel = serve_with(Some(vec!["crew.maintenance.read.v1".into()])).await;
+    let legacy = serve_with(Some(vec![])).await;
+    let payload = json!({
+        "featureKey": "checkout",
+        "title": "Checkout Flow",
+        "boundPaths": ["src/checkout"],
+        "boundCheckIds": ["checkout-test"]
+    });
+    let mut bodies = Vec::new();
+    for (served, name) in [(&kernel, "MaintKernelHttp"), (&legacy, "MaintLegacyHttp")] {
+        let project = fixtures::project(&served.core, &served.dir.to_string_lossy(), name, false);
+        let base = format!("/api/crew/projects/{}/maintenance", project.id);
+        assert_eq!(served.call("GET", &base, true, None).await.0, 403);
+        served
+            .core
+            .store
+            .trust_project(&project.id, "test")
+            .unwrap();
+        let (st, _) = served
+            .call(
+                "POST",
+                &format!("{base}/features"),
+                true,
+                Some(payload.clone()),
+            )
+            .await;
+        assert_eq!(st, 201);
+        let (status, mut body) = served.call("GET", &base, false, None).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["projectId"], json!(project.id));
+        body["projectId"] = json!("<pid>");
+        for key in ["id", "projectId", "createdAt", "updatedAt"] {
+            body["features"][0][key] = json!("<norm>");
+        }
+        bodies.push(body);
+    }
+    assert_eq!(bodies[0], bodies[1]);
 }

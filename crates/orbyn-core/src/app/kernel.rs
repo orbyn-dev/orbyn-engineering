@@ -18,7 +18,8 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
     }
     build_with(|builder| {
         crate::crew::briefing::kernel::register_kernel(builder)?;
-        crate::conversation::plan_kernel::register_kernel(builder)
+        crate::conversation::plan_kernel::register_kernel(builder)?;
+        crate::crew::maintenance::kernel::register_kernel(builder)
     })
 }
 
@@ -101,6 +102,7 @@ mod tests {
     use crate::app::CoreConfig;
     use crate::conversation::plan_kernel::PlanQuery;
     use crate::crew::briefing::kernel::BriefingQuery;
+    use crate::crew::maintenance::kernel::MaintenanceQuery;
     use crate::plugins::kernel::{AvailabilityState, Outcome};
 
     fn test_selection() -> Vec<String> {
@@ -113,13 +115,17 @@ mod tests {
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
         let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 2);
+        assert_eq!(registry.plugins().len(), 3);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible
         );
         assert_eq!(
             registry.read_availability::<PlanQuery>().state,
+            AvailabilityState::Eligible
+        );
+        assert_eq!(
+            registry.read_availability::<MaintenanceQuery>().state,
             AvailabilityState::Eligible
         );
     }
