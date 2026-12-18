@@ -57,7 +57,7 @@ before(async () => {
   writeFileSync(join(build, "library", "REVISION"), "test\n");
   mkdirSync(join(build, "deepseek"), { recursive: true });
   writeFileSync(join(build, "deepseek", "runtime.json"), "{}\n");
-  archive = packCli({ target, binaries, build, out: join(root, "release") });
+  archive = await packCli({ target, binaries, build, out: join(root, "release") });
   serveDir = dirname(archive);
 
   server = createServer((request, response) => {

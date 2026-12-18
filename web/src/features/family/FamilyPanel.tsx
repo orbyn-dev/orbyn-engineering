@@ -29,8 +29,7 @@ export function FamilyPanel({ thread }: { thread: Thread }) {
   if (read.status === "error") {
     return (
       <div className="fam-panel fam-note" role="alert">
-        <b>Can’t load linked threads</b>
-        <span>The thread is fine. Nothing is changed. Retry asks again.</span>
+        <b>Couldn’t load linked threads.</b>
         <NativeButton variant="secondary" size="sm" icon={<RefreshCw size={13} aria-hidden />} onClick={read.reload}>
           Retry
         </NativeButton>

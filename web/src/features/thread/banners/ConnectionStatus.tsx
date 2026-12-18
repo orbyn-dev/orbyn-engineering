@@ -47,12 +47,10 @@ export function ServiceDownBanner() {
     <div className="conn-banner" data-tone="err" role="status">
       <CircleAlert size={13} aria-hidden />
       <div>
-        <b>Can’t reach the Orbyn service on this Mac.</b>{" "}
-        <span className="conn-banner-detail">Threads, files and the terminal are paused.</span>
-        {menu ? <div className="conn-banner-detail">To restart the service, use the app’s menu: Orbyn › Restart service.</div> : null}
+        {menu ? "Can’t reach Orbyn. Restart via Orbyn › Restart service." : "Can’t reach Orbyn."}
       </div>
       <div className="conn-banner-end">
-        <Button small tone="primary" onClick={checkConnectionNow}>Check again</Button>
+        <Button small tone="primary" onClick={checkConnectionNow}>Retry</Button>
       </div>
     </div>
   );

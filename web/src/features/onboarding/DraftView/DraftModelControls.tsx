@@ -34,9 +34,10 @@ export function DraftModelControls({
   const models = useEngineModels(engine);
   const resolved = resolveModel(models, model);
   const modes = offeredModes(engines.find((entry) => entry.id === engine) ?? null);
-  const traits = useTraitsMenu({ model: resolved, effort, extras, access, modes, onEffort, onOption, onAccess });
-  const openAt = useRef(traits.openAt);
-  openAt.current = traits.openAt;
+  const effortTraits = useTraitsMenu({ model: resolved, effort, extras, access: null, modes, onEffort, onOption, onAccess });
+  const accessTraits = useTraitsMenu({ model: null, effort: null, extras: {}, access, modes, onEffort, onOption, onAccess });
+  const openAt = useRef(accessTraits.openAt);
+  openAt.current = accessTraits.openAt;
   useEffect(() => {
     register(() => (element: HTMLElement) => openAt.current(element, true));
   }, [register]);
@@ -51,10 +52,11 @@ export function DraftModelControls({
         model={resolved}
         effort={effort}
         extras={extras}
-        access={access}
-        onOpen={(element) => traits.openAt(element, false)}
+        access={null}
+        onOpen={(element) => effortTraits.openAt(element, false)}
       />
-      {traits.menu}
+      {effortTraits.menu}
+      {accessTraits.menu}
     </>
   );
 }

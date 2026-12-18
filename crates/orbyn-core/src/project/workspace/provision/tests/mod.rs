@@ -33,7 +33,11 @@ fn bundle(dir: &TempDir) -> PathBuf {
             ("AGENTS.md", None, "# Library\n"),
             ("LICENSE", None, "MIT\n"),
             (".gitignore", None, "/repo/\n"),
-            ("skills/catalog.json", None, r#"{"skills":[]}"#),
+            (
+                "skills/catalog.json",
+                None,
+                r#"{"skills":[{"name":"one","category":"Engineering practice"}]}"#,
+            ),
             ("skills/one/SKILL.md", None, "---\nname: one\n---\n"),
             (".claude/skills/one", Some("../../skills/one"), ""),
         ],

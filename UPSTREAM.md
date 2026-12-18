@@ -122,13 +122,28 @@ Each keeps its own login and license.
   `deepseek/dsh-home`, isolated from any `~/.dsh`. Never pull a moving branch at app
   startup. The source archive and lockfile checksums are re-verified with
   `node scripts/deepseek/verify-pin.mjs --source <clone>`.
+  **Consumer dependency lock.** The runtime's external npm graph (the transitive
+  dependencies of the packed local packages, not just the upstream lockfile) is pinned by
+  committed per-OS lockfiles in scripts/deepseek/locks/README.md: consumer-darwin.yaml.gz
+  for macOS arm64/x64 and consumer-win32.yaml.gz for Windows x64/arm64, with the
+  decompressed sha256 expected for each of the four build targets in
+  scripts/deepseek-pin.json (consumerLocks). External package integrities stay pinned;
+  integrities for the local file:../pack-* tarballs are stripped because those tarballs
+  carry host-specific generated type maps (pruned before staging), and local packages are
+  verified by the runtime manifest instead. The build checks the committed lock against the
+  pin before packing, copies it into the consumer and runs
+  `pnpm install --frozen-lockfile`; a missing, unnormalised or mismatched lock fails the build,
+  and a registry publish cannot change the runtime without a reviewed lock refresh. Refresh
+  with `--update-consumer-lock` on macOS and Windows (see the locks README); verify with
+  `node scripts/deepseek/consumer/lock.mjs --check` (also run by `verify-pin.mjs`).
   **Build and stage.** On a host of the target platform with Node 26.13.1, pnpm 11.28.5
   and network access for the consumer install:
   `node scripts/deepseek/build-runtime.mjs --source-repo <clone at the pin> --out build/deepseek-runtime/<target> --node <node> --node-license <node LICENSE> --pnpm <pnpm> --archive <tgz>`.
   It runs `pnpm install --frozen-lockfile`, `pnpm run build:official`, validates
   `pnpm dsh --profile acp` from the built checkout, packs the dsh and vendor release
-  families, installs the local closure into a throwaway consumer with pnpm's hoisted
-  linker, prunes type maps/sources/docs from `app/node_modules`, stages the bundled Node
+  families, installs the local closure into a throwaway consumer from the committed consumer
+  lock with `--frozen-lockfile` and pnpm's hoisted linker, prunes type maps/sources/docs from
+  `app/node_modules`, stages the bundled Node
   executable and notices, writes `runtime-packages.json` (the installed package/license
   inventory, the source of the runtime SBOM), `runtime.json` and `runtime.files.sha256`, then runs the
   packaged entry by absolute path in a clean environment. `prepare-bundle.mjs` reads

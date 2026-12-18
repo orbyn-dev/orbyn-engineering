@@ -10,7 +10,7 @@ import { emptyLog } from "../../../../../product/timeline/projection";
 import { useConnection } from "../../../../../product/state/connection";
 import { useThreadLogs } from "../../../../../product/state/threadLogs";
 import { useUi } from "../../../../../product/state/ui";
-import { ContextUsageStrip } from "../../../composer/view/ContextUsageStrip";
+import { ContextMeter } from "../../../composer/view/ComposerExtras";
 import { ChiefPlanDock } from "../../todos/ChiefPlanDock";
 import { WorkerStats } from "../../direct/WorkerStats";
 import { SessionPanel } from "../SessionPanel";
@@ -101,9 +101,13 @@ describe("Synthetic-exact source session fixture (#3574)", () => {
     const chiefPage = mock.handle("GET", "/api/usage/sessions?thread=t-done").body as UsageSessionPage;
     vi.spyOn(clientApi, "usageSessions").mockResolvedValue(chiefPage);
     useThreadLogs.setState({ logs: { "t-done": { ...emptyLog, usage: { total_tokens: 43_520, context_window: 128_000 } } } });
-    render(<ContextUsageStrip threadId="t-done" />);
-    expect(await screen.findByText("Session 8,049,685 tokens · 85.87% cache hit · ~65 tok/s · 6 turns · 141 steps")).toBeVisible();
-    expect(screen.getByRole("button", { name: /context 34% used, session 8,049,685 tokens/ })).toHaveTextContent("Context 34%");
+    const user = userEvent.setup();
+    render(<ContextMeter threadId="t-done" disabled={false} />);
+    const trigger = await screen.findByRole("button", { name: /Context 34% used, 43.5k of 128k tokens/ });
+    expect(trigger).toHaveAttribute("data-context-trigger");
+    await user.click(trigger);
+    expect(await screen.findByText("43,520 / 128,000 tokens")).toBeVisible();
+    expect(await screen.findByText("8,049,685 tokens · 85.87% cache hit · ~65 tok/s · 6 turns · 141 steps")).toBeVisible();
 
     // The worker pane reports the exact turn count; the session view never reports a step total,
     // so steps stay Unknown there while the exact 97 sits in the two-pane usage row.
@@ -117,7 +121,8 @@ describe("Synthetic-exact source session fixture (#3574)", () => {
     render(<SessionPanel thread={thread} goal={null} />);
     expect(await screen.findByRole("region", { name: "Workers" })).toBeInTheDocument();
     const sections = screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"));
-    expect(sections.slice(0, 4)).toEqual(["Environment", "Workers", "Shared tasks", "Background jobs"]);
+    expect(sections.slice(0, 3)).toEqual(["Workers", "Shared tasks", "Background jobs"]);
+    expect(sections).toContain("Environment");
     const workers = screen.getByRole("region", { name: "Workers" });
     expect(within(workers).getByText("3")).toBeInTheDocument();
     const tasks = screen.getByRole("region", { name: "Shared tasks" });

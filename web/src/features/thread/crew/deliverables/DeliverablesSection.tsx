@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { SessionDeliverable } from "../../../../generated/SessionDeliverable";
 import { BotFace } from "../../../crew";
 import { botFaceRoleOf } from "../botMapping";
-import { DELIVERABLE_GUARANTEE, deliverableOutlineOf } from "./deliverablesModel";
+import { deliverableOutlineOf } from "./deliverablesModel";
 import { useDeliverableActions } from "./useDeliverableActions";
 import "./deliverables.css";
 
@@ -25,7 +25,7 @@ export function DeliverablesSection({
   if (!outline.known) {
     return (
       <p className="crew-dl-note">
-        <b>Unavailable ·</b> this session view did not report deliverables (older service payload). No selected final files are claimed. Presenting and removal become available when the service reports the deliverables field.
+        <b>Unavailable.</b> Deliverables were not reported by this service version.
       </p>
     );
   }
@@ -33,7 +33,7 @@ export function DeliverablesSection({
     <>
       {outline.rows.length === 0 ? (
         <p className="crew-dl-note">
-          <b>No selected final files yet.</b> Present a changed file from a task's detail to list it here; only selected final files appear, never every touched file.
+          <b>Selected output files</b> — none yet. Present a changed file from a task to list it here.
         </p>
       ) : (
         <ul className="crew-dl-list" aria-label="Deliverables">
@@ -78,11 +78,6 @@ export function DeliverablesSection({
             })}
         </ul>
       )}
-      <div className="crew-dl-guarantee">
-        <b>What a deliverable guarantees</b>
-        <p>{DELIVERABLE_GUARANTEE}</p>
-      </div>
-      <p className="crew-dl-note">Only selected final files are listed; the Chief does not present every touched file.</p>
     </>
   );
 }

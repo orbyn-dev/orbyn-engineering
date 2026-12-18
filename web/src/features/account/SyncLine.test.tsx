@@ -42,7 +42,7 @@ describe("an ask to connect settings that nobody took", () => {
     mock.reset("account");
     requestConnect();
     render(<AccountSection />);
-    await screen.findByText("Use an account to sync your settings");
+    await screen.findByText("Sign in to sync settings");
     await waitFor(() => expect(takeConnectRequest()).toBe(false));
   });
 

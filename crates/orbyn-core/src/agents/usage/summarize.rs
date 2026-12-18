@@ -673,9 +673,7 @@ pub(super) fn summarize_entries_with(
         );
     }
     if unknown_tokens > 0 {
-        coverage.push(format!(
-            "{unknown_tokens} tokens reported without a token-type split are counted in totals but not as input and cannot be priced from a rate card."
-        ));
+        coverage.push(format!("{unknown_tokens} tokens reported without a token-type split are counted in totals but not as input and cannot be priced from a rate card."));
     }
     EngineUsage {
         engine: engine.to_owned(),
@@ -697,6 +695,7 @@ pub(super) fn summarize_entries_with(
         contributions: Vec::new(),
         coverage,
         billed_cents: None,
+        billed_read: None,
     }
 }
 

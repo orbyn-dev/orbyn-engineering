@@ -41,7 +41,7 @@ it("eng2-run-gate: uses a worker's exact report, separates checks from approval 
   expect(gateReads()).toEqual([path]);
   expect(panel).toHaveTextContent("Checks blocked");
   expect(within(panel).getByRole("article", { name: "Review Certificate" })).toBeVisible();
-  expect(panel).toHaveTextContent("Human approval and permission to merge are separate");
+  expect(panel).toHaveTextContent("Automated checks only.");
   expect(screen.queryByRole("button", { name: /commit|approve|cancel review/i })).toBeNull();
   expect(screen.getByRole("region", { name: "Task gate" })).toHaveTextContent("Checks blocked");
   api.fail(path, 1, 503, "unavailable", "Temporarily unavailable");

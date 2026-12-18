@@ -457,19 +457,35 @@ impl Core {
             tracing::warn!(%error, task = %task.id, "could not write a held background task's result");
         }
     }
-
-    /// Queues a notice for a crew's lead thread. A background run's lead runs no engine, so the notice is refused there instead of
-    /// starting one; every path that writes to a lead's queue goes through here or checks `crew_background_lead` first.
+    /// Protected person-retry notice: observation never compares or counts it as redundant.
+    #[cfg(test)]
     pub(in crate::crew) fn enqueue_for_lead(&self, lead_thread_id: &str, text: &str) -> Result<()> {
+        self.enqueue_for_lead_wake(
+            lead_thread_id,
+            text,
+            crate::crew::channel_runner::wake_observation::WakeEdge::PersonRetry {
+                task: String::new(),
+            },
+        )
+    }
+    /// Queues a notice for a crew's lead thread with its observation edge. A background run's lead runs no engine, so the notice is refused there instead of
+    /// starting one; every path that writes to a lead's queue goes through here or checks `crew_background_lead` first.
+    pub(in crate::crew) fn enqueue_for_lead_wake(
+        &self,
+        lead_thread_id: &str,
+        text: &str,
+        edge: crate::crew::channel_runner::wake_observation::WakeEdge,
+    ) -> Result<()> {
         if self.crew_background_lead(lead_thread_id) {
             return Err(CoreError::CrewTaskBusy(
                 "A background run's lead thread takes no messages.".into(),
             ));
         }
-        self.runs.enqueue_crew_note(lead_thread_id, text, &[])?;
-        Ok(())
+        let observation = self.observe_wake_before(lead_thread_id, edge);
+        let result = self.runs.enqueue_crew_note(lead_thread_id, text, &[]);
+        self.commit_wake_observation(observation, result.is_ok());
+        result.map(|_| ())
     }
-
     /// Cancels every task of a run that has not ended, as the person who turned the crew off. A failure is logged: the run already
     /// ended, and a cancel that cannot finish is the task's own watchdog's to settle.
     pub(in crate::crew) async fn cancel_background_tasks(self: &Arc<Self>, run_id: &str) {

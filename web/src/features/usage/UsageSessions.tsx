@@ -2,8 +2,9 @@ import { useState } from "react";
 import type { UsageSessionPage, UsageSessionRow } from "../../api/types";
 import { ErrorState } from "../../product/ui/states";
 import type { ApiFailure } from "./api";
-import { formatClock, formatCount, formatHit, formatWindow, readSessionPage } from "./usageReadings";
+import { formatCount, formatHit, readSessionPage } from "./usageReadings";
 import type { UsageDays, UsageMetric } from "./usageModel";
+import { UsageDisclosure } from "./UsageParts";
 
 function ReadingCard({ label, value, note }: { label: string; value: string; note: string }) {
   return (
@@ -47,12 +48,9 @@ export function UsageSessions({
   page,
   pending,
   error,
-  days,
   only,
-  now,
   nameOf,
   local,
-  onTab,
   onRetry,
 }: {
   page: UsageSessionPage | null;
@@ -63,7 +61,7 @@ export function UsageSessions({
   now: number;
   nameOf(engine: string): string;
   local: boolean;
-  onTab(tab: UsageMetric): void;
+  onTab?(tab: UsageMetric): void;
   onRetry(): void;
 }) {
   const [chosen, setChosen] = useState<string | null>(null);
@@ -122,7 +120,7 @@ export function UsageSessions({
     ? selected.unknown
       ? "The provider reported no usage, so no context reading is claimed."
       : selected.context_used_tokens !== null && selected.context_window_tokens !== null
-        ? `${formatCount(selected.context_used_tokens)} of ${formatCount(selected.context_window_tokens)} tokens in the current prompt and conversation. Current, not cumulative.`
+        ? `${formatCount(selected.context_used_tokens)} / ${formatCount(selected.context_window_tokens)} tokens`
         : "No current context reading for this session."
     : "Select a session to read its current context.";
   const cumulativeValue = selected ? (selected.unknown ? "Unknown" : tokenText(selected)) : "—";
@@ -131,28 +129,16 @@ export function UsageSessions({
       ? "The thread has runs but the provider reported no usage. Unknown is not zero."
       : selected.measured_zero
         ? "No call has run in this session yet: a measured zero, not missing data."
-        : "Tokens across every model call in this session, including cache reads and output."
+        : "All model calls in this session"
     : "Select a session to read its cumulative usage.";
   const showEmpty = rows.length === 0;
 
   return (
     <div className="usage-reading">
-      <div className="usage-summary-strip">
-        <span>
-          Session <b>{selected ? selected.title : "None"}</b>
-          {selected?.bot ? ` · ${selected.bot}` : ""}
-        </span>
-        <span>Scope <b>This session</b></span>
-        <span>Window <b>{formatWindow(days, now)}</b></span>
-        <span>Last refresh <b>{selected ? formatClock(selected.last_at) : "—"}</b></span>
-      </div>
       <div className="usage-reading-grid">
         <ReadingCard label="Context occupancy · current" value={contextValue} note={contextNote} />
         <ReadingCard label="Cumulative usage · session" value={cumulativeValue} note={cumulativeNote} />
       </div>
-      <p className="usage-reading-sub">
-        The same session has two readings. Context occupancy is what the next request carries. Cumulative usage is every request so far. Neither is spending and neither predicts a subscription allowance.
-      </p>
       {only ? (
         <p className="usage-reading-sub">
           Provider filter shows sessions with {nameOf(only)} in this window; a session's token totals cover the whole session.
@@ -236,40 +222,34 @@ export function UsageSessions({
           </p>
         </div>
       ) : null}
-      <div className="usage-callout usage-callout-warn">
-        <b>Do not add these rows</b>
-        <p>
-          A parent session may already include work counted under a worker session. Crew totals count each request once by request ID. Where overlap is unspecified it stays Unreconciled and is shown as a note, not a made-up sum. A parent total that explicitly includes a worker's usage shows it once.
-        </p>
-      </div>
-      <div className="usage-callout">
-        <b>Definitions</b>
-        <ul className="usage-key-list">
-          <li>Cache hit: cache reads ÷ (uncached input + cache reads + cache writes).</li>
-          <li>Speed: timed output tokens ÷ the time between a run's first and last cumulative snapshot (not provider-reported decode time); single-frame calls show —.</li>
-          <li>Turns and steps: distinct turns with billable rows and effective billable requests (one per completed model call), not tool calls or user messages.</li>
-          <li>Context: current occupancy, separate from cumulative usage; an absent reading stays Unknown.</li>
-          <li>Unknown is not zero: a provider that reported no usage reads Unknown; a session that has not started is a measured zero.</li>
-        </ul>
-      </div>
-      {reading.coverage.length > 0 ? (
-        <div className="usage-callout usage-callout-warn" role="note">
-          <b>Coverage notes</b>
+      <UsageDisclosure summary="Notes & definitions" meta={reading.coverage.length > 0 ? `${reading.coverage.length} note${reading.coverage.length === 1 ? "" : "s"}` : undefined}>
+        <div className="usage-callout usage-callout-warn">
+          <b>Do not add these rows</b>
+          <p>
+            A parent session may already include work counted under a worker session. Crew totals count each request once by request ID. Where overlap is unspecified it stays Unreconciled and is shown as a note, not a made-up sum. A parent total that explicitly includes a worker's usage shows it once.
+          </p>
+        </div>
+        <div className="usage-callout">
+          <b>Definitions</b>
           <ul className="usage-key-list">
-            {reading.coverage.map((note) => (
-              <li key={note}>{note}</li>
-            ))}
+            <li>Cache hit: cache reads ÷ (uncached input + cache reads + cache writes).</li>
+            <li>Speed: timed output tokens ÷ the time between a run's first and last cumulative snapshot (not provider-reported decode time); single-frame calls show —.</li>
+            <li>Turns and steps: distinct turns with billable rows and effective billable requests (one per completed model call), not tool calls or user messages.</li>
+            <li>Context: current occupancy, separate from cumulative usage; an absent reading stays Unknown.</li>
+            <li>Unknown is not zero: a provider that reported no usage reads Unknown; a session that has not started is a measured zero.</li>
           </ul>
         </div>
-      ) : null}
-      <div className="usage-reading-controls">
-        <button type="button" className="usage-tab-link" onClick={() => onTab("tokens")}>
-          Usage overview
-        </button>
-        <button type="button" className="usage-tab-link" onClick={() => onTab("cost")}>
-          Cost
-        </button>
-      </div>
+        {reading.coverage.length > 0 ? (
+          <div className="usage-callout usage-callout-warn" role="note">
+            <b>Coverage notes</b>
+            <ul className="usage-key-list">
+              {reading.coverage.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </UsageDisclosure>
       <p className="usage-reading-sub">
         {selectedTurns !== null
           ? `Reading the session selected above; ${rows.length} session${rows.length === 1 ? "" : "s"} with request-level usage in this window.`

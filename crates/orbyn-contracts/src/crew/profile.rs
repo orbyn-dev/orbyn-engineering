@@ -1,6 +1,6 @@
 //! Crew global defaults, per-project Crew profile (Region A), and SetupProber proposal wire types.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use ts_rs::TS;
 
 /// Default maximum spawn depth for Crew Task Leads (`StrictDepthOne`).
@@ -11,6 +11,8 @@ pub const DEFAULT_MAX_PARALLEL_BOTS: u32 = 4;
 pub const DEFAULT_TURN_BUDGET: u32 = 20;
 /// Default consecutive automatic Chief-of-Staff wake ceiling.
 pub const DEFAULT_CHIEF_WAKE_CEILING: u32 = 20;
+/// Current version of the per-project execution policy schema understood by this build.
+pub const EXECUTION_POLICY_VERSION: u32 = 1;
 
 wire_enum! {
 /// How a thread runs by default: Chief of Staff with Crew bots (`team`) or direct single-agent (`solo`).
@@ -30,6 +32,63 @@ pub enum CrewWorkMode {
     Isolated,
     Parallel,
 }
+}
+
+/// Whether channel bot tasks pause at the saved `turn_budget` window (`finite`) or keep running
+/// past it (`continuous`).
+///
+/// A future or unrecognized mode value decoded from storage is kept as
+/// `Unrecognized(serde_json::Value)` so the stored policy round-trips unchanged. It is never
+/// accepted on save and never runs; the effective policy fails safe to finite.
+#[derive(Clone, Debug, Default, PartialEq, TS)]
+#[ts(export, export_to = "../../../web/src/generated/")]
+#[ts(type = "\"finite\" | \"continuous\" | (string & {})")]
+pub enum CrewExecutionMode {
+    #[default]
+    Finite,
+    Continuous,
+    /// A future/unrecognized stored mode value. Preserved for round-trip, never saved or run.
+    Unrecognized(serde_json::Value),
+}
+
+impl CrewExecutionMode {
+    /// True for the modes this build implements: `finite` and `continuous`.
+    pub fn is_known(&self) -> bool {
+        matches!(self, Self::Finite | Self::Continuous)
+    }
+
+    /// Wire label for error messages; the stored text for an unrecognized mode.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Finite => "finite".to_owned(),
+            Self::Continuous => "continuous".to_owned(),
+            Self::Unrecognized(value) => match value {
+                serde_json::Value::String(text) => text.clone(),
+                other => other.to_string(),
+            },
+        }
+    }
+}
+
+impl Serialize for CrewExecutionMode {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Finite => serializer.serialize_str("finite"),
+            Self::Continuous => serializer.serialize_str("continuous"),
+            Self::Unrecognized(value) => value.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for CrewExecutionMode {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value {
+            serde_json::Value::String(text) if text == "finite" => Ok(Self::Finite),
+            serde_json::Value::String(text) if text == "continuous" => Ok(Self::Continuous),
+            other => Ok(Self::Unrecognized(other)),
+        }
+    }
 }
 
 wire_enum! {
@@ -203,6 +262,10 @@ fn default_max_depth() -> u8 {
     CREW_MAX_DEPTH
 }
 
+fn default_execution_policy_version() -> u32 {
+    EXECUTION_POLICY_VERSION
+}
+
 impl Default for CrewGlobalSettings {
     fn default() -> Self {
         Self {
@@ -215,6 +278,33 @@ impl Default for CrewGlobalSettings {
             turn_budget: DEFAULT_TURN_BUDGET,
             cleanup_worktrees: true,
         }
+    }
+}
+
+wire! {
+/// Versioned execution policy for a project's channel bot tasks.
+pub struct CrewExecutionPolicy {
+    /// Policy schema version; this build understands [`EXECUTION_POLICY_VERSION`].
+    #[serde(default = "default_execution_policy_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub mode: CrewExecutionMode,
+}
+}
+
+impl Default for CrewExecutionPolicy {
+    fn default() -> Self {
+        Self {
+            version: EXECUTION_POLICY_VERSION,
+            mode: CrewExecutionMode::Finite,
+        }
+    }
+}
+
+impl CrewExecutionPolicy {
+    /// True when this build understands and may save the policy: version 1 with a known mode.
+    pub fn is_supported(&self) -> bool {
+        self.version == EXECUTION_POLICY_VERSION && self.mode.is_known()
     }
 }
 
@@ -247,6 +337,15 @@ pub struct ProjectCrewProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub chief_wake_ceiling: Option<u32>,
+    /// Versioned execution policy for channel bot tasks: `finite` pauses at the saved
+    /// `turn_budget` window; `continuous` keeps running past it. `None` appears only on
+    /// legacy records or old-client requests: a legacy record resolves once to finite version 1
+    /// on decode, a save that omits it preserves the stored policy, and new profiles pin finite.
+    /// A stored policy this build does not understand (unknown version or mode) decodes
+    /// tolerantly, is preserved as stored, and fails safe to finite when effective.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub execution_policy: Option<CrewExecutionPolicy>,
     #[serde(default = "default_true")]
     pub cleanup_worktrees: bool,
     /// Enforced to `1` (`StrictDepthOne`).
@@ -275,6 +374,7 @@ impl ProjectCrewProfile {
             max_parallel_bots: DEFAULT_MAX_PARALLEL_BOTS,
             turn_budget: DEFAULT_TURN_BUDGET,
             chief_wake_ceiling: Some(DEFAULT_CHIEF_WAKE_CEILING),
+            execution_policy: Some(CrewExecutionPolicy::default()),
             cleanup_worktrees: true,
             max_depth: CREW_MAX_DEPTH,
             checks: Vec::new(),
@@ -295,6 +395,19 @@ impl ProjectCrewProfile {
             _ => DEFAULT_CHIEF_WAKE_CEILING,
         }
     }
+
+    /// Effective execution policy for this profile.
+    ///
+    /// A stored policy with version [`EXECUTION_POLICY_VERSION`] and a known mode wins. A
+    /// missing policy, an unknown version, or an unknown/future mode fails safe to finite version
+    /// [`EXECUTION_POLICY_VERSION`]; an unrecognized policy is never run as continuous.
+    /// `turn_budget` is not a sentinel: it keeps its saved window.
+    pub fn effective_execution_policy(&self) -> CrewExecutionPolicy {
+        match &self.execution_policy {
+            Some(policy) if policy.is_supported() => policy.clone(),
+            _ => CrewExecutionPolicy::default(),
+        }
+    }
 }
 
 wire! {
@@ -313,103 +426,4 @@ pub struct SetupProbeProposal {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_profile_persisted_before_work_mode_reads_as_isolated() {
-        let profile: ProjectCrewProfile =
-            serde_json::from_str(r#"{"project_id":"proj-1"}"#).unwrap();
-        assert_eq!(profile.work_mode, CrewWorkMode::Isolated);
-    }
-
-    #[test]
-    fn work_mode_round_trips_on_the_wire() {
-        let profile = ProjectCrewProfile {
-            work_mode: CrewWorkMode::Parallel,
-            ..ProjectCrewProfile::unconfigured("proj-1")
-        };
-        let json = serde_json::to_string(&profile).unwrap();
-        assert!(json.contains(r#""work_mode":"parallel""#), "{json}");
-        let parsed: ProjectCrewProfile = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed.work_mode, CrewWorkMode::Parallel);
-        assert_eq!(parsed, profile);
-    }
-
-    #[test]
-    fn chief_wake_ceiling_is_independent_and_legacy_profiles_resolve_from_the_old_effective_cap() {
-        let unconfigured = ProjectCrewProfile::unconfigured("proj-1");
-        assert_eq!(
-            unconfigured.chief_wake_ceiling,
-            Some(DEFAULT_CHIEF_WAKE_CEILING)
-        );
-        assert_eq!(unconfigured.effective_chief_wake_ceiling(), 20);
-        assert_eq!(DEFAULT_CHIEF_WAKE_CEILING, 20);
-
-        let legacy: ProjectCrewProfile =
-            serde_json::from_str(r#"{"project_id":"proj-1","turn_budget":40}"#).unwrap();
-        assert_eq!(legacy.chief_wake_ceiling, None);
-        assert_eq!(legacy.effective_chief_wake_ceiling(), 40);
-
-        let legacy_zero: ProjectCrewProfile =
-            serde_json::from_str(r#"{"project_id":"proj-1","turn_budget":0}"#).unwrap();
-        assert_eq!(
-            legacy_zero.effective_chief_wake_ceiling(),
-            DEFAULT_CHIEF_WAKE_CEILING
-        );
-
-        let legacy_absent: ProjectCrewProfile =
-            serde_json::from_str(r#"{"project_id":"proj-1"}"#).unwrap();
-        assert_eq!(legacy_absent.turn_budget, DEFAULT_TURN_BUDGET);
-        assert_eq!(
-            legacy_absent.effective_chief_wake_ceiling(),
-            DEFAULT_CHIEF_WAKE_CEILING
-        );
-
-        let explicit: ProjectCrewProfile = serde_json::from_str(
-            r#"{"project_id":"proj-1","turn_budget":40,"chief_wake_ceiling":30}"#,
-        )
-        .unwrap();
-        assert_eq!(explicit.chief_wake_ceiling, Some(30));
-        assert_eq!(explicit.effective_chief_wake_ceiling(), 30);
-
-        let explicit_zero: ProjectCrewProfile = serde_json::from_str(
-            r#"{"project_id":"proj-1","turn_budget":40,"chief_wake_ceiling":0}"#,
-        )
-        .unwrap();
-        assert_eq!(explicit_zero.effective_chief_wake_ceiling(), 40);
-
-        let legacy_wire = serde_json::to_string(&ProjectCrewProfile {
-            chief_wake_ceiling: None,
-            ..ProjectCrewProfile::unconfigured("proj-1")
-        })
-        .unwrap();
-        assert!(!legacy_wire.contains("chief_wake_ceiling"), "{legacy_wire}");
-    }
-
-    #[test]
-    fn bot_face_style_wire_names_and_legacy_defaults() {
-        let expected = [
-            (BotFaceStyle::Mochi, r#""mochi""#),
-            (BotFaceStyle::BabyBoss, r#""baby_boss""#),
-            (BotFaceStyle::PeekABoo, r#""peek_a_boo""#),
-            (BotFaceStyle::CapBaby, r#""cap_baby""#),
-            (BotFaceStyle::CoffeeHoodie, r#""coffee_hoodie""#),
-            (BotFaceStyle::Doodle, r#""doodle""#),
-            (BotFaceStyle::Pixel, r#""pixel""#),
-            (BotFaceStyle::Ahoge, r#""ahoge""#),
-        ];
-        for (style, wire) in expected {
-            assert_eq!(serde_json::to_string(&style).unwrap(), wire);
-            assert_eq!(serde_json::from_str::<BotFaceStyle>(wire).unwrap(), style);
-        }
-
-        let legacy_bot: CrewBotConfig =
-            serde_json::from_str(r#"{"id":"builder","name":"Builder","provider":"codex"}"#)
-                .unwrap();
-        assert_eq!(legacy_bot.face_style, BotFaceStyle::Mochi);
-
-        let legacy_settings: CrewGlobalSettings = serde_json::from_str("{}").unwrap();
-        assert_eq!(legacy_settings.default_face_style, BotFaceStyle::Mochi);
-    }
-}
+mod tests;

@@ -22,8 +22,7 @@ function ProgressGroups({ steps, ownership }: { steps: SessionPlanStep[]; owners
   return <div className="sp-stack">
     {ownership.status !== "ready" && <div>
       <strong>{ownership.status === "checking" ? "Checking Crew ownership…" : "Crew ownership unavailable"}</strong>
-      <p className="sp-note">Counts reflect the saved checklist only.</p>
-      <p className="sp-note">Ready to start means prerequisites are met. Crew may already hold these steps.</p>
+      <p className="sp-note">Counts reflect the saved checklist only; Crew may already hold open steps.</p>
     </div>}
     {labels.map((label) => {
       if (label === "Held by Crew" && !held) return null;

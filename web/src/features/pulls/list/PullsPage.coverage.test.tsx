@@ -82,7 +82,7 @@ describe("the list's states", () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     render(<PullsPage initialView="table" />);
     expect(await screen.findByText("Can’t reach GitHub")).toBeInTheDocument();
-    expect(screen.getByText("GitHub did not answer. Your pull requests are not changed. Orbyn tries again when you press Retry.")).toBeInTheDocument();
+    expect(screen.getByText("GitHub didn’t respond.")).toBeInTheDocument();
     // The counts have nothing to say while the list cannot be read: an en dash, never 0.
     expect(screen.getByRole("button", { name: "Open · \u2013" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Drafts · \u2013" })).toBeInTheDocument();
@@ -109,7 +109,7 @@ describe("the list's states", () => {
     vi.mocked(pullsApi.forges).mockResolvedValue([{ ...signedIn, signed_in: false, viewer: undefined }]);
     render(<PullsPage initialView="table" />);
     expect(await screen.findByRole("heading", { name: "Sign in to GitHub" })).toBeInTheDocument();
-    expect(screen.getByText("Orbyn needs your GitHub account to list pull requests, checks and reviews. Nothing is posted without you.")).toBeInTheDocument();
+    expect(screen.getByText("Sign in to GitHub to view pull requests and reviews.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Sign in to GitHub" }));

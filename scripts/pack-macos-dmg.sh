@@ -5,6 +5,11 @@
 #
 # Usage: scripts/pack-macos-dmg.sh <path/to/App.app> <path/to/out.dmg>
 set -euo pipefail
+# Keep the DMG's file metadata independent of the build timezone and locale. HFS+ still
+# records its own volume creation time, so the DMG stays nondeterministic; see evidence.
+export TZ=UTC
+export LC_ALL=C
+export LANG=C
 
 usage="Usage: scripts/pack-macos-dmg.sh <path/to/App.app> <path/to/out.dmg>"
 if [ "$#" -ne 2 ]; then
@@ -36,11 +41,14 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -f "$repo_root/LICENSE" ]; then
   cp "$repo_root/LICENSE" "$staging/LICENSE"
 fi
+# Pin the staged tree's mtimes before hdiutil records them in the HFS+ catalog.
+node "$repo_root/scripts/release/pin-mtimes.mjs" "$staging"
 
 mkdir -p "$(dirname "$dmg")"
 rm -f "$dmg"
 hdiutil create \
   -volname "$vol_name" \
+  -fs HFS+ \
   -srcfolder "$staging" \
   -ov \
   -format UDZO \

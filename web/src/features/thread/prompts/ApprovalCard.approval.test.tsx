@@ -1,6 +1,7 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { api } from "../api";
 import type { Approval } from "../../../api/types";
 import { ApprovalCard } from "./ApprovalCard";
 
@@ -28,23 +29,28 @@ describe("approval frames", () => {
     expect(screen.getByText("Reaches").nextElementSibling).toHaveTextContent("github.com");
     const line = screen.getByRole("button", { name: "Allow" }).parentElement!;
     expect([...line.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
-      "More",
+      "Cancel",
       "Always allow this command",
       "Deny",
       "Allow",
     ]);
+    expect(screen.queryByText("Allow applies only to this request.")).toBeNull();
   });
 
-  it("approval: More holds one item, Cancel, and Always allow asks once more for every project", async () => {
+  it("approval: Cancel cancels the run directly without a More menu, and Always allow asks once more for every project", async () => {
     const user = userEvent.setup();
-    render(<ApprovalCard approval={{ ...base, id: "frame-a2" }} />);
-    await user.click(screen.getByRole("button", { name: "More" }));
-    const menu = await screen.findByRole("menu", { name: "More approval options" });
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Cancel"]);
-    await user.keyboard("{Escape}");
-    await user.click(screen.getByRole("button", { name: "Always allow this command" }));
-    const dialog = await screen.findByRole("dialog", { name: "Always allow git push origin fix/login?" });
-    expect(dialog).toHaveTextContent("Applies in every project.");
+    const cancel = vi.spyOn(api, "cancelRun").mockResolvedValue({} as never);
+    try {
+      render(<ApprovalCard approval={{ ...base, id: "frame-a2" }} />);
+      expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(cancel).toHaveBeenCalledExactlyOnceWith("frame-run");
+      await user.click(screen.getByRole("button", { name: "Always allow this command" }));
+      const dialog = await screen.findByRole("dialog", { name: "Always allow git push origin fix/login?" });
+      expect(dialog).toHaveTextContent("Applies in every project.");
+    } finally {
+      cancel.mockRestore();
+    }
   });
 
   it("approval: shows a folder as Runs in when the approval names one", () => {

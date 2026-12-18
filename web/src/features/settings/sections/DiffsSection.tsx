@@ -10,7 +10,7 @@ function DiffViewRow() {
   const layout = useUi((state) => state.diffLayout);
   const setPrefs = useUi((state) => state.setPrefs);
   return (
-    <SettingRow title={settingsLabel("diffs-diff-view")} note="Applies to this device">
+    <SettingRow title={settingsLabel("diffs-diff-view")}>
       <Segmented
         label="Diff view"
         value={layout}
@@ -28,7 +28,7 @@ function DiffViewRow() {
 function IgnoreWhitespaceRow() {
   const on = useUi((state) => state.diffIgnoreWhitespace);
   const setPrefs = useUi((state) => state.setPrefs);
-  return <Toggle title={settingsLabel("diffs-ignore-whitespace-changes")} description="Applies to this device" on={on} set={(next) => setPrefs({ diffIgnoreWhitespace: next })} />;
+  return <Toggle title={settingsLabel("diffs-ignore-whitespace-changes")} on={on} set={(next) => setPrefs({ diffIgnoreWhitespace: next })} />;
 }
 
 export function DiffsSection() {
@@ -51,7 +51,7 @@ export function DiffsSection() {
         ],
       }] }]} />
       <SettingGroup>
-        <SettingRow title={settingsLabel("diffs-open-pull-request-links-here")} description="In the Pull requests page, or on the host" note="Applies to this device">
+        <SettingRow title={settingsLabel("diffs-open-pull-request-links-here")} description="In the Pull requests page, or on the host">
           <Segmented
             label="Open pull request links here"
             value={inApp ? "app" : "host"}

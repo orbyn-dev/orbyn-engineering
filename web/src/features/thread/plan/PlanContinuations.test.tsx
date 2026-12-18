@@ -102,7 +102,7 @@ it("previews reopened work and excludes evidence from the linked session", async
   saved = api.handle("POST", path, { expected_revision: saved.revision, plan: { ...saved.plan!, steps } }).body as SessionPlanState;
   const { user, dialog, create } = await preview();
   expect(dialog.getByText(/0 of 3 steps marked complete/)).toBeVisible();
-  expect(dialog.getByText(/Evidence notes stay in this session/)).toBeVisible();
+  expect(dialog.getByText(/Evidence notes stay here/)).toBeVisible();
   expect(dialog.getByText("Preserve header")).toBeVisible();
   expect(dialog.queryByText(/Private CSV/)).toBeNull();
   await user.click(create);
@@ -126,7 +126,7 @@ it("explains direct and transitive reopenings before a single explicit write, ke
   saved = update.body as SessionPlanState;
   const { user, dialog, create, navigate } = await preview();
   expect(dialog.getByText(/1 of 5 steps marked complete · 4 remaining · 3 reopen/)).toBeVisible();
-  expect(dialog.getByText(/Check Crew handoffs in the original session before repeating work/)).toBeVisible();
+  expect(dialog.getByText(/messages, worktree changes, and active Crew tasks stay in this session/)).toBeVisible();
   const rows = dialog.getAllByRole("listitem");
   expect(rows).toHaveLength(5);
   expect(rows[0]).toHaveTextContent("Inspect dates · Reopens");

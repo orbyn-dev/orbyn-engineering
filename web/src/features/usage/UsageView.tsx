@@ -16,7 +16,7 @@ import {
   type UsageDays,
 } from "./usageModel";
 import { formatTokens } from "../../lib/format";
-import { ReadingTag, Segment, ShareBar, Sparkline, Stat, hitText, perMillion } from "./UsageParts";
+import { ReadingTag, Segment, ShareBar, Sparkline, Stat, UsageDisclosure, hitText, perMillion } from "./UsageParts";
 import { ModelPriceDialog } from "./ModelPriceDialog";
 import { cacheHitOf, formatCost, formatCount, formatHit } from "./usageReadings";
 
@@ -28,6 +28,7 @@ export function UsageView({
   selectedDevice,
   now,
   nameOf,
+  embedded,
   onSaved,
   onSelectDevice,
   onSelectProvider,
@@ -39,6 +40,8 @@ export function UsageView({
   selectedDevice?: string;
   now?: number;
   nameOf(engine: string): string;
+  /** Hide duplicate KPI strip and inactive provider chip wall when embedded under a reading header. */
+  embedded?: boolean;
   /** A price or alias changed, so the report does too. */
   onSaved(): void;
   onSelectDevice?(device: string): void;
@@ -117,17 +120,25 @@ export function UsageView({
   const dated = [...totals.dates].reverse().filter((date) => totals.engines.some((engine) => engine.daily.has(date)));
   return (
     <div className="usage-body">
-      <section className="usage-tiles" aria-label="Totals">
-        <Stat {...tokensTile} />
-        <Stat {...costTile} />
-        {totals.billedCents !== null ? (
-          <Stat label="Account billed" value={formatUsd(totals.billedCents / 100)} note="Reported by provider" />
-        ) : null}
-        <Stat label="Cache hits" value={cachedShare === null ? "—" : formatPercent(cachedShare)} />
-      </section>
-      <p className="usage-note usage-detail">
-        Output {formatTokens(totals.output)} · Cached input {formatTokens(totals.cached)} · Uncached input {formatTokens(totals.input)}
-      </p>
+      {!embedded ? (
+        <>
+          <section className="usage-tiles" aria-label="Totals">
+            <Stat {...tokensTile} />
+            <Stat {...costTile} />
+            {totals.billedCents !== null || totals.billedPartial ? (
+              <Stat
+                label="Account statement"
+                value={totals.billedPartial && (totals.billedCents ?? 0) === 0 ? "Partial read" : formatUsd((totals.billedCents ?? 0) / 100)}
+                note={totals.billedPartial ? "Partial read; reported events only" : "Reported by provider"}
+              />
+            ) : null}
+            <Stat label="Cache hits" value={cachedShare === null ? "—" : formatPercent(cachedShare)} />
+          </section>
+          <p className="usage-note usage-detail">
+            Output {formatTokens(totals.output)} · Cached input {formatTokens(totals.cached)} · Uncached input {formatTokens(totals.input)}
+          </p>
+        </>
+      ) : null}
       <section className="usage-cols">
         {chart ? (
           <div className="usage-plot">
@@ -148,7 +159,11 @@ export function UsageView({
           ) : null}
           {totals.engines.map((engine) => {
             const share = totals.tokens > 0 ? engine.tokens / totals.tokens : 0;
-            const billedLabel = formatBilledCents(engine.billedCents);
+            const billedLabel = engine.billedPartial
+              ? engine.billedCents === null || engine.billedCents === 0
+                ? "partial read"
+                : `${formatBilledCents(engine.billedCents)} · partial`
+              : formatBilledCents(engine.billedCents);
             return (
               <div key={engine.engine} className="usage-engine">
                 <div>
@@ -166,7 +181,7 @@ export function UsageView({
               </div>
             );
           })}
-          {!only && inactiveIds.length > 0 ? (
+          {!embedded && !only && inactiveIds.length > 0 ? (
             <div className="usage-zero-providers">
               <p className="usage-note">Other supported providers with no usage in this period</p>
               <div className="usage-provider-chips">
@@ -429,7 +444,7 @@ function AccountRow({ engine, engineName, account }: { engine: Engine; engineNam
             </small>
           </>
         ) : (
-          <><ReadingTag tone="measured">No caveat</ReadingTag><small>none reported for this account</small></>
+          <span>—</span>
         )}
       </td>
     </tr>
@@ -455,12 +470,6 @@ export function UsageAccounts({
   const engines = report.engines.filter((engine) => engine.status !== "no_history" && (!only || engine.engine === only));
   const withAccounts = engines.filter((engine) => (engine.accounts ?? []).length > 0);
   const allAccounts = withAccounts.flatMap((engine) => engine.accounts ?? []);
-  const currencies = [
-    ...new Set(withAccounts.flatMap((engine) => (engine.accounts ?? []).flatMap((account) => costLines(account).map((line) => line.currency)))),
-  ].sort();
-  const notes = [
-    ...new Set(withAccounts.flatMap((engine) => [...(engine.coverage ?? []), ...(engine.accounts ?? []).flatMap((account) => account.coverage ?? [])])),
-  ];
   const toggle = (engine: string) =>
     setOpen((previous) => {
       const next = new Set(previous);
@@ -470,86 +479,84 @@ export function UsageAccounts({
     });
   return (
     <section className="usage-section" id="usage-accounts" aria-label="Accounts" data-usage-accounts="true">
-      <h2>Accounts</h2>
-      <p className="usage-reading-sub">
-        Tokens and cost by provider account. Each engine family keeps its accounts apart; accounts are never combined across providers or currencies.
-      </p>
-      {engines.length === 0 || withAccounts.length === 0 ? (
-        <p className="usage-note">
-          No account breakdown is reported for this scope. Accounts appear when a provider or stored history records them; the token and cost totals above are unchanged.
+      <UsageDisclosure
+        summary="Accounts"
+        meta={withAccounts.length > 0 ? `${allAccounts.length} account${allAccounts.length === 1 ? "" : "s"}` : undefined}
+      >
+        <p className="usage-reading-sub">
+          Tokens and cost by provider account. Each engine family keeps its accounts apart; accounts are never combined across providers or currencies.
         </p>
-      ) : (
-        <>
-          <div className="usage-summary-strip">
-            <span>Families <b>{engines.length}</b></span>
-            <span>Accounts <b>{allAccounts.length}</b></span>
-            <span>Currencies <b>{currencies.length === 0 ? "None reported" : currencies.join(", ")}</b></span>
-            <span>Coverage notes <b>{notes.length}</b></span>
-          </div>
-          {engines.map((engine) => {
-            const accounts = [...(engine.accounts ?? [])].sort(
-              (a, b) => b.tokens - a.tokens || a.account.localeCompare(b.account),
-            );
-            const engineName = nameOf(engine.engine);
-            const headingId = `usage-accounts-${engine.engine}`;
-            const engineTokens = accounts.reduce((sum, account) => sum + account.tokens, 0);
-            const modelCount = new Set(accounts.flatMap((account) => account.models ?? [])).size;
-            if (accounts.length === 0) {
+        {engines.length === 0 || withAccounts.length === 0 ? (
+          <p className="usage-note">
+            No account breakdown is reported for this scope. Accounts appear when a provider or stored history records them; the token and cost totals above are unchanged.
+          </p>
+        ) : (
+          <>
+            {engines.map((engine) => {
+              const accounts = [...(engine.accounts ?? [])].sort(
+                (a, b) => b.tokens - a.tokens || a.account.localeCompare(b.account),
+              );
+              const engineName = nameOf(engine.engine);
+              const headingId = `usage-accounts-${engine.engine}`;
+              const engineTokens = accounts.reduce((sum, account) => sum + account.tokens, 0);
+              const modelCount = new Set(accounts.flatMap((account) => account.models ?? [])).size;
+              if (accounts.length === 0) {
+                return (
+                  <div key={engine.engine} className="usage-section" data-engine={engine.engine}>
+                    <h3 className="usage-reading-h" id={headingId}>{engineName}</h3>
+                    <p className="usage-note">No account breakdown is reported for this engine.</p>
+                  </div>
+                );
+              }
+              const expanded = open.has(engine.engine);
+              const visible = expanded ? accounts : accounts.slice(0, ACCOUNT_LIMIT);
+              const panelId = `usage-accounts-panel-${engine.engine}`;
               return (
                 <div key={engine.engine} className="usage-section" data-engine={engine.engine}>
-                  <h3 className="usage-reading-h" id={headingId}>{engineName}</h3>
-                  <p className="usage-note">No account breakdown is reported for this engine.</p>
+                  <div className="usage-section-head">
+                    <h3 className="usage-reading-h" id={headingId}>{engineName}</h3>
+                    <span className="usage-share">
+                      {formatCount(engineTokens)} tokens · {accounts.length} account{accounts.length === 1 ? "" : "s"} · {modelCount} model{modelCount === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                  <div className="usage-table usage-data-table">
+                    <table aria-label={`Accounts for ${engineName}`} id={panelId}>
+                      <thead>
+                        <tr>
+                          <th scope="col">Account</th>
+                          <th scope="col">Processed tokens</th>
+                          <th scope="col">Cache</th>
+                          <th scope="col">Cost</th>
+                          <th scope="col">Models</th>
+                          <th scope="col">Coverage</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visible.map((account) => (
+                          <AccountRow key={account.account} engine={engine} engineName={engineName} account={account} />
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {accounts.length > ACCOUNT_LIMIT ? (
+                    <div className="usage-reading-controls">
+                      <button
+                        type="button"
+                        className="usage-tab-link"
+                        aria-expanded={expanded}
+                        aria-controls={panelId}
+                        onClick={() => toggle(engine.engine)}
+                      >
+                        {expanded ? "Show fewer accounts" : `Show all ${accounts.length} accounts`}
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               );
-            }
-            const expanded = open.has(engine.engine);
-            const visible = expanded ? accounts : accounts.slice(0, ACCOUNT_LIMIT);
-            const panelId = `usage-accounts-panel-${engine.engine}`;
-            return (
-              <div key={engine.engine} className="usage-section" data-engine={engine.engine}>
-                <div className="usage-section-head">
-                  <h3 className="usage-reading-h" id={headingId}>{engineName}</h3>
-                  <span className="usage-share">
-                    {formatCount(engineTokens)} tokens · {accounts.length} account{accounts.length === 1 ? "" : "s"} · {modelCount} model{modelCount === 1 ? "" : "s"}
-                  </span>
-                </div>
-                <div className="usage-table usage-data-table">
-                  <table aria-label={`Accounts for ${engineName}`} id={panelId}>
-                    <thead>
-                      <tr>
-                        <th scope="col">Account</th>
-                        <th scope="col">Processed tokens</th>
-                        <th scope="col">Cache</th>
-                        <th scope="col">Cost</th>
-                        <th scope="col">Models</th>
-                        <th scope="col">Coverage</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visible.map((account) => (
-                        <AccountRow key={account.account} engine={engine} engineName={engineName} account={account} />
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                {accounts.length > ACCOUNT_LIMIT ? (
-                  <div className="usage-reading-controls">
-                    <button
-                      type="button"
-                      className="usage-tab-link"
-                      aria-expanded={expanded}
-                      aria-controls={panelId}
-                      onClick={() => toggle(engine.engine)}
-                    >
-                      {expanded ? "Show fewer accounts" : `Show all ${accounts.length} accounts`}
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-        </>
-      )}
+            })}
+          </>
+        )}
+      </UsageDisclosure>
     </section>
   );
 }

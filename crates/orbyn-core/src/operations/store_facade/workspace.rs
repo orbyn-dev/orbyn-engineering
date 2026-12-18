@@ -6,6 +6,7 @@ use orbyn_contracts::{
 };
 
 use crate::Core;
+use crate::conversation::plan_kernel::{PlanQuery, PlanReader};
 use crate::error::Result;
 
 impl Core {
@@ -33,7 +34,30 @@ impl Core {
         self.store.search_plan_steps(project, request)
     }
 
+    /// Returns the latest session plan for a thread.
+    ///
+    /// When the trusted local pilot selection names `thread.plan.read.v1`, the read runs through
+    /// the registered Kernel query; otherwise, and when that path is unavailable, fails internally
+    /// or is cancelled by shutdown, the untouched original store read serves it. A domain refusal
+    /// (for example a missing thread's NotFound) surfaces unchanged and is never retried. There is no
+    /// project-trust gate here, matching the original read.
     pub fn session_plan(&self, thread: &str) -> Result<SessionPlanState> {
+        if !self.kernel_read_selected(crate::conversation::plan_kernel::QUERY_KEY) {
+            return self.session_plan_original(thread);
+        }
+        // The original accepted any id and answered NotFound for unknown ones; scope validation
+        // would answer Invalid, so malformed ids keep the original path.
+        let Ok(reader) = PlanReader::for_thread(&self.store, thread) else {
+            return self.session_plan_original(thread);
+        };
+        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
+        self.invoke_or_original::<PlanQuery>(reader, (), &FALLBACK_WARNED, || {
+            self.session_plan_original(thread)
+        })
+    }
+
+    /// The original session plan read (one latest-revision snapshot), kept as the fallback.
+    pub(crate) fn session_plan_original(&self, thread: &str) -> Result<SessionPlanState> {
         self.store.session_plan(thread)
     }
 
