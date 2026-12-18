@@ -17,7 +17,7 @@ import { useTerminalWaits } from "../../../product/state/terminalWaits";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { viewOf, only } from "./assemble";
 import type { NeedsAction, NeedsItem, NeedsKind } from "./model";
-import { kindChips, NeedsBar, NeedsEmpty, NeedsList, CHIP_NOTE, useNarrow, type NeedsActions } from "./NeedsYou";
+import { kindChips, NeedsBar, NeedsEmpty, NeedsList, useNarrow, type NeedsActions } from "./NeedsYou";
 import { useNeedsYou, type NeedsState } from "./useNeedsYou";
 import { useSharedNeeds } from "./NeedsYouShared";
 
@@ -286,7 +286,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
         </NeedsEmpty>
       ) : (
         <>
-          <NeedsBar<NeedsKind | "all"> chips={kindChips(view, items.length)} active={view.filters.some((one) => one.kind === filter) ? filter : "all"} onPick={pickFilter} rule={CHIP_NOTE} />
+          <NeedsBar<NeedsKind | "all"> chips={kindChips(view, items.length)} active={view.filters.some((one) => one.kind === filter) ? filter : "all"} onPick={pickFilter} />
           {state.partial.length && state.checkedAt ? <p className="ny-note">Last checked {new Date(state.checkedAt).toLocaleTimeString()}</p> : null}
           <NeedsList items={grouped ? [...owned, ...unscoped, ...autonomy] : shown} unscopedAt={grouped && unscoped.length ? owned.length : undefined} requestId={requestId} narrow={narrow} handlers={handlers} errors={state.partial} onRetry={state.retry} />
           {shown.some((item) => item.id.startsWith("twice:")) ? (
