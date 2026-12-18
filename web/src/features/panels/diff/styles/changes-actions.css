@@ -193,7 +193,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 22px;
+  min-height: 24px;
+  height: 24px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-md);
@@ -321,6 +322,10 @@
   font-family: var(--font-sans);
   font-size: var(--text-label);
   cursor: pointer;
+}
+.pd-sbar button:hover:not(.on) {
+  background: var(--color-hover);
+  color: var(--color-text);
 }
 .pd-sbar button.on {
   background: var(--color-primary);

@@ -14,7 +14,7 @@ use orbyn_contracts::{
 
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
-    BuildResult, Call, CancelToken, HOST_API, KernelPluginDescriptor, QueryHandler, ReadQuery,
+    BuildResult, Call, CallCancel, HOST_API, KernelPluginDescriptor, QueryHandler, ReadQuery,
     RegistryBuilder, ScopeKind,
 };
 use crate::store::Store;
@@ -120,7 +120,7 @@ pub(crate) const BRIEFING_PLUGIN: KernelPluginDescriptor = KernelPluginDescripto
 
 #[cfg(test)]
 pub(crate) type SnapshotLoader =
-    fn(&BriefingReader, &str, &CancelToken) -> Result<BriefingSnapshot>;
+    fn(&BriefingReader, &str, CallCancel<'_>) -> Result<BriefingSnapshot>;
 
 struct BriefingHandler {
     #[cfg(test)]
@@ -151,7 +151,7 @@ fn cancelled() -> CoreError {
 pub(crate) fn load_snapshot(
     reader: &BriefingReader,
     generated_at: &str,
-    cancel: &CancelToken,
+    cancel: CallCancel<'_>,
 ) -> Result<BriefingSnapshot> {
     if cancel.is_cancelled() {
         return Err(cancelled());

@@ -561,7 +561,7 @@ fn extracted_candidate_matches_the_original_end_to_end_method() {
         crate::crew::briefing::kernel::load_snapshot(
             &reader,
             CANDIDATE_AT,
-            &crate::plugins::kernel::CancelToken::new(),
+            crate::plugins::kernel::CallCancel::default(),
         )
         .unwrap(),
     );

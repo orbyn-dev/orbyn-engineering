@@ -273,7 +273,11 @@ fn shutdown_during_activation_never_publishes_the_instance() {
     entered_rx
         .recv_timeout(Duration::from_secs(10))
         .expect("activation started");
-    registry.shutdown();
+    let r = Arc::clone(&registry);
+    let sd = thread::spawn(move || r.shutdown());
+    while !registry.is_closing() {
+        thread::yield_now();
+    }
     {
         let (lock, condvar) = &*release;
         let mut open = lock
@@ -283,6 +287,7 @@ fn shutdown_during_activation_never_publishes_the_instance() {
         condvar.notify_all();
     }
     let result = worker.join().unwrap();
+    sd.join().unwrap();
     match result {
         Err(KernelError::Unavailable { plugin, reason }) => {
             assert_eq!(plugin, "test.probe");
@@ -452,7 +457,8 @@ fn shutdown_wakes_queued_activation_waiters() {
         );
         thread::yield_now();
     }
-    registry.shutdown();
+    let r = Arc::clone(&registry);
+    let sd = thread::spawn(move || r.shutdown());
     let second_result = result_rx
         .recv_timeout(Duration::from_secs(10))
         .expect("shutdown must wake a queued waiter");
@@ -477,6 +483,7 @@ fn shutdown_wakes_queued_activation_waiters() {
     );
     first.join().unwrap();
     second.join().unwrap();
+    sd.join().unwrap();
     assert_eq!(
         registry.read_availability::<ProbeQuery>().state,
         AvailabilityState::Stopped

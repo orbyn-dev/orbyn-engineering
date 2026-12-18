@@ -142,6 +142,7 @@ function DiffSummary({ item }: { item: DiffSummaryItem }) {
         <FileDiffIcon size={16} aria-hidden />
         <button type="button" className="diff-count" aria-expanded={open} onClick={() => setOpen(!open)}>
           {item.files.length === 1 ? "1 file changed" : `${item.files.length} files changed`}
+          <ChevronRight size={13} aria-hidden />
         </button>
         <span className="diff-add">+{added}</span>
         <span className="diff-del">-{removed}</span>
