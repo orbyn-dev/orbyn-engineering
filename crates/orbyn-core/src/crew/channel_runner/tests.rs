@@ -1,5 +1,6 @@
 mod delegation;
 mod drain_failures;
+mod goal_outcome;
 mod goals;
 mod handoff;
 mod parallel;
