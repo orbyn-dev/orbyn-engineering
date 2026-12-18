@@ -10,7 +10,7 @@ import { ProviderPage } from "./ProviderPage";
 import { Callout, Facts, Mark, SummaryStrip, TonePill } from "./providerReadinessUi";
 import {
   PRIORITY_PROVIDERS, STEP_LABELS, baseEngineFor, displayedActions, formatProbeTime, isCustomAdapter, readinessStagePlan,
-  readinessStatus, shortenHome, stageOf, useEngineCapabilities, useReadiness, type ProviderOpenOptions, type ProviderTab, type ReadinessRecord,
+  readinessStatus, shortenHome, stageOf, useReadiness, type ProviderOpenOptions, type ProviderTab, type ReadinessRecord,
 } from "./providerWorkspaceData";
 import type { ProviderInstanceRecord } from "../providerInstanceData";
 import type { InstanceStore } from "../ProviderInstances";
@@ -24,6 +24,7 @@ export interface ProviderWorkspaceProps {
   offline: boolean;
   checking: boolean;
   onAddProvider(): void;
+  onRecheck?(): Promise<void>;
   onReloadCatalog(): Promise<void>;
   onEditInstance(id: string): void;
   onAddAccount(driver: string): void;
@@ -227,21 +228,19 @@ function SharedRecordPage({ engines, sharedId, headingRef, onOpenProvider, onOpe
   );
 }
 
-function MissingProvider({ id, engines, catalog, headingRef, onAddProvider, onRecheckAll, onOpenStates }: {
+function MissingProvider({ id, engines, catalog, headingRef, onAddProvider, onRecheckAll }: {
   id: string;
   engines: readonly EngineStatus[];
   catalog: ProviderList | null;
   headingRef: RefObject<HTMLHeadingElement | null>;
   onAddProvider(): void;
   onRecheckAll(): Promise<void>;
-  onOpenStates(): void;
 }) {
   const [rechecking, setRechecking] = useState(false);
   const family = PRIORITY_PROVIDERS.find((provider) => provider.id === id) ?? null;
   const entry = catalog?.providers.find((provider) => provider.id === id);
   const name = family?.name ?? entry?.name ?? (id === "__custom" ? "Custom adapter" : id);
   const kind = family?.kind ?? (id === "__custom" ? "Custom ACP" : "External");
-  const { entry: matrixRow } = useEngineCapabilities(family?.id ?? (id === "__custom" ? null : id));
   const cantStart = entry?.labels.includes("cant_start") ?? false;
   const status = id === "__custom" ? { tone: "muted" as const, label: "Not added" } : cantStart ? { tone: "wait" as const, label: "Can't start" } : { tone: "muted" as const, label: "Not found" };
   void engines;
@@ -261,47 +260,25 @@ function MissingProvider({ id, engines, catalog, headingRef, onAddProvider, onRe
       </div>
       {id === "__custom" ? (
         <Callout title="No custom adapter added yet" actions={<NativeButton size="sm" variant="primary" onClick={onAddProvider}>Add custom adapter</NativeButton>}>
-          <p>
-            A custom adapter is an external ACP command that Orbyn has not verified. Add one to see the truthful limited UI: declared
-            capabilities only, no undeclared controls, no cost or usage claims. Readiness reads the runtime, reachability, sign-in,
-            model list and session start separately; nothing is claimed before a runtime answers.
-          </p>
+          <p>Add an external ACP command to connect a custom provider.</p>
         </Callout>
       ) : (
         <Callout
           title={`${name} isn’t set up on this computer`}
           tone={cantStart ? "warn" : undefined}
-          actions={<>
-            <NativeButton size="sm" variant="primary" onClick={onAddProvider}>Add provider</NativeButton>
-            <NativeButton size="sm" onClick={onOpenStates}>Readiness states</NativeButton>
-          </>}
+          actions={<NativeButton size="sm" variant="primary" onClick={onAddProvider}>Add provider</NativeButton>}
         >
           <p>
-            {cantStart && entry?.note ? entry.note : `Orbyn has no registered runtime for ${name} yet. Add it to configure its runtime, connections, models, behavior and usage. Nothing is claimed until a runtime answers.`}
+            {cantStart && entry?.note ? entry.note : `Add ${name} to configure its runtime, connections, models and usage.`}
           </p>
         </Callout>
       )}
-      <h3 className="pw-h">What Orbyn declares for this engine</h3>
-      <Facts items={[
-        ["Reasoning control", matrixRow ? (matrixRow.reasoning.kind === "none" ? "None declared" : `${matrixRow.reasoning.label || "Reasoning"} · ${matrixRow.reasoning.kind}${(matrixRow.reasoning.values?.length ?? 0) > 0 ? ` · ${matrixRow.reasoning.values!.map((value) => value.label).join(", ")}` : ""}`) : "Not read yet"],
-        ["Readback", matrixRow ? matrixRow.readback : "Not read yet"],
-        ["Billing mode", matrixRow ? matrixRow.billing : "Not read yet"],
-        ["Tested version", matrixRow?.tested_version ?? "None recorded"],
-        ["Evidence", "No runtime registered on this computer"],
-      ]} />
-      <Callout title="Installed is not usable">
-        <p>
-          Readiness separates installed, reachable, authenticated, model available and able to start a session. With no runtime
-          registered, all five steps stay unknown; the row in the provider index shows the first failing step as soon as a runtime
-          answers.
-        </p>
-      </Callout>
     </div>
   );
 }
 
 export function ProviderWorkspace({
-  engines, catalog, store, offline, checking, onAddProvider, onReloadCatalog, onEditInstance, onAddAccount, note, footer,
+  engines, catalog, store, offline, checking, onAddProvider, onRecheck, onReloadCatalog, onEditInstance, onAddAccount, note, footer,
 }: ProviderWorkspaceProps) {
   const instances = store.instances as readonly ProviderInstanceRecord[];
   const [page, setPage] = useState<WsPage>({ kind: "index" });
@@ -386,9 +363,13 @@ export function ProviderWorkspace({
   };
 
   const recheckAll = async () => {
-    await useWorkspace.getState().refreshEngines();
+    if (onRecheck) {
+      await onRecheck();
+    } else {
+      await useWorkspace.getState().refreshEngines();
+      await onReloadCatalog();
+    }
     setEpoch((value) => value + 1);
-    await onReloadCatalog();
   };
 
   // One provider's Recheck: read engines again, then ask for a fresh readiness probe for that provider only. Every mounted
@@ -423,8 +404,6 @@ export function ProviderWorkspace({
         onAddProvider={onAddProvider}
         onRecheckAll={recheckAll}
         onRecheckProvider={recheckProvider}
-        onOpenStates={() => openReference("states")}
-        onOpenShared={() => openReference("shared")}
         note={note}
         footer={footer}
       />
@@ -480,7 +459,6 @@ export function ProviderWorkspace({
         headingRef={headingRef}
         onAddProvider={onAddProvider}
         onRecheckAll={recheckAll}
-        onOpenStates={() => openReference("states")}
       />
     );
   }
@@ -527,9 +505,6 @@ export function ProviderWorkspace({
               Custom adapter
             </button>
           )}
-          <div className="pw-nav-sep" role="separator" />
-          <button type="button" className="pw-nav-item pw-nav-ref" data-pw-nav="states" aria-current={navCurrent("states") ? "page" : undefined} onClick={() => openReference("states")}>Readiness states</button>
-          <button type="button" className="pw-nav-item pw-nav-ref" data-pw-nav="shared" aria-current={navCurrent("shared") ? "page" : undefined} onClick={() => openReference("shared")}>Shared readiness record</button>
         </nav>
         <main className="pw-main">{content}</main>
       </div>

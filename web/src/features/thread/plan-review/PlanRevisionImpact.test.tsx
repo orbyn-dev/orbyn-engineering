@@ -116,7 +116,7 @@ it("lists a dependent with its own change only once and leaves fresh checks inta
   expect(within(panel.getByRole("list", { name: "Dependent steps" })).getByRole("listitem"))
     .toHaveTextContent("Step 3 · Verify download");
   expect(panel.getByText("Affected steps · 3")).toBeVisible();
-  expect(panel.getByText("Reopening changes this draft only. Save revision to apply it. Crew tasks keep running.")).toBeVisible();
+  expect(panel.getByText("Reopening updates this draft only; save to apply without stopping Crew tasks.")).toBeVisible();
   await user.click(button("Reopen affected steps"));
   expect(panel.getAllByText("Open")).toHaveLength(3);
   expect(screen.getByLabelText("Step 2")).toHaveValue("Generate UTC CSV");

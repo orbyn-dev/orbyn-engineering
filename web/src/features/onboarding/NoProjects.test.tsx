@@ -11,7 +11,7 @@ it("no-projects: draws the empty home with its one clear action and the two othe
   expect(screen.queryByText(/Point Orbyn/)).toBeNull();
   expect(screen.getByRole("button", { name: "Connect provider" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Import history" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Read the app data notice" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Read the app data notice" })).toBeNull();
   // Each action opens its own add-project view.
   await user.click(screen.getByRole("button", { name: "Open folder" }));
   expect(useUi.getState().palette).toBe("add-project");

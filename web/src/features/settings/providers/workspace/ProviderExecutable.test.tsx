@@ -31,7 +31,7 @@ describe("chosen executable", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "Antigravity");
-    await waitFor(() => expect(screen.getAllByText("Installed · not usable").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText("Sign in required").length).toBeGreaterThan(0));
 
     await user.click(screen.getAllByRole("button", { name: "Locate executable" })[0]!);
     const dialog = await screen.findByRole("dialog", { name: "Locate executable" });
@@ -86,7 +86,7 @@ describe("chosen executable", () => {
     expect(put?.body).toEqual({ path: "/opt/homebrew/bin/codex", expected_current: "/Users/dev/bin/old-codex" });
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.getByText("Using a chosen executable")).toBeVisible());
-    await waitFor(() => expect(screen.getAllByText("Ready · session unverified").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText("Ready").length).toBeGreaterThan(0));
   });
 
   it("provider-executable: a 409 executable_conflict is shown, reloads the view and a second save succeeds", async () => {

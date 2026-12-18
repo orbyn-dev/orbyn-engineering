@@ -11,36 +11,34 @@
   font-size: var(--text-small);
 }
 
-.crew-sp-head {
+.crew-sp-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px 8px 14px;
+  padding: 6px 10px 6px 12px;
   border-bottom: 1px solid var(--color-border);
   flex: none;
 }
-.crew-sp-title {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.crew-sp-title b {
-  font-size: 13.5px;
-  font-weight: 600;
-}
-.crew-sp-title small {
-  color: var(--color-muted);
-  font-size: 11.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.crew-sp-head-actions {
+.crew-sp-bar-end {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
+  min-width: 0;
   flex: none;
+}
+.crew-sp-read {
+  color: var(--color-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.crew-sp-plan-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  white-space: nowrap;
 }
 .crew-sp-scroll {
   flex: 1;
@@ -51,13 +49,6 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-.crew-sp-foot {
-  flex: none;
-  border-top: 1px solid var(--color-border);
-  padding: 6px 12px;
-  color: var(--color-muted);
-  font-size: 11px;
 }
 
 .crew-sp-state {
@@ -435,6 +426,24 @@
 .crew-sp-durable-progress { color: var(--color-text); }
 .crew-sp-durable-detail { color: var(--color-muted); }
 .crew-sp-task-progress { margin: 4px 0; }
+
+.session-tech-details {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border);
+}
+.session-tech-details > summary {
+  cursor: pointer;
+  padding: 4px 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+  user-select: none;
+}
+.session-tech-details > summary:hover { color: var(--color-textSoft); }
+.session-tech-details > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 @media (max-width: 560px) {
   .crew-sp-scroll { padding: 8px 8px 12px; }
   .crew-sp-row { grid-template-columns: auto minmax(0, 1fr); }

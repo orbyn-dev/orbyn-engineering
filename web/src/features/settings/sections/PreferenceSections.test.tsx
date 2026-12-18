@@ -14,8 +14,10 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 it("shows Open links from other apps here on a Mac client", async () => {
+  const user = userEvent.setup();
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   render(<ChatSection />);
+  await user.click(screen.getByRole("button", { name: "More chat & links" }));
   expect(await screen.findByRole("switch", { name: "Open links from other apps here" })).toBeInTheDocument();
   expect(screen.getByText("macOS links open in the Browser panel")).toBeVisible();
 });
@@ -66,27 +68,18 @@ it("sets the diff view from settings and follows the diff panel's stored layout"
   expect(within(group).getByRole("radio", { name: "Unified" })).toBeChecked();
 });
 
-it("offers Never as the only live idle-compaction choice and says why the other two wait", async () => {
-  const user = userEvent.setup();
+it("omits the permanently-disabled idle-compaction segmented control", async () => {
   render(<ChatSection />);
-  const group = await screen.findByRole("radiogroup", { name: "Idle compaction" });
-  // Whatever is stored, nothing compacts: the control reads Never.
-  expect(within(group).getByRole("radio", { name: "Never" })).toBeChecked();
-  for (const name of ["On return", "Before cache expiry"]) {
-    const choice = within(group).getByRole("radio", { name });
-    expect(choice).toBeDisabled();
-    expect(choice).toHaveAttribute("title", "Compaction spends model usage you did not ask for at that moment");
-    await user.click(choice);
-  }
-  expect(screen.getByText(/idle compaction uses unrequested model tokens/)).toBeVisible();
-  expect(screen.queryByText(/Planned/)).toBeNull();
-  expect(sentEdits().filter((edit) => "idle_compaction" in edit)).toEqual([]);
+  expect(await screen.findByRole("switch", { name: "Compact idle threads" })).not.toBeChecked();
+  expect(screen.queryByRole("radiogroup", { name: "Idle compaction" })).toBeNull();
+  expect(screen.queryByText(/idle compaction uses unrequested model tokens/)).toBeNull();
 });
 
 it("s-x-chat-links: draws the search engine, where links open, links from other apps on a Mac, and the idle-thread and usage-limit rows", async () => {
   const user = userEvent.setup();
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   render(<ChatSection />);
+  await user.click(screen.getByRole("button", { name: "More chat & links" }));
   const engine = await screen.findByRole("button", { name: "Search engine" });
   expect(engine).toHaveTextContent("Google");
   await user.click(engine);
@@ -100,10 +93,7 @@ it("s-x-chat-links: draws the search engine, where links open, links from other 
   expect(screen.getByText("macOS links open in the Browser panel")).toBeVisible();
   expect(screen.getByText("Idle threads and limits")).toBeVisible();
   expect(screen.getByRole("switch", { name: "Compact idle threads" })).not.toBeChecked();
-  const compaction = screen.getByRole("radiogroup", { name: "Idle compaction" });
-  expect(within(compaction).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["On return", "Before cache expiry", "Never"]);
-  expect(within(compaction).getByRole("radio", { name: "Never" })).toBeChecked();
-  expect(within(compaction).getByRole("radio", { name: "On return" })).toBeDisabled();
+  expect(screen.queryByRole("radiogroup", { name: "Idle compaction" })).toBeNull();
   expect(screen.getByRole("switch", { name: "Snooze until limits reset" })).toBeInTheDocument();
   expect(screen.getByRole("switch", { name: "Resume after usage limits" })).toBeInTheDocument();
 });

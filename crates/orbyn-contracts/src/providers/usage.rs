@@ -1,5 +1,6 @@
 //! Token usage, prices and engine limit windows.
 
+use super::EngineBilledRead;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -219,10 +220,15 @@ pub struct EngineUsage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub coverage: Vec<String>,
-    /// Billed amount in cents reported by the engine's account API for this period, when available.
+    /// Billed amount in cents reported by the engine's account API for this period, when
+    /// available. When `billed_read.complete` is false this is only what the partial read covered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub billed_cents: Option<i64>,
+    /// Cursor's account-billing read window and whether it covers the report's selected window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub billed_read: Option<EngineBilledRead>,
 }
 }
 
@@ -442,26 +448,6 @@ pub struct UsageReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub selected_device: Option<String>,
-}
-}
-
-wire! {
-/// How far one engine's history scan has got.
-pub struct EngineScanProgress {
-    pub engine: String,
-    /// Files counted so far, read or skipped.
-    pub files_done: u32,
-    /// Files found. 0 until the engine's files are listed, and for an engine with no history.
-    pub files_total: u32,
-}
-}
-
-wire! {
-/// `GET /api/usage/scan`: the scan behind the usage read, while it runs.
-pub struct UsageScanProgress {
-    pub running: bool,
-    /// Every scanned engine, in the report's order. After a scan, done equals total.
-    pub engines: Vec<EngineScanProgress>,
 }
 }
 

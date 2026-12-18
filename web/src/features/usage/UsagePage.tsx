@@ -44,6 +44,7 @@ const TABS: { id: UsageMetric; label: string; title: string }[] = [
   { id: "cost", label: "Cost", title: "Usage · Cost" },
   { id: "limits", label: "Limits", title: "Usage · Limits" },
   { id: "billing", label: "Account billing", title: "Usage · Account billing" },
+  { id: "session", label: "Sessions", title: "Usage · Session" },
 ];
 
 const TITLES: Record<UsageMetric, string> = {
@@ -195,7 +196,7 @@ export function UsagePage() {
             id={`${tabsId}-${tab.id}`}
             aria-controls={`${tabsId}-panel`}
             aria-selected={metric === tab.id}
-            tabIndex={metric === tab.id || (metric === "session" && tab.id === "tokens") ? 0 : -1}
+            tabIndex={metric === tab.id ? 0 : -1}
             onClick={() => setMetric(tab.id)}
           >
             {tab.label}
@@ -240,7 +241,7 @@ export function UsagePage() {
           </button>
         </div>
       )}
-      <div className="usage-scroll" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={metric === "session" ? `${tabsId}-tokens` : `${tabsId}-${metric}`}>
+      <div className="usage-scroll" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${metric}`}>
         {metric === "limits" ? (
           limits.status === "error" && !limits.data ? (
             <ErrorState title="Couldn't load limits" failure={limits.error} onRetry={limits.reload} />
@@ -271,14 +272,6 @@ export function UsagePage() {
           )
         ) : (
           <div className="usage-history" data-refreshing={dimmed || undefined} data-stale={stale || undefined}>
-            {usage.pending && usage.data ? (
-              <div className="usage-callout usage-callout-info" role="status">
-                <b>Refreshing usage…</b>
-                <p>
-                  One request is in flight per source. Last good values stay visible with their timestamp; nothing is replaced by zeros. A source that has not answered keeps its last read.
-                </p>
-              </div>
-            ) : null}
             {usage.data ? (
               <ScanLine
                 report={usage.data}
@@ -370,6 +363,7 @@ export function UsagePage() {
                         selectedDevice={device}
                         now={now}
                         nameOf={nameOf}
+                        embedded
                         onSaved={() => void usage.reload()}
                         onSelectDevice={setDevice}
                         onSelectProvider={setOnly}

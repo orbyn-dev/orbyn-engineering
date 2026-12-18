@@ -33,11 +33,13 @@ function tempDir() {
 function makeStage({ dir = tempDir(), platform = process.platform, arch = process.arch, nodeVersion = process.version.replace(/^v/, ""), manifest = {}, files = {} } = {}) {
   mkdirSync(join(dir, "app", "lib"), { recursive: true });
   mkdirSync(join(dir, "node", "bin"), { recursive: true });
+  const consumerLock = active.consumerLocks?.[`${platform}-${arch}`];
   const defaults = {
     LICENSE: "MIT License\n",
     "THIRD_PARTY_NOTICES.md": "# Third-party notices\n",
     "NOTICE.md": "# DeepSeek Harness in Orbyn\n",
-    "SOURCE_MANIFEST.json": "{}\n",
+    "SOURCE_MANIFEST.json": JSON.stringify({ schemaVersion: 1, build: { consumerLockfileSha256: consumerLock?.sha256 ?? null } }, null, 2) + "\n",
+    "runtime-packages.json": JSON.stringify({ closure: { consumerLockfileSha256: consumerLock?.sha256 ?? null } }, null, 2) + "\n",
     "node/LICENSE": "Node.js license\n",
     "node/bin/node": "node-binary-placeholder\n",
     "app/lib/bin.js": "// entry\n",
@@ -113,6 +115,18 @@ test("the pin file is structurally validated", () => {
       badCheck.upstreamCheck[field] = value;
       writeFileSync(path, JSON.stringify(badCheck));
       assert.throws(() => readPin(path), expected, field);
+    }
+    for (const [mutate, expected] of [
+      [(candidate) => { delete candidate.consumerLocks["win32-arm64"]; }, /win32-arm64 is missing/],
+      [(candidate) => { candidate.consumerLocks["darwin-arm64"].file = "elsewhere/lock.yaml.gz"; }, /must be a compressed lock/],
+      [(candidate) => { candidate.consumerLocks["darwin-arm64"].sha256 = "not-a-hash"; }, /sha256 must be 64 lowercase hex/],
+      [(candidate) => { candidate.consumerLocks["linux-x64"] = { file: "scripts/deepseek/locks/x.yaml.gz", sha256: "0".repeat(64) }; }, /unknown target linux-x64/],
+      [(candidate) => { candidate.consumerLocks = null; }, /consumerLocks must be an object/],
+    ]) {
+      const badLocks = JSON.parse(JSON.stringify(pin));
+      mutate(badLocks.pins.candidate);
+      writeFileSync(path, JSON.stringify(badLocks));
+      assert.throws(() => readPin(path), expected);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -209,6 +223,28 @@ test("a stage built from another pin or platform is refused", () => {
     other.version = "9.9.9";
     assert.throws(() => verifyRuntimeDir(dir, { pin: other }), /not the active pin/);
     assert.throws(() => verifyRuntimeDir(dir, { pin: active, platform: "win32", arch: "x64" }), /is for .* not win32-x64/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a stage whose consumer lock differs from the pin is refused", () => {
+  const { dir, manifest } = makeStage();
+  try {
+    const sourcePath = join(dir, "SOURCE_MANIFEST.json");
+    const packagesPath = join(dir, "runtime-packages.json");
+    const source = readFileSync(sourcePath, "utf8");
+    const packages = readFileSync(packagesPath, "utf8");
+    writeFileSync(sourcePath, JSON.stringify({ ...JSON.parse(source), build: { consumerLockfileSha256: "0".repeat(64) } }, null, 2) + "\n");
+    writeRuntimeManifest(dir, manifest);
+    assert.throws(() => verifyRuntimeDir(dir, { pin: active }), /SOURCE_MANIFEST\.json consumerLockfileSha256 .* not the pinned consumer lock/);
+    writeFileSync(sourcePath, source);
+    writeFileSync(packagesPath, JSON.stringify({ ...JSON.parse(packages), closure: { consumerLockfileSha256: "0".repeat(64) } }, null, 2) + "\n");
+    writeRuntimeManifest(dir, manifest);
+    assert.throws(() => verifyRuntimeDir(dir, { pin: active }), /runtime-packages\.json consumerLockfileSha256 .* not the pinned consumer lock/);
+    writeFileSync(packagesPath, packages);
+    writeRuntimeManifest(dir, manifest);
+    assert.ok(verifyRuntimeDir(dir, { pin: active }));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,4 +1,4 @@
-import { ChevronRight, Plus, RefreshCw } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../../../api/client";
 import { listProviders, queryPreferences, updatePreferences } from "../api";
@@ -316,14 +316,5 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
         </ConfirmDialog>
       ) : null}
     </>
-  );
-}
-
-export function ProviderListActions({ onAdd, onRecheck, checking }: { onAdd(): void; onRecheck(): void; checking: boolean }) {
-  return (
-    <div className="set-tools">
-      <NativeButton size="sm" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} onClick={onAdd}>Add provider</NativeButton>
-      <NativeButton size="sm" busy={checking} icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={onRecheck}>Check again</NativeButton>
-    </div>
   );
 }

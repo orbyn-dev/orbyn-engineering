@@ -472,53 +472,50 @@ function CrewProjectSetupForm({
           >
             Cancel
           </NativeButton>
+          <NativeButton
+            variant="secondary"
+            size="sm"
+            disabled={locked}
+            onClick={() => void handleRescan()}
+          >
+            {probing ? "Scanning…" : "Re-scan"}
+          </NativeButton>
+          <NativeButton
+            variant="primary"
+            size="sm"
+            disabled={locked}
+            busy={saving}
+            onClick={() => void handleSave()}
+          >
+            Save team setup
+          </NativeButton>
         </div>
       </header>
 
       <div className="ch-body">
-        <section
-          className="ch-proposal-banner cr-proposal-banner"
-          aria-label="Chief of Staff proposal"
-        >
-          <BotFace
-            role="chief_of_staff"
-            faceStyle={draft.roles.find((r) => r.role === "chief")?.faceStyle}
-            phaseSeed="chief"
-            state={probing ? "thinking" : "idle"}
-            size={28}
-            halo
-            animated={animated}
-          />
-          <div className="ch-banner-copy">
-            <strong>Chief of Staff proposal</strong>
-            <span>
+        {(probing || draft.status === "stale" || draft.status === "proposed") && (
+          <section
+            className="ch-proposal-banner cr-proposal-banner"
+            aria-label="Chief of Staff proposal"
+          >
+            <BotFace
+              role="chief_of_staff"
+              faceStyle={draft.roles.find((r) => r.role === "chief")?.faceStyle}
+              phaseSeed="chief"
+              state={probing ? "thinking" : "idle"}
+              size={24}
+              halo
+              animated={animated}
+            />
+            <span className="ch-banner-line">
               {probing
                 ? `Scanning ${projectName} for repository stack, checks, and providers…`
                 : draft.status === "stale"
-                  ? "Review unavailable providers and models, or re-scan to replace this setup with a new proposal."
-                  : `Detected ${installedProviders.join(", ")} on this device. Review the suggested roles for ${projectName}.`}
+                  ? "Review unavailable providers and models, or re-scan to replace this setup."
+                  : `Chief of Staff proposal · Detected ${installedProviders.join(", ")} for ${projectName}.`}
             </span>
-          </div>
-          <div className="ch-banner-actions">
-            <NativeButton
-              variant="secondary"
-              size="sm"
-              disabled={locked}
-              onClick={() => void handleRescan()}
-            >
-              {probing ? "Scanning…" : "Re-scan"}
-            </NativeButton>
-            <NativeButton
-              variant="primary"
-              size="sm"
-              disabled={locked}
-              busy={saving}
-              onClick={() => void handleSave()}
-            >
-              Save team setup
-            </NativeButton>
-          </div>
-        </section>
+          </section>
+        )}
 
         {loading === "reading" && !probing && <p role="status">Reading team setup…</p>}
         {loading === "failed" && (

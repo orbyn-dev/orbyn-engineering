@@ -62,8 +62,8 @@ export function PlanRevisionImpact({ previous, steps, onReopen }: {
     <strong>Affected steps · {rows.length}</strong>
     {group("Changed requirements", true)}
     {group("Dependent steps", false)}
-    <p className="sp-note">Reopening changes this draft only. Save revision to apply it. Crew tasks keep running.</p>
-    {clearsNote && <p className="sp-note">Saving an affected step as open clears its unchanged evidence note. Earlier revisions keep the note.</p>}
+    <p className="sp-note">Reopening updates this draft only; save to apply without stopping Crew tasks.</p>
+    {clearsNote && <p className="sp-note">Saving an affected step as open clears its unchanged note in this revision.</p>}
     <div><Button small disabled={!canReopen} onClick={() => {
       returnFocus.current = true;
       onReopen(steps.map((step) =>

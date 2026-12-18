@@ -82,11 +82,22 @@ export interface ActivityItem extends ItemBase {
   activityType: string;
   content: JsonValue;
 }
+/** Sign-in recovery metadata captured from `engine.sign_in_required` on a failed run. */
+export interface SignInRequirement {
+  command: string | null;
+  engine: string | null;
+  bundled: boolean;
+}
+
 export interface NoticeItem extends ItemBase {
   kind: "notice";
   tone: "error" | "neutral";
   text: string;
   code: string | null;
+  /** Sign-in metadata for auth failures, recorded from the failed run's `engine.sign_in_required` event. */
+  signIn?: SignInRequirement;
+  /** Engine id that ran the failed attempt, when reported by `RUN_STARTED`, `engine.sign_in_required`, or `RUN_ERROR`. */
+  runEngine?: string;
 }
 /** One task the engine stopped when its run ended, from a background.stopped event. */
 export interface StoppedTask {

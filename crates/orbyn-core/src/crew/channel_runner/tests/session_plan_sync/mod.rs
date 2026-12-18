@@ -1,3 +1,5 @@
+mod titles;
+
 use orbyn_contracts::{
     BotEffort, CrewBotRole, CrewGoal, CrewGoalPlan, CrewGoalStep, DelegationOrigin, PermissionMode,
     RunState, SessionPlan, SessionPlanStep, ShellEvent, UpdateSessionPlan,
