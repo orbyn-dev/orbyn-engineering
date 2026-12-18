@@ -16,6 +16,9 @@ use orbyn_contracts::{
 };
 
 use crate::agents::engines::known::KNOWN_ENGINES;
+use crate::agents::providers::adapter::{KernelProviderSelector, ProviderAdapterRegistry};
+use crate::app::Core;
+use crate::error::Result;
 
 const REASONING_MISSING: &[&str] = &["numeric_budget"];
 
@@ -378,28 +381,68 @@ pub fn declaration(engine: &str, _tier: Option<EngineTier>) -> EngineControlMatr
 /// Built-in native drivers that are not in the known-engine catalog.
 const BUILT_IN_NATIVE: &[&str] = &["claude", "codex"];
 
+fn catalog_row(
+    id: &str,
+    tier: EngineTier,
+    engines: &[EngineStatus],
+    registry: &ProviderAdapterRegistry,
+) -> EngineControlMatrixEntry {
+    if let Some(status) = engines.iter().find(|s| s.id == id)
+        && let Some(adapter) = registry.resolve(id)
+    {
+        return adapter.capabilities(status);
+    }
+    declaration(id, Some(tier))
+}
+
 /// The capability matrix for the live registry plus every known engine. A known engine is
 /// listed even when it is not installed; an unknown registered adapter gets a limited row.
 pub fn capability_matrix(engines: &[EngineStatus]) -> EngineControlMatrix {
+    let leg = ProviderAdapterRegistry::empty(KernelProviderSelector::Legacy);
+    capability_matrix_with_registry(engines, &leg)
+}
+
+/// Opt-in registry-backed capability matrix; falls through unchanged to legacy `declaration`.
+pub fn capability_matrix_with_registry(
+    engines: &[EngineStatus],
+    registry: &ProviderAdapterRegistry,
+) -> EngineControlMatrix {
     let mut entries: Vec<EngineControlMatrixEntry> = Vec::new();
     for engine in BUILT_IN_NATIVE {
-        entries.push(declaration(engine, Some(EngineTier::Native)));
+        entries.push(catalog_row(engine, EngineTier::Native, engines, registry));
     }
     for known in KNOWN_ENGINES {
-        entries.push(declaration(known.id, Some(EngineTier::Acp)));
+        entries.push(catalog_row(known.id, EngineTier::Acp, engines, registry));
     }
     for status in engines {
         if entries.iter().any(|entry| entry.engine == status.id) {
             continue;
         }
         let family = status.instance_of.as_deref().unwrap_or(&status.id);
-        let mut row = declaration(family, Some(status.tier));
-        row.engine = status.id.clone();
-        row.tested_version = tested_version(family);
-        row.unverified = row.tested_version.is_none();
+        let row = if let Some(adapter) = registry.resolve(family) {
+            adapter.capabilities(status)
+        } else {
+            let mut row = declaration(family, Some(status.tier));
+            row.engine = status.id.clone();
+            row.tested_version = tested_version(family);
+            row.unverified = row.tested_version.is_none();
+            row
+        };
         entries.push(row);
     }
     EngineControlMatrix { entries }
+}
+
+impl Core {
+    /// The capability matrix for the live registry plus the known engine catalog. Read-only;
+    /// never starts a process or sends a prompt.
+    pub async fn engine_capabilities(&self) -> Result<EngineControlMatrix> {
+        let statuses = self.engines.statuses(false).await?;
+        Ok(capability_matrix_with_registry(
+            &statuses,
+            self.engines.provider_registry(),
+        ))
+    }
 }
 
 #[cfg(test)]
