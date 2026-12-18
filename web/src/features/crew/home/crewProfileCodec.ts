@@ -24,6 +24,13 @@ import type {
   ProjectCrewProfile,
   WorktreeCleanup,
 } from "./crewProfileTypes";
+import {
+  DEFAULT_CHIEF_WAKE_CEILING,
+  EXECUTION_POLICY_VERSION,
+  effectiveChiefWakeCeiling,
+  isSupportedExecutionPolicy,
+  sanitizeChiefWakeCeiling,
+} from "./execution/crewExecutionPolicy";
 
 const BOT_ROLE_SHAPE: Record<BotRole, BotFaceShape> = {
   chief: "diamond",
@@ -274,6 +281,9 @@ export function toWireProjectProfile(
   profile: ProjectCrewProfile,
   global: CrewGlobalDefaults,
 ): WireProjectCrewProfile {
+  const policy = isSupportedExecutionPolicy(profile.executionPolicy)
+    ? { version: profile.executionPolicy.version, mode: profile.executionPolicy.mode }
+    : null;
   return {
     project_id: profile.projectId,
     state: profile.status,
@@ -283,6 +293,8 @@ export function toWireProjectProfile(
     roster: profile.roles.map(toWireBot),
     max_parallel_bots: profile.maxParallelBots,
     turn_budget: profile.turnLimit ?? global.turnLimit,
+    ...(policy ? { execution_policy: policy } : {}),
+    chief_wake_ceiling: effectiveChiefWakeCeiling(profile, global.turnLimit),
     cleanup_worktrees: (profile.worktreeCleanup ?? global.worktreeCleanup) !== "manual",
     max_depth: 1,
     checks: [...profile.checks],
@@ -463,6 +475,15 @@ function wireMatchesDefaults(
   expectedTurnLimit: number,
   expectedCleanup: WorktreeCleanup,
 ): boolean {
+  // Policy and wake ceiling are project-only (global defaults never set them). A saved policy
+  // or ceiling that carries an override must not be mistaken for a project following global
+  // defaults on reload; defaults (finite v1 + 20 wakes) and the legacy omission still match.
+  if (wire.execution_policy != null) {
+    if (wire.execution_policy.version !== EXECUTION_POLICY_VERSION) return false;
+    if (wire.execution_policy.mode === "continuous") return false;
+    if (wire.execution_policy.mode !== "finite") return false;
+  }
+  if (wire.chief_wake_ceiling != null && wire.chief_wake_ceiling !== DEFAULT_CHIEF_WAKE_CEILING) return false;
   // Work mode is a per-project choice with no global counterpart; it never
   // decides whether the project follows global defaults.
   if (wire.default_thread_mode != null) return false;
@@ -534,6 +555,10 @@ export function fromWireProjectProfile(
     staleReasons: [...wire.stale_reasons],
     defaultThreadMode: wire.default_thread_mode ?? null,
     turnLimit: Math.max(1, Math.round(wire.turn_budget)),
+    executionPolicy: wire.execution_policy
+      ? { version: wire.execution_policy.version, mode: wire.execution_policy.mode }
+      : undefined,
+    chiefWakeCeiling: sanitizeChiefWakeCeiling(wire.chief_wake_ceiling),
     worktreeCleanup: fromWireCleanup(
       wire.cleanup_worktrees,
       existing?.worktreeCleanup ?? global.worktreeCleanup,
