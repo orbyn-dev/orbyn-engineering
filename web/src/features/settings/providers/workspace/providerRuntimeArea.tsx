@@ -188,7 +188,7 @@ export function RuntimeArea(props: RuntimeAreaProps) {
   const ready = record !== null && !record.first_failing_step;
   const failing = record ? failingLabel(record) : null;
   const actions = record ? displayedActions(record, engine, limited) : ["recheck" as const];
-  const failingStage = record && record.first_failing_step ? stageOf(record, record.first_failing_step) : null;
+  const recoveryActions = actions.filter((action) => action !== "recheck");
 
   return (
     <>
@@ -213,42 +213,31 @@ export function RuntimeArea(props: RuntimeAreaProps) {
       )}
       {checking && record ? <p className="pw-muted" role="status">Checking again…</p> : null}
       {offline && record ? <p className="pw-muted">Offline · showing the last known result from {formatProbeTime(record.probed_at)}.</p> : null}
-      {record && status.label === "Installed · not usable" ? (
-        <Callout
-          title="Installed does not mean usable"
-          tone="warn"
-          actions={<>
-            {actions.filter((action) => action !== "recheck").map((action) => {
-              if (action === "sign_in") return <NativeButton key={action} size="sm" variant="primary" onClick={callbacks.onSignIn}>Sign in</NativeButton>;
-              if (action === "locate_executable") return <NativeButton key={action} size="sm" onClick={callbacks.onLocate}>Locate executable</NativeButton>;
-              if (action === "refresh_models") return <NativeButton key={action} size="sm" onClick={callbacks.onRefreshModels}>Refresh models</NativeButton>;
-              if (action === "repair") return <NativeButton key={action} size="sm" variant="primary" onClick={callbacks.onRepair}>Repair Orbyn</NativeButton>;
-              return null;
-            })}
-          </>}
-        >
-          <p>
-            {engine.name} is installed{failingStage?.detail ? `, but ${failingStage.detail.replace(/\.$/, "")}` : ", but it is not ready to start a session."}
-            {" "}Installed, reachable, authenticated, model available and able to start a session are separate steps.
-          </p>
-        </Callout>
+      {record && status.tone !== "good" && recoveryActions.length > 0 ? (
+        <div className="pw-row-actions">
+          {recoveryActions.map((action) => {
+            if (action === "sign_in") return <NativeButton key={action} size="sm" variant="primary" onClick={callbacks.onSignIn}>Sign in</NativeButton>;
+            if (action === "locate_executable") return <NativeButton key={action} size="sm" onClick={callbacks.onLocate}>Locate executable</NativeButton>;
+            if (action === "refresh_models") return <NativeButton key={action} size="sm" onClick={callbacks.onRefreshModels}>Refresh models</NativeButton>;
+            if (action === "repair") return <NativeButton key={action} size="sm" variant="primary" onClick={callbacks.onRepair}>Repair Orbyn</NativeButton>;
+            return null;
+          })}
+        </div>
       ) : null}
-      <h3 className="pw-h">Role capabilities</h3>
-      <RoleCapabilities engine={engine} record={record} ready={ready} limited={limited} />
       {engine.sign_in_command ? (
         <div className="pw-row-actions">
           <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" />
-          <span className="pw-muted">Orbyn shows the provider’s own sign-in command and never runs it.</span>
         </div>
       ) : null}
       {engine.update_command || engine.compatibility?.recommended_command ? (
         <div className="pw-row-actions">
-          <span className="pw-muted">An update is applied through the installer that owns this binary; no engine is reinstalled for an authentication failure.</span>
           <UpdateAction engine={engine} />
         </div>
       ) : null}
       <details className="pw-disclosure">
         <summary>Runtime diagnostics</summary>
+        <h3 className="pw-h">Role capabilities</h3>
+        <RoleCapabilities engine={engine} record={record} ready={ready} limited={limited} />
         <Facts items={[
           ["Version", engine.version ?? record?.runtime.version ?? "Unknown"],
           ["Execution host", record ? (record.host === "local" ? "Local service · this Mac" : record.host) : "Local service · this Mac"],

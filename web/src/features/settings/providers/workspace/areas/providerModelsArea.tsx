@@ -28,8 +28,8 @@ function effortText(model: ModelInfo | null): { values: string; note: string; ad
   const advertised = option.values.find((value) => value.default) ?? null;
   return {
     values: ["Default", ...option.values.map((value) => value.label)].join(", "),
-    note: advertised ? `Default: ${advertised.label}` : "No advertised default",
-    advertised: advertised ? `${option.label} ${advertised.label} (advertised)` : null,
+    note: advertised ? `Default: ${advertised.label}` : "No default",
+    advertised: advertised ? `${option.label} ${advertised.label}` : null,
   };
 }
 
@@ -164,7 +164,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
       <SummaryStrip>
         <span>Account <b>{accountName}{account.account ? ` · ${account.account}` : ""}</b></span>
         <span>Last refresh <b>{models ? `${formatProbeTime(models.checked_at)}${relativeFrom(models.checked_at) ? ` · ${relativeFrom(models.checked_at)}` : ""} (${sourceText})` : "Not read yet"}</b></span>
-        <span>Default effort <b>{note.advertised ?? "Not advertised"}</b></span>
+        <span>Default effort <b>{note.advertised ?? "—"}</b></span>
       </SummaryStrip>
       {favouriteError ? <p className="pw-error" role="alert" data-favourites-error>{favouriteError}</p> : null}
       {storeError ? <p className="pw-error" role="alert">Couldn’t refresh models. {storeError} {list.length > 0 ? "Showing the last available list." : "Try refreshing again."}</p> : null}
@@ -236,7 +236,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                       {isDefault ? (
                         <>
                           <b>{accountName} · Default model</b>
-                          <small>{values.advertised ?? "No advertised effort"}</small>
+                          {values.advertised ? <small>{values.advertised}</small> : null}
                         </>
                       ) : isCustom ? (
                         <>

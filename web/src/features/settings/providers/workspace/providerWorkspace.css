@@ -2,7 +2,9 @@
    Tokens come from the app's themes; the layout is rebuilt inside the existing Settings shell so Light, Dark and Dim all follow the
    shared colour roles. */
 
-/* The provider workspace needs the room the five-column frames use; other Settings pages keep their 680px column. */
+/* The provider workspace needs the room the five-column frames use; other Settings pages keep their 760px column. */
+.settings-page:has(.provider-workspace) .settings-head,
+.settings-page:has(.provider-workspace) .preferences-details,
 .settings-page .settings-body:has(.provider-workspace) {
   max-width: 1120px;
 }
