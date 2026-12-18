@@ -326,6 +326,8 @@ impl EngineManager {
             host: self.host.as_deref(),
             terminals: &self.terminals,
             http: &self.http,
+            store: &self.store,
+            credentials: self.credentials(),
         }
     }
 
@@ -351,11 +353,34 @@ impl EngineManager {
         guard.iter().find(|d| d.descriptor().id == id).cloned()
     }
 
-    pub(in crate::agents::engines) fn resolve_factory_base(
+    pub(in crate::agents::engines) fn custom_shadow_for_factory(
+        &self,
+        id: &str,
+    ) -> crate::error::Result<Option<orbyn_contracts::CustomEngine>> {
+        let hosted = lock(&self.drivers).iter().any(|d| d.descriptor().id == id);
+        if matches!(id, "claude" | "codex" | "deepseek") || hosted {
+            return Ok(None);
+        }
+        let rows = self.store.list_custom_engines()?;
+        Ok(rows
+            .into_iter()
+            .find(|e| e.id == id && !known::is_bundled(&e.id)))
+    }
+
+    pub(in crate::agents::engines) fn resolve_factory_base_or_shadow(
         &self,
         id: &str,
         program: Option<&str>,
     ) -> crate::error::Result<Option<Arc<dyn EngineDriver>>> {
+        if !self.driver_registry.is_active_for(id) {
+            return Ok(None);
+        }
+        if let Some(mut own) = self.custom_shadow_for_factory(id)? {
+            if let Some(program) = program {
+                own.target = program.to_owned();
+            }
+            return self.custom_driver(own).map(Some);
+        }
         self.driver_registry
             .resolve_base(id, &self.factory_context(), program)
     }
@@ -366,6 +391,7 @@ impl EngineManager {
     ) -> crate::error::Result<Option<Arc<dyn EngineDriver>>> {
         if self.registered_driver(&inst.driver).is_some()
             || !self.driver_registry.is_active_for(&inst.driver)
+            || self.custom_shadow_for_factory(&inst.driver)?.is_some()
         {
             return Ok(None);
         }
@@ -375,16 +401,31 @@ impl EngineManager {
             .resolve_instance(inst, &self.factory_context(), prog.as_deref(), &env)
     }
 
-    pub(in crate::agents::engines) fn active_factory_drivers(
+    pub(in crate::agents::engines) fn active_factory_drivers_with(
         &self,
+        custom_ids: &HashSet<String>,
+        is_installed: &mut dyn FnMut(&known::KnownEngine) -> bool,
     ) -> crate::error::Result<Vec<Arc<dyn EngineDriver>>> {
         let mut drivers = lock(&self.registered_drivers).clone();
+        let ctx = self.factory_context();
         for family in self.driver_registry.active_families() {
             if drivers.iter().any(|d| d.descriptor().id == family) {
                 continue;
             }
             let prog = self.executable_override_for(family, family)?;
-            if let Some(driver) = self.resolve_factory_base(family, prog.as_deref())? {
+            if !self.driver_registry.include_in_base_listing(
+                family,
+                &ctx,
+                prog.is_some(),
+                custom_ids,
+                is_installed,
+            ) {
+                continue;
+            }
+            if let Some(driver) =
+                self.driver_registry
+                    .resolve_base(family, &ctx, prog.as_deref())?
+            {
                 drivers.push(driver);
             }
         }

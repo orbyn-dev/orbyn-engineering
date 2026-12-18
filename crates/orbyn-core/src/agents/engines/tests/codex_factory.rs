@@ -21,7 +21,7 @@ use crate::settings::preferences::EXECUTABLE_OVERRIDES;
 use crate::store::scoped_settings::SettingWrite;
 use crate::testing::TempDir;
 
-fn secrets(service: &str) -> InstanceSecrets {
+pub(super) fn secrets(service: &str) -> InstanceSecrets {
     InstanceSecrets::new(Arc::new(MemoryBackend::default()), service)
 }
 
@@ -46,7 +46,7 @@ fn build_manager(dir: &TempDir, sel: &str, prog: &str, sec: InstanceSecrets) -> 
     .with_instance_secrets(sec)
 }
 
-fn save_pref(engines: &EngineManager, key: &str, value: String) {
+pub(super) fn save_pref(engines: &EngineManager, key: &str, value: String) {
     engines
         .store
         .change_settings(|_| {
@@ -71,13 +71,13 @@ fn console_program(driver: &dyn EngineDriver, dir: &Path) -> String {
     driver.console(&spec).unwrap().program
 }
 
-fn assert_same_descriptor(a: &EngineDescriptor, b: &EngineDescriptor) {
+pub(super) fn assert_same_descriptor(a: &EngineDescriptor, b: &EngineDescriptor) {
     assert_eq!((&a.id, &a.name, a.tier), (&b.id, &b.name, b.tier));
     assert_eq!(a.capabilities, b.capabilities);
 }
 
 #[cfg(unix)]
-fn write_script(dir: &TempDir, name: &str, body: &str) -> String {
+pub(super) fn write_script(dir: &TempDir, name: &str, body: &str) -> String {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.path().join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -86,7 +86,7 @@ fn write_script(dir: &TempDir, name: &str, body: &str) -> String {
 }
 
 #[cfg(unix)]
-fn run_spec(dir: &Path, prompt: &str) -> RunSpec {
+pub(super) fn run_spec(dir: &Path, prompt: &str) -> RunSpec {
     let run_dir = dir.join("run");
     std::fs::create_dir_all(&run_dir).unwrap();
     RunSpec {
@@ -132,7 +132,10 @@ fn codex_factory_metadata_and_legacy_bypass() {
 
     let reg = build_manager(&d2, "registered", "codex", secrets("g2-r"));
     assert!(reg.driver_registry().is_active_for("codex"));
-    assert_eq!(reg.driver_registry().active_families(), vec!["codex"]);
+    assert_eq!(
+        reg.driver_registry().active_families(),
+        vec!["claude", "codex", "cursor"]
+    );
 }
 
 #[test]

@@ -1,6 +1,8 @@
 //! Compiled driver-factory registry seam and `ORBYN_KERNEL_DRIVERS` rollback control.
 
+pub mod claude;
 pub mod codex;
+pub mod cursor;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -9,9 +11,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use orbyn_contracts::ProviderInstance;
 
 use super::EngineConfig;
+use super::known::KnownEngine;
 use crate::agents::driver::{EngineDriver, InstanceEnv};
+use crate::credentials::Credentials;
 use crate::error::{CoreError, Result};
 use crate::host::terminal::TerminalManager;
+use crate::store::Store;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum KernelDriverSelector {
@@ -62,17 +67,28 @@ pub fn parse_kernel_drivers(raw: Option<&str>) -> KernelDriverSelector {
     KernelDriverSelector::Only(families)
 }
 
-/// Narrow read-only config/deps snapshot (no `Core` or `&Store` write handles).
+/// Narrow config/deps snapshot passed to compiled driver factories.
 pub struct DriverFactoryContext<'a> {
     pub config: &'a EngineConfig,
     pub host: Option<&'a crate::agents::driver::host::HostHub>,
     pub terminals: &'a Arc<TerminalManager>,
     pub http: &'a reqwest::Client,
+    pub store: &'a Arc<Store>,
+    pub credentials: Credentials,
 }
 
 pub trait DriverFactory: Send + Sync {
     fn id(&self) -> &'static str;
     fn family(&self) -> &'static str;
+    fn include_in_base_listing(
+        &self,
+        _ctx: &DriverFactoryContext<'_>,
+        _overridden: bool,
+        _custom_ids: &HashSet<String>,
+        _is_installed: &mut dyn FnMut(&KnownEngine) -> bool,
+    ) -> bool {
+        true
+    }
     fn build_base(
         &self,
         ctx: &DriverFactoryContext<'_>,
@@ -142,8 +158,15 @@ impl DriverFactoryRegistry {
     /// Keeps `Legacy` selector zero-cost by never invoking factory builders while inactive.
     pub fn shipped(selector: KernelDriverSelector) -> Self {
         let mut builder = DriverFactoryBuilder::new();
-        if let Err(err) = codex::register(&mut builder) {
-            tracing::error!(%err, "failed to register shipped Codex driver factory");
+        type Register = fn(&mut DriverFactoryBuilder) -> Result<()>;
+        for (name, reg) in [
+            ("Claude", claude::register as Register),
+            ("Codex", codex::register as Register),
+            ("Cursor", cursor::register as Register),
+        ] {
+            if let Err(err) = reg(&mut builder) {
+                tracing::error!(%err, family = name, "failed to register shipped driver factory");
+            }
         }
         builder.build(selector)
     }
@@ -175,6 +198,20 @@ impl DriverFactoryRegistry {
             .copied()
             .filter(|f| self.selector.selects(f))
             .collect()
+    }
+
+    pub fn include_in_base_listing(
+        &self,
+        family: &str,
+        ctx: &DriverFactoryContext<'_>,
+        overridden: bool,
+        custom_ids: &HashSet<String>,
+        is_installed: &mut dyn FnMut(&KnownEngine) -> bool,
+    ) -> bool {
+        if !self.is_active_for(family) {
+            return false;
+        }
+        self.by_family[family].include_in_base_listing(ctx, overridden, custom_ids, is_installed)
     }
 
     pub fn resolve_base(
