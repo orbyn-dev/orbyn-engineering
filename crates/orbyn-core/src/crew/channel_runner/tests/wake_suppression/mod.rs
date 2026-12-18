@@ -3,6 +3,7 @@
 //! timer tests use Tokio paused time and explicit advances (no real sleeps).
 mod guards;
 mod matrix;
+mod runtime;
 
 use std::path::PathBuf;
 use std::sync::Arc;
