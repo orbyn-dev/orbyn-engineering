@@ -212,3 +212,72 @@ fn managed_runtime_activation_resolution_removal_and_driver_wiring() {
     remove_managed(dir.path()).unwrap();
     assert!(resolve_managed(dir.path()).unwrap().is_none());
 }
+
+#[test]
+fn prepare_engine_launch_omits_cli_flags_for_standalone_agy_acp_server() {
+    let dir = TempDir::new();
+    let store = Arc::new(Store::open(&dir.path().join("store.sqlite3"), "test").unwrap());
+    let server_bin = dir.path().join(if cfg!(windows) {
+        "agy_acp_server.exe"
+    } else {
+        "agy_acp_server"
+    });
+    std::fs::copy(std::env::current_exe().unwrap(), &server_bin).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&server_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut engine = orbyn_contracts::CustomEngine {
+        id: "antigravity".into(),
+        name: "Antigravity".into(),
+        tier: orbyn_contracts::EngineTier::Acp,
+        target: server_bin.to_string_lossy().into_owned(),
+        args: Vec::new(),
+    };
+    let launch = prepare_engine_launch(dir.path(), &store, &mut engine).unwrap();
+    assert!(
+        !engine
+            .args
+            .iter()
+            .any(|a| a == "--gemini-dir" || a == "--app-data-dir"),
+        "standalone agy_acp_server must not receive CLI-only flags: {:?}",
+        engine.args
+    );
+    assert!(launch.env.iter().any(|(k, _)| k == "GEMINI_HOME"));
+
+    let known = crate::agents::engines::known::known_engine("antigravity").unwrap();
+    for cli in [
+        "antigravity",
+        "ANTIGRAVITY.EXE",
+        "antigravity.cmd",
+        "/data/tools/antigravity-acp/darwin-arm64/versions/abc/antigravity",
+        "C:\\Antigravity\\antigravity.exe",
+    ] {
+        let custom = known.as_custom_for(cli);
+        assert_eq!(custom.target, cli);
+        assert_eq!(custom.args, ["acp"], "{cli}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn probe_version_blocking_times_out_on_hung_binary() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let dir = TempDir::new();
+    let hung = dir.path().join("agy");
+    std::fs::write(&hung, "#!/bin/sh\nsleep 10\n").unwrap();
+    std::fs::set_permissions(&hung, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let started = Instant::now();
+    let version =
+        super::runtime::probe_version_blocking_with_timeout(&hung, Duration::from_millis(100));
+    assert_eq!(version, None);
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "probe_version_blocking must bound hung binaries, took {:?}",
+        started.elapsed()
+    );
+}

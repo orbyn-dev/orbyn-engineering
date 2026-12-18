@@ -35,6 +35,66 @@ test("a thinking level Pi does not have is refused before anything is sent to it
   assert.equal(pi.closed, true, "the process is stopped when open fails");
 });
 
+test("per-model thinking-level validation rejects efforts on non-reasoning models and excluded levels", async () => {
+  const nonReasoning = { provider: "openai", id: "gpt-4o-mini", reasoning: false };
+  const noReason = await synth(
+    (frame, p) => {
+      if (frame.type === "set_thinking_level") assert.fail("must not send set_thinking_level for non-reasoning model");
+      if (frame.type === "get_available_models") return p.ok(frame, { models: [nonReasoning] });
+    },
+    { state: idleState({ model: nonReasoning, thinkingLevel: "off" }) },
+    { effort: "high" },
+  );
+  assert.equal(noReason.res.ok, false);
+  assert.equal(noReason.res.error.cause.kind, "invalid_request");
+  assert.equal(noReason.pi.writes.some((f) => f.type === "set_thinking_level"), false);
+
+  const restricted = {
+    provider: "anthropic",
+    id: "claude-wide",
+    reasoning: true,
+    thinkingLevelMap: { minimal: null, max: "max", xhigh: null },
+  };
+  for (const bad of ["minimal", "xhigh"]) {
+    const rejected = await synth(
+      (frame) => {
+        if (frame.type === "set_thinking_level") assert.fail(`must not send excluded level ${bad}`);
+      },
+      { state: idleState({ model: restricted, thinkingLevel: "medium" }) },
+      { effort: bad },
+    );
+    assert.equal(rejected.res.ok, false, bad);
+    assert.equal(rejected.res.error.cause.kind, "invalid_request", bad);
+  }
+
+  const accepted = await synth(
+    (frame, p) => {
+      if (frame.type === "set_thinking_level") return p.ok(frame, {});
+    },
+    { state: idleState({ model: restricted, thinkingLevel: "medium" }) },
+    { effort: "max" },
+  );
+  assert.equal(accepted.res.ok, true, JSON.stringify(accepted.res));
+  assert.deepEqual(
+    accepted.pi.writes.filter((f) => f.type === "set_thinking_level").map((f) => f.level),
+    ["max"],
+  );
+
+  // Switching to a non-reasoning model rejects effort without sending set_thinking_level.
+  const switched = await synth(
+    (frame, p) => {
+      if (frame.type === "get_available_models") return p.ok(frame, { models: [restricted, nonReasoning] });
+      if (frame.type === "set_model") return p.ok(frame, nonReasoning);
+      if (frame.type === "set_thinking_level") assert.fail("must not send set_thinking_level after switching to non-reasoning model");
+    },
+    { state: idleState({ model: restricted, thinkingLevel: "medium" }) },
+    { model: "openai/gpt-4o-mini", effort: "low" },
+  );
+  assert.equal(switched.res.ok, false);
+  assert.equal(switched.res.error.cause.kind, "invalid_request");
+  assert.equal(switched.pi.writes.some((f) => f.type === "set_thinking_level"), false);
+});
+
 test("extension dialogs emit permission/question frames and cancel on run end if unanswered; notify is shown as a delta", async () => {
   let acks = 0;
   const { pi, h } = await synth((frame, p) => {

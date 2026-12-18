@@ -331,7 +331,7 @@ impl KnownEngine {
     }
 }
 
-fn is_agy_cli(program: &str) -> bool {
+pub(crate) fn is_agy_cli(program: &str) -> bool {
     let base = program
         .rsplit(['/', '\\'])
         .next()
@@ -341,7 +341,7 @@ fn is_agy_cli(program: &str) -> bool {
         .strip_suffix(".exe")
         .or_else(|| base.strip_suffix(".cmd"))
         .unwrap_or(&base);
-    stem == "agy"
+    matches!(stem, "agy" | "antigravity")
 }
 
 /// True when `file` has the components of one of `packages` (an npm scope and name
