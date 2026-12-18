@@ -99,20 +99,54 @@ fn build_record(
 /// Latest completed compaction episode (`compaction:<seq>`) on a thread, if any.
 pub fn latest_episode(store: &Store, thread_id: &str) -> Option<String> {
     // The observed episode is the terminal event Slice 1 recorded; a later duplicate provider row
-    // is not a new episode. Only when no observation exists yet use the latest compacted event.
-    if let Ok(events) = store.events_after(thread_id, 0, 5_000)
-        && let Some(episode) = read_records(&events)
-            .into_iter()
-            .rev()
-            .find_map(|record| record.episode)
+    // is not a new episode. Recovery records are read filtered and paged, and the fallback uses
+    // the newest compacted row, so neither depends on the first 5,000 thread events.
+    if let Some(episode) = store_records(store, thread_id)
+        .into_iter()
+        .rev()
+        .find_map(|record| record.episode)
     {
         return Some(episode);
     }
     store
-        .latest_custom_event_seq(thread_id, "context.compacted")
+        .latest_custom_event_row(thread_id, "context.compacted")
         .ok()
         .flatten()
-        .map(|seq| format!("compaction:{seq}"))
+        .map(|row| format!("compaction:{}", row.seq))
+}
+
+/// All parseable recovery records on a thread in event order, read filtered and paged
+/// (`Store::custom_events_after`), so a record beyond the first 5,000 thread events still counts.
+/// Unlike `read_records`, this does not cap the list: generation counters and episode lookup need
+/// every recovery record of the thread, and recovery records are sparse custom events.
+pub fn store_records(store: &Store, thread_id: &str) -> Vec<RecoveryRecord> {
+    const PAGE: u32 = 1_000;
+    let mut records = Vec::new();
+    let mut after = 0;
+    loop {
+        let page = match store.custom_events_after(thread_id, super::record::EVENT, after, PAGE) {
+            Ok(page) => page,
+            Err(error) => {
+                tracing::debug!(%error, thread = %thread_id, "could not read recovery records");
+                return records;
+            }
+        };
+        let Some(last) = page.last().map(|row| row.seq) else {
+            return records;
+        };
+        for row in &page {
+            if let AgUiEvent::Custom { name, value } = &row.event
+                && name == super::record::EVENT
+                && let Some(record) = parse_record(value)
+            {
+                records.push(record);
+            }
+        }
+        after = last;
+        if (page.len() as u32) < PAGE {
+            return records;
+        }
+    }
 }
 
 /// Record a durable handoff checkpoint (solo/lead path; no bot/task row is invented).

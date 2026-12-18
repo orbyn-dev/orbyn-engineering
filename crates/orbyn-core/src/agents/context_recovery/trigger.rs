@@ -1,14 +1,18 @@
 //! Order 3 Slice 3 pure policy: capacity/reserve/occupancy, the bounded host trigger, the
 //! context-rejection classifier, retry-once decision and fallback route order.
 //!
-//! Nothing here triggers a run or writes storage: callers (`crew/continuity/host_trigger.rs`)
+//! Nothing here triggers a run or writes storage: callers (`conversation/runs/recovery_trigger.rs`)
 //! record the closed `context.recovery` codes and reuse the existing `/compact` admission path.
+//!
+//! Long threads are read from the run's own event window or from filtered, paged thread tail
+//! queries (`Store::run_events_after`, `Store::custom_events_after`,
+//! `Store::latest_custom_event_row`), never from a fixed first-5,000-events prefix.
 
-use orbyn_contracts::{AgUiEvent, ThreadEvent, ThreadUsage};
+use orbyn_contracts::{AgUiEvent, ModelInfo, ThreadEvent, ThreadUsage};
 
 use crate::store::Store;
 
-use super::reconcile::read_records;
+use super::reconcile::store_records;
 use super::record::RecoveryCode;
 use super::route::{CompactionOwner, CompactionRoute};
 
@@ -23,6 +27,23 @@ pub fn effective_capacity(model_window: Option<u64>, usage_window: Option<u64>) 
     model_window
         .filter(|value| *value > 0)
         .or(usage_window.filter(|value| *value > 0))
+}
+
+/// Resolve a thread's model window from the catalog. A named model must match an entry: when
+/// `thread.model` names a model the catalog does not list, capacity is unknown rather than
+/// borrowed from another model. Only a thread with no named model uses the catalog default (or
+/// the first entry when no default is marked).
+pub fn pick_model_window(models: &[ModelInfo], wanted: Option<&str>) -> Option<u64> {
+    let model = match wanted {
+        Some(id) => models
+            .iter()
+            .find(|model| model.id == id || model.label == id)?,
+        None => models
+            .iter()
+            .find(|model| model.is_default)
+            .or_else(|| models.first())?,
+    };
+    model.context_window.filter(|value| *value > 0)
 }
 
 /// Reserve for one capacity: min(20% of capacity, 16,384 tokens).
@@ -140,6 +161,16 @@ pub fn read_occupancy(events: &[ThreadEvent], stored: Option<&ThreadUsage>) -> O
             _ => {}
         }
     }
+    occupancy_from_latest(compacted, usage, stored)
+}
+
+/// Pure occupancy from the latest `context.compacted` and `usage` readings, each as
+/// `(seq, value)`; absent means no such event.
+pub fn occupancy_from_latest(
+    compacted: Option<(i64, Option<u64>)>,
+    usage: Option<(i64, Option<u64>)>,
+    stored: Option<&ThreadUsage>,
+) -> Option<u64> {
     match (compacted, usage) {
         (Some((compacted_seq, after)), Some((usage_seq, total))) => {
             if compacted_seq > usage_seq {
@@ -152,6 +183,40 @@ pub fn read_occupancy(events: &[ThreadEvent], stored: Option<&ThreadUsage>) -> O
         (None, Some((_, total))) => total,
         (None, None) => stored.and_then(|usage| usage.total_tokens),
     }
+}
+
+/// Occupancy read from the newest usage/compaction rows of the whole thread, with no fixed
+/// prefix bound. The descending primary-key lookups stop at the first match.
+pub(crate) fn read_occupancy_from_store(
+    store: &Store,
+    thread_id: &str,
+    stored: Option<&ThreadUsage>,
+) -> Option<u64> {
+    let compacted = store
+        .latest_custom_event_row(thread_id, "context.compacted")
+        .ok()
+        .flatten()
+        .and_then(|row| match &row.event {
+            AgUiEvent::Custom { value, .. } => Some((
+                row.seq,
+                value.get("afterTokens").and_then(serde_json::Value::as_u64),
+            )),
+            _ => None,
+        });
+    let usage = store
+        .latest_custom_event_row(thread_id, "usage")
+        .ok()
+        .flatten()
+        .and_then(|row| match &row.event {
+            AgUiEvent::Custom { value, .. } => Some((
+                row.seq,
+                value
+                    .get("total_tokens")
+                    .and_then(serde_json::Value::as_u64),
+            )),
+            _ => None,
+        });
+    occupancy_from_latest(compacted, usage, stored)
 }
 
 /// Closed context-rejection reasons. Unknown error text never classifies.
@@ -228,30 +293,88 @@ pub fn decide_retry(
     }
 }
 
+/// Whether one event is an action (a tool call or assistant text), which forbids retry. User
+/// prompt/steer text is also stored as `TextMessageContent` with a `<run>:...:prompt` message
+/// id; that is input, not an action, so it never counts.
+pub fn event_acted(event: &AgUiEvent) -> bool {
+    match event {
+        AgUiEvent::ToolCallStart { .. }
+        | AgUiEvent::ToolCallEnd { .. }
+        | AgUiEvent::ToolCallResult { .. } => true,
+        AgUiEvent::TextMessageContent { message_id, .. } => !message_id.ends_with(":prompt"),
+        _ => false,
+    }
+}
+
+/// Whether one event is a native compaction terminal.
+pub fn event_native_reduction(event: &AgUiEvent) -> bool {
+    matches!(event, AgUiEvent::Custom { name, .. } if name == "context.compacted")
+}
+
 /// Whether this run acted before failing (a tool call or assistant text), which forbids retry.
-/// User prompt/steer text is also stored as `TextMessageContent` with a `<run>:...:prompt`
-/// message id; that is input, not an action, so it never counts.
 pub fn run_turn_acted(events: &[ThreadEvent], run_id: &str) -> bool {
-    events.iter().any(|row| {
-        row.run_id.as_deref() == Some(run_id)
-            && match &row.event {
-                AgUiEvent::ToolCallStart { .. }
-                | AgUiEvent::ToolCallEnd { .. }
-                | AgUiEvent::ToolCallResult { .. } => true,
-                AgUiEvent::TextMessageContent { message_id, .. } => {
-                    !message_id.ends_with(":prompt")
-                }
-                _ => false,
-            }
-    })
+    events
+        .iter()
+        .any(|row| row.run_id.as_deref() == Some(run_id) && event_acted(&row.event))
 }
 
 /// Whether a native compaction was observed inside this run.
 pub fn run_had_native_reduction(events: &[ThreadEvent], run_id: &str) -> bool {
-    events.iter().any(|row| {
-        row.run_id.as_deref() == Some(run_id)
-            && matches!(&row.event, AgUiEvent::Custom { name, .. } if name == "context.compacted")
-    })
+    events
+        .iter()
+        .any(|row| row.run_id.as_deref() == Some(run_id) && event_native_reduction(&row.event))
+}
+
+/// The two run-window facts a rejection decision needs, read by paging that run's own events
+/// (`Store::run_events_after`). It never depends on the first 5,000 thread events, and it stops
+/// as soon as both facts are known.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RunRecoveryFacts {
+    pub acted: bool,
+    pub native_reduction: bool,
+    /// The run's own RunError code, when it wrote one (the classifier uses it alongside the
+    /// error text).
+    pub error_code: Option<String>,
+}
+
+impl RunRecoveryFacts {
+    fn observe(&mut self, event: &AgUiEvent) {
+        self.acted |= event_acted(event);
+        self.native_reduction |= event_native_reduction(event);
+        if let AgUiEvent::RunError { code, .. } = event {
+            self.error_code = code.clone();
+        }
+    }
+
+    fn complete(&self) -> bool {
+        self.acted && self.native_reduction
+    }
+}
+
+/// Read the current run's acted / native-reduction facts from its own paged event window.
+pub(crate) fn run_recovery_facts(store: &Store, thread_id: &str, run_id: &str) -> RunRecoveryFacts {
+    const PAGE: u32 = 1_000;
+    let mut facts = RunRecoveryFacts::default();
+    let mut after = 0;
+    loop {
+        let page = match store.run_events_after(thread_id, run_id, after, PAGE) {
+            Ok(page) => page,
+            Err(error) => {
+                tracing::debug!(%error, thread = %thread_id, "could not read the run's event window");
+                return facts;
+            }
+        };
+        let Some(last) = page.last().map(|row| row.seq) else {
+            return facts;
+        };
+        for row in &page {
+            facts.observe(&row.event);
+        }
+        after = last;
+        if facts.complete() || (page.len() as u32) < PAGE {
+            return facts;
+        }
+    }
 }
 
 /// Whether this generation already used any automatic host trigger (requested or failed).
@@ -279,10 +402,9 @@ fn generation_has_code(
     generation: &str,
     predicate: impl Fn(RecoveryCode) -> bool,
 ) -> bool {
-    let Ok(events) = store.events_after(thread_id, 0, 5_000) else {
-        return false;
-    };
-    read_records(&events)
+    // Recovery records are sparse custom events, read filtered and paged so an attempt or retry
+    // beyond the first 5,000 thread events still counts in its generation.
+    store_records(store, thread_id)
         .into_iter()
         .any(|record| record.generation == generation && predicate(record.code))
 }

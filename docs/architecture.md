@@ -958,10 +958,11 @@ It applies only to a route whose effective owner is `host_triggered` with a manu
 path (Kiro's extension, or OpenCode after the host advertises `compact` under the host-owned
 handshake); NativeAuto and Unsupported routes never host-trigger. At a safe boundary — after a
 completed solo/lead run, once the thread is drained and idle — Core reads effective capacity from
-`ModelInfo.context_window` first and the provider-reported `ThreadUsage.context_window` second,
-and occupancy from the newest `context.compacted.afterTokens` or `usage.total_tokens` event (a
-compaction newer than the last usage without `afterTokens` is stale/unknown; `coveredTokens` is
-never read or billed). The explicit finite reserve is `min(20% of capacity, 16,384 tokens)`
+`ModelInfo.context_window` first (a named model the catalog does not list is unknown capacity,
+never borrowed from the default or first model; default/first applies only when the thread names
+no model) and the provider-reported `ThreadUsage.context_window` second, and occupancy from the
+newest `context.compacted.afterTokens` or `usage.total_tokens` event (a compaction newer than the
+last usage without `afterTokens` is stale/unknown; `coveredTokens` is never read or billed). The explicit finite reserve is `min(20% of capacity, 16,384 tokens)`
 (owner: `orbyn-core`, Order 3 Slice 3; no percentage stages); the threshold is capacity minus
 reserve. Unknown capacity or occupancy records `capacity_unknown`/`occupancy_unknown` and never
 triggers; below the threshold records `threshold_not_met`. One automatic host attempt per
@@ -977,16 +978,24 @@ A failed run whose provider error is a confirmed context-length rejection (close
 `context_window_exceeded`; auth/quota/rate-limit and unknown text never classify) records
 `context_rejected`. It retries **once** only after one successful reduction — a native
 `context.compacted` observed in that run, or the one host-triggered compaction — and only when
-replay safety is `BeforeAccept` (no tool call or assistant text in the run); a second rejection
-records `retry_exhausted`, and any acted/unknown rejection records `replay_unsafe`; both pause
-with the existing handoff preserved as `checkpoint_saved` (or `checkpoint_unavailable` when there
-is no handoff), and an Unsupported route names `unsupported_route` instead of retrying. When a
-host-triggered route has no reduction yet and has not used its host attempt, the rejected prompt
-is held in memory for the one retry while the provider's manual compaction runs; a successful
-compaction records `host_compaction_completed`, `reduction_succeeded` and `retry_allowed`, then
-admits the single retry; a failed compaction or a second rejection stops with `retry_exhausted`.
+replay safety is `BeforeAccept` (no tool call or assistant text in the run; the user prompt or
+steer text stored as a `<run>:...:prompt` message is input, not an action); a second rejection
+records `retry_exhausted`, and any acted/unknown rejection records `replay_unsafe`. Both stop with
+no automatic retry or continue: Core writes the existing handoff as `checkpoint_saved` (or
+`checkpoint_unavailable` when there is no handoff) plus the terminal record, and sets no separate
+thread or goal paused state; the preserved handoff stays available for an explicit continue. An
+Unsupported route names `unsupported_route` instead of retrying. When a host-triggered route has
+no reduction yet and has not used its host attempt, the rejected prompt is held in memory for the
+one retry while the provider's manual compaction runs; a successful compaction records
+`host_compaction_completed`, `reduction_succeeded` and `retry_allowed`, then admits the single
+retry. The held retry is bound to the rejected generation: if the session or generation changes
+before the host compaction finishes, it is cleared and the thread stops with `stale_generation`
+instead of retrying; a failed compaction or a second rejection stops with `retry_exhausted`.
 The retry/host counters are closed `context.recovery` events only — no new counter table, no new
-scheduler, and the existing `MAX_RESUME_TRIES = 3` restart budget is unchanged. Human stop,
+scheduler, and the existing `MAX_RESUME_TRIES = 3` restart budget is unchanged. Every decision
+reads the rejected run's own events (paged from its start), the generation's recovery records
+(filtered and paged), and the newest usage/compaction rows, so a long thread's first 5,000 events
+cannot hide the current run's actions or earlier attempts, retries and occupancy. Human stop,
 cancellation, revoked trust and pending approvals still win; a pending retry is in memory and is
 lost across a restart (the interrupted run then follows the restart pause path). Fallback keeps
 the authorized policy order, refuses a target that reduces compaction capability to Unsupported

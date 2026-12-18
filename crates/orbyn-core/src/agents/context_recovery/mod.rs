@@ -31,11 +31,14 @@ pub use route::{
 pub use trigger::{
     ContextRejection, HOST_TRIGGER_RESERVE_CAP_TOKENS, HOST_TRIGGER_RESERVE_PERCENT,
     HostTriggerDecision, HostTriggerInputs, RetryDecision, classify_context_rejection,
-    decide_host_trigger, decide_retry, effective_capacity, fallback_order_rank, host_attempt_spent,
-    is_channel_bot_child, read_occupancy, reserve_for, retry_used, run_had_native_reduction,
+    decide_host_trigger, decide_retry, effective_capacity, event_acted, event_native_reduction,
+    fallback_order_rank, host_attempt_spent, is_channel_bot_child, occupancy_from_latest,
+    pick_model_window, read_occupancy, reserve_for, retry_used, run_had_native_reduction,
     run_turn_acted, threshold_for,
 };
-pub(crate) use trigger::{HostTriggerRun, PendingRetry};
+pub(crate) use trigger::{
+    HostTriggerRun, PendingRetry, read_occupancy_from_store, run_recovery_facts,
+};
 
 use crate::agents::driver::{EngineDriver, RunKind};
 use crate::error::{CoreError, Result};

@@ -10,8 +10,8 @@ use crate::agents::context_recovery::{
     CompactionOwner, CompactionRoute, HostTriggerDecision, HostTriggerInputs, HostTriggerRun,
     PendingRetry, RecoveryCode, RecoveryExtras, RetryDecision, classify_context_rejection,
     current_generation, decide_host_trigger, decide_retry, effective_capacity, host_attempt_spent,
-    is_channel_bot_child, latest_episode, read_occupancy, retry_used, route_for,
-    run_had_native_reduction, run_turn_acted, write_recovery,
+    is_channel_bot_child, latest_episode, pick_model_window, read_occupancy_from_store, retry_used,
+    route_for, run_recovery_facts, write_recovery,
 };
 use crate::settings::preferences::stored_preference;
 use crate::util::sha256_hex;
@@ -48,17 +48,9 @@ impl RunManager {
 
     async fn model_window(&self, thread: &Thread) -> Option<u64> {
         let catalog = self.engines.models(&thread.engine, false).await.ok()?;
-        let wanted = thread.model.as_deref();
-        let model = wanted
-            .and_then(|id| {
-                catalog
-                    .models
-                    .iter()
-                    .find(|model| model.id == id || model.label == id)
-            })
-            .or_else(|| catalog.models.iter().find(|model| model.is_default))
-            .or_else(|| catalog.models.first())?;
-        model.context_window.filter(|value| *value > 0)
+        // A named model that the catalog does not list is unknown capacity: never borrow the
+        // default/first model's window. Default/first applies only to an unnamed thread model.
+        pick_model_window(&catalog.models, thread.model.as_deref())
     }
 
     /// Called by `RunManager` after every run closes and its thread has been drained. Never
@@ -107,7 +99,7 @@ impl RunManager {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(thread_id);
             match (pending, completed) {
-                (Some(pending), true) => {
+                (Some(pending), true) if pending.generation == generation => {
                     let reduced = RecoveryExtras {
                         episode: episode.as_deref(),
                         compaction: Some(1),
@@ -141,6 +133,18 @@ impl RunManager {
                         );
                     }
                 }
+                (Some(_pending), true) => {
+                    // The session/generation changed between the rejection and the host
+                    // compaction (new session or engine restart); replaying the held prompt under
+                    // a different generation is unsafe, so clear it and pause with a named cause.
+                    self.pause_rejection(
+                        &thread,
+                        &route,
+                        &generation,
+                        RecoveryCode::StaleGeneration,
+                        episode.as_deref(),
+                    );
+                }
                 (Some(_pending), false) => {
                     self.pause_rejection(
                         &thread,
@@ -155,13 +159,18 @@ impl RunManager {
             return;
         }
 
-        let events = self
-            .store
-            .events_after(thread_id, 0, 5_000)
-            .unwrap_or_default();
-        let channel_bot = is_channel_bot_child(&thread);
-        let acted = run_turn_acted(&events, run_id);
-        let native_reduction = run_had_native_reduction(&events, run_id);
+        // The run window is that run's own events, paged, and the rest of the decision reads the
+        // filtered/paged recovery records and newest usage/compaction rows. No decision depends
+        // on a fixed first-5,000-events thread prefix.
+        let facts = run_recovery_facts(&self.store, thread_id, run_id);
+        let channel_bot = is_channel_bot_child(&thread)
+            || self
+                .crew
+                .get()
+                .and_then(Weak::upgrade)
+                .is_some_and(|core| core.is_channel_bot_thread(thread_id));
+        let acted = facts.acted;
+        let native_reduction = facts.native_reduction;
         let failed = run
             .as_ref()
             .is_some_and(|run| run.state == RunState::Failed);
@@ -170,16 +179,7 @@ impl RunManager {
                 .as_ref()
                 .and_then(|run| run.error.as_deref())
                 .unwrap_or("");
-            let error_code = events.iter().rev().find_map(|row| {
-                if row.run_id.as_deref() == Some(run_id)
-                    && let AgUiEvent::RunError { code, .. } = &row.event
-                {
-                    code.clone()
-                } else {
-                    None
-                }
-            });
-            let classified = classify_context_rejection(error, error_code.as_deref());
+            let classified = classify_context_rejection(error, facts.error_code.as_deref());
             if let Some(_rejection) = classified {
                 let base = RecoveryExtras {
                     episode: episode.as_deref(),
@@ -359,16 +359,12 @@ impl RunManager {
             deduped(self);
             return;
         }
-        let events = self
-            .store
-            .events_after(&thread.id, 0, 5_000)
-            .unwrap_or_default();
         let stored_usage = self.store.usage(&thread.id).ok().flatten();
         let capacity = effective_capacity(
             self.model_window(thread).await,
             stored_usage.as_ref().and_then(|usage| usage.context_window),
         );
-        let occupancy = read_occupancy(&events, stored_usage.as_ref());
+        let occupancy = read_occupancy_from_store(&self.store, &thread.id, stored_usage.as_ref());
         let inputs = HostTriggerInputs {
             capacity,
             occupancy,

@@ -329,11 +329,16 @@ pub fn current_generation(store: &Store, thread_id: &str, run_id: Option<&str>) 
 }
 
 pub(crate) fn latest_record(store: &Store, thread_id: &str) -> Option<RecoveryRecord> {
+    // The newest recovery row, with no first-5,000-events scan bound, so owner selection still
+    // sees the current generation after a long run.
     store
-        .latest_custom_event(Some(thread_id), EVENT, None)
+        .latest_custom_event_row(thread_id, EVENT)
         .ok()
         .flatten()
-        .and_then(|(_, value)| parse_record(&value))
+        .and_then(|row| match &row.event {
+            AgUiEvent::Custom { name, value } if name == EVENT => parse_record(value),
+            _ => None,
+        })
 }
 
 pub(crate) fn append(
