@@ -23,7 +23,7 @@ afterEach(() => {
 
 /** Writes only: preference queries are POST reads and are not mutations. */
 const writes = () => wireWrites().filter((call) => !call.path.endsWith("/preferences/query"));
-const card = (name: string) => screen.findByRole("region", { name: `Recoverable setup card · ${name}` });
+const card = (name: string) => screen.findByRole("region", { name: `${name} setup` });
 const row = (name: string) => {
   const table = screen.getByRole("table", { name: "Providers" });
   return within(table).getByRole("button", { name: `Open ${name}` }).closest("tr") as HTMLElement;
@@ -51,11 +51,11 @@ describe("recoverable setup card", () => {
     const beforeRefresh = wire().filter((call) => call.path.includes("/readiness") && call.path.includes("refresh=true")).length;
     await user.click(within(waiting).getByRole("button", { name: "Recheck" }));
     // No page reload: the same mounted card becomes the recovered state and the rows re-enable.
-    const recovered = await screen.findByRole("region", { name: "Recoverable setup card · Antigravity" });
+    const recovered = await screen.findByRole("region", { name: "Antigravity setup" });
     await waitFor(() => expect(recovered).toHaveTextContent("Another window finished setting up Antigravity."));
     expect(recovered).toHaveTextContent("existing provider actions are enabled");
     expect(recovered).toHaveTextContent("Your unsent draft is kept and no second installation is started");
-    await waitFor(() => expect(screen.getByRole("region", { name: "Recoverable setup card · Antigravity" })).toHaveTextContent("Ready"));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Antigravity setup" })).toHaveTextContent("Ready"));
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeEnabled());
     await waitFor(() => expect(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" })).toBeEnabled());
     // Recheck read the shared readiness record with refresh=true and re-read engines; nothing was written automatically.
@@ -143,7 +143,7 @@ describe("recoverable setup card", () => {
     // Retry once the service answers: the shared error clears and the same card becomes recovered.
     fail = false;
     await user.click(within(waiting).getByRole("button", { name: "Recheck" }));
-    await waitFor(() => expect(screen.getByRole("region", { name: "Recoverable setup card · Antigravity" })).toHaveTextContent("Another window finished setting up Antigravity."));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Antigravity setup" })).toHaveTextContent("Another window finished setting up Antigravity."));
     expect(screen.queryByText(/Couldn’t recheck Antigravity/)).toBeNull();
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeEnabled());
     expect(writes()).toEqual([]);
@@ -173,7 +173,7 @@ describe("recoverable setup card", () => {
 
     // Clicking Recheck while the older probe is in flight must start a fresh probe (which sees the finished installation).
     await user.click(within(waiting).getByRole("button", { name: "Recheck" }));
-    const recovered = await screen.findByRole("region", { name: "Recoverable setup card · Antigravity" });
+    const recovered = await screen.findByRole("region", { name: "Antigravity setup" });
     await waitFor(() => expect(recovered).toHaveTextContent("Another window finished setting up Antigravity."));
     const probes = wire().filter((call) => call.path === "/api/engines/antigravity/readiness?refresh=true");
     expect(probes.length).toBeGreaterThanOrEqual(2);
@@ -181,7 +181,7 @@ describe("recoverable setup card", () => {
 
     // The older probe answers late with the pre-completion failure: it is dropped and the card stays recovered.
     await act(async () => { held.release(); await older; });
-    await waitFor(() => expect(screen.getByRole("region", { name: "Recoverable setup card · Antigravity" })).toHaveTextContent("Another window finished setting up Antigravity."));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Antigravity setup" })).toHaveTextContent("Another window finished setting up Antigravity."));
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeEnabled());
     expect(screen.queryByText(/Couldn’t recheck Antigravity/)).toBeNull();
     expect(writes()).toEqual([]);

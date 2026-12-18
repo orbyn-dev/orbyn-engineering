@@ -1,5 +1,6 @@
 import { render, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 import {
   DelegatedWorkSection,
   G11ReplyFooter,
@@ -139,5 +140,28 @@ describe("G11 delegated-work status (W5 raw contract shape)", () => {
     expect(within(unknown.container).getByText(/^Delegated work state unknown/)).toBeInTheDocument();
     expect(within(unknown.container).getByText(/Reason: required data is incomplete or truncated/)).toBeInTheDocument();
     expect(render(<DelegatedWorkSection view={{}} />).container.firstChild).toBeNull();
+  });
+
+  it("quiets idle transcript on none/complete and provides clickable Session details on open/unknown", async () => {
+    const user = userEvent.setup();
+    const openSession = vi.fn();
+
+    const complete = delegatedWorkOf({ delegated_work: { state: "complete", running_workers: 0 } })!;
+    expect(render(<G11ReplyFooter status={complete} replyKey="a1" replyRunId="r-1" onOpenSession={openSession} />).container).toBeEmptyDOMElement();
+
+    const none = delegatedWorkOf({ delegated_work: { state: "none", running_workers: 0 } })!;
+    expect(render(<G11ReplyFooter status={none} replyKey="a1" replyRunId="r-1" onOpenSession={openSession} />).container).toBeEmptyDOMElement();
+
+    const open = delegatedWorkOf(openView)!;
+    const openRender = render(<G11ReplyFooter status={open} replyKey="a1" replyRunId="r-open" onOpenSession={openSession} />);
+    const openBtn = within(openRender.container).getByRole("button", { name: "Session details" });
+    await user.click(openBtn);
+    expect(openSession).toHaveBeenCalledTimes(1);
+
+    const unknown = delegatedWorkOf({ delegated_work: { state: "unknown", reason: "data_incomplete" } })!;
+    const unknownRender = render(<G11ReplyFooter status={unknown} replyKey="a2" replyRunId="r-unk" onOpenSession={openSession} />);
+    expect(within(unknownRender.container).getByText("Last reply finished · Delegated work state unknown")).toBeVisible();
+    await user.click(within(unknownRender.container).getByRole("button", { name: "Session details" }));
+    expect(openSession).toHaveBeenCalledTimes(2);
   });
 });

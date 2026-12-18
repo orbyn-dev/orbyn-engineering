@@ -394,7 +394,8 @@ describe("the phone's panel button", () => {
     expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs \.page-sub\s*\{[^}]*flex:\s*1\s+0\s+100%;[^}]*flex-wrap:\s*wrap;/s);
     expect(threadMobile).toMatch(/\.thread-main > \.topbar \.fam-line\s*\{[^}]*max-width:\s*100%;/s);
     const chipNorm = /\.thread-main > \.topbar \.crumbs :is\(\.fam-chip,\s*\.pr-chip,\s*\.repos-chip,\s*\.iss-chip-btn\)\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
-    expect(chipNorm).toMatch(/height:\s*22px;/);
+    expect(chipNorm).toMatch(/min-height:\s*24px;/);
+    expect(chipNorm).toMatch(/height:\s*24px;/);
     expect(chipNorm).toMatch(/margin:\s*0;/);
     expect(chipNorm).toMatch(/padding:\s*0 7px;/);
     expect(chipNorm).toMatch(/border-radius:\s*var\(--radius-sm\);/);

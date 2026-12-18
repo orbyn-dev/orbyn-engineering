@@ -557,4 +557,25 @@ describe("SessionPanel", () => {
     expect(useUi.getState().panelTab).toBe("bot:U2");
   });
 
+  it("opens SessionPlanDialog from the View / Edit plan header button", async () => {
+    installFetch((url) => {
+      if (url === "/api/crew/threads/lead/session") return new Response(JSON.stringify(sampleView()), { status: 200 });
+      if (url === "/api/threads/lead/session-plan") {
+        return new Response(
+          JSON.stringify({
+            revision: 1,
+            plan: { id: "plan-1", title: "Remember notifications", markdown: "Plan notes", constraints: "", steps: [] },
+          }),
+          { status: 200 },
+        );
+      }
+      return null;
+    });
+    const user = userEvent.setup();
+    panel();
+    const btn = await screen.findByRole("button", { name: "View / Edit plan" });
+    await user.click(btn);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
 });

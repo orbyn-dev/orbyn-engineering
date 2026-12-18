@@ -37,9 +37,10 @@ describe("PluginsPage Hub", () => {
     }
 
     const beta = screen.getByRole("region", { name: "Beta" });
+    expect(within(beta).getByRole("heading", { name: "Beta" })).toBeVisible();
     expect(within(beta).getByRole("heading", { name: "Computer Use" })).toBeVisible();
     expect(within(beta).getByRole("heading", { name: "Labs" })).toBeVisible();
-    expect(within(beta).getAllByText("Beta").length).toBeGreaterThanOrEqual(2);
+    expect(within(beta).getAllByText("Beta")).toHaveLength(1);
     expect(within(beta).getByRole("switch", { name: "Enable Computer Use" })).not.toBeChecked();
 
     const installed = screen.getByRole("region", { name: "Installed & External" });

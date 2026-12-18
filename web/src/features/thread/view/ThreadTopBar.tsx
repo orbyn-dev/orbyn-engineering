@@ -31,6 +31,7 @@ export function TopBar({
   onToggleDetails,
   onTogglePanel,
   onToggleSession,
+  onToggleTerminal,
   sessionShown,
   bots,
 }: {
@@ -43,6 +44,7 @@ export function TopBar({
   onTogglePanel(): void;
   /** Opens the thread-scoped session panel (Crew Preview on). */
   onToggleSession?: () => void;
+  onToggleTerminal?: () => void;
   sessionShown?: boolean;
   bots?: readonly DelegatedBotSummary[];
 }) {
@@ -96,11 +98,13 @@ export function TopBar({
       </div>
       <GitActions thread={thread} />
       {branch ? <BranchShortcut thread={thread} /> : null}
-      <SessionButton threadId={thread.id} bots={bots} showButton={isWide(layout)} />
+      {crewPreview && onToggleSession ? null : (
+        <SessionButton threadId={thread.id} bots={bots} showButton={isWide(layout)} />
+      )}
       <div className="layout-toggles" role="group" aria-label="Layout">
         {crewPreview && onToggleSession ? (
           <IconButton
-            label="Session panel"
+            label="Session"
             data-crew-session-trigger
             pressed={sessionShown}
             onClick={onToggleSession}
@@ -115,11 +119,11 @@ export function TopBar({
           </IconButton>
         )}
         <ThreadHeaderMenu
-          sessionHint={narrow ? follow : null}
+          sessionHint={layout === "phone" || layout === "small" ? follow : null}
           bots={bots}
           thread={thread}
           onToggleDetails={onToggleDetails}
-          onToggleTerminal={() => togglePanel("terminal")}
+          onToggleTerminal={onToggleTerminal ?? (() => togglePanel("terminal"))}
           onOpenMemory={() => navigate({ name: "memory" })}
         />
       </div>

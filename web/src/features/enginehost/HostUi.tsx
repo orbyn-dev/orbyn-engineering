@@ -14,7 +14,14 @@ import { cantStartLead, mismatchLine, plain } from "./hostText";
 import type { Chip } from "./hostText";
 import { isClaudeEngine, useClaudeEnginePath } from "../../product/engines/claudePath";
 
-/** The host row for an engine, or null while the service reports none. */
+/**
+ * The host row for an engine, or null while the service reports none.
+ *
+ * Host rows are keyed by host family (`claude`, `codex`, `cursor`, `opencode`, `muse`, `acp`, `pi`).
+ * Individual ACP engines (including bundled `deepseek`) intentionally stay `null` here rather than
+ * aliasing onto the shared `"acp"` pool row, because `HostRow.last_error_kind` is pool-wide and
+ * mapping it onto one engine would misattribute another ACP engine's auth/run failure.
+ */
 export function useHostFor(engineId: string | null): HostRow | null {
   const { hosts } = useEngineHosts();
   return (engineId ? hosts?.find((row) => row.id === engineId) : null) ?? null;

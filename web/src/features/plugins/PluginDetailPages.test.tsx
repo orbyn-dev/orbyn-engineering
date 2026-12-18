@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { StrictMode } from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -524,5 +526,20 @@ describe("Plugin detail pages", () => {
     expect(screen.queryByText(/Couldn’t read the browser profiles/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("renders a single Plugins breadcrumb back link on detail pages and meets 24px+ target sizes", async () => {
+    render(<PluginsPage plugin="computer_use" />);
+    expect(await screen.findByRole("heading", { name: "Computer Use" })).toBeVisible();
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumbs).getByRole("link", { name: "Plugins" })).toHaveAttribute("href", "#/plugins");
+    expect(screen.queryByRole("link", { name: "Back to Plugins" })).toBeNull();
+
+    const pluginsCss = readFileSync(join(process.cwd(), "src/features/plugins/ui/plugins.css"), "utf8");
+    const surfacesCss = readFileSync(join(process.cwd(), "src/features/plugins/ui/plugins-surfaces.css"), "utf8");
+    expect(pluginsCss).toMatch(/\.plugins-crumbs\s+a\s*\{[^}]*min-height:\s*24px;/s);
+    expect(pluginsCss).toMatch(/\.plugins-history-thread\s*\{[^}]*min-height:\s*24px;/s);
+    expect(pluginsCss).toMatch(/\.plugins-search-wrap\s+\.native-search-input\s*\{[^}]*height:\s*26px;/s);
+    expect(surfacesCss).toMatch(/\.plugins-page\s+:is\(\.tg-toggle,\s*\.tg-open-skills\)\s*\{[^}]*min-height:\s*var\(--hit\);/s);
   });
 });

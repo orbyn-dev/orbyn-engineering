@@ -35,8 +35,9 @@ export const BotFace = memo(function BotFace({
   const defaultBotFaceStyle = useUi((ui) => ui.botFaceStyle);
 
   const resolvedStyle = faceStyle ?? defaultBotFaceStyle ?? DEFAULT_BOT_FACE_STYLE;
+  const compact = size <= 24;
   const showHalo = halo ?? size >= 24;
-  const isAnimated = animated ?? (botAnimations && botAnimMode !== "off");
+  const isAnimated = (animated ?? (botAnimations && botAnimMode !== "off")) && !compact;
   const resolvedAnimMode: BotAnimMode = !isAnimated
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");
@@ -74,6 +75,7 @@ export const BotFace = memo(function BotFace({
       data-state={state}
       data-activity={state === "working" ? activity : undefined}
       data-size={size}
+      data-compact={compact ? "true" : undefined}
       data-halo={showHalo ? "true" : "false"}
       data-animated={isAnimated ? "true" : "false"}
       data-anim-mode={resolvedAnimMode}

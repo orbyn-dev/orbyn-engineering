@@ -2,6 +2,7 @@ import { ArrowRight, Plus, RefreshCw } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import type { PluginDescriptor, PluginGroup } from "../../../api/types";
 import { navigate, routeHref, type Route } from "../../../product/state/route";
+import { NarrowBack } from "../../../product/ui/states";
 import { Button, LinkButton } from "../../../ui/controls";
 import { SearchPill, ToggleSwitch } from "../../../ui/native";
 import { tabKeys } from "../../../ui/tabKeys";
@@ -34,12 +35,22 @@ function detailRouteFor(plugin: PluginDescriptor): Route {
   return { name: "plugins", plugin: "provider_plugins" };
 }
 
-function PluginCard({ plugin }: { plugin: PluginDescriptor }) {
+function PluginCard({
+  plugin,
+  groupedSection,
+}: {
+  plugin: PluginDescriptor;
+  groupedSection?: "builtin" | "beta";
+}) {
   const togglePlugin = usePluginsStore((state) => state.togglePlugin);
   const saving = usePluginsStore((state) => state.savingIds[plugin.id] === true);
   const Icon = iconForPlugin(plugin.id, plugin.source);
   const target = detailRouteFor(plugin);
   const href = routeHref(target);
+  const badge = plugin.status_badge?.trim().toLowerCase();
+  const showBadge =
+    !(groupedSection === "builtin" && badge === "built-in") &&
+    !(groupedSection === "beta" && badge === "beta");
 
   return (
     <article className="plugin-card" aria-label={plugin.name}>
@@ -51,7 +62,7 @@ function PluginCard({ plugin }: { plugin: PluginDescriptor }) {
           <div className="plugin-card-headings">
             <div className="plugin-card-title-row">
               <h3>{plugin.name}</h3>
-              <PluginBadge plugin={plugin} />
+              {showBadge ? <PluginBadge plugin={plugin} /> : null}
             </div>
             <p className="plugin-card-desc">{plugin.description}</p>
           </div>
@@ -69,7 +80,6 @@ function PluginCard({ plugin }: { plugin: PluginDescriptor }) {
               void togglePlugin(plugin.id, next);
             }}
           />
-          <span className="plugin-status-label">{plugin.enabled ? "On" : "Off"}</span>
         </div>
 
         <LinkButton
@@ -166,13 +176,16 @@ export function PluginsHubView() {
   return (
     <>
       <header className="plugins-header">
-        <div className="plugins-title-block">
-          <h1 data-page-title tabIndex={-1}>
-            Plugins
-          </h1>
-          <p className="plugins-subtitle">
-            Manage built-in capabilities, experimental beta features, and installed extensions.
-          </p>
+        <div className="plugins-header-lead">
+          <NarrowBack />
+          <div className="plugins-title-block">
+            <h1 data-page-title tabIndex={-1}>
+              Plugins
+            </h1>
+            <p className="plugins-subtitle">
+              Manage built-in capabilities, experimental beta features, and installed extensions.
+            </p>
+          </div>
         </div>
 
         <div className="plugins-header-actions">
@@ -255,7 +268,7 @@ export function PluginsHubView() {
               </div>
               <div className="plugins-grid">
                 {builtinItems.map((plugin) => (
-                  <PluginCard key={plugin.id} plugin={plugin} />
+                  <PluginCard key={plugin.id} plugin={plugin} groupedSection="builtin" />
                 ))}
               </div>
             </section>
@@ -269,7 +282,7 @@ export function PluginsHubView() {
               </div>
               <div className="plugins-grid">
                 {betaItems.map((plugin) => (
-                  <PluginCard key={plugin.id} plugin={plugin} />
+                  <PluginCard key={plugin.id} plugin={plugin} groupedSection="beta" />
                 ))}
               </div>
             </section>

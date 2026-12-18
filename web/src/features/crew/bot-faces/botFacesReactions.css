@@ -6,8 +6,10 @@
    bounds come from tokens/orbyn-native-feel-tokens.json motion.botReactions. */
 .bf-root[data-state="waiting"] .bf-eyes { transform: translateY(-2px); }
 .bf-smile { opacity: 0; }
-.bf-root:is([data-size="16"], [data-size="24"]) * { animation: none !important; }
-:is(.bf-root, .bf-pill):is([data-offscreen], [data-background]) * { animation-play-state: paused !important; }
+.bf-root:is([data-size="16"], [data-size="24"], [data-compact="true"]) * { animation: none !important; }
+:is(.bf-root, .bf-pill):is([data-offscreen], [data-background]) *,
+.main-view[hidden] :is(.bf-root, .bf-pill, .crew-spin-sm, .crew-bskel-line) *,
+.main-view[hidden] :is(.crew-spin-sm, .crew-bskel-line) { animation-play-state: paused !important; }
 
 .bf-root[data-reaction] { --bf-rx-amp: 1; }
 .bf-root[data-reaction="assigned"] { --bf-rx-duration: 320ms; --bf-rx-ease: cubic-bezier(0.22, 1, 0.36, 1); }

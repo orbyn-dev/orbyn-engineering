@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { navigate, redirect } from "../../../product/state/route";
+import { NarrowBack } from "../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
@@ -202,6 +203,7 @@ function CrewHomeContent({
     <div className="ch-root project-crew" data-tab={tab}>
       <header className="topbar ch-header">
         <div className="ch-header-left">
+          <NarrowBack />
           <h1 className="ch-title" data-page-title tabIndex={-1}>{tab === "inbox" ? "Inbox" : tab === "activity" ? "Project activity" : "Project Crew"}</h1>
           <div className="ch-project-wrap">
             <NativeSelect

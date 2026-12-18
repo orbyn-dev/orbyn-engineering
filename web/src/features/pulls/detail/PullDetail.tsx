@@ -27,7 +27,7 @@ import { useMergeOptions } from "../model/mergeOptions";
 import { startMergeMethod, useMergeMethodSetting } from "../model/mergeMethod";
 import { fixCheckInThread } from "./fixCheckThread";
 import { OfflineLine, PullStateBanner } from "./PullDetailBlocks";
-import { approvalWords, baseChangeAllowed, mergeGate, ownPull, pageState, requestedByMeHint, reviewAskedOf } from "../model/pullModel";
+import { approvalWords, baseChangeAllowed, bodyOpensWith, mergeGate, ownPull, pageState, requestedByMeHint, reviewAskedOf } from "../model/pullModel";
 import { Description, PullPeople } from "./PullSummaryCards";
 import { Timeline, type TimelineRead, useTimelineEvents } from "./PullTimeline";
 import { Stack } from "./PullStack";
@@ -140,13 +140,14 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const subTitle = repoName ?? projectName;
   const signedOut = forges.status === "ready" && forges.data.some((one) => one.installed) && !forges.data.some((one) => one.signed_in);
   const forgeLabel = forge === "The host" ? (forges.data?.find((one) => one.signed_in || one.installed)?.name ?? "GitHub") : forge;
+  const loadingMeta = [`#${number}`, subTitle.trim()].filter(Boolean).join(" \u00b7 ");
   const pageHead = (title: ReactNode, pill?: ReactNode) => (
     <PullPageHead
       title={title}
       mark={runMark}
       sub={
         <>
-          <span className="pull-sub-meta" title={`#${number} · ${subTitle}`}>{`#${number}`} {"\u00b7"} {subTitle}</span>
+          <span className="pull-sub-meta" title={loadingMeta}>{loadingMeta}</span>
           {pill}
         </>
       }
@@ -231,7 +232,14 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     </button>
   ));
   const people = <PullPeople projectId={projectId} current={current} reload={detail.reload} />;
-  const description = <Description detail={current} projectId={projectId} onSave={(body) => update({ body }, "Description saved")} />;
+  const description = (
+    <Description
+      detail={current}
+      projectId={projectId}
+      heading={page ? (bodyOpensWith(current.body, "Summary") ? null : <b>Summary</b>) : undefined}
+      onSave={(body) => update({ body }, "Description saved")}
+    />
+  );
   const other =
     tab === "guide" ? (
       <PullGuide projectId={projectId} number={number} headSha={current.head_sha} />
@@ -324,6 +332,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     />
   );
 
+  const subMeta = [numberLabel(pull), subTitle.trim()].filter(Boolean).join(" \u00b7 ");
   return (
     <article className="pull-page" aria-label={pull.title} data-state={state}>
       <PullPageHead
@@ -332,8 +341,8 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
         mark={runMark}
         sub={
           <>
-            <span className="pull-sub-meta" title={`${numberLabel(pull)} · ${subTitle}`}>
-              {numberLabel(pull)} {"\u00b7"} {subTitle}
+            <span className="pull-sub-meta" title={subMeta}>
+              {subMeta}
             </span>
             <StatusPill tone={statusTone} label={statusWord} />
             {requested !== null ? <span className="pull-changes-label">Changes requested</span> : null}

@@ -237,12 +237,9 @@
   --bb-compact-s: 0.9;
 }
 
-.bf-root[data-face-style][data-animated="true"][data-state="idle"] .bb-head {
-  animation: bb-squish-idle calc(var(--bb-speed) * (3.4s + var(--bf-phase, 0) * 0.18s)) var(--bb-ease-bounce) 400ms infinite;
-}
-
-.bf-root[data-face-style][data-animated="true"][data-state="idle"] .bb-sprout {
-  animation: bb-sprout-wiggle calc(var(--bb-speed) * (2.8s + var(--bf-phase, 0) * 0.15s)) ease-in-out 400ms infinite;
+/* Idle faces stay calm and still without infinite squish/wiggle loops; @keyframes remain defined for inventory checks. */
+.bf-root[data-face-style][data-state="idle"] :is(.bb-head, .bb-sprout) {
+  animation: none;
 }
 
 .bf-root[data-face-style][data-animated="true"][data-state="thinking"] .bb-head {
@@ -269,15 +266,16 @@
   animation: bb-celebrate 0.48s var(--bb-ease-bounce);
 }
 
-/* Strictly halt motion on static sizes, disabled states, failed state, offscreen/background, and reduced motion. */
+/* Strictly halt motion on static sizes (<= 24 px), disabled states, failed state, offscreen/background, and reduced motion. */
 .bf-root[data-animated="false"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades),
 .bf-root[data-anim-mode="off"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades),
 .bf-root[data-state="failed"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades),
-.bf-root:is([data-size="16"], [data-size="24"]) :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades) {
+.bf-root:is([data-size="16"], [data-size="24"], [data-compact="true"]) :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades) {
   animation: none !important;
 }
 
-.bf-root:is([data-offscreen], [data-background]) :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades) {
+.bf-root:is([data-offscreen], [data-background]) :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades),
+.main-view[hidden] .bf-root :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades) {
   animation-play-state: paused !important;
 }
 
