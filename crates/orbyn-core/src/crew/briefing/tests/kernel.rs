@@ -486,13 +486,7 @@ fn trust_revoked_after_host_gate_before_first_read_refuses_without_fallback() {
     let project_id = trusted_project_with_record(&core, &dir);
     seed_decision(&core, &project_id);
     core.kernel = installed_registry(|builder| {
-        register_snapshot_provider(builder, |_| {
-            Ok(BriefingSnapshots::with_loader(
-                untrust_before_decisions_read,
-            ))
-        })
-        .unwrap();
-        register_briefing_query(builder).unwrap();
+        register_kernel_with_loader(builder, untrust_before_decisions_read).unwrap();
     });
 
     assert!(matches!(
@@ -517,13 +511,7 @@ fn trust_revoked_mid_snapshot_before_checkpoints_refuses_without_fallback() {
     let project_id = trusted_project_with_record(&core, &dir);
     seed_decision(&core, &project_id);
     core.kernel = installed_registry(|builder| {
-        register_snapshot_provider(builder, |_| {
-            Ok(BriefingSnapshots::with_loader(
-                untrust_before_checkpoints_read,
-            ))
-        })
-        .unwrap();
-        register_briefing_query(builder).unwrap();
+        register_kernel_with_loader(builder, untrust_before_checkpoints_read).unwrap();
     });
 
     assert!(matches!(
