@@ -36,6 +36,7 @@ impl Registry {
     /// Resets a plugin whose activation or construction failed so the next call may retry it.
     /// There is no automatic retry on repeated calls; the caller decides when to retry. Returns
     /// whether the plugin was failed and is now registered again.
+    #[cfg(test)]
     pub(crate) fn retry(&self, plugin_id: &str) -> bool {
         let Some(index) = self
             .records
@@ -105,6 +106,7 @@ impl Registry {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             match &*state {
+                #[cfg(test)]
                 Lifecycle::Disabled => {
                     return Err(KernelError::Unavailable {
                         plugin: record.descriptor.id,
@@ -116,11 +118,13 @@ impl Registry {
                     break;
                 }
                 Lifecycle::Starting => {
+                    #[cfg(test)]
                     self.waiters[index].fetch_add(1, Ordering::SeqCst);
                     state = self
                         .condvar
                         .wait(state)
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    #[cfg(test)]
                     self.waiters[index].fetch_sub(1, Ordering::SeqCst);
                 }
                 Lifecycle::Ready(instance) => return Ok(instance.clone()),

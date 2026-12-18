@@ -1,6 +1,6 @@
 //! Disposal, shutdown, cancellation and activation-versus-shutdown ordering.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
