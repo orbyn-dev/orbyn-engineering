@@ -326,8 +326,8 @@ pub fn run_had_native_reduction(events: &[ThreadEvent], run_id: &str) -> bool {
 }
 
 /// The two run-window facts a rejection decision needs, read by paging that run's own events
-/// (`Store::run_events_after`). It never depends on the first 5,000 thread events, and it stops
-/// as soon as both facts are known.
+/// (`Store::run_events_after`). It never depends on the first 5,000 thread events, and it scans
+/// the run's window to the end so a trailing RunError code is not lost once both facts are known.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RunRecoveryFacts {
     pub acted: bool,

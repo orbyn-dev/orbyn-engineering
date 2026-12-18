@@ -172,6 +172,20 @@ fn work_succeeded() -> Value {
         "started_at": "2026-12-18T00:00:01Z", "ended_at": "2026-12-18T00:00:02Z"
     })
 }
+fn check_succeeded() -> Value {
+    json!({
+        "task_id": "check-1", "step_id": "check-1", "bot_id": "builder", "bot_name": "Builder",
+        "reason": "check", "state": "succeeded", "queued_at": "2026-12-18T00:00:00Z",
+        "started_at": "2026-12-18T00:00:01Z", "ended_at": "2026-12-18T00:00:02Z"
+    })
+}
+fn review_succeeded() -> Value {
+    json!({
+        "task_id": "review-1", "step_id": "review-1", "bot_id": "builder", "bot_name": "Builder",
+        "reason": "review", "state": "succeeded", "queued_at": "2026-12-18T00:00:00Z",
+        "started_at": "2026-12-18T00:00:01Z", "ended_at": "2026-12-18T00:00:02Z"
+    })
+}
 fn work_running() -> Value {
     json!({
         "task_id": "work-2", "step_id": "work-1", "bot_id": "builder", "bot_name": "Builder",
@@ -179,9 +193,16 @@ fn work_running() -> Value {
         "started_at": "2026-12-18T00:00:01Z"
     })
 }
-/// Reachable two-step goal: a work step and a delivery step that waits on CI.
+/// Attempts for every non-delivery step succeeding: a CI-only wait (only `deliver` running).
+fn done_steps() -> Vec<Value> {
+    vec![work_succeeded(), check_succeeded(), review_succeeded()]
+}
+/// Reachable B-valid goal: work + check + review + delivery, with the delivery step waiting on CI.
+/// B's plan validator requires check and review to depend on work and delivery to depend on all of
+/// them; a two-step merge plan would fail `invalid_plan_code` if idle::check ever ran on it. A
+/// `patch` delivery cannot carry the CI delivery attempt, so `merge` (one delivery step) is used.
 fn goal(attempts: Vec<Value>, checks: Vec<&str>) -> CrewGoal {
-    serde_json::from_value(json!({
+    let goal: CrewGoal = serde_json::from_value(json!({
         "id": "goal-f1",
         "state": "active",
         "baseline_head": "a".repeat(40),
@@ -194,12 +215,19 @@ fn goal(attempts: Vec<Value>, checks: Vec<&str>) -> CrewGoal {
             "delivery": "merge",
             "steps": [
                 {"id": "work-1", "title": "Work", "kind": "work", "depends_on": []},
-                {"id": "deliver", "title": "Deliver", "kind": "delivery", "depends_on": ["work-1"]}
+                {"id": "check-1", "title": "Check", "kind": "check", "depends_on": ["work-1"]},
+                {"id": "review-1", "title": "Review", "kind": "review", "depends_on": ["work-1"]},
+                {"id": "deliver", "title": "Deliver", "kind": "delivery", "depends_on": ["work-1", "check-1", "review-1"]}
             ]
         },
         "attempts": attempts
     }))
-    .unwrap()
+    .unwrap();
+    assert!(
+        crate::crew::goal::plan::validate(&goal.plan).is_ok(),
+        "wake_suppression fixtures must use a B-valid plan"
+    );
+    goal
 }
 /// Yields enough times for synchronous store writes, spawned timer callbacks and silent run
 /// settlement to finish without advancing paused time.
