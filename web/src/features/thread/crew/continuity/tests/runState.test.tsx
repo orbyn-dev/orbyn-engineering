@@ -131,10 +131,16 @@ describe("Order 5 S2 run state card", () => {
     expect(container.querySelector(".cng-runstate")).toBeNull();
     expect(screen.queryByRole("status", { name: /Task paused at turn budget/ })).toBeNull();
   });
-  it("renders the running Continuous card behind the stop confirm with Turns 24 and Stop/Review changes", () => {
+  it("renders the running Continuous card behind the stop confirm with the 6-row grid, measured readings, Turns 24 and Stop/Review changes", () => {
     const onStop = vi.fn();
     const onReview = vi.fn();
-    const running: WorkerRunRead = { bot_id: "build", bot_name: "Builder", worker_thread_id: "w-build", group: "running", status_label: "Working", turns_used: 24, stop_code: null, policy: finite({ saved_policy: { mode: "continuous", version: 2 }, effective_policy: { mode: "continuous", version: 2 } }) };
+    const running: WorkerRunRead = {
+      bot_id: "build", bot_name: "Builder", worker_thread_id: "w-build", group: "running", status_label: "Working", turns_used: 24, stop_code: null,
+      plan: [{ text: "Write 12 of 20 audit rows", status: "in_progress" }, { text: "Prepare draft", status: "pending" }],
+      progress: { summary: "12 of 20 audit rows written", at: "2026-11-08T10:00:00Z" },
+      cumulative_tokens: 1234, context_percent: 37, last_activity_at: "2026-11-08T10:05:00Z",
+      policy: finite({ saved_policy: { mode: "continuous", version: 2 }, effective_policy: { mode: "continuous", version: 2 } }),
+    };
     render(<RunStateCard policy={finite({ saved_policy: { mode: "continuous", version: 2 }, effective_policy: { mode: "continuous", version: 2 } })} workers={[running]} goalState="active" onStop={onStop} onReviewChanges={onReview} />);
     const card = screen.getByRole("status", { name: "Continuous run running" });
     expect(card).toHaveAttribute("data-run-state", "running-continuous");
@@ -143,7 +149,19 @@ describe("Order 5 S2 run state card", () => {
     expect(card).toHaveTextContent("No turn limit");
     expect(card).toHaveTextContent("Stop always available");
     expect(card).toHaveTextContent("Builder is past the 20-turn finite window and still making progress.");
+    // Design crew-run-stop-confirm order: Current step, Last durable progress, Turns, Cumulative usage, Context, Last activity.
+    expect([...card.querySelectorAll("dt")].map((one) => one.textContent)).toEqual([
+      "Current step", "Last durable progress", "Turns", "Cumulative usage", "Context", "Last activity",
+    ]);
+    expect(card).toHaveTextContent("Write 12 of 20 audit rows");
+    expect(card).toHaveTextContent("12 of 20 audit rows written");
+    expect(card).toHaveTextContent("recorded");
     expect(card).toHaveTextContent("24");
+    expect(card).toHaveTextContent("1,234 tokens");
+    expect(card).toHaveTextContent("worker session · never parent total");
+    expect(card).toHaveTextContent("37%");
+    expect(card).not.toHaveTextContent("Prepared draft");
+    expect(card).not.toHaveTextContent("Unknown");
     expect(card).toHaveTextContent("No stop reason is recorded while running. Stop ends the active run; recorded changes, checks and receipts are kept.");
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(onStop).toHaveBeenCalledWith(expect.objectContaining({ bot_id: "build" }));
@@ -152,6 +170,25 @@ describe("Order 5 S2 run state card", () => {
     expect(card).not.toHaveTextContent("Paused");
     expect(card).not.toHaveTextContent("Stopped · turn budget");
   });
+  it("shows Unknown (never 0) for absent running readings and keeps the 6-row order", () => {
+    const continuousPolicy = finite({ saved_policy: { mode: "continuous", version: 2 }, effective_policy: { mode: "continuous", version: 2 } });
+    const bare: WorkerRunRead = { bot_id: "build", bot_name: "Builder", group: "running", status_label: "Working", turns_used: 24, policy: continuousPolicy };
+    render(<RunStateCard policy={continuousPolicy} workers={[bare]} goalState="active" />);
+    const card = screen.getByRole("status", { name: "Continuous run running" });
+    expect([...card.querySelectorAll("dt")].map((one) => one.textContent)).toEqual([
+      "Current step", "Last durable progress", "Turns", "Cumulative usage", "Context", "Last activity",
+    ]);
+    const values = [...card.querySelectorAll("dd")].map((one) => one.textContent ?? "");
+    expect(values[0]).toBe("Unknown");
+    expect(values[1]).toBe("Unknown");
+    expect(values[2]).toBe("24");
+    expect(values[3]).toContain("Unknown");
+    expect(values[4]).toBe("Unknown");
+    expect(values[5]).toBe("Unknown");
+    expect(card).not.toHaveTextContent("0 tokens");
+    expect(card).not.toHaveTextContent("0%");
+  });
+
   it("does not render the Running card before the run is past the finite window or without a live bot", () => {
     const continuousPolicy = finite({ saved_policy: { mode: "continuous", version: 2 }, effective_policy: { mode: "continuous", version: 2 } });
     const early: WorkerRunRead = { bot_id: "build", bot_name: "Builder", group: "running", status_label: "Working", turns_used: 3, policy: continuousPolicy };
