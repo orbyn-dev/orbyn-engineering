@@ -1,5 +1,6 @@
 mod continuity_replay;
 mod delegation;
+mod dispatch_intent;
 mod drain_failures;
 mod e2_stall;
 mod execution_policy;
