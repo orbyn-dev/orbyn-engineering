@@ -1,7 +1,7 @@
 //! The interactive Team lead owns goal decisions. Workers never receive a planning tool.
 //! The queue, approval gate and consolidated wake remain the same as for ordinary delegations.
 
-mod delivery_wait;
+pub(in crate::crew::channel_runner) mod delivery_wait;
 mod formal;
 mod guide;
 mod idle;
@@ -72,7 +72,6 @@ enum Action {
         note: Option<String>,
     },
 }
-
 fn default_include_prompts() -> bool {
     true
 }

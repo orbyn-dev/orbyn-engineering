@@ -6,6 +6,7 @@
 //! stale/invalid wait, or grows the wake budget.
 
 use crate::app::Core;
+use crate::crew::channel_runner::wake_observation::WakeEdge;
 use crate::crew::goal::advance::{self, GoalAdvance, GoalBlockReason};
 
 use super::delivery_wait;
@@ -189,7 +190,7 @@ pub(super) fn check(core: &Core, thread: &str, cap: u32) {
         IdleAction::Pause(reason) => core.pause_current_goal(thread, &reason),
         IdleAction::Remind(prompt) => {
             core.persist_crew_wake_state();
-            if let Err(error) = core.enqueue_for_lead(thread, &prompt) {
+            if let Err(error) = core.enqueue_for_lead_wake(thread, &prompt, WakeEdge::IdleGoal) {
                 tracing::warn!(%error, %thread, "could not wake the idle goal lead");
                 core.pause_current_goal(
                     thread,
