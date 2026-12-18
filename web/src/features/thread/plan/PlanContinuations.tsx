@@ -93,15 +93,13 @@ function Links({ threadId, current, canWrite, onNavigate, source, projectName }:
         <strong>{plan.title} · Revision {revision}</strong>
         <p>From {source.title}</p>
         <p>New Solo session · {projectName} · {source.engine} · Supervised</p>
-        <p>Starts in the project folder. No messages, drafts, worktree, Crew assignments or approvals carry over.</p>
-        {source.worktree && <p className="sp-note">Your branch and code changes stay in the original worktree.</p>}
-        <p className="sp-note">Check Crew handoffs in the original session before repeating work. Active assignments stay there.</p>
+        <p>Starts fresh in the project folder; messages, worktree changes, and active Crew tasks stay in this session.</p>
         <ContinuationChecklist steps={plan.steps} />
         <details><summary>Plan text and constraints</summary>
           <div className="sp-source">{plan.markdown}</div>
           <div className="sp-source"><strong>Constraints</strong><br />{plan.constraints || "None"}</div>
         </details>
-        <p className="sp-note">Later edits stay separate. Nothing runs until you send a message.</p>
+        <p className="sp-note">Later edits stay separate and nothing runs until you send a message.</p>
         {failure && <p role="alert">{failure}</p>}
       </>}
     </Dialog>}
@@ -117,7 +115,7 @@ function ContinuationChecklist({ steps }: { steps: SessionPlanStep[] }) {
   return <>
     <p>{complete} of {copied.length} steps marked complete · {copied.length - complete} remaining
       {reopened > 0 && ` · ${reopened} ${reopened === 1 ? "reopens" : "reopen"}`}</p>
-    <p className="sp-note">Progress carries over without verifying results.{withNotes.size > 0 && " Evidence notes stay in this session."}</p>
+    <p className="sp-note">Progress carries over without verifying results.{withNotes.size > 0 && " Evidence notes stay here."}</p>
     {copied.length > 0 && <ol>{copied.map((step) => {
       const reopens = !step.completed && marked.has(step.id);
       return <li key={step.id}>
