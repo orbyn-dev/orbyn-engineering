@@ -1,6 +1,8 @@
 //! Compiled provider metadata adapter registry and `ORBYN_KERNEL_PROVIDERS` rollback seam.
 
+pub mod builtins;
 pub mod codex_claude;
+pub(crate) mod kernel_read;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -136,6 +138,7 @@ impl ProviderAdapterRegistry {
     pub fn shipped(selector: KernelProviderSelector) -> Self {
         let mut builder = ProviderAdapterBuilder::new();
         let _ = codex_claude::register(&mut builder);
+        let _ = builtins::register(&mut builder);
         builder.build(selector)
     }
     pub fn is_legacy_forced(&self) -> bool {
@@ -202,3 +205,5 @@ pub fn normalize_usage(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_builtins;
