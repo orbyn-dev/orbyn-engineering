@@ -171,7 +171,7 @@ export interface EngineHostApi {
   saveKey(engineId: string, key: string): Promise<KeyStorage>;
   /** Turn the person's opt-in off without recording a decline: the row goes back to not asked. Person-class (ENFORCED). */
   removeOptIn(engineId: string): Promise<KeyStorage>;
-  /** Delete the key Orbyn saved; the engine's own sign-in is untouched and running threads keep going. The real route must be Person-class (ENFORCED). */
+  /** Delete the key Orbyn saved and stop running threads of the engine's family, including named accounts. The real route must be Person-class (ENFORCED). */
   removeKey(engineId: string): Promise<KeyStorage>;
   /** Ask the keychain again after it was locked or refused. Changes nothing; answers the row as the service now has it. */
   retryKeychain(engineId: string): Promise<KeyStorage>;

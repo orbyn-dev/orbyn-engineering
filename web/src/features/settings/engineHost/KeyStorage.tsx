@@ -204,7 +204,7 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void, onChange
       {step === "replace" ? <KeyDialog title={`Replace ${name}’s API key`} lead="Paste the new key. Replaces the saved key once stored." label="New API key" busy={busy === "saving"} error={error} onCancel={close} onSave={save} /> : null}
       {step === "remove" ? (
         <ConfirmDialog title={`Remove ${name}’s API key from the keychain?`} tone="danger" cancelFocus onClose={close} confirmLabel="Remove key" onConfirm={remove}>
-          <p>Deletes the saved key. {name} falls back to its own sign-in; running threads keep going.</p>
+          <p>Deletes the saved key and stops running {name} threads, including named accounts.</p>
         </ConfirmDialog>
       ) : null}
     </>
@@ -287,10 +287,29 @@ function DetailRow({ row, replace, envVar, onChanged }: { row: KeyStorage; repla
   );
 }
 
-/** The API key row on one engine's detail page. Nothing when the service does not offer this engine. */
-export function KeyStorageRow({ engineId, envVar, onChanged }: { engineId: string; envVar?: string; onChanged?(): void }) {
+export interface KeyStorageState {
+  rows: KeyStorage[] | null;
+  replace(next: KeyStorage): void;
+}
+
+function ManagedKeyStorageRow({ engineId, envVar, onChanged }: { engineId: string; envVar?: string; onChanged?(): void }) {
   const { rows, replace } = useKeyStorage();
   const row = rows?.find((entry) => entry.engine_id === engineId);
   if (!rows || !row) return null;
   return <DetailRow row={row} replace={replace} envVar={envVar} onChanged={onChanged} />;
+}
+
+/** The API key row on one engine's detail page. Nothing when the service does not offer this engine. */
+export function KeyStorageRow({ engineId, envVar, onChanged, storage }: {
+  engineId: string;
+  envVar?: string;
+  onChanged?(): void;
+  storage?: KeyStorageState;
+}) {
+  if (storage) {
+    const row = storage.rows?.find((entry) => entry.engine_id === engineId);
+    if (!storage.rows || !row) return null;
+    return <DetailRow row={row} replace={storage.replace} envVar={envVar} onChanged={onChanged} />;
+  }
+  return <ManagedKeyStorageRow engineId={engineId} envVar={envVar} onChanged={onChanged} />;
 }

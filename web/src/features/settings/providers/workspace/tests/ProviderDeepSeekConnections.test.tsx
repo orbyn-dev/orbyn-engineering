@@ -67,9 +67,11 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
   });
 
   it("shows honest Not connected / API key required status and KeyStorageRow for DEEPSEEK_API_KEY, triggering readiness refresh on save and remove", async () => {
-    setEngineHostApi(createEngineHostMock({
+    const mock = createEngineHostMock({
       storage: [{ engine_id: "deepseek", name: "DeepSeek", choice: "not_asked" }],
-    }));
+    });
+    const storageSpy = vi.spyOn(mock, "storage");
+    setEngineHostApi(mock);
     const onRecheck = vi.fn();
     const user = userEvent.setup();
     const engine = baseDeepSeek({ auth: "logged_out" });
@@ -97,6 +99,7 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
     expect(screen.getAllByText("Not connected").length).toBeGreaterThan(0);
     expect(screen.getByText("API key required")).toBeVisible();
     expect(await screen.findByText("API key", { selector: ".setting-line-title" })).toBeVisible();
+    expect(storageSpy).toHaveBeenCalledTimes(1);
     expect(screen.getAllByText("DEEPSEEK_API_KEY").length).toBeGreaterThan(0);
 
     // Opt in and save DEEPSEEK_API_KEY -> triggers readiness refresh.
@@ -113,6 +116,7 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
     // Remove the saved key -> triggers readiness refresh again.
     await user.click(screen.getByRole("button", { name: "Remove…" }));
     const removeDialog = await screen.findByRole("dialog", { name: /Remove DeepSeek’s API key from the keychain/ });
+    expect(within(removeDialog).getByText("Deletes the saved key and stops running DeepSeek threads, including named accounts.")).toBeVisible();
     await user.click(within(removeDialog).getByRole("button", { name: "Remove key" }));
 
     await waitFor(() => expect(onRecheck).toHaveBeenCalledTimes(2));

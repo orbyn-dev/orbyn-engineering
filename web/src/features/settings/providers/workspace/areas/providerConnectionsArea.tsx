@@ -14,7 +14,7 @@ import { ClaudePathBanner, ClaudePathSettings } from "../../ClaudePath";
 import { ClaudeRouterTokenRow } from "../../claude/ClaudeRouterTokenRow";
 import { ClaudeSignInPanel } from "../../claude/ClaudeSignInPanel";
 import { CodexCard } from "../../codex/CodexCard";
-import { KeyStorageRow } from "../../../engineHost/KeyStorage";
+import { KeyStorageRow, type KeyStorageState } from "../../../engineHost/KeyStorage";
 import { useKeyStorage } from "../../../../enginehost";
 import { useProvidersInUse } from "../../ProviderTable";
 import { Callout, Mark, SummaryStrip, TonePill } from "../providerReadinessUi";
@@ -324,9 +324,10 @@ function hasSignInBody(engine: EngineStatus, hasDeepSeekKeyStorage: boolean): bo
     || (family === "deepseek" && (hasDeepSeekKeyStorage || engine.auth === "logged_out"));
 }
 
-function SignInSection({ engine, hasDeepSeekKeyStorage, onRecheck, focusToken, focusRef }: {
+function SignInSection({ engine, hasDeepSeekKeyStorage, keyStorage, onRecheck, focusToken, focusRef }: {
   engine: EngineStatus;
   hasDeepSeekKeyStorage: boolean;
+  keyStorage: KeyStorageState;
   onRecheck(): void;
   focusToken: number;
   focusRef: RefObject<HTMLDivElement | null>;
@@ -378,7 +379,7 @@ function SignInSection({ engine, hasDeepSeekKeyStorage, onRecheck, focusToken, f
               </p>
             </Callout>
           ) : null}
-          <KeyStorageRow engineId={engine.id} envVar="DEEPSEEK_API_KEY" onChanged={onRecheck} />
+          <KeyStorageRow engineId={engine.id} envVar="DEEPSEEK_API_KEY" onChanged={onRecheck} storage={keyStorage} />
         </>
       ) : null}
     </div>
@@ -394,8 +395,8 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
   const signInRef = useRef<HTMLDivElement | null>(null);
   const [localFocus, setLocalFocus] = useState(0);
   const inUse = useProvidersInUse();
-  const { rows: keyStorageRows } = useKeyStorage();
-  const hasDeepSeekKeyStorage = family === "deepseek" && Boolean(keyStorageRows?.some((entry) => entry.engine_id === engine.id));
+  const keyStorage = useKeyStorage();
+  const hasDeepSeekKeyStorage = family === "deepseek" && Boolean(keyStorage.rows?.some((entry) => entry.engine_id === engine.id));
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
   const showBase = instanceEngines.length === 0 || family === "deepseek" || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
   const accountEngines = [...(showBase ? [engine] : []), ...instanceEngines];
@@ -451,12 +452,13 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
             <SignInSection
               engine={engine}
               hasDeepSeekKeyStorage={hasDeepSeekKeyStorage}
+              keyStorage={keyStorage}
               onRecheck={onRecheck}
               focusToken={focusSignInToken + localFocus}
               focusRef={signInRef}
             />
           ) : null}
-          {family === "deepseek" ? null : <KeyStorageRow engineId={engine.id} onChanged={onRecheck} />}
+          {family === "deepseek" ? null : <KeyStorageRow engineId={engine.id} onChanged={onRecheck} storage={keyStorage} />}
           {methods.length > 0 ? (
             <>
               <h3 className="pw-h">Add an account</h3>
