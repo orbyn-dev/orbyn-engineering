@@ -503,17 +503,16 @@ struct BlockingPlanHandler {
 }
 
 impl QueryHandler<PlanQuery> for BlockingPlanHandler {
-    fn read(&self, _call: Call<'_, PlanQuery>) -> Result<SessionPlanState> {
+    fn read(&self, call: Call<'_, PlanQuery>) -> Result<SessionPlanState> {
         let _ = self
             .entered
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .send(());
-        let _ = self
-            .release
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .recv_timeout(Duration::from_secs(10));
+        while !call.cancel.is_cancelled() {
+            let _ = self.release.lock().unwrap().try_recv();
+            thread::yield_now();
+        }
         Ok(SessionPlanState {
             revision: 77,
             plan: None,
@@ -550,7 +549,7 @@ fn a_call_cancelled_by_disposal_falls_back_and_is_observed_as_cancelled() {
         .recv_timeout(Duration::from_secs(10))
         .expect("the registered handler started");
     core.kernel.shutdown();
-    release_tx.send(()).unwrap();
+    let _ = release_tx.send(());
     let actual = worker.join().unwrap().unwrap();
     // The cancelled registered result is discarded and the original serves the read.
     assert_eq!(actual, expected);

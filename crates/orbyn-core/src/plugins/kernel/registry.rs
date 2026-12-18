@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
@@ -17,12 +17,16 @@ use super::access::{InFlight, ServiceAccess, failure_class, refusal_class};
 #[cfg(test)]
 use super::contract::{Availability, AvailabilityState, KernelPluginReport, Observation};
 use super::contract::{
-    BuildResult, Call, CancelToken, KernelError, KernelPluginDescriptor, KernelPluginKind, Outcome,
-    QueryHandler, ReadQuery, RequestScope, ScopeKind,
+    BuildResult, Call, CallCancel, CallOptions, KernelError, KernelPluginDescriptor,
+    KernelPluginKind, Outcome, QueryHandler, ReadQuery, RequestScope, ScopeKind,
 };
 
 #[cfg(test)]
 const OBSERVATION_CAPACITY: usize = 64;
+
+pub(super) const CLOSING_BIT: u64 = 1 << 63;
+pub(super) const STOPPED_BIT: u64 = 1 << 62;
+pub(super) const IN_FLIGHT_MASK: u64 = !(CLOSING_BIT | STOPPED_BIT);
 
 pub(super) type Factory =
     Box<dyn Fn(&ServiceAccess<'_>) -> BuildResult<Arc<dyn Any + Send + Sync>> + Send + Sync>;
@@ -56,9 +60,9 @@ pub(crate) struct Registry {
     pub(super) disposal_order: Vec<usize>,
     #[cfg(test)]
     observations: Mutex<VecDeque<Observation>>,
-    pub(super) active_calls: Mutex<HashMap<u64, CancelToken>>,
-    pub(super) next_call: AtomicU64,
-    pub(super) closed: AtomicBool,
+    pub(super) call_state: AtomicU64,
+    pub(super) drain_lock: Mutex<bool>,
+    pub(super) drain_cv: Condvar,
     pub(super) condvar: Condvar,
     /// Queued waiters per plugin index, test-visible so tests observe real queuing.
     #[cfg(test)]
@@ -79,9 +83,9 @@ impl Registry {
             disposal_order,
             #[cfg(test)]
             observations: Mutex::new(VecDeque::with_capacity(OBSERVATION_CAPACITY)),
-            active_calls: Mutex::new(HashMap::new()),
-            next_call: AtomicU64::new(0),
-            closed: AtomicBool::new(false),
+            call_state: AtomicU64::new(0),
+            drain_lock: Mutex::new(false),
+            drain_cv: Condvar::new(),
             condvar: Condvar::new(),
             #[cfg(test)]
             waiters,
@@ -98,12 +102,31 @@ impl Registry {
             disposal_order: Vec::new(),
             #[cfg(test)]
             observations: Mutex::new(VecDeque::new()),
-            active_calls: Mutex::new(HashMap::new()),
-            next_call: AtomicU64::new(0),
-            closed: AtomicBool::new(false),
+            call_state: AtomicU64::new(0),
+            drain_lock: Mutex::new(false),
+            drain_cv: Condvar::new(),
             condvar: Condvar::new(),
             #[cfg(test)]
             waiters: Vec::new(),
+        }
+    }
+
+    pub(super) fn is_closing(&self) -> bool {
+        (self.call_state.load(Ordering::Acquire) & CLOSING_BIT) != 0
+    }
+
+    pub(crate) fn has_in_flight(&self) -> bool {
+        (self.call_state.load(Ordering::Acquire) & IN_FLIGHT_MASK) != 0
+    }
+
+    pub(super) fn exit_call(&self) {
+        let prev = self.call_state.fetch_sub(1, Ordering::AcqRel);
+        if (prev & CLOSING_BIT) != 0 && (prev & STOPPED_BIT) == 0 && (prev & IN_FLIGHT_MASK) == 1 {
+            let _g = self
+                .drain_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.drain_cv.notify_all();
         }
     }
 
@@ -171,6 +194,17 @@ impl Registry {
         reader: &Q::Reader,
         input: Q::Input,
     ) -> std::result::Result<Q::Output, KernelError> {
+        self.invoke_with::<Q>(scope, reader, input, CallOptions::default())
+    }
+
+    /// Runs a typed read with optional per-request cancellation and deadline.
+    pub(crate) fn invoke_with<Q: ReadQuery>(
+        &self,
+        scope: &RequestScope,
+        reader: &Q::Reader,
+        input: Q::Input,
+        options: CallOptions<'_>,
+    ) -> std::result::Result<Q::Output, KernelError> {
         let started = (cfg!(test) || tracing::enabled!(tracing::Level::DEBUG)).then(Instant::now);
         let Some(&index) = self.capabilities.get(Q::KEY) else {
             return Err(KernelError::Unavailable {
@@ -193,25 +227,23 @@ impl Registry {
             self.observe(record, scope.kind(), started, &error);
             return Err(error);
         }
-        if self.closed.load(Ordering::SeqCst) {
+        let prev = self.call_state.fetch_add(1, Ordering::AcqRel);
+        let _in_flight = InFlight::enter(self);
+        if (prev & CLOSING_BIT) != 0 {
             return Err(KernelError::Unavailable {
                 plugin: record.descriptor.id,
                 reason: "the Kernel is shut down".into(),
             });
         }
-        let call_id = self
-            .next_call
-            .fetch_add(1, Ordering::Relaxed)
-            .saturating_add(1);
-        let token = CancelToken::new();
-        self.active_calls
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(call_id, token.clone());
-        let _in_flight = InFlight {
-            registry: self,
-            id: call_id,
+        let cancel = CallCancel {
+            call_state: Some(&self.call_state),
+            request: options.cancel,
+            deadline: options.deadline,
         };
+        if let Some(error) = cancel.check(record.descriptor.id) {
+            self.observe(record, scope.kind(), started, &error);
+            return Err(error);
+        }
         let instance = match self.activate(index) {
             Ok(instance) => instance,
             Err(error) => {
@@ -236,11 +268,10 @@ impl Registry {
             handler.0.read(Call {
                 scope,
                 reader,
-                cancel: &token,
+                cancel,
                 input,
             })
         }));
-        let cancelled = token.is_cancelled() || self.closed.load(Ordering::SeqCst);
         let failure = match outcome {
             // A refusal is never converted into cancellation: the host must see a denial as a
             // denial and must never retry it through the original implementation.
@@ -249,13 +280,12 @@ impl Registry {
                 self.observe(record, scope.kind(), started, &refusal);
                 return Err(refusal);
             }
-            _ if cancelled => {
-                let error = KernelError::Cancelled {
-                    plugin: record.descriptor.id,
-                };
-                self.observe(record, scope.kind(), started, &error);
-                return Err(error);
-            }
+            _ if cancel.is_explicitly_cancelled() => KernelError::Cancelled {
+                plugin: record.descriptor.id,
+            },
+            _ if cancel.is_timed_out() => KernelError::TimedOut {
+                plugin: record.descriptor.id,
+            },
             Err(_) => KernelError::Failed {
                 plugin: record.descriptor.id,
                 cause: "the handler panicked".into(),
@@ -280,13 +310,16 @@ impl Registry {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut replaced = None;
         if matches!(*state, Lifecycle::Ready(_)) {
-            *state = Lifecycle::Failed {
+            let next = Lifecycle::Failed {
                 cause: cause.to_owned(),
             };
+            replaced = Some(std::mem::replace(&mut *state, next));
         }
         drop(state);
         self.condvar.notify_all();
+        drop(replaced);
     }
 
     #[cfg(test)]
@@ -363,6 +396,7 @@ impl Registry {
             KernelError::Unavailable { reason, .. } => (Outcome::Unavailable, Some(reason.clone())),
             KernelError::Failed { cause, .. } => (Outcome::Failed, Some(cause.clone())),
             KernelError::Cancelled { .. } => (Outcome::Cancelled, None),
+            KernelError::TimedOut { .. } => (Outcome::TimedOut, None),
             KernelError::Refused(error) => {
                 (Outcome::Refused, Some(refusal_class(error).to_owned()))
             }
@@ -414,7 +448,7 @@ impl std::fmt::Debug for Registry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Registry")
             .field("plugins", &self.records.len())
-            .field("closed", &self.closed.load(Ordering::SeqCst))
+            .field("closed", &self.is_closing())
             .finish()
     }
 }
