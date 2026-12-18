@@ -95,6 +95,8 @@ function defaultProjectProfile(projectId: string, settings: CrewGlobalSettings):
     roster: structuredClone(settings.default_roster),
     max_parallel_bots: settings.max_parallel_bots,
     turn_budget: settings.turn_budget,
+    chief_wake_ceiling: 20,
+    execution_policy: { version: 1, mode: "continuous" },
     cleanup_worktrees: settings.cleanup_worktrees,
     max_depth: 1,
     checks: ["npm test", "cargo test"],
@@ -400,7 +402,6 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
           return { status: 200, body: structuredClone(defaultProjectProfile(projectId, settings)) };
         }
       }
-
 
       const globalSelectionMatch = /^\/api\/crew\/settings\/default-roster\/bots\/([^/]+)\/selection$/.exec(path);
       if (globalSelectionMatch) {

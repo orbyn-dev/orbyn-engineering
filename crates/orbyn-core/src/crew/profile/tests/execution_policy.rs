@@ -99,7 +99,7 @@ const FINITE_JSON: &str = r#""execution_policy":{"version":1,"mode":"finite"}"#;
 const CONTINUOUS_JSON: &str = r#""execution_policy":{"version":1,"mode":"continuous"}"#;
 
 #[test]
-fn new_probe_pins_explicit_finite_version_one() {
+fn new_probe_pins_explicit_continuous_version_one() {
     let dir = TempDir::new();
     let (store, project_id) = open_project(&dir);
     let crew_store = ProjectCrewStore::new(store.clone());
@@ -116,14 +116,16 @@ fn new_probe_pins_explicit_finite_version_one() {
         .unwrap();
     assert_eq!(
         proposal.profile.execution_policy,
-        Some(CrewExecutionPolicy::default())
+        Some(continuous()),
+        "a new profile proposal pins explicit continuous v1"
     );
     assert_eq!(
         proposal.profile.effective_execution_policy().mode,
-        CrewExecutionMode::Finite
+        CrewExecutionMode::Continuous
     );
     let raw = stored_json(&store, &project_id);
-    assert_eq!(raw.matches(FINITE_JSON).count(), 1, "{raw}");
+    assert_eq!(raw.matches(CONTINUOUS_JSON).count(), 1, "{raw}");
+    assert!(!raw.contains(FINITE_JSON), "{raw}");
 }
 
 #[test]
@@ -234,19 +236,56 @@ fn explicit_continuous_round_trips_and_omitted_save_preserves_it() {
 }
 
 #[test]
-fn new_profile_saved_without_policy_pins_finite() {
+fn new_profile_saved_without_policy_inherits_continuous_default() {
     let dir = TempDir::new();
     let (store, project_id) = open_project(&dir);
     let crew_store = ProjectCrewStore::new(store.clone());
+    // Brand-new project: omitted policy keeps the unconfigured default (continuous v1).
     let mut profile = ready_profile(&project_id, None);
     profile.turn_budget = 10;
     let saved = crew_store
         .save_profile(&project_id, profile, None, "person")
         .unwrap();
-    assert_eq!(saved.execution_policy, Some(CrewExecutionPolicy::default()));
+    assert_eq!(saved.execution_policy, Some(continuous()));
     assert_eq!(saved.turn_budget, 10);
     let raw = stored_json(&store, &project_id);
+    assert_eq!(raw.matches(CONTINUOUS_JSON).count(), 1, "{raw}");
+}
+
+#[test]
+fn explicit_finite_stays_finite_across_save_and_reprobe() {
+    let dir = TempDir::new();
+    let (store, project_id) = open_project(&dir);
+    let crew_store = ProjectCrewStore::new(store.clone());
+    let saved = crew_store
+        .save_profile(
+            &project_id,
+            ready_profile(&project_id, Some(CrewExecutionPolicy::default())),
+            None,
+            "person",
+        )
+        .unwrap();
+    assert_eq!(saved.execution_policy, Some(CrewExecutionPolicy::default()));
+    assert_eq!(
+        saved.effective_execution_policy().mode,
+        CrewExecutionMode::Finite
+    );
+    let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
+    let proposal = crew_store
+        .probe_and_propose(&project_id, None, &statuses, "person")
+        .unwrap();
+    assert_eq!(
+        proposal.profile.execution_policy,
+        Some(CrewExecutionPolicy::default()),
+        "an existing explicit finite policy stays finite across re-probe"
+    );
+    assert_eq!(
+        crew_store.profile(&project_id).unwrap().execution_policy,
+        Some(CrewExecutionPolicy::default())
+    );
+    let raw = stored_json(&store, &project_id);
     assert_eq!(raw.matches(FINITE_JSON).count(), 1, "{raw}");
+    assert!(!raw.contains(CONTINUOUS_JSON), "{raw}");
 }
 
 #[test]

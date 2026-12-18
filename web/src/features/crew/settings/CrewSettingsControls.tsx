@@ -128,17 +128,17 @@ export function CrewExecutionPolicyCard({
   const badge: { label: string; tone: StatusPillTone } = unsupported
     ? { label: "Policy not supported · read-only", tone: "failed" }
     : continuous
-      ? { label: `Continuous · saved for ${projectName}`, tone: "waiting" }
+      ? { label: "Continuous · default", tone: "waiting" }
       : legacy
         ? { label: "Existing project · legacy limits", tone: "idle" }
-        : { label: "Finite · default", tone: "done" };
+        : { label: `Finite · saved for ${projectName}`, tone: "done" };
   const lead = unsupported
     ? "This project’s saved execution policy is newer than this build. The policy controls are read-only; the saved policy is kept and other settings still save."
     : continuous
       ? "Bots keep working while steps make progress, past the saved turn limit, until you stop them or a provider, budget or permission limit stops them."
       : legacy
         ? "This project has no saved execution policy or separate wake ceiling. It stays Finite with its saved turn limit."
-        : "Choose whether bots stop at the turn limit or may keep working while steps make progress. Continuous is an explicit choice for one project and can incur charges.";
+        : "Choose whether bots stop at the turn limit or may keep working while steps make progress. New projects start Continuous and can incur charges; Finite pauses at the turn limit.";
   const wakeDescription = unsupported || (!continuous && !legacy)
     ? "How many automatic Chief-of-Staff wakes in a row are allowed before it pauses and asks you. Separate from the turn limit."
     : continuous
@@ -154,7 +154,7 @@ export function CrewExecutionPolicyCard({
   const cardNote = unsupported
     ? `No silent downgrade: there is no switch to Finite here; the saved version ${policy?.version ?? "?"} policy stays stored.`
     : continuous
-      ? `Continuous is saved for ${projectName} only. New projects still start Finite; existing projects keep their saved policy.`
+      ? `Continuous is saved for ${projectName} only. New projects start Continuous; existing projects keep their saved policy.`
       : legacy
         ? "Existing projects without a saved policy stay Finite. Nothing is raised or rewritten silently."
         : `Execution policy and wake ceiling are saved for ${projectName}. Other projects keep their own; global defaults don’t set them.`;
@@ -192,7 +192,7 @@ export function CrewExecutionPolicyCard({
           <p>Your saved turn limit is the effective wake ceiling until you save. Saving pins the wake ceiling separately; later turn-limit changes won’t move it.</p>
         </div>
       ) : (
-        <p className="crew-policy-note"><b>Finite is the default.</b> New projects start Finite with a 20-wake ceiling. Existing projects keep their saved policy and turn limit.</p>
+        <p className="crew-policy-note"><b>Finite is saved for this project.</b> New projects start Continuous with a 20-wake ceiling. Existing projects keep their saved policy and turn limit.</p>
       )}
       <div className="crew-policy-lines">
         <div className="crew-policy-row" id="crew-chief-wake-ceiling">
@@ -240,7 +240,7 @@ export function CrewGlobalPolicyNote() {
         <StatusPill tone="idle" label="Set per project" />
       </div>
       <p className="crew-policy-lead">Execution policy and Chief wake ceiling are saved for each project, not in the global defaults. Select a project under “Applying settings for” to choose Finite or Continuous and set its wake ceiling.</p>
-      <p className="crew-policy-note">New projects start Finite with a 20-wake ceiling. Existing projects keep their saved policy and turn limit.</p>
+      <p className="crew-policy-note">New projects start Continuous with a 20-wake ceiling. Existing projects keep their saved policy and turn limit.</p>
       <details className="crew-policy-examples">
         <summary>Execution policy examples</summary>
         <div className="crew-policy-examples-body">

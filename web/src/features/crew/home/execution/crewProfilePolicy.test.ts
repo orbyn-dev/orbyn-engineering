@@ -45,18 +45,18 @@ afterEach(() => {
 });
 
 describe("Crew execution policy and wake ceiling codec", () => {
-  it("defaults new projects to finite v1 with a 20-wake ceiling and round-trips both fields", () => {
+  it("defaults new projects to continuous v1 with a 20-wake ceiling and round-trips both fields", () => {
     const profile = buildDefaultProjectProfile("p-new", GLOBAL, "ready");
-    expect(profile.executionPolicy).toEqual({ version: 1, mode: "finite" });
+    expect(profile.executionPolicy).toEqual({ version: 1, mode: "continuous" });
     expect(profile.chiefWakeCeiling).toBe(20);
     const wire = toWireProjectProfile(profile, GLOBAL);
-    expect(wire.execution_policy).toEqual({ version: 1, mode: "finite" });
+    expect(wire.execution_policy).toEqual({ version: 1, mode: "continuous" });
     expect(wire.chief_wake_ceiling).toBe(20);
     const parsed = fromWireProjectProfile(wire, GLOBAL);
-    expect(parsed.executionPolicy).toEqual({ version: 1, mode: "finite" });
+    expect(parsed.executionPolicy).toEqual({ version: 1, mode: "continuous" });
     expect(parsed.chiefWakeCeiling).toBe(20);
     expect(isSupportedExecutionPolicy(parsed.executionPolicy)).toBe(true);
-    expect(effectiveExecutionMode(parsed.executionPolicy)).toBe("finite");
+    expect(effectiveExecutionMode(parsed.executionPolicy)).toBe("continuous");
   });
 
   it("round-trips Continuous while keeping the saved turn limit, and sends Finite when switched back", () => {
@@ -110,7 +110,7 @@ describe("Crew execution policy and wake ceiling codec", () => {
     expect(toWireProjectProfile({ ...parsed, executionPolicy: unknownMode }, GLOBAL)).not.toHaveProperty("execution_policy");
   });
 
-  it("keeps default finite/20 eligible for global defaults but marks a policy/ceiling-only override as an override on reload", () => {
+  it("keeps default continuous/20 eligible for global defaults but marks finite, unknown or ceiling overrides as overrides on reload", () => {
     const defaultWire = baseWire({ turn_budget: 20 });
     expect(fromWireProjectProfile(defaultWire, GLOBAL).useGlobalDefaults).toBe(true);
     const wire = baseWire({
@@ -125,8 +125,9 @@ describe("Crew execution policy and wake ceiling codec", () => {
     expect(saved.chief_wake_ceiling).toBe(31);
     const ceilingOnly = fromWireProjectProfile(baseWire({ turn_budget: 20, chief_wake_ceiling: 31 }), GLOBAL);
     expect(ceilingOnly.useGlobalDefaults).toBe(false);
-    const finiteDefault = fromWireProjectProfile(baseWire({ turn_budget: 20, execution_policy: finiteExecutionPolicy(), chief_wake_ceiling: 20 }), GLOBAL);
-    expect(finiteDefault.useGlobalDefaults).toBe(true);
+    const finiteOverride = fromWireProjectProfile(baseWire({ turn_budget: 20, execution_policy: finiteExecutionPolicy(), chief_wake_ceiling: 20 }), GLOBAL);
+    expect(finiteOverride.useGlobalDefaults).toBe(false);
+    expect(finiteOverride.executionPolicy).toEqual({ version: 1, mode: "finite" });
     const unknown = fromWireProjectProfile({ ...wire, execution_policy: UNKNOWN_POLICY }, GLOBAL);
     expect(unknown.useGlobalDefaults).toBe(false);
     expect(unknown.executionPolicy).toEqual(UNKNOWN_POLICY);

@@ -445,6 +445,49 @@ pub(super) async fn wait_for_run_state(core: &Arc<Core>, run_id: &str, want: Run
 }
 
 #[tokio::test]
+async fn new_project_defaults_continuous_while_explicit_finite_stays_finite() {
+    let dir = TempDir::new();
+    let (core, project_id, _parent_id) = setup(&dir).await;
+    // The usage provider must be installed for a Ready profile save; no run is started here.
+    let driver = Arc::new(UsageDriver::new(Vec::new()));
+    register_usage_driver(&core, &driver);
+
+    // No stored profile: the read resolves to the unconfigured new-profile default, continuous.
+    let fresh = core.crew_project_profile(&project_id).await.unwrap();
+    assert_eq!(
+        fresh.execution_policy,
+        Some(CrewExecutionPolicy::continuous()),
+        "a brand-new project defaults to continuous v1"
+    );
+    assert_eq!(
+        fresh.effective_execution_policy().mode,
+        CrewExecutionMode::Continuous
+    );
+
+    // A save that omits execution_policy on a brand-new project inherits continuous v1.
+    let mut omitted = test_profile(&project_id, usage_bot());
+    omitted.execution_policy = None;
+    let saved = core
+        .crew_save_project_profile(&project_id, omitted)
+        .await
+        .unwrap();
+    assert_eq!(saved.execution_policy, Some(CrewExecutionPolicy::continuous()));
+
+    // An explicit finite choice stays finite.
+    let mut finite = test_profile(&project_id, usage_bot());
+    finite.execution_policy = Some(CrewExecutionPolicy::default());
+    let saved = core
+        .crew_save_project_profile(&project_id, finite)
+        .await
+        .unwrap();
+    assert_eq!(saved.execution_policy, Some(CrewExecutionPolicy::default()));
+    assert_eq!(
+        saved.effective_execution_policy().mode,
+        CrewExecutionMode::Finite
+    );
+}
+
+#[tokio::test]
 async fn legacy_profile_without_policy_reads_finite_and_pauses_at_its_window() {
     let dir = TempDir::new();
     let (core, project_id, parent_id) = setup(&dir).await;

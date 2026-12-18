@@ -14,11 +14,17 @@ async fn bots_response_maps_closed_goal_pause_and_human_stop_reads() {
         .create_crew_goal(&w.lead, board(), None)
         .unwrap();
     let bots = w.core.crew_thread_bots(&w.lead).unwrap();
+    // No stored profile: the read falls back to the new-profile default, continuous v1.
     let policy = bots.policy.expect("default project policy read");
     assert_eq!(
         policy.effective_policy.mode,
-        orbyn_contracts::CrewExecutionMode::Finite
+        orbyn_contracts::CrewExecutionMode::Continuous
     );
+    assert_eq!(
+        policy.saved_policy.as_ref().map(|p| p.mode.clone()),
+        Some(orbyn_contracts::CrewExecutionMode::Continuous)
+    );
+    assert!(!policy.fallback);
     assert_eq!(policy.turn_budget, 20);
     assert_eq!(policy.chief_wake_ceiling, 20);
     let status = bots.goal_status.expect("goal status read");
