@@ -228,7 +228,7 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
       // subject that is not there (Engineer Designs, "Loading, empty and error": a plain empty state with
       // one action). No not-found frame exists in the designs, so nothing new is drawn here.
       return (
-        <div className="page">
+        <div className="page page-centered">
           <Empty title="Page not found">
             <LinkButton href={routeHref({ name: "home" })}>Back to workspace</LinkButton>
           </Empty>

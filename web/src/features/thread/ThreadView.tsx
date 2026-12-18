@@ -236,7 +236,7 @@ export function ThreadView({ id }: { id: string }) {
   if (!thread) {
     if (missing) {
       return missing.status === 404 ? (
-        <div className="page">
+        <div className="page page-centered">
           <Empty title="Thread not found">
             <LinkButton href={routeHref({ name: "home" })}>Back to workspace</LinkButton>
           </Empty>
