@@ -5,6 +5,7 @@ mod coauthor;
 mod compact;
 mod delegated_work_context;
 mod follow_ups;
+mod host_trigger;
 mod session_plan;
 mod snapshot;
 #[cfg(unix)]
