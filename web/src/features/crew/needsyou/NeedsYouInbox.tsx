@@ -21,8 +21,18 @@ import { kindChips, NeedsBar, NeedsEmpty, NeedsList, CHIP_NOTE, useNarrow, type 
 import { useNeedsYou, type NeedsState } from "./useNeedsYou";
 import { useSharedNeeds } from "./NeedsYouShared";
 
+const MAX_CONTINUITY_ENTRIES = 64;
 const savedFilters = new Map<string, NeedsKind | "all">();
 const savedScrollPositions = new Map<string, { main: number; scroller: number }>();
+
+function setBounded<T>(map: Map<string, T>, key: string, value: T): void {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > MAX_CONTINUITY_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
 
 export function resetInboxContinuity(): void {
   savedFilters.clear();
@@ -63,7 +73,8 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
   const [filter, setFilter] = useState<NeedsKind | "all">(() => savedFilters.get(scopeKey) ?? "all");
   const pickFilter = useCallback(
     (next: NeedsKind | "all") => {
-      savedFilters.set(scopeKey, next);
+      if (next === "all") savedFilters.delete(scopeKey);
+      else setBounded(savedFilters, scopeKey, next);
       setFilter(next);
     },
     [scopeKey],
@@ -87,20 +98,21 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     const main = root.closest<HTMLElement>("#main, main");
     const scroller = root.closest<HTMLElement>(".ch-body-flush");
     const saved = savedScrollPositions.get(scopeKey);
-    const hasSaved = !requestId && saved !== undefined && (saved.main > 0 || saved.scroller > 0);
+    const hidden = Boolean(root.closest("[hidden]"));
+    const hasSaved = !hidden && !requestId && saved !== undefined && (saved.main > 0 || saved.scroller > 0);
     if (main) {
       if (hasSaved) main.setAttribute("data-inbox-scroll-restored", "true");
       else main.removeAttribute("data-inbox-scroll-restored");
     }
 
     const applySaved = () => {
-      if (!saved || requestId) return;
+      if (!saved || requestId || root.closest("[hidden]")) return;
       if (main) main.scrollTop = saved.main;
       if (scroller) scroller.scrollTop = saved.scroller;
     };
 
     let raf = 0;
-    if (state.status === "ready" && restoredForScope.current !== scopeKey) {
+    if (!hidden && state.status === "ready" && restoredForScope.current !== scopeKey) {
       restoredForScope.current = scopeKey;
       if (!requestId) {
         if (saved) {
@@ -113,11 +125,12 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     }
 
     const save = () => {
+      if (root.closest("[hidden]")) return;
       if (state.status === "ready" && restoredForScope.current !== scopeKey) return;
       const nextMain = main?.scrollTop ?? 0;
       const nextScroller = scroller?.scrollTop ?? 0;
       if (nextMain === 0 && nextScroller === 0) savedScrollPositions.delete(scopeKey);
-      else savedScrollPositions.set(scopeKey, { main: nextMain, scroller: nextScroller });
+      else setBounded(savedScrollPositions, scopeKey, { main: nextMain, scroller: nextScroller });
     };
 
     main?.addEventListener("scroll", save, { passive: true });

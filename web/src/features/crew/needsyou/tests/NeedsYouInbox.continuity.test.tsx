@@ -1,12 +1,12 @@
-import { act, render, renderHook, screen, within } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useRouteFocus } from "../../../app/shell/focus";
-import type { MockApi } from "../../../../mock/api";
-import { useConnection } from "../../../product/state/connection";
-import { installMockFetch } from "../../../test-support";
-import { inApp } from "../autopilot/approvals/test-support";
-import { NeedsYouInbox, resetInboxContinuity } from "./NeedsYouInbox";
+import { useRouteFocus } from "../../../../app/shell/focus";
+import type { MockApi } from "../../../../../mock/api";
+import { useConnection } from "../../../../product/state/connection";
+import { installMockFetch } from "../../../../test-support";
+import { inApp } from "../../autopilot/approvals/test-support";
+import { NeedsYouInbox, resetInboxContinuity } from "../NeedsYouInbox";
 
 let mock: MockApi;
 
@@ -29,11 +29,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function ShellHarness({ showInbox }: { showInbox: boolean }) {
+function ShellHarness({ showInbox, hiddenView = false }: { showInbox: boolean; hiddenView?: boolean }) {
   return (
     <main id="main">
-      <div className="ch-body-flush">
-        {showInbox ? <NeedsYouInbox /> : <div>Thread view</div>}
+      <div className="main-view" hidden={hiddenView}>
+        <div className="ch-body-flush">
+          {showInbox ? <NeedsYouInbox /> : <div>Thread view</div>}
+        </div>
       </div>
     </main>
   );
@@ -83,6 +85,48 @@ describe("NeedsYouInbox continuity across Inbox <-> Thread navigation", () => {
     expect(within(filterBar).getByRole("button", { name: /^Needs you/ })).toHaveAttribute("aria-pressed", "true");
     expect(within(filterBar).getByRole("button", { name: /^Approvals/ })).toHaveAttribute("aria-pressed", "false");
     expect(scroller.scrollTop).toBe(0);
+  });
+
+  it("does not overwrite or restore Inbox scroll while .main-view is hidden behind Settings", async () => {
+    const view = render(<ShellHarness showInbox />);
+    const main = document.getElementById("main")!;
+    const scroller = main.querySelector<HTMLElement>(".ch-body-flush")!;
+
+    await screen.findByRole("list", { name: "Needs you" });
+    main.scrollTop = 180;
+    scroller.scrollTop = 240;
+    act(() => {
+      main.dispatchEvent(new Event("scroll"));
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+
+    // Opening Settings marks .main-view hidden and scrolls/resets #main.
+    view.rerender(<ShellHarness showInbox hiddenView />);
+    main.scrollTop = 0;
+    act(() => {
+      main.dispatchEvent(new Event("scroll"));
+    });
+    main.scrollTop = 95;
+    act(() => {
+      main.dispatchEvent(new Event("scroll"));
+    });
+
+    // Returning from Thread while visible still restores Inbox's pre-Settings scroll positions.
+    view.rerender(<ShellHarness showInbox={false} />);
+    main.scrollTop = 0;
+    scroller.scrollTop = 0;
+    view.rerender(<ShellHarness showInbox />);
+    await screen.findByRole("list", { name: "Needs you" });
+    expect(main.scrollTop).toBe(180);
+    expect(scroller.scrollTop).toBe(240);
+
+    // Mounting while .main-view is hidden skips restoring onto #main.
+    view.rerender(<ShellHarness showInbox={false} hiddenView />);
+    main.scrollTop = 40;
+    view.rerender(<ShellHarness showInbox hiddenView />);
+    await waitFor(() => expect(main.querySelector(".ny-list")).not.toBeNull());
+    expect(main.scrollTop).toBe(40);
+    expect(main).not.toHaveAttribute("data-inbox-scroll-restored");
   });
 
   it("does not clobber main.scrollTop in useRouteFocus when returning to #/crew/inbox with restored scroll", () => {

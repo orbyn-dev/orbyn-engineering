@@ -1,10 +1,10 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useConnection } from "../../../product/state/connection";
-import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
-import { CommandPalette } from "./CommandPalette";
+import { useConnection } from "../../../../product/state/connection";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { installMockFetch } from "../../../../test-support";
+import { CommandPalette } from "../CommandPalette";
 
 const DESTINATIONS = [
   { label: "Usage", query: "usage", hash: "#/usage" },

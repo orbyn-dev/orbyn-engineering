@@ -5,7 +5,7 @@ import type { MockApi } from "../../../../mock/api";
 import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
 import { useWrites } from "../writes/store";
-import { NeedsYouInbox } from "./NeedsYouInbox";
+import { NeedsYouInbox, resetInboxContinuity } from "./NeedsYouInbox";
 
 let mock: MockApi;
 beforeAll(async () => {
@@ -14,6 +14,7 @@ beforeAll(async () => {
   // App's first import is the cold module graph of the whole app; under a full-suite run it passes the 10 s default hook timeout.
 }, 60_000);
 beforeEach(() => {
+  resetInboxContinuity();
   mock = installMockFetch();
   useConnection.setState({ remote: false });
   useWrites.setState({ ops: {} });
