@@ -169,7 +169,7 @@ pub(crate) fn watch(
                 session = Some(id.clone());
             }
             if let EngineEvent::Usage(usage) = &event
-                && !crate::agents::usage::provider_usage::is_context_reading(&usage.raw)
+                && crate::agents::usage::provider_usage::has_billable_tokens(&usage.raw)
             {
                 saw_billable_usage = true;
             }

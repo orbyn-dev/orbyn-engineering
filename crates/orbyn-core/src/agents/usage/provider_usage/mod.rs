@@ -179,20 +179,28 @@ fn parsed(
     operation: &'static str,
 ) -> ParsedUsage {
     let _ = provider;
-    let reported_cost = raw
+    let non_usd_cost = raw
         .pointer("/cost/total")
         .and_then(Value::as_f64)
         .or_else(|| raw.get("cost").and_then(Value::as_f64))
-        .or_else(|| raw.get("costUsd").and_then(Value::as_f64))
-        .or_else(|| raw.get("cost_usd").and_then(Value::as_f64))
-        .or_else(|| raw.get("total_cost_usd").and_then(Value::as_f64))
-        .or_else(|| raw.get("reported_cost").and_then(Value::as_f64))
-        .filter(|cost| cost.is_finite() && *cost >= 0.0);
+        .or_else(|| raw.get("reported_cost").and_then(Value::as_f64));
+    let usd_cost = raw
+        .get("costUsd")
+        .or_else(|| raw.get("cost_usd"))
+        .or_else(|| raw.get("total_cost_usd"))
+        .and_then(Value::as_f64);
+    let (reported_cost, usd_implied) = match (non_usd_cost, usd_cost) {
+        (Some(cost), _) => (Some(cost), false),
+        (None, Some(cost)) => (Some(cost), true),
+        (None, None) => (None, false),
+    };
+    let reported_cost = reported_cost.filter(|cost| cost.is_finite() && *cost >= 0.0);
     let reported_currency = raw
         .pointer("/cost/currency")
         .and_then(Value::as_str)
         .or_else(|| raw.get("currency").and_then(Value::as_str))
-        .map(str::to_owned);
+        .map(str::to_owned)
+        .or_else(|| (reported_cost.is_some() && usd_implied).then(|| "USD".to_owned()));
     ParsedUsage {
         tokens,
         semantics,
@@ -415,9 +423,9 @@ fn generic_tokens(raw: &Value, input_is_inclusive: bool) -> Option<CanonicalToke
     })
 }
 
-/// True when the payload is a context-occupancy reading, not billable usage.
-pub fn is_context_reading(raw: &Value) -> bool {
-    let has_billable = count(
+/// True when the payload carries billable token counters (not context-occupancy or empty).
+pub fn has_billable_tokens(raw: &Value) -> bool {
+    count(
         raw,
         &[
             "inputTokens",
@@ -432,8 +440,12 @@ pub fn is_context_reading(raw: &Value) -> bool {
     .is_some()
         || raw.get("total").is_some()
         || raw.get("last").is_some()
-        || (raw.get("prompt_tokens").is_some() && raw.get("completion_tokens").is_some());
-    !has_billable
+        || (raw.get("prompt_tokens").is_some() && raw.get("completion_tokens").is_some())
+}
+
+/// True when the payload is a context-occupancy reading, not billable usage.
+pub fn is_context_reading(raw: &Value) -> bool {
+    !has_billable_tokens(raw)
         && (raw.get("used").is_some()
             || raw.get("size").is_some()
             || raw.get("contextWindow").is_some())
@@ -496,10 +508,8 @@ fn merge_anthropic(base: CanonicalTokens, delta: CanonicalTokens) -> CanonicalTo
     }
 }
 
-#[path = "provider_usage_stream.rs"]
 mod stream;
 pub use stream::UsageStream;
 
 #[cfg(test)]
-#[path = "provider_usage_tests.rs"]
 mod tests;

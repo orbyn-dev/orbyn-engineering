@@ -342,6 +342,19 @@ fn usage_update_and_result_usage_fallback_respect_saw_usage_update() {
         "billable live usage_update must not be duplicated by prompt-end result_usage"
     );
 
+    let mut empty_live = UpdateMapper::default();
+    let _ = empty_live.on_update(&json!({ "sessionUpdate": "usage_update" }));
+    assert!(empty_live.saw_usage_update);
+    empty_live.note_result_usage(Some(&json!({ "inputTokens": 70, "outputTokens": 30 })));
+    let empty_closed = empty_live.close();
+    assert!(
+        matches!(
+            empty_closed.as_slice(),
+            [EngineEvent::Usage(usage)] if usage.total_tokens == Some(100)
+        ),
+        "tokenless usage_update must not suppress billable result_usage: {empty_closed:?}"
+    );
+
     let mut fallback = UpdateMapper::default();
     fallback.note_result_usage(Some(&json!({ "inputTokens": 40, "outputTokens": 15 })));
     let closed = fallback.close();

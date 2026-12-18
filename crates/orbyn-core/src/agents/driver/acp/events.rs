@@ -373,7 +373,7 @@ impl UpdateMapper {
             Some("usage_update") => {
                 self.saw_usage_update = true;
                 self.saw_billable_usage |=
-                    !crate::agents::usage::provider_usage::is_context_reading(update);
+                    crate::agents::usage::provider_usage::has_billable_tokens(update);
                 events.push(EngineEvent::Usage(ThreadUsage {
                     total_tokens: update.get("used").and_then(Value::as_u64),
                     context_window: update.get("size").and_then(Value::as_u64),

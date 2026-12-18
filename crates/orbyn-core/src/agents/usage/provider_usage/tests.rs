@@ -40,6 +40,7 @@ fn opencode_inclusive_input_and_cost_usd_parsed_without_double_counting() {
     assert_eq!(parsed.tokens.prompt, Some(9229));
     assert_eq!(parsed.tokens.total(), Some(9329));
     assert_eq!(parsed.reported_cost, Some(0.0123));
+    assert_eq!(parsed.reported_currency.as_deref(), Some("USD"));
 }
 
 #[test]
@@ -51,6 +52,7 @@ fn reported_cost_reads_cost_usd_and_total_cost_usd() {
     });
     let parsed = parse_usage(Provider::Anthropic, &with_total_cost_usd).expect("anthropic");
     assert_eq!(parsed.reported_cost, Some(0.045));
+    assert_eq!(parsed.reported_currency.as_deref(), Some("USD"));
 
     let with_cost_usd = json!({
         "inputTokens": 100,
@@ -59,6 +61,7 @@ fn reported_cost_reads_cost_usd_and_total_cost_usd() {
     });
     let parsed = parse_usage(Provider::Acp, &with_cost_usd).expect("acp");
     assert_eq!(parsed.reported_cost, Some(0.02));
+    assert_eq!(parsed.reported_currency.as_deref(), Some("USD"));
 }
 
 #[test]

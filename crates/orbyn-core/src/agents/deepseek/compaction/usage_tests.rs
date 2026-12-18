@@ -191,4 +191,38 @@ async fn watch_emits_dsh_usage_only_when_acp_emitted_no_billable_usage() {
         events.iter().all(|e| !matches!(e, EngineEvent::Usage(_))),
         "must not emit duplicate usage when ACP already sent billable usage"
     );
+
+    // An empty/tokenless usage_update must also not suppress DSH durable billable usage.
+    write_log(&home, &cwd, SESSION, &initial, true);
+    let (tx, mut rx) = mpsc::channel(64);
+    let proxy = watch(tx, home.clone(), cwd.clone());
+    proxy
+        .send(EngineEvent::Session(SESSION.to_owned()))
+        .await
+        .unwrap();
+    let _ = rx.recv().await.unwrap();
+    proxy
+        .send(EngineEvent::Usage(ThreadUsage {
+            total_tokens: None,
+            context_window: None,
+            raw: json!({ "sessionUpdate": "usage_update" }),
+        }))
+        .await
+        .unwrap();
+    let _ = rx.recv().await.unwrap();
+    write_log(&home, &cwd, SESSION, &appended, true);
+    proxy
+        .send(EngineEvent::Finished(EngineOutcome::Completed))
+        .await
+        .unwrap();
+    drop(proxy);
+    let events = forward(&mut rx).await;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, EngineEvent::Usage(_)))
+            .count(),
+        1,
+        "tokenless usage_update must not suppress DSH durable billable usage"
+    );
 }
