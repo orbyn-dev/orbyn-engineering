@@ -34,10 +34,8 @@ describe("recoverable setup card", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     const waiting = await card("Antigravity");
-    expect(within(waiting).getByText("Needs recheck")).toBeVisible();
-    expect(within(waiting).getByText(/Another window may finish setting up Antigravity\./)).toBeVisible();
-    expect(within(waiting).getByText(/Installed is failing: Antigravity was not found/)).toBeVisible();
-    expect(within(waiting).getByText(/your unsent draft is kept and no second installation is started/)).toBeVisible();
+    expect(within(waiting).getByText("Antigravity")).toBeVisible();
+    expect(within(waiting).getByText(/Installed: Antigravity was not found/)).toBeVisible();
     expect(within(waiting).getByRole("button", { name: "Locate executable" })).toBeVisible();
     expect(within(waiting).getByRole("button", { name: "Recheck" })).toBeVisible();
     // Existing row actions wait for the provider to be usable.
@@ -50,11 +48,9 @@ describe("recoverable setup card", () => {
 
     const beforeRefresh = wire().filter((call) => call.path.includes("/readiness") && call.path.includes("refresh=true")).length;
     await user.click(within(waiting).getByRole("button", { name: "Recheck" }));
-    // No page reload: the same mounted card becomes the recovered state and the rows re-enable.
+    // No page reload: the same mounted strip becomes the recovered state and the rows re-enable.
     const recovered = await screen.findByRole("region", { name: "Antigravity setup" });
-    await waitFor(() => expect(recovered).toHaveTextContent("Another window finished setting up Antigravity."));
-    expect(recovered).toHaveTextContent("existing provider actions are enabled");
-    expect(recovered).toHaveTextContent("Your unsent draft is kept and no second installation is started");
+    await waitFor(() => expect(recovered).toHaveTextContent(/Installed completed at/));
     await waitFor(() => expect(screen.getByRole("region", { name: "Antigravity setup" })).toHaveTextContent("Ready"));
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeEnabled());
     await waitFor(() => expect(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" })).toBeEnabled());
@@ -76,12 +72,9 @@ describe("recoverable setup card", () => {
     await useWorkspace.getState().refreshEngines();
     render(<ProvidersSection />);
     const signIn = await card("Antigravity");
-    await waitFor(() => expect(within(signIn).getByText(/Authenticated is failing/)).toBeVisible());
+    await waitFor(() => expect(within(signIn).getByText(/Authenticated:/)).toBeVisible());
     expect(within(signIn).queryByRole("button", { name: "Locate executable" })).toBeNull();
     expect(within(signIn).getByRole("button", { name: "Sign in" })).toBeVisible();
-    // The installed-not-usable callout must not keep an enabled Open while the same failure holds the row actions.
-    const callout = screen.getByText("Installed is not usable").closest(".pw-callout") as HTMLElement;
-    await waitFor(() => expect(within(callout).getByRole("button", { name: "Open Antigravity" })).toBeDisabled());
     expect(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" })).toBeDisabled();
     expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeDisabled();
     await user.click(within(signIn).getByRole("button", { name: "Sign in" }));
@@ -100,7 +93,7 @@ describe("recoverable setup card", () => {
     await useWorkspace.getState().refreshEngines();
     render(<ProvidersSection />);
     const repair = await card("DeepSeek Harness");
-    await waitFor(() => expect(within(repair).getByText(/Installed is failing/)).toBeVisible());
+    await waitFor(() => expect(within(repair).getByText(/Installed:/)).toBeVisible());
     expect(within(repair).queryByRole("button", { name: "Locate executable" })).toBeNull();
     await user.click(within(repair).getByRole("button", { name: "Repair Orbyn" }));
     await waitFor(() => expect(screen.getByRole("dialog", { name: "Repair Orbyn" })).toBeVisible());
@@ -133,17 +126,14 @@ describe("recoverable setup card", () => {
     await user.click(within(waiting).getByRole("button", { name: "Recheck" }));
     const alert = await within(waiting).findByRole("alert");
     expect(alert).toHaveTextContent("Couldn’t recheck Antigravity");
-    expect(alert).toHaveTextContent(/Showing the last known record/);
-    // No silent 'Needs recheck': the old record stays and the failure is named.
-    expect(within(waiting).getByText("Needs recheck")).toBeVisible();
-    expect(waiting).toHaveTextContent("Installed is failing: Antigravity was not found");
+    expect(waiting).toHaveTextContent("Installed: Antigravity was not found");
     expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeDisabled();
     expect(writes()).toEqual([]);
 
-    // Retry once the service answers: the shared error clears and the same card becomes recovered.
+    // Retry once the service answers: the shared error clears and the same strip becomes recovered.
     fail = false;
     await user.click(within(waiting).getByRole("button", { name: "Recheck" }));
-    await waitFor(() => expect(screen.getByRole("region", { name: "Antigravity setup" })).toHaveTextContent("Another window finished setting up Antigravity."));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Antigravity setup" })).toHaveTextContent(/Installed completed at/));
     expect(screen.queryByText(/Couldn’t recheck Antigravity/)).toBeNull();
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeEnabled());
     expect(writes()).toEqual([]);
@@ -174,14 +164,14 @@ describe("recoverable setup card", () => {
     // Clicking Recheck while the older probe is in flight must start a fresh probe (which sees the finished installation).
     await user.click(within(waiting).getByRole("button", { name: "Recheck" }));
     const recovered = await screen.findByRole("region", { name: "Antigravity setup" });
-    await waitFor(() => expect(recovered).toHaveTextContent("Another window finished setting up Antigravity."));
+    await waitFor(() => expect(recovered).toHaveTextContent(/Installed completed at/));
     const probes = wire().filter((call) => call.path === "/api/engines/antigravity/readiness?refresh=true");
     expect(probes.length).toBeGreaterThanOrEqual(2);
     expect(wire().filter((call) => call.path.includes("/readiness") && call.path.includes("refresh=true") && !call.path.includes("antigravity"))).toEqual([]);
 
-    // The older probe answers late with the pre-completion failure: it is dropped and the card stays recovered.
+    // The older probe answers late with the pre-completion failure: it is dropped and the strip stays recovered.
     await act(async () => { held.release(); await older; });
-    await waitFor(() => expect(screen.getByRole("region", { name: "Antigravity setup" })).toHaveTextContent("Another window finished setting up Antigravity."));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Antigravity setup" })).toHaveTextContent(/Installed completed at/));
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeEnabled());
     expect(screen.queryByText(/Couldn’t recheck Antigravity/)).toBeNull();
     expect(writes()).toEqual([]);

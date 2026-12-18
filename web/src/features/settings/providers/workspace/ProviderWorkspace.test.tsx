@@ -81,23 +81,25 @@ describe("providers index", () => {
     expect(within(row("Custom adapter")).getByText("acme-default")).toBeVisible();
     expect(within(row("Custom adapter")).getByText("Default only · unverified")).toBeVisible();
 
-    expect(screen.getByText("Readiness is shared")).toBeVisible();
-    expect(screen.getByRole("button", { name: "See the shared record" })).toBeVisible();
-    expect(screen.getByText("Installed is not usable")).toBeVisible();
-    const callout = screen.getByText("Installed is not usable").closest(".pw-callout") as HTMLElement;
-    expect(within(callout).getByRole("button", { name: "Open Antigravity" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Recheck all" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Add custom adapter" })).toBeVisible();
+    expect(screen.queryByText("Readiness is shared")).toBeNull();
+    expect(screen.queryByText("Installed is not usable")).toBeNull();
+    const nav = screen.getByRole("navigation", { name: "Providers" });
+    expect(within(nav).queryByRole("button", { name: "Readiness states" })).toBeNull();
+    expect(within(nav).queryByRole("button", { name: "Shared readiness record" })).toBeNull();
+    const actions = document.querySelector("[data-pw-index-actions]") as HTMLElement;
+    expect(within(actions).getByRole("button", { name: "Recheck" })).toBeVisible();
+    expect(within(actions).getByRole("button", { name: "Add provider" })).toBeVisible();
     // The per-scope in-use switch is kept on each row, labelled by engine name.
     expect(screen.getByRole("switch", { name: "Use Codex" })).toBeVisible();
   });
 
-  it("providers-index: Recheck all asks the shared ledger for a fresh probe of the listed engines", async () => {
+  it("providers-index: Recheck asks the shared ledger for a fresh probe of the listed engines", async () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await screen.findByRole("table", { name: "Providers" });
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Codex" })).toBeEnabled());
-    await user.click(screen.getByRole("button", { name: "Recheck all" }));
+    const actions = document.querySelector("[data-pw-index-actions]") as HTMLElement;
+    await user.click(within(actions).getByRole("button", { name: "Recheck" }));
     await waitFor(() => expect(wire().some((call) => call.path === "/api/engines/deepseek/readiness?refresh=true")).toBe(true));
   });
 });
@@ -221,8 +223,8 @@ describe("selected harness", () => {
   it("provider-readiness-shared: one record page reads the same shared hook and names the surfaces that read it", async () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
-    await user.click(screen.getByRole("button", { name: "See the shared record" }));
+    await openProvider(user, "Antigravity");
+    await user.click((await screen.findAllByRole("button", { name: "Shared readiness record" }))[0]!);
     const heading = await screen.findByRole("heading", { name: "One readiness record" });
     await waitFor(() => expect(heading).toHaveFocus());
     await waitFor(() => expect(screen.getByText("Last probe")).toBeVisible());
@@ -242,8 +244,8 @@ describe("selected harness", () => {
   it("provider-readiness-states: lists the reference readiness states and links to real provider pages", async () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
-    await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "Readiness states" }));
+    await openProvider(user, "DeepSeek Harness");
+    await user.click((await screen.findAllByRole("button", { name: "Readiness states" }))[0]!);
     const heading = await screen.findByRole("heading", { name: "Provider readiness states" });
     await waitFor(() => expect(heading).toHaveFocus());
     for (const title of ["Ready", "Stale or offline", "Expired session", "No models", "Incompatible executable", "Checking · one probe", "Chat works, role limited"]) {

@@ -402,7 +402,6 @@ export function displayedActions(record: ReadinessRecord | null, engine: EngineS
 
 export const SETUP_STEPS: readonly ReadinessStep[] = ["runtime_installed", "runtime_reachable", "authenticated"];
 export type SetupAction = "sign_in" | "locate_executable" | "repair";
-export const SETUP_ACTION_LABEL: Record<SetupAction, string> = { sign_in: "Sign in", locate_executable: "Locate executable", repair: "Repair Orbyn" };
 
 /** A provider whose first failing readiness step is install/executable/sign-in can be finished elsewhere and recovered by Recheck. */
 export function setupFailure(record: ReadinessRecord | null, engine: EngineStatus | null, limited: boolean): { step: ReadinessStep; action: SetupAction | null } | null {
