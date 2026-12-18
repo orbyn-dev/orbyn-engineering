@@ -484,7 +484,11 @@ it("s-x-maint-updates: App updates reads Version with Check for updates, then th
   expect(following(tracks, background)).toBe(true);
   // The nightly track is dimmed and unavailable: clicking it changes nothing.
   expect(within(tracks).getByRole("radio", { name: /Nightly/ })).toHaveAttribute("aria-disabled", "true");
-  expect(screen.queryByText("Updates aren't set up for this build.")).toBeNull();
+  expect(screen.queryByText("This build has no update channel.")).toBeNull();
+  const semGroup = screen.getByRole("heading", { name: "Semantic Code" }).closest("section");
+  const updatesGroup = screen.getByRole("heading", { name: "App updates" }).closest("section");
+  expect(semGroup).not.toBeNull();
+  expect(semGroup).not.toBe(updatesGroup);
 });
 
 it("s-x-maint-updates-states: each state of the update row says its own words, with the Update track below it every time", async () => {
@@ -515,9 +519,10 @@ it("s-x-maint-updates-states: each state of the update row says its own words, w
   // Not set up: the unsigned beta has no feed.
   await setApp({ unconfigured: true }, { checked_at: null as unknown as string });
   const none = render(<MaintenanceSection />);
-  expect(await screen.findByText("Updates aren't set up for this build.")).toBeVisible();
+  expect(await screen.findByText("This build has no update channel.")).toBeVisible();
   expect(screen.getByText("0.42.1 · not checked yet")).toBeVisible();
   expect(screen.getByRole("button", { name: "Check for updates" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Check for updates" })).toBeDisabled();
   await trackWords();
   none.unmount();
   // Couldn't check: the banner with Retry, then Version follows it.
@@ -565,3 +570,4 @@ it("renders one warning banner without Windows Developer Mode advice when native
   expect(screen.queryByText(/Developer Mode/i)).toBeNull();
   expect(screen.queryByText(/fallback route/i)).toBeNull();
 });
+

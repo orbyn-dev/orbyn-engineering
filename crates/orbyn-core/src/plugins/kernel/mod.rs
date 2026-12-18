@@ -17,13 +17,13 @@
 //! the host hands in and prevents accidental coupling, not malicious code; load no untrusted plugins.
 //!
 //! Panic containment is best-effort for unwinding builds: `Cargo.toml` sets `panic = "abort"` for the
-//! shipped release profile, so a plugin panic in release terminates the process. Tests verify the
-//! `Failed`/`Unavailable` mapping in debug/test builds; handlers and factories must stay panic-free.
+//! shipped release profile, so a release panic in a factory, handler or `Drop` terminates the process.
+//! Tests verify `Failed`/`Unavailable` in unwind builds; factories, handlers and `Drop` must stay
+//! panic-free, and locks and activation waiters are released before `Drop`.
 //!
 //! The host consumers (Return Briefing and thread session plan) register into the same API; adding a
 //! further first-party read should not modify the generic dispatch, validation or lifecycle code.
 //! See `docs/kernel-plugins.md` for the developer guide.
-#![allow(dead_code, unused_imports)]
 
 mod access;
 mod builder;
@@ -34,11 +34,13 @@ mod registry;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 pub(crate) use access::ServiceAccess;
 pub(crate) use builder::RegistryBuilder;
+#[cfg(test)]
+pub(crate) use contract::{AvailabilityState, CallOptions, CancelToken, Outcome, ServiceKey};
 pub(crate) use contract::{
-    Availability, AvailabilityState, BuildResult, Call, CancelToken, HOST_API, KernelError,
-    KernelPluginDescriptor, KernelPluginReport, Observation, Outcome, QueryHandler, ReadQuery,
-    RequestScope, ScopeKind, ServiceKey,
+    BuildResult, Call, CallCancel, HOST_API, KernelError, KernelPluginDescriptor, QueryHandler,
+    ReadQuery, RequestScope, ScopeKind, ScopedReader,
 };
 pub(crate) use registry::Registry;

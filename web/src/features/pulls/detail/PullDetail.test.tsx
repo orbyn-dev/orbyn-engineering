@@ -270,10 +270,10 @@ describe("one pull request as a page", () => {
 
   it("titles the Summary card only when the description does not open with that heading", async () => {
     await show({ ...detail(), body: "## Summary\n\n- one" });
-    expect(document.querySelector(".pull-summary > b")).toBeNull();
+    expect(document.querySelector(".pull-summary .pull-summary-header > b")).toBeNull();
     cleanup();
     await show({ ...detail(), body: "Fixes the redirect." });
-    expect(document.querySelector(".pull-summary > b")).toHaveTextContent("Summary");
+    expect(document.querySelector(".pull-summary .pull-summary-header > b")).toHaveTextContent("Summary");
   });
 
   it("pr-detail-loading: shapes the loading page like the frame: a title bar, two cards of lines and a side card, drawn after the wait", async () => {

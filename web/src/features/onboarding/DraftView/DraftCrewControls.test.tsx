@@ -31,13 +31,45 @@ describe("DraftCrewControls", () => {
     vi.restoreAllMocks();
   });
 
-  it("shows Chief in scratch without any recipient switch or project request", () => {
+  it("hides Chief avatar and toggle when crew is disabled or in scratch, and renders them when crewEnabled", async () => {
     function Scratch() { return useDraftCrewControls(null, false).modeToggle; }
-    const { container } = render(<Scratch />);
-    expect(container.querySelector('[data-role="chief_of_staff"]')).toHaveAccessibleName("Chief of Staff");
-    expect(screen.getByTitle("Chief of Staff")).toBeVisible();
+    const scratch = render(<Scratch />);
+    expect(scratch.container.querySelector('[data-role="chief_of_staff"]')).toBeNull();
+    expect(screen.queryByTitle("Chief of Staff")).toBeNull();
     expect(screen.queryByRole("tab")).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
+    scratch.unmount();
+
+    useConnection.setState({ crewPreview: false });
+    function Disabled() { return useDraftCrewControls("a", false).modeToggle; }
+    const disabled = render(<Disabled />);
+    expect(disabled.container.querySelector('[data-role="chief_of_staff"]')).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    disabled.unmount();
+
+    useConnection.setState({ crewPreview: true });
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ project_id: "a", state: "unconfigured" }));
+    function Enabled() { return useDraftCrewControls("a", false).modeToggle; }
+    const enabled = render(<Enabled />);
+    expect(enabled.container.querySelector('[data-role="chief_of_staff"]')).toHaveAccessibleName("Chief of Staff");
+    expect(await screen.findByRole("tab", { name: "Solo" })).toBeVisible();
+  });
+
+  it("styles setupBanner with inline banner classes and a small Button for Retry", async () => {
+    let fail = true;
+    vi.mocked(fetch).mockImplementation(async () => {
+      if (fail) throw new Error("offline");
+      return Response.json({ project_id: "a", state: "unconfigured" });
+    });
+    function Banner() { return useDraftCrewControls("a", false).setupBanner; }
+    render(<Banner />);
+    const status = await screen.findByRole("status");
+    await waitFor(() => expect(status).toHaveClass("draft-crew-banner", "draft-crew-banner-error"));
+    const retry = within(status).getByRole("button", { name: "Retry" });
+    expect(retry).toHaveClass("btn", "btn-small");
+    fail = false;
+    await userEvent.setup().click(retry);
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   });
 
   it("refreshes a configured solo Chief before submit and rejects a disabled Chief", async () => {

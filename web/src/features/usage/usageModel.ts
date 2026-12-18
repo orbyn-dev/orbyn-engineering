@@ -1,4 +1,4 @@
-import type { DeviceUsageSummary, EngineUsage, ModelUsage } from "../../api/types";
+import type { DeviceUsageSummary, EngineBilledRead, EngineUsage, ModelUsage } from "../../api/types";
 import type { TokenCosts } from "../../generated/TokenCosts";
 
 export type UsageMetric = "tokens" | "cost" | "limits" | "billing" | "session";
@@ -58,6 +58,10 @@ export interface EngineTotals {
   cost: number | null;
   /** Billed amount in cents reported by the engine's account API, when available. */
   billedCents: number | null;
+  /** The account-billing read behind billedCents; null when the engine reports no read window. */
+  billedRead: EngineBilledRead | null;
+  /** True when the read does not cover the selected window, so billedCents is only known events. */
+  billedPartial: boolean;
   unpriced: boolean;
   models: ModelRow[];
   daily: Map<string, number>;
@@ -115,6 +119,8 @@ export interface UsageTotals {
   cost: number | null;
   /** Total billed amount in cents reported by engines that provide account billing, or null when none report it. */
   billedCents: number | null;
+  /** True when any account-billing read does not cover the selected window. */
+  billedPartial: boolean;
   unpriced: boolean;
   input: number;
   output: number;
@@ -148,11 +154,14 @@ export function usageTotals(reports: readonly EngineUsage[], days: number, today
         typeof report.billed_cents === "number" && Number.isFinite(report.billed_cents) && report.billed_cents >= 0
           ? report.billed_cents
           : null;
+      const billedRead = report.billed_read ?? null;
       return {
         engine: report.engine,
         tokens: models.reduce((sum, model) => sum + model.tokens, 0),
         cost: priced.length > 0 ? priced.reduce((sum, model) => sum + (modelCost(model) ?? 0), 0) : null,
         billedCents,
+        billedRead,
+        billedPartial: billedRead?.complete === false,
         unpriced: priced.length < models.length || models.some((model) => model.unpriced_tokens > 0),
         models,
         daily: new Map(report.days.map((day) => [day.date, day.tokens])),
@@ -164,7 +173,7 @@ export function usageTotals(reports: readonly EngineUsage[], days: number, today
         ),
       };
     })
-    .filter((engine) => engine.tokens > 0 || engine.billedCents !== null)
+    .filter((engine) => engine.tokens > 0 || engine.billedCents !== null || engine.billedRead !== null)
     .sort((a, b) => b.tokens - a.tokens);
   const models = engines.flatMap((engine) => engine.models);
   const costs = engines.flatMap((engine) => (engine.cost === null ? [] : [engine.cost]));
@@ -175,6 +184,7 @@ export function usageTotals(reports: readonly EngineUsage[], days: number, today
     tokens: engines.reduce((sum, engine) => sum + engine.tokens, 0),
     cost: costs.length > 0 ? costs.reduce((sum, cost) => sum + cost, 0) : null,
     billedCents: billed.length > 0 ? billed.reduce((sum, cents) => sum + cents, 0) : null,
+    billedPartial: engines.some((engine) => engine.billedPartial),
     unpriced: engines.some((engine) => engine.unpriced),
     input: models.reduce((sum, model) => sum + model.input_tokens, 0),
     output: models.reduce((sum, model) => sum + model.output_tokens, 0),

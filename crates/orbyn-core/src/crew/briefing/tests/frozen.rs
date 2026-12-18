@@ -557,15 +557,14 @@ fn extracted_candidate_matches_the_original_end_to_end_method() {
     // The extracted candidate reads the same frozen fixture with the same rules, at a fixed host
     // timestamp, through the narrow reader and snapshot loader the registered query uses.
     const CANDIDATE_AT: &str = "2026-12-17T00:00:00Z";
-    let reader = crate::crew::briefing::kernel::BriefingReader::for_project(
-        core.store.clone(),
-        seeded.project_id.clone(),
-    );
+    let reader =
+        crate::crew::briefing::kernel::BriefingReader::for_project(&core.store, &seeded.project_id)
+            .unwrap();
     let candidate = crate::crew::briefing::read::aggregate(
         crate::crew::briefing::kernel::load_snapshot(
             &reader,
             CANDIDATE_AT,
-            &crate::plugins::kernel::CancelToken::new(),
+            crate::plugins::kernel::CallCancel::default(),
         )
         .unwrap(),
     );

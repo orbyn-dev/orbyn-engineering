@@ -36,6 +36,13 @@ the pin, smoke, SBOM and workflow-guard tests (`scripts/deepseek/*.test.mjs`).
   staged runtime. It then stages the runtime with `prepare-bundle` and
   `ORBYN_REQUIRE_DEEPSEEK=1`, packs the CLI, and writes release evidence with the same
   requirement, so a package cannot ship without its runtime or its package list.
+  The external npm graph is pinned by committed per-OS consumer lockfiles
+  (`scripts/deepseek/locks/`, expected hashes in `scripts/deepseek-pin.json` `consumerLocks`);
+  the job installs with pnpm `--frozen-lockfile` and fails fast if a lock is missing or
+  differs from the pin. A pin bump refreshes the macOS and Windows locks with
+  `--update-consumer-lock` in the same reviewed change (see
+  `scripts/deepseek/locks/README.md`); two same-head runs should then produce identical
+  runtime bytes.
 - `runtime-packages.json` in the runtime stage lists every installed package with its
   license and whether it is part of the pinned local closure. `release-evidence.mjs` turns
   it into `deepseek-runtime.cdx.json` and merges the same components plus the bundled
@@ -106,7 +113,7 @@ Binary `.onnx` weights are never committed to Git. Packaging is split between re
 
 ## Updates
 
-The updater reads `ORBYN_UPDATE_PUBKEY` and `ORBYN_UPDATE_ENDPOINT` at compile time. No endpoint or key is configured, so an unsigned build has no update channel ("Updates aren't set up for this build."). The release build turns on updater files only when both `ORBYN_UPDATE_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY` exist; otherwise it builds without them. UNVERIFIED: a run of that path.
+The updater reads `ORBYN_UPDATE_PUBKEY` and `ORBYN_UPDATE_ENDPOINT` at compile time. No endpoint or key is configured, so an unsigned build has no update channel ("Updates aren't set up for this build."): the API reports `app.unconfigured: true` with `blocked_reason: "This build has no update channel."` from the first status, and `error` stays empty. Empty repository variables count as unset; the shell asks the updater only when both a non-empty key and a parseable http(s) endpoint exist. The release build turns on updater files only when both `ORBYN_UPDATE_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY` exist; otherwise it builds without them. UNVERIFIED: a run of that path.
 
 `tauri.conf.json` sets `plugins.updater.requireSignedVersion`, so the app only accepts a release
 whose artifact signature names the version the endpoint announced. The endpoint response is not
@@ -180,8 +187,12 @@ unsigned, which is enough: the updater verifies the minisign signature over the 
 installer's Authenticode signature, so the throwaway NSIS build exercises the same assertions the
 release path does. Its limits: throwaway product name and identifier, throwaway keys, loopback `http`
 through `dangerousInsecureTransportProtocol`, the debug-assertions service profile, no Authenticode and
-no SmartScreen (a loopback download carries no mark-of-the-web), one sandboxed environment reaching the
-installer and the restarted app, so nothing here measures a real profile's paths, and the Windows leg
+no SmartScreen (a loopback download carries no mark-of-the-web), on a non-elevated machine one sandboxed environment reaches the installer and the
+restarted app; on an elevated runner (GitHub windows-2022 runs as administrator with UAC off)
+NSIS RunAsUser restarts the app through CreateProcessWithTokenW, whose NULL environment comes
+from the user profile, so the harness writes the case's sandbox ORBYN_* variables into the user
+profile for the relaunch and restores them afterwards; the app's other profile paths stay real,
+so nothing here measures a real profile's paths, and the Windows leg
 of `release.yml` is manual (`workflow_dispatch`), not a required check.
 
 What these checks need, and what they do not cover: `updater-e2e-macos.mjs` builds its two throwaway

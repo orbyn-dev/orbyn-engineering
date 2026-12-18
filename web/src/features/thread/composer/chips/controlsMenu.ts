@@ -15,6 +15,10 @@ export function controlsMenuItems({
   access,
   accessView,
   traits,
+  includePrimary = true,
+  hasFutures = false,
+  hasCounterexamples = false,
+  container = null,
 }: {
   thread: Thread;
   model: ModelInfo | null;
@@ -26,34 +30,63 @@ export function controlsMenuItems({
   access: PermissionMode;
   accessView?: AccessView;
   traits: Pick<ReturnType<typeof useTraitsMenu>, "openAt">;
+  includePrimary?: boolean;
+  hasFutures?: boolean;
+  hasCounterexamples?: boolean;
+  container?: HTMLElement | null;
 }): MenuItem[] {
-  return [
-    {
-      label: toolbarModel(model?.label ?? thread.model ?? engineName),
-      disabled: busy,
-      onSelect: () => document.querySelector<HTMLElement>("form.composer [data-model-trigger]")?.click(),
-    },
-    ...(effortShown
-      ? [{
-        label: `Effort: ${effortLevel?.label ?? "Default"}`,
-        disabled: busy,
-        onSelect: () => {
-          const trigger = effortButton();
-          if (trigger) traits.openAt(trigger, false);
+  const query = (selector: string) =>
+    (container ?? document).querySelector<HTMLElement>(selector);
+  const primary: MenuItem[] = includePrimary
+    ? [
+        {
+          label: toolbarModel(model?.label ?? thread.model ?? engineName),
+          disabled: busy,
+          onSelect: () => query("[data-model-trigger]")?.click(),
         },
-      }]
-      : []),
-    ...(unmanaged
-      ? []
-      : [
-          {
-            label: `Permissions: ${accessView?.label ?? ACCESS[access].label}`,
-            disabled: busy || !!accessView?.locked,
+        ...(effortShown
+          ? [{
+            label: `Effort: ${effortLevel?.label ?? "Default"}`,
+            disabled: busy,
             onSelect: () => {
-              const trigger = effortButton();
-              if (trigger) traits.openAt(trigger, true);
+              const trigger = query("[data-effort-trigger]") ?? effortButton();
+              if (trigger) traits.openAt(trigger, false);
             },
+          }]
+          : []),
+        ...(unmanaged
+          ? []
+          : [
+              {
+                label: `Permissions: ${accessView?.label ?? ACCESS[access].label}`,
+                disabled: busy || !!accessView?.locked,
+                onSelect: () => {
+                  const trigger = query("[data-effort-trigger]") ?? effortButton();
+                  if (trigger) traits.openAt(trigger, true);
+                },
+              },
+            ]),
+      ]
+    : [];
+  const crewItems: MenuItem[] = [
+    ...(hasFutures
+      ? [
+          {
+            label: "Explore consequences",
+            separatorBefore: primary.length > 0,
+            onSelect: () => query('button[aria-label="Explore consequences"]')?.click(),
           },
-        ]),
+        ]
+      : []),
+    ...(hasCounterexamples
+      ? [
+          {
+            label: "Counterexamples",
+            separatorBefore: primary.length > 0 && !hasFutures,
+            onSelect: () => query('button[aria-label="Counterexamples"]')?.click(),
+          },
+        ]
+      : []),
   ];
+  return [...primary, ...crewItems];
 }

@@ -3,17 +3,19 @@
 //! so waiters and later calls never wedge in `Starting`.
 //!
 //! Panic containment is best-effort only where the binary unwinds. The shipped release profile sets
-//! `panic = "abort"` (`Cargo.toml`), so a release plugin panic terminates the process; handlers and
-//! factories must stay panic-free. The `Failed`/`Unavailable` mapping is verified in debug/test builds.
+//! `panic = "abort"` (`Cargo.toml`), so a release panic in a factory, handler or `Drop` terminates
+//! the process; all three must stay panic-free and locks/waiters drop before `Drop`.
 
 use std::any::Any;
+#[cfg(not(test))]
+use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
 
-use super::access::ServiceAccess;
+use super::access::{ACTIVE_REGISTRY, ServiceAccess};
 use super::contract::KernelError;
-use super::registry::{Lifecycle, Registry};
+use super::registry::{CLOSING_BIT, IN_FLIGHT_MASK, Lifecycle, Registry, STOPPED_BIT};
 
 const CAUSE_LIMIT: usize = 160;
 
@@ -36,6 +38,7 @@ impl Registry {
     /// Resets a plugin whose activation or construction failed so the next call may retry it.
     /// There is no automatic retry on repeated calls; the caller decides when to retry. Returns
     /// whether the plugin was failed and is now registered again.
+    #[cfg(test)]
     pub(crate) fn retry(&self, plugin_id: &str) -> bool {
         let Some(index) = self
             .records
@@ -56,34 +59,73 @@ impl Registry {
         }
     }
 
-    /// Stops admissions, cancels in-flight calls and disposes ready instances in reverse
+    /// Stops admissions, drains in-flight calls and disposes ready instances in reverse
     /// dependency order. Idempotent. `Drop` calls this too, so dropping the registry disposes
     /// deterministically as well. Waiters are woken before instances drop, so a panicking plugin
     /// `Drop` cannot leave activation waiters asleep.
     pub(crate) fn shutdown(&self) {
-        if self.closed.swap(true, Ordering::SeqCst) {
+        let stopped = || (self.call_state.load(Ordering::Acquire) & STOPPED_BIT) != 0;
+        if stopped() {
             return;
         }
-        {
-            let calls = self
-                .active_calls
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for token in calls.values() {
-                token.cancel();
+        if (self.call_state.fetch_or(CLOSING_BIT, Ordering::SeqCst) & CLOSING_BIT) == 0 {
+            for r in &self.records {
+                let _s = r.state.lock().unwrap_or_else(PoisonError::into_inner);
             }
+            self.condvar.notify_all();
         }
+        if ACTIVE_REGISTRY.with(|s| s.get() == std::ptr::from_ref(self) as usize) {
+            return;
+        }
+        let mut d = self
+            .drain_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *d || stopped() {
+            while !stopped() {
+                d = self
+                    .drain_cv
+                    .wait(d)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+            return;
+        }
+        *d = true;
+        while (self.call_state.load(Ordering::Acquire) & IN_FLIGHT_MASK) != 0 {
+            d = self
+                .drain_cv
+                .wait(d)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        drop(d);
         let mut disposed = Vec::new();
         for &index in &self.disposal_order {
             let mut state = self.records[index]
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *self.records[index]
+                .ready
+                .write()
+                .unwrap_or_else(PoisonError::into_inner) = None;
             if let Lifecycle::Ready(instance) = std::mem::replace(&mut *state, Lifecycle::Stopped) {
                 disposed.push(instance);
             }
         }
         self.condvar.notify_all();
+        struct StopGuard<'a>(&'a Registry);
+        impl Drop for StopGuard<'_> {
+            fn drop(&mut self) {
+                let _g = self
+                    .0
+                    .drain_lock
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                self.0.call_state.fetch_or(STOPPED_BIT, Ordering::SeqCst);
+                self.0.drain_cv.notify_all();
+            }
+        }
+        let _stop_guard = StopGuard(self);
         // Instances drop outside the lifecycle locks, in reverse dependency order.
         drop(disposed);
     }
@@ -93,7 +135,7 @@ impl Registry {
         index: usize,
     ) -> std::result::Result<Arc<dyn Any + Send + Sync>, KernelError> {
         let record = &self.records[index];
-        if self.closed.load(Ordering::SeqCst) {
+        if self.is_closing() {
             return Err(KernelError::Unavailable {
                 plugin: record.descriptor.id,
                 reason: "the Kernel is shut down".into(),
@@ -104,7 +146,14 @@ impl Registry {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
+            if self.is_closing() {
+                return Err(KernelError::Unavailable {
+                    plugin: record.descriptor.id,
+                    reason: "the Kernel is shut down".into(),
+                });
+            }
             match &*state {
+                #[cfg(test)]
                 Lifecycle::Disabled => {
                     return Err(KernelError::Unavailable {
                         plugin: record.descriptor.id,
@@ -116,11 +165,13 @@ impl Registry {
                     break;
                 }
                 Lifecycle::Starting => {
+                    #[cfg(test)]
                     self.waiters[index].fetch_add(1, Ordering::SeqCst);
                     state = self
                         .condvar
                         .wait(state)
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    #[cfg(test)]
                     self.waiters[index].fetch_sub(1, Ordering::SeqCst);
                 }
                 Lifecycle::Ready(instance) => return Ok(instance.clone()),
@@ -147,7 +198,7 @@ impl Registry {
                     .state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if self.closed.load(Ordering::SeqCst) || matches!(*state, Lifecycle::Stopped) {
+                if self.is_closing() || matches!(*state, Lifecycle::Stopped) {
                     // The Kernel shut down while this plugin was starting. Drop whatever it built;
                     // never publish an instance after shutdown.
                     *state = Lifecycle::Stopped;
@@ -159,6 +210,8 @@ impl Registry {
                         reason: "the Kernel is shut down".into(),
                     });
                 }
+                *record.ready.write().unwrap_or_else(PoisonError::into_inner) =
+                    Some(Arc::clone(&instance));
                 *state = Lifecycle::Ready(instance.clone());
                 drop(state);
                 self.condvar.notify_all();
@@ -235,14 +288,21 @@ impl Registry {
                     KernelError::Cancelled { .. } => {
                         format!("required plugin `{dep_id}` was cancelled")
                     }
+                    KernelError::TimedOut { .. } => {
+                        format!("required plugin `{dep_id}` timed out")
+                    }
                     KernelError::Refused(_) => format!("required plugin `{dep_id}` was refused"),
                 };
                 return Err(StartError::Dependency(reason));
             }
         }
         let access = ServiceAccess {
+            #[cfg(test)]
             registry: self,
+            #[cfg(test)]
             requester: index,
+            #[cfg(not(test))]
+            _marker: PhantomData,
         };
         match (record.build)(&access) {
             Ok(instance) => Ok(instance),

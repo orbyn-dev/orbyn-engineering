@@ -1,12 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EngineLimits, JsonValue, Run, Thread } from "../../../../api/types";
+import type { EngineLimits, JsonValue, Run, Thread, UsageSessionPage, UsageSessionRow } from "../../../../api/types";
 import { ApiFailure } from "../../../../api/client";
 import { emptyLog } from "../../../../product/timeline/projection";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import type { StashedPrompt } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { openUsageSession } from "../../../usage";
 import { api } from "../../api";
 import {
   CompactOffer,
@@ -17,6 +18,8 @@ import {
   StopNotice,
   usageShare,
 } from "./ComposerExtras";
+
+vi.mock("../../../usage", () => ({ openUsageSession: vi.fn() }));
 
 const thread: Thread = {
   id: "t",
@@ -57,17 +60,51 @@ const limits = (windows: EngineLimits["windows"]): EngineLimits => ({
   plan: null,
 });
 
+const sessionRow = (over: Partial<UsageSessionRow> = {}): UsageSessionRow => ({
+  thread_id: "t",
+  project_id: "p",
+  title: "Thread",
+  bot: null,
+  engine: "claude",
+  account: "claude",
+  session: "sess-1",
+  turns: 6,
+  steps: 141,
+  cumulative_tokens: 8_049_685,
+  uncached_input_tokens: 500_000,
+  cache_read_tokens: 6_000_000,
+  cache_write_tokens: 0,
+  output_tokens: 1_500_000,
+  cache_hit: 0.8587,
+  unknown_requests: 0,
+  speed_tokens_per_second: 65,
+  context_used_tokens: 43_520,
+  context_window_tokens: 128_000,
+  context_percent: 34,
+  last_at: "2026-12-10T01:00:00Z",
+  measured_zero: false,
+  unknown: false,
+  ...over,
+});
+
+const sessionPage = (over: Partial<UsageSessionRow> = {}): UsageSessionPage => ({
+  sessions: [sessionRow(over)],
+  coverage: [],
+});
+
 beforeEach(() => {
   useWorkspace.setState({ threads: { t: thread } });
   useThreadLogs.setState({ logs: {}, streams: {}, prompts: {} });
   vi.spyOn(api, "commands").mockResolvedValue([]);
   vi.spyOn(api, "threadUsage").mockResolvedValue(null);
   vi.spyOn(api, "thread").mockResolvedValue(thread);
+  vi.spyOn(api, "usageSessions").mockResolvedValue({ sessions: [], coverage: [] });
 });
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.mocked(openUsageSession).mockReset();
 });
 
 describe("usageShare", () => {
@@ -90,64 +127,193 @@ describe("ContextMeter", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("names the share, rounds token counts and clamps a report over the window at 100%", async () => {
+  it("renders one accessible trigger with ring + percent and clamps a report over the window at 100%", async () => {
     setUsage({ total_tokens: 1500, context_window: 20000 });
     render(<ContextMeter threadId="t" disabled={false} />);
-    const meter = await screen.findByRole("img", { name: "Context 7.5% used, 1.5k of 20k tokens" });
-    expect(meter).toHaveAttribute("title", "Context 7.5% used, 1.5k of 20k tokens");
-    expect(within(meter).getByText("7.5%")).toBeVisible();
-    expect(within(meter).getByText("7.5%")).toHaveAttribute("aria-hidden");
+    const trigger = await screen.findByRole("button", { name: "Context 7.5% used, 1.5k of 20k tokens" });
+    expect(trigger).toHaveAttribute("data-context-trigger");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveAttribute("aria-controls");
+    expect(trigger).toHaveAttribute("title", "Context 7.5% used, 1.5k of 20k tokens");
+    expect(within(trigger).getByText("7.5%")).toBeVisible();
+    expect(within(trigger).getByText("7.5%")).toHaveAttribute("aria-hidden");
+    expect(screen.queryByRole("dialog", { name: "Context and session usage" })).toBeNull();
 
     act(() => setUsage({ total_tokens: 25000, context_window: 20000 }));
-    expect(await screen.findByRole("img", { name: "Context 100% used, 25k of 20k tokens" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Context 100% used, 25k of 20k tokens" })).toBeVisible();
   });
 
-  it("offers Compact only when the engine lists it, and reports a refused compact", async () => {
+  it("toggles the popover, closes on Escape with focus return, closes on outside click and blur outside", async () => {
+    const user = userEvent.setup();
+    setUsage({ total_tokens: 43_520, context_window: 128_000 });
+    vi.mocked(api.usageSessions).mockResolvedValue(sessionPage());
+    render(
+      <div>
+        <button type="button">Outside button</button>
+        <ContextMeter threadId="t" disabled={false} />
+      </div>,
+    );
+    const trigger = await screen.findByRole("button", { name: "Context 34% used, 43.5k of 128k tokens" });
+    await user.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Context and session usage" });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(trigger).toHaveAttribute("aria-controls", dialog.id);
+    expect(within(dialog).getByText("Context window")).toBeVisible();
+    expect(within(dialog).getByText("43,520 / 128,000 tokens")).toBeVisible();
+    expect(within(dialog).getByText("34%")).toBeVisible();
+    expect(within(dialog).getByText("Current prompt and conversation, not cumulative spend")).toBeVisible();
+    expect(within(dialog).getByText("Session usage")).toBeVisible();
+    expect(await within(dialog).findByText("8,049,685 tokens · 85.87% cache hit · ~65 tok/s · 6 turns · 141 steps")).toBeVisible();
+
+    // Move focus inside the popover, then press Escape: closes and returns focus to trigger.
+    const openUsageBtn = within(dialog).getByRole("button", { name: "Open Usage" });
+    openUsageBtn.focus();
+    expect(openUsageBtn).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Context and session usage" })).toBeNull());
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+
+    // Re-open with Enter, then click outside to close.
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("dialog", { name: "Context and session usage" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Outside button" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Context and session usage" })).toBeNull());
+
+    // Re-open, then blur outside to close.
+    await user.click(trigger);
+    expect(await screen.findByRole("dialog", { name: "Context and session usage" })).toBeVisible();
+    fireEvent.blur(trigger, { relatedTarget: screen.getByRole("button", { name: "Outside button" }) });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Context and session usage" })).toBeNull());
+  });
+
+  it("distinguishes all 5 session usage telemetry states and stays safe on wrong-shaped responses", async () => {
+    const user = userEvent.setup();
+    setUsage({ total_tokens: 43_520, context_window: 128_000 });
+
+    // 1. Loading
+    const pendingRead = deferred<UsageSessionPage>();
+    vi.mocked(api.usageSessions).mockReturnValueOnce(pendingRead.promise);
+    const view = render(<ContextMeter threadId="t" disabled={false} />);
+    await user.click(await screen.findByRole("button", { name: /Context 34% used/ }));
+    expect(await screen.findByText("Reading session usage…")).toBeVisible();
+
+    // 2. Not recorded (wrong-shaped answer)
+    await act(async () => pendingRead.resolve({ sessions: undefined, coverage: [] } as unknown as UsageSessionPage));
+    expect(await screen.findByText("Not recorded yet")).toBeVisible();
+    view.unmount();
+
+    // 3. Unknown — provider reported no usage
+    vi.mocked(api.usageSessions).mockResolvedValueOnce(
+      sessionPage({ turns: null, steps: null, cumulative_tokens: null, cache_hit: null, speed_tokens_per_second: null, unknown: true }),
+    );
+    const viewUnknown = render(<ContextMeter threadId="t" disabled={false} />);
+    await user.click(await screen.findByRole("button", { name: /Context 34% used/ }));
+    expect(await screen.findByText("Unknown — provider reported no usage")).toBeVisible();
+    expect(screen.queryByText(/0 tokens · not started/)).toBeNull();
+    viewUnknown.unmount();
+
+    // 4. Measured zero
+    vi.mocked(api.usageSessions).mockResolvedValueOnce(
+      sessionPage({ turns: 0, steps: 0, cumulative_tokens: 0, cache_hit: null, speed_tokens_per_second: null, measured_zero: true, unknown: false }),
+    );
+    const viewZero = render(<ContextMeter threadId="t" disabled={false} />);
+    await user.click(await screen.findByRole("button", { name: /Context 34% used/ }));
+    expect(await screen.findByText("0 tokens · not started")).toBeVisible();
+    viewZero.unmount();
+
+    // 5a. Partial (omits null fields, never turns null into 0)
+    vi.mocked(api.usageSessions).mockResolvedValueOnce(
+      sessionPage({ turns: 1, steps: null, cumulative_tokens: 1200, cache_hit: null, speed_tokens_per_second: null, measured_zero: false, unknown: false }),
+    );
+    const viewPartial = render(<ContextMeter threadId="t" disabled={false} />);
+    await user.click(await screen.findByRole("button", { name: /Context 34% used/ }));
+    expect(await screen.findByText("1,200 tokens · 1 turn")).toBeVisible();
+    expect(screen.queryByText(/cache hit|tok\/s|step/)).toBeNull();
+    viewPartial.unmount();
+
+    // 5b. Partial with null cumulative_tokens (stays Unknown tokens, never 0)
+    vi.mocked(api.usageSessions).mockResolvedValueOnce(
+      sessionPage({ turns: 2, steps: null, cumulative_tokens: null, cache_hit: null, speed_tokens_per_second: null, measured_zero: false, unknown: false }),
+    );
+    render(<ContextMeter threadId="t" disabled={false} />);
+    await user.click(await screen.findByRole("button", { name: /Context 34% used/ }));
+    expect(await screen.findByText("Unknown tokens · 2 turns")).toBeVisible();
+  });
+
+  it("closes popover and calls openUsageSession on Open Usage click", async () => {
+    const user = userEvent.setup();
+    setUsage({ total_tokens: 43_520, context_window: 128_000 });
+    render(<ContextMeter threadId="t" disabled={false} />);
+    await user.click(await screen.findByRole("button", { name: /Context 34% used/ }));
+    await user.click(await screen.findByRole("button", { name: "Open Usage" }));
+    expect(openUsageSession).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "Context and session usage" })).toBeNull();
+  });
+
+  it("omits Compact conversation when the engine does not list /compact", async () => {
+    const user = userEvent.setup();
+    setUsage({ total_tokens: 1000, context_window: 10000 });
+    render(<ContextMeter threadId="t" disabled={false} />);
+    await user.click(await screen.findByRole("button", { name: /Context 10% used/ }));
+    expect(screen.queryByRole("button", { name: "Compact conversation" })).toBeNull();
+  });
+
+  it("offers Compact conversation when the engine lists /compact, and reports a refused compact", async () => {
+    const user = userEvent.setup();
     setUsage({ total_tokens: 1000, context_window: 10000 });
     vi.mocked(api.commands).mockResolvedValue([compactCommand]);
     const start = vi.spyOn(api, "startRun").mockRejectedValueOnce(new ApiFailure("busy", "Stop the run first.", 409));
     render(<ContextMeter threadId="t" disabled={false} />);
-    const meter = await screen.findByRole("button", { name: /Compact the conversation/ });
-    await userEvent.click(meter);
+    await user.click(await screen.findByRole("button", { name: /Context 10% used/ }));
+    const compactBtn = await screen.findByRole("button", { name: "Compact conversation" });
+    await user.click(compactBtn);
     expect(start).toHaveBeenCalledWith("t", "/compact");
-    const refused = await screen.findByRole("button", { name: "Couldn't compact. Stop the run first." });
-    expect(refused).toBeEnabled();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't compact. Stop the run first.");
+    expect(compactBtn).toBeEnabled();
   });
 
-  it("compacts on press, is disabled while the thread is busy, and asks for the thread after a success", async () => {
+  it("compacts on press, disables Compact conversation while disabled prop is true, and refreshes thread", async () => {
+    const user = userEvent.setup();
     setUsage({ total_tokens: 1000, context_window: 10000 });
     vi.mocked(api.commands).mockResolvedValue([compactCommand]);
     const start = vi.spyOn(api, "startRun").mockResolvedValue({} as Run);
-    render(<ContextMeter threadId="t" disabled={false} />);
-    const meter = await screen.findByRole("button", { name: /Compact the conversation/ });
-    await userEvent.click(meter);
+    const view = render(<ContextMeter threadId="t" disabled={false} />);
+    await user.click(await screen.findByRole("button", { name: /Context 10% used/ }));
+    await user.click(await screen.findByRole("button", { name: "Compact conversation" }));
     expect(start).toHaveBeenCalledWith("t", "/compact");
     await waitFor(() => expect(api.thread).toHaveBeenCalledWith("t"));
+    view.unmount();
 
-    const busy = render(<ContextMeter threadId="t" disabled />);
-    expect(await within(busy.container).findByRole("button", { name: /Compact the conversation/ })).toBeDisabled();
+    const busyView = render(<ContextMeter threadId="t" disabled />);
+    const busyTrigger = await within(busyView.container).findByRole("button", { name: /Context 10% used/ });
+    expect(busyTrigger).toBeEnabled();
+    await user.click(busyTrigger);
+    expect(await within(busyView.container).findByRole("button", { name: "Compact conversation" })).toBeDisabled();
   });
 
-  it("guards against duplicate clicks while compacting is in flight and disables with Compacting conversation…", async () => {
+  it("guards against duplicate compact clicks while in flight and shows Compacting… with aria-busy", async () => {
+    const user = userEvent.setup();
     setUsage({ total_tokens: 9000, context_window: 10000 });
     vi.mocked(api.commands).mockResolvedValue([compactCommand]);
     const inFlight = deferred<Run>();
     const start = vi.spyOn(api, "startRun").mockReturnValue(inFlight.promise);
     render(<ContextMeter threadId="t" disabled={false} />);
-    const meter = await screen.findByRole("button", { name: /Compact the conversation/ });
-    await userEvent.dblClick(meter);
+    await user.click(await screen.findByRole("button", { name: /Context 90% used/ }));
+    const compactBtn = await screen.findByRole("button", { name: "Compact conversation" });
+    await user.dblClick(compactBtn);
     expect(start).toHaveBeenCalledTimes(1);
-    expect(meter).toBeDisabled();
-    expect(meter).toHaveAttribute("aria-busy", "true");
-    expect(meter).toHaveAttribute("aria-label", "Compacting conversation…");
-    expect(meter).toHaveAttribute("title", "Compacting conversation…");
+    expect(compactBtn).toBeDisabled();
+    expect(compactBtn).toHaveAttribute("aria-busy", "true");
+    expect(compactBtn).toHaveTextContent("Compacting…");
 
     await act(async () => inFlight.resolve({} as Run));
-    await waitFor(() => expect(meter).toBeEnabled());
-    expect(meter).toHaveAccessibleName(/Compact the conversation/);
+    await waitFor(() => expect(compactBtn).toBeEnabled());
+    expect(compactBtn).toHaveTextContent("Compact conversation");
   });
 
-  it("disables and shows Compacting conversation… while the thread is actively compacting", async () => {
+  it("disables Compact conversation and shows Compacting… while the thread is actively compacting", async () => {
+    const user = userEvent.setup();
     useWorkspace.setState({
       threads: { t: { ...thread, active_run: { id: "r-cmp", thread_id: "t", state: "running" } as never } },
     });
@@ -157,12 +323,14 @@ describe("ContextMeter", () => {
     });
     vi.mocked(api.commands).mockResolvedValue([compactCommand]);
     render(<ContextMeter threadId="t" disabled={false} />);
-    const meter = await screen.findByRole("button", { name: "Compacting conversation…" });
-    expect(meter).toBeDisabled();
-    expect(meter).toHaveAttribute("title", "Compacting conversation…");
+    await user.click(await screen.findByRole("button", { name: /Context 90% used/ }));
+    const compactBtn = await screen.findByRole("button", { name: "Compacting…" });
+    expect(compactBtn).toBeDisabled();
+    expect(compactBtn).toHaveAttribute("aria-busy", "true");
   });
 
-  it("ignores stale compact failures after switching threads", async () => {
+  it("closes popover and ignores stale compact failures after switching threads", async () => {
+    const user = userEvent.setup();
     let rejectRun: (reason?: unknown) => void = () => undefined;
     vi.spyOn(api, "startRun").mockImplementation(() => new Promise<Run>((_, reject) => { rejectRun = reject; }));
     vi.mocked(api.commands).mockResolvedValue([compactCommand]);
@@ -174,13 +342,16 @@ describe("ContextMeter", () => {
       },
     });
     const view = render(<ContextMeter threadId="t" disabled={false} />);
-    const meter = await screen.findByRole("button", { name: /Compact the conversation/ });
-    await userEvent.click(meter);
+    await user.click(await screen.findByRole("button", { name: /Context 90% used/ }));
+    await user.click(await screen.findByRole("button", { name: "Compact conversation" }));
     view.rerender(<ContextMeter threadId="t2" disabled={false} />);
-    const meter2 = await screen.findByRole("button", { name: /Compact the conversation/ });
-    expect(meter2).toBeEnabled();
+    expect(screen.queryByRole("dialog", { name: "Context and session usage" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: /Context 90% used/ }));
+    const compactBtn2 = await screen.findByRole("button", { name: "Compact conversation" });
+    expect(compactBtn2).toBeEnabled();
     await act(async () => rejectRun(new ApiFailure("busy", "Stale failure.", 409)));
-    expect(meter2).toHaveAccessibleName(/Compact the conversation/);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(compactBtn2).toBeEnabled();
   });
 });
 

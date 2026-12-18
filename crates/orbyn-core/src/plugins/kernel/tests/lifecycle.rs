@@ -1,6 +1,6 @@
 //! Disposal, shutdown, cancellation and activation-versus-shutdown ordering.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -95,10 +95,7 @@ fn shutdown_disposes_in_reverse_dependency_order_and_is_idempotent() {
         .unwrap();
     let registry = builder.build().unwrap();
     let scope = RequestScope::project("p1").unwrap();
-    assert_eq!(
-        registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap(),
-        "tracked"
-    );
+    assert_eq!(registry.invoke::<ProbeQuery>(scope, ()).unwrap(), "tracked");
     assert_eq!(
         entries(&log),
         vec!["build:service", "build:query", "read:query"]
@@ -123,7 +120,7 @@ fn shutdown_disposes_in_reverse_dependency_order_and_is_idempotent() {
         registry.plugin_availability("test.service").unwrap().state,
         AvailabilityState::Stopped
     );
-    let error = registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap_err();
+    let error = registry.invoke::<ProbeQuery>(scope, ()).unwrap_err();
     assert!(matches!(error, KernelError::Unavailable { .. }));
     registry.shutdown();
     drop(registry);
@@ -164,7 +161,7 @@ fn dropping_the_registry_also_disposes_instances_once() {
         .unwrap();
     let registry = builder.build().unwrap();
     let scope = RequestScope::project("p1").unwrap();
-    registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap();
+    registry.invoke::<ProbeQuery>(scope, ()).unwrap();
     drop(registry);
     assert_eq!(
         entries(&query_log),
@@ -209,7 +206,7 @@ fn a_call_in_flight_during_shutdown_is_cancelled_and_its_value_discarded() {
         let registry = Arc::clone(&registry);
         thread::spawn(move || {
             let scope = RequestScope::project("p-cancel").unwrap();
-            registry.invoke::<ProbeQuery>(&scope, &(), ())
+            registry.invoke::<ProbeQuery>(scope, ())
         })
     };
     entered_rx
@@ -267,13 +264,17 @@ fn shutdown_during_activation_never_publishes_the_instance() {
         let registry = Arc::clone(&registry);
         thread::spawn(move || {
             let scope = RequestScope::project("p-start").unwrap();
-            registry.invoke::<ProbeQuery>(&scope, &(), ())
+            registry.invoke::<ProbeQuery>(scope, ())
         })
     };
     entered_rx
         .recv_timeout(Duration::from_secs(10))
         .expect("activation started");
-    registry.shutdown();
+    let r = Arc::clone(&registry);
+    let sd = thread::spawn(move || r.shutdown());
+    while !registry.is_closing() {
+        thread::yield_now();
+    }
     {
         let (lock, condvar) = &*release;
         let mut open = lock
@@ -283,6 +284,7 @@ fn shutdown_during_activation_never_publishes_the_instance() {
         condvar.notify_all();
     }
     let result = worker.join().unwrap();
+    sd.join().unwrap();
     match result {
         Err(KernelError::Unavailable { plugin, reason }) => {
             assert_eq!(plugin, "test.probe");
@@ -361,10 +363,7 @@ fn a_three_level_chain_disposes_from_the_dependent_down_to_the_base() {
         .unwrap();
     let registry = builder.build().unwrap();
     let scope = RequestScope::project("p-chain").unwrap();
-    assert_eq!(
-        registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap(),
-        "tracked"
-    );
+    assert_eq!(registry.invoke::<ProbeQuery>(scope, ()).unwrap(), "tracked");
     assert_eq!(
         entries(&log),
         vec!["build:base", "build:mid", "build:query", "read:query"]
@@ -430,7 +429,7 @@ fn shutdown_wakes_queued_activation_waiters() {
         let tx = result_tx.clone();
         thread::spawn(move || {
             let scope = RequestScope::project("p-queued").unwrap();
-            let _ = tx.send(registry.invoke::<ProbeQuery>(&scope, &(), ()));
+            let _ = tx.send(registry.invoke::<ProbeQuery>(scope, ()));
         })
     };
     entered_rx
@@ -441,7 +440,7 @@ fn shutdown_wakes_queued_activation_waiters() {
         let tx = result_tx.clone();
         thread::spawn(move || {
             let scope = RequestScope::project("p-queued").unwrap();
-            let _ = tx.send(registry.invoke::<ProbeQuery>(&scope, &(), ()));
+            let _ = tx.send(registry.invoke::<ProbeQuery>(scope, ()));
         })
     };
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -452,7 +451,8 @@ fn shutdown_wakes_queued_activation_waiters() {
         );
         thread::yield_now();
     }
-    registry.shutdown();
+    let r = Arc::clone(&registry);
+    let sd = thread::spawn(move || r.shutdown());
     let second_result = result_rx
         .recv_timeout(Duration::from_secs(10))
         .expect("shutdown must wake a queued waiter");
@@ -477,6 +477,7 @@ fn shutdown_wakes_queued_activation_waiters() {
     );
     first.join().unwrap();
     second.join().unwrap();
+    sd.join().unwrap();
     assert_eq!(
         registry.read_availability::<ProbeQuery>().state,
         AvailabilityState::Stopped

@@ -95,7 +95,7 @@ describe("Grok Build (Cursor) usage limits and billed_cents", () => {
       />,
     );
 
-    expect(screen.getByText("Account billed")).toBeInTheDocument();
+    expect(screen.getByText("Account statement")).toBeInTheDocument();
     expect(screen.getByText("$12.40")).toBeInTheDocument();
     expect(screen.getByText(/\$12\.40 billed/)).toBeInTheDocument();
     expect(screen.getByText("Grok Build (Cursor)")).toBeInTheDocument();

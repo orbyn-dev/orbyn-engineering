@@ -11,8 +11,10 @@ export const effortButton = () => document.querySelector<HTMLElement>("[data-eff
 export const LOCAL_COMMANDS: Suggestion[] = [
   { value: "usage-limits", detail: "Show usage limits" },
 ];
-/** Below this the footer's controls fold into one menu. */
-export const NARROW_BAR = 440;
+/** Below this secondary Crew action buttons fold into the overflow menu first. */
+export const CREW_FOLD_BAR = 670;
+/** Below this Model, Effort, and Access fold into the overflow menu. */
+export const NARROW_BAR = 480;
 export const WIDE = 1000;
 export const MENU_LIFT = 150;
 export const COMPOSER_MAX_PX = 260;

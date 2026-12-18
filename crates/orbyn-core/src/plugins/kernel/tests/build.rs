@@ -1,7 +1,6 @@
 //! Build-time validation: identities, contract versions, duplicate ownership, dependencies,
 //! cycles and scope boundaries. This file lives at `tests/build.rs`; `mod build` names it.
 
-use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

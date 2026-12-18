@@ -7,11 +7,15 @@
 //! token and the smallest input the handler needs. A plugin never receives `Core`, a store handle or
 //! any write method.
 
+#[cfg(test)]
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
 
 use crate::error::{CoreError, Result};
+
+use super::registry::CLOSING_BIT;
 
 /// Host API version supported by this build. A plugin registering for another version is refused.
 pub(crate) const HOST_API: u32 = 1;
@@ -54,28 +58,28 @@ pub(crate) struct KernelPluginDescriptor {
 }
 
 /// A scope issued by the host for one call after the route's own authority checks.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RequestScope {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RequestScope<'a> {
     kind: ScopeKind,
-    id: String,
+    id: &'a str,
 }
 
-impl RequestScope {
+impl<'a> RequestScope<'a> {
     /// A project the caller has already resolved and authorized (project trust, Crew Preview).
-    pub(crate) fn project(id: &str) -> Result<Self> {
+    pub(crate) fn project(id: &'a str) -> Result<Self> {
         validate_scope_id(id)?;
         Ok(Self {
             kind: ScopeKind::Project,
-            id: id.to_owned(),
+            id,
         })
     }
 
     /// A thread the caller has already resolved through the route's own lookup.
-    pub(crate) fn thread(id: &str) -> Result<Self> {
+    pub(crate) fn thread(id: &'a str) -> Result<Self> {
         validate_scope_id(id)?;
         Ok(Self {
             kind: ScopeKind::Thread,
-            id: id.to_owned(),
+            id,
         })
     }
 
@@ -83,8 +87,8 @@ impl RequestScope {
         self.kind
     }
 
-    pub(crate) fn id(&self) -> &str {
-        &self.id
+    pub(crate) fn id(&self) -> &'a str {
+        self.id
     }
 }
 
@@ -97,6 +101,17 @@ fn validate_scope_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+/// A narrow, host-issued reader bound to its validated [`RequestScope`].
+pub(crate) trait ScopedReader<'a>: Send + Sync {
+    fn scope(&self) -> RequestScope<'a>;
+}
+
+impl<'a> ScopedReader<'a> for RequestScope<'a> {
+    fn scope(&self) -> RequestScope<'a> {
+        *self
+    }
+}
+
 /// A cancellation flag for one in-flight call or plugin lifetime. The host cancels it on
 /// shutdown/disposal; handlers may check it between reads and stop early.
 #[derive(Clone, Debug, Default)]
@@ -105,16 +120,68 @@ pub(crate) struct CancelToken {
 }
 
 impl CancelToken {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
+    #[cfg(test)]
     pub(crate) fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
+        self.cancelled.load(Ordering::Acquire)
+    }
+}
+
+/// Optional per-call cancellation and deadline.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CallOptions<'a> {
+    pub(crate) cancel: Option<&'a CancelToken>,
+    pub(crate) deadline: Option<Instant>,
+}
+
+/// Borrowed, `Copy` cancellation/deadline view with zero allocation.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CallCancel<'a> {
+    pub(super) call_state: Option<&'a AtomicU64>,
+    pub(super) request: Option<&'a CancelToken>,
+    pub(super) deadline: Option<Instant>,
+}
+
+impl<'a> CallCancel<'a> {
+    #[cfg(test)]
+    pub(crate) fn from_token(token: &'a CancelToken) -> Self {
+        Self {
+            call_state: None,
+            request: Some(token),
+            deadline: None,
+        }
+    }
+
+    pub(super) fn check(&self, plugin: &'static str) -> Option<KernelError> {
+        if self.is_explicitly_cancelled() {
+            Some(KernelError::Cancelled { plugin })
+        } else if self.is_timed_out() {
+            Some(KernelError::TimedOut { plugin })
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn is_explicitly_cancelled(&self) -> bool {
+        self.call_state
+            .is_some_and(|s| (s.load(Ordering::Acquire) & CLOSING_BIT) != 0)
+            || self.request.is_some_and(CancelToken::is_cancelled)
+    }
+
+    pub(crate) fn is_timed_out(&self) -> bool {
+        self.deadline.is_some_and(|d| Instant::now() >= d)
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.is_explicitly_cancelled() || self.is_timed_out()
     }
 }
 
@@ -123,6 +190,7 @@ impl CancelToken {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KernelPluginKind {
     Query,
+    #[cfg(test)]
     Service,
 }
 
@@ -136,14 +204,13 @@ pub(crate) trait ReadQuery: 'static {
     type Output: Send + 'static;
     /// The narrow, host-issued reader this query may use. A query cannot reach another
     /// feature's reader or the store.
-    type Reader: Send + Sync + 'static;
+    type Reader<'a>: ScopedReader<'a>;
 }
 
-/// One call as a handler sees it: host-issued scope, narrow reader, cancellation token and input.
+/// One call as a handler sees it: scoped narrow reader, cancellation token and input.
 pub(crate) struct Call<'a, Q: ReadQuery> {
-    pub(crate) scope: &'a RequestScope,
-    pub(crate) reader: &'a Q::Reader,
-    pub(crate) cancel: &'a CancelToken,
+    pub(crate) reader: Q::Reader<'a>,
+    pub(crate) cancel: CallCancel<'a>,
     pub(crate) input: Q::Input,
 }
 
@@ -154,11 +221,13 @@ pub(crate) trait QueryHandler<Q: ReadQuery>: Send + Sync + 'static {
 
 /// Typed key for a capability one plugin supplies to another. The capability name is part of the
 /// plugin's declared dependencies, so a factory can only read what its descriptor requires.
+#[cfg(test)]
 pub(crate) struct ServiceKey<T: Send + Sync + 'static> {
     pub(crate) capability: &'static str,
     marker: PhantomData<fn() -> T>,
 }
 
+#[cfg(test)]
 impl<T: Send + Sync + 'static> ServiceKey<T> {
     pub(crate) const fn new(capability: &'static str) -> Self {
         Self {
@@ -171,9 +240,9 @@ impl<T: Send + Sync + 'static> ServiceKey<T> {
 /// Result of a plugin factory: the instance or a short compiled cause (never a secret or payload).
 pub(crate) type BuildResult<T> = std::result::Result<T, String>;
 
-/// Why a typed call did not return data. Only the first three variants allow the caller to serve
+/// Why a typed call did not return data. Every variant except `Refused` allows the caller to serve
 /// the request through its original implementation; a refusal must surface unchanged and is never
-/// retried through another path, even when shutdown or cancellation races the call.
+/// retried through another path, even when shutdown, cancellation or a deadline races the call.
 #[derive(Debug)]
 pub(crate) enum KernelError {
     /// The registered implementation cannot serve this call (not registered, disabled, a required
@@ -188,6 +257,8 @@ pub(crate) enum KernelError {
     /// The call was cancelled or its plugin disposed before the result was delivered; any value
     /// the handler produced is discarded.
     Cancelled { plugin: &'static str },
+    /// The call exceeded its deadline before completing; any value the handler produced is discarded.
+    TimedOut { plugin: &'static str },
     /// An authorization or domain refusal returned by the handler; surface it unchanged.
     Refused(CoreError),
 }
@@ -204,13 +275,15 @@ impl KernelError {
         match self {
             Self::Unavailable { plugin, .. }
             | Self::Failed { plugin, .. }
-            | Self::Cancelled { plugin } => plugin,
+            | Self::Cancelled { plugin }
+            | Self::TimedOut { plugin } => plugin,
             Self::Refused(_) => "unknown",
         }
     }
 }
 
 /// Effective availability of one plugin, separate from authorization for a specific call.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AvailabilityState {
     /// No registered plugin provides the capability.
@@ -233,12 +306,14 @@ pub(crate) enum AvailabilityState {
 
 /// Availability with a short redacted reason. A plugin being registered never grants permission to
 /// call it: the host checks authority before issuing a scope.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Availability {
     pub(crate) state: AvailabilityState,
     pub(crate) reason: Option<String>,
 }
 
+#[cfg(test)]
 impl Availability {
     pub(crate) fn new(state: AvailabilityState, reason: Option<String>) -> Self {
         Self { state, reason }
@@ -265,6 +340,7 @@ pub(crate) enum Outcome {
     Unavailable,
     Failed,
     Cancelled,
+    TimedOut,
     Refused,
 }
 
@@ -275,6 +351,7 @@ impl Outcome {
             Self::Unavailable => "unavailable",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
+            Self::TimedOut => "timed_out",
             Self::Refused => "refused",
         }
     }
@@ -282,18 +359,19 @@ impl Outcome {
 
 /// One bounded observation: plugin id, version, query key, scope, duration, outcome and a redacted
 /// cause class. Never a payload, prompt, file path or credential.
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct Observation {
     pub(crate) plugin_id: &'static str,
     pub(crate) plugin_version: &'static str,
     pub(crate) query_key: &'static str,
     pub(crate) scope: ScopeKind,
-    pub(crate) duration_micros: u64,
     pub(crate) outcome: Outcome,
     pub(crate) cause: Option<String>,
 }
 
 /// Inventory row for diagnostics: descriptor and effective availability.
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct KernelPluginReport {
     pub(crate) descriptor: KernelPluginDescriptor,

@@ -211,7 +211,7 @@ fn synthetic_scale_matrix() {
     let factory = |_deps: &ServiceAccess<'_>| {
         Ok(SynthService {
             id: 0,
-            deps: Vec::new(),
+            _deps: Vec::new(),
             drops: None,
         })
     };
@@ -319,7 +319,7 @@ fn synthetic_scale_matrix() {
                 RELEASE.wait();
                 Ok(SynthService {
                     id: 0,
-                    deps: Vec::new(),
+                    _deps: Vec::new(),
                     drops: None,
                 })
             },
@@ -351,8 +351,13 @@ fn synthetic_scale_matrix() {
     while cancelling.waiters_for_test("slow.root") == 0 && Instant::now() < deadline {
         thread::yield_now();
     }
-    cancelling.shutdown();
+    let r = Arc::clone(&cancelling);
+    let sd = thread::spawn(move || r.shutdown());
+    while !cancelling.is_closing() {
+        thread::yield_now();
+    }
     RELEASE.wait();
+    sd.join().unwrap();
     let mut outcomes = Vec::new();
     for _ in 0..4 {
         outcomes.push(
@@ -373,7 +378,7 @@ fn synthetic_scale_matrix() {
 
 fn activate_registry(
     registry: &Registry,
-    scope: &RequestScope,
+    scope: &RequestScope<'_>,
 ) -> std::result::Result<usize, KernelError> {
-    registry.invoke::<ScaleQuery>(scope, &(), ())
+    registry.invoke::<ScaleQuery>(*scope, ())
 }

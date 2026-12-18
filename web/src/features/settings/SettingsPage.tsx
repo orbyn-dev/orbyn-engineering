@@ -1,6 +1,6 @@
 import { SCOPE_LINE_SECTIONS, SettingsScopeProvider } from "./rows/SettingsScopeContext";
 import { ScopeSentence } from "./rows/ScopeSentence";
-import { SettingRowIds } from "./rows/SettingRow";
+import { SettingGroup, SettingRow, SettingRowIds } from "./rows/SettingRow";
 import { settingsLink } from "./settingsLink";
 import { SETTINGS, searchSettings, settingSearchId } from "./settingsSearch";
 import { api } from "./api";
@@ -13,6 +13,7 @@ import { useNarrowPage } from "./useNarrowPage";
 import { SettingsCrumbs } from "./SettingsCrumbs";
 import { SettingsSubPageContext, SUBPAGES } from "./subPage";
 import { routeHref, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
+import { LinkButton } from "../../ui/controls";
 import { NativeButton } from "../../ui/native";
 import { AppearanceSection } from "./pages/Appearance";
 import { KeybindingsSection } from "./pages/Keybindings";
@@ -98,7 +99,16 @@ const views: Record<SettingsSection, () => React.JSX.Element | null> = {
   secrets: SecretsSection,
   labs: LabsSection,
   about: AboutSection,
-  archive: () => <a href={routeHref({ name: "archive" })}>Open archive</a>,
+  archive: () => (
+    <SettingGroup>
+      <SettingRow
+        title="Archived chats"
+        description="View, restore, or permanently delete archived conversations."
+      >
+        <LinkButton href={routeHref({ name: "archive" })}>Open archive</LinkButton>
+      </SettingRow>
+    </SettingGroup>
+  ),
   keybindings: KeybindingsSection,
   providers: ProvidersSection,
   tools: ToolsConnectorsSection,

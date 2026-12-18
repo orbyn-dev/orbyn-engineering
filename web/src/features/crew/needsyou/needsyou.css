@@ -1,12 +1,13 @@
 /* The Needs you inbox, from Crew Designs (needsyou-*). Scoped to .ny-*; every value is an app token. */
 .ny-root { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; color: var(--color-textSoft); font-size: 13px; }
 .ny-bar { display: flex; align-items: center; gap: 8px; padding: 8px 20px; flex: none; color: var(--color-muted); font-size: 12px; border-bottom: 1px solid var(--color-border); flex-wrap: wrap; }
-.ny-fil { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 8px; background: var(--color-sunken); color: var(--color-textSoft); font-size: 12px; border: 0; cursor: pointer; font: inherit; }
+.ny-fil { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 8px; background: var(--color-sunken); color: var(--color-textSoft); border: 0; cursor: pointer; font: inherit; font-size: 12px; }
+.ny-fil:hover:not([aria-pressed="true"]) { background: var(--color-rowActive); color: var(--color-text); }
 .ny-fil[aria-pressed="true"] { background: var(--color-selected); color: var(--color-text); }
 .ny-fil:focus-visible, .ny-group:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
 .ny-rule { margin-left: auto; }
 .ny-list { list-style: none; margin: 0; padding: 12px 20px; display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 0; flex: 1; }
-.ny-item { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 6px 12px; align-items: start; padding: 11px 14px; border-radius: 12px; background: var(--color-surface); box-shadow: inset 0 0 0 1px var(--color-borderStrong); min-width: 0; }
+.ny-item { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 6px 12px; align-items: start; padding: 11px 14px; border-radius: var(--radius-lg, 12px); background: var(--color-surface); box-shadow: inset 0 0 0 1px var(--color-borderStrong); min-width: 0; }
 .ny-item > .bf-root { justify-self: center; }
 .ny-item[data-tone="amber"] { background: var(--color-warnSoft); box-shadow: inset 0 0 0 1px var(--color-warnBorder); }
 .ny-rk { width: 26px; height: 26px; border-radius: 50%; background: var(--color-sunken); display: grid; place-items: center; justify-self: center; font-family: var(--font-mono); font-size: 11.5px; color: var(--color-textSoft); }
@@ -31,7 +32,8 @@
 .ny-err { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 20px; margin: 0; color: var(--color-textSoft); font-size: 12px; background: var(--color-warnSoft); border-bottom: 1px solid var(--color-warnBorder); }
 .ny-note { padding: 6px 20px 0; margin: 0; color: var(--color-muted); font-size: 12px; }
 .ny-reason { grid-column: 2 / -1; color: var(--color-muted); font-size: 11.5px; margin: 0; }
-.ny-group { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 10px; background: var(--color-sunken); color: var(--color-text); font: inherit; font-size: 13px; text-align: left; }
+.ny-group { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 10px; background: var(--color-sunken); color: var(--color-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.ny-group:hover { background: var(--color-rowActive); }
 .ny-group .ny-n { margin-left: auto; color: var(--color-muted); font-family: var(--font-mono); font-size: 11.5px; }
 .ny-groups { list-style: none; margin: 0; padding: 0 20px 12px; display: flex; flex-direction: column; gap: 8px; }
 .ny-state { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; text-align: left; padding: 12px 20px; }
@@ -39,7 +41,7 @@
 .ny-state p { margin: 0; color: var(--color-muted); line-height: 1.5; }
 /* A 320 px panel: each item is a compact card. */
 .ny-cards { list-style: none; margin: 0; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 0; }
-.ny-card { display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; border-radius: var(--radius-11); background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); min-width: 0; font-size: 12px; color: var(--color-textSoft); }
+.ny-card { display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; border-radius: var(--radius-lg, 12px); background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); min-width: 0; font-size: 12px; color: var(--color-textSoft); }
 .ny-card[data-tone="amber"] { background: var(--color-warnSoft); box-shadow: 0 0 0 1px var(--color-warnBorder); }
 .ny-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .ny-card .ny-k { color: var(--color-muted); font-size: 11.5px; }
@@ -62,5 +64,9 @@
 .ny-cleanup { text-decoration: none; }
 
 .ny-paused { overflow: auto; max-height: 40%; flex: none; }
-.ny-preview > summary { cursor: pointer; min-height: 24px; overflow-wrap: anywhere; }
+.ny-preview > summary { display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; min-height: 24px; overflow-wrap: anywhere; border-radius: 6px; }
+.ny-preview > summary::marker, .ny-preview > summary::-webkit-details-marker { display: none; content: ""; }
 .ny-preview > summary:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
+.ny-preview-chevron { flex: none; color: var(--color-muted); transition: transform 160ms ease; }
+.ny-preview[open] > summary > .ny-preview-chevron { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .ny-preview-chevron { transition: none; } }

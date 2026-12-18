@@ -4,9 +4,9 @@ This is the maintainer guide for the compiled Kernel pilot (`crates/orbyn-core/s
 shows how an Orbyn engineer adds a first-party read capability without changing the Kernel's generic
 dispatch, lifecycle or validation code. The two implemented consumers are the working examples:
 
-- **Thread session plan** — the smallest shape: one plugin, one query, one narrow reader
+- **Thread session plan** — one plugin, one query, one narrow reader
   (`crates/orbyn-core/src/conversation/plan_kernel.rs`).
-- **Crew Return Briefing** — the service-plus-query shape: a snapshot-provider service and a query plugin
+- **Crew Return Briefing** — one plugin, one query, multi-read snapshot loader + pure aggregation
   (`crates/orbyn-core/src/crew/briefing/kernel.rs`, `read.rs`).
 
 The Kernel is a logical boundary inside one compiled Rust process. It is not a second runtime, a dynamic
@@ -19,8 +19,7 @@ execution permission.
 | Need | Boundary | Why |
 | --- | --- | --- |
 | A read that several surfaces or a future replacement may share, and that already has a `Core` method | **Kernel read query** (new plugin) | Stable query key, host-issued narrow reader, lazy activation, failure isolation, fallback and a selector |
-| A read-only data snapshot reused by one or more query plugins | **Kernel service** provided/consumed through `ServiceKey` | Typed dependency injection; the only service in the pilot is the briefing snapshot provider |
-| A product screen built from a stable feature component | **Static client view map** (`web/src/product/kernel/contributions.tsx`) | Compiled React component behind a view id, with the feature's existing component as fallback |
+| A stateful read-only helper genuinely shared by two or more query plugins | **Kernel service** provided/consumed through `ServiceKey` | Typed dependency injection; no shipped pilot capability needs a service yet |
 | A mutation, approval, execution, external effect, stream or scheduled job | **Existing route + `Core` method** — not the Kernel | The pilot covers pure reads only; effects, approvals and credentials stay in the host |
 | A one-off helper used by one caller with no parity or replacement requirement | Ordinary function/module | Do not add a plugin for its own sake |
 
@@ -30,7 +29,7 @@ or cross-feature state. A plugin receives only what its declaration lets the hos
 ## 2. The shape of a query plugin
 
 1. **Contract (`ReadQuery`)** — a stable key, a scope, minimal input, an output type and a host-issued reader.
-2. **Handler (`QueryHandler`)** — receives `Call { scope, reader, cancel, input }` and returns `Result<Output>`.
+2. **Handler (`QueryHandler`)** — receives `Call { reader, cancel, input }` (where `reader: Q::Reader<'_>: ScopedReader<'_>`) and returns `Result<Output>`.
 3. **Host-issued reader** — a small struct constructed by the host from the scope id that exposes only the
    store reads the feature needs for that one project/thread. It may hold an `Arc<Store>` privately (the
    briefing reader does), but it exposes no write method, no generic query method and no `Core`; narrowness
@@ -41,7 +40,6 @@ or cross-feature state. A plugin receives only what its declaration lets the hos
    (`crates/orbyn-core/src/app/kernel.rs::build`) calls it once.
 6. **Selector** — a stable key in `CoreConfig::kernel_reads` / `ORBYN_KERNEL_READS`; the `Core` method checks
    `kernel_read_selected(KEY)` and keeps the original method as the fallback.
-7. **Optional client view** — a stable view id registered in the compiled frontend map.
 
 ### Minimal example: the thread session plan
 
@@ -49,9 +47,8 @@ or cross-feature state. A plugin receives only what its declaration lets the hos
 
 - `PlanQuery` implements `ReadQuery`: `KEY = "thread.plan.read.v1"`, `SCOPE = ScopeKind::Thread`, `Input = ()`,
   `Output`, `Reader = PlanReader`.
-- `PlanReader { store, thread_id }` exposes only `store.session_plan` for the host-validated thread id.
-- `PlanHandler` checks that the reader's thread id matches the request scope and that the request was not
-  cancelled, then performs one store read. It returns `CoreError`; the registry classifies a refusal versus
+- `PlanReader<'a> { store, scope }` borrows `&Store` and a validated `RequestScope<'a>` via `ScopedReader`.
+- `PlanHandler` checks `call.cancel.is_cancelled()`, then performs one store read. It returns `CoreError`; the registry classifies a refusal versus
   an internal failure (see §8).
 - `register_kernel(builder)` registers the query and returns `Result<(), String>`.
 - `Core::session_plan` in `crates/orbyn-core/src/operations/store_facade/workspace.rs` keeps
@@ -61,53 +58,51 @@ or cross-feature state. A plugin receives only what its declaration lets the hos
 
 Use this shape when the read needs no shared service and one SQLite snapshot is enough.
 
-### Service-plus-query example: Return Briefing
+### Multi-read query example: Return Briefing
 
-`crates/orbyn-core/src/crew/briefing/kernel.rs` registers two plugins:
+`crates/orbyn-core/src/crew/briefing/kernel.rs` registers one plugin:
 
-- `orbyn.crew.briefing-snapshot` — a project-scoped **service** (`crew.briefing.snapshot.v1`) whose factory
-  constructs the snapshot loader (`BriefingSnapshots`, a function pointer). It does not load data or hold a
-  reader: the reader, timestamp and cancellation token arrive per call in `Call`.
-- `orbyn.crew.return-briefing` — the **query** (`crew.briefing.read.v1`, client view
-  `crew.return-briefing.v1`) requiring the service.
+- `orbyn.crew.return-briefing` — a project-scoped **query** (`crew.briefing.read.v1`, `requires: &[]`,
+  client view `crew.return-briefing.v1`). Its handler calls `load_snapshot` directly with the host-issued
+  `BriefingReader`, timestamp and cancellation token; tests inject a failing loader through the
+  `#[cfg(test)]` `register_kernel_with_loader` seam.
 
 The pure aggregation lives in `read::aggregate`, which takes no clock, database or environment; the same
 snapshot yields the same wire value. The host checks Crew Preview and project trust **before** building the
 scope and reader, so a refusal never reaches a plugin. The query handler validates reader/scope agreement and
-calls the snapshot service with the host timestamp and shutdown token; it returns `CoreError` (for example
+runs `load_snapshot` with the host timestamp and shutdown token; it returns `CoreError` (for example
 `CoreError::Internal` when `load_snapshot` sees cancellation between reads). The registry maps `Internal` to
 `Failed` and a shutdown cancellation to `Cancelled`; `crew_return_briefing_original` remains the independent
 fallback.
 
+Together, `app::kernel::build` registers 2 plugins (`orbyn.crew.return-briefing` and
+`orbyn.thread.session-plan`), both with `requires: &[]`.
+
 ## 3. Declaring dependencies and injecting services
 
-Use a service when a plugin needs a separately registered, host-injected dependency (the briefing query's
-snapshot loader is the pilot's only example). A single read with no shared dependency should be one query
-plugin, like the session plan. Declare the dependency with `requires` and resolve it with `ServiceAccess`:
+Only register a service when two or more query plugins genuinely share a stateful dependency. A single read
+with no shared dependency should be one query plugin (`requires: &[]`), like both shipped pilot queries.
+When a shared service is needed, declare the dependency with `requires` and resolve it with `ServiceAccess`:
 
 ```rust
-// Provider: constructs the service only; the reader is host-issued per call, not held by the factory.
-// Real code: crates/orbyn-core/src/crew/briefing/kernel.rs (`register_kernel`).
-let snapshots = ServiceKey::<BriefingSnapshots>::new("crew.briefing.snapshot.v1");
-builder.register_service::<BriefingSnapshots>(
-    SNAPSHOT_PLUGIN, // id, version, host_api, scope: Project, provides, requires: &[], client_view: None
-    &snapshots,
-    |_deps| Ok(BriefingSnapshots::new()), // holds a loader fn pointer, no reader and no store
+// Provider: constructs the shared service; host-issued per-call readers still arrive in `Call`.
+let shared = ServiceKey::<MySharedService>::new("feature.shared.v1");
+builder.register_service::<MySharedService>(
+    SHARED_SERVICE_PLUGIN, // id, version, host_api, scope, provides, requires: &[], client_view: None
+    &shared,
+    |_deps| Ok(MySharedService::new()),
 )?;
 
-// Query: resolves only its declared service; the handler receives `Call { scope, reader, cancel, input }`.
-builder.register_query::<BriefingQuery>(BRIEFING_PLUGIN, |deps| {
-    let snapshots = deps.required(&SNAPSHOT_SERVICE)?;
-    Ok(Box::new(BriefingHandler { snapshots }) as Box<dyn QueryHandler<BriefingQuery>>)
+// Query: resolves only its declared service; the handler receives `Call { reader, cancel, input }`.
+builder.register_query::<MyQuery>(MY_QUERY_PLUGIN, move |deps| {
+    let shared = deps.required(&shared)?;
+    Ok(Box::new(MyHandler { shared }) as Box<dyn QueryHandler<MyQuery>>)
 })?;
 ```
 
-The provider factory builds the service; it does not load data (no reader exists yet). On activation of the
-query plugin the registry resolves the declared service once. For each request the host constructs the
-`BriefingReader` from the validated project id and passes it in `Call`; the handler calls
-`snapshots.snapshot(call.reader, &call.input.generated_at, call.cancel)` and aggregates the result. Tests inject
-a failing loader through `register_snapshot_provider` (with `BriefingSnapshots::with_loader`) instead of the
-shipped `register_kernel`.
+The provider factory builds the service lazily on first activation of a requiring query; it does not load
+per-request data (no reader exists yet). On activation of the query plugin the registry resolves the declared
+service once, and each request passes its host-issued reader in `Call`.
 
 Rules enforced by the builder at startup:
 
@@ -141,8 +136,8 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
 - **Refusals never fall back.** A `CoreError` denial or domain error is returned unchanged (`Refused`) and is
   never retried through the original method; only internal, unavailable or cancelled-by-shutdown failures use
   the fallback. Preserve this ordering when shutdown and a refusal race.
-- **Readers expose the minimum.** Construct the reader from the validated scope id, filter by that id in every
-  query, and do not expose generic query/write methods. Validate that the reader's ids match `call.scope`.
+- **Readers expose the minimum.** Construct the reader with a validated `RequestScope<'_>` (`ScopedReader<'_>`),
+  filter by `scope.id()` in every query, and do not expose generic query/write methods.
 - **Cancellation:** check `call.cancel.is_cancelled()` before slow reads and between steps where the original
   would observe cancellation, returning a `CoreError` (e.g. `Internal("…cancelled…")`). The registry maps a
   call whose token was cancelled by shutdown to `Cancelled`; a handler cannot construct `Cancelled` itself and
@@ -159,29 +154,25 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
   original path until the process restarts or an explicit test/operator action retries it.
 - A factory or handler panic is contained (`catch_unwind`) and reported as a bounded activation failure or
   `Failed` outcome **only when the binary unwinds** (dev/test builds). The shipped release profile sets
-  `panic = "abort"` (`Cargo.toml`), so a release panic terminates the process: keep factories, handlers and
-  destructors panic-free. A `Drop` panic is never caught.
-- `Registry::shutdown` cancels in-flight calls, wakes activation waiters, disposes ready plugins in reverse
-  dependency order and is idempotent; `Drop` repeats the cleanup safely. Concurrent `shutdown()` is not a
-  barrier: callers waiting for completion should serialize shutdown themselves.
+  `panic = "abort"` (`Cargo.toml`), so a release panic in a factory, handler or `Drop` terminates the
+  process: keep all three panic-free. A `Drop` panic is never caught; locks and waiters drop before `Drop`.
+- `Registry::shutdown` is a `draining -> stopped` barrier: it wakes `Starting` waiters, drains in-flight
+  calls, disposes ready plugins in reverse dependency order outside locks and blocks concurrent callers
+  until disposal finishes (`Drop` repeats safely; re-entrant calls inside `invoke` mark closing without
+  deadlock). `invoke_with` supports per-request `CancelToken` and `CallOptions` deadlines (`TimedOut`).
 - Keep observations small and redacted: plugin id/version, query key, scope kind (project or thread — no id),
   duration, outcome, bounded error class/cause. They are not exposed through HTTP or CLI in the pilot. Never log
   payloads, prompts, credentials or file contents; the ring is bounded (64 entries per Core).
 - Do not spawn long-lived tasks, subscriptions or polling from a plugin; the pilot has none. If a future
   capability needs one, it needs an explicit owner and cleanup design first.
 
-## 6. Frontend contribution
+## 6. Frontend views
 
-1. Export a stable view id next to the feature component (e.g. `CHIEF_PLAN_VIEW_ID = "thread.chief-plan.v1"`,
-   `RETURN_BRIEFING_VIEW_ID = "crew.return-briefing.v1"`).
-2. Call `registerView(viewId, Component)` at module evaluation from the feature module that already owns the
-   component. The map is static and compiled; `registerView` rejects duplicate or malformed ids at startup.
-3. Resolve the view at the call site with `<KernelView id={...} fallback={LegacyComponent} ...props />`.
-   `KernelView` renders the registered component, else the fallback, else nothing. Keep the feature's existing
-   import as the fallback.
-4. Do not add dynamic imports, user-controlled view ids, arbitrary JS, design changes or new subscriptions.
-   The view id changing must not change DOM, copy, layout, focus, keyboard, reduced-motion or loading behavior.
-   For a visual change, stop and follow `docs/match-kit.md` / `orbyn-designs` first.
+Render feature components directly at their call sites (the static frontend view map was retired). Do not add
+dynamic imports, user-controlled view ids, arbitrary JS, design changes or new subscriptions when migrating a
+backend read to the Kernel. A Kernel read migration must not change DOM, copy, layout, focus, keyboard,
+reduced-motion or loading behavior. For a visual change, stop and follow `docs/match-kit.md` / `orbyn-designs`
+first.
 
 ## 7. Enabling, disabling and rolling back
 
@@ -193,7 +184,7 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
   read; a comma list selects exact keys; unset keeps the compiled default. Parsing is pure and unit-tested in
   `crates/orbynd/src/config_env.rs`.
 - Per-capability rollback: remove the key from the selector (default or env), disable the plugin at registration
-  or revert the PR. Keep the original host method and the legacy frontend component import in place for at
+  or revert the PR. Keep the original host method in place for at
   least two supported releases and until a rehearsed rollback and clean parity run exist; retirement is a
   separate, owner-reviewed change.
 - Rollback is a read-path switch: no schema migration, database restore, restart of workers or data repair.
@@ -207,7 +198,8 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
 | `Refused(CoreError)` | Authorization or domain refusal | Return the refusal; **never** call the original |
 | `Unavailable` | No provider, plugin disabled, blocked dependency, or Kernel shut down | Fall back to the original |
 | `Failed` | Activation/factory failed, handler returned a fallback-eligible `CoreError`, or (unwind builds) panicked | Fall back to the original |
-| `Cancelled` | Shutdown/cancellation observed | Fall back to the original (which may re-check authority) |
+| `Cancelled` | Shutdown or per-request cancellation observed | Fall back to the original (which may re-check authority) |
+| `TimedOut` | Per-call deadline expired before completion | Fall back to the original (refusals still win) |
 
 - `CoreError` classes `Internal`, `Store`, `Io`, `Json`, `Unreadable` and `StoredDataDamaged` map to `Failed`
   (fallback-eligible). Every other `CoreError` maps to `Refused` and never falls back; it surfaces unchanged.
@@ -238,9 +230,7 @@ Use the existing suites as templates:
 - **Route contract** (`crates/orbynd/tests/threads/session_plan.rs`, `routes/crew_briefing/tests.rs`): unchanged
   status/body/headers with `ORBYN_KERNEL_READS=legacy`, `=registered` and unset. Route tests are parity-only;
   selection/observations are proven by Core tests and `config_env` parsing.
-- **Frontend** (`kernelView.test.tsx`, `contributions.test.tsx`): duplicate/malformed view ids rejected; registered
-  component renders through the slot with the same props; fallback renders when unregistered; existing feature
-  tests pass.
+- **Frontend**: existing feature tests pass with unchanged DOM and loading behavior.
 - **Performance/scale:** run the release matrix (`crates/orbyn-core/examples/kernel_perf.rs`), the UI matrix
   (`web/perf/kernel-perf.spec.ts`), and the synthetic scale test (`ORBYN_KERNEL_SCALE=1 cargo test -p
   orbyn-core --lib plugins::kernel::tests::scale -- --nocapture --test-threads=1`). Compare identical release
@@ -259,27 +249,25 @@ Before enabling a capability by default:
 - [ ] Failure isolation/recovery and cancellation/disposal covered; startup registration failure degrades to original.
 - [ ] Parity on identical fixtures, controlled timestamps, and moved/missing thread cases; no new query, model
       call, subscription or write (verify request counts).
-- [ ] Frontend view resolves through the static map with unchanged DOM/visual behavior; compiled view id stable.
+- [ ] Frontend renders with unchanged DOM/visual behavior.
 - [ ] Release performance within the 5% p95 / memory-noise budget on the agreed journeys, with noise controls;
       regressions investigated, not hand-waved.
 - [ ] Selector/rollback rehearsal: compiled default, explicit legacy, previous-build rollback; no data restore.
       Remember: keywords are recognized only as the whole value; a comma list is exact keys (do not mix).
 - [ ] Repository checks: `cargo fmt --all --check`, focused `cargo test`/`cargo clippy`, structure audit, rust arch,
       hygiene, `web` check/tests, `pr_scope.py`; independent reviewer before opening/marking ready.
-- [ ] Old path and legacy component retained; retirement issue filed if cleanup is deferred.
+- [ ] Old host path retained; retirement issue filed if cleanup is deferred.
 
 ## 11. Current limits (pilot)
 
-- The shipped release profile uses `panic = "abort"`: panic containment is tested in dev/test builds only.
-  A production plugin panic aborts the process; there is no per-plugin process isolation or supervisor restart.
+- The shipped release profile uses `panic = "abort"`: panic containment is unwind/dev-test-only. A release
+  plugin panic in a factory, handler or `Drop` aborts the process; locks and waiters drop before `Drop`.
 - Compiled first-party code only; no dynamic third-party loading, second process, marketplace or downloadable
   library. Trusted compiled plugins share the process address space and privileges: they are not a sandbox
   against malicious first-party code. The boundary is about authority, narrow data access and lifecycle, not
   memory isolation. A reader is narrow by convention and code review; it may hold an `Arc<Store>` privately.
-- No per-call deadline, no `draining` state and no request-level cancellation: cancellation is cooperative and
-  only triggered by shutdown. Both are required before a capability with writes or external effects.
-- Frontend views are compiled and resolved through a static map; `ORBYN_KERNEL_READS` does not gate the view
-  map (both branches run the same compiled component), so frontend rollback is a revert or the legacy fallback.
+- `invoke_with` supports cooperative per-request cancellation and deadlines, and `shutdown` drains in-flight
+  calls before disposal; handlers must still check `call.cancel.is_cancelled()` between slow steps.
 - The control plane (`retry`, `disable`, availability, observations) and safe-mode recovery have no product
   surface in the pilot; see issue #3619.
 - A query handler cannot call another query directly; reuse shared work through a declared service.

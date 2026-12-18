@@ -120,8 +120,12 @@ export function UsageView({
       <section className="usage-tiles" aria-label="Totals">
         <Stat {...tokensTile} />
         <Stat {...costTile} />
-        {totals.billedCents !== null ? (
-          <Stat label="Account billed" value={formatUsd(totals.billedCents / 100)} note="Reported by provider" />
+        {totals.billedCents !== null || totals.billedPartial ? (
+          <Stat
+            label="Account statement"
+            value={totals.billedPartial && (totals.billedCents ?? 0) === 0 ? "Partial read" : formatUsd((totals.billedCents ?? 0) / 100)}
+            note={totals.billedPartial ? "Partial read; reported events only" : "Reported by provider"}
+          />
         ) : null}
         <Stat label="Cache hits" value={cachedShare === null ? "—" : formatPercent(cachedShare)} />
       </section>
@@ -148,7 +152,11 @@ export function UsageView({
           ) : null}
           {totals.engines.map((engine) => {
             const share = totals.tokens > 0 ? engine.tokens / totals.tokens : 0;
-            const billedLabel = formatBilledCents(engine.billedCents);
+            const billedLabel = engine.billedPartial
+              ? engine.billedCents === null || engine.billedCents === 0
+                ? "partial read"
+                : `${formatBilledCents(engine.billedCents)} · partial`
+              : formatBilledCents(engine.billedCents);
             return (
               <div key={engine.engine} className="usage-engine">
                 <div>

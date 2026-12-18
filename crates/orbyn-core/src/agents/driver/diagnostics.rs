@@ -141,6 +141,14 @@ pub fn is_limit_failure(text: &str) -> bool {
     .any(|phrase| lower.contains(phrase))
 }
 
+/// Auth failure message for bundled DeepSeek, pointing to connection settings rather than a CLI.
+pub const BUNDLED_DEEPSEEK_AUTH_MESSAGE: &str = "DeepSeek isn't connected. Open connection settings to sign in or check your API key, then try again.";
+
+/// True for engines bundled into Orbyn (DeepSeek and its profiles).
+pub fn is_bundled_engine(engine_id: &str) -> bool {
+    engine_id == "deepseek" || engine_id.starts_with("deepseek:")
+}
+
 /// True for how the engines say they have no usable login.
 pub fn is_sign_in_failure(text: &str) -> bool {
     let lower = text.to_lowercase();
@@ -160,6 +168,7 @@ pub fn is_sign_in_failure(text: &str) -> bool {
         "token has expired",
         "token expired",
         "fx needs access to vercel ai gateway",
+        "isn't connected. open connection settings",
     ]
     .iter()
     .any(|phrase| lower.contains(phrase))
@@ -282,8 +291,17 @@ pub fn network_failure_message(text: &str) -> String {
 /// that is the cause, or an actionable network sentence on transient transport errors.
 /// Orbyn never runs a sign-in command for anyone.
 pub fn failure_message(text: &str, sign_in: Option<&str>) -> String {
+    failure_message_for(text, sign_in, None)
+}
+
+/// Engine-aware variant of [`failure_message`]: bundled DeepSeek points to connection
+/// settings instead of generic CLI sign-in advice.
+pub fn failure_message_for(text: &str, sign_in: Option<&str>, engine_id: Option<&str>) -> String {
     let cleaned = outward(text);
     if is_sign_in_failure(&cleaned) {
+        if engine_id.is_some_and(is_bundled_engine) {
+            return BUNDLED_DEEPSEEK_AUTH_MESSAGE.to_owned();
+        }
         return match sign_in {
             Some(command) => {
                 format!("This engine is not signed in. Run `{command}`, then try again.")
@@ -478,5 +496,30 @@ mod tests {
         assert!(!is_network_failure("invalid api key"));
         assert!(!is_network_failure("overloaded"));
         assert!(!is_network_failure("disk full"));
+    }
+
+    #[test]
+    fn bundled_deepseek_auth_failures_direct_to_connection_settings() {
+        for engine in ["deepseek", "deepseek:work"] {
+            let msg = failure_message_for("401 Unauthorized", Some("dsh login"), Some(engine));
+            assert_eq!(msg, BUNDLED_DEEPSEEK_AUTH_MESSAGE);
+            assert!(!msg.contains("its own CLI"));
+            assert!(!msg.contains("dsh login"));
+            assert!(is_sign_in_failure(&msg));
+        }
+
+        // External CLI engines keep their command or CLI wording.
+        assert_eq!(
+            failure_message_for(
+                "401 Unauthorized",
+                Some("claude auth login"),
+                Some("claude")
+            ),
+            "This engine is not signed in. Run `claude auth login`, then try again."
+        );
+        assert_eq!(
+            failure_message_for("authentication required", None, Some("opencode")),
+            "This engine is not signed in. Sign in through its own CLI, then try again."
+        );
     }
 }
