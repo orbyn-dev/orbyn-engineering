@@ -34,6 +34,13 @@ const proofRun = (over: Partial<FlowRunPage> = {}): FlowRunPage => runPage({
   ...over,
 });
 
+const failedRun = (): FlowRunPage => {
+  const checks = [{ ...passChecks(1)[0]!, label: "pnpm lint" }, { ...passChecks(1)[0]!, label: "pnpm test", outcome: "fail", exit_code: 1 }];
+  return proofRun({ checks, pull: { number: 142, branch: "crew/login-docs", commit: HEAD, head: HEAD, proof: { head: HEAD, outcome: "passed", at: "2026-11-07T12:52:00Z", checks } } });
+};
+
+const zeroRun = (): FlowRunPage => proofRun({ checks: [], pull: { number: 142, branch: "crew/login-docs", commit: HEAD, head: HEAD, proof: { head: HEAD, outcome: "passed", at: "2026-11-07T12:52:00Z", checks: [] } } });
+
 const proofDetail = (taskId: string, name: string, over: Partial<FlowTaskDetail> = {}): FlowTaskDetail => {
   const base = taskDetail(over);
   return { ...base, row: { ...base.row, id: taskId, name } };
@@ -76,6 +83,9 @@ describe("S4 proof rows model", () => {
     expect(fresh.briefingLabel).toBe("Verified outcomes");
     expect(fresh.briefingMeta).toBe("3 checks passed · current head a41c9e2 · Fresh");
     expect(fresh.briefingAction).toBe("Open proof");
+    expect(fresh.claimPassed).toBe(true);
+    expect(fresh.passClaim).toBe("passed");
+    expect(fresh.pillTone).toBe("fresh");
     expect(fresh.href).toBe("#/pulls/p-app/142?run=1");
     expect(fresh.href).toBe(runProofHref("p-app", 142));
     expect("green" in fresh).toBe(false);
@@ -86,7 +96,7 @@ describe("S4 proof rows model", () => {
     expect(stale.historical).toBe(true);
     expect(stale.activityMeta).toBe("Stale · 3 checks passed covers a41c9e2; current head e7d03bb");
     expect(stale.briefingLabel).toBe("Stale receipt");
-    expect(stale.briefingMeta).toBe("Stale · 3 checks passed covers a41c9e2; current head e7d03bb");
+    expect(stale.briefingMeta).toBe("3 checks passed covers a41c9e2; current head e7d03bb");
     expect(stale.href).toBe("#/pulls/p-app/142?run=1");
 
     const unknown = buildProofRows("p-app", [candidate("task-unknown", "Read the log", null)])[0]!;
@@ -104,20 +114,34 @@ describe("S4 proof rows model", () => {
     expect(absent.claimFailed).toBe(false);
   });
 
-  it("never marks failed or zero-check fresh rows as a pass; no PR number means no row", () => {
-    const failedChecks = [{ ...passChecks(1)[0]!, label: "pnpm lint" }, { ...passChecks(1)[0]!, label: "pnpm test", outcome: "fail", exit_code: 1 }];
-    const failedRun = proofRun({ checks: failedChecks, pull: { number: 142, branch: "crew/login-docs", commit: HEAD, head: HEAD, proof: { head: HEAD, outcome: "passed", at: "2026-11-07T12:52:00Z", checks: failedChecks } } });
-    const failed = buildProofRows("p-app", [{ detail: proofDetail("task-failed", "Rename the helper"), run: failedRun, currentHead: HEAD }])[0]!;
+  it("never labels failed or zero-check fresh rows as Verified outcomes or Fresh; no PR number means no row", () => {
+    const failed = buildProofRows("p-app", [{ detail: proofDetail("task-failed", "Rename the helper"), run: failedRun(), currentHead: HEAD }])[0]!;
     expect(failed.state).toBe("fresh");
     expect(failed.claimFailed).toBe(true);
+    expect(failed.claimPassed).toBe(false);
+    expect(failed.passClaim).toBe("failed");
+    expect(failed.statusLabel).toBe("Failed");
+    expect(failed.briefingLabel).toBe("Failed receipt");
+    expect(failed.pillTone).toBe("failed");
     expect(failed.checksText).toBe("1 of 2 checks passed");
-    expect(failed.activityMeta).toContain("1 of 2 checks passed");
-    expect(failed.statusLabel).toBe("Fresh");
+    expect(failed.activityMeta).toBe("1 of 2 checks passed · current head a41c9e2 · Failed");
+    expect(failed.briefingMeta).toBe("1 of 2 checks passed · current head a41c9e2 · Failed");
+    expect(failed.briefingLabel).not.toBe("Verified outcomes");
+    expect(failed.activityMeta).not.toContain("Fresh");
 
-    const zero = buildProofRows("p-app", [{ detail: proofDetail("task-zero", "No checks"), run: proofRun({ checks: [], pull: { number: 142, branch: "crew/login-docs", commit: HEAD, head: HEAD, proof: { head: HEAD, outcome: "passed", at: "2026-11-07T12:52:00Z", checks: [] } } }), currentHead: HEAD }])[0]!;
+    const zero = buildProofRows("p-app", [{ detail: proofDetail("task-zero", "No checks"), run: zeroRun(), currentHead: HEAD }])[0]!;
     expect(zero.checksText).toBe("No checks recorded");
-    expect(zero.claimFailed).toBe(false);
     expect(zero.state).toBe("fresh");
+    expect(zero.claimPassed).toBe(false);
+    expect(zero.claimFailed).toBe(false);
+    expect(zero.passClaim).toBe("no-checks");
+    expect(zero.statusLabel).toBe("No checks recorded");
+    expect(zero.briefingLabel).toBe("No checks recorded");
+    expect(zero.pillTone).toBe("not-passed");
+    expect(zero.activityMeta).toBe("No checks recorded · current head a41c9e2");
+    expect(zero.briefingMeta).toBe("No checks recorded · current head a41c9e2");
+    expect(zero.briefingLabel).not.toBe("Verified outcomes");
+    expect(zero.activityMeta).not.toContain("Fresh");
     expect(zero.href).toBe("#/pulls/p-app/142?run=1");
 
     expect(buildProofRows("p-app", [{ detail: proofDetail("task-no-pr", "No PR"), run: runPage({ pull: null }), currentHead: HEAD }])).toEqual([]);
@@ -268,5 +292,38 @@ describe("S4 proof row surfaces", () => {
       "#/pulls/p-app/142?run=1", "#/pulls/p-app/143?run=1",
     ]);
     expect(screen.getByText("Ledger outcomes")).toBeVisible();
+  });
+
+  it("fresh failed and zero-check receipts are not Verified outcomes and never carry a blue Fresh pill", () => {
+    const rows = [
+      ...buildProofRows("p-app", [{ detail: proofDetail("task-failed-row", "Rename the helper"), run: failedRun(), currentHead: HEAD }]),
+      ...buildProofRows("p-app", [{ detail: proofDetail("task-zero-row", "No checks"), run: zeroRun(), currentHead: HEAD }]),
+    ];
+    const activity = render(<ActivityProofRows rows={rows} />);
+    const list = screen.getByRole("list", { name: "Run proof" });
+    expect(within(list).queryByText("Verified outcomes")).toBeNull();
+    expect(within(list).queryByText("Fresh")).toBeNull();
+    const failed = within(list).getByText("Failed").closest(".ch-proof-row") as HTMLElement;
+    expect(failed).toHaveAttribute("data-proof-claim", "failed");
+    expect(failed).toHaveTextContent("1 of 2 checks passed · current head a41c9e2 · Failed");
+    expect(failed.querySelector("[data-tone='failed']")).not.toBeNull();
+    expect(failed.querySelector("[data-tone='fresh']")).toBeNull();
+    const zero = within(list).getByText("No checks recorded", { selector: ".ch-proof-pill" }).closest(".ch-proof-row") as HTMLElement;
+    expect(zero).toHaveAttribute("data-proof-claim", "no-checks");
+    expect(zero).toHaveTextContent("No checks recorded · current head a41c9e2");
+    expect(zero.querySelector("[data-tone='not-passed']")).not.toBeNull();
+    expect(zero.querySelector("[data-tone='fresh']")).toBeNull();
+    expect(activity.container.querySelector(".ch-proof-pill[data-tone='done'], .ch-proof-green, .rp-proof-green")).toBeNull();
+    activity.unmount();
+
+    render(<ReturnBriefingCard briefing={sampleBriefing} proofRows={rows} />);
+    const proof = screen.getByRole("group", { name: "Run proof" });
+    expect(within(proof).getByText("Failed receipt")).toBeVisible();
+    expect(within(proof).getByText("No checks recorded", { selector: "strong" })).toBeVisible();
+    expect(within(proof).queryByText("Verified outcomes")).toBeNull();
+    expect(within(proof).queryByText("Fresh")).toBeNull();
+    expect(proof.querySelector("[data-proof-claim='failed'] [data-tone='failed']")).not.toBeNull();
+    expect(proof.querySelector("[data-proof-claim='no-checks'] [data-tone='not-passed']")).not.toBeNull();
+    expect(proof.querySelector("[data-tone='fresh']")).toBeNull();
   });
 });

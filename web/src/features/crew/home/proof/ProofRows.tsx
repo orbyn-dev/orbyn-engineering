@@ -8,7 +8,7 @@ import "./proofRows.css";
 function ProofPills({ row }: { row: ProofRow }): JSX.Element {
   return (
     <span className="ch-proof-pills">
-      <span className="ch-proof-pill" data-tone={row.state}>{row.statusLabel}</span>
+      <span className="ch-proof-pill" data-tone={row.pillTone}>{row.statusLabel}</span>
       {row.historical ? <span className="ch-proof-pill" data-tone="historical">Historical</span> : null}
     </span>
   );
@@ -25,7 +25,7 @@ export function ActivityProofRows({ rows }: { rows: readonly ProofRow[] }): JSX.
           className="ch-pv-row ch-proof-row"
           role="listitem"
           data-proof-state={row.state}
-          data-proof-claim={row.claimFailed ? "failed" : "recorded"}
+          data-proof-claim={row.passClaim}
         >
           <BotFace role="qa" phaseSeed={row.taskId} state={row.state === "stale" ? "waiting" : "idle"} size={28} halo animated={false} />
           <div className="ch-pv-main">
@@ -58,7 +58,7 @@ export function ReturnBriefingProofRows({ rows }: { rows: readonly ProofRow[] })
             key={row.id}
             className="cng-proof-row"
             data-proof-state={row.state}
-            data-proof-claim={row.claimFailed ? "failed" : "recorded"}
+            data-proof-claim={row.passClaim}
           >
             <div className="cng-proof-main">
               <div className="cng-line">

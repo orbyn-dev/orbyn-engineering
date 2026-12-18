@@ -50,19 +50,23 @@
   color: var(--color-warnText);
 }
 
+.ch-proof-pill[data-tone="failed"] {
+  border-color: var(--color-warnBorder);
+  background: var(--color-warnSoft);
+  color: var(--color-warnText);
+}
+
+.ch-proof-pill[data-tone="not-passed"] {
+  border-color: var(--color-border);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+}
+
 .ch-proof-pill[data-tone="unknown"],
 .ch-proof-pill[data-tone="not-recorded"],
 .ch-proof-pill[data-tone="historical"] {
   background: var(--color-sunken);
   color: var(--color-muted);
-}
-
-/* A fresh receipt whose checks failed is never positive: the Fresh pill turns amber. */
-.ch-proof-row[data-proof-claim="failed"] .ch-proof-pill[data-tone="fresh"],
-.cng-proof-row[data-proof-claim="failed"] .ch-proof-pill[data-tone="fresh"] {
-  border-color: var(--color-warnBorder);
-  background: var(--color-warnSoft);
-  color: var(--color-warnText);
 }
 
 .cng-proof-card {
