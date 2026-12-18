@@ -68,7 +68,7 @@ function addMethods(family: string): { label: string; kind: "signin" | "account"
       { label: "Native login", kind: "signin" }, { label: "API key", kind: "account" }, { label: "Compatible endpoint", kind: "account" },
     ];
     case "pi": return [{ label: "API key", kind: "account" }, { label: "Compatible endpoint", kind: "account" }];
-    case "deepseek": return [{ label: "Native account", kind: "signin" }, { label: "API key", kind: "account" }];
+    case "deepseek": return [{ label: "API key", kind: "signin" }, { label: "Named account", kind: "account" }];
     default: return [];
   }
 }
@@ -144,9 +144,9 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
     ? `${instance.name ?? instance.id} · ${instance.server_url ? "compatible endpoint" : instance.base_url ? "router endpoint" : family === "opencode" ? "native login" : "account"}`
     : account.name;
   const pill = account.auth === "logged_in"
-    ? { tone: "good" as const, label: instance ? "Connected" : "Active" }
+    ? { tone: "good" as const, label: instance || family === "deepseek" ? "Connected" : "Active" }
     : account.auth === "logged_out"
-      ? { tone: "wait" as const, label: "Sign in required" }
+      ? { tone: "wait" as const, label: family === "deepseek" && !instance ? "Not connected" : "Sign in required" }
       : account.auth === "not_applicable"
         ? { tone: "muted" as const, label: "Sign-in not required" }
         : { tone: "wait" as const, label: "Sign-in unknown" };
@@ -156,9 +156,13 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
       ? "Secret store unavailable"
       : keys.keys.length > 0
         ? `Orbyn secret store · ${keys.keys.join(", ")}`
-        : account.auth === "logged_in"
-          ? "Provider’s own login; Orbyn stores no credential"
-          : "No credential stored in Orbyn";
+        : family === "deepseek" && !instance
+          ? account.auth === "logged_in"
+            ? "DEEPSEEK_API_KEY (keychain or environment)"
+            : "API key required (DEEPSEEK_API_KEY)"
+          : account.auth === "logged_in"
+            ? "Provider’s own login; Orbyn stores no credential"
+            : "No credential stored in Orbyn";
   const endpoint = instance?.server_url ?? instance?.base_url ?? account.endpoint_origin ?? "Provider default";
   const orgProject = instance?.gcp_project ?? (instance?.projects?.length ? instance.projects.join(", ") : "—");
   const savedAliases = binding.data?.saved_credential_aliases ?? [];
@@ -337,6 +341,18 @@ function SignInSection({ engine, onRecheck, focusToken, focusRef }: {
         <CodexCard engine={engine} onChanged={onRecheck} />
       ) : family === "antigravity" ? (
         <AntigravityCard instanceId={engine.instance_of ? engine.id : undefined} onRefresh={onRecheck} />
+      ) : family === "deepseek" ? (
+        <>
+          {engine.auth === "logged_out" ? (
+            <Callout title="API key required" tone="warn">
+              <p>
+                Not connected. Save your <code>DEEPSEEK_API_KEY</code> in Orbyn’s system keychain below to connect
+                built-in DeepSeek Harness, or add a named account for an additional key or custom endpoint.
+              </p>
+            </Callout>
+          ) : null}
+          <KeyStorageRow engineId={engine.id} envVar="DEEPSEEK_API_KEY" onChanged={onRecheck} />
+        </>
       ) : null}
     </div>
   );
@@ -359,7 +375,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
   return (
     <div className="pw-connections">
       <SummaryStrip>
-        <span>Account <b>{engine.account ?? (engine.auth === "logged_in" ? "Signed in" : engine.auth === "logged_out" ? "Sign in required" : "Unknown")}</b></span>
+        <span>Account <b>{engine.account ?? (engine.auth === "logged_in" ? (family === "deepseek" ? "Connected" : "Signed in") : engine.auth === "logged_out" ? (family === "deepseek" ? "Not connected" : "Sign in required") : "Unknown")}</b></span>
         <span>Backend <b>{backendOf(engine)}</b></span>
         <span>Endpoint <b>{engine.endpoint_origin ? shortenHome(engine.endpoint_origin) : "Provider default"}</b></span>
         <span>Accounts <b>{accountEngines.length}</b></span>
@@ -407,11 +423,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
             focusToken={focusSignInToken + localFocus}
             focusRef={signInRef}
           />
-          {family === "deepseek" ? (
-            <p className="pw-muted">Dynamic DSH_PERMISSION_MODE per run · zero keys stored in Orbyn.</p>
-          ) : (
-            <KeyStorageRow engineId={engine.id} />
-          )}
+          {family === "deepseek" ? null : <KeyStorageRow engineId={engine.id} onChanged={onRecheck} />}
           {methods.length > 0 ? (
             <>
               <h3 className="pw-h">Add an account</h3>

@@ -17,7 +17,10 @@ import { KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type KeyStorage, type StorageChoice }
  * The engines the service keeps a key for (`ENGINES` in `crates/orbyn-core/src/credentials/mod.rs`, which has no listing route).
  * An engine the service does not know answers 404 and is left out, so a longer list here can only show less, never more.
  */
-const OFFERED: readonly { engine_id: string; name: string }[] = [{ engine_id: "cursor", name: "Cursor" }];
+const OFFERED: readonly { engine_id: string; name: string }[] = [
+  { engine_id: "cursor", name: "Cursor" },
+  { engine_id: "deepseek", name: "DeepSeek" },
+];
 
 const path = (engine: string, tail = "") => `/api/settings/engine-credentials/${encodeURIComponent(engine)}${tail}`;
 

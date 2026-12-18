@@ -49,7 +49,9 @@ function accountLines(engine: EngineStatus | null, record: ReturnType<typeof use
     }
     return lines;
   }
-  if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out") return ["Sign in required"];
+  if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out") {
+    return [family === "deepseek" ? "API key required" : "Sign in required"];
+  }
   if (engine.auth === "unknown") return [record?.account ? `Signed in · ${record.account}` : "Sign-in unknown"];
   if (engine.auth === "not_applicable") return ["Sign-in not required"];
   return [authText(engine, record)];

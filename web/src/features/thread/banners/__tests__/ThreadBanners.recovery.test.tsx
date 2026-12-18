@@ -261,4 +261,27 @@ describe("Provider error attribution, bundled recovery, and attachment-preservin
     expect(screen.getByRole("button", { name: "Open connection settings" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Open provider settings" })).toBeNull();
   });
+
+  it.each([
+    'no API key for provider route "deepseek-official"',
+    "missing api key for DeepSeek",
+    "provider failed with missing_credential",
+  ])("matches raw dsh auth failure (%s) as bundled DeepSeek recovery with Open connection settings", (rawMessage) => {
+    useThreadLogs.setState({
+      logs: {
+        t: applyEvents("t", emptyLog, [
+          ...prompt,
+          wire(9, {
+            type: "RUN_ERROR",
+            message: rawMessage,
+            code: "engine_failed",
+          }),
+        ]),
+      },
+    });
+    render(<ThreadErrorBanner thread={{ ...failed, engine: "deepseek" }} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(rawMessage);
+    expect(screen.getByRole("button", { name: "Open connection settings" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open provider settings" })).toBeNull();
+  });
 });

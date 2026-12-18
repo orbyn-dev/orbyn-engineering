@@ -139,9 +139,10 @@ export function defaultModelSummary(engine: EngineStatus, models: EngineModels |
 
 export function authText(engine: EngineStatus | null, record: ReadinessRecord | null): string {
   const account = record?.account ?? engine?.account ?? null;
+  const isDeepSeek = engine !== null && familyOf(engine) === "deepseek" && !engine.instance_of;
   switch (engine?.auth) {
-    case "logged_in": return account ? `Signed in · ${account}` : "Signed in";
-    case "logged_out": return "Sign in required";
+    case "logged_in": return account ? `Signed in · ${account}` : isDeepSeek ? "Connected" : "Signed in";
+    case "logged_out": return isDeepSeek ? "API key required" : "Sign in required";
     case "not_applicable": return "Sign-in not required";
     case "unknown":
     default: return account ? `Signed in · ${account}` : "Sign-in unknown";

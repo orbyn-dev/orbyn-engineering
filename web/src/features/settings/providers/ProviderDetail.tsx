@@ -57,7 +57,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
   const opencode = family === "opencode";
   const claudePath = engine.id === "claude";
   const preview = isPreviewProvider(engine);
-  const zeroKey = family === "deepseek";
+  const deepseek = family === "deepseek";
   // Crew tiers, and the page that holds them, exist only while the service says Crew is on: the
   // tier read answers 404 otherwise, so the row is left out rather than linking to a page this device lacks.
   const crewOn = useCrewFlag();
@@ -75,7 +75,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
   // The service's own sentence for a failed or signed-out start already says what happened: it is shown alone, not after the path.
   const issue = engine.start_issue?.message ? engine.start_issue.message.slice(0, 300) : null;
   const signIn = engine.sign_in_command && (engine.auth === "logged_out" || engine.tier === "acp");
-  const deepseekInstallHint = !engine.installed && zeroKey
+  const deepseekInstallHint = !engine.installed && deepseek
     ? (engine.install_command ?? install.installCommand ?? "npm i -g @deepseek-ai/dsh")
     : null;
   return (
@@ -84,7 +84,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
         <NativeButton size="sm" variant="ghost" icon={<ChevronLeft size={13} strokeWidth={1.5} aria-hidden />} onClick={onBack}>Providers</NativeButton>
         <ProviderLogo engine={engine} size={16} decorative />
         <h2 className="set-back-title" tabIndex={-1}>{engine.name}</h2>
-        {zeroKey ? <span className="sub mono" title="DeepSeek Harness (dsh) over ACP">dsh · ACP</span> : null}
+        {deepseek ? <span className="sub mono" title="DeepSeek Harness (dsh) over ACP">dsh · ACP</span> : null}
         {preview ? <StatusPill tone="preview" label="Preview" /> : null}
         {instance && !opencode ? <NativeButton size="sm" className="set-back-end" onClick={onEdit}>Edit</NativeButton> : null}
       </div>
@@ -126,7 +126,13 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
         <SettingRow
           title="Login"
           stacked={family === "claude"}
-          description={engine.auth === "logged_out" ? "Not signed in" : engine.auth === "logged_in" && engine.account ? `Signed in as ${engine.account}` : authLabels[engine.auth]}
+          description={engine.auth === "logged_out"
+            ? (deepseek ? "Not connected · API key required" : "Not signed in")
+            : engine.auth === "logged_in" && engine.account
+              ? `Signed in as ${engine.account}`
+              : deepseek && engine.auth === "logged_in"
+                ? "Connected"
+                : authLabels[engine.auth]}
         >
           {family === "claude" ? (
             <ClaudeSignInPanel
@@ -138,18 +144,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
           {signIn && engine.sign_in_command ? <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" /> : null}
           {engine.auth === "logged_out" ? <NativeButton size="sm" busy={checking} onClick={() => void recheck()}>Check again</NativeButton> : null}
         </SettingRow>
-        {zeroKey ? (
-          <SettingRow
-            title="Credentials"
-            description={
-              <span className="prov-zero-key-note">
-                Dynamic <code>DSH_PERMISSION_MODE</code> per run · zero keys stored in Orbyn
-              </span>
-            }
-          />
-        ) : (
-          <KeyStorageRow engineId={engine.id} />
-        )}
+        <KeyStorageRow engineId={engine.id} envVar={deepseek ? "DEEPSEEK_API_KEY" : undefined} onChanged={() => void recheck()} />
         {family === "claude" ? <ClaudeRouterTokenRow engineId={engine.id} /> : null}
         <SettingRow title="Location"><code className="set-path" title={engine.path ?? undefined}>{engine.path ?? "Not found"}</code></SettingRow>
         {claudePath ? <ClaudePathSettings /> : null}

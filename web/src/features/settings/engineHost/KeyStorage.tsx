@@ -111,7 +111,7 @@ function KeyDialog({ title, lead, label, busy, error, onCancel, onSave }: {
 }
 
 /** Everything one engine's key row can do: the dialogs, one write per click, and the ways the keychain refuses. */
-function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void) {
+function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void, onChanged?: () => void) {
   const name = plain(row.name);
   const [step, setStep] = useState<Step | null>(null);
   const [busy, setBusy] = useState<"saving" | "removing" | "declining" | null>(null);
@@ -134,6 +134,7 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void) {
       replace(next);
       setFailed(null);
       setStep(null);
+      onChanged?.();
     } catch (failure) {
       onFail(failure);
     } finally {
@@ -267,8 +268,8 @@ export function KeyStorageGroup() {
   );
 }
 
-function DetailRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage): void }) {
-  const entry = useEntry(row, replace);
+function DetailRow({ row, replace, envVar, onChanged }: { row: KeyStorage; replace(next: KeyStorage): void; envVar?: string; onChanged?(): void }) {
+  const entry = useEntry(row, replace, onChanged);
   return (
     <>
       {entry.banner ? <Banner text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /> : null}
@@ -276,16 +277,20 @@ function DetailRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage
         <StateChip chip={chipOf(entry.choice)} />{entry.actions("detail")}
       </SettingRow>
       {entry.notice ? <p className="setting-line-desc" role="status">{entry.notice}</p> : null}
-      <p className="setting-line-desc eh-caption">Saved per engine in your system keychain when enabled.</p>
+      <p className="setting-line-desc eh-caption">
+        {envVar
+          ? <>Saved in your system keychain as <code>{envVar}</code> when enabled.</>
+          : "Saved per engine in your system keychain when enabled."}
+      </p>
       {entry.dialogs}
     </>
   );
 }
 
 /** The API key row on one engine's detail page. Nothing when the service does not offer this engine. */
-export function KeyStorageRow({ engineId }: { engineId: string }) {
+export function KeyStorageRow({ engineId, envVar, onChanged }: { engineId: string; envVar?: string; onChanged?(): void }) {
   const { rows, replace } = useKeyStorage();
   const row = rows?.find((entry) => entry.engine_id === engineId);
   if (!rows || !row) return null;
-  return <DetailRow row={row} replace={replace} />;
+  return <DetailRow row={row} replace={replace} envVar={envVar} onChanged={onChanged} />;
 }

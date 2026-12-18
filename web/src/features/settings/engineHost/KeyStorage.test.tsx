@@ -412,6 +412,9 @@ function stubService(start: Record<string, unknown>, keyAnswer: () => Response) 
   let current = start;
   const sent: { method: string; url: string; body?: string; person: boolean }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    if (!url.includes("/engine-credentials/cursor")) {
+      return new Response(JSON.stringify({ code: "not_found", message: "This engine does not keep a key." }), { status: 404 });
+    }
     const headers = new Headers(init.headers);
     sent.push({ method: init.method ?? "GET", url, body: init.body as string | undefined, person: headers.has(PERSON_HEADER) });
     if (init.method === "PUT" && url.endsWith("/key")) return keyAnswer();
