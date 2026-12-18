@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { navigate, useRoute } from "../../../product/state/route";
 import { installMockFetch } from "../../../test-support";
-import { SettingsScopeProvider, useSettingsScope } from "./SettingsScopeContext";
+import { SCOPE_LINE_SECTIONS, SettingsScopeProvider, useSettingsScope } from "./SettingsScopeContext";
 import { ScopeSentence } from "./ScopeSentence";
 
 /** The service's three projects, and the worktree of the app that "settings-checkouts" adds to the first of them. */
@@ -149,4 +149,8 @@ it("does not label a missing physical checkout as its logical group", async () =
   expect(await screen.findByRole("button", { name: "Project scope: Unavailable project" })).toBeEnabled();
   expect(screen.getByTestId("query")).toHaveTextContent('"project_id":"removed"');
   expect(window.location.hash).toContain("checkout=removed");
+});
+
+it("shows the scope line only on the projects section", () => {
+  expect([...SCOPE_LINE_SECTIONS]).toEqual(["projects"]);
 });

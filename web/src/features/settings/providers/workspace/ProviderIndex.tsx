@@ -20,16 +20,8 @@ import type { ProviderInstanceRecord } from "../providerInstanceData";
 type Openable = { onOpen(id: string, options?: ProviderOpenOptions): void };
 
 function runtimeCell(engine: EngineStatus | null, record: ReturnType<typeof useReadiness>["record"]): string {
-  if (!engine) return "—";
-  const version = engine.version ?? record?.runtime.version ?? "—";
-  if (!engine.installed) return `${version} · not found`;
-  if (record?.runtime.source === "bundled") return `${version} · bundled`;
-  const first = record?.first_failing_step;
-  let state = "found";
-  if (first === "runtime_installed" || first === "runtime_reachable") state = "installed";
-  else if (familyOf(engine) === "opencode") state = first ? "installed" : "reachable";
-  else if (first) state = familyOf(engine) === "antigravity" ? "installed" : "found";
-  return `${version} · ${state}`;
+  if (!engine || !engine.installed) return "—";
+  return engine.version ?? record?.runtime.version ?? "—";
 }
 
 function accountLines(engine: EngineStatus | null, record: ReturnType<typeof useReadiness>["record"], allEngines: readonly EngineStatus[], instances: readonly ProviderInstanceRecord[], limited: boolean): string[] {
@@ -69,12 +61,16 @@ function defaultModelCell({ engine, models, limited, status, canModels }: {
       ? { main: fallback.label, small: "Default only · unverified" }
       : { main: "—", small: "Default only · unverified" };
   }
-  if (status.failing && !canModels) return { main: "—", small: `First failing step: ${status.failing}` };
+  const failingCell = () => ({
+    main: "—",
+    small: status.failing === "Authenticated" ? "Sign in required" : "Not ready",
+  });
+  if (status.failing && !canModels) return failingCell();
   if (models && models.models.length > 0) return defaultModelSummary(engine, models);
   if (models && models.models.length === 0) {
-    return { main: "—", small: status.failing ? `First failing step: ${status.failing}` : "No models" };
+    return status.failing ? failingCell() : { main: "—", small: "No models" };
   }
-  if (status.failing) return { main: "—", small: `First failing step: ${status.failing}` };
+  if (status.failing) return failingCell();
   return { main: "—", small: canModels ? "Models not read yet" : "Not read" };
 }
 
@@ -125,7 +121,7 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
       <td>{runtimeCell(engine, record)}</td>
       <td>
         <TonePill tone={status.tone} label={status.label} />
-        {limited && record ? <small className="pw-cell-note">Truthful limited UI · no undeclared controls</small> : null}
+        {limited && record ? <small className="pw-cell-note">Limited support</small> : null}
       </td>
       <td>{account.map((line, index) => <span key={index} className="pw-account-line" title={line}>{line}</span>)}</td>
       <td><b>{model.main}</b><small>{model.small}</small></td>
@@ -188,13 +184,15 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
   ) : null;
   if (setup && record) {
     const stage = stageOf(record, setup.step);
-    const detail = (stage?.detail ?? (stage?.status === "unknown" ? "not verified" : "not ready")).replace(/\.+$/, "");
+    const reason = setup.step === "authenticated"
+      ? "Sign in required"
+      : stage?.detail?.replace(/\.+$/, "") || "Setup required";
     return (
       <section className="pw-setup-card" aria-label={`${engine.name} setup`} data-pw-setup={engine.id}>
         <div className="pw-setup-summary">
           <strong>{engine.name}</strong>
           <span className="pw-setup-sep" aria-hidden="true">·</span>
-          <span className="pw-setup-reason">{STEP_LABELS[setup.step]}: {detail}</span>
+          <span className="pw-setup-reason">{reason}</span>
         </div>
         <div className="pw-setup-actions">
           {checkingNote}
@@ -409,6 +407,7 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
                   <th scope="col">Readiness</th>
                   <th scope="col">Account</th>
                   <th scope="col">Default model</th>
+                  <th scope="col">In use</th>
                 </tr>
               </thead>
               <tbody>{otherRows}</tbody>
