@@ -29,7 +29,8 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::crew::roster_kernel::register_kernel(builder)?;
         crate::source_control::scm::watch_kernel::register_kernel(builder)?;
         crate::source_control::scm::step_watch_kernel::register_kernel(builder)?;
-        crate::plugins::voice::kernel::register_kernel(builder)
+        crate::plugins::voice::kernel::register_kernel(builder)?;
+        crate::agents::adapter::kernel_read::register_kernel(builder)
     })
 }
 
@@ -168,7 +169,7 @@ mod tests {
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
         let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 9);
+        assert_eq!(registry.plugins().len(), 10);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible
@@ -203,7 +204,10 @@ mod tests {
         let vc = registry
             .read_availability::<crate::plugins::voice::kernel::VoiceConfigReadQuery>()
             .state;
-        assert_eq!((sw, lp, vc), (eligible, eligible, eligible));
+        let cap = registry
+            .read_availability::<crate::agents::adapter::kernel_read::CapabilityQuery>()
+            .state;
+        assert_eq!((sw, lp, vc, cap), (eligible, eligible, eligible, eligible));
     }
 
     #[test]

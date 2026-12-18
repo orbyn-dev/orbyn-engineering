@@ -16,7 +16,7 @@ use orbyn_contracts::{
 };
 
 use crate::agents::engines::known::KNOWN_ENGINES;
-use crate::agents::providers::adapter::{KernelProviderSelector, ProviderAdapterRegistry};
+use crate::agents::providers::adapter::{self, KernelProviderSelector, ProviderAdapterRegistry};
 use crate::app::Core;
 use crate::error::Result;
 
@@ -438,10 +438,18 @@ impl Core {
     /// never starts a process or sends a prompt.
     pub async fn engine_capabilities(&self) -> Result<EngineControlMatrix> {
         let statuses = self.engines.statuses(false).await?;
-        Ok(capability_matrix_with_registry(
-            &statuses,
-            self.engines.provider_registry(),
-        ))
+        let registry = self.engines.provider_registry();
+        if !self.kernel_read_selected(adapter::kernel_read::QUERY_KEY) {
+            return Ok(capability_matrix_with_registry(&statuses, registry));
+        }
+        let reader = adapter::kernel_read::CapabilityReader::for_device(&statuses, registry);
+        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
+        self.invoke_or_original::<adapter::kernel_read::CapabilityQuery>(
+            reader,
+            (),
+            &FALLBACK_WARNED,
+            || Ok(capability_matrix_with_registry(&statuses, registry)),
+        )
     }
 }
 
