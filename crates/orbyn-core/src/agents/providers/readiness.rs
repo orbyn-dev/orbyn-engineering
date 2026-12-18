@@ -6,13 +6,16 @@
 use std::collections::HashMap;
 
 use orbyn_contracts::{
-    AuthState, CompatibilityStatus, EngineCapabilities, EngineControlMatrix, EngineModels,
-    EngineStartIssue, EngineStartIssueKind, EngineStatus, EngineTier, ProviderReadiness,
-    ReadinessAction, ReadinessEvidence, ReadinessRoleCapabilities, ReadinessRuntime,
-    ReadinessStage, ReadinessStageStatus, ReadinessStep, RuntimeSource,
+    AuthState, CompatibilityStatus, EngineCapabilities, EngineModels, EngineStartIssue,
+    EngineStartIssueKind, EngineStatus, EngineTier, ProviderReadiness, ReadinessAction,
+    ReadinessEvidence, ReadinessRoleCapabilities, ReadinessRuntime, ReadinessStage,
+    ReadinessStageStatus, ReadinessStep, RuntimeSource,
 };
 
 use crate::agents::engines::known::known_engine;
+pub use crate::agents::providers::adapter::{
+    provider_readiness_with_registry, runtime_source_with_registry,
+};
 use crate::app::Core;
 use crate::error::Result;
 
@@ -70,7 +73,7 @@ pub fn role_capabilities(capabilities: &EngineCapabilities) -> ReadinessRoleCapa
     }
 }
 
-fn actions_for(
+pub(crate) fn actions_for(
     source: RuntimeSource,
     first: Option<ReadinessStep>,
     status: &EngineStatus,
@@ -115,7 +118,7 @@ fn actions_for(
     actions
 }
 
-fn record_key(
+pub(crate) fn record_key(
     engine: &str,
     runtime: &ReadinessRuntime,
     host: &str,
@@ -521,13 +524,6 @@ fn lock_ledger(
 }
 
 impl Core {
-    /// The capability matrix for the live registry plus the known engine catalog. Read-only;
-    /// never starts a process or sends a prompt.
-    pub async fn engine_capabilities(&self) -> Result<EngineControlMatrix> {
-        let statuses = self.engines.statuses(false).await?;
-        Ok(crate::agents::capabilities::capability_matrix(&statuses))
-    }
-
     /// The shared readiness record for one engine. One probe is in flight per engine; a late
     /// probe for an older account generation is discarded by the ledger. Discovery uses the
     /// existing status and model list only, so it sends no prompt and no paid model traffic.
@@ -578,13 +574,14 @@ impl Core {
         let probed_at = crate::util::now();
         let issue = status.start_issue.clone();
         Ok((
-            provider_readiness_with(
+            provider_readiness_with_registry(
                 &status,
                 models.as_ref(),
                 started,
                 generation,
                 "local",
                 &probed_at,
+                self.engines.provider_registry(),
             ),
             issue,
         ))

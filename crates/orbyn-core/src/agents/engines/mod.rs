@@ -78,6 +78,8 @@ pub struct EngineConfig {
     /// Trusted local selector for compiled Kernel driver factories (`ORBYN_KERNEL_DRIVERS`).
     /// Defaults to `Legacy`, which keeps every legacy driver path unchanged.
     pub kernel_drivers: factory::KernelDriverSelector,
+    /// Trusted local selector for compiled Kernel provider adapters (`ORBYN_KERNEL_PROVIDERS`).
+    pub kernel_providers: crate::agents::providers::adapter::KernelProviderSelector,
 }
 
 impl Default for EngineConfig {
@@ -98,6 +100,7 @@ impl Default for EngineConfig {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
             kernel_drivers: factory::KernelDriverSelector::from_env(),
+            kernel_providers: crate::agents::providers::adapter::KernelProviderSelector::from_env(),
         }
     }
 }
@@ -118,6 +121,7 @@ pub struct EngineManager {
     registered_drivers: Mutex<Vec<Arc<dyn EngineDriver>>>,
     legacy_drivers: Vec<Arc<dyn EngineDriver>>,
     driver_registry: factory::DriverFactoryRegistry,
+    provider_registry: crate::agents::providers::adapter::ProviderAdapterRegistry,
     /// The engine host's pools, when the service uses the host.
     host: Option<Arc<crate::agents::driver::host::HostHub>>,
     /// Engines being updated. This lock also serializes the admission check
@@ -232,6 +236,9 @@ impl EngineManager {
         let legacy_drivers = drivers.clone();
         let driver_registry =
             factory::DriverFactoryRegistry::shipped(config.kernel_drivers.clone());
+        let provider_registry = crate::agents::providers::adapter::ProviderAdapterRegistry::shipped(
+            config.kernel_providers.clone(),
+        );
         Self {
             catalog: CatalogCache::new(config.cache_dir.clone()),
             store,
@@ -249,6 +256,7 @@ impl EngineManager {
             registered_drivers: Mutex::new(Vec::new()),
             legacy_drivers,
             driver_registry,
+            provider_registry,
             host,
             updating: Mutex::new(HashSet::new()),
             native_operations: Arc::default(),
@@ -318,6 +326,14 @@ impl EngineManager {
 
     pub fn driver_registry(&self) -> &factory::DriverFactoryRegistry {
         &self.driver_registry
+    }
+
+    pub fn provider_registry(&self) -> &crate::agents::providers::adapter::ProviderAdapterRegistry {
+        &self.provider_registry
+    }
+
+    pub fn force_legacy_providers(&self) {
+        self.provider_registry.force_legacy();
     }
 
     pub fn factory_context(&self) -> factory::DriverFactoryContext<'_> {

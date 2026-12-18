@@ -8,6 +8,8 @@
 
 use serde_json::Value;
 
+pub use crate::agents::providers::adapter::{normalize_usage as normalize, provider_for_harness};
+
 /// Which provider vocabulary a payload speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
@@ -172,13 +174,12 @@ pub fn tier_of(raw: &Value) -> String {
 }
 
 fn parsed(
-    provider: Provider,
+    _provider: Provider,
     raw: &Value,
     tokens: CanonicalTokens,
     semantics: &'static str,
     operation: &'static str,
 ) -> ParsedUsage {
-    let _ = provider;
     let reported_cost = raw
         .pointer("/cost/total")
         .and_then(Value::as_f64)
@@ -236,7 +237,6 @@ fn deepseek_tokens(raw: &Value) -> Option<CanonicalTokens> {
         .or_else(|| count(raw, &["reasoning_tokens"]));
     // Hit and miss split prompt_tokens; never add both back to it. An absent hit counter
     // leaves the cache split unknown rather than reporting 0%.
-    let cache_read = hit;
     let input = match (hit, miss) {
         (_, Some(miss)) => Some(miss),
         (Some(hit), None) => Some(prompt.saturating_sub(hit)),
@@ -245,7 +245,7 @@ fn deepseek_tokens(raw: &Value) -> Option<CanonicalTokens> {
     Some(CanonicalTokens {
         input,
         output: completion.or(Some(0)),
-        cache_read,
+        cache_read: hit,
         // DeepSeek reports hit/miss prompt tokens only; no cache-write counter exists.
         cache_write: None,
         prompt: Some(prompt),

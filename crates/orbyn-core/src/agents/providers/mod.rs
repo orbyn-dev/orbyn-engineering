@@ -1,3 +1,4 @@
+pub mod adapter;
 pub(crate) mod behavior;
 pub mod capabilities;
 pub(crate) mod config_ownership;
