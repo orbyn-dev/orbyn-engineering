@@ -98,6 +98,24 @@ describe("Order 5 S2 PR C run rows model", () => {
   });
 
 
+  it("uses the shared precise labels for closed E1/E2 worker codes (dedup consequence)", () => {
+    // Before the shared mapping lift, C's local subset collapsed these to generic Stopped; the shared
+    // stopLabelOf maps the closed codes to the reviewed E1/E2 labels shown in the legend.
+    for (const [code, label] of [
+      ["repeated_failure", "Stopped · repeated failure"],
+      ["unacknowledged_stall", "Stopped · unacknowledged stall"],
+      ["write_outcome_unknown", "Stopped · write outcome unknown"],
+      ["stalled", "Stopped · stalled"],
+    ] as const) {
+      const rows = buildActivityRunRows("p-app", [input({ workers: [worker({ group: "settled", status_label: "Stopped", stop_code: code })] })]);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.kind).toBe("stopped");
+      expect(rows[0]!.pill).toBe(label);
+      expect(rows[0]!.meta).toContain(label);
+      expect(rows[0]!.meta).not.toContain("Stopped by you");
+    }
+  });
+
   it("maps goal pause/stop with free-text authoritative and closed code only when present", () => {
     const paused = buildActivityRunRows("p-app", [input({ workers: [], goal: goal({ state: "paused", summary: "A worker was stopped. Review its changes before resuming." }), goalStatus: { state: "paused", pause_code: "wake_ceiling_reached", stop_code: null } })])[0]!;
     expect(paused).toMatchObject({ kind: "goal-pause", title: "Goal paused", pill: "Paused" });
@@ -124,7 +142,10 @@ describe("Order 5 S2 PR C run rows model", () => {
     const list = screen.getByRole("list", { name: "Run state" });
     expect(within(list).getByText("Builder paused at the turn limit")).toBeVisible();
     expect(within(list).getByRole("link", { name: "Inspect" })).toHaveAttribute("href", "#/threads/t-1");
-    const legendLink = within(list).getByRole("link", { name: "Stop label legend (E1/E2)" });
+    const legendLink = screen.getByRole("link", { name: "Stop label legend (E1/E2)" });
+    // Legend/link sit outside the role=list container (a11y tidy); rows stay listitems.
+    expect(within(list).queryByRole("link", { name: "Stop label legend (E1/E2)" })).toBeNull();
+    expect(within(list).queryByText("Stop labels (worker/task) and goal pause reasons")).toBeNull();
     expect(legendLink).toHaveAttribute("href", expect.stringContaining("#/crew/activity"));
     const legend = document.getElementById("run-legend");
     expect(legend).not.toBeNull();

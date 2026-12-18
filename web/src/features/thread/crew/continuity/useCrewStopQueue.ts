@@ -3,7 +3,7 @@ import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import { isDelegatedBotLive } from "../botMapping";
 import type { StopRequest } from "./StopTaskDialog";
-import { shouldConfirmStop } from "./continuityCopy";
+import { shouldConfirmStop } from "../../../crew";
 import { markAllLiveHumanStops, markLiveHumanStop } from "./liveStop";
 
 /**

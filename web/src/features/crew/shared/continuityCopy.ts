@@ -3,11 +3,11 @@
 // No React, no store imports. Components read these helpers so the reviewed D5 copy lives once.
 // P0 supplies policy/turns/stop codes as a read projection (not persisted); a missing or
 // unclassified value stays Unknown/generic and is never inferred from free text or usage totals.
-import type { CrewGoal } from "../../../../generated/CrewGoal";
-import type { CrewGoalStatusRead } from "../../../../generated/CrewGoalStatusRead";
-import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
-import type { CrewStopCode } from "../../../../generated/CrewStopCode";
-import { routeHref } from "../../../../product/state/route";
+import type { CrewGoal } from "../../../generated/CrewGoal";
+import type { CrewGoalStatusRead } from "../../../generated/CrewGoalStatusRead";
+import type { CrewPolicyRead } from "../../../generated/CrewPolicyRead";
+import type { CrewStopCode } from "../../../generated/CrewStopCode";
+import { routeHref } from "../../../product/state/route";
 
 export const PROJECTION_CHIP = "design-ahead read projection";
 export const PROJECTION_NOTE =
@@ -421,3 +421,18 @@ export function goalPauseView(
 export function stopTaskConfirmCopy(): { title: string; body: string; keep: string; stop: string; danger: string } {
   return { title: STOP_TASK_CONFIRM_TITLE, body: STOP_TASK_CONFIRM_BODY, keep: STOP_TASK_KEEP_COPY, stop: STOP_TASK_STOP_COPY, danger: G4_STOP_COPY };
 }
+
+// Pass 643.5 E1/E2 legend copy shared by Activity/Return rows (formerly local to S2 C).
+export const ACTIVITY_RUN_LEGEND_LABEL = "Stop label legend (E1/E2)";
+export const ACTIVITY_RUN_LEGEND_HEADING = "Stop labels (worker/task) and goal pause reasons";
+export const ACTIVITY_RUN_LEGEND_PARTIAL = "Shipped bot stop labels: Stopped · turn budget (worker/task pauses at the budget; goal stays Active; Continue resets task_turns_used), Stopped · repeated failure (E1), Stopped · unacknowledged stall (E1), Stopped · write outcome unknown (E1), and fallback Stopped · stalled (E2, older/unclassified stalls). Stopped · Stopped by you is live copy; after reload a bare Stopped is not distinguishable without a closed cause.";
+export const ACTIVITY_RUN_LEGEND_GOAL = "Goal pause reasons are free-text summaries (for example “A worker was stopped. Review its changes before resuming.” or “The lead did not advance the goal after one corrective planning turn…”), with structured codes only where shipped: no_progress_after_corrective_turn, wake_ceiling_reached, paused_for_owner, restart_interrupted, retry_exhausted. Partial / deferred: other goal pause reasons — invalid_plan, attempt budget exhausted, stale_wait, missing_wake_condition, CI waits, worker stopped and restart pauses — render from their free-text summary; no closed code is invented.";
+export const ACTIVITY_RUN_LEGEND_PROJECTION = "Design-ahead read projection: policy, effective turn window and structured stop labels are derived from the project profile + run fields; SessionWorker/CrewGoal do not persist them today. No new ledger or table; read-only projection.";
+export const ACTIVITY_RUN_LEGEND_ENTRIES: readonly { label: string; note: string }[] = [
+  { label: "Stopped · turn budget", note: "Worker/task paused at the turn budget; goal stays Active; Turns 20 of 20 effective window (turns_used + step_count − 1; pauses at step 21); Continue resets task_turns_used for an explicit new 20-turn window; no silent re-run." },
+  { label: "Stopped · repeated failure (E1)", note: "Worker stopped after repeated failures; goal stays Active unless paused separately; existing changes are kept." },
+  { label: "Stopped · unacknowledged stall (E1)", note: "Worker stopped after an unacknowledged stall; no automatic retry or replacement." },
+  { label: "Stopped · write outcome unknown (E1)", note: "Worker stopped with an unknown write outcome; verify the checkout before retrying; nothing is marked verified." },
+  { label: "Stopped · stalled (E2 fallback)", note: "Older/unclassified stall; shown only when no E1 label applies." },
+  { label: "Goal paused · free-text summary", note: "“A worker was stopped. Review its changes before resuming.” Resume goal only clears the summary and wakes the lead; it does not reset a task’s turn window; Stop goal is final." },
+];

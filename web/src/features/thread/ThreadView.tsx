@@ -39,7 +39,7 @@ import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
 import { StopTaskDialog } from "./crew/continuity/StopTaskDialog";
 import { clearLiveHumanStop, liveHumanStopOf } from "./crew/continuity/liveStop";
 import { useCrewStopQueue } from "./crew/continuity/useCrewStopQueue";
-import { cancelledRunStopView } from "./crew/continuity/continuityCopy";
+import { cancelledRunStopView } from "../crew";
 import { StoppedRunCard } from "./crew/continuity/StoppedRunCard";
 import type { WorkerRunRead } from "./crew/continuity/RunStateCard";
 import { postDirectBotMessage } from "./crew/session/sessionViewApi";

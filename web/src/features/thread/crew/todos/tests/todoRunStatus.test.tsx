@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
 import type { SessionWorker } from "../../../../../generated/SessionWorker";
-import { PROJECTION_NOTE } from "../../continuity/continuityCopy";
+import { PROJECTION_NOTE } from "../../../../crew";
 import { auditA11y } from "../../../../crew/shared/a11yAudit.test-support";
 import { TodoRunStatus } from "../TodoRunStatus";
 

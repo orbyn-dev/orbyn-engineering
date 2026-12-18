@@ -1,6 +1,6 @@
 import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import { Button } from "../../../../ui/controls";
-import { G4_STOP_COPY, PROJECTION_CHIP, policyView, stopLabelOf } from "./continuityCopy";
+import { G4_STOP_COPY, PROJECTION_CHIP, policyView, stopLabelOf } from "../../../crew";
 
 /**
  * Pass 642 `crew-cancelled`: a cancelled Crew run keeps its recorded work. The live human-stop label

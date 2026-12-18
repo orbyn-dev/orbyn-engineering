@@ -212,3 +212,17 @@
     margin: 10px 12px;
   }
 }
+
+.cng-running {
+  border-color: var(--color-primary);
+}
+
+.cng-running .cng-chip-policy {
+  border-color: var(--color-primary);
+  background: var(--color-blueSoft, var(--color-chip));
+  color: var(--color-primary);
+}
+
+.cng-running .cng-lead {
+  color: var(--color-text);
+}

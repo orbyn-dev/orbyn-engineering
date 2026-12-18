@@ -9,7 +9,7 @@ import {
   policyView,
   stopLabelOf,
   turnWindowView,
-} from "../../continuity/continuityCopy";
+} from "../../../../crew";
 import type { WorkerRow } from "../sessionRows";
 import "../../continuity/continuity.css";
 import "./runDetail.css";

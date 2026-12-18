@@ -15,7 +15,7 @@ import {
   shouldConfirmStop,
   stopLabelOf,
   turnWindowView,
-} from "../continuityCopy";
+} from "../../../../crew";
 const finitePolicy = (over: Partial<CrewPolicyRead> = {}): CrewPolicyRead => ({
   saved_policy: { mode: "finite", version: 1 },
   effective_policy: { mode: "finite", version: 1 },

@@ -64,6 +64,9 @@ describe("proofSummary (Pass 643 run-proof detail, client-only)", () => {
     expect(s.cleanText).toBe("Not recorded");
     expect(s.environmentText).toBe("Not recorded for this check");
     expect(s.commitNote).toContain("Not recorded is never inferred");
+    // RunnerTree fields are not joined here: never claim they are shown unless a comparison record supplies them.
+    expect(s.commitNote).toContain("if a comparison record exists, those fields come only from that record");
+    expect(s.commitNote).not.toMatch(/they are shown only when/);
     expect(s.recordedText).toContain("Run proof recorded 2026-11-07 15:10 UTC");
     expect(s.recordedText).toContain("local only");
     expect(s.pullUrl).toBe("https://forge.example/acme/app/pull/142");
