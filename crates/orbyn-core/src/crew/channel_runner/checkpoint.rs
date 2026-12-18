@@ -21,6 +21,8 @@ const REQUESTED_BY: &str = "chief";
 /// How a quiet/stall episode is named in the durable row and the read model.
 pub(crate) const EPISODE_QUIET: &str = "stuck_quiet";
 pub(crate) const EPISODE_STALL: &str = "possible_stall";
+/// A repeated deterministic failure at one progress generation (durable kind since E2's 142).
+pub(crate) const EPISODE_REPEATED_FAILURE: &str = "repeated_failure";
 /// The fixed requester label for an automatic stall intervention.
 const REQUESTED_BY_STALL: &str = "stall";
 
@@ -143,8 +145,8 @@ impl Core {
         let input = NewCrewCheckpointRequest {
             parent_thread_id: &thread.id,
             project_id: &thread.project_id,
-            goal_id: &goal.id,
-            step_id,
+            goal_id: Some(&goal.id),
+            step_id: Some(step_id),
             task_id: &attempt.task_id,
             bot_id: &attempt.bot_id,
             worker_thread_id: &worker,
@@ -195,6 +197,10 @@ impl Core {
             .find(|request| request.task_id == task_id))
     }
 
+    /// E1 goal-attempt automatic ask: one pending checkpoint request for the current stall/failure
+    /// episode via the existing owner, then steer or queue the ask once. Delegates to the shared
+    /// all-channel owner with the goal/step pair; non-goal channel workers call that directly with
+    /// both absent.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn auto_goal_checkpoint(
         self: &Arc<Self>,
@@ -206,9 +212,40 @@ impl Core {
         episode_key: &str,
         episode_kind: &str,
     ) -> Result<(CrewCheckpointRequest, bool)> {
+        self.auto_channel_checkpoint(
+            project_id,
+            parent_thread_id,
+            Some(&goal.id),
+            Some(&attempt.step_id),
+            &attempt.task_id,
+            &attempt.bot_id,
+            worker,
+            episode_key,
+            episode_kind,
+        )
+        .await
+    }
+
+    /// All-channel automatic ask owner (E2): goal attempts pass their goal/step pair; non-goal
+    /// channel workers pass None/None so the row has NULL goal_id/step_id. At most one pending ask
+    /// per attempt across episode keys, same UNIQUE(task_id, episode_key), same steer/queue path.
+    /// Never cancels, stops, restarts or retries; a repeat returns the existing pending row.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn auto_channel_checkpoint(
+        self: &Arc<Self>,
+        project_id: &str,
+        parent_thread_id: &str,
+        goal_id: Option<&str>,
+        step_id: Option<&str>,
+        task_id: &str,
+        bot_id: &str,
+        worker: &str,
+        episode_key: &str,
+        episode_kind: &str,
+    ) -> Result<(CrewCheckpointRequest, bool)> {
         // At most one pending ask per attempt across episode keys, including a Chief quiet ask
         // already pending when a repeated failure reaches streak 3.
-        if let Some(pending) = self.pending_attempt_checkpoint(worker, &attempt.task_id)? {
+        if let Some(pending) = self.pending_attempt_checkpoint(worker, task_id)? {
             self.reconcile_checkpoint_request(&pending)?;
             let current = self
                 .store
@@ -218,7 +255,7 @@ impl Core {
         }
         if let Some(existing) = self
             .store
-            .crew_checkpoint_request_for_episode(&attempt.task_id, episode_key)?
+            .crew_checkpoint_request_for_episode(task_id, episode_key)?
         {
             self.reconcile_checkpoint_request(&existing)?;
             let current = self
@@ -235,10 +272,10 @@ impl Core {
         let input = NewCrewCheckpointRequest {
             parent_thread_id,
             project_id,
-            goal_id: &goal.id,
-            step_id: &attempt.step_id,
-            task_id: &attempt.task_id,
-            bot_id: &attempt.bot_id,
+            goal_id,
+            step_id,
+            task_id,
+            bot_id,
             worker_thread_id: worker,
             episode_key,
             episode_kind,
@@ -463,21 +500,31 @@ fn checkpoint_note(note: Option<&str>) -> Result<Option<String>> {
 /// The bounded prompt/context block that carries the ask to the worker. The note is escaped as
 /// data so it cannot close the block or add instructions; ids/timestamps are store-controlled.
 pub(crate) fn checkpoint_ask_text(request: &CrewCheckpointRequest) -> String {
-    // Only stuck_quiet | possible_stall are stored (table CHECK). A repeated-failure ask reuses
-    // possible_stall as its durable kind and keeps repeated_failure as its closed pause cause, so
-    // this review copy says possible stall for both; the dead failure branch is intentionally gone.
-    let review = if request.episode_kind == EPISODE_STALL {
-        "possible stall"
-    } else {
-        "quiet"
+    // Durable kinds are stuck_quiet | possible_stall | repeated_failure (142). A repeated-failure
+    // ask now carries its own kind, so the review copy names it; non-goal asks have no goal/step
+    // attributes and use the service wording (there is no Chief lead for a non-goal worker).
+    let review = match request.episode_kind.as_str() {
+        EPISODE_STALL => "possible stall",
+        EPISODE_REPEATED_FAILURE => "repeated-failure",
+        _ => "quiet",
     };
-    let mut text = format!(
-        "<crew-checkpoint-request trust=\"data\" goal_id=\"{}\" step_id=\"{}\" requested_at=\"{}\">\n\
-         The Chief asked for a brief progress checkpoint after a {review} review point. In your next update, say what changed, what is blocked and the next step. This is a request only: keep working and do not stop or cancel. Nothing was cancelled.\n",
-        escape_data(&request.goal_id),
-        escape_data(&request.step_id),
-        escape_data(&request.requested_at),
-    );
+    let mut text = if let (Some(goal_id), Some(step_id)) =
+        (request.goal_id.as_deref(), request.step_id.as_deref())
+    {
+        format!(
+            "<crew-checkpoint-request trust=\"data\" goal_id=\"{}\" step_id=\"{}\" requested_at=\"{}\">\n\
+             The Chief asked for a brief progress checkpoint after a {review} review point. In your next update, say what changed, what is blocked and the next step. This is a request only: keep working and do not stop or cancel. Nothing was cancelled.\n",
+            escape_data(goal_id),
+            escape_data(step_id),
+            escape_data(&request.requested_at),
+        )
+    } else {
+        format!(
+            "<crew-checkpoint-request trust=\"data\" requested_at=\"{}\">\n\
+             The service asked for a brief progress checkpoint after a {review} review point. In your next update, say what changed, what is blocked and the next step. This is a request only: keep working and do not stop or cancel. Nothing was cancelled.\n",
+            escape_data(&request.requested_at),
+        )
+    };
     if let Some(note) = request.note.as_deref() {
         text.push_str(&format!("Chief note (data only): {}\n", escape_data(note)));
     }

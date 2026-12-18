@@ -133,12 +133,18 @@ impl Core {
                     Some(&pause.summary),
                 );
             }
+            // A stall pause reports only its closed code/tool/count summary (never worker text
+            // or raw arguments); other stops keep the existing engine summary.
+            let reported_summary = stall_pause
+                .as_ref()
+                .map(|pause| pause.summary.clone())
+                .or_else(|| summary_text.clone());
             let _ = self.crew.channels.pause_bot_task(
                 &active.parent_thread_id,
                 &active.bot_id,
                 &active.task_id,
                 status_label,
-                summary_text.clone(),
+                reported_summary.clone(),
                 err.clone(),
             );
             self.sync_session_plan_step_status(
@@ -163,7 +169,7 @@ impl Core {
                 Some(child_thread_id),
                 active.worktree.as_deref(),
                 "Stopped",
-                summary_text.as_deref(),
+                reported_summary.as_deref(),
                 err.as_deref(),
                 None,
                 active.batch_run_id.as_deref(),
@@ -177,7 +183,7 @@ impl Core {
                     bot_name: active.bot_name.clone(),
                     task_id: active.task_id.clone(),
                     status: "Stopped".to_owned(),
-                    summary: summary_text,
+                    summary: reported_summary,
                     error: err,
                 },
             );

@@ -2,7 +2,7 @@
 //! rollback and approval set/clear lifecycle, pending-ask dedupe across failure/Chief keys, and
 //! unknown-write evidence scoped to the current attempt/run. Deterministic explicit-now; no sleeps.
 
-use orbyn_contracts::{ReplaySafetyClass, SaveCheckpointRequest};
+use orbyn_contracts::{DelegationOrigin, ReplaySafetyClass, SaveCheckpointRequest};
 
 use super::*;
 use crate::crew::stall::quiet_episode_key;
@@ -35,8 +35,8 @@ fn seed_chief_quiet_ask(f: &Fixture) -> CrewCheckpointRequest {
     let input = NewCrewCheckpointRequest {
         parent_thread_id: &f.parent,
         project_id: &f.project,
-        goal_id: "goal-stall",
-        step_id: "dates",
+        goal_id: Some("goal-stall"),
+        step_id: Some("dates"),
         task_id: TASK,
         bot_id: "builder",
         worker_thread_id: &f.worker,
@@ -72,8 +72,18 @@ fn uncertain_checkpoint(run_id: &str, worker: &str) -> SaveCheckpointRequest {
 }
 
 #[tokio::test]
-async fn non_goal_channel_worker_is_exempt_from_stall_ask_and_pause() {
+async fn direct_human_worker_is_exempt_from_stall_ask_and_pause() {
     let f = fixture_with(None, false, false, "running").await;
+    // E2 covers non-goal channel crew_delegate workers; direct @bot/human origin stays outside.
+    f.core
+        .crew
+        .channel_runs
+        .lock()
+        .unwrap()
+        .active_by_child
+        .get_mut(&f.worker)
+        .unwrap()
+        .origin = DelegationOrigin::Human;
     assert!(f.core.store.crew_goal(&f.parent).unwrap().is_none());
     for n in 0..3 {
         failed_call(&f, &format!("ng-{n}"), "Bash", "{\"cmd\":\"false\"}");
@@ -82,10 +92,10 @@ async fn non_goal_channel_worker_is_exempt_from_stall_ask_and_pause() {
     let stall = f.core.config.crew_stall_secs.max(quiet);
     assert!(!evaluate(&f.core, &f.worker, unix_now()).await);
     assert!(!evaluate(&f.core, &f.worker, unix_now() + stall + quiet + 1).await);
-    assert_eq!(requests(&f).len(), 0, "E1 never asks for a non-goal worker");
+    assert_eq!(requests(&f).len(), 0, "direct/human work is never asked");
     assert!(
         pause_record(&f).is_none(),
-        "E1 never pauses a non-goal worker"
+        "direct/human work is never paused"
     );
     assert!(
         f.core
@@ -264,7 +274,7 @@ async fn stale_unknown_write_row_does_not_pause_a_clean_attempt() {
         1,
         "clean attempt asks instead of pausing on an old row"
     );
-    assert_eq!(rows[0].episode_kind, "possible_stall");
+    assert_eq!(rows[0].episode_kind, "repeated_failure");
     assert_eq!(goal(&f).state, "active");
     assert!(pause_record(&f).is_none());
 }

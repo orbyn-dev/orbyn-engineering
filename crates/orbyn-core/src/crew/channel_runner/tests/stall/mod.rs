@@ -269,9 +269,9 @@ async fn repeated_failure_asks_once_at_three_and_pauses_once_at_eight_without_re
     assert!(!evaluate(&f.core, &f.worker, now).await);
     let rows = requests(&f);
     assert_eq!(rows.len(), 1, "one checkpoint request at streak 3");
-    // The table CHECK accepts only stuck_quiet/possible_stall; the failure ask reuses
-    // possible_stall as its durable kind and the pause keeps the closed repeated_failure cause.
-    assert_eq!(rows[0].episode_kind, "possible_stall");
+    // E2 migration 142: repeated_failure is the durable kind for a failure ask; the pause keeps
+    // the same closed repeated_failure cause.
+    assert_eq!(rows[0].episode_kind, "repeated_failure");
     assert_eq!(rows[0].requested_by, "stall");
     assert!(rows[0].acknowledged_at.is_none());
     assert_eq!(goal(&f).state, "active");

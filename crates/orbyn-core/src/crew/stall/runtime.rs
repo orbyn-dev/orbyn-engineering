@@ -1,12 +1,16 @@
-//! Runtime for Slice E1: in-memory goal-attempt episodes, one bounded timer, the existing
-//! checkpoint request owner and one safe pause. Cleared on progress, human message/steer/resume,
-//! stop/retire, approval, run end and restart (fail-open). Never retries, replays, restarts or
-//! requeues a worker, and never creates non-goal checkpoint rows (E2 owns that scope).
+//! Runtime for all-channel stall episodes (E1 goal attempts + E2 non-goal channel workers):
+//! in-memory episodes, one bounded timer, the existing checkpoint request owner and one safe
+//! pause. Cleared on progress, human message/steer/resume, stop/retire, approval, run end and
+//! restart (fail-open). Never retries, replays, restarts or requeues a worker.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use orbyn_contracts::{AgUiEvent, RunState};
+use orbyn_contracts::{CrewGoal, CrewGoalAttempt, RunState};
+
+use super::target::{
+    ActiveTarget, active_target, bot_held_or_paused, bot_queued_or_acquiring, bot_running_state,
+};
 
 use super::{
     EPISODE_QUIET, EPISODE_REPEATED_FAILURE, EPISODE_STALL, STALL_GRACE_MAX_SECS, StallDecision,
@@ -14,7 +18,6 @@ use super::{
     quiet_episode_key, unknown_write_evidence,
 };
 use crate::app::Core;
-use crate::crew::channel_runner::ChannelRunRegistry;
 use crate::crew::goal::CrewGoalStore;
 use crate::crew::session_view::scan_progress_for;
 use crate::util::{parse_time, unix_now};
@@ -45,110 +48,86 @@ pub(crate) struct StallPauseRecord {
     pub cause: &'static str,
 }
 
-fn is_goal_attempt(core: &Core, parent: &str, task: &str) -> bool {
-    core.store
-        .crew_goal(parent)
-        .ok()
-        .flatten()
-        .is_some_and(|goal| {
-            goal.attempts.iter().any(|attempt| {
+/// One deterministic evaluation for a channel worker (goal attempt or non-goal crew_delegate
+/// worker). now is explicit so tests can drive quiet/stall/grace boundaries without sleeping.
+/// Returns true when this call paused the episode. Direct @bot/human work, formal Crew runs and
+/// non-channel lanes never have an active channel entry here and are untouched.
+pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
+    let Some(target) = active_target(core, worker) else {
+        return false;
+    };
+    let ActiveTarget {
+        parent,
+        task,
+        project,
+        bot_id: active_bot_id,
+        origin_human,
+    } = target;
+    let goal_now = core.store.crew_goal(&parent).ok().flatten();
+    let goal_task = goal_now
+        .as_ref()
+        .is_some_and(|goal| goal.attempts.iter().any(|attempt| attempt.task_id == task));
+    let (goal, attempt): (Option<CrewGoal>, Option<CrewGoalAttempt>) = if goal_task {
+        let Some(goal) = goal_now else {
+            return false;
+        };
+        if goal.state != "active" {
+            return false;
+        }
+        let Some(attempt) = goal
+            .attempts
+            .iter()
+            .find(|attempt| {
                 attempt.task_id == task
                     && matches!(attempt.state.as_str(), "running" | "queued" | "acquiring")
                     && attempt.superseded_at.is_none()
             })
-        })
-}
-
-fn active_task(core: &Core, worker: &str) -> Option<(String, String, String)> {
-    let reg = core
-        .crew
-        .channel_runs
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let active = reg.active_by_child.get(worker)?;
-    if !is_goal_attempt(core, &active.parent_thread_id, &active.task_id) {
-        return None;
-    }
-    Some((
-        active.parent_thread_id.clone(),
-        active.task_id.clone(),
-        active.project_id.clone(),
-    ))
-}
-
-/// Clear every episode for a parent thread on human message/steer/resume, stop, retire or archive.
-pub(crate) fn clear_parent(reg: &mut ChannelRunRegistry, thread_id: &str) {
-    reg.stall_episodes
-        .retain(|_, state| state.parent_thread_id != thread_id);
-}
-
-/// Clear one task's episode on approval wait (approval wins) or when its run ends.
-pub(crate) fn clear_task(reg: &mut ChannelRunRegistry, task_id: &str) {
-    reg.stall_episodes.remove(task_id);
-}
-
-/// Events that can change stall evidence. Tool argument deltas, text deltas, heartbeats and
-/// background progress do not trigger an evaluation by themselves; their outcome/end events do.
-fn may_change_stall(event: &AgUiEvent) -> bool {
-    match event {
-        AgUiEvent::ToolCallStart { .. }
-        | AgUiEvent::ToolCallEnd { .. }
-        | AgUiEvent::ToolCallResult { .. }
-        | AgUiEvent::TextMessageEnd { .. }
-        | AgUiEvent::RunStarted { .. }
-        | AgUiEvent::RunFinished { .. }
-        | AgUiEvent::RunError { .. } => true,
-        AgUiEvent::ActivitySnapshot { activity_type, .. } => activity_type == "plan",
-        AgUiEvent::Custom { name, .. } => {
-            name != "tool.heartbeat" && name != "background.task.progress"
+            .cloned()
+        else {
+            return false;
+        };
+        (Some(goal), Some(attempt))
+    } else {
+        // Non-goal channel workers: channel crew_delegate work only (origin ChiefOfStaff/Bot).
+        // Direct @bot/human work has origin Human and is untouched by E2.
+        if origin_human {
+            return false;
         }
-        _ => false,
-    }
-}
-
-/// Observe one live worker event. A zero-delay yielded task lets the pump store the event before
-/// evaluation, so checkpoint decisions see the failure that triggered them. The bounded timer is
-/// the only sleep; no retry, replay or new run is ever started.
-pub(crate) fn note_event(core: &Arc<Core>, worker: &str, event: &AgUiEvent) {
-    if !may_change_stall(event) {
-        return;
-    }
-    let Some((_, task, _)) = active_task(core, worker) else {
-        return;
+        (None, None)
     };
-    let _ = task;
-    let core = Arc::clone(core);
-    let worker = worker.to_owned();
-    tokio::spawn(async move {
-        tokio::task::yield_now().await;
-        let _ = evaluate(&core, &worker, unix_now()).await;
-    });
-}
-
-/// One deterministic evaluation for a goal-attempt worker. now is explicit so tests can drive
-/// quiet/stall/grace boundaries without sleeping. Returns true when this call paused the episode.
-pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
-    let Some((parent, task, project)) = active_task(core, worker) else {
-        return false;
+    let goal_target = goal.is_some();
+    let bot_summary = core
+        .crew
+        .channels
+        .thread_bots(&parent)
+        .bots
+        .into_iter()
+        .find(|bot| {
+            bot.active_task_id.as_deref() == Some(task.as_str())
+                || bot.bot_id.eq_ignore_ascii_case(&active_bot_id)
+        });
+    let bot_state = bot_summary.as_ref().map(|bot| bot.state);
+    let non_goal_state = if goal_target {
+        None
+    } else {
+        bot_state
+            .as_ref()
+            .and_then(bot_running_state)
+            .map(str::to_owned)
     };
-    let Some(goal) = core.store.crew_goal(&parent).ok().flatten() else {
-        return false;
-    };
-    if goal.state != "active" {
-        return false;
-    }
-    let Some(attempt) = goal
-        .attempts
-        .iter()
-        .find(|attempt| {
-            attempt.task_id == task
-                && matches!(attempt.state.as_str(), "running" | "queued" | "acquiring")
-                && attempt.superseded_at.is_none()
-        })
-        .cloned()
-    else {
-        return false;
-    };
+    let bot_id = attempt
+        .as_ref()
+        .map(|attempt| attempt.bot_id.clone())
+        .unwrap_or(active_bot_id);
+    let attempt_state = attempt
+        .as_ref()
+        .map(|attempt| attempt.state.clone())
+        .or(non_goal_state.clone())
+        .unwrap_or_else(|| "running".to_owned());
+    let started_hint = attempt
+        .as_ref()
+        .and_then(|attempt| attempt.started_at.as_deref())
+        .and_then(parse_time);
     let waiting_approval = {
         let reg = core
             .crew
@@ -165,22 +144,39 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
         .ok()
         .flatten()
         .map(|task| task.state);
-    let queued_or_acquiring = is_queued_or_acquiring(&attempt.state, task_state.as_deref());
+    let queued_or_acquiring = is_queued_or_acquiring(&attempt_state, task_state.as_deref())
+        || bot_state.as_ref().is_some_and(bot_queued_or_acquiring);
     let run_awaiting_approval = core.store.thread(worker).is_ok_and(|thread| {
         thread
             .active_run
             .as_ref()
             .is_some_and(|run| run.state == RunState::AwaitingApproval)
     });
-    let ci_delivery = attempt.bot_id == "chief"
-        && attempt
-            .evidence
-            .as_deref()
-            .and_then(|text| text.lines().next())
-            .is_some_and(|line| line.starts_with("Waiting for CI "));
+    // Goal CI delivery is the attempt's Waiting for CI evidence (delivery_wait owns that timer);
+    // a non-goal channel worker is exempt when its bot summary shows a CI delivery wait.
+    let ci_delivery = match &attempt {
+        Some(attempt) => {
+            attempt.bot_id == "chief"
+                && attempt
+                    .evidence
+                    .as_deref()
+                    .and_then(|text| text.lines().next())
+                    .is_some_and(|line| line.starts_with("Waiting for CI "))
+        }
+        None => bot_summary.as_ref().is_some_and(|bot| {
+            bot.status_label.contains("Waiting for CI")
+                || bot
+                    .last_error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("Waiting for CI"))
+        }),
+    };
     let has_approval_or_wait = waiting_approval
         || run_awaiting_approval
-        || attempt.wait_reason.is_some()
+        || attempt
+            .as_ref()
+            .is_some_and(|attempt| attempt.wait_reason.is_some())
+        || bot_state.as_ref().is_some_and(bot_held_or_paused)
         || task_state
             .as_deref()
             .is_some_and(|state| matches!(state, "verifying" | "needs_person"));
@@ -193,11 +189,9 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
     let quiet_secs = core.config.crew_quiet_secs.max(1);
     let stall_secs = core.config.crew_stall_secs.max(quiet_secs);
     let grace = quiet_secs.min(STALL_GRACE_MAX_SECS);
-    let last_progress = scan
-        .last_progress
-        .into_iter()
-        .chain(attempt.started_at.as_deref().and_then(parse_time))
-        .max();
+    let earliest_event = events.iter().find_map(|row| parse_time(&row.ts));
+    let attempt_started = started_hint.or(earliest_event);
+    let last_progress = scan.last_progress.into_iter().chain(attempt_started).max();
     let failure = scan.last_tool_outcome == ToolOutcomeClass::Failed
         && scan.failure_streak >= super::FAILURE_CHECKPOINT_STREAK
         && scan.failure_episode_key.is_some();
@@ -276,7 +270,6 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
         .thread(worker)
         .ok()
         .and_then(|thread| thread.active_run.map(|run| run.id));
-    let attempt_started = attempt.started_at.as_deref().and_then(parse_time);
     let write_unknown = core
         .store
         .list_crew_worker_checkpoints(&project)
@@ -401,26 +394,37 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
             tool: _,
             count: _,
         } => {
-            // The durable table's closed episode kinds are stuck_quiet and possible_stall; a
-            // repeated-failure ask therefore uses possible_stall as its durable kind while the
-            // in-memory episode, notice and any pause keep the closed repeated_failure cause.
-            let request_kind = if kind == EPISODE_REPEATED_FAILURE {
-                EPISODE_STALL
-            } else {
-                kind
+            // E2: repeated_failure is a durable kind (migration 142); goal attempts carry
+            // goal/step through the E1 owner, non-goal channel workers pass both absent (NULL).
+            let checkpoint = match (&goal, &attempt) {
+                (Some(goal), Some(attempt)) => {
+                    core.auto_goal_checkpoint(
+                        &project,
+                        &parent,
+                        goal,
+                        attempt,
+                        worker,
+                        &episode_key,
+                        kind,
+                    )
+                    .await
+                }
+                _ => {
+                    core.auto_channel_checkpoint(
+                        &project,
+                        &parent,
+                        None,
+                        None,
+                        &task,
+                        &bot_id,
+                        worker,
+                        &episode_key,
+                        kind,
+                    )
+                    .await
+                }
             };
-            match core
-                .auto_goal_checkpoint(
-                    &project,
-                    &parent,
-                    &goal,
-                    &attempt,
-                    worker,
-                    &episode_key,
-                    request_kind,
-                )
-                .await
-            {
+            match checkpoint {
                 Ok((_request, created)) => {
                     // Grace is measured from this evaluation's logical now so tests with explicit
                     // now are deterministic; production now is wall time and the durable row
@@ -457,7 +461,7 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
                     false
                 }
                 Err(error) => {
-                    tracing::warn!(%error, %worker, "could not record an automatic goal stall checkpoint");
+                    tracing::warn!(%error, %worker, "could not record an automatic stall checkpoint");
                     false
                 }
             }
@@ -489,9 +493,12 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
                 state.timer_token = state.timer_token.wrapping_add(1);
                 state.timer_deadline = None;
             }
-            // Pause the goal first so idle/wake paths cannot enqueue a retry; then cancel the one
-            // active child run. No new attempt, replay or requeue is ever started.
-            core.pause_current_goal(&parent, &summary);
+            // Goal attempts: pause the goal first so idle/wake paths cannot enqueue a retry, then
+            // cancel the one active child run. Non-goal channel workers: never create/update a
+            // goal; pause the channel task through the existing pause_bot_task/cancel path.
+            if goal_target {
+                core.pause_current_goal(&parent, &summary);
+            }
             let cancelled = core
                 .store
                 .thread(worker)
@@ -499,8 +506,10 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
                 .and_then(|thread| thread.active_run)
                 .map(|run| core.runs.cancel(&run.id));
             if cancelled.as_ref().is_some_and(|result| result.is_ok()) {
+                // run_ended reads the pause record, applies the closed label/summary, and for a
+                // goal attempt records the cancelled attempt; no goal is touched for non-goal work.
                 true
-            } else {
+            } else if goal_target {
                 // No live run to end through run_ended: record the closed cancelled outcome now.
                 if let Err(error) =
                     core.store
@@ -509,6 +518,27 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
                     tracing::warn!(%error, %worker, "could not record the stalled goal attempt");
                 }
                 core.crew.channels.notify_goal(&parent);
+                true
+            } else {
+                // Non-goal fallback: no live run to cancel. Pause the channel task through the
+                // existing bot pause path so the state is visible in crew_thread_bots, then drop
+                // the active entry; no goal is created or updated.
+                let _ = core.crew.channels.pause_bot_task(
+                    &parent,
+                    &bot_id,
+                    &task,
+                    label.to_owned(),
+                    Some(summary.clone()),
+                    Some(summary.clone()),
+                );
+                {
+                    let mut reg = core
+                        .crew
+                        .channel_runs
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    reg.active_by_child.remove(worker);
+                }
                 true
             }
         }
