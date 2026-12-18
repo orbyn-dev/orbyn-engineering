@@ -5,6 +5,7 @@ import { formatCount, shortClock } from "../session/sessionFormat";
 import {
   PROJECTION_NOTE,
   continueCopy,
+  currentStepOf,
   policyView,
   runLimitView,
   stopLabelOf,
@@ -30,14 +31,6 @@ export interface WorkerRunRead {
   cumulative_tokens?: bigint | number | null;
   last_activity_at?: string | null;
   last_known_at?: string | null;
-}
-
-function currentStepOf(worker: WorkerRunRead): string {
-  const plan = worker.plan ?? [];
-  const active = plan.find((item) => item.status === "in_progress" || item.status === "in-progress" || item.status === "active");
-  const next = active ?? plan.find((item) => item.status !== "completed" && item.status !== "done") ?? plan[0];
-  const text = next?.text?.trim();
-  return text ? text : "Unknown";
 }
 
 function durableOf(worker: WorkerRunRead): string {
@@ -90,12 +83,12 @@ export function RunStateCard({
     const stop = stopLabelOf(worker.stop_code, { statusLabel: worker.status_label });
     // The live turn_budget_hit marker can appear on a still-running row before it pauses;
     // show the paused card only once the worker is actually paused/stopped.
-    const stillRunning = worker.group === "running" || /^Running\b/i.test(worker.status_label ?? "");
+    const stillRunning = worker.group === "running" || /^Running/i.test(worker.status_label ?? "");
     return stop.label === "Stopped · turn budget" && !stillRunning;
   });
-  const goalActive = goalState == null || goalState === "active";
+  // Only an explicitly active goal gets the goal-stays-Active copy; no goal / unreadable state does not.
+  const goalActive = goalState === "active";
   const paused = pausedWorker && goalActive ? pausedWorker : null;
-  if (!pv.fallback && !paused) return null;
   const budget = paused?.policy?.turn_budget ?? pv.turnBudget;
   const fallback = pv.fallback;
   const limit = paused && budget !== null ? runLimitView({
@@ -104,6 +97,10 @@ export function RunStateCard({
     turnsUsed: paused.turns_used ?? null,
     fallback,
   }) : null;
+  const runningWorker = workers.find((worker) => worker.group === "running" || /^(Running|Working)/i.test(worker.status_label ?? "")) ?? null;
+  const running = !pv.fallback && pv.tone === "continuous" && goalActive && !paused && runningWorker;
+  // Nothing to show (no policy fallback, no known-budget pause, no running Continuous card): omit cleanly.
+  if (!pv.fallback && !limit && !running) return null;
   const workerPolicy = paused?.policy ?? policy;
   const workerPv = policyView(workerPolicy);
   const target = paused?.bot_name?.trim() || "Builder";
@@ -125,6 +122,37 @@ export function RunStateCard({
           <p className="cng-fallback-kept">{pv.fallbackAlert.kept}</p>
         </div>
       ) : null}
+      {running ? (
+        <section
+          className="cng-limit cng-running"
+          role="status"
+          aria-label="Running · Continuous"
+          data-run-state="running-continuous"
+          data-execution-policy="continuous"
+        >
+          <div className="cng-chips">
+            <span className="cng-chip cng-chip-policy">Running · Continuous</span>
+            <span className="cng-chip">No turn limit</span>
+            <span className="cng-chip cng-chip-stop">Stop always available</span>
+          </div>
+          <p className="cng-lead">
+            {runningWorker.bot_name?.trim() || "Builder"} is past the {pv.turnBudget === null ? "finite" : `${pv.turnBudget}-turn`} finite window and still making progress.
+          </p>
+          <dl className="cng-grid">
+            <div><dt>Turns</dt><dd>{runningWorker.turns_used ?? "Unknown"}</dd></div>
+            <div><dt>Current step</dt><dd>{currentStepOf(runningWorker.plan)}</dd></div>
+            <div><dt>Last activity</dt><dd>{activityOf(runningWorker)}</dd></div>
+          </dl>
+          <p className="cng-note">No stop reason is recorded while running. Stop ends the active run; recorded changes, checks and receipts are kept.</p>
+          <div className="cng-actions">
+            {onStop ? <Button small tone="secondary" onClick={() => onStop(runningWorker)}>Stop</Button> : null}
+            {onReviewChanges ? (
+              <button type="button" className="text-action" onClick={onReviewChanges}>Review changes</button>
+            ) : null}
+          </div>
+          <p className="cng-projection" data-projection="policy-turn-budget-stop-label">{PROJECTION_NOTE}</p>
+        </section>
+      ) : null}
       {paused && limit ? (
         <section
           className="cng-limit"
@@ -140,7 +168,7 @@ export function RunStateCard({
           </div>
           <p className="cng-lead">{limit.body}</p>
           <dl className="cng-grid">
-            <div><dt>Current step</dt><dd>{currentStepOf(paused)}</dd></div>
+            <div><dt>Current step</dt><dd>{currentStepOf(paused.plan)}</dd></div>
             <div><dt>Last durable progress</dt><dd>{durableOf(paused)}</dd></div>
             <div>
               <dt>Turns</dt>

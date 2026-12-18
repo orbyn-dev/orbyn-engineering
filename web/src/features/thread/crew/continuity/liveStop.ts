@@ -22,6 +22,25 @@ export function markAllLiveHumanStops(threadId: string, botIds: readonly string[
   for (const botId of botIds) markLiveHumanStop(threadId, botId);
 }
 
+/** Clear one live observation (Continue/new launch/bot-left-stopped); a later automatic stop is then not human. */
+export function clearLiveHumanStop(threadId: string, botId: string): void {
+  if (!threadId || !botId) return;
+  const key = keyOf(threadId, botId);
+  if (!liveStops.delete(key)) return;
+  emit();
+}
+
+export function clearLiveHumanStopsForThread(threadId: string): void {
+  let changed = false;
+  for (const key of [...liveStops]) {
+    if (key.startsWith(threadId + ":")) {
+      liveStops.delete(key);
+      changed = true;
+    }
+  }
+  if (changed) emit();
+}
+
 export function liveHumanStopOf(threadId: string, botId: string): boolean {
   return liveStops.has(keyOf(threadId, botId));
 }

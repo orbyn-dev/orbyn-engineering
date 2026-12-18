@@ -276,6 +276,7 @@ export function BotSessionPanel({
         threadId={parentId}
         botId={bot.bot_id}
         statusLabel={statusLabel}
+        botState={bot.state}
         stopCode={worker?.stop_code ?? null}
         policy={session.view?.policy ?? null}
         worker={worker}
