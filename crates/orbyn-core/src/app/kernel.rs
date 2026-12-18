@@ -33,7 +33,22 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
 }
 
 pub(super) fn build_integrations(kernel_integrations: &[String]) -> IntegrationRegistry {
-    IntegrationRegistry::new(KernelIntegrationSelector::from_keys(kernel_integrations))
+    let mut registry =
+        IntegrationRegistry::new(KernelIntegrationSelector::from_keys(kernel_integrations));
+    for descriptor in [
+        crate::crew::reality::kernel::INTEGRATION,
+        crate::crew::counterexamples::kernel::INTEGRATION,
+    ] {
+        if let Err(error) = registry.register(descriptor) {
+            tracing::error!(
+                %error,
+                key = descriptor.key,
+                "could not register Kernel integration adapter; legacy path remains"
+            );
+            return IntegrationRegistry::new(KernelIntegrationSelector::Legacy);
+        }
+    }
+    registry
 }
 
 /// Registers the compiled pilot plugins through `register` and builds the registry. A defect in
@@ -236,6 +251,23 @@ mod tests {
             registry.read_availability::<PlanQuery>().state,
             AvailabilityState::Unavailable
         );
+    }
+
+    #[test]
+    fn verification_integrations_default_off_and_rollback() {
+        let (r, c) = (
+            crate::crew::reality::kernel::REALITY_COMPARE_KEY,
+            crate::crew::counterexamples::kernel::COUNTEREXAMPLE_PROPOSE_KEY,
+        );
+        let default_reg = build_integrations(&[]);
+        assert!(!default_reg.is_active(r) && !default_reg.is_active(c));
+
+        let selected = build_integrations(&[r.to_owned(), c.to_owned()]);
+        assert!(selected.is_active(r) && selected.is_active(c));
+        selected.force_legacy(r);
+        assert!(!selected.is_active(r) && selected.is_active(c));
+        selected.shutdown();
+        assert!(selected.is_shutdown() && !selected.is_active(c));
     }
 
     #[tokio::test]

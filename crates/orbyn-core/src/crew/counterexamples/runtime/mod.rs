@@ -20,7 +20,6 @@ use tokio::time::Instant;
 pub(crate) mod convert;
 mod replay;
 
-use super::finding::finding_from_run;
 use super::runner::ScenarioRunner;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -311,7 +310,7 @@ impl Core {
             let Some(report) = record.report.as_ref() else {
                 return Ok(());
             };
-            if let Some(finding) = finding_from_run(scenario, &record, report) {
+            if let Some(finding) = self.propose_counterexample_finding(scenario, &record, report) {
                 // An active finding for the same scenario version already covers this recurrence:
                 // keep it (and its repair attempts) instead of creating a fresh one. A new failure
                 // after a finding was verified or dismissed is a new record.
