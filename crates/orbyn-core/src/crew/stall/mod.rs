@@ -421,6 +421,8 @@ pub(crate) fn unknown_write_evidence(
     }
 }
 
-mod runtime;
+pub(crate) mod runtime;
+mod target;
 
-pub(crate) use runtime::{StallAttemptState, clear_parent, clear_task, note_event};
+pub(crate) use runtime::StallAttemptState;
+pub(crate) use target::{clear_parent, clear_task, note_event};
