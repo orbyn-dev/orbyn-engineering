@@ -229,7 +229,7 @@
   gap: 6px;
   padding: 24px 0;
 }
-.archive-empty-icon {
+.archive-empty > svg {
   color: var(--color-faint);
 }
 .archive-empty .empty {

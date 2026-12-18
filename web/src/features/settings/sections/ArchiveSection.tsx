@@ -66,7 +66,7 @@ export function ArchiveSection() {
         <Loading label="Loading archived threads" rows={3} />
       ) : groups.length === 0 ? (
         <div className="archive-empty">
-          <Archive className="archive-empty-icon" size={20} strokeWidth={1.5} aria-hidden />
+          <Archive size={20} strokeWidth={1.5} aria-hidden />
           <Empty title="No archived chats">
             <p>Chats you archive from the sidebar appear here.</p>
           </Empty>
