@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
 import { DirectStopNotice } from "../DirectStopNotice";
 import { StoppedRunCard } from "../StoppedRunCard";
-import { clearLiveHumanStopsForTest, markLiveHumanStop } from "../liveStop";
+import { clearLiveHumanStop, clearLiveHumanStopsForTest, markLiveHumanStop } from "../liveStop";
+import { auditA11y } from "../../../../crew/shared/a11yAudit.test-support";
 
 const continuous = (): CrewPolicyRead => ({
   saved_policy: { mode: "continuous", version: 2 },
@@ -53,8 +54,11 @@ describe("Order 5 S2 direct stopped labels", () => {
 
   it("accepts a closed P0 human-stop code without the live observation and never invents a stop for a running bot", () => {
     const { rerender } = render(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Retired" stopCode="stopped_by_you" policy={continuous()} />);
-    expect(screen.getByRole("status", { name: "Stopped bot" })).toHaveTextContent("Stop label: Stopped · Stopped by you");
-    expect(screen.getByRole("status", { name: "Stopped bot" })).toHaveAttribute("data-stop-caveat", "true");
+    const closed = screen.getByRole("status", { name: "Stopped bot" });
+    expect(closed).toHaveTextContent("Stop label: Stopped · Stopped by you");
+    // A closed stopped_by_you code is distinguishable on reload: no live-only caveat.
+    expect(closed).toHaveAttribute("data-stop-caveat", "false");
+    expect(closed).not.toHaveTextContent("after reload");
 
     rerender(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Building" policy={continuous()} />);
     expect(screen.queryByRole("status", { name: "Stopped bot" })).toBeNull();
@@ -71,9 +75,41 @@ describe("Order 5 S2 direct stopped labels", () => {
     const note = screen.getByRole("status", { name: "Stopped bot" });
     expect(note).toHaveTextContent("Failed · Changes kept");
     expect(note).toHaveTextContent("Stop label: Failed");
+    expect(note).toHaveTextContent("The run ended with Failed; recorded changes, checks and receipts are kept.");
+    expect(note).not.toHaveTextContent("Stop ended the active run");
     expect(note).not.toHaveTextContent("after reload a bare Stopped");
   });
 });
+
+
+  it("real direct-bot payload: live observation overrides the generic stopped code and survives only while live", () => {
+    markLiveHumanStop("t1", "u2");
+    const { container, unmount } = render(<DirectStopNotice threadId="t1" botId="u2" botState="retired" statusLabel="Stopped" stopCode="stopped" policy={continuous()} />);
+    const liveNote = screen.getByRole("status", { name: "Stopped bot" });
+    expect(liveNote).toHaveAttribute("data-stop-label", "stopped");
+    expect(liveNote).toHaveTextContent("Stop label: Stopped · Stopped by you (shown while live; after reload a bare Stopped is not distinguishable without a closed cause)");
+    expect(auditA11y(container)).toEqual([]);
+    unmount();
+
+    // After reload (no live observation) the same real payload is generic Stopped + reload caveat.
+    clearLiveHumanStopsForTest();
+    render(<DirectStopNotice threadId="t1" botId="u2" botState="retired" statusLabel="Stopped" stopCode="stopped" policy={continuous()} />);
+    const reload = screen.getByRole("status", { name: "Stopped bot" });
+    expect(reload).toHaveTextContent("Stop label: Stopped (after reload a bare Stopped is not distinguishable without a closed cause)");
+    expect(reload).not.toHaveTextContent("Stopped by you");
+  });
+
+  it("does not apply a live human label while the bot is running; a later automatic stop without live is not human", () => {
+    markLiveHumanStop("t1", "u2");
+    const { rerender } = render(<DirectStopNotice threadId="t1" botId="u2" botState="executing" statusLabel="Working" stopCode={null} policy={continuous()} />);
+    expect(screen.queryByRole("status", { name: "Stopped bot" })).toBeNull();
+    // Clear when Continue/new launch takes the bot live; a later automatic `stopped` must not be human.
+    clearLiveHumanStop("t1", "u2");
+    rerender(<DirectStopNotice threadId="t1" botId="u2" botState="retired" statusLabel="Stopped" stopCode="stopped" policy={continuous()} />);
+    const auto = screen.getByRole("status", { name: "Stopped bot" });
+    expect(auto).toHaveTextContent("Stop label: Stopped (after reload a bare Stopped is not distinguishable without a closed cause)");
+    expect(auto).not.toHaveTextContent("Stopped by you");
+  });
 
 describe("Order 5 S2 cancelled run row", () => {
   it("keeps changes with the reload caveat, G4 copy, policy and actions", () => {
@@ -100,4 +136,20 @@ describe("Order 5 S2 cancelled run row", () => {
     expect(row).toHaveTextContent("Stop label: Stopped · Stopped by you (live; after reload a bare Stopped is not distinguishable without a closed cause).");
     expect(row).toHaveTextContent("U2 stopped before verification.");
   });
+
+  it("uses closed stopped_by_you without a live caveat, and generic Stopped otherwise", () => {
+    const { rerender } = render(<StoppedRunCard policy={continuous()} stopCode="stopped_by_you" />);
+    const closed = screen.getByRole("status", { name: "Stopped run · Changes kept" });
+    expect(closed).toHaveTextContent("Stop label: Stopped · Stopped by you.");
+    expect(closed).not.toHaveTextContent("after reload");
+    rerender(<StoppedRunCard policy={continuous()} stopCode="stopped" />);
+    const generic = screen.getByRole("status", { name: "Stopped run · Changes kept" });
+    expect(generic).toHaveTextContent("Stop label: Stopped (after reload a bare Stopped is not distinguishable without a closed cause).");
+  });
+
+  it("passes the a11y audit", () => {
+    const { container } = render(<StoppedRunCard policy={continuous()} onReviewChanges={() => {}} onViewChecks={() => {}} />);
+    expect(auditA11y(container)).toEqual([]);
+  });
+
 });

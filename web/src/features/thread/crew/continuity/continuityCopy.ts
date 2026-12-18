@@ -229,9 +229,22 @@ export function stopLabelOf(
   options: { liveHumanStop?: boolean; statusLabel?: string | null } = {},
 ): StopLabelView {
   if (code && Object.hasOwn(STOP_CODE_LABELS, code)) {
+    // A live human-stop observation overrides the generic `stopped` code: P0 does not emit
+    // `stopped_by_you` for direct bots, so the live client record is the only honest human signal.
+    if (code === "stopped" && options.liveHumanStop === true) {
+      return {
+        label: STOP_CODE_LABELS.stopped_by_you.label,
+        tone: "warn",
+        liveHumanStop: true,
+        caveat: STOP_RELOAD_CAVEAT,
+        code,
+        legacy: false,
+      };
+    }
     const entry = STOP_CODE_LABELS[code];
     const live = code === "stopped_by_you";
-    return { label: entry.label, tone: entry.tone, liveHumanStop: live, caveat: live ? STOP_RELOAD_CAVEAT : null, code, legacy: false };
+    // A closed `stopped_by_you` is distinguishable on reload, so it carries no live-only caveat.
+    return { label: entry.label, tone: entry.tone, liveHumanStop: live, caveat: null, code, legacy: false };
   }
   if (options.liveHumanStop === true) {
     return {
@@ -261,6 +274,30 @@ export function stopLabelOf(
   return { label: "Stopped", tone: "muted", liveHumanStop: false, caveat: null, code: null, legacy: true };
 }
 
+/** Continuous is the only policy that asks before a human stop; Finite/fallback/unknown keep direct stop. */
+
+/** Cancelled-row stop input from P0 goal status + the in-session live observation over known bots. */
+export function cancelledRunStopView(input: {
+  goalStatus?: CrewGoalStatusRead | null;
+  liveBotIds?: readonly string[];
+}): { liveHumanStop: boolean; stopCode: "stopped_by_you" | "stopped" | null } {
+  const code = input.goalStatus?.stop_code;
+  return {
+    liveHumanStop: (input.liveBotIds?.length ?? 0) > 0,
+    stopCode: code === "stopped_by_you" ? "stopped_by_you" : code === "stopped" ? "stopped" : null,
+  };
+}
+
+export function shouldConfirmStop(policy: CrewPolicyRead | null | undefined): boolean {
+  return policyView(policy).tone === "continuous";
+}
+
+/** Only an in-progress/active plan item is the current step; a pending item is never promoted to it. */
+export function currentStepOf(plan: readonly { text?: string | null; status?: string | null }[] | null | undefined): string {
+  const active = (plan ?? []).find((item) => item.status === "in_progress" || item.status === "in-progress" || item.status === "active");
+  return clean(active?.text, 200) || "Unknown";
+}
+
 export interface ContinueCopy {
   label: string;
   /** Goal-active run-limit copy: gives another N-turn window explicitly; pauses again at the budget. */
@@ -279,8 +316,8 @@ export interface ContinueCopy {
 
 export function continueCopy(target: string, turnBudget: number | null, options: { goalActive?: boolean } = {}): ContinueCopy {
   const name = clean(target, 40) || "the task";
-  const budget = finite(turnBudget) && turnBudget >= 1 ? Math.round(turnBudget) : 20;
-  const window = `another ${budget}-turn window`;
+  const budget = finite(turnBudget) && turnBudget >= 1 ? Math.round(turnBudget) : null;
+  const window = budget === null ? "another turn window" : `another ${budget}-turn window`;
   const goalActive = options.goalActive !== false;
   return {
     label: `Continue ${name}`,
@@ -290,7 +327,7 @@ export function continueCopy(target: string, turnBudget: number | null, options:
     direct: `Continue ${name} resumes the same eligible session explicitly; one-shot children stay read-only.`,
     todo: `Continue ${name} resets task_turns_used; explicit new window.`,
     noSilent: goalActive ? `${NO_SILENT_RERUN} ${GOAL_STAYS_ACTIVE}` : NO_SILENT_RERUN,
-    savedLimit: `The saved turn limit (${budget} turns) is preserved.`,
+    savedLimit: budget === null ? null : `The saved turn limit (${budget} turns) is preserved.`,
   };
 }
 
@@ -307,17 +344,25 @@ export interface RunLimitView {
 
 /** `crew-run-limit-paused` / `crew-run-policy-finite-fallback` copy from the same P0 policy + worker readings. */
 export function runLimitView(input: { targetName?: string | null; turnBudget?: number | null; turnsUsed?: number | null; fallback?: boolean }): RunLimitView {
-  const budget = finite(input.turnBudget) && input.turnBudget >= 1 ? Math.round(input.turnBudget) : 20;
+  const budget = finite(input.turnBudget) && input.turnBudget >= 1 ? Math.round(input.turnBudget) : null;
   const target = clean(input.targetName, 40) || "Builder";
   const fallback = input.fallback === true;
   const stopChip = STOP_CODE_LABELS.turn_budget.label;
-  const policyChip = fallback ? `Finite fallback · ${budget} turns` : `Finite · ${budget} turns`;
+  const policyChip = fallback
+    ? `Finite fallback · ${budget === null ? "Unknown turns" : `${budget} turns`}`
+    : `Finite · ${budget === null ? "Unknown turns" : `${budget} turns`}`;
   const body = fallback
-    ? `Paused at the ${budget}-turn budget while running as Finite fallback.`
-    : `${target} reached the ${budget}-turn budget for this task.`;
+    ? budget === null
+      ? "Paused at the turn budget while running as Finite fallback."
+      : `Paused at the ${budget}-turn budget while running as Finite fallback.`
+    : budget === null
+      ? `${target} reached the turn budget for this task.`
+      : `${target} reached the ${budget}-turn budget for this task.`;
   const cont = continueCopy(target, budget);
   const noSilent = fallback
-    ? `Stop and Continue stay usable. Continue ${target} resets this task’s turn window (turns_used) and starts another ${budget}-turn window explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays version 2.`
+    ? budget === null
+      ? `Stop and Continue stay usable. Continue ${target} resets this task’s turn window (turns_used) and starts another turn window explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays version 2.`
+      : `Stop and Continue stay usable. Continue ${target} resets this task’s turn window (turns_used) and starts another ${budget}-turn window explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays version 2.`
     : `${NO_SILENT_RERUN} ${GOAL_STAYS_ACTIVE} ${cont.savedLimit ?? ""} ${cont.runLimit}`.replace(/\s+/g, " " ).trim();
   return {
     pauseChip: "Paused",
@@ -369,9 +414,6 @@ export function goalPauseView(
   };
 }
 
-export function runStateIsFallback(policy: CrewPolicyRead | null | undefined): boolean {
-  return policyView(policy).fallback;
-}
 
 export function stopTaskConfirmCopy(): { title: string; body: string; keep: string; stop: string; danger: string } {
   return { title: STOP_TASK_CONFIRM_TITLE, body: STOP_TASK_CONFIRM_BODY, keep: STOP_TASK_KEEP_COPY, stop: STOP_TASK_STOP_COPY, danger: G4_STOP_COPY };

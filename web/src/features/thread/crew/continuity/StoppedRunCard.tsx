@@ -23,9 +23,13 @@ export function StoppedRunCard({
 }) {
   const pv = policyView(policy);
   const label = stopLabelOf(stopCode, { liveHumanStop });
-  const caveat = label.liveHumanStop
-    ? "live; after reload a bare Stopped is not distinguishable without a closed cause"
-    : "after reload a bare Stopped is not distinguishable without a closed cause";
+  // A closed `stopped_by_you` code is distinguishable on reload and needs no live-only caveat.
+  const closedHuman = stopCode === "stopped_by_you";
+  const caveat = closedHuman
+    ? null
+    : label.liveHumanStop
+      ? "live; after reload a bare Stopped is not distinguishable without a closed cause"
+      : "after reload a bare Stopped is not distinguishable without a closed cause";
   const policyLine = pv.known
     ? pv.effective === "continuous" ? "Policy: Continuous · no turn limit" : pv.policyLine
     : "Policy: Unknown";
@@ -41,7 +45,7 @@ export function StoppedRunCard({
         <strong>Stopped · Changes kept</strong>
       </div>
       <p>
-        <b>Stop label:</b> {label.label} ({caveat}). {G4_STOP_COPY} {targetName} stopped before verification. The local edits are still in your checkout. Nothing is marked verified.
+        <b>Stop label:</b> {label.label}{caveat ? ` (${caveat})` : ""}. {G4_STOP_COPY} {targetName} stopped before verification. The local edits are still in your checkout. Nothing is marked verified.
       </p>
       <p>{policyLine} <small>({PROJECTION_CHIP})</small></p>
       <div className="cng-actions">

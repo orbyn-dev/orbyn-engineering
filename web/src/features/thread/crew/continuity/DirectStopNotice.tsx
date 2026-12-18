@@ -10,6 +10,7 @@ export function DirectStopNotice({
   threadId,
   botId,
   statusLabel,
+  botState,
   stopCode,
   policy,
   worker,
@@ -18,23 +19,35 @@ export function DirectStopNotice({
   threadId: string;
   botId: string;
   statusLabel: string;
+  /** BotSessionState: a live human observation only applies while the bot is stopped/retired, not running. */
+  botState?: string | null;
   stopCode?: CrewStopCode | null;
   policy?: CrewPolicyRead | null;
   worker?: WorkerRunRead | null;
   contextPercent?: number | null;
 }) {
   const live = useLiveHumanStop(threadId, botId);
-  const label = stopLabelOf(stopCode ?? null, { statusLabel, liveHumanStop: live });
+  // A live observation only counts while the bot is actually stopped/retired/failed; a running,
+  // waiting or paused-at-budget bot is not a stopped bot (a later automatic stop must not be human).
+  const liveStopped = live && (botState === "retired" || /^(Stopped|Failed|Retired)/.test(statusLabel));
+  const label = stopLabelOf(stopCode ?? null, { statusLabel, liveHumanStop: liveStopped });
   // turn_budget is a paused-at-budget run state (RunStateCard/todos), not a stopped bot; only an
   // observed human stop, a non-budget closed stop code, or an exact legacy stop/fail label counts.
-  const observed = live || (stopCode != null && stopCode !== "turn_budget") || /^Stopped|^Failed/.test(statusLabel);
+  const observed = liveStopped || (stopCode != null && stopCode !== "turn_budget") || /^Stopped|^Failed/.test(statusLabel);
   if (!observed) return null;
   const pv = policyView(policy);
-  const caveat = label.liveHumanStop
-    ? "shown while live; after reload a bare Stopped is not distinguishable without a closed cause"
-    : label.label === "Stopped"
-      ? "after reload a bare Stopped is not distinguishable without a closed cause"
-      : null;
+  const closedHuman = label.code === "stopped_by_you";
+  const caveat = closedHuman
+    ? null
+    : label.liveHumanStop
+      ? "shown while live; after reload a bare Stopped is not distinguishable without a closed cause"
+      : label.label === "Stopped"
+        ? "after reload a bare Stopped is not distinguishable without a closed cause"
+        : null;
+  const humanCopy = label.liveHumanStop || label.label === "Stopped";
+  const stopBody = humanCopy
+    ? G4_STOP_COPY
+    : `The run ended with ${label.label}; recorded changes, checks and receipts are kept.`;
   const pct = worker?.context_percent ?? contextPercent ?? null;
   const context = typeof pct === "number" && Number.isFinite(pct) ? `${Math.min(100, Math.max(0, Math.round(pct)))}%` : "Unknown";
   const rawTokens = worker?.cumulative_tokens ?? null;
@@ -63,7 +76,7 @@ export function DirectStopNotice({
         <b>Stop label:</b> {label.label}
         {caveat ? <small> ({caveat})</small> : null}
       </p>
-      <p>{G4_STOP_COPY}</p>
+      <p>{stopBody}</p>
       <p>{policyLine} <small>({PROJECTION_CHIP})</small></p>
       <p className="cng-stopnote-readings">
         Last activity {lastActivity} · Context {context} · Cumulative usage {tokens}

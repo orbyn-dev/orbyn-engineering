@@ -5,21 +5,17 @@ import {
   CONTINUE_RESUME_COPY,
   E1_E2_STOP_LABELS,
   GOAL_PAUSE_DEFERRED,
-  G4_STOP_COPY,
   PROJECTION_NOTE,
-  STOP_TASK_CONFIRM_BODY,
-  STOP_TASK_CONFIRM_TITLE,
-  STOP_TASK_KEEP_COPY,
-  STOP_TASK_STOP_COPY,
+  cancelledRunStopView,
   continueCopy,
+  currentStepOf,
   goalPauseView,
   policyView,
   runLimitView,
+  shouldConfirmStop,
   stopLabelOf,
-  stopTaskConfirmCopy,
   turnWindowView,
 } from "../continuityCopy";
-
 const finitePolicy = (over: Partial<CrewPolicyRead> = {}): CrewPolicyRead => ({
   saved_policy: { mode: "finite", version: 1 },
   effective_policy: { mode: "finite", version: 1 },
@@ -28,7 +24,6 @@ const finitePolicy = (over: Partial<CrewPolicyRead> = {}): CrewPolicyRead => ({
   chief_wake_ceiling: 4,
   ...over,
 });
-
 describe("Order 5 S2 continuityCopy mappings", () => {
   it("maps finite, continuous, legacy and unknown policies without inventing a fallback", () => {
     const finite = policyView(finitePolicy());
@@ -47,7 +42,6 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     });
     expect(finite.projectionChip).toBe("design-ahead read projection");
     expect(finite.projectionNote).toBe(PROJECTION_NOTE);
-
     const continuous = policyView(finitePolicy({
       effective_policy: { mode: "continuous", version: 2 },
       saved_policy: { mode: "continuous", version: 2 },
@@ -60,11 +54,9 @@ describe("Order 5 S2 continuityCopy mappings", () => {
       savedLimitChip: "saved turn limit 20 kept for a switch back to Finite",
       fallbackAlert: null,
     });
-
     // A legacy/missing saved policy is not a fallback; effective is still known.
     const legacy = policyView(finitePolicy({ saved_policy: null }));
     expect(legacy).toMatchObject({ known: true, fallback: false, savedVersion: null, tone: "finite" });
-
     const unknown = policyView(null);
     expect(unknown).toMatchObject({
       known: false,
@@ -79,7 +71,6 @@ describe("Order 5 S2 continuityCopy mappings", () => {
       fallbackAlert: null,
     });
   });
-
   it("builds the Finite fallback alert and chip from saved version + effective budget", () => {
     const fallback = policyView(finitePolicy({
       saved_policy: { mode: "finite", version: 2 },
@@ -102,7 +93,6 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     });
     expect(fallback.fallbackAlert?.updatesHref).toContain("#/");
   });
-
   it("uses effective turns_used directly and never fabricates 20 of 20 or a turns denominator without readings", () => {
     expect(turnWindowView({ turnsUsed: 20, turnBudget: 20 })).toEqual({
       known: true,
@@ -125,7 +115,6 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     // Usage-session totals are not an input to this helper at all.
     expect(Object.keys(turnWindowView({ turnsUsed: 20, turnBudget: 20 }))).not.toContain("turns");
   });
-
   it("maps closed stop codes exactly; null falls back only to an exact legacy label or live human stop", () => {
     expect(stopLabelOf("turn_budget")).toMatchObject({ label: "Stopped · turn budget", tone: "warn", code: "turn_budget", liveHumanStop: false });
     expect(stopLabelOf("repeated_failure").label).toBe("Stopped · repeated failure");
@@ -135,17 +124,23 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     expect(stopLabelOf("restart_interrupted")).toMatchObject({ label: "Restart interrupted", liveHumanStop: false });
     expect(stopLabelOf("failed")).toMatchObject({ label: "Failed", tone: "danger" });
     expect(stopLabelOf("stopped")).toMatchObject({ label: "Stopped", tone: "muted" });
-
     const human = stopLabelOf("stopped_by_you");
     expect(human).toMatchObject({ label: "Stopped · Stopped by you", liveHumanStop: true, code: "stopped_by_you" });
-    expect(human.caveat).toContain("live copy");
-    expect(human.caveat).toContain("after reload");
-
+    // A closed code is distinguishable on reload; no live-only caveat.
+    expect(human.caveat).toBeNull();
+    // Real direct-bot stop: P0 code `stopped` + a live observation -> the live human label wins.
+    const liveOverStopped = stopLabelOf("stopped", { liveHumanStop: true });
+    expect(liveOverStopped).toMatchObject({ label: "Stopped · Stopped by you", liveHumanStop: true, code: "stopped" });
+    expect(liveOverStopped.caveat).toContain("live copy");
+    expect(liveOverStopped.caveat).toContain("after reload");
+    expect(stopLabelOf("stopped")).toMatchObject({ label: "Stopped", liveHumanStop: false, caveat: null });
+    // A specific closed code still wins over a live observation.
+    expect(stopLabelOf("turn_budget", { liveHumanStop: true })).toMatchObject({ label: "Stopped · turn budget", liveHumanStop: false });
+    expect(stopLabelOf("failed", { liveHumanStop: true })).toMatchObject({ label: "Failed", liveHumanStop: false });
     // Live observed human stop without a closed code.
     const live = stopLabelOf(null, { liveHumanStop: true });
     expect(live).toMatchObject({ label: "Stopped · Stopped by you", liveHumanStop: true, code: null });
     expect(live.caveat).toContain("after reload");
-
     // Exact legacy label only; free text never becomes a human stop or a closed code.
     expect(stopLabelOf(null, { statusLabel: "Stopped · turn budget" })).toMatchObject({
       label: "Stopped · turn budget",
@@ -165,7 +160,6 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     expect(stopLabelOf(null, { statusLabel: "Some free text" })).toMatchObject({ label: "Stopped", liveHumanStop: false, code: null });
     expect(stopLabelOf(null)).toMatchObject({ label: "Stopped", liveHumanStop: false, code: null });
   });
-
   it("exposes the E1/E2 legend entries and deferred goal-pause list from 643.5", () => {
     expect(E1_E2_STOP_LABELS.map((entry) => entry.label)).toEqual([
       "Stopped · turn budget",
@@ -187,7 +181,6 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     expect(GOAL_PAUSE_DEFERRED).toContain("paused_for_owner");
     expect(GOAL_PAUSE_DEFERRED).toContain("retry_exhausted");
   });
-
   it("builds continue copy per surface with an explicit new window and no silent re-run", () => {
     const c = continueCopy("U2", 20);
     expect(c.label).toBe("Continue U2");
@@ -198,9 +191,12 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     expect(c.todo).toBe("Continue U2 resets task_turns_used; explicit new window.");
     expect(c.noSilent).toBe("No silent re-run. The goal stays Active.");
     expect(c.savedLimit).toBe("The saved turn limit (20 turns) is preserved.");
-    expect(continueCopy("U2", null).explicit).toContain("another 20-turn window");
+    // Unknown budget never fabricates a 20-turn window.
+    expect(continueCopy("U2", null).explicit).not.toContain("20-turn");
+    expect(continueCopy("U2", null).explicit).toContain("another turn window");
+    expect(continueCopy("U2", null).savedLimit).toBeNull();
+    expect(continueCopy("U2", null).runLimit).toContain("gives another turn window explicitly");
   });
-
   it("builds the limit-paused and fallback run-card copy", () => {
     const finite = runLimitView({ targetName: "Builder", turnBudget: 20, turnsUsed: 20 });
     expect(finite).toMatchObject({
@@ -215,7 +211,6 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     expect(finite.noSilent).toContain("The saved turn limit (20 turns) is preserved.");
     expect(finite.noSilent).toContain("Continue Builder resets this task’s turn window");
     expect(finite.continueCopy).toBe(continueCopy("Builder", 20).runLimit);
-
     const fallback = runLimitView({ targetName: "Builder", turnBudget: 20, turnsUsed: 20, fallback: true });
     expect(fallback).toMatchObject({
       policyChip: "Finite fallback · 20 turns",
@@ -225,7 +220,6 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     expect(fallback.noSilent).toBe("Stop and Continue stay usable. Continue Builder resets this task’s turn window (turns_used) and starts another 20-turn window explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays version 2.");
     expect(fallback.continueCopy).toBe(continueCopy("Builder", 20).fallback);
   });
-
   it("keeps the goal summary authoritative and only emits a code chip when P0 supplies one", () => {
     const goal: Pick<CrewGoal, "state" | "summary"> = {
       state: "paused",
@@ -243,36 +237,39 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     });
     expect(freeText.resumeCopy).toBe(CONTINUE_RESUME_COPY);
     expect(freeText.codeLabel).toBeNull();
-
     // Free text alone never invents a closed code or a human stop.
     const freeHuman = goalPauseView({ state: "paused", summary: "Stopped by you: review first" }, null);
     expect(freeHuman).toMatchObject({ pauseCode: null, stopCode: null, codeLabel: null, stopIsHuman: false });
-
     const coded = goalPauseView(goal, { state: "paused", pause_code: "wake_ceiling_reached", stop_code: null });
     expect(coded).toMatchObject({ pauseCode: "wake_ceiling_reached", codeLabel: "Wake ceiling reached", resumeAllowed: true });
-
     const stopped = goalPauseView({ state: "stopped", summary: "Stopped by you." }, { state: "stopped", pause_code: null, stop_code: "stopped_by_you" });
     expect(stopped).toMatchObject({ state: "stopped", stopIsHuman: true, resumeAllowed: false, codeLabel: "Stopped · Stopped by you" });
-
     // paused_for_owner / retry_exhausted are currently not emitted; no fabricated chip.
     const deferred = goalPauseView({ state: "paused", summary: "Paused for owner." }, { state: "paused", pause_code: null, stop_code: null });
     expect(deferred).toMatchObject({ pauseCode: null, codeLabel: null });
-
     // Goal_status.state wins over CrewGoal.state; summary still comes from the goal.
     expect(goalPauseView(goal, { state: "active", pause_code: null, stop_code: null })).toMatchObject({ state: "active", resumeAllowed: false });
     expect(goalPauseView(null, null)).toMatchObject({ state: "unknown", pauseReason: null, resumeAllowed: false });
   });
-
-  it("exports the reviewed stop-confirm copy", () => {
-    expect(stopTaskConfirmCopy()).toEqual({
-      title: STOP_TASK_CONFIRM_TITLE,
-      body: STOP_TASK_CONFIRM_BODY,
-      keep: STOP_TASK_KEEP_COPY,
-      stop: STOP_TASK_STOP_COPY,
-      danger: G4_STOP_COPY,
-    });
-    expect(STOP_TASK_CONFIRM_TITLE).toBe("Stop this task?");
-    expect(STOP_TASK_CONFIRM_BODY).toBe("Stop ends the active run; recorded changes, checks and receipts are kept. Queued messages, if any, stay editable.");
-    expect(G4_STOP_COPY).toBe("Stop ended the active run; recorded changes, checks and receipts are kept.");
+  it("extracts only an active plan item as the current step; pending is Unknown", () => {
+    expect(currentStepOf([{ text: "Pending only", status: "pending" }])).toBe("Unknown");
+    expect(currentStepOf([{ text: "Done", status: "completed" }])).toBe("Unknown");
+    expect(currentStepOf([{ text: "Done", status: "completed" }, { text: "Doing", status: "in_progress" }])).toBe("Doing");
+    expect(currentStepOf([{ text: "Working", status: "active" }])).toBe("Working");
+    expect(currentStepOf([])).toBe("Unknown");
+    expect(currentStepOf(null)).toBe("Unknown");
+  });
+  it("confirms a stop only for a continuous policy", () => {
+    expect(shouldConfirmStop(finitePolicy({ saved_policy: { mode: "continuous", version: 2 }, effective_policy: { mode: "continuous", version: 2 } }))).toBe(true);
+    expect(shouldConfirmStop(finitePolicy())).toBe(false);
+    expect(shouldConfirmStop(finitePolicy({ fallback: true, saved_policy: { mode: "finite", version: 2 } }))).toBe(false);
+    expect(shouldConfirmStop(null)).toBe(false);
+  });
+  it("maps a cancelled run's closed/live human-stop input for the cancelled row", () => {
+    expect(cancelledRunStopView({ goalStatus: { state: "stopped", pause_code: null, stop_code: "stopped_by_you" }, liveBotIds: [] })).toEqual({ liveHumanStop: false, stopCode: "stopped_by_you" });
+    expect(cancelledRunStopView({ goalStatus: { state: "cancelled", pause_code: null, stop_code: "stopped" }, liveBotIds: [] })).toEqual({ liveHumanStop: false, stopCode: "stopped" });
+    expect(cancelledRunStopView({ goalStatus: null, liveBotIds: ["build"] })).toEqual({ liveHumanStop: true, stopCode: null });
+    // After reload the live list is empty; a null/other closed code stays generic.
+    expect(cancelledRunStopView({ goalStatus: null, liveBotIds: [] })).toEqual({ liveHumanStop: false, stopCode: null });
   });
 });
