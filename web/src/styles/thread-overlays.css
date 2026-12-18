@@ -191,6 +191,7 @@
 .diff-count {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   min-height: 24px;
   padding: 0;
   border: 0;
@@ -198,6 +199,19 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+.diff-count > svg {
+  flex: none;
+  color: var(--color-muted);
+  transition: transform var(--m-fast) var(--m-io);
+}
+.diff-count[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .diff-count > svg {
+    transition: none;
+  }
 }
 .changed-files {
   display: flex;
@@ -212,7 +226,8 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 2px 4px;
+  min-height: 26px;
+  padding: 3px 6px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -220,6 +235,17 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+.changed-files button > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.changed-files button .diff-add,
+.changed-files button .diff-del {
+  flex: none;
 }
 .changed-files button:hover {
   background: var(--color-hover);
