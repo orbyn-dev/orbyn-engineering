@@ -1,7 +1,8 @@
 //! Pin lifecycle: resolve the allowed skills for an attempt, keep its generation in the
 //! library store while the pin lives, and release it when the attempt ends or is pruned.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsStr;
 use std::sync::Arc;
 
 use orbyn_contracts::SkillSelectionBasis;
@@ -10,6 +11,7 @@ use crate::error::{CoreError, Result};
 use crate::tools::skills_index::SkillOrigin;
 use crate::tools::skills_pin::{PinnedSkill, RunSkills};
 
+use super::readiness;
 use super::{DEFAULT_PROFILE, SkillService};
 
 impl SkillService {
@@ -19,6 +21,11 @@ impl SkillService {
     /// resolve or the attempt stops before it starts.
     pub fn pin_run(&self, run_id: &str, allowed: &[String], require_all: bool) -> Result<()> {
         self.ensure_pin(run_id, allowed, require_all).map(|_| ())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pin_with_path(&self, id: &str, a: &[String], p: Option<&OsStr>) -> Result<()> {
+        self.ensure_pin_with_path(id, a, false, Some(p)).map(|_| ())
     }
 
     /// The attempt's pinned inventory, when one was resolved at assignment.
@@ -34,11 +41,16 @@ impl SkillService {
         }
     }
 
-    pub(super) fn ensure_pin(
+    pub(super) fn ensure_pin(&self, id: &str, a: &[String], req: bool) -> Result<Arc<RunSkills>> {
+        self.ensure_pin_with_path(id, a, req, None)
+    }
+
+    fn ensure_pin_with_path(
         &self,
         run_id: &str,
         allowed: &[String],
         require_all: bool,
+        path_override: Option<Option<&OsStr>>,
     ) -> Result<Arc<RunSkills>> {
         // A retried start of the same run keeps the assignment's original pin.
         if let Some(pin) = self.pins.get(run_id) {
@@ -48,13 +60,18 @@ impl SkillService {
         // Reserve the generation before the inventory read, so a concurrent refresh and
         // prune cannot drop the revision this pin is about to resolve.
         self.revisions.pin_generation(generation);
-        let index = match self.index() {
-            Ok(index) => index,
-            Err(error) => {
-                self.revisions.unpin_generation(generation);
-                return Err(error);
-            }
-        };
+        let library_root = self
+            .library_root_for_generation(generation)
+            .inspect_err(|_| self.revisions.unpin_generation(generation))?;
+        let index = self
+            .index
+            .snapshot(library_root.as_deref(), &self.local)
+            .inspect_err(|_| self.revisions.unpin_generation(generation))?;
+        let closure = self
+            .closure_cache
+            .get(library_root.as_deref(), &index.inventory_digest());
+        let env_path =
+            path_override.map_or_else(|| std::env::var_os("PATH"), |p| p.map(OsStr::to_os_string));
         let mut skills = BTreeMap::new();
         let mut bases = BTreeMap::new();
         let mut missing = Vec::new();
@@ -77,8 +94,16 @@ impl SkillService {
                     } else {
                         SkillSelectionBasis::DefaultAllowed
                     };
+                    let mut pinned = PinnedSkill::from_indexed(entry);
+                    pinned.readiness = readiness::skill_readiness(
+                        entry,
+                        library_root.as_deref(),
+                        self.local.root(),
+                        &closure,
+                        env_path.as_deref(),
+                    );
                     bases.insert(name.clone(), basis);
-                    skills.insert(name.clone(), PinnedSkill::from_indexed(entry));
+                    skills.insert(name.clone(), pinned);
                 }
                 None => missing.push(name.clone()),
             }
@@ -105,14 +130,14 @@ impl SkillService {
         self.pins.insert(pin.clone());
         // A closed run's pin is no longer useful; keep active attempts only (and this
         // new one, which may be a warm-process placeholder not yet in the store).
-        let active: Vec<String> = self
+        let active: HashSet<String> = self
             .store
             .active_runs()
             .map(|runs| runs.into_iter().map(|run| run.id).collect())
             .unwrap_or_default();
         let removed = self
             .pins
-            .retain(|pin_run| pin_run == run_id || active.iter().any(|id| id == pin_run));
+            .retain(|pin_run| pin_run == run_id || active.contains(pin_run));
         for old in removed {
             self.revisions.unpin_generation(old.library_generation());
             self.forget_selection(old.run_id());

@@ -25,6 +25,7 @@ use std::path::Path;
 use crate::error::Result;
 
 pub use closure::{ClosureDiagnostic, LibraryClosureReport, OptionalAssetKind};
+pub(crate) use closure::{LibraryClosureInspection, inspect_skill_closure};
 pub use store::SkillLibraryStore;
 pub use types::{
     LIBRARY_CACHE_DIR, SkillLibraryCurrent, SkillLibraryRefresh, SkillLibraryRefreshOutcome,
