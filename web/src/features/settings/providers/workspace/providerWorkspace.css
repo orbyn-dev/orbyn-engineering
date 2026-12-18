@@ -3,7 +3,7 @@
    shared colour roles. */
 
 /* The provider workspace needs the room the five-column frames use; other Settings pages keep their 680px column. */
-.settings-body:has(.provider-workspace) {
+.settings-page .settings-body:has(.provider-workspace) {
   max-width: 1120px;
 }
 
@@ -14,8 +14,8 @@
 
 .pw-layout {
   display: grid;
-  grid-template-columns: 164px minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: 156px minmax(0, 1fr);
+  gap: 16px;
   align-items: start;
 }
 
@@ -525,4 +525,26 @@
 .pw-link-button:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+}
+
+/* Narrow index table compaction at <= 720px so IN USE and toggles stay inside 640px viewports without clipping. */
+@container (max-width: 720px) {
+  .pw-main .pw-table[aria-label="Providers"] th[scope="col"],
+  .pw-main .pw-table[aria-label="Other providers"] th[scope="col"] { padding: 6px 4px; font-size: 10px; white-space: normal; }
+  .pw-main .pw-table[aria-label="Providers"] :is(td, th[scope="row"]),
+  .pw-main .pw-table[aria-label="Other providers"] :is(td, th[scope="row"]) { padding: 8px 4px; font-size: var(--text-meta); }
+  .pw-main .pw-table[aria-label="Providers"] .pw-row-provider,
+  .pw-main .pw-table[aria-label="Other providers"] .pw-row-provider,
+  .pw-main .pw-table[aria-label="Providers"] td:nth-child(4),
+  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(4),
+  .pw-main .pw-table[aria-label="Providers"] td:nth-child(5),
+  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(5) { min-width: 0; }
+  .pw-main .pw-table[aria-label="Providers"] td:nth-child(2),
+  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(2) { white-space: normal; }
+  .pw-main .pw-table[aria-label="Providers"] td:nth-child(6),
+  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(6) { width: auto; }
+  .pw-main .pw-table[aria-label="Providers"] :is(.pw-row-open, .pw-row-static),
+  .pw-main .pw-table[aria-label="Other providers"] :is(.pw-row-open, .pw-row-static) { gap: 6px; }
+  .pw-main .pw-table[aria-label="Providers"] .pw-mark,
+  .pw-main .pw-table[aria-label="Other providers"] .pw-mark { width: 28px; height: 28px; }
 }

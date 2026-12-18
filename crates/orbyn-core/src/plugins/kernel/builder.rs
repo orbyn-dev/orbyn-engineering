@@ -8,9 +8,10 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
+#[cfg(test)]
+use super::contract::ServiceKey;
 use super::contract::{
     BuildResult, HOST_API, KernelPluginDescriptor, KernelPluginKind, QueryHandler, ReadQuery,
-    ServiceKey,
 };
 use super::registry::{Factory, Lifecycle, PluginRecord, Registry};
 
@@ -81,6 +82,7 @@ impl RegistryBuilder {
 
     /// Registers a typed service another plugin may require. `key.capability` must be the
     /// descriptor's provided capability.
+    #[cfg(test)]
     pub(crate) fn register_service<S: Send + Sync + 'static>(
         &mut self,
         descriptor: KernelPluginDescriptor,
@@ -156,7 +158,7 @@ impl RegistryBuilder {
                         plugin.descriptor.id
                     ));
                 }
-                if self.plugins[provider].kind != KernelPluginKind::Service {
+                if self.plugins[provider].kind == KernelPluginKind::Query {
                     return Err(format!(
                         "plugin `{}` requires `{required}`, which plugin `{}` provides as a query; only service capabilities can be required",
                         plugin.descriptor.id, self.plugins[provider].descriptor.id

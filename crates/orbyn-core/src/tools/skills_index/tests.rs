@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::*;
 
+mod limits;
 mod scale;
 use crate::store::Store;
 use crate::testing::TempDir;

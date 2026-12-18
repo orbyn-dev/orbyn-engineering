@@ -5,6 +5,7 @@
 //! never touched; `SkillService` reads the current published revision when one exists and
 //! falls back to the workspace root otherwise.
 
+mod closure;
 mod fetch;
 mod store;
 mod store_cache;
@@ -23,18 +24,26 @@ use std::path::Path;
 
 use crate::error::Result;
 
+pub use closure::{ClosureDiagnostic, LibraryClosureReport, OptionalAssetKind};
 pub use store::SkillLibraryStore;
 pub use types::{
     LIBRARY_CACHE_DIR, SkillLibraryCurrent, SkillLibraryRefresh, SkillLibraryRefreshOutcome,
     SkillLibrarySource,
 };
-use validate::validate_library_tree;
-pub(crate) use validate::{MAX_LIBRARY_BYTES, MAX_LIBRARY_FILES, MAX_REFERENCED_BYTES};
+pub(crate) use validate::{
+    MAX_LIBRARY_BYTES, MAX_LIBRARY_FILES, MAX_REFERENCED_BYTES, MAX_SKILL_BYTES,
+    validate_library_tree,
+};
 
 /// Validate a local directory as a skill library and return its content tree digest, for
 /// callers that pin a digest before refreshing. Reads no network and publishes nothing.
 pub fn skill_library_digest(root: &Path) -> Result<String> {
     Ok(validate_library_tree(root)?.tree_digest)
+}
+
+/// Validate a local directory's mandatory vs optional skill asset closure without publishing.
+pub fn skill_library_closure(root: &Path) -> Result<LibraryClosureReport> {
+    Ok(validate_library_tree(root)?.closure)
 }
 
 /// The kept-file manifest of a validated library tree, for inspection and tests.

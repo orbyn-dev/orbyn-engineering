@@ -127,7 +127,7 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
         <TonePill tone={status.tone} label={status.label} />
         {limited && record ? <small className="pw-cell-note">Truthful limited UI · no undeclared controls</small> : null}
       </td>
-      <td>{account.map((line, index) => <span key={index} className="pw-account-line">{line}</span>)}</td>
+      <td>{account.map((line, index) => <span key={index} className="pw-account-line" title={line}>{line}</span>)}</td>
       <td><b>{model.main}</b><small>{model.small}</small></td>
       <td>
         {engine ? (
@@ -195,9 +195,9 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
       ? `Use ${SETUP_ACTION_LABEL[setup.action]} to fix it here, or Recheck once another window has finished`
       : "Recheck once another window has finished";
     return (
-      <section className="pw-setup-card" aria-label={`Recoverable setup card · ${engine.name}`} data-pw-setup={engine.id}>
+      <section className="pw-setup-card" aria-label={`${engine.name} setup`} data-pw-setup={engine.id}>
         <div className="pw-account-head">
-          <h3>Recoverable setup card · {engine.name}</h3>
+          <h3>{engine.name} setup</h3>
           <TonePill tone="wait" label="Needs recheck" />
           <span className="pw-grow" />
           <TonePill tone="muted" label={STEP_LABELS[setup.step]} />
@@ -226,9 +226,9 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
   if (!seen || !record) return null;
   const status = readinessStatus(record, { limited: false, engine });
   return (
-    <section className="pw-setup-card" data-pw-setup={engine.id} data-pw-setup-done="true" aria-label={`Recoverable setup card · ${engine.name}`}>
+    <section className="pw-setup-card" data-pw-setup={engine.id} data-pw-setup-done="true" aria-label={`${engine.name} setup`}>
       <div className="pw-account-head">
-        <h3>Recoverable setup card · {engine.name}</h3>
+        <h3>{engine.name} setup</h3>
         <TonePill tone={status.tone} label={status.label} />
       </div>
       <p>

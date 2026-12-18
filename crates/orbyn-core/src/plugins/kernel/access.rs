@@ -2,10 +2,14 @@
 //! classification of handler errors into fallback-eligible failures or refusals.
 
 use std::cell::Cell;
+#[cfg(not(test))]
+use std::marker::PhantomData;
+#[cfg(test)]
 use std::sync::Arc;
 
 use crate::error::CoreError;
 
+#[cfg(test)]
 use super::contract::{BuildResult, KernelError, KernelPluginKind, ServiceKey};
 use super::registry::Registry;
 
@@ -36,10 +40,15 @@ impl Drop for InFlight<'_> {
 /// Typed access to the capabilities the requesting plugin declared. A factory can only read a
 /// service its descriptor requires; anything else is refused as a build failure, not a panic.
 pub(crate) struct ServiceAccess<'a> {
+    #[cfg(test)]
     pub(super) registry: &'a Registry,
+    #[cfg(test)]
     pub(super) requester: usize,
+    #[cfg(not(test))]
+    pub(super) _marker: PhantomData<&'a ()>,
 }
 
+#[cfg(test)]
 impl ServiceAccess<'_> {
     pub(crate) fn required<S: Send + Sync + 'static>(
         &self,

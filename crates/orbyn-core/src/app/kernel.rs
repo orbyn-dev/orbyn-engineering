@@ -73,9 +73,7 @@ impl Core {
             .any(|entry| entry == "*" || entry == query_key)
     }
 
-    /// Invokes registered read `Q`, surfacing refusals unchanged and falling back to `original`
-    /// (logging once via `warned`) on any other [`KernelError`]. Callers check
-    /// `kernel_read_selected` first.
+    /// Invokes registered read `Q`; surfaces refusals and falls back to `original` once-logged.
     pub(crate) fn invoke_or_original<'a, Q: ReadQuery>(
         &'a self,
         reader: Q::Reader<'a>,
@@ -89,11 +87,7 @@ impl Core {
             Err(error) => {
                 debug_assert!(error.may_fall_back());
                 warned.call_once(|| {
-                    tracing::warn!(
-                        plugin = error.plugin(),
-                        query = Q::KEY,
-                        "kernel read fallback"
-                    );
+                    tracing::warn!(plugin = error.plugin(), query = Q::KEY, "kernel fallback");
                 });
                 original()
             }
@@ -119,7 +113,7 @@ mod tests {
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
         let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 3);
+        assert_eq!(registry.plugins().len(), 2);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible

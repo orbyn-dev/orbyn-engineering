@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
@@ -292,4 +294,9 @@ it("keeps a linked project's destination through skill selection and protects a 
     useWorkspace.setState({ projects: previous });
     useUi.setState({ draftProject: initialProject });
   }
+});
+
+it("keeps Search skills input at least 26px tall", () => {
+  const css = readFileSync(join(process.cwd(), "src/features/skills/skills.css"), "utf8");
+  expect(css).toMatch(/\.skills-search\s+\.native-search-input\s*\{[^}]*height:\s*26px;/s);
 });

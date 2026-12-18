@@ -3,7 +3,7 @@
 //! unresolved blockers, decisions needing attention, discovered regressions,
 //! paused checkpoints, and recommended next actions from durable local state.
 //!
-//! `kernel` registers the snapshot-provider service and the typed `crew.briefing.read.v1` query;
+//! `kernel` registers the typed `crew.briefing.read.v1` query;
 //! `read` holds the pure snapshot/aggregation; the original end-to-end implementation below stays
 //! intact as the independent fallback selected by `CoreConfig::kernel_reads`.
 

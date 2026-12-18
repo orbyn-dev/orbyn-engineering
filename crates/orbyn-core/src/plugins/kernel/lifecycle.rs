@@ -7,6 +7,8 @@
 //! the process; all three must stay panic-free and locks/waiters drop before `Drop`.
 
 use std::any::Any;
+#[cfg(not(test))]
+use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
@@ -102,11 +104,10 @@ impl Registry {
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let _ = self.records[index]
+            *self.records[index]
                 .ready
                 .write()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
+                .unwrap_or_else(PoisonError::into_inner) = None;
             if let Lifecycle::Ready(instance) = std::mem::replace(&mut *state, Lifecycle::Stopped) {
                 disposed.push(instance);
             }
@@ -296,8 +297,12 @@ impl Registry {
             }
         }
         let access = ServiceAccess {
+            #[cfg(test)]
             registry: self,
+            #[cfg(test)]
             requester: index,
+            #[cfg(not(test))]
+            _marker: PhantomData,
         };
         match (record.build)(&access) {
             Ok(instance) => Ok(instance),

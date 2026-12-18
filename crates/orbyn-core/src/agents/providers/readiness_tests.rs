@@ -367,3 +367,78 @@ fn a_failed_recheck_keeps_the_last_good_probe_time() {
         Some("t3")
     );
 }
+
+#[test]
+fn mirrored_signed_out_start_issue_fails_authenticated_not_runtime_reachable() {
+    let msg = crate::agents::driver::diagnostics::BUNDLED_DEEPSEEK_AUTH_MESSAGE;
+    // Mirrors EngineManager::with_start_issue: problem carries the start_issue message.
+    let deepseek = status(json!({
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "tier": "acp",
+        "auth": "logged_out",
+        "problem": msg,
+        "start_issue": {
+            "kind": "signed_out",
+            "message": msg,
+            "at": "2026-12-18T00:00:00Z"
+        }
+    }));
+    let record = provider_readiness_with(&deepseek, None, None, 0, "local", "t");
+    assert_eq!(record.runtime.source, RuntimeSource::Bundled);
+    assert_eq!(
+        record.first_failing_step,
+        Some(ReadinessStep::Authenticated)
+    );
+    assert_eq!(
+        record.actions,
+        vec![ReadinessAction::SignIn, ReadinessAction::Recheck]
+    );
+    let auth_stage = step(&record, ReadinessStep::Authenticated);
+    assert_eq!(auth_stage.status, ReadinessStageStatus::Failed);
+    assert_eq!(auth_stage.detail.as_deref(), Some(msg));
+}
+
+#[test]
+fn readiness_ledger_invalidates_cached_record_when_start_issue_changes() {
+    let mut ledger = ReadinessLedger::default();
+    assert_eq!(ledger.begin_probe("deepseek"), Some(0));
+    let ready_record = provider_readiness_with(
+        &status(json!({ "id": "deepseek", "name": "DeepSeek", "tier": "acp" })),
+        None,
+        None,
+        0,
+        "local",
+        "t1",
+    );
+    assert!(ledger.publish_with_issue(ready_record, None));
+    assert!(ledger.fresh_record("deepseek", None).is_some());
+
+    let issue = EngineStartIssue {
+        kind: EngineStartIssueKind::SignedOut,
+        message: crate::agents::driver::diagnostics::BUNDLED_DEEPSEEK_AUTH_MESSAGE.to_owned(),
+        at: "2026-12-18T00:00:00Z".to_owned(),
+    };
+    assert!(
+        ledger.fresh_record("deepseek", Some(&issue)).is_none(),
+        "signed_out start_issue must invalidate cached Ready record"
+    );
+
+    assert_eq!(ledger.begin_probe("deepseek"), Some(0));
+    let failed_record = provider_readiness_with(
+        &status(
+            json!({ "id": "deepseek", "name": "DeepSeek", "tier": "acp", "auth": "logged_out", "start_issue": issue }),
+        ),
+        None,
+        None,
+        0,
+        "local",
+        "t2",
+    );
+    assert!(ledger.publish_with_issue(failed_record, Some(issue.clone())));
+    assert!(ledger.fresh_record("deepseek", Some(&issue)).is_some());
+    assert!(
+        ledger.fresh_record("deepseek", None).is_none(),
+        "clearing start_issue must invalidate cached SignedOut record"
+    );
+}

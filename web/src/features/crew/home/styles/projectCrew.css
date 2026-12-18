@@ -1,7 +1,7 @@
 /* Work owns destination navigation. Standalone views still need their tab strip. */
 [data-work-rail] .project-crew .ch-tabs { display: none; }
 .project-crew { container: crew / inline-size; }
-.project-crew .ch-header { padding: 8px 20px; }
+.project-crew .ch-header { padding: 8px 28px; }
 .project-crew .ch-title { font-size: var(--text-body); letter-spacing: 0; }
 .project-crew .ch-body, .project-crew .ny-root {
   width: 100%;

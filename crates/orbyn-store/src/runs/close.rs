@@ -85,14 +85,27 @@ impl Store {
                 && let Some(note) = failure_note
                 && note.get("command").is_some()
             {
+                let mut value = note.clone();
+                if let Some(obj) = value.as_object_mut()
+                    && !obj.contains_key("engine")
+                    && let Ok(engine) = tx.query_row::<String, _, _>(
+                        "SELECT engine FROM runs WHERE id = ?1",
+                        [run_id],
+                        |row| row.get(0),
+                    )
+                {
+                    let is_bundled = engine == "deepseek" || engine.starts_with("deepseek:");
+                    obj.entry("bundled").or_insert_with(|| json!(is_bundled));
+                    obj.insert("engine".into(), json!(engine));
+                }
                 insert_event(
                     tx,
                     appended,
                     &guard.thread_id,
-                    None,
+                    Some(run_id),
                     &AgUiEvent::Custom {
                         name: "engine.sign_in_required".into(),
-                        value: note.clone(),
+                        value,
                     },
                 )?;
             }

@@ -103,6 +103,7 @@ function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt,
     if (!running && !quietClient) return;
     if (refreshNow) setTick((value) => value + 1);
     const timer = setInterval(() => {
+      if (typeof document !== "undefined" && (document.hidden || document.querySelector(".main-view[hidden]"))) return;
       setTick((value) => value + 1);
     }, running ? POLL_MS : IDLE_POLL_MS);
     return () => clearInterval(timer);

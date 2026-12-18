@@ -324,11 +324,7 @@ impl Registry {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut replaced = None;
         if matches!(*state, Lifecycle::Ready(_)) {
-            let _ = record
-                .ready
-                .write()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
+            *record.ready.write().unwrap_or_else(PoisonError::into_inner) = None;
             let next = Lifecycle::Failed {
                 cause: cause.to_owned(),
             };

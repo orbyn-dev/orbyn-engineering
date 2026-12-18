@@ -1,0 +1,162 @@
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useRouteFocus } from "../../../../app/shell/focus";
+import type { MockApi } from "../../../../../mock/api";
+import { useConnection } from "../../../../product/state/connection";
+import { installMockFetch } from "../../../../test-support";
+import { inApp } from "../../autopilot/approvals/test-support";
+import { NeedsYouInbox, resetInboxContinuity } from "../NeedsYouInbox";
+
+let mock: MockApi;
+
+beforeEach(async () => {
+  resetInboxContinuity();
+  mock = installMockFetch();
+  mock.reset("crew-held-account");
+  useConnection.setState({ remote: false });
+  window.location.hash = "#/crew/inbox";
+  window.localStorage.clear();
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+    cb(0);
+    return 1;
+  });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+  await inApp(false);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function ShellHarness({ showInbox, hiddenView = false }: { showInbox: boolean; hiddenView?: boolean }) {
+  return (
+    <main id="main">
+      <div className="main-view" hidden={hiddenView}>
+        <div className="ch-body-flush">
+          {showInbox ? <NeedsYouInbox /> : <div>Thread view</div>}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+describe("NeedsYouInbox continuity across Inbox <-> Thread navigation", () => {
+  it("preserves active filter and scroll position across unmount and remount per project scope", async () => {
+    const user = userEvent.setup();
+    const view = render(<ShellHarness showInbox />);
+    const main = document.getElementById("main")!;
+    const scroller = main.querySelector<HTMLElement>(".ch-body-flush")!;
+
+    await screen.findByRole("list", { name: "Needs you" });
+    await user.click(screen.getByRole("button", { name: "Approvals 3" }));
+    expect(screen.getByRole("button", { name: "Approvals 3" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(screen.getByRole("list", { name: "Needs you" })).getAllByRole("listitem")).toHaveLength(3);
+
+    main.scrollTop = 180;
+    scroller.scrollTop = 240;
+    act(() => {
+      main.dispatchEvent(new Event("scroll"));
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+
+    // Simulate navigating away to a Thread (unmounts Inbox) and then returning to Inbox.
+    view.rerender(<ShellHarness showInbox={false} />);
+    expect(screen.getByText("Thread view")).toBeVisible();
+
+    main.scrollTop = 0;
+    scroller.scrollTop = 0;
+    view.rerender(<ShellHarness showInbox />);
+    await screen.findByRole("list", { name: "Needs you" });
+    expect(screen.getByRole("button", { name: "Approvals 3" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(screen.getByRole("list", { name: "Needs you" })).getAllByRole("listitem")).toHaveLength(3);
+    expect(main.scrollTop).toBe(180);
+    expect(scroller.scrollTop).toBe(240);
+
+    // Switching to a specific project scope does not inherit the __all__ filter or scroll.
+    view.rerender(<ShellHarness showInbox={false} />);
+    window.location.hash = "#/crew/inbox?project=p-other";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    main.scrollTop = 0;
+    scroller.scrollTop = 50;
+    view.rerender(<ShellHarness showInbox />);
+    await screen.findByRole("list", { name: "Needs you" });
+    const filterBar = screen.getByRole("group", { name: "Filter the inbox" });
+    expect(within(filterBar).getByRole("button", { name: /^Needs you/ })).toHaveAttribute("aria-pressed", "true");
+    expect(within(filterBar).getByRole("button", { name: /^Approvals/ })).toHaveAttribute("aria-pressed", "false");
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it("does not overwrite or restore Inbox scroll while .main-view is hidden behind Settings", async () => {
+    const view = render(<ShellHarness showInbox />);
+    const main = document.getElementById("main")!;
+    const scroller = main.querySelector<HTMLElement>(".ch-body-flush")!;
+
+    await screen.findByRole("list", { name: "Needs you" });
+    main.scrollTop = 180;
+    scroller.scrollTop = 240;
+    act(() => {
+      main.dispatchEvent(new Event("scroll"));
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+
+    // Opening Settings marks .main-view hidden and scrolls/resets #main.
+    view.rerender(<ShellHarness showInbox hiddenView />);
+    main.scrollTop = 0;
+    act(() => {
+      main.dispatchEvent(new Event("scroll"));
+    });
+    main.scrollTop = 95;
+    act(() => {
+      main.dispatchEvent(new Event("scroll"));
+    });
+
+    // Returning from Thread while visible still restores Inbox's pre-Settings scroll positions.
+    view.rerender(<ShellHarness showInbox={false} />);
+    main.scrollTop = 0;
+    scroller.scrollTop = 0;
+    view.rerender(<ShellHarness showInbox />);
+    await screen.findByRole("list", { name: "Needs you" });
+    expect(main.scrollTop).toBe(180);
+    expect(scroller.scrollTop).toBe(240);
+
+    // Mounting while .main-view is hidden skips restoring onto #main.
+    view.rerender(<ShellHarness showInbox={false} hiddenView />);
+    main.scrollTop = 40;
+    view.rerender(<ShellHarness showInbox hiddenView />);
+    await waitFor(() => expect(main.querySelector(".ny-list")).not.toBeNull());
+    expect(main.scrollTop).toBe(40);
+    expect(main).not.toHaveAttribute("data-inbox-scroll-restored");
+  });
+
+  it("does not clobber main.scrollTop in useRouteFocus when returning to #/crew/inbox with restored scroll", () => {
+    const main = document.createElement("main");
+    main.id = "main";
+    main.tabIndex = -1;
+    const title = document.createElement("h1");
+    title.setAttribute("data-page-title", "");
+    title.tabIndex = -1;
+    title.textContent = "Inbox";
+    main.append(title);
+    document.body.append(main);
+
+    const ref = { current: main };
+    const view = renderHook(
+      (props: { key: string; name: string; ready: boolean; covered: string }) =>
+        useRouteFocus(props.key, props.name, props.ready, ref, props.covered),
+      { initialProps: { key: "#/threads/t-1", name: "thread", ready: true, covered: "#/threads/t-1" } },
+    );
+
+    main.scrollTop = 220;
+    main.setAttribute("data-inbox-scroll-restored", "true");
+    view.rerender({ key: "#/crew/inbox", name: "crew", ready: true, covered: "#/crew/inbox" });
+    expect(main.scrollTop).toBe(220);
+
+    // Other routes still reset scrollTop to 0.
+    main.removeAttribute("data-inbox-scroll-restored");
+    view.rerender({ key: "#/usage", name: "usage", ready: true, covered: "#/usage" });
+    expect(main.scrollTop).toBe(0);
+
+    main.remove();
+  });
+});

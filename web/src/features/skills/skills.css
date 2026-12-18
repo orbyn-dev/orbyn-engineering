@@ -12,6 +12,7 @@
 .skills-filter:hover { background: var(--color-hover); color: var(--color-text); }
 .skills-filter[aria-pressed="true"] { background: var(--color-primary); color: var(--color-onAccent); }
 .skills-search { margin-left: auto; min-width: 200px; }
+.skills-search .native-search-input { height: 26px; min-height: 26px; }
 .skills-filter:focus-visible, .skills-card:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .skills-content { padding: 0 32px 24px; overflow: auto; }
 .skills-page > .skills-content:first-child { padding-top: calc(var(--titlebar-h) + 12px); }
@@ -139,9 +140,9 @@
   .skills-source-lesson { flex-direction: column; align-items: flex-start; gap: 4px; }
   .skills-filters { flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
   .skills-search { order: -1; width: 100%; height: var(--button-h-sm, 36px); margin-left: 0; }
-  .skills-chip-rail { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; max-width: calc(100% + 8px); overflow-x: auto; scrollbar-width: none; padding: 4px; margin: -4px; scroll-padding: 4px; }
-  .skills-chip-rail::-webkit-scrollbar { display: none; }
-  .skills-filter { flex: none; white-space: nowrap; min-height: var(--button-h-sm, 36px); }
+  .skills-chip-rail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; overflow-x: visible; padding: 2px 0; margin: 0; }
+  .skills-filter { flex: none; max-width: 100%; height: auto; min-height: var(--button-h-sm, 36px); padding-block: 6px; white-space: normal; text-align: center; }
+  .skills-foot { max-width: 100%; flex-wrap: wrap; }
 }
 
 .skills-heading { flex-wrap: wrap; }
@@ -158,8 +159,8 @@
 .skills-detail p { font-size: var(--text-body); line-height: 1.6; }
 @media (max-width: 599px) {
   .skills-destination { padding-inline: 16px; }
-  .skills-chip-rail { display: flex; gap: 6px; overflow-x: auto; max-width: 100%; }
-  .skills-filter { flex-shrink: 0; height: 34px; }
+  .skills-chip-rail { display: flex; flex-wrap: wrap; gap: 6px; overflow-x: visible; max-width: 100%; }
+  .skills-filter { flex-shrink: 0; height: auto; min-height: 34px; padding-block: 6px; }
   .skills-card { flex-wrap: wrap; gap: 6px; }
   .skills-row-main { flex-basis: 100%; }
 }

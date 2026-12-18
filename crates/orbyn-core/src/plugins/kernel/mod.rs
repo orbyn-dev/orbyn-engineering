@@ -34,12 +34,13 @@ mod registry;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 pub(crate) use access::ServiceAccess;
 pub(crate) use builder::RegistryBuilder;
 #[cfg(test)]
-pub(crate) use contract::{AvailabilityState, CallOptions, CancelToken, Outcome};
+pub(crate) use contract::{AvailabilityState, CallOptions, CancelToken, Outcome, ServiceKey};
 pub(crate) use contract::{
     BuildResult, Call, CallCancel, HOST_API, KernelError, KernelPluginDescriptor, QueryHandler,
-    ReadQuery, RequestScope, ScopeKind, ScopedReader, ServiceKey,
+    ReadQuery, RequestScope, ScopeKind, ScopedReader,
 };
 pub(crate) use registry::Registry;
