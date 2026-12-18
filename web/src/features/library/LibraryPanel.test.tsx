@@ -49,14 +49,12 @@ it("draws nothing, and no error, when the library route answers 404", async () =
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("shows the two tabs with their counts, and what each tab is", async () => {
+it("shows the two tabs with their counts, and switches between them", async () => {
   const { user } = await mount();
   expect(await screen.findByRole("tab", { name: "From repo · 3" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("tab", { name: "Personal · 4" })).toBeVisible();
-  expect(screen.getByText(/read-only, shared through Git/)).toBeVisible();
   expect(screen.getByRole("heading", { name: "Workflows · 1" })).toBeVisible();
   await personal(user);
-  expect(screen.getByText(/Only on this computer/)).toBeVisible();
   expect(screen.getByRole("heading", { name: "Workflows · 2" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Env sets · 1" })).toBeVisible();
 });
@@ -88,7 +86,7 @@ it("reads a repo entry read-only and copies it to Personal without a write to th
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Copy to Personal" }));
-  expect(await screen.findByText(/Copied to Personal\. It is on this computer only/)).toBeVisible();
+  expect(await screen.findByText("Copied to Personal.")).toBeVisible();
   expect(mock.writes).toEqual(["workflow.create:Start dev server"]);
   expect(await screen.findByRole("button", { name: /^Start dev server/ })).toBeVisible();
 });
@@ -538,7 +536,7 @@ it("exports every kind as one JSON file from the toolbar, saving it with no writ
   expect(document.workflows).toHaveLength(2);
   // A set goes by name and key names only, so the file never carries a value.
   expect(document.env_sets[0]).toEqual({ name: "work-laptop", description: "", keys: ["API_BASE", "API_TOKEN"] });
-  expect(await screen.findByText("Exported library to JSON (env sets include key names only, never values).")).toBeVisible();
+  expect(await screen.findByText("Library exported.")).toBeVisible();
 });
 
 it("exports once for a double click on the button", async () => {

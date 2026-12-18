@@ -4,26 +4,19 @@ import { inDesktopApp, readShellStatus } from "../../../api/shell";
 import type { BackgroundPause } from "../../../generated/BackgroundPause";
 import type { BackgroundPauseRule } from "../../../generated/BackgroundPauseRule";
 import type { ShellStatus } from "../../../generated/ShellStatus";
-import { StatusPill } from "../../../ui/native";
-import { SettingGroup, SettingRow } from "../rows/SettingRow";
 
 /** How often General reads the shell again while it is open. */
 export const BACKGROUND_PAUSE_POLL_MS = 15_000;
 
-const CADENCE = "Saver waits 3 times longer, Performance half as long, never under one minute.";
-const RULES = "Pauses on screen lock, and on battery or Low Power Mode in Saver. Running threads continue.";
+/** Concise cadence and pause summary shown on the Activity profile row. */
+export const ACTIVITY_PROFILE_DESCRIPTION =
+  "Saver waits 3× longer, Performance half as long (min 1 min). Pauses on screen lock, and on battery or Low Power Mode in Saver.";
 
 const PAUSED_TEXT: Record<BackgroundPauseRule, string> = {
   screen_locked: "Background work is paused: the screen is locked. It resumes when you unlock.",
   on_battery: "Background work is paused: the computer is on battery power. It resumes when it is plugged in.",
   low_power: "Background work is paused: Low Power Mode is on. It resumes when you turn it off.",
 };
-
-const ROWS: { rule: BackgroundPauseRule; title: string; saverOnly?: boolean }[] = [
-  { rule: "screen_locked", title: "Screen locked" },
-  { rule: "on_battery", title: "On battery power", saverOnly: true },
-  { rule: "low_power", title: "Low Power Mode", saverOnly: true },
-];
 
 export interface BackgroundPauseState {
   background: BackgroundPause | null;
@@ -92,34 +85,5 @@ export function BackgroundPauseStatus({ state }: { state: BackgroundPauseState }
       <Info size={13} aria-hidden />
       {PAUSED_TEXT[background.rule]}
     </p>
-  );
-}
-
-/**
- * The cadence note under the activity profile, and the fixed pause rules below it: a plain
- * sentence with one row per rule, no controls. A browser tab has no shell to report the rules,
- * so it gets the desktop-app note instead of the rows.
- */
-export function BackgroundPauseBlock({ state, macos }: { state: BackgroundPauseState; macos: boolean }) {
-  const { background, attached } = state;
-  const saver = background?.profile === "saver";
-  return (
-    <>
-      <p className="setting-line-desc">{CADENCE}</p>
-      <SettingGroup title="Pause background work" description={RULES}>
-        {attached ? (
-          ROWS.filter((row) => !row.saverOnly || saver).map((row) => (
-            <SettingRow
-              key={row.rule}
-              title={row.title}
-              description={row.saverOnly && !macos ? "macOS only" : undefined}
-              tag={background?.rule === row.rule ? <StatusPill tone="waiting" label="Paused now" /> : undefined}
-            />
-          ))
-        ) : (
-          <p className="setting-line-desc">Needs the desktop app</p>
-        )}
-      </SettingGroup>
-    </>
   );
 }

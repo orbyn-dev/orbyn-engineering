@@ -140,8 +140,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (131, sql!("crew_routines_and_maintenance.sql")),
     (132, sql!("crew_planning/crew_counterexamples.sql")),
     (133, sql!("crew_planning/crew_counterexamples_reality.sql")),
-    // 128–131 Next-Gen; 132–133 Counterexamples (db::migrate repairs a legacy 128 row); 134–140 our reconciled stack;
-    // 141 plugins/voice/computer Phase 0 (main's 134 renumbered after the reconciled ledger).
+    // 128–131 Next-Gen; 132–133 Counterexamples; 134–140 reconciled stack; 141 plugins/voice/computer; 143 dispatch-intent index (renumbered; E2 holds 142).
     (134, sql!("threads/usage_requests.sql")),
     (135, sql!("crew_planning/direct/crew_direct_messages.sql")),
     (
@@ -162,6 +161,13 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (140, sql!("crew_planning/crew_workflows.sql")),
     (141, sql!("core/plugins_and_computer_grants.sql")),
+    // 142 Order 4 E2 all-channel stall asks (existing checkpoint table extended); C #3685
+    // renumbered to 143 when E2 landed first (E1/E1t -> E2/E2t -> C/Ct).
+    (
+        142,
+        sql!("crew_planning/checkpoints/crew_checkpoint_requests_all_channel.sql"),
+    ),
+    (143, sql!("crew_background/crew_dispatch_intents.sql")),
 ];
 
 // Keep the latest twenty redacted install, update and removal results per engine.

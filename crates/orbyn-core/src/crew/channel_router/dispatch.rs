@@ -39,6 +39,36 @@ impl ThreadChannelService {
         ThreadChannelState::Dispatched
     }
 
+    /// Read-only view of one tracked task: state label and the last recorded error, when any.
+    /// Used by dispatch-intent retransmission to report the real prior assignment without
+    /// settling, resuming or otherwise mutating a paused session.
+    pub(in crate::crew) fn tracked_task_state(
+        &self,
+        thread_id: &str,
+        task_id: &str,
+    ) -> Option<(String, Option<String>)> {
+        let threads = self
+            .threads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rec = threads.get(thread_id)?;
+        let task = rec.tasks.iter().rev().find(|t| t.task_id == task_id)?;
+        let state = if task.paused {
+            "paused"
+        } else if task.failed {
+            "failed"
+        } else if task.reported {
+            "completed"
+        } else {
+            "tracked"
+        };
+        let reason = rec
+            .bots
+            .get(&task.bot_id)
+            .and_then(|bot| bot.last_error.clone());
+        Some((state.to_owned(), reason))
+    }
+
     pub(super) fn settle_paused_for_new_dispatch(
         &self,
         thread_id: &str,

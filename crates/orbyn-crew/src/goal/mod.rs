@@ -1,6 +1,7 @@
 //! Goal steps are durable intent. A claim reserves one attempt before the channel queues a bot.
 //! Observations are accepted only for that attempt, never for a later retry of the same step.
 
+pub mod advance;
 pub mod plan;
 pub mod store_ext;
 

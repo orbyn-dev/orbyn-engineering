@@ -24,6 +24,7 @@ mod block;
 mod facts;
 mod inject;
 mod select;
+mod store_read;
 mod target;
 mod tools;
 
@@ -32,6 +33,7 @@ pub(crate) use tools::{
 };
 
 pub(crate) use inject::{injected_context_restore, merge_restore, push_context_restore_sources};
+pub(crate) use store_read::{read_state, read_state_from_store};
 
 /// Service-attested audit/selection event on the worker thread.
 pub(crate) const EVENT: &str = "crew.context_restore";
@@ -571,30 +573,4 @@ pub(super) fn read_state_for_episode(
         reason,
         note: NOTE.to_owned(),
     })
-}
-
-/// The worker's latest selection state (for `SessionWorker.context_restore`), using the latest
-/// completed compaction episode as the current one.
-pub(crate) fn read_state(events: &[ThreadEvent]) -> Option<SessionContextRestore> {
-    let latest = latest_completed_compaction(events)?;
-    // The newest selection event overall wins. A pending or superseded selection on an older
-    // episode still reads (as superseded) so the UI can show why it did not apply; an older applied/
-    // cancelled/unavailable selection is history and the current episode has no state yet.
-    let newest = events.iter().rev().find_map(|row| {
-        let value = restore_event(row)?;
-        let state = value.get("state").and_then(Value::as_str)?;
-        let episode = value
-            .get("episode")
-            .and_then(Value::as_str)
-            .and_then(parse_episode)?;
-        Some((episode, state))
-    });
-    match newest {
-        Some((episode, state))
-            if episode != latest && matches!(state, "requested" | "superseded") =>
-        {
-            read_state_for_episode(events, episode, Some(latest))
-        }
-        _ => read_state_for_episode(events, latest, Some(latest)),
-    }
 }

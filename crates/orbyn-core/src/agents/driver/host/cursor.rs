@@ -15,7 +15,7 @@ use super::connection::{Connection, RequestError};
 use super::frames::ErrorKind;
 use super::outcome::HOST_STOPPED;
 use super::pool::Pool;
-use crate::agents::driver::{MCP_SERVER_NAME, RunSpec};
+use crate::agents::driver::{InstanceEnv, MCP_SERVER_NAME, RunSpec};
 use crate::error::{CoreError, Result};
 
 const AUTH_LOGIN_URL_TIMEOUT: Duration = Duration::from_secs(15);
@@ -116,7 +116,12 @@ fn parse_bool_option(spec: &RunSpec, keys: &[&str]) -> Option<bool> {
 }
 
 /// Builds `open` / `send` options for `@cursor/sdk 1.5.5`.
-pub fn open_options(spec: &RunSpec, instance_id: Option<&str>, state_dir: Option<&Path>) -> Value {
+pub fn open_options(
+    spec: &RunSpec,
+    instance_id: Option<&str>,
+    state_dir: Option<&Path>,
+    env: &InstanceEnv,
+) -> Value {
     let mut options = Map::new();
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!({ "id": model }));
@@ -130,7 +135,6 @@ pub fn open_options(spec: &RunSpec, instance_id: Option<&str>, state_dir: Option
         _ => "agent",
     };
     options.insert("mode".into(), json!(mode));
-
     let full_access = matches!(
         spec.mode,
         PermissionMode::FullAccess | PermissionMode::NoApprovals
@@ -142,14 +146,7 @@ pub fn open_options(spec: &RunSpec, instance_id: Option<&str>, state_dir: Option
     };
     let auto_review =
         parse_bool_option(spec, &["autoReview", "auto_review"]).unwrap_or(!full_access);
-    let sandbox_enabled = if full_access {
-        false
-    } else if cfg!(windows) && auto_review {
-        // Windows SDK has no filesystem sandbox; disable default only when autoReview gates runs.
-        false
-    } else {
-        true
-    };
+    let sandbox_enabled = !(full_access || (cfg!(windows) && auto_review));
     options.insert("runtimeMode".into(), json!(runtime_mode));
     options.insert("autoReview".into(), json!(auto_review));
     options.insert(
@@ -166,11 +163,10 @@ pub fn open_options(spec: &RunSpec, instance_id: Option<&str>, state_dir: Option
             json!({ (MCP_SERVER_NAME): { "type": "http", "url": url } }),
         );
     }
-    if let Some(id) = instance_id.filter(|id| !id.is_empty()) {
-        options.insert("instanceId".into(), json!(id));
-    }
-    if let Some(dir) = state_dir {
-        options.insert("stateDir".into(), json!(dir));
+    options.extend(instance_fields(instance_id, state_dir));
+    let filtered = super::options::filtered_instance_env(spec, env);
+    if !filtered.is_empty() {
+        options.insert("env".into(), json!(filtered));
     }
     Value::Object(options)
 }

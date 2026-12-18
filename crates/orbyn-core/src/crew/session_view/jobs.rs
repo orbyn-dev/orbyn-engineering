@@ -175,11 +175,27 @@ pub(super) fn fold_jobs(
     }
 }
 
+/// The display limit must never hide running work from the completion decision.
+pub(super) struct SessionJobs {
+    pub(super) rows: Vec<SessionJob>,
+    pub(super) running: usize,
+}
+
+fn display_order(a: &SessionJob, b: &SessionJob) -> std::cmp::Ordering {
+    let rank = |state: &str| if state == "running" { 0 } else { 1 };
+    rank(&a.state)
+        .cmp(&rank(&b.state))
+        .then_with(|| b.ended_at.cmp(&a.ended_at))
+        .then_with(|| b.started_at.cmp(&a.started_at))
+        .then_with(|| a.task_id.cmp(&b.task_id))
+        .then_with(|| a.worker_thread_id.cmp(&b.worker_thread_id))
+}
+
 /// Job rows for the selected thread and its known worker threads, running first then newest.
 pub(super) fn session_jobs(
     thread_id: &str,
     events_by_thread: &BTreeMap<String, Vec<ThreadEvent>>,
-) -> Vec<SessionJob> {
+) -> SessionJobs {
     let mut jobs: BTreeMap<(String, String), (JobTrack, Option<String>)> = BTreeMap::new();
     for (id, events) in events_by_thread {
         fold_jobs(id, id != thread_id, events, &mut jobs);
@@ -210,17 +226,12 @@ pub(super) fn session_jobs(
             output_available: Some(track.output_seen || track.output_tail.is_some()),
             output_tail: track.output_tail,
         });
-        if rows.len() >= JOB_ROWS_MAX {
-            break;
-        }
     }
-    rows.sort_by(|a, b| {
-        let rank = |state: &str| if state == "running" { 0 } else { 1 };
-        rank(&a.state)
-            .cmp(&rank(&b.state))
-            .then_with(|| b.ended_at.cmp(&a.ended_at))
-            .then_with(|| b.started_at.cmp(&a.started_at))
-            .then_with(|| a.task_id.cmp(&b.task_id))
-    });
-    rows
+    let running = rows.iter().filter(|job| job.state == "running").count();
+    if rows.len() > JOB_ROWS_MAX {
+        rows.select_nth_unstable_by(JOB_ROWS_MAX, display_order);
+        rows.truncate(JOB_ROWS_MAX);
+    }
+    rows.sort_by(display_order);
+    SessionJobs { rows, running }
 }

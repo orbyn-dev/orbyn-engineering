@@ -425,6 +425,8 @@ only) and the base OpenCode ACP path do not report these fields, so they stay ab
 Settings shows Unknown / Tools not reported. Runtime usage `contextWindow` figures are not
 model-catalog limits and are never copied here.
 
+Favourite updates read and modify the current account map inside one settings transaction so concurrent saves preserve other accounts.
+
 **Per-account favourites.** `EngineModels.favorites` lists the saved favourite model IDs for
 the requested engine or connection (base engine or named provider instance), in saved order;
 it is always present and `[]` means none. `GET /api/engines/:id/models/favorites` reads the
@@ -726,6 +728,8 @@ edit to it is `409 config_structured_value` with the provider-configuration poin
 keys remain editable. MCP server editing follows below; the read-only `mcp` names/count/transport view stays in
 Behavior and Config ownership never returns MCP values.
 
+MCP edits that retain HTTP headers or bearer token settings must preserve the URL origin. A preview that includes write-only inputs expires when its in-memory edits change or the editor unmounts.
+
 **Codex MCP server editing.** `ProviderConfigView.mcp` lists Codex MCP server names, count and
 transport kind only (`stdio`, `http` or `unknown` for an unsupported shape), with `editable`,
 `locked_by` and `structured`; Claude and unsupported providers omit it. The same preview and
@@ -860,6 +864,161 @@ summarization-call usage, never covered-history or before/after counts, and the 
 OpenCode and Codex are the providers with a native endpoint override; for every other provider
 `server_url` remains a declared binding endpoint only. An endpoint written only
 inside environment variables is not detected as an endpoint change.
+
+**Compaction route declaration (Order 3 Slice 1).** Each engine route declares one compaction
+owner (`native_auto`, `host_triggered` or `unsupported`) and version through
+`EngineDriver::compaction_route()`: Claude (`claude-cli`), Codex (`codex-app-server`), Pi
+(`pi-compaction`), Cursor (`cursor-sdk`), Muse (`muse-compaction`) and DeepSeek
+(`deepseek-dsh-log-v4`) are native-auto; Kiro (`kiro-extension`) is host-triggered; `fx`,
+Agui/Terminal engines and any unknown custom Native tier are unsupported (a custom Native driver
+may override `compaction_route()` to declare its own); other ACP agents and OpenCode are
+negotiated through the engine's advertised `compact` command, with an unsupported effective owner
+until one is advertised. OpenCode reads the engine host's read-only
+`supportsDisableBackgroundCompaction` and `serverVersion` from the `open` reply: with the
+capability (server 2.3.1 or later) the host owns compaction because the default run options
+disable background auto; without it the provider stays native-auto; before the first open the
+route is undecided/unsupported. The composer shows Orbyn's `compact` only for routes that
+statically offer it, and shows negotiated routes only through engine-advertised commands; a
+statically unsupported route never appears compact-capable. Admission refuses `/compact` for a
+statically unsupported route and records it; negotiated ACP agents still report unsupported
+before `session/prompt`, and a statically unsupported ACP route is refused in `start_run` before
+any process. Slice 1 adds no trigger, suppression, retry, checkpoint change or provider default:
+it records existing observation as Core-only service-attested `context.recovery` events (schema 1;
+`owner_selected`, `manual_compaction_recorded`, `native_compacted`, `native_compaction_failed`,
+`host_compaction_failed`, `manual_compaction_failed`, `unsupported_route` and
+`stale_generation`; closed snake_case codes and owners; schema, thread, run, generation, episode,
+routeOwner, routeVersion, owner, code, afterCompaction, attempt counters and at; IDs and
+timestamps only, no payloads or free text; unknown codes fail parsing). A failed manual `/compact`
+is `manual_compaction_failed`, an auto failure on a host-triggered route is
+`host_compaction_failed`, and a generic ACP or Kiro old-version `/compact` refusal maps to
+`unsupported_route`. The generation key includes the engine: `session:<engine>:<session>`,
+`fresh:<engine>:<run>` before a session exists, or `thread:<engine>:<thread>` for an admission
+refusal (components are escaped; an engine switch or fallback clears `engine_session` through the
+handoff, so a new generation starts). The pump captures the observed episode's generation in
+`PumpState` at run start; a fresh run (`fresh:<engine>:<run>`) adopts its first session, and each
+`context.compacting` refreshes the captured generation. A run that starts with a saved session
+keeps its key until a `context.compacting` event, so a different first session is conservatively
+recorded as stale; the next run's `owner_selected` for the new generation carries the new owner. OpenCode route observation runs at run
+start (before the run's own open), so a same-session route change is reflected at the next
+`owner_selected`/run. A terminal whose captured generation no longer matches the thread's current
+generation is recorded as
+`stale_generation` (thread-level, never `native_compacted`/`*_failed`). Duplicate terminal events
+for one episode collapse to one observation; only an equal provider compaction id or an identical
+payload with no id counts as a duplicate. Slice 1 is event-only: `SessionContext` gains no
+read-model summary. The pump drops provider copies of `context.recovery`, like
+`context.injection`.
+
+**Generation ownership, replacement checkpoints and reconciliation (Order 3 Slice 2).**
+`owner_selected` is written per generation; a route owner/version change on the same generation
+writes a new `owner_selected` so the latest record is the one owner. Owner selection is decided by
+route identity (`routeOwner`/`routeVersion`), not by the latest record’s `owner` label: manual
+compaction records (`manual_compaction_recorded`, `manual_compaction_failed`) never cause a second
+`owner_selected` for the same generation and route. Slice 2 adds no host
+trigger: under `native_auto` the pump records native observations only and admits no automatic
+compaction run. A completed native compaction is reconciled on the next run: the run carries
+`afterCompaction` and the existing `context.injection.restore.required_restored` names, and Core
+adds one `native_reconciled` record for the episode with those names; when a required source
+cannot be re-resolved (an instruction that was available before and is not now, a required brief,
+context or selected recorded context that was not sent), `required_source_unavailable` names it.
+No source is fabricated. A completed `/compact` whose duplicate provider rows collapse to one
+`native_compacted` still reconciles once on the next run.
+
+Startup reconciliation runs before generic continuation. A persisted channel-bot child thread
+(`Crew @<bot>` subagent) interrupted by a restart is never auto-continued: Core saves an existing
+`crew_worker_checkpoints` row as `PausedForOwner` with `replaySafety: Unknown`,
+`interruptionReason: restart_interrupted` and the durable task/run/bot facts, records
+`restart_interrupted` and `checkpoint_saved` (or `checkpoint_unavailable`) on the child thread, and
+leaves queued items and the interrupted run for explicit Continue. A solo/lead thread keeps the
+existing three-try `continue_interrupted` budget, records `restart_interrupted` then
+`restart_reconciled`, and records `write_outcome_unknown` for uncertain tool effects or `stopped`
+when it does not continue. Recovery never resumes under closed authority: an untrusted project
+writes no checkpoint, records `restart_interrupted`, `checkpoint_unavailable` and `grant_revoked`,
+and nothing resumes (the interrupted child and its queued items stay for a later trusted restart);
+a pending recorded-context selection records `private_history_not_restored` and is never applied
+automatically.
+
+Before replacing a session, Core records the existing handoff as `checkpoint_saved` with a
+`handoffDigest`, the episode and, for an engine switch, the `routeChange` from the old route to
+the new one. This covers session loss/model rotation, `restart_session`, `switch_engine`, handoff
+rewinds and handoff forks; the runtime state stays in the existing runs/threads/handoff tables, so
+no table or migration is added. An authorized fallback target that drops native/host compaction
+capability to `unsupported` is refused with an `unsupported_route` record on the parent thread;
+an accepted fallback writes its effective `recoveryRoute` (owner, version, manual, auto) and any
+preserved paused `checkpointId` into the existing `fallback_authorized` audit row. The session
+view reads closed `context.recovery` notices for workers from existing events only
+(`worker_restart_paused`, `worker_restart_no_checkpoint`, `worker_restart_stopped`,
+`worker_private_history_not_restored`, `worker_recovery_grant_revoked`, `worker_restore_unavailable`,
+`worker_compaction_reconciled`, `worker_compaction_stale`); it is a read model and never resumes or
+applies anything. Slice 2 adds the closed codes `native_reconciled`, `checkpoint_saved`,
+`checkpoint_unavailable`, `restart_interrupted`, `restart_reconciled`, `replay_unsafe`,
+`write_outcome_unknown`, `grant_revoked`, `private_history_not_restored`,
+`required_source_unavailable` and `stopped`; `checkpointId` and `requiredRestored` are optional
+bounded fields on a record. Human stop still wins, and no private history is auto-restored.
+
+**Bounded host-triggered compaction, retry-once and compaction-call usage (Order 3 Slice 3).**
+Automatic host-triggered compaction is **off by default** and requires the local/project boolean
+setting `context_recovery_host_trigger` to be `true`; without it nothing in this paragraph runs.
+It applies only to a route whose effective owner is `host_triggered` with a manual compaction
+path (Kiro's extension, or OpenCode after the host advertises `compact` under the host-owned
+handshake); NativeAuto and Unsupported routes never host-trigger. At a safe boundary — after a
+completed solo/lead run, once the thread is drained and idle — Core reads effective capacity from
+`ModelInfo.context_window` first (a named model the catalog does not list is unknown capacity,
+never borrowed from the default or first model; default/first applies only when the thread names
+no model) and the provider-reported `ThreadUsage.context_window` second, and occupancy from the
+newest `context.compacted.afterTokens` or `usage.total_tokens` event (a compaction newer than the
+last usage without `afterTokens` is stale/unknown; `coveredTokens` is never read or billed). The explicit finite reserve is `min(20% of capacity, 16,384 tokens)`
+(owner: `orbyn-core`, Order 3 Slice 3; no percentage stages); the threshold is capacity minus
+reserve. Unknown capacity or occupancy records `capacity_unknown`/`occupancy_unknown` and never
+triggers; below the threshold records `threshold_not_met`. One automatic host attempt per
+generation is recorded as `host_compaction_requested` before reusing the existing `/compact` run
+admission, then `host_compaction_completed` or `host_compaction_failed` after that run closes; an
+already-active/queued compact is `host_compaction_deduped`; no second trigger runs in the same
+generation even if the threshold is crossed again. Channel bots on a host-triggered route do not
+host-trigger (`channel_bot`): their existing failed-run checkpoint/pause path is the safe path,
+and they are never auto-continued or host-compacted outside channel tracking.
+
+A failed run whose provider error is a confirmed context-length rejection (closed reasons
+`context_length_exceeded`, `maximum_context_length`, `prompt_too_long`,
+`context_window_exceeded`; auth/quota/rate-limit and unknown text never classify) records
+`context_rejected`. It retries **once** only after one successful reduction — a native
+`context.compacted` observed in that run, or the one host-triggered compaction — and only when
+replay safety is `BeforeAccept` (no tool call or assistant text in the run; the user prompt or
+steer text stored as a `<run>:...:prompt` message is input, not an action); a second rejection
+records `retry_exhausted`, and any acted/unknown rejection records `replay_unsafe`. Both stop with
+no automatic retry or continue: Core writes the existing handoff as `checkpoint_saved` (or
+`checkpoint_unavailable` when there is no handoff) plus the terminal record, and sets no separate
+thread or goal paused state; the preserved handoff stays available for an explicit continue. An
+Unsupported route names `unsupported_route` instead of retrying. When a host-triggered route has
+no reduction yet and has not used its host attempt, the rejected prompt is held in memory for the
+one retry while the provider's manual compaction runs; a successful compaction records
+`host_compaction_completed`, `reduction_succeeded` and `retry_allowed`, then admits the single
+retry. The held retry is bound to the rejected generation: if the session or generation changes
+before the host compaction finishes, it is cleared and the thread stops with `stale_generation`
+instead of retrying; a failed compaction or a second rejection stops with `retry_exhausted`.
+The retry/host counters are closed `context.recovery` events only — no new counter table, no new
+scheduler, and the existing `MAX_RESUME_TRIES = 3` restart budget is unchanged. Every decision
+reads the rejected run's own events (paged from its start), the generation's recovery records
+(filtered and paged), and the newest usage/compaction rows, so a long thread's first 5,000 events
+cannot hide the current run's actions or earlier attempts, retries and occupancy. Human stop,
+cancellation, revoked trust and pending approvals still win; a pending retry is in memory and is
+lost across a restart (the interrupted run then follows the restart pause path). Fallback keeps
+the authorized policy order, refuses a target that reduces compaction capability to Unsupported
+(Slice 2 parity; native → host → unsupported), records `recoveryRoute`/`checkpointId` in the
+existing audit, and never silently re-switches an item after one switch.
+
+Provider-reported compaction-call usage (OpenCode's `summarizationModel`,
+`summarizationTokens`, `summarizationCostUsd` on its compaction events) is recorded in the
+existing usage ledger as an `activity: compaction`, `operation: billable`, `evidence:
+provider_response` request row, with a stable `compaction:<engine>:<session>:<event seq>` key so a
+replay is idempotent. Only reported token counts and cost are stored — missing counts stay absent
+and no estimate is invented; DeepSeek's `coveredTokens` shadow estimate is never written as
+usage. For OpenCode and Pi, whose local history scanners already count compaction calls, the live
+row carries the existing `included_in_history` overlap so the usage report counts one call, never
+two. No new ledger or table is added. Slice 3 adds the closed codes `host_compaction_requested`,
+`host_compaction_completed`, `host_compaction_deduped`, `capacity_unknown`, `threshold_not_met`,
+`context_rejected`, `reduction_succeeded`, `retry_allowed` and `retry_exhausted`; the Slice 2
+`host_compaction_failed`, `checkpoint_saved`, `checkpoint_unavailable`, `unsupported_route`,
+`replay_unsafe`, `checkpointId` and `handoffDigest` records are reused.
 
 ### Behavior, account defaults and project role defaults
 
@@ -1540,9 +1699,7 @@ Attaching a plan never starts a run, grants permissions or writes a project file
 
 The latest-revision read (`Core::session_plan`) keeps the original store read as its fallback
 and can run through the compiled Kernel query `thread.plan.read.v1` (`orbyn.thread.session-plan`)
-when the trusted local selector selects it (the compiled default set by the stacked Promote slice
-selects both pilot reads; `ORBYN_KERNEL_READS=legacy` clears the selection and skips registry
-construction).
+when the trusted local selector selects it (the compiled default selects both pilot reads; `ORBYN_KERNEL_READS=legacy` clears the selection and skips registry construction).
 The host issues a thread scope from the route's thread id (shape-validated only; malformed ids
 keep the original path) and hands the plugin a narrow `PlanReader`; the store resolves the thread
 and this read has no project-trust gate, matching the original. Internal, unavailable
@@ -2390,8 +2547,8 @@ the host checks Crew Preview and project trust, issues a project scope, a narrow
 the handler loads the snapshot and passes it to pure `read::aggregate` to build the wire
 value. `aggregate` takes no clock, database or environment of its own.
 `Core::crew_return_briefing` selects the registered path only when the trusted local
-pilot selection (`CoreConfig::kernel_reads`, or `ORBYN_KERNEL_READS` at service start;
-empty by default) names the query; it falls back to the original only when the
+default selection (`CoreConfig::kernel_reads` selects both pilot reads; `ORBYN_KERNEL_READS=legacy`
+clears it) routes it through the registered query; it falls back to the original only when the
 registered path is unavailable, fails internally or is cancelled by shutdown, and never
 retries an authorization or domain refusal through the original. A failed/blocked/disabled plugin leaves other
 reads and the original working. The Activity card renders `ProjectReturnBriefing` directly (the
@@ -3124,6 +3281,8 @@ it is as current as the thread. `task_skip_near_limit` (off by default) makes a 
 from the clock, not a manual or webhook one, wait for the next time when the task's
 engine reports a limit window at 90% or more; an engine that reports nothing never
 holds a task back.
+
+A firing updates only its status and last-run time. It cannot undo an edit, deletion, pause or newer clock claim. Follow-ups atomically claim the observed predecessor run before waiting or queuing work.
 
 **Schedule anchors and the duplicate guard.** An interval task keeps the grid its first
 `next_run_at` set: when a tick arrives late or several slots were missed, it catches up
@@ -4266,11 +4425,29 @@ associated formal work. A stopped or superseded candidate cannot wake the lead.
 Pause prevents the next claims while existing workers settle. Resume queues one lead message.
 Stop cancels only the goal's attempts, tagged wakes and originating turn. A human turn and
 unrelated queue entries survive. Transient CI can wake the interactive lead after 30, 60 and
-120 seconds within the project's turn budget. Each wake requires a new authorized delivery
-call for the same candidate. A hold or exhausted budget pauses the goal. No timer persists
+120 seconds within the project's consecutive Chief wake ceiling (`chief_wake_ceiling`). Each
+wake requires a new authorized delivery call for the same candidate. A hold or exhausted wake
+ceiling pauses the goal. No timer persists
 across restart. Restart can continue queued tasks with durable queue entries. A worker whose effects are uncertain is
 marked interrupted and the goal pauses for reconciliation. Thread channel events invalidate
 the live view, which reads the latest plan and attempts from the existing bots snapshot.
+
+An unmet active goal with no live worker is validated before the lead is woken or
+paused. The stored goal is classified into closed states: ready steps, awaiting
+completion, blocked (including a stale wait), a valid live or scheduled CI wait,
+exhausted, or an invalid plan. A live attempt whose prerequisites are still current, or
+a CI delivery wait whose bounded recheck is scheduled and whose two-part run marker is
+present, is accepted without an idle wake. Invalid or cyclic plans, stale waits,
+exhausted budgets and CI waits without a scheduled recheck pause the goal with a closed
+blocker; in-flight lead runs, pending batches, formal waits and a held or busy lead queue
+are checked first so a terminal pause never fires mid-flight. Ready, awaiting-completion
+or no-ready-work goals get one corrective planning turn keyed on current progress
+(passed evidence and writer tips; attempts, failures and clocks do not re-arm it); if
+nothing advances, the goal pauses with `no_progress_after_corrective_turn` and the
+closed advance/blocker detail. The existing `chief_wake_ceiling` caps the reminder.
+The service never fabricates a step, task or attempt, and completion still requires
+every step pass plus the existing writer, check, review and delivery proof; text-only
+replies and failed retries cannot complete or re-arm an unmet goal.
 
 When Chief of Staff delegates one or more channel bots via `crew_delegate` during a
 parent turn (`DelegationOrigin::ChiefOfStaff`), `ChannelWakeCoordinator` registers
@@ -4281,8 +4458,9 @@ each task before enqueuing it in `BotDrainScheduler`, buffers settled outcomes
 `consecutive_wakes` counters in SQLite (`settings["crew_channel_wake_state"]`) across
 restarts. Once the parent turn completes `Completed` and every bot in that batch
 settles (unless all were manually `Stopped`, the parent was cancelled/failed, or the
-project's consecutive auto-wake cap `turn_budget` is reached), the core enqueues
-one consolidated `crew_note` wake turn wrapped in
+project's consecutive auto-wake ceiling `chief_wake_ceiling` is reached — new profiles pin
+20, and legacy stored profiles keep their old effective `turn_budget` cap once migrated), the
+core enqueues one consolidated `crew_note` wake turn wrapped in
 `<crew-bot-results batch_run_id="…" count="…" trust="data">…</crew-bot-results>`
 (redacted, closing-tag escaped, bounded to 24,000 chars). Team-mode channel parent
 `crew_note` runs are `judged_by_work`, while human turns on the same thread still owe
@@ -4301,13 +4479,80 @@ Clients without this optional field keep their existing behavior.
 
 An active interactive goal can wake the lead earlier when a successful step
 unlocks an unclaimed work step while another bot is still running. The parent
-turn must have completed. The wake consumes the same budget and includes the
-settled results once. Outstanding tasks stay registered for their later results.
+turn must have completed. The wake consumes the same consecutive wake ceiling and includes
+the settled results once. Outstanding tasks stay registered for their later results.
 Ordinary Team turns still wait for the entire batch.
 
 Human `@mention` and drawer replies (`DelegationOrigin::Human`) never auto-wake the
 parent, and parent `cancel`, `force_stop`, and `ThreadChannelService::stop_all` clear
 pending wake batches (including nested helper batches).
+
+Order 4 Slice A adds **observation only** of automatic lead wakes; it never suppresses,
+postpones, retries, makes conditional or changes one. The probe runs synchronously
+immediately before an existing automatic enqueue (`enqueue_cos_wake_if_ready`,
+`enqueue_for_lead`, or the formal-result notice in `tell_lead`); the core compares an
+in-memory, clock-free plan fingerprint — goal revision; active work (identity/state tuple only:
+task, bot, step, state, origin, batch and depth; drain phase, progress counters,
+waiting-approval flags and per-run budgets excluded), readiness, dependency evidence,
+approval row identity/state, lease/write scope (formal recorded leases plus channel owned
+paths, worktree presence and is-writer), permission/authority state, budget context
+(effective wake cap, profile task window and active task windows; wake counts, progress
+counters, crew-wide and background budgets excluded), the in-memory human-guidance epoch
+and the delivered-result trigger identity (batch outcomes, pending CI, review key, formal
+result id/state/held-message presence, counterexample, idle/protected; goal attempt states
+are also in goal revision) — with the baseline from the last successful automatic wake for
+that project and thread. It records only closed reason codes and bounded counts (`changed`,
+`redundant_candidate`, `unchanged_idle`, `baseline_unknown`, `protected`, `unavailable`) as
+one `tracing` info event target `crew::wake_observe` and in a bounded in-memory per-project
+map (`CrewRuntime.wake_observation`: 256 baselines, 64 projects, 512 records, 64 active
+entries, 200 approval rows, 65 approval threads, 128 lease rows, 24 trigger parts/4,096
+trigger bytes, 1024 guidance epochs; no persistence, table, migration, scheduler or
+ledger). Protected human resume and person-retry edges are never compared and clear the
+baseline; human messages, steers and resume bump the guidance epoch; clearing wakes
+(`clear_crew_channel_wakes`), stop-all, archive retirement and `close_lead` invalidate the
+parent and helper baselines. A single-bot stop takes effect at settlement (a stop-only batch
+is dropped without a candidate); the channel `on_stop_all` callback clears and persists wake
+state without invalidating, and its current callers invalidate first, so that is a latent
+gap only. The baseline advances only after a successful automatic enqueue; failed enqueues,
+unreadable or oversized state and protected edges fail open, and after restart the first
+candidate is `baseline_unknown`. Observation does not write wake state, goals, queues, audit,
+thread events or settings, does not start a model call, and does not alter prompts, caps,
+pauses or rollbacks; `saved_chief_calls_observed` stays zero and `redundant_candidates` is a
+separate counterfactual count. Any later suppression slice must still re-read cancellation,
+guidance and authority before skipping an edge.
+
+**Execution policy.** Channel bot tasks run under the project profile's versioned
+`execution_policy` (`CrewExecutionPolicy`, `EXECUTION_POLICY_VERSION = 1`): `finite`
+(the default; new creation pins finite version 1) pauses a task at its saved `turn_budget`
+step window (`Stopped · turn budget`; `"continue"` grants a fresh window), while
+`continuous` is an explicit saved choice that keeps running past the saved window. A
+missing policy on a legacy stored record reads as finite version 1, including an ambiguous
+saved 20-turn window. A stored policy this build does not understand — an unknown version, a
+future/unknown mode (for example `{"version":2,"mode":"adaptive"}`), or a non-string mode
+(a missing mode defaults to finite) — decodes without error, is kept as stored (the stored
+version and mode round-trip verbatim), and has effective policy finite version 1; it never
+runs continuous and is never accepted by a save. A supplied policy must be version 1 with a
+known `finite`/`continuous` mode: an unknown version or mode is rejected on save
+(`invalid_input`, 400), so a GET-echoing client that sends a stored future policy back is
+refused instead of downgrading it. A save that omits `execution_policy` preserves the
+stored policy — legacy finite, explicit finite or continuous, or a stored future/unknown
+policy — and a new profile saved that way pins finite, so old clients never turn finite work
+continuous or silently drop a saved choice. Each launch snapshots the effective policy on
+`ActiveChannelBotRun`, so editing the profile mid-run does not change the active run; the
+next launch uses the current policy. Continuous launches skip the admission window pause and
+the per-step `turn_budget_hit` cancel, but still count `step_count` and mirror context
+usage. `turn_budget` keeps its saved value (0 is still rejected; there is no zero or
+unlimited sentinel), so switching back to finite restores the saved window. Human
+stop/stop-all, verification and goal proof, leases, approvals, goal attempts, the consecutive
+Chief wake ceiling, provider availability and monitoring remain authoritative under
+continuous. Two independent limits that do not gate channel bot launches today are unchanged
+and are not replaced by this policy: the device-local crew-wide `crew_turn_budget` (it sums
+formal `crew_tasks`/`crew_runs` only) and the background crews' per-engine daily budget.
+Rollback: an older build that predates `execution_policy` ignores it and runs finite, and a
+profile write from that build drops the field, so after re-upgrade the record reads finite
+again; keep a build that understands the stored policy if a saved continuous choice must
+survive rollback. Restoring finite policy interpretation never turns a finite record
+continuous, and deleting the field never makes an old record continuous.
 
 For `crew_delegate` channel bots, `StrictDepthOne` is enforced across every
 delegation surface: `Core::crew_caller` treats channel bots as workers (never
@@ -4456,8 +4701,8 @@ thread and its known worker threads and attach to a worker only by the reporting
 Chief plan and each worker's local to-dos stay separate. Notices coalesce verification states
 with progress-based quiet/stall and repeated-call detection: the quiet/stall thresholds are
 configurable (`crew_quiet_secs` 5 minutes, `crew_stall_secs` 15 minutes), declared waits, active
-checks, approvals and running background jobs are excluded, and nothing is cancelled or retried on
-elapsed time. Repeated-call detection uses the tool name plus its full canonical arguments as
+checks, approvals and running background jobs are excluded, and monitoring notices themselves cancel or
+retry nothing; the separate bounded goal-attempt stall intervention below may pause once, never retry. Repeated-call detection uses the tool name plus its full canonical arguments as
 identity and reports a current run once as the Chief-facing `repeat_calls` notice, escalating at 3,
 5 and 8 consecutive identical calls (gentle, repeated, loop warning) with the count and tool named
 in its detail; Orbyn has no engine prompt injection, so this is a notice rather than an injected
@@ -4467,7 +4712,63 @@ different tool or arguments resets the run. A successful Orbyn polling call — 
 `orbyn_pending_requests` or `orbyn_queue_list`, bare or behind an MCP server prefix such as
 `mcp__orbyn_engineering__` — ends the run without counting, and neither the call nor its outcome
 marks progress; a failed call or a poll with no reported `tool.outcome` counts like any other call.
-Repeated calls remain activity without progress. Three further notices
+Repeated calls remain activity without progress. As of Order 4 Slice E1, the 3/5/8 escalation updates
+one active notice in place, so it produces one monitoring delivery rather than three.
+
+**Channel stall episodes (Order 4 Slice E1/E2).** Separate from read-only notices, a channel worker
+gets outcome-aware stall fingerprints, one bounded intervention sequence and one safe pause. E1
+covered goal attempts; E2 extends the same sequence to non-goal channel `crew_delegate` workers
+(direct @bot/human work with origin Human, formal Crew/review lanes, custom modes and CI recheck
+stay untouched). A progress scan carries a bounded fingerprint
+(`sha256("stall:v1\n" + tool name (over 80 chars becomes `tool_hash:<16 hex>`) + "\n" + canonical
+JSON/whitespace-collapsed input bounded to 8 KiB + "\n" + `ok`|`failed`|`unknown`)`), the progress
+generation (meaningful progress only, never polling success, background progress/heartbeat or outcome
+metadata), consecutive identical failed fingerprints at that generation, the durable failure episode
+key (`sha256(task id + fingerprint + generation)`), open tool calls, successful-polling state and the
+last outcome; raw arguments, secrets and answer-key-like content are never stored in the scan,
+notices, rows, events or pause text. Only explicit `tool.outcome` success/failure, exit code or a
+result error is `ok`/`failed`; an absent outcome is `unknown`, never a confirmed failure. Repeated
+deterministic failure at streak 3 sends one checkpoint ask through the existing
+`crew_checkpoint_requests` owner (`requested_by = stall`; migration 142, E2's all-channel extension described below, widens
+the store's durable kinds to `stuck_quiet` | `possible_stall` | `repeated_failure` and makes
+goal_id/step_id nullable, so a failure ask uses the `repeated_failure` durable kind and its ask
+copy says repeated-failure, while its episode key is the failure key and its closed pause
+cause/label remain `repeated_failure`) without waiting for quiet time. At most one checkpoint ask stays pending per attempt across episode keys: a Chief quiet
+ask and an automatic failure ask reuse whichever is already pending; once that ask is acknowledged
+and new progress starts a new episode, a later episode may ask again subject to the per-attempt cap. If unacknowledged,
+the same episode pauses once at streak 8 or after bounded grace `min(crew_quiet_secs, 300)` seconds
+with closed cause `repeated_failure`. An unacknowledged quiet/stall episode asks once at
+`crew_quiet_secs` and pauses once at `crew_stall_secs` or after the same bounded grace with closed
+cause `unacknowledged_stall`; an uncertain write turns the intervention into a pause with closed
+cause `write_outcome_unknown` and never replays. Uncertain-write evidence is scoped to the current
+attempt/run: a checkpoint on the worker thread with replay safety other than `BeforeAccept` counts
+only when it belongs to the active run, or, with no live run known, when it was created at or after
+the attempt started. An older row left on a reused worker is stale and does not pause a clean
+attempt; rows are never deleted or replayed here. `MAX_STALL_EPISODES_PER_ATTEMPT = 2`; a third unresolved episode pauses instead of
+asking again. Running background jobs, open tool calls, successful polling waits, approval waits and
+`wait_reason`, CI delivery waits and queued/acquiring work are exempt; non-goal channel workers
+follow the same sequence (only direct @bot/human, formal Crew/review and other lanes are outside E2);
+a queued,
+acquiring or lease-rollback transition clears any in-memory episode and invalidates its pending
+timer so pre-rollback failure evidence cannot pause after work resumes. Background progress/heartbeat
+keeps the worker alive but is not progress; a quiet/stall episode re-arms only on new progress or a
+new failure. The scan reads the newest 5,000 worker events; a pathological very long quiet run with
+more than 5,000 non-progress events can push old evidence out of the tail, which fails open (no
+pause) rather than falsely pausing. Goal attempts pause the goal first (so idle/wake paths cannot
+enqueue a retry) and cancel the one active child run; non-goal channel workers use the existing
+`pause_bot_task`/cancel path, never create or update a goal, and show the paused bot in
+`crew_thread_bots` (without a live run they pause through `pause_bot_task` directly). `run_ended`
+records the attempt cancelled with closed evidence and label `Stopped · repeated failure` / `Stopped · unacknowledged stall` / `Stopped · write
+outcome unknown`; a missing live run records the cancelled attempt directly. Human message, steer,
+resume, stop/retire/archive, approval wait, run end and restart clear the in-memory episode; restart
+fails open (no pause from pre-restart evidence; a pre-existing pending row is adopted with a fresh
+grace window and the first evaluation asks once). E1/E2 are based on Slice B; E1 widens
+`goals.rs` visibility and adds the human-clear call in `wake.rs`, while E2 adds the all-channel,
+checkpoint and notice hooks only, so A1/B idle behavior and Order 2 are unchanged, and A1+B+E was
+not built as a combined tree. Under a Continuous autopilot policy a
+stall pause still applies; Continuous only skips the turn-window pause. E1/E2 never retry, replay, requeue,
+starts a new attempt or clears an uncertain write; resume/continue is a person's action and starts a
+new attempt. Three further notices
 cover Chief monitoring without changing state: `write_overlap` compares declared write scopes
 (brief files, granted write leases, channel owned paths) and observed changed files across live
 writers, skipping reviewers and shared reads and proposing one owner or a path split;
@@ -4565,17 +4866,24 @@ requested thread's records and events are read (no parent/worker leakage). Bound
 newest 2,000 tool events, at most 200 children per group (first valid calls by index).
 
 **Chief checkpoint requests.** Migration 138 adds `crew_checkpoint_requests`, one durable row per
-`(attempt task_id, episode_key)` with `parent_thread_id`, `project_id`, `goal_id`, `step_id`, `task_id`,
-`bot_id`, `worker_thread_id`, `episode_kind` (`stuck_quiet` | `possible_stall`), the bounded note,
-`requested_by` (`chief`), `requested_at`, the worker event marker at request time,
+`(attempt task_id, episode_key)` with `parent_thread_id`, `project_id`, nullable `goal_id`/`step_id`
+(both NULL for a non-goal channel task; migration 142 — E2's extension; C #3685 also claims 142 on main, so recommended order E1/E1t → E2/E2t → C/Ct keeps E2 at 142 and renumbers C to 143, while if C lands first E2 renumbers 142→143 at rebase — rebuilds the table forward-only
+and preserves existing rows), `task_id`, `bot_id`, `worker_thread_id`, `episode_kind`
+(`stuck_quiet` | `possible_stall` | `repeated_failure`), the bounded note,
+`requested_by` (`chief` | `stall`), `requested_at`, the worker event marker at request time,
 `acknowledged_at` and `acknowledged_by` (`report` | `progress`). The goal's lead uses
 `crew_delegate(action="checkpoint", goal_id, step_id, note?)`; no other caller, unknown goal/step, an
 attempt without a running worker thread, or a worker in a declared wait, active verification, person
-needs-you wait, pending approval or with running background jobs is asked. A request is allowed only
-at or after the quiet/stall review point (`crew_quiet_secs`/`crew_stall_secs`); the episode key is the
-attempt start plus the newest meaningful progress/state event sequence, so a repeat in the same quiet
-→ stall episode returns the existing request with `deduplicated: true` and sends nothing again, while
-new meaningful progress or a run/state transition re-arms a new episode. Asking never cancels, stops,
+needs-you wait, pending approval or with running background jobs is asked. A Chief request is allowed only
+at or after the quiet/stall review point (`crew_quiet_secs`/`crew_stall_secs`); the quiet/stall
+episode key is `sha256("stall-quiet:v1\n" + task id + "\n" + progress generation)`, shared by the
+Chief ask and the E1 automatic owner, so a repeat in the same quiet → stall episode returns the
+existing request with `deduplicated: true` and sends nothing again, while new meaningful progress or
+a run/state transition re-arms a new episode. A repeated-failure ask (E1) instead uses
+`sha256("stall-episode:v1\n" + task id + "\n" + fingerprint + "\n" + progress generation)` as its
+episode key and `repeated_failure` as its durable kind. Non-goal rows carry NULL goal/step and an ask
+block without goal/step attributes; the automatic owner uses the same steer/queue ask path and never
+creates or updates a goal. Asking never cancels, stops,
 restarts or changes ownership: the ask reaches the worker through live steer or, when unavailable, a
 queued Crew note for its next turn, and a pending request also appears as a bounded
 `<crew-checkpoint-request trust="data">` block in the worker's turn context (the note is escaped as data
@@ -4588,9 +4896,11 @@ status, session-view read and worker run end from already-recorded events. The s
 `checkpoint_requested`/`checkpoint_acknowledged` notices (`state`, `requested_at`, `episode`,
 optional `acknowledged_at`, `acknowledged_by` and `note`) for running attempts; settled rows keep the
 state but no dedicated notice. Notes are single-line, at most 500 characters, secret-scanned and
-escaped; worker output is never copied into the note or the request row.
+escaped; worker output is never copied into the note or the request row. The E1 automatic owner
+(above) records its own ask with `requested_by = stall` and at most one per episode; it never sends a
+second ask for the same key, and only it can pause the goal/child once with a closed stall cause.
 
-**Goal-round safety boundary (G3).** Orbyn keeps no separate persisted goal-round reservation between a checkpoint and an engine start, so there is no reservation/start gap in which a failed checkpoint could leak a next round. A round starts only from durable queue admission or a task claim: wake readiness and admission are checked under the channel lock; a failed wake enqueue rolls back the wake budget and pauses the goal with a resume note (`enqueue_cos_wake_if_ready`, `wake.rs`), a failed dispatch unregisters its pre-registered wake delegation, claims are once-only, and persisted wake batches prune interrupted parent runs on restart (`wake_batches_persist_across_core_restart_and_prune_interrupted_parent_runs`). A failed, cancelled or could-not-start attempt ends at its terminal/needs-person state and starts no next round automatically; a person's Resume or a claim is required. Repeat-call reminders are Chief-facing notices, not text injected into the running engine (accepted difference), and checkpoint asks are lead-triggered and never cancel or restart work. This is accepted parity (G3): the DeepSeek goal-round reservation/start-failure guard has no direct equivalent because that split does not exist; the queue, wake-batch, claim and interrupted-run tests above are the equivalent safety net.
+**Goal-round safety boundary (G3).** Orbyn keeps no separate persisted goal-round reservation between a checkpoint and an engine start, so there is no reservation/start gap in which a failed checkpoint could leak a next round. A round starts only from durable queue admission or a task claim: wake readiness and admission are checked under the channel lock; a failed wake enqueue rolls back the wake budget and pauses the goal with a resume note (`enqueue_cos_wake_if_ready`, `wake.rs`), a failed dispatch unregisters its pre-registered wake delegation, claims are once-only, and persisted wake batches prune interrupted parent runs on restart (`wake_batches_persist_across_core_restart_and_prune_interrupted_parent_runs`). A failed, cancelled or could-not-start attempt ends at its terminal/needs-person state and starts no next round automatically; a person's Resume or a claim is required. Repeat-call reminders are Chief-facing notices, not text injected into the running engine (accepted difference); checkpoint asks are lead-triggered or sent once by the E1 stall owner, and only the E1/E2 stall owner may pause once (never cancel-and-restart or retry); a person's Resume/continue starts a new attempt. This is accepted parity (G3): the DeepSeek goal-round reservation/start-failure guard has no direct equivalent because that split does not exist; the queue, wake-batch, claim and interrupted-run tests above are the equivalent safety net.
 
 **Chief monitoring notice routing.** The session view's notice collection is shared (one collector
 and one shared-task builder) with the Chief's run/wake context, so both reads always agree. For a
@@ -4616,6 +4926,8 @@ clearance (`cleared` only, no block). `ThreadSessionView.monitoring` exposes tho
 selected (Chief) thread — `at`, `delivered`, `cleared`, `active_count`, `no_side_effects` and the
 honest note, oldest first and capped at 20 — so the Chief's Session panel shows what reached the
 Chief's run context and what resolved without needing a worker Explain panel or a new board.
+
+The completion decision counts all running jobs before limiting the rows shown in the session view.
 
 **Delegated-work completion honesty (G11).** `ThreadSessionView.delegated_work` (additive; optional in the wire type, always returned by the service) reports whether delegated Crew work is finished independently of the conversation's own run state, derived only from stored workers, task rows, background jobs and queued direct messages; it never reads model text and never mutates work. `state` is `work_remaining`, `complete`, `none` or `unknown`. Counts are `running_workers` (group `running`) and `waiting_workers` (group `waiting`/`attention`: queued, paused, failed, interrupted or waiting on a person), plus four disjoint task buckets — `open_tasks` (not completed/cancelled and not blocked/ready), `awaiting_verification` (finished but not honestly verified: completed goal tasks whose verification is `pending`/`unknown`/`stale`/`failed` and non-goal tasks `verifying`), `blocked_tasks` (goal tasks blocked by an unfinished dependency) and `ready_tasks` (goal tasks `pending` and non-goal tasks `briefed`; total incomplete tasks is their sum) — and `running_jobs` (background jobs state `running`) and `queued_direct_messages` (direct bot messages `queued`/`accepted`). `complete` requires delegated work to exist, every count zero, completed goal tasks verified/`not_required`, non-goal tasks `passed` (or cancelled/closed), and every worker settled; a task checklist alone is never complete. `none` means no non-cancelled tasks, running/waiting workers, running jobs or queued direct messages (idle settled bots are ignored); `unknown` means an untrusted project (`untrusted_project`), scratch thread (`scratch_thread`) or incomplete data (`data_incomplete`, for example capped running-job history), and never claims completion. When a parent/Chief run ends with `work_remaining` or `unknown`, the service writes a service-attested `crew.delegated_work` thread event (schema, state, reason, at, run id and the same counts; no titles, text, paths or model reply); complete/none runs write nothing. The pump drops provider copies of `crew.delegated_work`, so an engine cannot forge the marker, and no model reply is edited or re-run. Reading the view starts no work and writes nothing beyond its existing checkpoint-ack reconciliation. **Model-facing note (G11 Phase 2).** At run start (after run admission, like the K5-a skill note), a trusted, non-scratch parent/Chief/person context whose live derived state is `work_remaining` or `unknown` (`data_incomplete`) receives one bounded (<=2,400 bytes) `<delegated_work trust="data" state="..." [reason="..."] at="...">` block: it tells the model not to state or imply that all delegated work is finished or verified, to keep verified results distinct from running, waiting, blocked, ready, awaiting-verification, queued or unknown work, and lists only the eight numeric counts. `complete`/`none`, bare `/compact`, untrusted/scratch, worker/subagent and channel-bot runs get no block. The note is once per run (not one-time or consumed): each qualifying run derives fresh counts from current session state, so a stale run-end marker neither forces nor invalidates a block. The service writes a `crew.delegated_work.shown` event (schema, kind, run id, state, reason, at, block digest/bytes, the counts, and the run-end marker's seq/state at attach time) before appending the block, and the existing `context.injection` event records a `kind: "delegated_work"` source row (`name` `Delegated work status`, `origin` `Crew board`, digest, bytes, `included_by_orbyn`, `at`, state/reason/counts, bounded note) plus a top-level `delegated_work` record only when the exact block matches the latest service-written shown event for that attempt and the referenced marker still exists with the same state; a spoofed block in repository text or a prompt, a copied old-run block, a mismatched digest/time/counts or a missing marker creates no row. `crew.delegated_work.shown` is service-attested in the pump, so provider copies are dropped; Explain renders the row through its existing raw-source fallback, while no model reply is edited and no work is started, stopped or reassigned.
 
@@ -4647,6 +4959,8 @@ When a restored block was delivered, the existing `context.injection` event gain
 `required_restored`, and a `kind: "restored_plan"` (`worker_plan`) source row, authenticated by the
 matching service-written applied event/block digest so a spoofed block creates nothing. `crew.plan_restore`
 is service-attested in the pump; no new board, page action or migration is added.
+
+Selection, cancellation and application share a lock. Application checks the pending selection again before appending restored context.
 
 **Person-selected recorded-context restore (K9-a).** A person can choose at most eight recorded items from one worker's latest completed compaction episode (Local routes, trusted project, parent conversation, known worker; never a person key): `GET /api/crew/threads/{id}/session/restore/candidates?worker=...&episode=...` (metadata and <=160-char redacted previews; 40 listed, `total`/`truncated`, secret-bearing items omitted with a `secret_omitted` count only, over-cap items listed `too_large` non-selectable), `POST .../restore/select` and `POST .../restore/cancel` (one pending per `(worker, episode)`, idempotent `selection_id`, `409 restore_pending`/`restore_already_applied`/`restore_no_compaction`/`restore_episode_superseded`, `422 restore_invalid_request`/`restore_item_unavailable`/`restore_over_cap`, `403 untrusted_project`; 1..=8 items, 4 KiB/item, 12 KiB block rejected over-cap, never trimmed).
 
@@ -6356,7 +6670,7 @@ for older shells. Environment (local startup config in `crates/orbynd/src/main.r
 `workspace-write`), `ORBYN_APPROVAL_TIMEOUT_SECS` (default 1800),
 `ORBYN_AGENT_DESKTOP`, `ORBYN_BROWSER`, `ORBYN_BROWSER_HEADLESS`,
 `ORBYN_BROWSER_IN_PROCESS_GPU`, `ORBYN_OFFLINE`
-(skip latest-version lookups), `ORBYN_NO_LOGIN_SHELL` (`1` skips the login-shell `PATH` read), `ORBYN_KNOWN_ENGINE_IDS` (JSON array), `ORBYN_ENGINE_HOST` (path to `orbyn-engine-host`), `ORBYN_ENGINE_HOST_CLAUDE` (`0` opts out; default on), `ORBYN_ENGINE_HOST_ACP` (`0` or `false` opts out; default on), `ORBYN_ENGINE_HOST_CURSOR` (`1` enables), `ORBYN_ENGINE_HOST_PI` (`1` enables), `ORBYN_CREW_PREVIEW` (`0` or `false` opts out; default on), `ORBYN_CREW_REQUIRED_CHECKS` (JSON array), `ORBYN_CREW_WATCH_INTERVAL_SECS`, `ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS`, `ORBYN_CODE_MODE` (`0` or `false` opts out; default on), `ORBYN_ISSUES` (`0` or `false` opts out; default on), `ORBYN_MULTI_REPO` (`0` or `false` opts out; default on), `ORBYN_KERNEL_READS` (`legacy`/`0`/`false`/`off` or blank keeps every original read; `registered`/`1`/`true`/`on` routes every registered pilot read through the Kernel; a comma list selects exact query keys (keywords are recognized only as the whole value; do not mix); case-insensitive keywords; unset keeps the compiled default), `ORBYN_TELEMETRY_INTERVAL_MS`, `ORBYN_LOG`, and (debug builds only) `ORBYN_ACCOUNT_DEV`, `ORBYN_ENGINE_URL` (requires `--features engine-client`), `ORBYN_DEV_DISABLE_PERSON_KEY`, `ORBYN_DEV_SEED_PROPOSALS`, `ORBYN_DEV_SEED_MERGES`, `ORBYN_AUTO_CLEANUP_CHECK_MS`, `ORBYN_CREW_WATCH_WINDOW_SECS`, and `ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS`. `orbynd` reads these local startup variables in `crates/orbynd/src/main.rs` and `crates/orbynd/src/config_env.rs`; none is a user setting or reachable from HTTP or a tool.
+(skip latest-version lookups), `ORBYN_NO_LOGIN_SHELL` (`1` skips the login-shell `PATH` read), `ORBYN_KNOWN_ENGINE_IDS` (JSON array), `ORBYN_ENGINE_HOST` (path to `orbyn-engine-host`), `ORBYN_ENGINE_HOST_CLAUDE` (`0` opts out; default on), `ORBYN_ENGINE_HOST_ACP` (`0` or `false` opts out; default on), `ORBYN_ENGINE_HOST_CURSOR` (`1` enables), `ORBYN_ENGINE_HOST_PI` (`1` enables), `ORBYN_CREW_PREVIEW` (`0` or `false` opts out; default on), `ORBYN_CREW_REQUIRED_CHECKS` (JSON array), `ORBYN_CREW_WATCH_INTERVAL_SECS`, `ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS`, `ORBYN_CODE_MODE` (`0` or `false` opts out; default on), `ORBYN_ISSUES` (`0` or `false` opts out; default on), `ORBYN_MULTI_REPO` (`0` or `false` opts out; default on), `ORBYN_KERNEL_READS` (`legacy`/`0`/`false`/`off` or blank keeps every original read; `registered`/`1`/`true`/`on`/`*` routes every registered pilot read through the Kernel; a comma list selects exact query keys (keywords are recognized only as the whole value; do not mix); case-insensitive keywords; unset keeps the compiled default: both pilot reads), `ORBYN_TELEMETRY_INTERVAL_MS`, `ORBYN_LOG`, and (debug builds only) `ORBYN_ACCOUNT_DEV`, `ORBYN_ENGINE_URL` (requires `--features engine-client`), `ORBYN_DEV_DISABLE_PERSON_KEY`, `ORBYN_DEV_SEED_PROPOSALS`, `ORBYN_DEV_SEED_MERGES`, `ORBYN_AUTO_CLEANUP_CHECK_MS`, `ORBYN_CREW_WATCH_WINDOW_SECS`, and `ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS`. `orbynd` reads these local startup variables in `crates/orbynd/src/main.rs` and `crates/orbynd/src/config_env.rs`; none is a user setting or reachable from HTTP or a tool.
 
 ## HTTP API
 
@@ -6612,7 +6926,7 @@ every method, path and which routes need a credential.
 | `GET /api/crew/projects/:id/always-on`, `POST /api/crew/projects/:id/always-on/observations/:obs_id/dismiss` | Always-On Crew Observations & Single-Owner Runner Leases (migration 129, `sql/crew_always_on_and_grants.sql`; read `Local`, write `Person` + `local_only`, Preview). Reuses existing watch seams with zero competing scheduler: deduplicates observations per `(project_id, dedup_key)`, links affected active `crew_decisions` via zero-LLM `resolve_for_task`, marks offline/reader errors as `unknown_coverage` (never false recovery), never auto-starts an agent, and enforces single-owner renewable runner leases with stuck-deadline self-heal takeover. Verified Step Watch failures publish once per watch and head in the generation-checked card transaction. Incomplete polls and superseded heads mark outstanding failures unknown. Only passing checks with complete recovery evidence on the same head resolve them. Decision links use the locally available pinned commit’s changed paths (up to 64 paths and 64 KiB), never the working tree. Missing paths do not imply decision coverage. |
 | `GET /api/crew/projects/:id/workspaces`, `POST /api/crew/projects/:id/workspaces/grants`, `DELETE /api/crew/projects/:id/workspaces/grants/:grant_id`, `POST, DELETE /api/crew/projects/:id/workspaces/:workspace_id/takeover`, `DELETE /api/crew/projects/:id/workspaces/:workspace_id` | Independent Crew Workspaces, Fail-Closed Expiring Role Grants & Browser Human Takeover (migration 129, `sql/crew_always_on_and_grants.sql`; read `Local`, writes `Person` + `local_only`, Preview). Assigns isolated browser profiles, disposable DB paths, ephemeral ports, and role memory budgets (`Reviewer` stays strictly read-only); enforces fail-closed expiring role grants (unset = denied, `Reviewer` denied `write`/`deploy_preview`, `Delivery` requires explicit `deploy_preview`, credentials never persisted or exposed to model context, active grants revoked on teardown/cancellation); coordinates in-memory epoch-gated browser human takeover (opaque `lease_id` never in public snapshots, 65s dead-man's switch, pauses automation with `human_takeover_active`, `SecretGuard` blocks eval/screenshots while credentials are in DOM). |
 | `GET /api/crew/projects/:id/workflows`, `DELETE /api/crew/projects/:id/workflows/:workflow_id` | Crew Reusable Workflows (migration 140, `sql/crew_planning/crew_workflows.sql`; read `Local`, delete `Person` + `local_only`, Preview). Project-scoped plan templates saved from a goal plan through `crew_delegate(action="save_workflow")` and started through `crew_delegate(action="plan", workflow_id, objective?)`; same plan rules and secret scan, 20/project, unique names, `404` unknown/other-project, no silent HTTP save or run. |
-| `GET /api/crew/projects/:id/briefing`, `POST /api/crew/projects/:id/routines`, `DELETE /api/crew/projects/:id/routines/:routine_id` | Crew Return Briefing & Connected Conditional Routines (migration 131, `sql/crew_routines_and_maintenance.sql`; read `Local`, writes `Person` + `local_only`, Preview). Return Briefing is a pure SQLite aggregation with **0 LLM calls** across decisions, continuity checkpoints, always-on observations, feature health, and paused routine receipts. The original method remains the end-to-end fallback; the registered `crew.briefing.read.v1` query (`BriefingReader` + inline `load_snapshot` + pure `read::aggregate`) is selected only by the trusted local pilot selection and falls back on internal, unavailable or cancelled/shutdown failures, never on a refusal. The Activity card renders `ProjectReturnBriefing` directly (the static frontend contribution map was retired). Conditional routines reject cycles statically via DFS (`makes_loop`), cap runtime hops at `MAX_CHAIN_HOPS = 4`, deduplicate by `(routine_id, source_revision)` over a 7-day receipt window, honour UTC quiet hours, and pause (`paused_for_approval`) before any mutating step without human approval. |
+| `GET /api/crew/projects/:id/briefing`, `POST /api/crew/projects/:id/routines`, `DELETE /api/crew/projects/:id/routines/:routine_id` | Crew Return Briefing & Connected Conditional Routines (migration 131, `sql/crew_routines_and_maintenance.sql`; read `Local`, writes `Person` + `local_only`, Preview). Return Briefing is a pure SQLite aggregation with **0 LLM calls** across decisions, continuity checkpoints, always-on observations, feature health, and paused routine receipts. The original method remains the end-to-end fallback; the registered `crew.briefing.read.v1` query (`BriefingReader` + inline `load_snapshot` + pure `read::aggregate`) is selected by default (the compiled default names both pilot reads; `ORBYN_KERNEL_READS=legacy` restores the original) and falls back on internal, unavailable or cancelled/shutdown failures, never on a refusal. The Activity card renders `ProjectReturnBriefing` directly (the static frontend contribution map was retired). Conditional routines reject cycles statically via DFS (`makes_loop`), cap runtime hops at `MAX_CHAIN_HOPS = 4`, deduplicate by `(routine_id, source_revision)` over a 7-day receipt window, honour UTC quiet hours, and pause (`paused_for_approval`) before any mutating step without human approval. |
 | `GET /api/crew/projects/:id/maintenance`, `POST /api/crew/projects/:id/maintenance/features`, `POST /api/crew/projects/:id/maintenance/features/:feature_id/watcher` | Autonomous Engineering Maintenance & Continuous Verification (migration 131, `sql/crew_routines_and_maintenance.sql`; read `Local`, writes `Person` + `local_only`, Preview). Tracks feature health `Verified -> AtRisk -> Invalidated -> Restored`, selectively marking only affected watched features `AtRisk`, never treating model confidence as proof (passing revalidation requires `evidence_uri`), capping repair proposals at `max_repair_attempts = 2` per revision with mandatory independent review, and preserving all health state and evidence when a watcher is disabled. |
 | `GET, POST /api/crew/projects/:id/reality`, `POST /api/crew/projects/:id/reality/:run_id/{evaluate,cancel}` | Parallel Reality Testing (migration 130, `sql/crew_reality.sql`; read `Local`, writes `Person` + `local_only`, Preview). The HTTP evaluation route rejects client metrics. Only the in-process `Core::import_reality_measurements` adapter may atomically compare a complete batch against frozen project, base, fixture, branch, tree, isolation, budget and independent gate receipts. The Counterexamples producer supplies trusted records (migration 133 binding, independent gate receipts and the Core-only MeasurementSource); no route can supply a score. `store::crew_reality::evaluate::compare_candidates` leaves ties and unranked trade-offs for a person. Cancellation preserves branches. |
 | `GET /api/ide/status`, `POST /api/ide/{mode,open,handoff}` | `Local`. In-memory ADE ↔ IDE mode status, surface/dock switching, file-open coordination and code/diagnostic handoff (`#3335`, `host::ide`). |
@@ -6687,6 +7001,7 @@ Optional desktop and agent capabilities live under one Plugins Hub (`crates/orby
 
 Built-in streaming voice (`crates/orbyn-voice`, wired into core via `crates/orbyn-core/src/plugins/voice/mod.rs` and the desktop shell via `desktop/src-tauri/src/voice/mod.rs`) is strictly decoupled from Computer Use: enabling voice never enables screen or input automation, and disabling Computer Use never turns off voice.
 
+- Live readiness requires a working stream binding. While the production bindings are unavailable, the desktop and service reject start before microphone capture.
 - **Pipeline & current runtime status:** `cpal` 16 kHz mono capture, `EnergyVad` fallback (`crates/orbyn-voice/src/vad.rs`), the voice session state machine (`crates/orbyn-voice/src/session.rs`), and SHA-256 model manifest verification are built and tested. The native ONNX / `sherpa-onnx` C-API (`crates/orbyn-voice/src/asr/sherpa.rs`) and macOS `SpeechAnalyzer` (`crates/orbyn-voice/src/asr/os_native.rs`) live ASR stream bindings are currently stubs returning `RuntimeUnavailable` once models/locales are validated.
 - **Model resolution & integrity:** `ModelDirResolver` (`crates/orbyn-voice/src/models.rs`) resolves weights in strict precedence order: explicit `VoiceConfig.model_dir`, `ORBYN_VOICE_MODEL_DIR`, `<app_resources_dir>/models/voice`, and `~/.orbyn/models/voice`. The Tauri desktop shell (`desktop/src-tauri/src/voice/mod.rs`) supplies `app.path().resource_dir()`, so packaged apps resolve `Contents/Resources/models/voice/` (macOS) and `<app>/models/voice/` (Windows); `orbynd`'s `VoiceService` (`crates/orbyn-core/src/plugins/voice/mod.rs`) resolves `data_dir/models/voice` or `ORBYN_VOICE_MODEL_DIR`. Every file is verified against its pinned SHA-256 digest in `scripts/voice/voice-models-manifest.json`; `scripts/voice/prepare-voice-models.sh` downloads and verifies packs without ever committing `.onnx` weights to Git.
 

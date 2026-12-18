@@ -53,7 +53,13 @@ async fn plugins_overview_and_toggle_preserve_voice_decoupling() {
         "devices",
         "labs",
     ] {
-        assert!(plugins.iter().any(|p| p["id"] == id), "missing plugin {id}");
+        let plugin = plugins
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap_or_else(|| panic!("missing plugin {id}"));
+        assert_eq!(plugin["settings_route"], format!("#/plugins/{id}"));
+        assert!(plugin.get("kernel_plugin_id").is_none());
+        assert!(plugin.get("availability").is_none());
     }
     assert_eq!(overview["computer_use"]["enabled"], false);
     assert_eq!(overview["computer_use"]["mode"], "off");
@@ -388,7 +394,7 @@ async fn voice_runtime_start_stop_stream_and_person_key_enforcement() {
         "expected voice status JSON in SSE frame, got: {frame_text}"
     );
 
-    // 3. POST /api/voice/start with person key starts a session (optional/empty body).
+    // 3. POST /api/voice/start with person key refuses unavailable production engines before capture.
     let start_resp = service
         .client
         .post(format!("{}/api/voice/start", service.url))
@@ -397,17 +403,13 @@ async fn voice_runtime_start_stop_stream_and_person_key_enforcement() {
         .send()
         .await
         .unwrap();
-    assert_eq!(start_resp.status().as_u16(), 200);
-    let started: Value = start_resp.json().await.unwrap();
-    assert!(
-        started["session_id"]
-            .as_str()
-            .is_some_and(|s| !s.is_empty())
-    );
-    assert_eq!(started["listening"], true);
-    assert_eq!(started["engine"], "builtin_sherpa");
+    assert_eq!(start_resp.status().as_u16(), 400);
+    let status = service.json("/api/voice/status").await;
+    assert_eq!(status["ready"], false);
+    assert_eq!(status["listening"], false);
+    assert!(status["error"].as_str().unwrap().contains("unavailable"));
 
-    // 4. POST /api/voice/stop with person key stops the session.
+    // 4. Stopping an unavailable session is harmless.
     let stop_resp = service
         .client
         .post(format!("{}/api/voice/stop", service.url))

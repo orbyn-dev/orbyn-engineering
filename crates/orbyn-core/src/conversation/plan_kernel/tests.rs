@@ -17,8 +17,8 @@ use crate::crew::briefing::kernel::BriefingQuery;
 use crate::crew::fixtures;
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
-    AvailabilityState, Call, KernelError, Outcome, QueryHandler, Registry, RegistryBuilder,
-    RequestScope, ScopeKind,
+    AvailabilityState, Call, Outcome, QueryHandler, Registry, RegistryBuilder, RequestScope,
+    ScopeKind, ScopedReader,
 };
 
 fn open_with(reads: &[&str]) -> (Core, crate::testing::TempDir) {
@@ -443,24 +443,13 @@ fn plan_and_briefing_reads_are_independently_disableable_and_failable() {
 }
 
 #[test]
-fn a_reader_for_another_thread_is_refused_as_an_internal_failure() {
+fn plan_reader_carries_validated_thread_scope_and_rejects_invalid_ids() {
     let (core, dir) = open_with(&["thread.plan.read.v1"]);
     let (_project_id, thread_id, _saved) = plan_fixture(&core, &dir);
-    let reader = PlanReader::for_thread(core.store.clone(), thread_id.clone());
-    let other = RequestScope::thread("another-thread").unwrap();
-    let error = core
-        .kernel
-        .invoke::<PlanQuery>(&other, &reader, ())
-        .unwrap_err();
-    match error {
-        KernelError::Failed { plugin, cause } => {
-            assert_eq!(plugin, "orbyn.thread.session-plan");
-            assert_eq!(cause, "internal");
-        }
-        other => panic!("expected an internal failure, got {other:?}"),
-    }
-    let observation = core.kernel.observations().pop().unwrap();
-    assert_eq!(observation.outcome, Outcome::Failed);
+    assert!(PlanReader::for_thread(&core.store, "").is_err());
+    assert!(PlanReader::for_thread(&core.store, "bad\nid").is_err());
+    let reader = PlanReader::for_thread(&core.store, &thread_id).unwrap();
+    assert_eq!(reader.scope(), RequestScope::thread(&thread_id).unwrap());
     start_normal_read(&core, &thread_id);
 }
 

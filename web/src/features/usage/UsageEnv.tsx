@@ -99,6 +99,11 @@ export function ScanLine({
             </>
           )}
           {unreadable > 0 && !(pending && progress) ? ` · ${unreadable} unreadable` : ""}
+          {pending ? (
+            <span className="usage-scan-status" role="status">
+              {" · "}Refreshing usage…
+            </span>
+          ) : null}
         </span>
         <NativeButton
           size="sm"

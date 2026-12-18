@@ -29,7 +29,7 @@ or cross-feature state. A plugin receives only what its declaration lets the hos
 ## 2. The shape of a query plugin
 
 1. **Contract (`ReadQuery`)** — a stable key, a scope, minimal input, an output type and a host-issued reader.
-2. **Handler (`QueryHandler`)** — receives `Call { scope, reader, cancel, input }` and returns `Result<Output>`.
+2. **Handler (`QueryHandler`)** — receives `Call { reader, cancel, input }` (where `reader: Q::Reader<'_>: ScopedReader<'_>`) and returns `Result<Output>`.
 3. **Host-issued reader** — a small struct constructed by the host from the scope id that exposes only the
    store reads the feature needs for that one project/thread. It may hold an `Arc<Store>` privately (the
    briefing reader does), but it exposes no write method, no generic query method and no `Core`; narrowness
@@ -47,9 +47,8 @@ or cross-feature state. A plugin receives only what its declaration lets the hos
 
 - `PlanQuery` implements `ReadQuery`: `KEY = "thread.plan.read.v1"`, `SCOPE = ScopeKind::Thread`, `Input = ()`,
   `Output`, `Reader = PlanReader`.
-- `PlanReader { store, thread_id }` exposes only `store.session_plan` for the host-validated thread id.
-- `PlanHandler` checks that the reader's thread id matches the request scope and that the request was not
-  cancelled, then performs one store read. It returns `CoreError`; the registry classifies a refusal versus
+- `PlanReader<'a> { store, scope }` borrows `&Store` and a validated `RequestScope<'a>` via `ScopedReader`.
+- `PlanHandler` checks `call.cancel.is_cancelled()`, then performs one store read. It returns `CoreError`; the registry classifies a refusal versus
   an internal failure (see §8).
 - `register_kernel(builder)` registers the query and returns `Result<(), String>`.
 - `Core::session_plan` in `crates/orbyn-core/src/operations/store_facade/workspace.rs` keeps
@@ -94,7 +93,7 @@ builder.register_service::<MySharedService>(
     |_deps| Ok(MySharedService::new()),
 )?;
 
-// Query: resolves only its declared service; the handler receives `Call { scope, reader, cancel, input }`.
+// Query: resolves only its declared service; the handler receives `Call { reader, cancel, input }`.
 builder.register_query::<MyQuery>(MY_QUERY_PLUGIN, move |deps| {
     let shared = deps.required(&shared)?;
     Ok(Box::new(MyHandler { shared }) as Box<dyn QueryHandler<MyQuery>>)
@@ -137,8 +136,8 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
 - **Refusals never fall back.** A `CoreError` denial or domain error is returned unchanged (`Refused`) and is
   never retried through the original method; only internal, unavailable or cancelled-by-shutdown failures use
   the fallback. Preserve this ordering when shutdown and a refusal race.
-- **Readers expose the minimum.** Construct the reader from the validated scope id, filter by that id in every
-  query, and do not expose generic query/write methods. Validate that the reader's ids match `call.scope`.
+- **Readers expose the minimum.** Construct the reader with a validated `RequestScope<'_>` (`ScopedReader<'_>`),
+  filter by `scope.id()` in every query, and do not expose generic query/write methods.
 - **Cancellation:** check `call.cancel.is_cancelled()` before slow reads and between steps where the original
   would observe cancellation, returning a `CoreError` (e.g. `Internal("…cancelled…")`). The registry maps a
   call whose token was cancelled by shutdown to `Cancelled`; a handler cannot construct `Cancelled` itself and

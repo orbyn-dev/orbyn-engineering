@@ -255,26 +255,6 @@ export function SessionPanel({
         {view && contextTrusted ? <DelegatedWorkSection view={view} /> : null}
         {view && env ? (
           <>
-            <SpSection label="Environment">
-              <dl className="crew-sp-env">
-                {environmentRows(env).map((row) => (
-                  <div key={row.label}>
-                    <dt>{row.label}</dt>
-                    <dd className={row.missing ? "crew-sp-muted" : undefined}>{row.value}</dd>
-                  </div>
-                ))}
-              </dl>
-              {environmentRows(env).some((row) => row.missing) ? (
-                <p className="crew-sp-note">Unreported host, runtime or profile facts stay Unknown; the session view never guesses them.</p>
-              ) : null}
-            </SpSection>
-
-            {skillInventory && contextTrusted ? (
-              <SpSection label="Skill inventory">
-                <SkillInventoryRow inventory={skillInventory} variant="session" />
-              </SpSection>
-            ) : null}
-
             {view.workers.length > 0 ? (
               <SpSection label="Workers" count={String(view.workers.length)}>
                 <WorkerSection rows={fold.workers.rows} onOpenBot={openBot} threadId={thread.id} trusted={contextTrusted} onRefresh={refresh} />
@@ -342,33 +322,52 @@ export function SessionPanel({
               </SpSection>
             ) : null}
 
-            {threadContext ? (
-              <SpSection label="Context" count={(threadContext.sourceCount + " source" + (threadContext.sourceCount === 1 ? "" : "s"))}>
-                <ContextEvidenceView context={threadContext} trusted={contextTrusted} compact />
-              </SpSection>
-            ) : null}
-
             {noticeCopies.length > 0 ? (
               <SpSection label="Monitoring notices" count={String(noticeCopies.length)}>
                 <NoticeSection notices={noticeCopies} onOpenBot={openBot} />
               </SpSection>
             ) : null}
 
-            {monitoringRecords.length > 0 ? (
-              <SpSection label="Monitoring record" count={String(monitoringRecords.length)}>
-                <MonitoringRecordSection records={monitoringRecords} />
-              </SpSection>
-            ) : null}
-
             <RecoverySection rows={recovery} goalState={env.goal_state} onOpenBot={openBot} />
 
-            {/* Deliverables last in the panel (after notices and recovery), per design Pass 620 session-panel / session-panel-questions / crew-deliverables. */}
             <SpSection
               label="Deliverables"
               count={deliverableOutline.rows.length > 0 ? deliverableCountSummary(deliverableOutline) : undefined}
             >
               <DeliverablesSection deliverables={view.deliverables} threadId={thread.id} onRefresh={refresh} />
             </SpSection>
+
+            <details className="session-tech-details">
+              <summary>Technical details</summary>
+              <SpSection label="Environment">
+                <dl className="crew-sp-env">
+                  {environmentRows(env).map((row) => (
+                    <div key={row.label}>
+                      <dt>{row.label}</dt>
+                      <dd className={row.missing ? "crew-sp-muted" : undefined}>{row.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </SpSection>
+
+              {skillInventory && contextTrusted ? (
+                <SpSection label="Skill inventory">
+                  <SkillInventoryRow inventory={skillInventory} variant="session" />
+                </SpSection>
+              ) : null}
+
+              {threadContext ? (
+                <SpSection label="Context" count={(threadContext.sourceCount + " source" + (threadContext.sourceCount === 1 ? "" : "s"))}>
+                  <ContextEvidenceView context={threadContext} trusted={contextTrusted} compact />
+                </SpSection>
+              ) : null}
+
+              {monitoringRecords.length > 0 ? (
+                <SpSection label="Monitoring record" count={String(monitoringRecords.length)}>
+                  <MonitoringRecordSection records={monitoringRecords} />
+                </SpSection>
+              ) : null}
+            </details>
           </>
         ) : null}
       </div>

@@ -1,6 +1,6 @@
 import { lstat, open as openFile, readFile, realpath, stat, unlink } from "node:fs/promises";
 import { basename, dirname, extname } from "node:path";
-import { resolveWindowsLaunch as piLaunch } from "../shared.mjs";
+import { mergeOptionEnv, resolveWindowsLaunch as piLaunch } from "../shared.mjs";
 import {
   EXTENSION_PATH_ENV, IMAGE_TYPES, MAX_ATTACHMENTS, MAX_IMAGE_BYTES, NATIVE_IMAGES, PROBE_ATTEMPTS, PROBE_RETRY_MS,
   COMPACTION_POINT_COMMAND, PREPARED_COMPACTION_COMMAND, RUNTIME_MODE_COMMAND, RUNTIME_MODE_ENV, SERVICE_TIER_COMMAND,
@@ -8,7 +8,7 @@ import {
   withoutToolAndExtensionArgs,
 } from "./launch.mjs";
 import {
-  delay, isObject, kindOf, num, piError, recordContextWindow, recordFramer, resolveModelSlug, retryFor, str, summarize, usageOf,
+  delay, isObject, kindOf, num, piError, recordContextWindow, recordFramer, resolveModelSlug, retryFor, str, summarize, unsupportedThinkingLevelMessage, usageOf,
 } from "./protocol.mjs";
 import { createPiUiBridge } from "./ui.mjs";
 import { beginCompactionProbe, clearCompactionProbe, compactedUpdate, rememberEntries } from "./compaction.mjs";
@@ -351,6 +351,8 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     const fromCore = confinement?.env !== undefined;
     const env = {};
     for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) if (typeof value === "string") env[name] = value;
+    const added = mergeOptionEnv(env, request.options?.env, { makeError: hostError });
+    if (added.length > 0) ctx.log({ type: "envAdded", keys: added });
     // The extension's own variables (endpoint file, path, runtime mode); a fork or ephemeral process runs no extension.
     if (!forking && !session.ephemeral) {
       Object.assign(env, launched.extensionEnv);
@@ -463,6 +465,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
       const state = known ?? (await call(session, { type: "get_state" }));
       recordContextWindow(session, state?.model);
       let resetThinking = false;
+      let selectedModel = state?.model;
       if (model !== undefined) {
         const live = `${str(state.model, "provider")}/${str(state.model, "id")}`;
         if (live !== model) {
@@ -474,9 +477,12 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
           if (parsed === null) throw hostError("InvalidModel", `Pi model '${model}' must use provider/model format.`, "invalid_request");
           const selected = await call(session, { type: "set_model", provider: parsed.provider, modelId: parsed.modelId });
           recordContextWindow(session, selected);
+          selectedModel = isObject(selected) ? { provider: parsed.provider, id: parsed.modelId, ...selected } : { provider: parsed.provider, id: parsed.modelId };
           resetThinking = true; // Pi resets thinking to the new model's default (T3)
         }
       }
+      const unsupported = effort === undefined ? undefined : unsupportedThinkingLevelMessage(selectedModel, effort, { models: session.models, requestedModel: model });
+      if (unsupported !== undefined) throw hostError("InvalidEffort", unsupported, "invalid_request");
       if (effort !== undefined && (resetThinking || str(state, "thinkingLevel") !== effort)) await call(session, { type: "set_thinking_level", level: effort });
     }
     if (hasServiceTier) await applyServiceTier(session, serviceTier);

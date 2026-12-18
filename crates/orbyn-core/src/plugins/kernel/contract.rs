@@ -58,28 +58,28 @@ pub(crate) struct KernelPluginDescriptor {
 }
 
 /// A scope issued by the host for one call after the route's own authority checks.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RequestScope {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RequestScope<'a> {
     kind: ScopeKind,
-    id: String,
+    id: &'a str,
 }
 
-impl RequestScope {
+impl<'a> RequestScope<'a> {
     /// A project the caller has already resolved and authorized (project trust, Crew Preview).
-    pub(crate) fn project(id: &str) -> Result<Self> {
+    pub(crate) fn project(id: &'a str) -> Result<Self> {
         validate_scope_id(id)?;
         Ok(Self {
             kind: ScopeKind::Project,
-            id: id.to_owned(),
+            id,
         })
     }
 
     /// A thread the caller has already resolved through the route's own lookup.
-    pub(crate) fn thread(id: &str) -> Result<Self> {
+    pub(crate) fn thread(id: &'a str) -> Result<Self> {
         validate_scope_id(id)?;
         Ok(Self {
             kind: ScopeKind::Thread,
-            id: id.to_owned(),
+            id,
         })
     }
 
@@ -87,8 +87,8 @@ impl RequestScope {
         self.kind
     }
 
-    pub(crate) fn id(&self) -> &str {
-        &self.id
+    pub(crate) fn id(&self) -> &'a str {
+        self.id
     }
 }
 
@@ -99,6 +99,17 @@ fn validate_scope_id(id: &str) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// A narrow, host-issued reader bound to its validated [`RequestScope`].
+pub(crate) trait ScopedReader<'a>: Send + Sync {
+    fn scope(&self) -> RequestScope<'a>;
+}
+
+impl<'a> ScopedReader<'a> for RequestScope<'a> {
+    fn scope(&self) -> RequestScope<'a> {
+        *self
+    }
 }
 
 /// A cancellation flag for one in-flight call or plugin lifetime. The host cancels it on
@@ -193,13 +204,12 @@ pub(crate) trait ReadQuery: 'static {
     type Output: Send + 'static;
     /// The narrow, host-issued reader this query may use. A query cannot reach another
     /// feature's reader or the store.
-    type Reader: Send + Sync + 'static;
+    type Reader<'a>: ScopedReader<'a>;
 }
 
-/// One call as a handler sees it: host-issued scope, narrow reader, cancellation token and input.
+/// One call as a handler sees it: scoped narrow reader, cancellation token and input.
 pub(crate) struct Call<'a, Q: ReadQuery> {
-    pub(crate) scope: &'a RequestScope,
-    pub(crate) reader: &'a Q::Reader,
+    pub(crate) reader: Q::Reader<'a>,
     pub(crate) cancel: CallCancel<'a>,
     pub(crate) input: Q::Input,
 }
@@ -273,12 +283,13 @@ impl KernelError {
 }
 
 /// Effective availability of one plugin, separate from authorization for a specific call.
-#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AvailabilityState {
     /// No registered plugin provides the capability.
+    #[cfg_attr(not(test), allow(dead_code))]
     Unavailable,
     /// Registered but disabled for this Kernel generation.
+    #[cfg_attr(not(test), allow(dead_code))]
     Disabled,
     /// Registered, but a required dependency is disabled, failed, blocked or stopped.
     Blocked,
@@ -294,16 +305,29 @@ pub(crate) enum AvailabilityState {
     Stopped,
 }
 
+impl AvailabilityState {
+    pub(crate) fn as_str(&self) -> &'static str {
+        match self {
+            Self::Unavailable => "unavailable",
+            Self::Disabled => "disabled",
+            Self::Blocked => "blocked",
+            Self::Eligible => "eligible",
+            Self::Starting => "starting",
+            Self::Ready => "ready",
+            Self::Failed => "failed",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
 /// Availability with a short redacted reason. A plugin being registered never grants permission to
 /// call it: the host checks authority before issuing a scope.
-#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Availability {
     pub(crate) state: AvailabilityState,
     pub(crate) reason: Option<String>,
 }
 
-#[cfg(test)]
 impl Availability {
     pub(crate) fn new(state: AvailabilityState, reason: Option<String>) -> Self {
         Self { state, reason }
@@ -311,6 +335,7 @@ impl Availability {
 
     /// Whether a call should be attempted: eligible (the first call may activate it), starting
     /// (wait for the shared activation) or ready. Every other state means unavailable or blocked.
+    #[cfg(test)]
     pub(crate) fn may_serve(&self) -> bool {
         matches!(
             self.state,
@@ -318,6 +343,7 @@ impl Availability {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn unavailable(reason: &str) -> Self {
         Self::new(AvailabilityState::Unavailable, Some(reason.to_owned()))
     }
@@ -361,7 +387,6 @@ pub(crate) struct Observation {
 }
 
 /// Inventory row for diagnostics: descriptor and effective availability.
-#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct KernelPluginReport {
     pub(crate) descriptor: KernelPluginDescriptor,

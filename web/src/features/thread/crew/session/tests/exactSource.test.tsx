@@ -121,7 +121,8 @@ describe("Synthetic-exact source session fixture (#3574)", () => {
     render(<SessionPanel thread={thread} goal={null} />);
     expect(await screen.findByRole("region", { name: "Workers" })).toBeInTheDocument();
     const sections = screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"));
-    expect(sections.slice(0, 4)).toEqual(["Environment", "Workers", "Shared tasks", "Background jobs"]);
+    expect(sections.slice(0, 3)).toEqual(["Workers", "Shared tasks", "Background jobs"]);
+    expect(sections).toContain("Environment");
     const workers = screen.getByRole("region", { name: "Workers" });
     expect(within(workers).getByText("3")).toBeInTheDocument();
     const tasks = screen.getByRole("region", { name: "Shared tasks" });

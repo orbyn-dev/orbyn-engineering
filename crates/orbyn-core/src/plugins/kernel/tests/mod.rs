@@ -49,7 +49,7 @@ impl ReadQuery for ProbeQuery {
     const SCOPE: ScopeKind = ScopeKind::Project;
     type Input = ();
     type Output = String;
-    type Reader = ();
+    type Reader<'a> = RequestScope<'a>;
 }
 
 pub(super) struct SecondQuery;
@@ -59,7 +59,7 @@ impl ReadQuery for SecondQuery {
     const SCOPE: ScopeKind = ScopeKind::Project;
     type Input = ();
     type Output = String;
-    type Reader = ();
+    type Reader<'a> = RequestScope<'a>;
 }
 
 pub(super) struct ThreadQuery;
@@ -69,7 +69,7 @@ impl ReadQuery for ThreadQuery {
     const SCOPE: ScopeKind = ScopeKind::Thread;
     type Input = ();
     type Output = String;
-    type Reader = ();
+    type Reader<'a> = RequestScope<'a>;
 }
 
 pub(super) struct FnHandler<Q: ReadQuery, F>(Arc<F>, PhantomData<fn() -> Q>);
@@ -189,5 +189,5 @@ pub(super) fn register_thread(
 
 pub(super) fn ok_probe()
 -> impl for<'a> Fn(&Call<'a, ProbeQuery>) -> crate::error::Result<String> + Send + Sync + 'static {
-    |call: &Call<'_, ProbeQuery>| Ok(call.scope.id().to_owned())
+    |call: &Call<'_, ProbeQuery>| Ok(call.reader.id().to_owned())
 }

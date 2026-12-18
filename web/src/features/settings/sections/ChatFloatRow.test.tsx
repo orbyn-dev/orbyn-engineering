@@ -13,7 +13,9 @@ beforeEach(() => {
 });
 
 it("draws Float pages agents open off by default, with its description", async () => {
+  const user = userEvent.setup();
   render(<ChatSection />);
+  await user.click(screen.getByRole("button", { name: "More chat & links" }));
   const row = await screen.findByRole("switch", { name: "Float pages agents open" });
   expect(row).not.toBeChecked();
   expect(screen.getByText("Float a page over the chat instead of replacing the panel")).toBeVisible();
@@ -22,6 +24,7 @@ it("draws Float pages agents open off by default, with its description", async (
 it("turns on and off with one press each and keeps the choice in the UI preferences", async () => {
   const user = userEvent.setup();
   render(<ChatSection />);
+  await user.click(screen.getByRole("button", { name: "More chat & links" }));
   const row = await screen.findByRole("switch", { name: "Float pages agents open" });
   await user.click(row);
   expect(row).toBeChecked();

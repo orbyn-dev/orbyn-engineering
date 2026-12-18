@@ -3,7 +3,7 @@
 mod config;
 mod crew_runtime;
 mod facade;
-mod kernel;
+pub(crate) mod kernel;
 mod owner_lock;
 mod threads;
 

@@ -40,7 +40,7 @@ pub(crate) use builder::RegistryBuilder;
 #[cfg(test)]
 pub(crate) use contract::{AvailabilityState, CallOptions, CancelToken, Outcome, ServiceKey};
 pub(crate) use contract::{
-    BuildResult, Call, CallCancel, HOST_API, KernelError, KernelPluginDescriptor, QueryHandler,
-    ReadQuery, RequestScope, ScopeKind,
+    BuildResult, Call, CallCancel, HOST_API, KernelError, KernelPluginDescriptor,
+    KernelPluginReport, QueryHandler, ReadQuery, RequestScope, ScopeKind, ScopedReader,
 };
 pub(crate) use registry::Registry;

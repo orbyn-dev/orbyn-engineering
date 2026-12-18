@@ -5,6 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use orbyn_contracts::{AgUiEvent, ThreadEvent};
 
 use super::workers::non_empty;
+use crate::crew::stall::{
+    ToolOutcomeClass, bounded_tool_name, classify_tool_outcome,
+    failure_episode_key as compute_failure_episode_key, outcome_from_outcome_value,
+    stall_fingerprint,
+};
 use crate::util::parse_time;
 
 /// The review points for a quiet or possibly stalled worker. Never a cancellation.
@@ -130,6 +135,41 @@ pub(crate) struct ProgressScan {
     pub repeat_tool: Option<String>,
     /// Background jobs still running on this thread.
     pub running_jobs: usize,
+    /// Increments on every existing meaningful-progress event (not on polling success, background
+    /// progress/heartbeat, outcome metadata or run noise).
+    pub progress_generation: u64,
+    /// Consecutive identical failed fingerprints at the current progress generation.
+    pub failure_streak: usize,
+    /// Fingerprint of the newest finalized counted call; bounded digest only, never raw input.
+    pub fingerprint: Option<String>,
+    /// Durable episode key for the current failed fingerprint at the current generation:
+    /// sha256(attempt id + fingerprint + progress generation). None unless the newest call failed.
+    pub failure_episode_key: Option<String>,
+    /// ToolCallStart events without a terminal ToolCallEnd/ToolCallResult.
+    pub open_tool_calls: usize,
+    /// Outcome class of the newest finalized counted call.
+    pub last_tool_outcome: ToolOutcomeClass,
+    /// The newest finalized counted call was a successful polling wait; no failure episode and no
+    /// quiet/stall pause while it remains the latest activity. Not progress.
+    pub polling_wait_active: bool,
+}
+
+/// Record one meaningful-progress event: advance its timestamp/sequence, bump progress generation
+/// and close any failure episode. Polling success, outcome metadata and background progress do not
+/// call this.
+fn mark_progress(scan: &mut ProgressScan, ts: Option<i64>, seq: i64, ack: bool, report: bool) {
+    scan.last_progress = scan.last_progress.max(ts);
+    scan.last_progress_seq = Some(seq);
+    if ack {
+        scan.ack_progress_seq = Some(seq);
+    }
+    if report {
+        scan.ack_report_seq = Some(seq);
+    }
+    scan.progress_generation += 1;
+    scan.polling_wait_active = false;
+    scan.failure_streak = 0;
+    scan.failure_episode_key = None;
 }
 
 /// A worker's progress folded from its thread events. Repeated identical normalized tool calls
@@ -138,6 +178,12 @@ pub(crate) struct ProgressScan {
 /// reported successful `tool.outcome` ends the chain without counting and is not progress; a
 /// failed or unreported poll counts like any other call.
 pub(crate) fn scan_progress(events: &[ThreadEvent]) -> ProgressScan {
+    scan_progress_for(events, "")
+}
+
+/// scan_progress with the attempt id used in the durable failure-episode key. The raw arguments
+/// are never stored: only bounded fingerprints and outcome classes leave scan_progress_for.
+pub(crate) fn scan_progress_for(events: &[ThreadEvent], attempt_id: &str) -> ProgressScan {
     let mut scan = ProgressScan::default();
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     let mut args: BTreeMap<String, String> = BTreeMap::new();
@@ -158,6 +204,33 @@ pub(crate) fn scan_progress(events: &[ThreadEvent]) -> ProgressScan {
             _ => None,
         })
         .collect();
+    let mut explicit_outcomes: BTreeMap<String, ToolOutcomeClass> = BTreeMap::new();
+    let mut exit_codes: BTreeMap<String, i64> = BTreeMap::new();
+    let mut result_contents: BTreeMap<String, String> = BTreeMap::new();
+    for row in events {
+        match &row.event {
+            AgUiEvent::Custom { name, value } if name == "tool.outcome" => {
+                if let Some(id) = non_empty(value["toolCallId"].as_str()) {
+                    explicit_outcomes.insert(id.to_owned(), outcome_from_outcome_value(value));
+                }
+            }
+            AgUiEvent::Custom { name, value } if name == "tool.finished" => {
+                if let Some(id) = non_empty(value["toolCallId"].as_str())
+                    && let Some(code) = value["exitCode"].as_i64()
+                {
+                    exit_codes.insert(id.to_owned(), code);
+                }
+            }
+            AgUiEvent::ToolCallResult {
+                tool_call_id,
+                content,
+                ..
+            } => {
+                result_contents.insert(tool_call_id.clone(), content.clone());
+            }
+            _ => {}
+        }
+    }
     for row in events {
         let ts = parse_time(&row.ts);
         if ts.is_some() {
@@ -187,15 +260,29 @@ pub(crate) fn scan_progress(events: &[ThreadEvent]) -> ProgressScan {
                 let name = names.get(tool_call_id).cloned().unwrap_or_default();
                 let report_call = is_report_tool(&name);
                 let raw = args.get(tool_call_id).cloned().unwrap_or_default();
+                let outcome = classify_tool_outcome(
+                    explicit_outcomes.get(tool_call_id).copied(),
+                    exit_codes.get(tool_call_id).copied(),
+                    result_contents.get(tool_call_id).map(String::as_str),
+                );
+                let fingerprint = stall_fingerprint(&name, &raw, outcome);
+                let previous_outcome = scan.last_tool_outcome;
+                let previous_fingerprint = scan.fingerprint.clone();
+                scan.last_tool_outcome = outcome;
                 if is_polling_tool(&name) && successful.contains(tool_call_id) {
                     // A successful wait or status poll ends the chain without counting; waiting is
-                    // activity, not meaningful progress.
+                    // activity, not progress, and it closes any failure episode.
                     last_identity = None;
                     streak = 0;
                     scan.repeat_streak = 0;
                     scan.repeat_tool = None;
+                    scan.failure_streak = 0;
+                    scan.failure_episode_key = None;
+                    scan.polling_wait_active = true;
+                    scan.fingerprint = Some(fingerprint);
                     continue;
                 }
+                scan.polling_wait_active = false;
                 let identity = format!("{name}|{}", canonical_arguments(&raw));
                 if last_identity.as_deref() == Some(identity.as_str()) {
                     streak += 1;
@@ -205,15 +292,31 @@ pub(crate) fn scan_progress(events: &[ThreadEvent]) -> ProgressScan {
                 }
                 scan.repeat_peak = scan.repeat_peak.max(streak);
                 scan.repeat_streak = streak;
-                scan.repeat_tool = (streak >= REPEAT_TRIAL_THRESHOLDS[0]).then_some(name);
+                scan.repeat_tool =
+                    (streak >= REPEAT_TRIAL_THRESHOLDS[0]).then_some(bounded_tool_name(&name));
                 if streak <= 1 {
-                    scan.last_progress = scan.last_progress.max(ts);
-                    scan.last_progress_seq = Some(row.seq);
-                    scan.ack_progress_seq = Some(row.seq);
-                    if report_call {
-                        scan.ack_report_seq = Some(row.seq);
-                    }
+                    mark_progress(&mut scan, ts, row.seq, true, report_call);
                 }
+                let repeated_failure = outcome == ToolOutcomeClass::Failed
+                    && scan.failure_streak > 0
+                    && previous_fingerprint.as_deref() == Some(fingerprint.as_str())
+                    && previous_outcome == ToolOutcomeClass::Failed;
+                if outcome == ToolOutcomeClass::Failed {
+                    scan.failure_streak = if repeated_failure {
+                        scan.failure_streak + 1
+                    } else {
+                        1
+                    };
+                    scan.failure_episode_key = Some(compute_failure_episode_key(
+                        attempt_id,
+                        &fingerprint,
+                        scan.progress_generation,
+                    ));
+                } else {
+                    scan.failure_streak = 0;
+                    scan.failure_episode_key = None;
+                }
+                scan.fingerprint = Some(fingerprint);
             }
             AgUiEvent::ActivitySnapshot {
                 activity_type,
@@ -223,9 +326,7 @@ pub(crate) fn scan_progress(events: &[ThreadEvent]) -> ProgressScan {
                 let text = content.to_string();
                 if last_plan.as_deref() != Some(text.as_str()) {
                     last_plan = Some(text);
-                    scan.last_progress = scan.last_progress.max(ts);
-                    scan.last_progress_seq = Some(row.seq);
-                    scan.ack_progress_seq = Some(row.seq);
+                    mark_progress(&mut scan, ts, row.seq, true, false);
                 }
             }
             AgUiEvent::TextMessageStart { message_id, role }
@@ -234,18 +335,13 @@ pub(crate) fn scan_progress(events: &[ThreadEvent]) -> ProgressScan {
                 user_messages.insert(message_id.clone());
             }
             AgUiEvent::TextMessageEnd { message_id } => {
-                scan.last_progress = scan.last_progress.max(ts);
-                scan.last_progress_seq = Some(row.seq);
-                if !user_messages.contains(message_id) {
-                    scan.ack_progress_seq = Some(row.seq);
-                    scan.ack_report_seq = Some(row.seq);
-                }
+                let report = !user_messages.contains(message_id);
+                mark_progress(&mut scan, ts, row.seq, report, report);
             }
             AgUiEvent::RunStarted { .. }
             | AgUiEvent::RunFinished { .. }
             | AgUiEvent::RunError { .. } => {
-                scan.last_progress = scan.last_progress.max(ts);
-                scan.last_progress_seq = Some(row.seq);
+                mark_progress(&mut scan, ts, row.seq, false, false);
             }
             AgUiEvent::Custom { name, value } => match name.as_str() {
                 "background.task.started" => {
@@ -257,37 +353,39 @@ pub(crate) fn scan_progress(events: &[ThreadEvent]) -> ProgressScan {
                     if let Some(id) = non_empty(value["taskId"].as_str()) {
                         running_jobs.remove(id);
                     }
-                    scan.last_progress = scan.last_progress.max(ts);
-                    scan.last_progress_seq = Some(row.seq);
-                    scan.ack_progress_seq = Some(row.seq);
+                    mark_progress(&mut scan, ts, row.seq, true, false);
                 }
                 "background.task.progress" | "tool.heartbeat" | "context.compacting" => {}
-                "tool.outcome" => {
+                "tool.outcome" | "tool.finished" => {
                     // Outcome metadata belongs to the call whose End/Result already marks
-                    // progress; a successful polling call's outcome is not progress either, so
-                    // waiting does not keep the quiet timer fresh. Other outcomes keep their
-                    // existing progress behaviour.
+                    // progress; it never advances progress generation (so a failure streak can
+                    // reach 3/8), and a successful polling call's metadata is not progress either.
                     let id = non_empty(value["toolCallId"].as_str());
-                    let polling_success = value["outcome"].as_str() == Some("success")
-                        && id.is_some_and(|id| {
-                            names
-                                .get(id)
-                                .map(String::as_str)
-                                .is_some_and(is_polling_tool)
-                        });
+                    let polling_tool = id.is_some_and(|id| {
+                        names
+                            .get(id)
+                            .map(String::as_str)
+                            .is_some_and(is_polling_tool)
+                    });
+                    let polling_success = polling_tool
+                        && match name.as_str() {
+                            "tool.outcome" => value["outcome"].as_str() == Some("success"),
+                            "tool.finished" => value["exitCode"].as_i64() == Some(0),
+                            _ => false,
+                        };
                     if !polling_success {
                         scan.last_progress = scan.last_progress.max(ts);
                     }
                 }
                 _ => {
-                    scan.last_progress = scan.last_progress.max(ts);
-                    scan.last_progress_seq = Some(row.seq);
+                    mark_progress(&mut scan, ts, row.seq, false, false);
                 }
             },
             _ => {}
         }
     }
     scan.running_jobs = running_jobs.len();
+    scan.open_tool_calls = names.keys().filter(|id| !finalized.contains(*id)).count();
     scan
 }
 

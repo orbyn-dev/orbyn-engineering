@@ -4,7 +4,7 @@
 //! device-local skills native discovery also sees. A skill's identity is the
 //! library's revision plus its dirty flag.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -25,6 +25,7 @@ use crate::tools::skills_refresh::{
 mod inventory;
 mod load;
 mod pins;
+mod readiness;
 mod runtime;
 mod selection;
 
@@ -67,6 +68,8 @@ pub struct SkillService {
     selection: Mutex<SelectionState>,
     /// Published skill library revisions; when empty the workspace library is used.
     revisions: Arc<SkillLibraryStore>,
+    /// Cached F1 closure diagnostics per `(library_root, inventory_digest)`.
+    closure_cache: readiness::ClosureCache,
 }
 
 #[derive(Clone, Debug)]
@@ -132,6 +135,7 @@ impl SkillService {
             inventory_seen: Mutex::new(HashMap::new()),
             selection: Mutex::new(HashMap::new()),
             revisions,
+            closure_cache: readiness::ClosureCache::default(),
         }
     }
 
@@ -301,13 +305,15 @@ impl SkillService {
         // The index already excludes a device skill whose name the library lists,
         // whether or not that library entry could be read in this scan.
         let index = self.index()?;
-        let library: BTreeSet<String> = index.library_names().iter().cloned().collect();
+        let seen: HashSet<&str> = names.iter().map(String::as_str).collect();
         let local: Vec<String> = index
             .entries
             .iter()
             .filter(|entry| entry.origin == SkillOrigin::Device)
+            .filter(|entry| {
+                !seen.contains(entry.name.as_str()) && !index.library_listed(&entry.name)
+            })
             .map(|entry| entry.name.clone())
-            .filter(|name| !names.contains(name) && !library.contains(name))
             .collect();
         names.extend(local);
         Ok(names)
@@ -369,13 +375,14 @@ impl SkillService {
                         description: entry.description.clone(),
                     })
                     .collect();
-                let mut allowed: Vec<String> = default_selection(&library).into_iter().collect();
+                let default_set = default_selection(&library);
+                let mut allowed: Vec<String> = default_set.iter().cloned().collect();
                 for entry in index
                     .entries
                     .iter()
                     .filter(|entry| entry.origin == SkillOrigin::Device)
                 {
-                    if !allowed.contains(&entry.name) && !index.library_listed(&entry.name) {
+                    if !default_set.contains(&entry.name) && !index.library_listed(&entry.name) {
                         allowed.push(entry.name.clone());
                     }
                 }
@@ -475,12 +482,19 @@ impl SkillService {
             }
             _ => allowed.to_vec(),
         };
+        let current_set: HashSet<&str> = current.iter().map(String::as_str).collect();
+        let old_gen_root_exists = old_generation
+            && self
+                .library_root_for_generation(pin.library_generation())
+                .ok()
+                .flatten()
+                .is_some();
         let mut skills = Vec::new();
         for name in allowed {
             let Some(pinned) = pin.get(name) else {
                 continue;
             };
-            if !current.iter().any(|current| current == name) {
+            if !current_set.contains(name.as_str()) {
                 continue;
             }
             if old_generation && pinned.origin == SkillOrigin::Library {
@@ -492,12 +506,7 @@ impl SkillService {
                 {
                     continue;
                 }
-                if self
-                    .library_root_for_generation(pin.library_generation())
-                    .ok()
-                    .flatten()
-                    .is_some()
-                {
+                if old_gen_root_exists {
                     skills.push(pinned.discovery());
                 }
                 continue;

@@ -117,17 +117,8 @@ impl HostHub {
 
 impl HostDriver {
     /// Wraps a named Claude `ProviderInstance` in a `HostDriver` sharing this family's pool
-    /// while carrying the instance's program, auto-compact window, `config_dir`, and `base_url`.
-    pub(super) fn claude_instance(
-        &self,
-        inner: Arc<dyn EngineDriver>,
-        instance: &orbyn_contracts::ProviderInstance,
-    ) -> Arc<dyn EngineDriver> {
-        self.claude_instance_with_env(inner, instance, self.instance_env.clone())
-    }
-
-    /// As [`HostDriver::claude_instance`], with the connection's environment and bound
-    /// keychain secrets for its SDK child process.
+    /// while carrying the instance's program, auto-compact window, `config_dir`, `base_url`,
+    /// and the connection's environment and bound keychain secrets for its SDK child process.
     pub(super) fn claude_instance_with_env(
         &self,
         inner: Arc<dyn EngineDriver>,

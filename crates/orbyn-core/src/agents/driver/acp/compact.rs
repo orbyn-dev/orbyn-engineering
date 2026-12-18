@@ -10,6 +10,9 @@ use super::events::UpdateMapper;
 use super::permissions::answer_request;
 use super::run::{about_session, error_outcome};
 use super::{CANCEL_GRACE, KIRO_ENGINE_ID, PROMPT_TIMEOUT};
+use crate::agents::context_recovery::{
+    UNSUPPORTED_COMPACT_MESSAGE, UNSUPPORTED_KIRO_COMPACT_MESSAGE,
+};
 use crate::agents::driver::pipes::{StderrTail, exit_message};
 use crate::agents::driver::rpc::{Inbound, RpcClient};
 use crate::agents::driver::{EngineEvent, EngineOutcome};
@@ -39,10 +42,7 @@ pub(super) async fn prepare_compact(
             let outcome = if cancel.is_cancelled() {
                 EngineOutcome::Cancelled
             } else {
-                EngineOutcome::Failed(
-                    "This version of Kiro does not support /compact. Start a new thread to continue with a fresh context."
-                        .into(),
-                )
+                EngineOutcome::Failed(UNSUPPORTED_KIRO_COMPACT_MESSAGE.into())
             };
             let _ = events.send(EngineEvent::Finished(outcome)).await;
             return false;
@@ -115,10 +115,7 @@ pub(super) async fn prepare_compact(
         let outcome = if cancel.is_cancelled() {
             EngineOutcome::Cancelled
         } else {
-            EngineOutcome::Failed(
-                "This provider does not support /compact. Start a new thread to continue with a fresh context."
-                    .into(),
-            )
+            EngineOutcome::Failed(UNSUPPORTED_COMPACT_MESSAGE.into())
         };
         let _ = events.send(EngineEvent::Finished(outcome)).await;
         return false;

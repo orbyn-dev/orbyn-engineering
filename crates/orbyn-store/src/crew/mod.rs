@@ -19,6 +19,8 @@ mod crew_bus;
 #[cfg(test)]
 #[path = "core/crew_bus_tests.rs"]
 mod crew_bus_tests;
+#[path = "core/crew_dispatch_intents.rs"]
+mod crew_dispatch_intents;
 #[path = "core/crew_flow.rs"]
 mod crew_flow;
 #[cfg(test)]
@@ -243,6 +245,10 @@ pub use crew_deliverables::{
     CrewDeliverable, DELIVERABLE_PATH_CHARS, DELIVERABLES_LIMIT, NewCrewDeliverable,
 };
 pub use crew_direct_messages::{DIRECT_MESSAGES_LIMIT, NewDirectBotMessage};
+pub use crew_dispatch_intents::{
+    DISPATCH_KEY_RETENTION_SECS, DISPATCH_ORPHAN_GRACE_SECS, DispatchIntentRecord,
+    DispatchReservation, MAX_DISPATCH_KEYS_PER_PROJECT,
+};
 pub use crew_escape_checks::{CheckFinish, CheckProposal, EscapeCheckRecord};
 pub use crew_escape_person::{EVENTS_PER_PROJECT_MAX, EscapeDecision};
 pub use crew_escape_scan::{EscapesAdded, PossibleEscape};

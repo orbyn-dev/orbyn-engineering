@@ -18,17 +18,18 @@ pub const CHECKPOINT_REQUESTS_LIMIT: usize = 500;
 pub struct NewCrewCheckpointRequest<'a> {
     pub parent_thread_id: &'a str,
     pub project_id: &'a str,
-    pub goal_id: &'a str,
-    pub step_id: &'a str,
+    /// Goal/step for a goal attempt; both None for a non-goal channel worker.
+    pub goal_id: Option<&'a str>,
+    pub step_id: Option<&'a str>,
     pub task_id: &'a str,
     pub bot_id: &'a str,
     pub worker_thread_id: &'a str,
     /// Deterministic episode key: same attempt + same quiet/stall episode = one request.
     pub episode_key: &'a str,
-    /// `stuck_quiet` | `possible_stall`.
+    /// `stuck_quiet` | `possible_stall` | `repeated_failure`.
     pub episode_kind: &'a str,
     pub note: Option<&'a str>,
-    /// `chief` for the goal's lead.
+    /// `chief` for the goal's lead; `stall` for the bounded automatic owner.
     pub requested_by: &'a str,
     /// Newest worker event sequence at request time; only later events can acknowledge.
     pub event_marker: i64,
@@ -40,8 +41,8 @@ pub struct CrewCheckpointRequest {
     pub id: String,
     pub parent_thread_id: String,
     pub project_id: String,
-    pub goal_id: String,
-    pub step_id: String,
+    pub goal_id: Option<String>,
+    pub step_id: Option<String>,
     pub task_id: String,
     pub bot_id: String,
     pub worker_thread_id: String,
@@ -126,17 +127,32 @@ impl Store {
     ) -> Result<(CrewCheckpointRequest, bool)> {
         let parent_thread_id = checked_field(input.parent_thread_id, "parent thread")?;
         let project_id = checked_field(input.project_id, "project")?;
-        let goal_id = checked_field(input.goal_id, "goal")?;
-        let step_id = checked_field(input.step_id, "step")?;
+        let goal_id = match input.goal_id {
+            Some(goal) => Some(checked_field(goal, "goal")?),
+            None => None,
+        };
+        let step_id = match input.step_id {
+            Some(step) => Some(checked_field(step, "step")?),
+            None => None,
+        };
+        if goal_id.is_some() != step_id.is_some() {
+            return Err(CoreError::Invalid(
+                "checkpoint goal and step must be both present (goal attempt) or both absent (non-goal channel task)".into(),
+            ));
+        }
         let task_id = checked_field(input.task_id, "attempt")?;
         let bot_id = checked_field(input.bot_id, "bot")?;
         let worker_thread_id = checked_field(input.worker_thread_id, "worker thread")?;
         let episode_key = checked_field(input.episode_key, "episode key")?;
         let requested_by = checked_field(input.requested_by, "requester")?;
         let episode_kind = checked_field(input.episode_kind, "episode kind")?;
-        if !matches!(episode_kind, "stuck_quiet" | "possible_stall") {
+        if !matches!(
+            episode_kind,
+            "stuck_quiet" | "possible_stall" | "repeated_failure"
+        ) {
             return Err(CoreError::Invalid(
-                "checkpoint episode kind must be stuck_quiet or possible_stall".into(),
+                "checkpoint episode kind must be stuck_quiet, possible_stall or repeated_failure"
+                    .into(),
             ));
         }
         if input.event_marker < 0 {
