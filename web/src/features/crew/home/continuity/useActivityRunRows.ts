@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request } from "../../../../api/client";
+import { getThreadBots } from "../crewChannelApi";
 import type { CrewGoal } from "../../../../generated/CrewGoal";
+import type { ThreadBotsResponse } from "../../../../generated/ThreadBotsResponse";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
 import { buildActivityRunRows, type ActivityRunRow } from "./activityRunRowsModel";
 
@@ -35,19 +37,23 @@ export function useActivityRunRows(projectId: string | null | undefined, threadI
     let cancelled = false;
     const target = idsKey.split("|").filter(Boolean);
     void Promise.all(target.map(async (threadId) => {
-      try {
-        const session = await readSession(threadId, abort.signal);
-        return { threadId, session };
-      } catch {
-        return null;
-      }
+      // Bounded parallel reads for the same ≤4 threads: session view + existing bots read
+      // (goal_status/policy/goal fallback). A failed bots read falls back to session-only.
+      const [sessionRead, botsRead] = await Promise.allSettled([
+        readSession(threadId, abort.signal),
+        getThreadBots(threadId, abort.signal),
+      ]);
+      if (sessionRead.status !== "fulfilled") return null;
+      const bots: ThreadBotsResponse | null = botsRead.status === "fulfilled" ? botsRead.value : null;
+      return { threadId, session: sessionRead.value, bots };
     })).then((results) => {
       if (cancelled || abort.signal.aborted) return;
-      setRows(buildActivityRunRows(projectId, results.filter((entry): entry is NonNullable<typeof entry> => entry !== null).map(({ threadId, session }) => ({
+      setRows(buildActivityRunRows(projectId, results.filter((entry): entry is NonNullable<typeof entry> => entry !== null).map(({ threadId, session, bots }) => ({
         threadId,
         threadTitle: titlesRef.current?.[threadId] ?? null,
-        policy: session.policy ?? null,
-        goal: goalsRef.current?.[threadId] ?? null,
+        policy: session.policy ?? bots?.policy ?? null,
+        goal: goalsRef.current?.[threadId] ?? bots?.goal ?? null,
+        goalStatus: bots?.goal_status ?? null,
         workers: session.workers ?? [],
         liveBotIds: liveRef.current?.[threadId] ?? [],
       }))));

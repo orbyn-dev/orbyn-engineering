@@ -670,12 +670,12 @@ describe("CrewHome", () => {
     await waitFor(() => expect(screen.queryByText(/1 source unavailable/)).toBeNull());
     await user.click(screen.getByRole("button", { name: "Load older" }));
     expect(await screen.findByText("Reviewed t-8 with a")).toBeVisible();
-    expect(seen.filter((id) => id === "t-1")).toHaveLength(1);
+    await waitFor(() => expect(seen.filter((id) => id === "t-1")).toHaveLength(3));
     act(() => useWorkspace.setState({ threads: {
       ...useWorkspace.getState().threads, "t-1": { ...threads[1]!, updated_at: "2026-11-08T10:09:00Z" },
     } }));
     expect(screen.getByText("Reviewed t-8 with a")).toBeVisible();
-    await waitFor(() => expect(seen.filter((id) => id === "t-8")).toHaveLength(2));
+    await waitFor(() => expect(seen.filter((id) => id === "t-8")).toHaveLength(3));
     await waitFor(() => expect(screen.queryByText(/Updating activity/)).toBeNull());
     expect(screen.getByText("Reviewed t-8 with a")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();

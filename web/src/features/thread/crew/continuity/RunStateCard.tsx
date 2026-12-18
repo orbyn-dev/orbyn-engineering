@@ -148,8 +148,11 @@ export function RunStateCard({
             {runningWorker?.bot_name?.trim() || "Builder"} is past the {runningBudget === null ? "finite" : `${runningBudget}-turn`} finite window and still making progress.
           </p>
           <dl className="cng-grid">
-            <div><dt>Turns</dt><dd>{runningTurns ?? "Unknown"}</dd></div>
             <div><dt>Current step</dt><dd>{currentStepOf(runningWorker?.plan)}</dd></div>
+            <div><dt>Last durable progress</dt><dd>{runningWorker ? durableOf(runningWorker) : "Unknown"}</dd></div>
+            <div><dt>Turns</dt><dd>{runningTurns ?? "Unknown"}</dd></div>
+            <div><dt>Cumulative usage</dt><dd>{runningWorker ? tokensOf(runningWorker) : "Unknown"}<small>worker session · never parent total</small></dd></div>
+            <div><dt>Context</dt><dd>{runningWorker ? contextOf(runningWorker) : "Unknown"}</dd></div>
             <div><dt>Last activity</dt><dd>{runningWorker ? activityOf(runningWorker) : "Unknown"}</dd></div>
           </dl>
           <p className="cng-note">No stop reason is recorded while running. Stop ends the active run; recorded changes, checks and receipts are kept.</p>

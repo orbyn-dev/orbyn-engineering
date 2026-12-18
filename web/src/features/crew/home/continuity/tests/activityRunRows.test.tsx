@@ -14,7 +14,10 @@ import { clearLiveHumanStopsForTest, markLiveHumanStop } from "../../../shared/l
 import { liveHumanStopOf } from "../../../../thread/crew/continuity/liveStop";
 
 const mockRequest = vi.fn();
+const mockBots = vi.fn();
 vi.mock("../../../../../api/client", () => ({ request: (...args: unknown[]) => mockRequest(...args) }));
+vi.mock("../../crewChannelApi", () => ({ getThreadBots: (...args: unknown[]) => mockBots(...args) }));
+const emptyBots = { thread_id: "t-1", state: "idle", bots: [], goal: null, goal_status: null, policy: null };
 
 const finite = (over: Partial<CrewPolicyRead> = {}): CrewPolicyRead => ({
   saved_policy: { mode: "finite", version: 1 }, effective_policy: { mode: "finite", version: 1 }, fallback: false, turn_budget: 20, chief_wake_ceiling: 4, ...over,
@@ -188,7 +191,7 @@ describe("Order 5 S2 PR C Return Briefing run rows", () => {
 });
 
 describe("Order 5 S2 PR C bounded run-row reads", () => {
-  beforeEach(() => { mockRequest.mockReset(); });
+  beforeEach(() => { mockRequest.mockReset(); mockBots.mockReset(); mockBots.mockResolvedValue(emptyBots); });
   it("reads at most four unique threads and skips failed reads", async () => {
     mockRequest.mockImplementation(async (_method: string, url: string) => {
       if (url.includes("t-2")) throw new Error("unavailable");
@@ -197,6 +200,8 @@ describe("Order 5 S2 PR C bounded run-row reads", () => {
     const { result } = renderHook(() => useActivityRunRows("p-app", ["t-1", "t-2", "t-3", "t-4", "t-5", "t-1"], {}, {}, {}, true));
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(mockRequest).toHaveBeenCalledTimes(4);
+    expect(mockBots).toHaveBeenCalledTimes(4);
+    expect(mockBots.mock.calls.map((call) => String(call[0]))).toEqual(["t-1", "t-2", "t-3", "t-4"]);
     const urls = mockRequest.mock.calls.map((call) => String(call[1]));
     expect(urls.some((url) => url.includes("t-5"))).toBe(false);
     expect(result.current).toEqual([]);
@@ -208,6 +213,72 @@ describe("Order 5 S2 PR C bounded run-row reads", () => {
     expect(result.current).toHaveLength(1);
     expect(result.current[0]!.meta).toContain("Stopped · Stopped by you");
     expect(result.current[0]!.meta).toContain("Login flow");
+  });
+
+  it("maps paused goal closed codes from the bounded bots read (goal_status) + free-text", async () => {
+    mockRequest.mockResolvedValue({ thread_id: "t-1", policy: finite(), workers: [] });
+    const codes = [
+      ["wake_ceiling_reached", "Wake ceiling reached"],
+      ["no_progress_after_corrective_turn", "No progress after corrective turn"],
+      ["invalid_plan", "Invalid plan"],
+      ["attempt_budget_exhausted", "Attempt budget exhausted"],
+      ["stale_wait", "Stale wait"],
+      ["missing_wake_condition", "Missing wake condition"],
+    ] as const;
+    for (const [pauseCode, label] of codes) {
+      mockBots.mockResolvedValue({ ...emptyBots, goal: goal({ state: "paused", summary: "Goal paused summary." }), goal_status: { state: "paused", pause_code: pauseCode, stop_code: null } });
+      const { result, unmount } = renderHook(() => useActivityRunRows("p-app", ["t-1"], { "t-1": "Login flow" }, {}, {}, true));
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      const row = result.current.find((one) => one.kind === "goal-pause");
+      expect(row, pauseCode).toBeDefined();
+      expect(row!.meta).toContain(label);
+      expect(row!.meta).toContain("Goal paused summary.");
+      expect(row!.meta).toContain("Login flow");
+      unmount();
+    }
+  });
+
+  it("maps a goal stopped_by_you closed code to human copy and a bare stopped code to generic copy", async () => {
+    mockRequest.mockResolvedValue({ thread_id: "t-1", policy: finite(), workers: [] });
+    mockBots.mockResolvedValue({ ...emptyBots, goal: goal({ state: "stopped", summary: null }), goal_status: { state: "stopped", pause_code: null, stop_code: "stopped_by_you" } });
+    const human = renderHook(() => useActivityRunRows("p-app", ["t-1"], {}, {}, {}, true));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const humanRow = human.result.current.find((one) => one.kind === "goal-stop");
+    expect(humanRow).toBeDefined();
+    expect(humanRow!.meta).toContain("Stopped · Stopped by you");
+    expect(humanRow!.tone).toBe("warn");
+    human.unmount();
+    mockBots.mockResolvedValue({ ...emptyBots, goal: goal({ state: "stopped", summary: null }), goal_status: { state: "stopped", pause_code: null, stop_code: "stopped" } });
+    const generic = renderHook(() => useActivityRunRows("p-app", ["t-1"], {}, {}, {}, true));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const genericRow = generic.result.current.find((one) => one.kind === "goal-stop");
+    expect(genericRow).toBeDefined();
+    expect(genericRow!.meta).not.toContain("Stopped by you");
+    expect(genericRow!.tone).toBe("muted");
+  });
+
+  it("falls back to session-only when the bots read fails (no invented goal rows or crash)", async () => {
+    mockRequest.mockResolvedValue({ thread_id: "t-1", policy: finite(), workers: [] });
+    mockBots.mockRejectedValue(new Error("bots unavailable"));
+    const { result } = renderHook(() => useActivityRunRows("p-app", ["t-1"], {}, { "t-1": ["build"] }, { "t-1": goal({ state: "paused", summary: null }) }, true));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    // goal: paused with no summary and no goal_status -> no invented row; read still resolves.
+    expect(result.current).toEqual([]);
+  });
+
+  it("uses the bots policy fallback when the session policy is absent, and keeps no-goal_status behavior", async () => {
+    mockRequest.mockResolvedValue({ thread_id: "t-1", policy: null, workers: [worker({ group: "running", status_label: "Working", policy: fallback(3) })] });
+    mockBots.mockResolvedValue({ ...emptyBots, policy: fallback(3) });
+    const withBots = renderHook(() => useActivityRunRows("p-app", ["t-1"], {}, {}, {}, true));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(withBots.result.current.map((row) => row.kind)).toEqual(["fallback"]);
+    withBots.unmount();
+    // No goal_status and a free-text-only paused goal: prior behavior (no invented closed label / no row without summary).
+    mockRequest.mockResolvedValue({ thread_id: "t-1", policy: finite(), workers: [] });
+    mockBots.mockResolvedValue({ ...emptyBots, goal: goal({ state: "paused", summary: null }) });
+    const noStatus = renderHook(() => useActivityRunRows("p-app", ["t-1"], {}, {}, {}, true));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(noStatus.result.current).toEqual([]);
   });
 
   it("reads nothing when disabled or there are no thread ids", async () => {
