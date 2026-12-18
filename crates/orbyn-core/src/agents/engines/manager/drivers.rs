@@ -582,7 +582,7 @@ impl EngineManager {
             {
                 continue;
             }
-            drivers.push(self.custom_driver(engine)?);
+            drivers.push(self.resolve_custom_driver(engine)?);
         }
         for instance in self.instances()? {
             if !instance.enabled {

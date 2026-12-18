@@ -132,10 +132,8 @@ fn codex_factory_metadata_and_legacy_bypass() {
 
     let reg = build_manager(&d2, "registered", "codex", secrets("g2-r"));
     assert!(reg.driver_registry().is_active_for("codex"));
-    assert_eq!(
-        reg.driver_registry().active_families(),
-        vec!["claude", "codex", "cursor"]
-    );
+    let active = reg.driver_registry().active_families();
+    assert!(active.starts_with(&["claude", "codex", "cursor"]) && active.contains(&"custom"));
 }
 
 #[test]

@@ -3,6 +3,8 @@
 pub mod claude;
 pub mod codex;
 pub mod cursor;
+pub mod custom;
+pub mod known_acp;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -163,6 +165,8 @@ impl DriverFactoryRegistry {
             ("Claude", claude::register as Register),
             ("Codex", codex::register as Register),
             ("Cursor", cursor::register as Register),
+            ("KnownAcp", known_acp::register as Register),
+            ("Custom", custom::register as Register),
         ] {
             if let Err(err) = reg(&mut builder) {
                 tracing::error!(%err, family = name, "failed to register shipped driver factory");
@@ -183,7 +187,15 @@ impl DriverFactoryRegistry {
         self.legacy_forced.store(true, Ordering::Release);
     }
 
+    fn normalize_family(family: &str) -> &str {
+        match family {
+            super::instances::LOCAL_ACP_DRIVER => custom::CUSTOM_FAMILY,
+            _ => family,
+        }
+    }
+
     pub fn is_active_for(&self, family: &str) -> bool {
+        let family = Self::normalize_family(family);
         !self.is_legacy_forced()
             && self.selector.selects(family)
             && self.by_family.contains_key(family)
@@ -208,6 +220,7 @@ impl DriverFactoryRegistry {
         custom_ids: &HashSet<String>,
         is_installed: &mut dyn FnMut(&KnownEngine) -> bool,
     ) -> bool {
+        let family = Self::normalize_family(family);
         if !self.is_active_for(family) {
             return false;
         }
@@ -220,6 +233,7 @@ impl DriverFactoryRegistry {
         ctx: &DriverFactoryContext<'_>,
         program_override: Option<&str>,
     ) -> Result<Option<Arc<dyn EngineDriver>>> {
+        let family = Self::normalize_family(family);
         if !self.is_active_for(family) {
             return Ok(None);
         }
@@ -233,15 +247,24 @@ impl DriverFactoryRegistry {
         program_override: Option<&str>,
         launch_env: &InstanceEnv,
     ) -> Result<Option<Arc<dyn EngineDriver>>> {
-        if !self.is_active_for(&instance.driver) {
+        let family = Self::normalize_family(&instance.driver);
+        if !self.is_active_for(family) {
             return Ok(None);
         }
-        self.by_family[instance.driver.as_str()].build_instance(
-            ctx,
-            instance,
-            program_override,
-            launch_env,
-        )
+        self.by_family[family].build_instance(ctx, instance, program_override, launch_env)
+    }
+
+    pub fn resolve_custom_instance(
+        &self,
+        inst: &ProviderInstance,
+        ctx: &DriverFactoryContext<'_>,
+        prog: Option<&str>,
+        env: &InstanceEnv,
+    ) -> Result<Option<Arc<dyn EngineDriver>>> {
+        if !self.is_active_for(custom::CUSTOM_FAMILY) {
+            return Ok(None);
+        }
+        self.by_family[custom::CUSTOM_FAMILY].build_instance(ctx, inst, prog, env)
     }
 }
 

@@ -383,19 +383,30 @@ impl EngineManager {
             .find(|e| e.id == id && !known::is_bundled(&e.id)))
     }
 
+    pub(in crate::agents::engines) fn resolve_custom_driver(
+        &self,
+        engine: orbyn_contracts::CustomEngine,
+    ) -> crate::error::Result<Arc<dyn EngineDriver>> {
+        let cf = factory::custom::CUSTOM_FAMILY;
+        if !self.driver_registry.is_active_for(cf) {
+            return self.custom_driver(engine);
+        }
+        let p = self.executable_override_for(&engine.id, &engine.id)?;
+        let (ctx, base) = (self.factory_context(), engine.id.clone());
+        factory::custom::build_driver(&ctx, engine, &base, p.as_deref(), Default::default())
+    }
+
     pub(in crate::agents::engines) fn resolve_factory_base_or_shadow(
         &self,
         id: &str,
         program: Option<&str>,
     ) -> crate::error::Result<Option<Arc<dyn EngineDriver>>> {
-        if !self.driver_registry.is_active_for(id) {
+        let cf = factory::custom::CUSTOM_FAMILY;
+        if !self.driver_registry.is_active_for(cf) && !self.driver_registry.is_active_for(id) {
             return Ok(None);
         }
-        if let Some(mut own) = self.custom_shadow_for_factory(id)? {
-            if let Some(program) = program {
-                own.target = program.to_owned();
-            }
-            return self.custom_driver(own).map(Some);
+        if let Some(own) = self.custom_shadow_for_factory(id)? {
+            return self.resolve_custom_driver(own).map(Some);
         }
         self.driver_registry
             .resolve_base(id, &self.factory_context(), program)
@@ -405,16 +416,24 @@ impl EngineManager {
         &self,
         inst: &orbyn_contracts::ProviderInstance,
     ) -> crate::error::Result<Option<Arc<dyn EngineDriver>>> {
-        if self.registered_driver(&inst.driver).is_some()
-            || !self.driver_registry.is_active_for(&inst.driver)
-            || self.custom_shadow_for_factory(&inst.driver)?.is_some()
-        {
+        if self.registered_driver(&inst.driver).is_some() {
+            return Ok(None);
+        }
+        let custom = self.custom_shadow_for_factory(&inst.driver)?.is_some();
+        if !custom && !self.driver_registry.is_active_for(&inst.driver) {
             return Ok(None);
         }
         let prog = self.executable_override_for(&inst.id, &inst.driver)?;
         let env = self.instance_launch_env(inst);
-        self.driver_registry
-            .resolve_instance(inst, &self.factory_context(), prog.as_deref(), &env)
+        let (r, ctx, p) = (
+            &self.driver_registry,
+            self.factory_context(),
+            prog.as_deref(),
+        );
+        if custom {
+            return r.resolve_custom_instance(inst, &ctx, p, &env);
+        }
+        r.resolve_instance(inst, &ctx, p, &env)
     }
 
     pub(in crate::agents::engines) fn active_factory_drivers_with(
