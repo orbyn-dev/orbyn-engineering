@@ -10,11 +10,11 @@ async function open(page: Page, scenario: string, hash = "#/settings") {
 
 test("with the gate off there is no Account in Settings and the footer is the plain Settings row", async ({ page }) => {
   await open(page, "default");
-  await expect(page.getByRole("link", { name: "General" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Overview" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Account", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Account and sync/ })).toHaveCount(0);
   await page.goto("/#/settings/account");
-  await expect(page.getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
 });
 
 test("creates an account in five steps: invite, email, password, emailed code, done, then pauses and resumes sync", async ({ page }) => {

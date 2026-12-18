@@ -83,6 +83,46 @@ const renderOverview = (report: UsageReport) =>
   render(<UsageView report={report} metric="cost" days={30} only={null} nameOf={defaultProviderLabel} onSaved={() => undefined} />);
 
 describe("account billing reconciliation: Cursor statement vs local estimates and organization reporting", () => {
+  it("keeps separate estimates, reported charges and currencies in the local window", () => {
+    const local = localEngine();
+    local.models = [model({ costs_by_currency: [
+      { currency: "USD", tokens: 200, reported_cost: 1, estimated_cost: null },
+      { currency: "USD", tokens: 500, reported_cost: null, estimated_cost: 9 },
+      { currency: "EUR", tokens: 500, reported_cost: 3, estimated_cost: null },
+    ] })];
+    renderBilling(usageReport([local]));
+    const row = screen.getByText("Local measured requests").closest("tr");
+    for (const entry of [card("Local measured"), row]) {
+      expect(entry).toHaveTextContent("USD reported $1.00");
+      expect(entry).toHaveTextContent("USD estimated $9.00");
+      expect(entry).toHaveTextContent("EUR reported €3.00");
+    }
+    expect(row).toHaveTextContent("From this device, local history and imported devices. A reported charge replaces the estimate for the same request and is never added. Each currency is shown separately.");
+    expect(row).not.toHaveTextContent("may overlap");
+  });
+
+  it("shows Unavailable, never $0, and explains unpriced tokens when local costs have no rate card or reported charge", () => {
+    const local = engine({
+      engine: "claude",
+      models: [model({ model: "atlas-custom-1", estimated_cost: null, costs_by_currency: [], unpriced_tokens: 1200 })],
+      days: [day(1200, null)],
+    });
+    renderBilling(usageReport([local]));
+    const localCard = card("Local measured");
+    expect(localCard).toHaveTextContent("Unavailable");
+    expect(localCard).not.toHaveTextContent("No local cost data");
+    expect(localCard).not.toHaveTextContent("$0.00");
+    const row = screen.getByText("Local measured requests").closest("tr");
+    if (!row) throw new Error("no Local measured requests row");
+    const amount = within(row).getAllByRole("cell")[1];
+    expect(amount).toHaveTextContent("Unavailable");
+    expect(amount).toHaveTextContent("1,200 tokens");
+    expect(amount).not.toHaveTextContent("$0.00");
+    expect(row).toHaveTextContent("From this device, local history and imported devices. No rate card or reported charge in this window; costs read Unavailable and unpriced tokens are never $0.00.");
+    expect(row).not.toHaveTextContent("may overlap");
+    expect(screen.queryByText("No local cost data")).toBeNull();
+  });
+
   it("renders a connected Cursor read with zero spend as a measured $0.00 statement, not Not connected", async () => {
     const report = usageReport([localEngine(), cursorEngine(0, read(true))]);
     renderBilling(report);

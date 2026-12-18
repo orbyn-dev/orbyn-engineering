@@ -54,7 +54,7 @@ describe("Settings › Crew: retired legacy Advanced doors and Crew Preview gati
     mock.reset("crew-escapes");
     useConnection.setState({ crewPreview: false });
     open("#/settings/crew/escapes");
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0));
     expect(reads("/api/crew/escapes")).toHaveLength(0);
   });

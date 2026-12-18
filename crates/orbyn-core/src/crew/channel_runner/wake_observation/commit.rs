@@ -39,6 +39,8 @@ impl Core {
                 work_active: false,
                 outcomes,
                 fingerprint: None,
+                suppression: None,
+                attempted: true,
             });
         }
         let goal = match self.store.crew_goal(target_thread_id) {
@@ -121,6 +123,8 @@ impl Core {
             work_active: gathered.work_active,
             outcomes,
             fingerprint: Some(fingerprint),
+            suppression: None,
+            attempted: true,
         })
     }
     /// Commits the observation after the existing enqueue call. Never changes control flow:
@@ -148,6 +152,8 @@ impl Core {
                 target_role: inner.role.code(),
                 work_active: inner.work_active,
                 enqueued,
+                suppression_decision: inner.suppression.map(|s| s.decision.code()),
+                suppression_reason: inner.suppression.map(|s| s.reason.code()),
                 outcomes: inner.outcomes,
             };
             if !state.counters.contains_key(&inner.key.0)
@@ -174,10 +180,26 @@ impl Core {
                 }
             } else {
                 counters.automatic_candidates = counters.automatic_candidates.saturating_add(1);
-                if enqueued {
+                let suppressed = inner
+                    .suppression
+                    .is_some_and(|s| s.decision == WakeSuppressionDecision::Suppressed);
+                if suppressed {
+                    counters.suppressed_candidates =
+                        counters.suppressed_candidates.saturating_add(1);
+                    if inner.edge == "ci_recheck" {
+                        counters.suppressed_ci_rechecks =
+                            counters.suppressed_ci_rechecks.saturating_add(1);
+                    }
+                } else if enqueued {
                     counters.automatic_enqueued = counters.automatic_enqueued.saturating_add(1);
-                } else {
+                } else if inner.attempted {
                     counters.enqueue_failed = counters.enqueue_failed.saturating_add(1);
+                }
+                if let Some(suppression) = inner.suppression {
+                    *counters
+                        .suppression_reasons
+                        .entry(suppression.reason.code())
+                        .or_default() += 1;
                 }
                 match inner.class {
                     WakeObservationClass::Changed => {
@@ -204,7 +226,12 @@ impl Core {
             }
             if inner.class == WakeObservationClass::Protected {
                 state.baselines.remove(&inner.key);
-            } else if enqueued && let Some(fingerprint) = inner.fingerprint.clone() {
+            } else if enqueued
+                && !inner
+                    .suppression
+                    .is_some_and(|s| s.decision == WakeSuppressionDecision::Suppressed)
+                && let Some(fingerprint) = inner.fingerprint.clone()
+            {
                 if !state.baselines.contains_key(&inner.key)
                     && state.baselines.len() >= MAX_TARGET_BASELINES
                     && let Some(oldest) = state
@@ -237,24 +264,47 @@ impl Core {
             }
             recorded
         };
-        tracing::info!(
-            target: "crew::wake_observe",
-            schema = record.schema,
-            seq = record.seq,
-            edge = record.edge,
-            class = record.class,
-            changed = %record.changed.join(","),
-            condition = record.condition.unwrap_or(""),
-            target_role = record.target_role,
-            work_active = record.work_active,
-            enqueued = record.enqueued,
-            done = record.outcomes.done,
-            failed = record.outcomes.failed,
-            stopped = record.outcomes.stopped,
-            other = record.outcomes.other,
-            total = record.outcomes.total,
-            "chief wake observation"
-        );
+        if record.suppression_decision.is_some() {
+            tracing::info!(
+                target: "crew::wake_observe",
+                schema = record.schema,
+                seq = record.seq,
+                edge = record.edge,
+                class = record.class,
+                changed = %record.changed.join(","),
+                condition = record.condition.unwrap_or(""),
+                target_role = record.target_role,
+                work_active = record.work_active,
+                enqueued = record.enqueued,
+                suppression = record.suppression_decision.unwrap_or(""),
+                suppression_reason = record.suppression_reason.unwrap_or(""),
+                done = record.outcomes.done,
+                failed = record.outcomes.failed,
+                stopped = record.outcomes.stopped,
+                other = record.outcomes.other,
+                total = record.outcomes.total,
+                "chief wake observation"
+            );
+        } else {
+            tracing::info!(
+                target: "crew::wake_observe",
+                schema = record.schema,
+                seq = record.seq,
+                edge = record.edge,
+                class = record.class,
+                changed = %record.changed.join(","),
+                condition = record.condition.unwrap_or(""),
+                target_role = record.target_role,
+                work_active = record.work_active,
+                enqueued = record.enqueued,
+                done = record.outcomes.done,
+                failed = record.outcomes.failed,
+                stopped = record.outcomes.stopped,
+                other = record.outcomes.other,
+                total = record.outcomes.total,
+                "chief wake observation"
+            );
+        }
     }
     /// Bumps the in-memory human-guidance epoch for a thread. Called only from
     /// `note_crew_human_message`; never persists and never changes wake state. Eviction at
@@ -286,6 +336,55 @@ impl Core {
         state.baselines.retain(|(_, thread), _| {
             thread != thread_id && !children.iter().any(|child| child == thread)
         });
+    }
+    /// Order 4 F1: opt-in flag from CoreConfig, plus a test-only override. Default OFF keeps
+    /// every automatic edge on the exact pre-F1 path (observation only).
+    pub(in crate::crew) fn wake_suppression_enabled(&self) -> bool {
+        self.config.crew_wake_suppression
+            || self
+                .crew
+                .wake_observation
+                .suppression_enabled
+                .load(Ordering::Relaxed)
+    }
+    /// Writes one bounded, closed-code durable skip record through the existing thread-event
+    /// path (service-attested, no new table). Returns false on a store error; the skip's liveness
+    /// (cadence) is already scheduled, so an audit-write failure is logged, never a wake.
+    pub(in crate::crew) fn record_wake_suppressed_event(
+        &self,
+        thread_id: &str,
+        recheck: usize,
+        next_check_secs: u64,
+    ) -> bool {
+        let value = serde_json::json!({
+            "schema": 1,
+            "edge": "ci_recheck",
+            "reason": "redundant_unchanged",
+            "recheck": recheck,
+            "next_check_secs": next_check_secs,
+            "useful_work": true,
+            "authority_recheck": true,
+            "at": crate::util::format_unix(crate::util::unix_now()),
+        });
+        match self
+            .store
+            .note_thread_event(thread_id, "crew.wake_suppressed", value)
+        {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(%error, "could not record a suppressed CI recheck");
+                false
+            }
+        }
+    }
+    /// Test-only switch so one fixture can run suppression off (exact baseline) and on.
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(dead_code)]
+    pub(crate) fn set_wake_suppression_enabled(&self, enabled: bool) {
+        self.crew
+            .wake_observation
+            .suppression_enabled
+            .store(enabled, Ordering::Relaxed);
     }
     /// Test-only switch so the same fixture can run with observation enabled and disabled.
     #[cfg(any(test, feature = "test-support"))]
