@@ -21,6 +21,20 @@ pub enum VoiceEngineKind {
     Fake,
 }
 
+impl VoiceEngineKind {
+    /// A model or OS framework alone does not provide a working live stream.
+    /// Remove each restriction when its production recognizer is wired up.
+    pub fn live_stream_error(self) -> Option<&'static str> {
+        match self {
+            Self::BuiltinSherpa => {
+                Some("The built-in speech recognizer is unavailable in this build.")
+            }
+            Self::OsNative => Some("OS speech recognition is unavailable in this build."),
+            Self::Fake => None,
+        }
+    }
+}
+
 impl fmt::Display for VoiceEngineKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

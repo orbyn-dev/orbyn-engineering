@@ -24,6 +24,27 @@ use crate::app::{Core, CoreConfig};
 use crate::error::CoreError;
 use crate::testing::TempDir;
 
+#[test]
+fn unavailable_live_recognizers_never_start_capture() {
+    let dir = TempDir::new();
+    let service = VoiceService::new(dir.path());
+    for engine in [VoiceEngineKind::BuiltinSherpa, VoiceEngineKind::OsNative] {
+        let cfg = VoiceConfig {
+            enabled: true,
+            engine,
+            ..VoiceConfig::default()
+        };
+        let status = service.status(&cfg);
+        assert!(!status.ready);
+        let reason = status.error.unwrap();
+        assert!(reason.contains("unavailable"));
+        assert!(
+            matches!(service.start(&cfg, VoiceStartRequest::default(), None), Err(CoreError::Invalid(message)) if message == reason)
+        );
+        assert!(!service.status(&cfg).listening);
+    }
+}
+
 struct CapturingDriver {
     prompts: Arc<Mutex<Vec<String>>>,
 }

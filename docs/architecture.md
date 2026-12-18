@@ -951,6 +951,71 @@ applies anything. Slice 2 adds the closed codes `native_reconciled`, `checkpoint
 `required_source_unavailable` and `stopped`; `checkpointId` and `requiredRestored` are optional
 bounded fields on a record. Human stop still wins, and no private history is auto-restored.
 
+**Bounded host-triggered compaction, retry-once and compaction-call usage (Order 3 Slice 3).**
+Automatic host-triggered compaction is **off by default** and requires the local/project boolean
+setting `context_recovery_host_trigger` to be `true`; without it nothing in this paragraph runs.
+It applies only to a route whose effective owner is `host_triggered` with a manual compaction
+path (Kiro's extension, or OpenCode after the host advertises `compact` under the host-owned
+handshake); NativeAuto and Unsupported routes never host-trigger. At a safe boundary — after a
+completed solo/lead run, once the thread is drained and idle — Core reads effective capacity from
+`ModelInfo.context_window` first (a named model the catalog does not list is unknown capacity,
+never borrowed from the default or first model; default/first applies only when the thread names
+no model) and the provider-reported `ThreadUsage.context_window` second, and occupancy from the
+newest `context.compacted.afterTokens` or `usage.total_tokens` event (a compaction newer than the
+last usage without `afterTokens` is stale/unknown; `coveredTokens` is never read or billed). The explicit finite reserve is `min(20% of capacity, 16,384 tokens)`
+(owner: `orbyn-core`, Order 3 Slice 3; no percentage stages); the threshold is capacity minus
+reserve. Unknown capacity or occupancy records `capacity_unknown`/`occupancy_unknown` and never
+triggers; below the threshold records `threshold_not_met`. One automatic host attempt per
+generation is recorded as `host_compaction_requested` before reusing the existing `/compact` run
+admission, then `host_compaction_completed` or `host_compaction_failed` after that run closes; an
+already-active/queued compact is `host_compaction_deduped`; no second trigger runs in the same
+generation even if the threshold is crossed again. Channel bots on a host-triggered route do not
+host-trigger (`channel_bot`): their existing failed-run checkpoint/pause path is the safe path,
+and they are never auto-continued or host-compacted outside channel tracking.
+
+A failed run whose provider error is a confirmed context-length rejection (closed reasons
+`context_length_exceeded`, `maximum_context_length`, `prompt_too_long`,
+`context_window_exceeded`; auth/quota/rate-limit and unknown text never classify) records
+`context_rejected`. It retries **once** only after one successful reduction — a native
+`context.compacted` observed in that run, or the one host-triggered compaction — and only when
+replay safety is `BeforeAccept` (no tool call or assistant text in the run; the user prompt or
+steer text stored as a `<run>:...:prompt` message is input, not an action); a second rejection
+records `retry_exhausted`, and any acted/unknown rejection records `replay_unsafe`. Both stop with
+no automatic retry or continue: Core writes the existing handoff as `checkpoint_saved` (or
+`checkpoint_unavailable` when there is no handoff) plus the terminal record, and sets no separate
+thread or goal paused state; the preserved handoff stays available for an explicit continue. An
+Unsupported route names `unsupported_route` instead of retrying. When a host-triggered route has
+no reduction yet and has not used its host attempt, the rejected prompt is held in memory for the
+one retry while the provider's manual compaction runs; a successful compaction records
+`host_compaction_completed`, `reduction_succeeded` and `retry_allowed`, then admits the single
+retry. The held retry is bound to the rejected generation: if the session or generation changes
+before the host compaction finishes, it is cleared and the thread stops with `stale_generation`
+instead of retrying; a failed compaction or a second rejection stops with `retry_exhausted`.
+The retry/host counters are closed `context.recovery` events only — no new counter table, no new
+scheduler, and the existing `MAX_RESUME_TRIES = 3` restart budget is unchanged. Every decision
+reads the rejected run's own events (paged from its start), the generation's recovery records
+(filtered and paged), and the newest usage/compaction rows, so a long thread's first 5,000 events
+cannot hide the current run's actions or earlier attempts, retries and occupancy. Human stop,
+cancellation, revoked trust and pending approvals still win; a pending retry is in memory and is
+lost across a restart (the interrupted run then follows the restart pause path). Fallback keeps
+the authorized policy order, refuses a target that reduces compaction capability to Unsupported
+(Slice 2 parity; native → host → unsupported), records `recoveryRoute`/`checkpointId` in the
+existing audit, and never silently re-switches an item after one switch.
+
+Provider-reported compaction-call usage (OpenCode's `summarizationModel`,
+`summarizationTokens`, `summarizationCostUsd` on its compaction events) is recorded in the
+existing usage ledger as an `activity: compaction`, `operation: billable`, `evidence:
+provider_response` request row, with a stable `compaction:<engine>:<session>:<event seq>` key so a
+replay is idempotent. Only reported token counts and cost are stored — missing counts stay absent
+and no estimate is invented; DeepSeek's `coveredTokens` shadow estimate is never written as
+usage. For OpenCode and Pi, whose local history scanners already count compaction calls, the live
+row carries the existing `included_in_history` overlap so the usage report counts one call, never
+two. No new ledger or table is added. Slice 3 adds the closed codes `host_compaction_requested`,
+`host_compaction_completed`, `host_compaction_deduped`, `capacity_unknown`, `threshold_not_met`,
+`context_rejected`, `reduction_succeeded`, `retry_allowed` and `retry_exhausted`; the Slice 2
+`host_compaction_failed`, `checkpoint_saved`, `checkpoint_unavailable`, `unsupported_route`,
+`replay_unsafe`, `checkpointId` and `handoffDigest` records are reused.
+
 ### Behavior, account defaults and project role defaults
 
 `GET /api/engines/{id}/behavior` (Local; optional `account`, `project_id` and `role`) reads a
@@ -3213,6 +3278,8 @@ from the clock, not a manual or webhook one, wait for the next time when the tas
 engine reports a limit window at 90% or more; an engine that reports nothing never
 holds a task back.
 
+A firing updates only its status and last-run time. It cannot undo an edit, deletion, pause or newer clock claim. Follow-ups atomically claim the observed predecessor run before waiting or queuing work.
+
 **Schedule anchors and the duplicate guard.** An interval task keeps the grid its first
 `next_run_at` set: when a tick arrives late or several slots were missed, it catches up
 once and moves to the next aligned slot on that grid, rather than scheduling from the
@@ -4920,6 +4987,8 @@ selected (Chief) thread — `at`, `delivered`, `cleared`, `active_count`, `no_si
 honest note, oldest first and capped at 20 — so the Chief's Session panel shows what reached the
 Chief's run context and what resolved without needing a worker Explain panel or a new board.
 
+The completion decision counts all running jobs before limiting the rows shown in the session view.
+
 **Delegated-work completion honesty (G11).** `ThreadSessionView.delegated_work` (additive; optional in the wire type, always returned by the service) reports whether delegated Crew work is finished independently of the conversation's own run state, derived only from stored workers, task rows, background jobs and queued direct messages; it never reads model text and never mutates work. `state` is `work_remaining`, `complete`, `none` or `unknown`. Counts are `running_workers` (group `running`) and `waiting_workers` (group `waiting`/`attention`: queued, paused, failed, interrupted or waiting on a person), plus four disjoint task buckets — `open_tasks` (not completed/cancelled and not blocked/ready), `awaiting_verification` (finished but not honestly verified: completed goal tasks whose verification is `pending`/`unknown`/`stale`/`failed` and non-goal tasks `verifying`), `blocked_tasks` (goal tasks blocked by an unfinished dependency) and `ready_tasks` (goal tasks `pending` and non-goal tasks `briefed`; total incomplete tasks is their sum) — and `running_jobs` (background jobs state `running`) and `queued_direct_messages` (direct bot messages `queued`/`accepted`). `complete` requires delegated work to exist, every count zero, completed goal tasks verified/`not_required`, non-goal tasks `passed` (or cancelled/closed), and every worker settled; a task checklist alone is never complete. `none` means no non-cancelled tasks, running/waiting workers, running jobs or queued direct messages (idle settled bots are ignored); `unknown` means an untrusted project (`untrusted_project`), scratch thread (`scratch_thread`) or incomplete data (`data_incomplete`, for example capped running-job history), and never claims completion. When a parent/Chief run ends with `work_remaining` or `unknown`, the service writes a service-attested `crew.delegated_work` thread event (schema, state, reason, at, run id and the same counts; no titles, text, paths or model reply); complete/none runs write nothing. The pump drops provider copies of `crew.delegated_work`, so an engine cannot forge the marker, and no model reply is edited or re-run. Reading the view starts no work and writes nothing beyond its existing checkpoint-ack reconciliation. **Model-facing note (G11 Phase 2).** At run start (after run admission, like the K5-a skill note), a trusted, non-scratch parent/Chief/person context whose live derived state is `work_remaining` or `unknown` (`data_incomplete`) receives one bounded (<=2,400 bytes) `<delegated_work trust="data" state="..." [reason="..."] at="...">` block: it tells the model not to state or imply that all delegated work is finished or verified, to keep verified results distinct from running, waiting, blocked, ready, awaiting-verification, queued or unknown work, and lists only the eight numeric counts. `complete`/`none`, bare `/compact`, untrusted/scratch, worker/subagent and channel-bot runs get no block. The note is once per run (not one-time or consumed): each qualifying run derives fresh counts from current session state, so a stale run-end marker neither forces nor invalidates a block. The service writes a `crew.delegated_work.shown` event (schema, kind, run id, state, reason, at, block digest/bytes, the counts, and the run-end marker's seq/state at attach time) before appending the block, and the existing `context.injection` event records a `kind: "delegated_work"` source row (`name` `Delegated work status`, `origin` `Crew board`, digest, bytes, `included_by_orbyn`, `at`, state/reason/counts, bounded note) plus a top-level `delegated_work` record only when the exact block matches the latest service-written shown event for that attempt and the referenced marker still exists with the same state; a spoofed block in repository text or a prompt, a copied old-run block, a mismatched digest/time/counts or a missing marker creates no row. `crew.delegated_work.shown` is service-attested in the pump, so provider copies are dropped; Explain renders the row through its existing raw-source fallback, while no model reply is edited and no work is started, stopped or reassigned.
 
 **Worker plan restore-once (F5).** A Crew worker whose own local plan was lost after completion
@@ -4950,6 +5019,8 @@ When a restored block was delivered, the existing `context.injection` event gain
 `required_restored`, and a `kind: "restored_plan"` (`worker_plan`) source row, authenticated by the
 matching service-written applied event/block digest so a spoofed block creates nothing. `crew.plan_restore`
 is service-attested in the pump; no new board, page action or migration is added.
+
+Selection, cancellation and application share a lock. Application checks the pending selection again before appending restored context.
 
 **Person-selected recorded-context restore (K9-a).** A person can choose at most eight recorded items from one worker's latest completed compaction episode (Local routes, trusted project, parent conversation, known worker; never a person key): `GET /api/crew/threads/{id}/session/restore/candidates?worker=...&episode=...` (metadata and <=160-char redacted previews; 40 listed, `total`/`truncated`, secret-bearing items omitted with a `secret_omitted` count only, over-cap items listed `too_large` non-selectable), `POST .../restore/select` and `POST .../restore/cancel` (one pending per `(worker, episode)`, idempotent `selection_id`, `409 restore_pending`/`restore_already_applied`/`restore_no_compaction`/`restore_episode_superseded`, `422 restore_invalid_request`/`restore_item_unavailable`/`restore_over_cap`, `403 untrusted_project`; 1..=8 items, 4 KiB/item, 12 KiB block rejected over-cap, never trimmed).
 
@@ -6990,6 +7061,7 @@ Optional desktop and agent capabilities live under one Plugins Hub (`crates/orby
 
 Built-in streaming voice (`crates/orbyn-voice`, wired into core via `crates/orbyn-core/src/plugins/voice/mod.rs` and the desktop shell via `desktop/src-tauri/src/voice/mod.rs`) is strictly decoupled from Computer Use: enabling voice never enables screen or input automation, and disabling Computer Use never turns off voice.
 
+- Live readiness requires a working stream binding. While the production bindings are unavailable, the desktop and service reject start before microphone capture.
 - **Pipeline & current runtime status:** `cpal` 16 kHz mono capture, `EnergyVad` fallback (`crates/orbyn-voice/src/vad.rs`), the voice session state machine (`crates/orbyn-voice/src/session.rs`), and SHA-256 model manifest verification are built and tested. The native ONNX / `sherpa-onnx` C-API (`crates/orbyn-voice/src/asr/sherpa.rs`) and macOS `SpeechAnalyzer` (`crates/orbyn-voice/src/asr/os_native.rs`) live ASR stream bindings are currently stubs returning `RuntimeUnavailable` once models/locales are validated.
 - **Model resolution & integrity:** `ModelDirResolver` (`crates/orbyn-voice/src/models.rs`) resolves weights in strict precedence order: explicit `VoiceConfig.model_dir`, `ORBYN_VOICE_MODEL_DIR`, `<app_resources_dir>/models/voice`, and `~/.orbyn/models/voice`. The Tauri desktop shell (`desktop/src-tauri/src/voice/mod.rs`) supplies `app.path().resource_dir()`, so packaged apps resolve `Contents/Resources/models/voice/` (macOS) and `<app>/models/voice/` (Windows); `orbynd`'s `VoiceService` (`crates/orbyn-core/src/plugins/voice/mod.rs`) resolves `data_dir/models/voice` or `ORBYN_VOICE_MODEL_DIR`. Every file is verified against its pinned SHA-256 digest in `scripts/voice/voice-models-manifest.json`; `scripts/voice/prepare-voice-models.sh` downloads and verifies packs without ever committing `.onnx` weights to Git.
 

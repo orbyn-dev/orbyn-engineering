@@ -18,80 +18,7 @@ use super::{UNSUPPORTED_COMPACT_MESSAGE, UNSUPPORTED_KIRO_COMPACT_MESSAGE};
 pub const EVENT: &str = "context.recovery";
 pub const SCHEMA: u32 = 1;
 
-/// Closed event codes. Unknown wire text fails parsing; later slices add their own codes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RecoveryCode {
-    OwnerSelected,
-    NativeCompacted,
-    NativeCompactionFailed,
-    HostCompactionFailed,
-    ManualCompactionRecorded,
-    ManualCompactionFailed,
-    UnsupportedRoute,
-    StaleGeneration,
-    NativeReconciled,
-    CheckpointSaved,
-    CheckpointUnavailable,
-    RestartInterrupted,
-    RestartReconciled,
-    ReplayUnsafe,
-    WriteOutcomeUnknown,
-    GrantRevoked,
-    PrivateHistoryNotRestored,
-    RequiredSourceUnavailable,
-    Stopped,
-}
-
-impl RecoveryCode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::OwnerSelected => "owner_selected",
-            Self::NativeCompacted => "native_compacted",
-            Self::NativeCompactionFailed => "native_compaction_failed",
-            Self::HostCompactionFailed => "host_compaction_failed",
-            Self::ManualCompactionRecorded => "manual_compaction_recorded",
-            Self::ManualCompactionFailed => "manual_compaction_failed",
-            Self::UnsupportedRoute => "unsupported_route",
-            Self::StaleGeneration => "stale_generation",
-            Self::NativeReconciled => "native_reconciled",
-            Self::CheckpointSaved => "checkpoint_saved",
-            Self::CheckpointUnavailable => "checkpoint_unavailable",
-            Self::RestartInterrupted => "restart_interrupted",
-            Self::RestartReconciled => "restart_reconciled",
-            Self::ReplayUnsafe => "replay_unsafe",
-            Self::WriteOutcomeUnknown => "write_outcome_unknown",
-            Self::GrantRevoked => "grant_revoked",
-            Self::PrivateHistoryNotRestored => "private_history_not_restored",
-            Self::RequiredSourceUnavailable => "required_source_unavailable",
-            Self::Stopped => "stopped",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "owner_selected" => Some(Self::OwnerSelected),
-            "native_compacted" => Some(Self::NativeCompacted),
-            "native_compaction_failed" => Some(Self::NativeCompactionFailed),
-            "host_compaction_failed" => Some(Self::HostCompactionFailed),
-            "manual_compaction_recorded" => Some(Self::ManualCompactionRecorded),
-            "manual_compaction_failed" => Some(Self::ManualCompactionFailed),
-            "unsupported_route" => Some(Self::UnsupportedRoute),
-            "stale_generation" => Some(Self::StaleGeneration),
-            "native_reconciled" => Some(Self::NativeReconciled),
-            "checkpoint_saved" => Some(Self::CheckpointSaved),
-            "checkpoint_unavailable" => Some(Self::CheckpointUnavailable),
-            "restart_interrupted" => Some(Self::RestartInterrupted),
-            "restart_reconciled" => Some(Self::RestartReconciled),
-            "replay_unsafe" => Some(Self::ReplayUnsafe),
-            "write_outcome_unknown" => Some(Self::WriteOutcomeUnknown),
-            "grant_revoked" => Some(Self::GrantRevoked),
-            "private_history_not_restored" => Some(Self::PrivateHistoryNotRestored),
-            "required_source_unavailable" => Some(Self::RequiredSourceUnavailable),
-            "stopped" => Some(Self::Stopped),
-            _ => None,
-        }
-    }
-}
+pub use super::code::RecoveryCode;
 
 /// Who the record attributes the observation to: the route owner or an explicit manual request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -402,11 +329,16 @@ pub fn current_generation(store: &Store, thread_id: &str, run_id: Option<&str>) 
 }
 
 pub(crate) fn latest_record(store: &Store, thread_id: &str) -> Option<RecoveryRecord> {
+    // The newest recovery row, with no first-5,000-events scan bound, so owner selection still
+    // sees the current generation after a long run.
     store
-        .latest_custom_event(Some(thread_id), EVENT, None)
+        .latest_custom_event_row(thread_id, EVENT)
         .ok()
         .flatten()
-        .and_then(|(_, value)| parse_record(&value))
+        .and_then(|row| match &row.event {
+            AgUiEvent::Custom { name, value } if name == EVENT => parse_record(value),
+            _ => None,
+        })
 }
 
 pub(crate) fn append(

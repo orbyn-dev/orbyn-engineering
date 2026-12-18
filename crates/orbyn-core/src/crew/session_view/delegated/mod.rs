@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbyn_contracts::{
-    CrewGoal, CrewGoalAttempt, Project, SessionDelegatedWork, SessionJob, SessionTask,
-    SessionWorker, Thread, ThreadBotsResponse,
+    CrewGoal, CrewGoalAttempt, Project, SessionDelegatedWork, SessionTask, SessionWorker, Thread,
+    ThreadBotsResponse,
 };
 use serde_json::{Value, json};
 
@@ -81,7 +81,7 @@ pub(super) fn derive(
     goal: Option<&CrewGoal>,
     worker_counts: WorkerCounts,
     shared_tasks: &[SessionTask],
-    jobs: &[SessionJob],
+    jobs: &super::jobs::SessionJobs,
 ) -> SessionDelegatedWork {
     let at = now();
     if thread.scratch {
@@ -144,10 +144,10 @@ pub(super) fn derive(
         Err(_) => incomplete = true,
     }
 
-    let running_jobs = count(jobs.iter().filter(|job| job.state == "running").count());
-    // The job list is capped and sorted running-first. If every returned row is running and the
-    // cap is reached, more running jobs may be hidden; never claim complete from a partial list.
-    if jobs.len() >= JOB_ROWS_MAX && running_jobs == count(jobs.len()) {
+    let running_jobs = count(jobs.running);
+    // Keep the conservative unknown state at the running-history cap, but report the
+    // number actually observed before trimming the display list.
+    if jobs.running >= JOB_ROWS_MAX {
         incomplete = true;
     }
 

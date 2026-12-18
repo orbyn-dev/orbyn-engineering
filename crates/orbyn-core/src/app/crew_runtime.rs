@@ -17,6 +17,9 @@ pub(crate) struct CrewRuntime {
     /// objects it allows are one step, whether a member's request, a start, a correction or a
     /// release writes it.
     pub(crate) lease_grants: tokio::sync::Mutex<()>,
+    /// Select, cancel and attach are synchronous transitions of one worker's pending restore.
+    /// Bounded stripes avoid retaining a lock per historical worker.
+    restore_locks: [Mutex<()>; 64],
     /// Crew Preview: serialises creation/reading of the device's run-proof signing key file.
     pub(crate) run_signing_lock: Mutex<()>,
     pub(crate) takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator,
@@ -51,6 +54,16 @@ pub(crate) struct CrewRuntime {
 }
 
 impl CrewRuntime {
+    pub(crate) fn lock_restore(&self, worker: &str) -> std::sync::MutexGuard<'_, ()> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        worker.hash(&mut hasher);
+        let index = hasher.finish() as usize % self.restore_locks.len();
+        self.restore_locks[index]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Initializes Crew runtime coordination state and rehydrates persisted queues/wakes from `store`.
     pub(crate) fn open(store: &Arc<Store>) -> Result<Self> {
         let bot_drain = Arc::new(crate::crew::bot_drain::BotDrainScheduler::with_store(
@@ -96,6 +109,7 @@ impl CrewRuntime {
             starts: tokio::sync::Mutex::new(()),
             brief_starts: Mutex::new(HashMap::new()),
             lease_grants: tokio::sync::Mutex::new(()),
+            restore_locks: std::array::from_fn(|_| Mutex::new(())),
             run_signing_lock: Mutex::new(()),
             takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator::new(),
             browser_host: Mutex::new(None),

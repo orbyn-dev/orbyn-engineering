@@ -20,7 +20,7 @@ export function ThreadEngineMarks({ thread }: { thread: Thread }) {
     return (
       <span className="page-sub-item thread-ran-on">
         {engine.name}
-        <span className="unmanaged-label unmanaged-label-pill pill pill-warn" title="Runs without Orbyn approvals">
+        <span className="unmanaged-label pill pill-warn" title="Runs without Orbyn approvals">
           Unmanaged
         </span>
       </span>

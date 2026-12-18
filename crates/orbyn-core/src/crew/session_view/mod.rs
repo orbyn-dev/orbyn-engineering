@@ -297,7 +297,7 @@ impl Core {
         let stats = stats::apply(self, thread_id, &events_by_thread, &mut workers);
 
         // 3. Background jobs: folded from the selected thread and its known worker threads.
-        let with_ids = session_jobs(thread_id, &events_by_thread);
+        let jobs = session_jobs(thread_id, &events_by_thread);
         // 3b. Honest delegated-work status: derived from the workers, task rows, jobs and queued
         //     direct messages above; independent of the conversation's own run state.
         let delegated_work = delegated::derive(
@@ -307,7 +307,7 @@ impl Core {
             goal.as_ref(),
             delegated::WorkerCounts::from_workers(&workers),
             &shared_tasks,
-            &with_ids,
+            &jobs,
         );
 
         let notices = collect_notices(NoticeInputs {
@@ -344,7 +344,7 @@ impl Core {
             environment: environment(&project, &thread, goal.as_ref(), engine_status.as_ref()),
             workers,
             shared_tasks,
-            background_jobs: with_ids,
+            background_jobs: jobs.rows,
             notices,
             monitoring: (!monitoring.is_empty()).then_some(monitoring),
             skill_inventory: skills::latest_skill_inventory(selected_events),
