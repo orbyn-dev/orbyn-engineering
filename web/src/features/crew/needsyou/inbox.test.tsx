@@ -87,7 +87,7 @@ describe("the Needs you inbox on live data", () => {
     expect(items[4]).toHaveTextContent("DELETE FROM orders");
     const bar = screen.getByRole("group", { name: "Filter the inbox" });
     expect(within(bar).getAllByRole("button").map((one) => one.textContent)).toEqual(["Needs you 5", "Approvals 3", "Main 1", "Background 1"]);
-    expect(bar).toHaveTextContent("Risk and reversibility only where the item’s data has them");
+    expect(bar).not.toHaveTextContent("Risk and reversibility");
   });
 
   it("a filter shows one kind and says which is pressed", async () => {

@@ -2,7 +2,7 @@
 //! factory and handler panics, refusal-versus-cancellation ordering, kind confusion, bounded
 //! causes and retry scope.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
@@ -197,8 +197,13 @@ fn a_refusal_survives_cancellation_and_is_never_converted_to_cancelled() {
     entered_rx
         .recv_timeout(Duration::from_secs(10))
         .expect("the handler started");
-    registry.shutdown();
+    let r = Arc::clone(&registry);
+    let sd = thread::spawn(move || r.shutdown());
+    while !registry.is_closing() {
+        thread::yield_now();
+    }
     release_tx.send(()).unwrap();
+    sd.join().unwrap();
     let result = worker.join().unwrap();
     assert!(
         matches!(
@@ -298,4 +303,107 @@ fn factory_causes_are_bounded_before_they_reach_state_and_observations() {
         .reason
         .unwrap();
     assert!(reason.chars().count() <= 160 && !leaked(&reason));
+}
+
+#[test]
+fn per_request_cancel_deadlines_and_concurrent_shutdown_barrier() {
+    struct DropFlag(Arc<AtomicBool>);
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+    let ((etx, erx), (rtx, rrx)) = (mpsc::channel(), mpsc::channel());
+    let (e, r) = (Arc::new(Mutex::new(etx)), Arc::new(Mutex::new(rrx)));
+    let dropped = Arc::new(AtomicBool::new(false));
+    let d = Arc::clone(&dropped);
+    let mut b = RegistryBuilder::new();
+    b.register_query::<ProbeQuery>(desc("test.probe", "test.probe.v1", &[]), move |_| {
+        let (flag, e, r) = (DropFlag(Arc::clone(&d)), Arc::clone(&e), Arc::clone(&r));
+        Ok(Box::new(handler::<ProbeQuery, _>(move |call| {
+            let _flag = &flag;
+            match call.scope.id() {
+                "p-cancel" => {
+                    let _ = e.lock().unwrap().send(());
+                    while !call.cancel.is_cancelled() {
+                        thread::yield_now();
+                    }
+                    Ok("late".into())
+                }
+                "p-refuse" => {
+                    while !call.cancel.is_timed_out() {
+                        thread::yield_now();
+                    }
+                    Err(CoreError::FolderUntrusted)
+                }
+                "p-park" => {
+                    let _ = e.lock().unwrap().send(());
+                    let _ = r.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                    Ok("done".into())
+                }
+                id => Ok(id.to_owned()),
+            }
+        })) as Box<dyn QueryHandler<ProbeQuery>>)
+    })
+    .unwrap();
+    let reg = Arc::new(b.build().unwrap());
+    fn call(
+        r: &Registry,
+        id: &str,
+        cancel: Option<&CancelToken>,
+        deadline: Option<Instant>,
+    ) -> std::result::Result<String, KernelError> {
+        let s = RequestScope::project(id).unwrap();
+        let o = CallOptions { cancel, deadline };
+        r.invoke_with::<ProbeQuery>(&s, &(), (), o)
+    }
+    let (tok, rc) = (CancelToken::new(), Arc::clone(&reg));
+    let tc = tok.clone();
+    let w = thread::spawn(move || call(&rc, "p-cancel", Some(&tc), None));
+    erx.recv_timeout(Duration::from_secs(10)).unwrap();
+    tok.cancel();
+    assert!(matches!(
+        w.join().unwrap(),
+        Err(KernelError::Cancelled { .. })
+    ));
+    assert_eq!(call(&reg, "p-ok", None, None).unwrap(), "p-ok");
+    let past = Some(Instant::now() - Duration::from_millis(1));
+    let err = call(&reg, "p-ok", None, past).unwrap_err();
+    assert!(matches!(err, KernelError::TimedOut { .. }) && err.may_fall_back());
+    assert_eq!(
+        reg.observations().last().unwrap().outcome,
+        Outcome::TimedOut
+    );
+    let soon = Some(Instant::now() + Duration::from_millis(50));
+    let err = call(&reg, "p-refuse", None, soon).unwrap_err();
+    assert!(matches!(
+        err,
+        KernelError::Refused(CoreError::FolderUntrusted)
+    ));
+    assert!(!err.may_fall_back());
+    let rp = Arc::clone(&reg);
+    let w = thread::spawn(move || call(&rp, "p-park", None, None));
+    erx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let (dtx, drx) = mpsc::channel();
+    let sd = || {
+        let (r, d, tx) = (Arc::clone(&reg), Arc::clone(&dropped), dtx.clone());
+        thread::spawn(move || {
+            r.shutdown();
+            let _ = tx.send(d.load(Ordering::SeqCst));
+        })
+    };
+    let (s1, s2) = (sd(), sd());
+    while !reg.is_closing() {
+        thread::yield_now();
+    }
+    assert!(drx.try_recv().is_err() && !dropped.load(Ordering::SeqCst));
+    rtx.send(()).unwrap();
+    assert!(matches!(
+        w.join().unwrap(),
+        Err(KernelError::Cancelled { .. })
+    ));
+    assert!(drx.recv_timeout(Duration::from_secs(10)).unwrap());
+    assert!(drx.recv_timeout(Duration::from_secs(10)).unwrap());
+    s1.join().unwrap();
+    s2.join().unwrap();
 }

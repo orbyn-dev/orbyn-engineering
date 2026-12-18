@@ -44,7 +44,8 @@ it("retains an archived chat when restore fails and lets the person try again", 
   expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.");
   expect(screen.getByText(thread.title)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Unarchive" }));
-  expect(await screen.findByText("No archived threads")).toBeVisible();
+  expect(await screen.findByText("No archived chats")).toBeVisible();
+  expect(screen.getByText("Chats you archive from the sidebar appear here.")).toBeVisible();
   expect(restore).toHaveBeenCalledTimes(2);
 });
 

@@ -362,8 +362,8 @@ describe("the phone's panel button", () => {
 
     expect(/\.ctx-tab-btn\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "").toMatch(/gap:\s*4px;/);
     const ctxClose = /\.ctx-tab-close\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
-    expect(ctxClose).toMatch(/width:\s*16px;/);
-    expect(ctxClose).toMatch(/height:\s*16px;/);
+    expect(ctxClose).toMatch(/width:\s*20px;/);
+    expect(ctxClose).toMatch(/height:\s*20px;/);
 
     expect(stripCss).toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\]\)\s*\{\s*margin-top: var\(--titlebar-h\);/);
     const stripClearance = /> \.ctx-strip\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
