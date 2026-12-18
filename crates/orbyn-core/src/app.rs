@@ -3,6 +3,7 @@
 mod config;
 mod crew_runtime;
 mod facade;
+pub(crate) mod kernel;
 mod owner_lock;
 mod threads;
 
@@ -109,6 +110,9 @@ pub struct Core {
     pub(crate) workspace_restores: tokio::sync::Mutex<()>,
     /// Crew Preview runtime locks, schedulers, channel state, and test hooks (`app::crew_runtime`).
     pub(crate) crew: CrewRuntime,
+    /// Compiled Kernel registry (pilot): registered read queries activated lazily on first use;
+    /// the original implementations remain the fallback (`app::kernel`).
+    pub(crate) kernel: crate::plugins::kernel::Registry,
     /// Code Mode: the live and finished script runs (`tools::mcp::code`).
     pub(crate) code_runs: crate::tools::mcp::code::CodeRuns,
     /// Issue trackers: the keychain tokens, the sources and a short read cache (`issues`).
@@ -231,6 +235,9 @@ impl Core {
             http.clone(),
             config.update_manifest.clone(),
             !config.engines.lookup_latest,
+            config
+                .update_channel
+                .unwrap_or_else(crate::operations::updates::compiled_channel),
         ));
         let keybinding_writer = Arc::new(Mutex::new(()));
         #[cfg(debug_assertions)]
@@ -273,6 +280,7 @@ impl Core {
             credentials.clone(),
             http.clone(),
         ));
+        let kernel = kernel::build(&config.kernel_reads);
         let core = Self {
             config,
             timings,
@@ -344,6 +352,7 @@ impl Core {
             cleanup_policy_gate: tokio::sync::RwLock::new(()),
             workspace_restores: tokio::sync::Mutex::new(()),
             crew,
+            kernel,
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
             issues: crate::issues::IssueDesk::new(Self::issue_credentials()),
             repos: crate::repos::RepoDesk::default(),

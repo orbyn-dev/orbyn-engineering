@@ -72,7 +72,7 @@ it("shows direct relationships, checks and private evidence read-only without cl
   expect(panel.getByText("Both boundaries match")).toBeVisible();
   expect(panel.getByText("Evidence note")).toBeVisible();
   expect(panel.getByText("Local observation 441")).toBeVisible();
-  expect(panel.getByText("Private to this session and its draft files. A note doesn’t prove verification.")).toBeVisible();
+  expect(panel.getByText("Private note for this session only.")).toBeVisible();
   for (const role of ["button", "checkbox", "textbox"]) expect(panel.queryByRole(role)).toBeNull();
   const independent = await expand(user, "Read docs");
   expect(independent.getAllByText("None")).toHaveLength(2);
@@ -138,7 +138,7 @@ it.each([1, 2])("shows acceptance only for the worker’s assigned revision when
     expect(area.queryByText(/Worker accepted revision 2/)).toBeNull();
     expect(area.queryByText("Worker acceptance unconfirmed")).toBeNull();
   }
-  expect(list.getByText(/Acceptance doesn’t verify or complete the step/)).toBeVisible();
+  expect(list.getByText(/Dispatch and acceptance don’t mark a step verified/)).toBeVisible();
   expect(screen.getByText("0 of 3 complete")).toBeVisible();
   expect(screen.getByText("Next step · Read docs")).toBeVisible();
   expect(wireWrites()).toEqual([]);

@@ -175,6 +175,8 @@ export function PullListRail({
               (repo_id ?? undefined) === selected.repo;
             const state = statusKind(pull);
             const checks = checksTone(pull);
+            const place = (entry.repo_name ?? projectName(project_id))?.trim();
+            const metaParts = [place, pull.author?.trim()].filter(Boolean);
             return (
               <li
                 key={key}
@@ -191,8 +193,7 @@ export function PullListRail({
                   <span className="pulls-rail-title">{pull.title}</span>
                   <span className="pulls-rail-meta">
                     <span className="pulls-rail-num">#{pull.number}</span>
-                    <span>· {entry.repo_name ?? projectName(project_id)}</span>
-                    {pull.author ? <span>· {pull.author}</span> : null}
+                    {metaParts.map((part, index) => <span key={index}>· {part}</span>)}
                     {pull.updated_at ? <span className="pulls-rail-age">{compactAge(pull.updated_at)}</span> : null}
                     {checks ? <span className="pulls-rail-check" data-tone={checks} aria-hidden="true" /> : null}
                   </span>

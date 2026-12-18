@@ -1,6 +1,7 @@
 /* Shared file tab and change markers. */
 .x2banner .x2-inline-btn {
-  height: 20px;
+  min-height: 24px;
+  height: 24px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
   font-size: var(--text-meta);

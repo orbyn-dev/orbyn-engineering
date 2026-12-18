@@ -6,6 +6,7 @@
 
 mod agents;
 mod antigravity;
+mod billing;
 pub(crate) mod fingerprint;
 mod limits;
 #[cfg(test)]

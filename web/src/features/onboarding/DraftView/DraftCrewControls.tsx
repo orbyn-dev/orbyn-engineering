@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { readPreferences } from "../api";
 import { useUi } from "../../../product/state/ui";
+import { Button } from "../../../ui/controls";
 import {
   BotFace,
   chiefUnavailable as unavailable,
@@ -108,12 +109,12 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
   return {
     crewEnabled, chief, status, mode, loading,
     setupBlocked: !!reason, blockedMessage: reason ?? unavailable,
-    modeToggle: (
+    modeToggle: crewEnabled ? (
       <>
         <span title="Chief of Staff" className="composer-chief">
           <BotFace role="chief_of_staff" faceStyle={chiefFaceStyle} size={28} label="Chief of Staff" state={busy ? "working" : loading ? "thinking" : current?.error ? "failed" : "idle"} />
         </span>
-        {crewEnabled && !loading && !current?.error ? (
+        {!loading && !current?.error ? (
           <ThreadModeToggle
             mode={mode}
             disabled={busy}
@@ -127,8 +128,13 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
           />
         ) : null}
       </>
-    ),
-    setupBanner: reason ? <div role="status">{reason} {current?.error ? <button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry</button> : null}</div> : null,
+    ) : null,
+    setupBanner: reason ? (
+      <div className={current?.error ? "draft-crew-banner draft-crew-banner-error" : "draft-crew-banner"} role="status">
+        <span>{reason}</span>
+        {current?.error ? <Button small onClick={() => setAttempt((value) => value + 1)}>Retry</Button> : null}
+      </div>
+    ) : null,
     isBlockedFor: (_text: string) => !!reason,
     preLaunchBlockReason: (_text: string, _attachments: boolean) => reason,
     preflightCheck,

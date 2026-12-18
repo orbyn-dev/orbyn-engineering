@@ -155,7 +155,7 @@ export function SidebarNav({ route, returnTo }: { route: Route; returnTo?: Route
     <div className="sidebar-nav">
       <CrewNavRow route={route} />
       <DisclosureRow title={<><BriefcaseBusiness size={16} aria-hidden />Work</>} open={open} onOpenChange={setOpen} className="sidebar-ws-disclosure">
-        {open ? <div className="sidebar-ws-list"><WorkLinks route={route} /></div> : null}
+        <div className="sidebar-ws-list"><WorkLinks route={route} /></div>
       </DisclosureRow>
       {canReturn && returnTo ? <NavRow label="Back to Chat" icon={<ArrowLeft size={16} aria-hidden />} route={returnTo} current={false} /> : null}
     </div>
@@ -168,8 +168,8 @@ export function SlimSidebar({ route }: { route: Route }) {
   return (
     <nav className="sidebar-slim" aria-label="Chat shortcuts">
       <SidebarTopBar route={route} onQuickJump={() => setPalette("root")} />
-      <CrewNavRow route={route} />
-      <NavRow label="Settings" icon={<Settings size={16} aria-hidden />} route={{ name: "settings", section: null }} current={false} />
+      <CrewNavRow route={route} compact />
+      <NavRow label="Settings" icon={<Settings size={16} aria-hidden />} route={{ name: "settings", section: null }} current={route.name === "settings"} />
     </nav>
   );
 }

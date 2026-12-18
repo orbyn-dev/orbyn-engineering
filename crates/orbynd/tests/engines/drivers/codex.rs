@@ -312,3 +312,42 @@ async fn a_codex_usage_limit_stop_leaves_the_spent_window_for_the_limits_read() 
         "{limits}"
     );
 }
+
+#[tokio::test]
+async fn a_codex_auto_compaction_item_becomes_one_context_compacted_event() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service.admit(&thread, "[auto-compact]").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+    let events = service.all_events(&thread).await;
+    let compacted: Vec<&Value> = events
+        .iter()
+        .filter(|event| {
+            event["event"]["type"] == "CUSTOM" && event["event"]["name"] == "context.compacted"
+        })
+        .collect();
+    assert_eq!(compacted.len(), 1, "{events:?}");
+    assert_eq!(compacted[0]["event"]["value"]["trigger"], "auto");
+    assert_eq!(
+        compacted[0]["event"]["value"]["summary"],
+        "fake auto-compaction summary"
+    );
+
+    // An ordinary turn records no compaction event of its own (the earlier
+    // turn's event stays in the thread log).
+    let ordinary_run = service.admit(&thread, "say hi").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+    let events = service.all_events(&thread).await;
+    let compacted: Vec<&Value> = events
+        .iter()
+        .filter(|event| {
+            event["event"]["type"] == "CUSTOM" && event["event"]["name"] == "context.compacted"
+        })
+        .collect();
+    assert_eq!(compacted.len(), 1, "{events:?}");
+    assert_ne!(
+        compacted[0]["run_id"].as_str(),
+        Some(ordinary_run.as_str()),
+        "an ordinary turn must not record a compaction event: {events:?}"
+    );
+}

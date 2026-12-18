@@ -19,10 +19,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runAcpSmoke } from "./acp-smoke.mjs";
-import { patchesDigest, readPin, satisfiesRange, sha256Bytes, sha256File, verifyRuntimeDir, writeRuntimeManifest } from "./lib.mjs";
+import { archiveMtime, normalizeStageTimes, writeRuntimeArchive } from "./archive.mjs";
+import { consumerLockEntry, consumerTarget, normalizeConsumerLock, readConsumerLock, updatePinnedConsumerLock } from "./consumer/lock.mjs";
+import { patchesDigest, readPin, satisfiesRange, sha256Bytes, sha256File, stripPnpmMetadata, verifyRuntimeDir, writeRuntimeManifest } from "./lib.mjs";
 import { PACKAGES_FILE, installedPackages, runtimePackagesDoc } from "./sbom.mjs";
 import { checkStagedNode } from "./verify-runtime.mjs";
 
@@ -63,6 +65,7 @@ function parseArgs(argv) {
       case "--skip-checkout-smoke": options.skipCheckoutSmoke = true; break;
       case "--skip-packaged-smoke": options.skipPackagedSmoke = true; break;
       case "--skip-sessions": options.exerciseSessions = false; break;
+      case "--update-consumer-lock": options.updateConsumerLock = true; break;
       case "--json": options.json = true; break;
       default: throw new Error("Unknown option " + token + ".");
     }
@@ -191,7 +194,7 @@ export function selectClosure(packed) {
   return [...selected.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([name, entry]) => ({ name, ...entry }));
 }
 
-function packAndInstall(options, pnpm, active, work, sourceDir) {
+function packAndInstall(options, pnpm, active, work, sourceDir, pinnedLock) {
   const packDsh = join(work, "pack-dsh");
   const packVendor = join(work, "pack-vendor");
   for (const [family, out] of [["dsh", packDsh], ["vendor", packVendor]]) {
@@ -214,18 +217,38 @@ function packAndInstall(options, pnpm, active, work, sourceDir) {
   rmSync(consumer, { recursive: true, force: true });
   mkdirSync(consumer, { recursive: true });
   const dependencies = {};
-  for (const entry of closure) dependencies[entry.name] = "file:" + entry.path;
+  // Relative file: specifiers keep the generated package.json and pnpm lockfile free of the
+  // build machine's work path, so the staged tree does not depend on where the build ran.
+  for (const entry of closure) dependencies[entry.name] = "file:" + relative(consumer, entry.path).split(sep).join("/");
   writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "orbyn-dsh-runtime", private: true, version: "0.0.0", dependencies }, null, 2) + "\n");
+  // The committed lock pins the whole external graph; only --update-consumer-lock resolves it afresh.
+  if (!options.updateConsumerLock) writeFileSync(join(consumer, "pnpm-lock.yaml"), pinnedLock.text);
   const storeArgs = options.storeDir ? ["--store-dir", options.storeDir] : [];
   const install = pnpmInvocation(pnpm, [
     "install",
     "--ignore-scripts",
     "--config.node-linker=hoisted",
     "--config.package-import-method=copy",
+    // pnpm 11 rejects frozen locks whose entries are younger than its release-age policy;
+    // the committed lock already pins versions and external integrities (reviewed in the pin update).
+    "--config.minimum-release-age=0",
+    ...(options.updateConsumerLock ? [] : ["--frozen-lockfile"]),
     ...storeArgs,
   ]);
   runStep("install the local runtime closure", install.command, install.args, { cwd: consumer, env: { ...process.env, CI: "1" }, timeoutMs: INSTALL_TIMEOUT_MS });
   const lockfile = join(consumer, "pnpm-lock.yaml");
+  let lockfileSha256 = existsSync(lockfile) ? sha256File(lockfile) : null;
+  if (options.updateConsumerLock) {
+    if (!lockfileSha256) throw new Error("The consumer install produced no pnpm-lock.yaml to pin.");
+    const raw = readFileSync(lockfile, "utf8");
+    const normalized = normalizeConsumerLock(raw);
+    if (normalized !== raw) writeFileSync(lockfile, normalized);
+    const nestedLock = join(consumer, "node_modules", ".pnpm", "lock.yaml");
+    if (existsSync(nestedLock)) writeFileSync(nestedLock, normalized);
+    lockfileSha256 = sha256Bytes(Buffer.from(normalized, "utf8"));
+  } else if (lockfileSha256 !== pinnedLock.sha256) {
+    throw new Error("Consumer lockfile changed during the frozen install: " + lockfileSha256 + ", expected " + pinnedLock.sha256 + " (" + pinnedLock.file + ").");
+  }
   const packages = {};
   for (const entry of closure) if (entry.name.startsWith("@deepseek-ai/")) packages[entry.name] = entry.version ?? entry.manifest.version;
   return {
@@ -233,7 +256,7 @@ function packAndInstall(options, pnpm, active, work, sourceDir) {
     packageCount: closure.length,
     closure: closure.map((entry) => ({ name: entry.name, version: entry.version ?? entry.manifest.version })),
     packedTarballs: packed.size,
-    lockfileSha256: existsSync(lockfile) ? sha256File(lockfile) : null,
+    lockfileSha256,
     localPackages: packages,
   };
 }
@@ -320,6 +343,7 @@ function stage(options, active, pin, sourceDir, node, nodeVersion, nodeLicense, 
   const appDir = join(stageDir, "app");
   cpSync(install.consumer, appDir, { recursive: true, verbatimSymlinks: true });
   rmSync(join(appDir, "pnpm-lock.yaml"), { force: true });
+  stripPnpmMetadata(appDir);
   const counts = pruneApp(appDir);
   const packages = installedPackages(join(appDir, "node_modules"));
   const sbom = runtimePackagesDoc({
@@ -363,7 +387,7 @@ function stage(options, active, pin, sourceDir, node, nodeVersion, nodeLicense, 
         "pnpm run build:official",
         "pnpm dsh --profile acp (validated from the built checkout)",
         "pnpm exec tsx scripts/release/pack.ts --family dsh|vendor",
-        "pnpm install --ignore-scripts --config.node-linker=hoisted --config.package-import-method=copy (throwaway consumer)",
+        "pnpm install --ignore-scripts --frozen-lockfile --config.node-linker=hoisted --config.package-import-method=copy (throwaway consumer from the committed consumer lockfile)",
       ],
       tools: { node: nodeVersion, pnpm: pnpmVersion },
       env: recordedEnv(buildEnv),
@@ -372,7 +396,7 @@ function stage(options, active, pin, sourceDir, node, nodeVersion, nodeLicense, 
       consumerLockfileSha256: install.lockfileSha256,
       localPackages: Object.keys(install.localPackages).length,
       prune: PRUNE_RULES,
-      externalDependencies: "Resolved from the registry by the consumer install; the consumer lockfile checksum above pins the result.",
+      externalDependencies: "Installed with pnpm --frozen-lockfile from the committed per-platform consumer lockfile (scripts/deepseek/locks/, pinned in scripts/deepseek-pin.json); its checksum is recorded above and external integrities are fixed in that lock.",
     },
     sbom: { file: PACKAGES_FILE, packages: sbom.count, localPackages: sbom.localCount, node: nodeVersion },
     notices: ["LICENSE (DeepSeek Harness, MIT)", "THIRD_PARTY_NOTICES.md (upstream dependencies)", "node/LICENSE (Node.js)", "NOTICE.md (Orbyn)"],
@@ -400,21 +424,30 @@ function stage(options, active, pin, sourceDir, node, nodeVersion, nodeLicense, 
     build: { source: "git-checkout", tools: { node: nodeVersion, pnpm: pnpmVersion }, env: recordedEnv(buildEnv), commands: source.build.commands },
   };
   writeRuntimeManifest(stageDir, manifest);
+  // The archive and the package payload should not depend on when this build ran.
+  normalizeStageTimes(stageDir, archiveMtime());
   return { manifest, entry: join(stageDir, ...ENTRY.split("/")), node: join(stageDir, "node", "bin", nodeName), files: counts.files, bytes: counts.bytes, packages: sbom.count, localPackages: sbom.localCount };
 }
 
-function archiveStage(stageDir, archivePath) {
+async function archiveStage(stageDir, archivePath) {
   mkdirSync(dirname(archivePath), { recursive: true });
-  rmSync(archivePath, { force: true });
-  runStep("archive runtime", tarPath(), ["-czf", archivePath, "-C", stageDir, "."], { timeoutMs: 30 * 60_000 });
-  const digest = sha256File(archivePath);
-  writeFileSync(archivePath + ".sha256", digest + "  " + archivePath.split(/[\\/]/).at(-1) + "\n");
-  return { archive: archivePath, sha256: digest, bytes: statSync(archivePath).size };
+  console.log("== archive runtime: deterministic ustar/gzip -> " + archivePath);
+  const archived = await writeRuntimeArchive(stageDir, archivePath);
+  writeFileSync(archivePath + ".sha256", archived.sha256 + "  " + archivePath.split(/[\\/]/).at(-1) + "\n");
+  return archived;
 }
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const { pin, active } = readPin(options.pin);
+  const target = consumerTarget();
+  let pinnedLock = null;
+  if (options.updateConsumerLock) {
+    consumerLockEntry(active, target);
+  } else {
+    // Fail before the upstream build if the committed lock is missing, unnormalised or differs from the pin.
+    pinnedLock = readConsumerLock(active, target, { root: repoRoot });
+  }
   if (!satisfiesRange(process.versions.node, active.toolchain.node.engines)) {
     throw new Error("Node " + process.versions.node + " does not satisfy the pinned engines range " + active.toolchain.node.engines + ".");
   }
@@ -456,9 +489,13 @@ async function main() {
       timeoutMs: 120_000,
     });
   }
-  const install = packAndInstall(options, pnpm, active, work, sourceDir);
+  const install = packAndInstall(options, pnpm, active, work, sourceDir, pinnedLock);
   summary.packageCount = install.packageCount;
   summary.closurePackages = install.closure.length;
+  summary.consumerLock = { target, file: pinnedLock?.file ?? active.consumerLocks[target].file, sha256: install.lockfileSha256 };
+  if (options.updateConsumerLock) {
+    summary.consumerLockUpdate = updatePinnedConsumerLock(options.pin, target, readFileSync(join(install.consumer, "pnpm-lock.yaml"), "utf8"), { root: repoRoot });
+  }
   const staged = stage(options, active, pin, sourceDir, node, nodeVersion, nodeLicense, pnpmVersion, install, options.buildEnv);
   checkStagedNode(staged.node, staged.manifest.node.version);
   const verified = verifyRuntimeDir(options.out, { pin: active, pinName: options.pinName ?? pin.active, platform: process.platform, arch: process.arch });
@@ -480,11 +517,13 @@ async function main() {
       timeoutMs: 120_000,
     });
   }
-  if (options.archive) summary.artifact = archiveStage(options.out, options.archive);
+  if (options.archive) summary.artifact = await archiveStage(options.out, options.archive);
   summary.elapsedMs = Date.now() - startedAt;
   if (options.json) console.log(JSON.stringify(summary, null, 2));
   else {
     console.log("Staged DeepSeek Harness " + active.tag + " for " + process.platform + "-" + process.arch + ": " + summary.fileCount + " files (" + Math.round(staged.bytes / 1048576) + " MiB), Node " + nodeVersion + ", entry " + summary.entry + ".");
+    if (summary.consumerLock) console.log("Consumer lock " + summary.consumerLock.target + " " + summary.consumerLock.file + " " + summary.consumerLock.sha256 + ".");
+    if (summary.consumerLockUpdate) console.log("Updated pinned consumer lock " + summary.consumerLockUpdate.file + " (" + summary.consumerLockUpdate.sha256 + ").");
     if (summary.artifact) console.log("Artifact " + summary.artifact.archive + " (" + summary.artifact.bytes + " bytes, sha256 " + summary.artifact.sha256 + ").");
   }
 }

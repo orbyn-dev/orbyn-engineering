@@ -362,6 +362,7 @@ async fn legacy_saved_profile_with_unrecognized_display_label_becomes_stale_and_
         max_parallel_bots: 4,
         turn_budget: 20,
         chief_wake_ceiling: None,
+        execution_policy: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),

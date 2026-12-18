@@ -540,3 +540,54 @@ describe("DetailsPanel rows", () => {
     }
   });
 });
+
+describe("Updates no-channel truth (packaged R31/R32)", () => {
+    it("treats the R31 packaged no-channel payload as no channel in Maintenance, never up to date or app-updatable", async () => {
+      const mock = installMockFetch();
+      for (const thread of mock.threads) thread.active_run = null;
+      mock.patchUpdates({
+        error: "This build has no update channel.",
+        app: { ...mock.updates.app, latest: "0.2.0", unconfigured: false, blocked_reason: "Orbyn is up to date.", phase: "available", can_apply: true, release_id: "stale-release-1", notes: "## Stale release\n\n- Should not show" },
+      });
+      window.location.hash = "#/settings/maintenance";
+      render(<App />);
+      const group = (await screen.findByRole("heading", { name: "App updates" })).closest("section") as HTMLElement;
+      expect(group).toHaveAttribute("data-update-state", "unavailable");
+      expect(await within(group).findByText("This build has no update channel.")).toBeVisible();
+      expect(within(group).getByText("0.1.0 · not checked yet")).toBeVisible();
+      expect(within(group).getByRole("button", { name: "Check for updates" })).toBeDisabled();
+      expect(within(group).queryByText(/up to date/i)).toBeNull();
+      expect(within(group).queryByRole("button", { name: /Download update|Restart to update/ })).toBeNull();
+      expect(within(group).queryByText(/Stale release|Should not show/)).toBeNull();
+      expect(screen.queryByText(/Couldn’t check for updates/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      const tracks = within(group).getByRole("radiogroup", { name: "Update track" });
+      expect(tracks).toHaveAttribute("data-update-track", "unavailable");
+      expect(within(tracks).getByRole("radio", { name: /^Stable/ })).toHaveTextContent("Current");
+      expect(within(tracks).getByRole("radio", { name: /^Stable/ })).toHaveAttribute("aria-disabled", "true");
+      expect(within(tracks).getByRole("radio", { name: /Nightly/ })).toHaveAttribute("aria-disabled", "true");
+      expect(screen.getByRole("switch", { name: "Background checks" })).toBeDisabled();
+      // The R31 API shape really is the legacy one; the UI treats its exact error as no-channel.
+      expect(mock.updates.app.unconfigured).toBe(false);
+      expect(mock.updates.error).toBe("This build has no update channel.");
+    });
+
+    it("does not offer the app from a stale release when the packaged payload says this build has no channel", async () => {
+      const mock = installMockFetch();
+      for (const thread of mock.threads) thread.active_run = null;
+      mock.patchUpdates({
+        error: "This build has no update channel.",
+        app: { ...mock.updates.app, latest: "0.2.0", unconfigured: false, blocked_reason: "Orbyn is up to date.", phase: "available", can_apply: true, release_id: "stale-release-1", notes: "## Stale release" },
+      });
+      const user = userEvent.setup();
+      window.location.hash = "#/";
+      render(<App />);
+      const pill = await screen.findByRole("button", { name: "Updates available: 1 engine, 1 Skills library" });
+      expect(pill).not.toHaveTextContent("app");
+      await user.click(pill);
+      const dialog = await screen.findByRole("dialog", { name: "Update everything" });
+      expect(within(dialog).queryByText("Orbyn Engineering")).toBeNull();
+      expect(within(dialog).queryByText("Orbyn is up to date.")).toBeNull();
+      expect(within(dialog).getByRole("button", { name: "Update everything" })).toBeEnabled();
+    });
+});

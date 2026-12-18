@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { FileDiff } from "../../../../../generated/FileDiff";
 import type { SessionDeliverable } from "../../../../../generated/SessionDeliverable";
 import {
-  DELIVERABLE_GUARANTEE,
   changedFileRowsOf,
   changedFileThreads,
   deliverableCountSummary,
@@ -115,9 +114,6 @@ describe("deliverable model", () => {
     expect(deliverableOutlineOf(undefined)).toMatchObject({ known: false, rows: [] });
     expect(deliverableOutlineOf(null)).toMatchObject({ known: false, rows: [] });
     expect(deliverableCountSummary(deliverableOutlineOf(undefined))).toBe("");
-    expect(DELIVERABLE_GUARANTEE).toContain("names the bot that produced it and the revision it was checked against");
-    expect(DELIVERABLE_GUARANTEE).toContain("never implies every intermediate log, scratch file or attempt is complete");
-    expect(DELIVERABLE_GUARANTEE).toContain("Intermediate logs stay in Activity");
   });
 });
 

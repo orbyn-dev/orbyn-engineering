@@ -10,9 +10,7 @@
 .project-start > p { font-size: var(--text-body); line-height: 1.6; }
 .project-start .no-projects-actions { margin-top: 12px; }
 .start-secondary { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; color: var(--color-muted); }
-.start-notice, .start-recent { width: min(100%, 540px); text-align: start; }
-.start-notice { padding-top: 14px; border-top: 1px solid var(--color-divider); }
-.start-recent { display: grid; gap: 2px; margin-block: 12px; }
+.start-recent { width: min(100%, 540px); text-align: start; display: grid; gap: 2px; margin-block: 12px; }
 .start-recent button {
   display: flex;
   align-items: baseline;

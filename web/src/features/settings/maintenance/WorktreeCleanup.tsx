@@ -301,7 +301,7 @@ function ProjectsTable({ row, groups, rulesOf, from, write, disabled, retry }: {
   disabled: boolean;
   retry: React.ReactNode;
 }) {
-  return <SettingGroup>
+  return <div id="worktrees-automatic-cleanup" tabIndex={-1}><SettingGroup>
     {retry}
     <div role="table" aria-label="Automatic worktree cleanup by project" className="set-tbl cleanup">
       <div role="row" className="set-tr h"><span role="columnheader">Project and cleanup rules</span><span role="columnheader">{TITLE}</span></div>
@@ -341,5 +341,5 @@ function ProjectsTable({ row, groups, rulesOf, from, write, disabled, retry }: {
       })}
     </div>
     <div className="t3 cleanup-note">{NOTE}</div>
-  </SettingGroup>;
+  </SettingGroup></div>;
 }

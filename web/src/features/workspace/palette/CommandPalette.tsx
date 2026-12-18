@@ -1,7 +1,7 @@
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { canFocusChat, useFocusView } from "../../../product/shell/focusView";
 import { openProjectOverview } from "../overview/overviewState";
-import { Activity, LayoutDashboard, File, FolderPlus, GitPullRequest, Inbox, ListChecks, MessageSquare, Puzzle, RotateCcw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, SunMoon, TextSearch, Users } from "lucide-react";
+import { Activity, BarChart3, BookOpen, Brain, CircleDot, Clock, LayoutDashboard, File, FolderPlus, GitPullRequest, Inbox, ListChecks, MessageSquare, Puzzle, RotateCcw, Search, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, SunMoon, TextSearch, Users } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../api";
 import { compactAge } from "../../../lib/format";
@@ -20,6 +20,7 @@ import { eligiblePlanThread } from "../../../product/state/planStep";
 import { PlanStepSearch } from "./PlanStepSearch";
 import { usePlanSearch } from "./usePlanSearch";
 import { FilesNote, PullsNote, searchTitle, useCheckoutSearch, useMessageSearch, usePullSearch } from "./parts/paletteSearch";
+import "./styles/palette.css";
 import "./quickJump.css";
 
 interface Entry {
@@ -158,6 +159,14 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       { key: "welcome", group: "Commands", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
       { key: "welcome-steps", group: "Commands", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
       { key: "plugins", group: "Commands", label: "Plugins", meta: "Streaming Voice, Computer Use, MCP and connectors", search: "plugins voice computer use mcp connectors", icon: <Puzzle size={16} aria-hidden />, route: { name: "plugins" } as Route },
+      { key: "usage", group: "Commands", label: "Usage", meta: "Tokens, cost, limits and account billing", search: "usage tokens cost limits quota billing", icon: <BarChart3 size={16} aria-hidden />, route: { name: "usage" } as Route },
+      { key: "tasks", group: "Commands", label: "Scheduled tasks", meta: "Recurring schedules and task runs", search: "scheduled tasks cron automation jobs", icon: <Clock size={16} aria-hidden />, route: { name: "tasks" } as Route },
+      { key: "skills", group: "Commands", label: "Skills", meta: "Built-in and lesson skills", search: "skills library commands", icon: <BookOpen size={16} aria-hidden />, route: { name: "skills" } as Route },
+      { key: "memory", group: "Commands", label: "Memory", meta: "Saved notes and project context", search: "memory notes saved context", icon: <Brain size={16} aria-hidden />, route: { name: "memory" } as Route },
+      { key: "reviews", group: "Commands", label: "Reviews", meta: "Pull requests and code reviews", search: "reviews pull requests prs", icon: <GitPullRequest size={16} aria-hidden />, route: { name: "pulls" } as Route },
+      { key: "issues", group: "Commands", label: "Issues", meta: "Connected tracker issues", search: "issues tracker tickets", icon: <CircleDot size={16} aria-hidden />, route: { name: "issues" } as Route },
+      { key: "gate", group: "Commands", label: "Review gate", meta: "Merge gate checks and decisions", search: "review gate merge checks", icon: <ShieldCheck size={16} aria-hidden />, route: { name: "gate" } as Route },
+      { key: "security-review", group: "Commands", label: "Security review", meta: "Security findings and reports", search: "security review findings audit", icon: <ShieldAlert size={16} aria-hidden />, route: { name: "security-review" } as Route },
       { key: "add", group: "Commands", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
       ...(parseRoute(window.location.hash).name === "thread"
         ? [

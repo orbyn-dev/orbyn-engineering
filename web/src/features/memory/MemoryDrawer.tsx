@@ -199,12 +199,12 @@ export function MemoryDrawer({
               <h3>Lesson</h3>
               <p className="mem-detail-text">{entry.lesson}</p>
             </section>
-            <section className="mem-detail-section">
-              <h3>Why</h3>
-              <p className={entry.why ? "mem-detail-text" : "mem-detail-muted"}>
-                {entry.why || "No reason recorded."}
-              </p>
-            </section>
+            {entry.why.trim() ? (
+              <section className="mem-detail-section">
+                <h3>Why</h3>
+                <p className="mem-detail-text">{entry.why}</p>
+              </section>
+            ) : null}
             <section className="mem-detail-section">
               <h3>Details</h3>
               <dl className="mem-details-grid">
@@ -220,10 +220,12 @@ export function MemoryDrawer({
                   <dt>Saved</dt>
                   <dd title={entry.created_at}>{formatStamp(entry.created_at)}</dd>
                 </div>
-                <div className="mem-detail-row">
-                  <dt>Checked against code</dt>
-                  <dd title={entry.checked_at ?? undefined}>{formatStamp(entry.checked_at)}</dd>
-                </div>
+                {entry.checked_at ? (
+                  <div className="mem-detail-row">
+                    <dt>Checked against code</dt>
+                    <dd title={entry.checked_at}>{formatStamp(entry.checked_at)}</dd>
+                  </div>
+                ) : null}
               </dl>
             </section>
             {error ? (

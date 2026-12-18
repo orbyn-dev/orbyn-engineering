@@ -44,3 +44,21 @@ it("thread-empty: a thread that is loading draws four still bars after the wait,
   fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
   expect(retry).toHaveBeenCalledOnce();
 });
+
+it("omits ErrorState details for blank or generic failure codes and shows them for specific codes", () => {
+  for (const code of ["", "   ", "unknown", "http_error", NETWORK_ERROR]) {
+    const { container, unmount } = render(
+      <ErrorState title="Couldn't load" failure={new ApiFailure(code, "Request failed", 500)} />,
+    );
+    expect(container.querySelector("details")).toBeNull();
+    unmount();
+  }
+
+  const { container } = render(
+    <ErrorState title="Couldn't load" failure={new ApiFailure("rate_limited", "Too many requests", 429)} />,
+  );
+  const details = container.querySelector("details");
+  expect(details).not.toBeNull();
+  expect(within(details!).getByText("Details")).toBeInTheDocument();
+  expect(within(details!).getByText("rate_limited")).toBeInTheDocument();
+});

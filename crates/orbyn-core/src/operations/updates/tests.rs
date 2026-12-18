@@ -99,15 +99,21 @@ struct Fixture {
 }
 
 async fn fixture(update: &'static str) -> Fixture {
-    fixture_with(update, false).await
+    fixture_with_channel(update, false, false).await
 }
 
 /// `online` is not ORBYN_OFFLINE: the scheduled check runs.
 async fn fixture_with(update: &'static str, online: bool) -> Fixture {
+    fixture_with_channel(update, online, false).await
+}
+
+/// A fixture whose desktop build either has a compiled update channel or has none.
+async fn fixture_with_channel(update: &'static str, online: bool, channel: bool) -> Fixture {
     let dir = TempDir::new();
     let upstream = library(&dir.path().join("upstream"));
     let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
     config.engines.lookup_latest = online;
+    config.update_channel = Some(channel);
     let core = Core::open(config).unwrap();
     let fake = Arc::new(Fake {
         update,
@@ -702,4 +708,177 @@ async fn update_center_unblocks_behind_library_after_missing_skill_links_self_he
         status.library.blocked_reason
     );
     assert!(crate::project::workspace::native_skills_available(&root));
+}
+
+#[test]
+fn empty_or_non_http_update_channel_values_mean_no_channel() {
+    assert!(channel_configured(
+        Some("key"),
+        Some("https://example.test/latest.json")
+    ));
+    assert!(channel_configured(
+        Some("key"),
+        Some("http://127.0.0.1:47155/latest.json")
+    ));
+    assert!(!channel_configured(
+        Some("key"),
+        Some("ftp://example.test/latest.json")
+    ));
+    assert!(!channel_configured(
+        None,
+        Some("https://example.test/latest.json")
+    ));
+    assert!(!channel_configured(
+        Some(""),
+        Some("https://example.test/latest.json")
+    ));
+    assert!(!channel_configured(Some("key"), Some("")));
+    assert!(!channel_configured(Some("key"), Some("   ")));
+}
+
+#[tokio::test]
+async fn a_no_channel_build_reports_unconfigured_from_the_first_status_and_never_resets() {
+    let f = fixture_with_channel("exit 0", false, false).await;
+    let mut lines = f.core.updates.attach_shell();
+    let updates = &f.core.updates;
+    let assert_unconfigured = |app: &AppUpdateStatus| {
+        assert_eq!(app.mode, AppMode::Desktop);
+        assert!(app.unconfigured, "{app:?}");
+        assert!(!app.can_apply, "{app:?}");
+        assert_eq!(
+            app.blocked_reason.as_deref(),
+            Some("This build has no update channel.")
+        );
+        assert!(app.latest.is_none(), "{app:?}");
+        assert_eq!(app.phase, AppUpdatePhase::Idle);
+    };
+    // Before any shell answer or check.
+    let initial = updates.status().await;
+    assert_unconfigured(&initial.app);
+    assert!(initial.error.is_none(), "{initial:?}");
+    let refreshed = updates.cached_status(true).await;
+    assert_unconfigured(&refreshed.app);
+    // The check asks the shell; its unconfigured answer keeps the same truth.
+    updates.check().await;
+    assert_eq!(lines.recv().await.unwrap()["type"], "check_app_update");
+    updates.on_shell_line(r#"{"type":"app_update_unconfigured"}"#);
+    let answered = updates.cached_status(true).await;
+    assert_unconfigured(&answered.app);
+    // Stale and unrelated shell events cannot clear the build's no-channel truth.
+    for event in [
+        r#"{"type":"app_update_available","release_id":"r1","version":"99.0.0"}"#,
+        r#"{"type":"app_update_none"}"#,
+        r#"{"type":"app_update_progress","release_id":"r1","operation":1,"downloaded":5,"total":10}"#,
+        r#"{"type":"app_update_ready","release_id":"r1","operation":1}"#,
+        r#"{"type":"app_update_check_failed","message":"The release manifest could not be reached."}"#,
+    ] {
+        updates.on_shell_line(event);
+    }
+    let after = updates.status().await;
+    assert_unconfigured(&after.app);
+    assert!(after.error.is_some(), "an unrelated error may be reported");
+    // Event order in the other direction: an answer after stale events stays unconfigured.
+    updates.check().await;
+    updates.on_shell_line(r#"{"type":"app_update_unconfigured"}"#);
+    assert_unconfigured(&updates.cached_status(true).await.app);
+}
+
+#[tokio::test]
+async fn a_configured_build_is_up_to_date_until_a_newer_release_is_announced() {
+    let f = fixture_with_channel("exit 0", false, true).await;
+    let mut lines = f.core.updates.attach_shell();
+    let updates = &f.core.updates;
+    let initial = updates.status().await;
+    assert_eq!(initial.app.mode, AppMode::Desktop);
+    assert!(!initial.app.unconfigured, "{:?}", initial.app);
+    assert_eq!(
+        initial.app.blocked_reason.as_deref(),
+        Some("Orbyn is up to date.")
+    );
+    assert!(!initial.app.can_apply && initial.app.latest.is_none());
+    updates.check().await;
+    assert_eq!(lines.recv().await.unwrap()["type"], "check_app_update");
+    updates.on_shell_line(r#"{"type":"app_update_none"}"#);
+    let up_to_date = updates.status().await.app;
+    assert!(!up_to_date.unconfigured, "{up_to_date:?}");
+    assert_eq!(
+        up_to_date.blocked_reason.as_deref(),
+        Some("Orbyn is up to date.")
+    );
+    assert!(!up_to_date.can_apply && up_to_date.latest.is_none());
+    updates.on_shell_line(
+        r#"{"type":"app_update_available","release_id":"r1","version":"99.0.0","notes":"new"}"#,
+    );
+    let newer = updates.cached_status(true).await.app;
+    assert!(!newer.unconfigured, "{newer:?}");
+    assert_eq!(newer.latest.as_deref(), Some("99.0.0"));
+    assert_eq!(newer.notes.as_deref(), Some("new"));
+    assert!(
+        newer.can_apply && newer.blocked_reason.is_none(),
+        "{newer:?}"
+    );
+    assert_eq!(newer.phase, AppUpdatePhase::Available);
+    // A manifest that is not newer is not offered, and the build still reads up to date.
+    updates.on_shell_line(r#"{"type":"app_update_available","release_id":"r2","version":"0.0.1"}"#);
+    let older = updates.status().await.app;
+    assert!(!older.unconfigured, "{older:?}");
+    assert_eq!(
+        older.blocked_reason.as_deref(),
+        Some("Orbyn is up to date.")
+    );
+    assert!(!older.can_apply);
+}
+
+#[tokio::test]
+async fn server_mode_keeps_its_own_manifest_message_and_cannot_replace_itself() {
+    let f = fixture("exit 0").await;
+    // Before any check, a server with no release manifest already reads unconfigured.
+    let initial = f.core.updates.status().await.app;
+    assert_eq!(initial.mode, AppMode::Server);
+    assert!(initial.unconfigured && !initial.can_apply, "{initial:?}");
+    assert_eq!(
+        initial.blocked_reason.as_deref(),
+        Some("No release manifest is configured. Set --update-manifest to check for releases.")
+    );
+    let checked = f.core.updates.check().await.app;
+    assert_eq!(
+        checked.blocked_reason.as_deref(),
+        Some("No release manifest is configured. Set --update-manifest to check for releases.")
+    );
+
+    // With a release manifest a server is configured, but still cannot replace itself.
+    let dir = TempDir::new();
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.update_manifest = Some("http://127.0.0.1:9/latest.json".into());
+    let core = Core::open(config).unwrap();
+    let configured = core.updates.status().await.app;
+    assert_eq!(configured.mode, AppMode::Server);
+    assert!(!configured.unconfigured, "{configured:?}");
+    assert_eq!(
+        configured.blocked_reason.as_deref(),
+        Some("A server cannot replace itself. Install the new release and restart it.")
+    );
+    assert!(!configured.can_apply);
+}
+
+#[tokio::test]
+async fn a_build_without_a_compiled_channel_defaults_to_unconfigured() {
+    // Leave update_channel None: this is the packaged no-channel build's path, where the
+    // compiled ORBYN_UPDATE_* values (empty in the R31/R32 release) decide. Tests compile
+    // without them, so the build has no channel before any shell answer.
+    let dir = TempDir::new();
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let core = Core::open(config).unwrap();
+    let _lines = core.updates.attach_shell();
+    let status = core.updates.status().await;
+    assert_eq!(status.app.mode, AppMode::Desktop);
+    assert!(status.app.unconfigured, "{:?}", status.app);
+    assert_eq!(
+        status.app.blocked_reason.as_deref(),
+        Some("This build has no update channel.")
+    );
+    assert!(!status.app.can_apply);
+    assert!(status.error.is_none(), "{:?}", status);
 }

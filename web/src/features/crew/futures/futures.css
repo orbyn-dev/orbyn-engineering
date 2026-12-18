@@ -323,6 +323,7 @@
   border-top-color: var(--color-blue);
   border-radius: 50%;
 }
+.main-view[hidden] .futures-running::before { animation-play-state: paused; }
 @media (prefers-reduced-motion: no-preference) {
   .futures-running::before { animation: futures-replay 1.2s linear 400ms infinite; }
 }

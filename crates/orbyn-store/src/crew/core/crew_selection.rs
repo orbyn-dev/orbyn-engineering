@@ -184,6 +184,7 @@ impl Store {
                                 "max_parallel_bots": profile.max_parallel_bots,
                                 "turn_budget": profile.turn_budget,
                                 "chief_wake_ceiling": profile.chief_wake_ceiling,
+                                "execution_policy": profile.execution_policy,
                                 "max_depth": profile.max_depth,
                                 "mirror": "selection",
                                 "selections_pruned": selections_pruned,

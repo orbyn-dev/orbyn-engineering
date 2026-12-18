@@ -5,7 +5,9 @@
 
 use std::collections::HashSet;
 
-use orbyn_contracts::{BotQueueItem, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile};
+use orbyn_contracts::{
+    BotQueueItem, CrewExecutionPolicy, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile,
+};
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 
@@ -41,6 +43,12 @@ pub(super) fn parse_project_profile(project_id: &str, raw: &str) -> Result<Proje
     // Resolve a legacy record once on decode: reads return the old effective cap
     // (`turn_budget` when above zero, else 20) without rewriting the stored JSON.
     profile.chief_wake_ceiling = Some(profile.effective_chief_wake_ceiling());
+    // Resolve only a missing execution policy: a legacy record reads as finite version 1
+    // without rewriting the stored JSON. An unknown stored version stays as written and is
+    // treated as finite by `effective_execution_policy`.
+    if profile.execution_policy.is_none() {
+        profile.execution_policy = Some(CrewExecutionPolicy::default());
+    }
     Ok(profile)
 }
 
@@ -198,6 +206,7 @@ impl Store {
                         "max_parallel_bots": profile.max_parallel_bots,
                         "turn_budget": profile.turn_budget,
                         "chief_wake_ceiling": profile.chief_wake_ceiling,
+                        "execution_policy": profile.execution_policy,
                         "max_depth": profile.max_depth,
                         "selections_pruned": selections_pruned,
                     }),
@@ -260,6 +269,7 @@ impl Store {
                             "max_parallel_bots": next.max_parallel_bots,
                             "turn_budget": next.turn_budget,
                             "chief_wake_ceiling": next.chief_wake_ceiling,
+                            "execution_policy": next.execution_policy,
                             "max_depth": next.max_depth,
                             "selections_pruned": selections_pruned,
                         }),
