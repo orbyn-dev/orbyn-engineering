@@ -185,7 +185,11 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     const c = continueCopy("U2", 20);
     expect(c.label).toBe("Continue U2");
     expect(c.runLimit).toBe("Continue U2 resets this task’s turn window (turns_used) and gives another 20-turn window explicitly. If it hits the budget again, it pauses for you.");
-    expect(c.fallback).toBe("Continue U2 resets this task’s turn window (turns_used) and starts another 20-turn window explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays version 2.");
+    expect(c.fallback).toBe("Continue U2 resets this task’s turn window (turns_used) and starts another 20-turn window explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays preserved.");
+    expect(continueCopy("U2", 20, { savedVersion: 2 }).fallback).toContain("the saved policy stays version 2.");
+    expect(continueCopy("U2", 20, { savedVersion: 3 }).fallback).toContain("the saved policy stays version 3.");
+    expect(continueCopy("U2", 20, { goalActive: false, savedVersion: 3 }).fallback).not.toContain("goal stays Active");
+    expect(continueCopy("U2", 20, { goalActive: false }).explicit).not.toContain("goal stays Active");
     expect(c.explicit).toBe("Continue U2 resets this task’s turn window (turns_used) and starts another 20-turn window explicitly; the goal stays Active.");
     expect(c.direct).toBe("Continue U2 resumes the same eligible session explicitly; one-shot children stay read-only.");
     expect(c.todo).toBe("Continue U2 resets task_turns_used; explicit new window.");
@@ -211,14 +215,17 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     expect(finite.noSilent).toContain("The saved turn limit (20 turns) is preserved.");
     expect(finite.noSilent).toContain("Continue Builder resets this task’s turn window");
     expect(finite.continueCopy).toBe(continueCopy("Builder", 20).runLimit);
-    const fallback = runLimitView({ targetName: "Builder", turnBudget: 20, turnsUsed: 20, fallback: true });
+    const fallback = runLimitView({ targetName: "Builder", turnBudget: 20, turnsUsed: 20, fallback: true, savedVersion: 2 });
     expect(fallback).toMatchObject({
       policyChip: "Finite fallback · 20 turns",
       body: "Paused at the 20-turn budget while running as Finite fallback.",
       fallback: true,
     });
     expect(fallback.noSilent).toBe("Stop and Continue stay usable. Continue Builder resets this task’s turn window (turns_used) and starts another 20-turn window explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays version 2.");
-    expect(fallback.continueCopy).toBe(continueCopy("Builder", 20).fallback);
+    const fallbackV3 = runLimitView({ targetName: "Builder", turnBudget: 20, turnsUsed: 20, fallback: true, savedVersion: 3 });
+    expect(fallbackV3.noSilent).toContain("the saved policy stays version 3.");
+    expect(fallbackV3.noSilent).not.toContain("version 2");
+    expect(fallback.continueCopy).toBe(continueCopy("Builder", 20, { savedVersion: 2 }).fallback);
   });
   it("keeps the goal summary authoritative and only emits a code chip when P0 supplies one", () => {
     const goal: Pick<CrewGoal, "state" | "summary"> = {

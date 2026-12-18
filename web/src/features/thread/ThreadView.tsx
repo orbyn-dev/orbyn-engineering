@@ -137,6 +137,7 @@ export function ThreadView({ id }: { id: string }) {
   useEffect(() => {
     for (const bot of crewBots) if (isDelegatedBotLive(bot)) clearLiveHumanStop(id, bot.bot_id);
   }, [id, crewBots]);
+  const goalActive = (crewChannel.goalStatus?.state ?? crewChannel.goal?.state ?? thread?.goal?.status) === "active";
   // Continue is an explicit direct-bot action (same endpoint/copy as the bot pane's Continue); the
   // run-state card never silently re-runs and only offers it for a worker with an eligible session.
   const continueWorker = useCallback(
@@ -171,6 +172,7 @@ export function ThreadView({ id }: { id: string }) {
     onRefreshThread: refreshThread,
     onRefreshBots: crewChannel.refresh,
     onStopBot: requestStopBot,
+    goalActive,
   });
   const crewQuote = useMemo(() => {
     const chosenId = botPanelTabs.activeBotId ?? focusedBot?.id ?? null;
@@ -496,7 +498,7 @@ export function ThreadView({ id }: { id: string }) {
           botTabMeta={botPanelTabs.botTabMeta}
           renderBotTab={botPanelTabs.renderBotTab}
           renderSessionPanel={() => (
-            <SessionPanel key={thread.id} thread={thread} goal={crewChannel.goal ?? null} bots={crewChannel.bots} />
+            <SessionPanel key={thread.id} thread={thread} goal={crewChannel.goal ?? null} bots={crewChannel.bots} goalActive={goalActive} />
           )}
           activitySections={{
             details: <DetailsPanel thread={thread} project={project} />,

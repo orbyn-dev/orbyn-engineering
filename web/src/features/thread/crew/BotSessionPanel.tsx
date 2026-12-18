@@ -8,6 +8,9 @@ import { BotFace, DEFAULT_BOT_FACE_STYLE, formatCrewModelLabel, resolveEffective
 import { addToChiefDraft } from "./direct/chiefDraft";
 import { quoteReplyToBot } from "./direct/directQuote";
 import { DirectComposer } from "./direct/DirectComposer";
+import { newClientMessageId } from "./direct/directModel";
+import { postDirectBotMessage } from "./session/sessionViewApi";
+import { useUi } from "../../../product/state/ui";
 import { WorkerStats } from "./direct/WorkerStats";
 import { ExplainPanel } from "./explain/ExplainPanel";
 import { sessionSkillInventoryOf } from "./explain/planE/skillInventory";
@@ -18,6 +21,7 @@ import { useThreadSessionView } from "./session/useThreadSessionView";
 import { questionsForWorker } from "./questions/questionOutline";
 import { roleLabelOf } from "./session/sessionFormat";
 import { ToDoDock } from "./todos/ToDoDock";
+import { TodoRunStatus } from "./todos/TodoRunStatus";
 import {
   botDotClassOf,
   botFaceRoleOf,
@@ -36,6 +40,7 @@ import {
 } from "./botSessionTypes";
 import { useBotSessionTranscript } from "./useBotSessionTranscript";
 import { DirectStopNotice } from "./continuity/DirectStopNotice";
+import { clearLiveHumanStop } from "./continuity/liveStop";
 import "./crewThread.css";
 
 export type { BotSessionPanelProps, BotToolCallItem, DelegatedBotSummaryExt };
@@ -54,8 +59,10 @@ export function BotSessionPanel({
   onStop,
   onRefreshBots,
   onViewDiff,
+  goalActive = false,
 }: BotSessionPanelProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [todoContinuing, setTodoContinuing] = useState(false);
   const profile = useCrewProfiles((state) => state.projects[projectId]);
   const global = useCrewProfiles((state) => state.global);
   const animated = global.botAnimations !== "off";
@@ -211,6 +218,24 @@ export function BotSessionPanel({
   const stripContextChip =
     pct !== null ? `Context ${pct}%` : waitingToStart ? "Waiting to start" : null;
   const canStop = Boolean(onStop && isBotActiveState(bot.state));
+  const continueTodo = () => {
+    if (todoContinuing || !parentId || !bot.bot_id || !worker?.worker_thread_id) return;
+    clearLiveHumanStop(parentId, bot.bot_id);
+    setTodoContinuing(true);
+    void postDirectBotMessage(parentId, bot.bot_id, {
+      project_id: projectId,
+      client_message_id: newClientMessageId(),
+      text: "",
+      action: "continue",
+    })
+      .then((res) => {
+        if (res.message.status === "declined") useUi.getState().pushToast(res.message.reason ?? "Continue was declined.");
+        onRefreshBots?.();
+        session.refresh();
+      })
+      .catch(() => useUi.getState().pushToast("Couldn’t continue " + bot.bot_name + ". Try again."))
+      .finally(() => setTodoContinuing(false));
+  };
   const resolvedSubagents = subagents !== undefined ? subagents : (bot.subagents ?? null);
   const resolvedHelpers = helpers !== undefined ? helpers : bot.helpers;
 
@@ -365,7 +390,24 @@ export function BotSessionPanel({
         questions={workerQuestions}
       />
 
-      <ToDoDock steps={todoSteps} title="To-dos" />
+      <ToDoDock
+        steps={todoSteps}
+        title="To-dos"
+        runStatus={(expanded) => (
+          <TodoRunStatus
+            expanded={expanded}
+            name={bot.bot_name}
+            worker={worker}
+            policy={session.view?.policy ?? null}
+            statusLabel={statusLabel}
+            active={isBotActiveState(bot.state)}
+            goalActive={goalActive}
+            onContinue={continueTodo}
+            onStop={onStop ? () => onStop(bot.bot_id) : undefined}
+            continuing={todoContinuing}
+          />
+        )}
+      />
 
       <DirectComposer
         threadId={parentId}
