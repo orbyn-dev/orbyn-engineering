@@ -177,7 +177,7 @@ impl Core {
             Err(error) => return Err(error),
         }
         self.runs.ensure_crew_bound(self);
-        let persisted = self.persisted_channel_bots(thread_id);
+        let persisted = self.persisted_channel_bots(thread_id)?;
         self.crew
             .channels
             .merge_persisted_bots(thread_id, persisted);

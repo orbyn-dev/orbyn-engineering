@@ -399,7 +399,7 @@ async fn persisted_channel_bots_resolves_face_style_from_project_global_and_defa
         );
     }
 
-    let bots = core.persisted_channel_bots(&parent.id);
+    let bots = core.persisted_channel_bots(&parent.id).unwrap();
     let style_for = |id: &str| bots.iter().find(|b| b.bot_id == id).unwrap().face_style;
     assert_eq!(style_for("build"), BotFaceStyle::CoffeeHoodie);
     assert_eq!(style_for("secops"), BotFaceStyle::Ahoge);

@@ -191,7 +191,7 @@ impl Core {
         match request.action {
             DirectBotAction::Steer => {
                 let worker = self
-                    .persisted_channel_bots(thread_id)
+                    .persisted_channel_bots(thread_id)?
                     .into_iter()
                     .find(|b| b.bot_id.eq_ignore_ascii_case(&bot.id))
                     .and_then(|b| b.worker_thread_id);
@@ -265,7 +265,7 @@ impl Core {
                         "This bot's session is retired and cannot continue.",
                     );
                 }
-                let has_session = self.persisted_channel_bots(thread_id).iter().any(|b| {
+                let has_session = self.persisted_channel_bots(thread_id)?.iter().any(|b| {
                     b.bot_id.eq_ignore_ascii_case(&bot.id) && b.worker_thread_id.is_some()
                 });
                 if session
