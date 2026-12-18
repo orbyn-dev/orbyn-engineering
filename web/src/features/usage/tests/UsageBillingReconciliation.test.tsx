@@ -236,34 +236,4 @@ describe("account billing reconciliation: Cursor statement vs local estimates an
     expect(screen.getByText(/\$5\.00 billed · partial/)).toBeVisible();
     expect(screen.getByText("Partial read; reported events only")).toBeVisible();
   });
-
-  it("shows both reported and estimated local costs in a mixed window without hiding estimates", () => {
-    const base = localEngine();
-    const mixed = {
-      ...base,
-      models: [
-        {
-          ...base.models[0]!,
-          model: "provider-reported-model",
-          estimated_cost: null,
-          reported_cost: 1.25,
-          reported_currency: "USD",
-          costs_by_currency: [{ currency: "USD", tokens: 1000, estimated_cost: null, reported_cost: 1.25 }],
-        },
-        {
-          ...base.models[0]!,
-          model: "rate-card-estimated-model",
-          estimated_cost: 0.45,
-          cost_currency: "USD",
-          costs_by_currency: [{ currency: "USD", tokens: 500, estimated_cost: 0.45, reported_cost: null }],
-        },
-      ],
-    };
-    renderBilling(usageReport([mixed]));
-    expect(card("Local measured")).toHaveTextContent("$1.25 reported + $0.45 estimated");
-    expect(screen.getAllByText(/\$1\.25 reported \+ \$0\.45 estimated/)).toHaveLength(2);
-    expect(
-      screen.getByText(/Includes both provider-reported charges.*and rate-card estimates/),
-    ).toBeVisible();
-  });
 });

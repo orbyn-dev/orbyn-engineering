@@ -1,8 +1,8 @@
 use serde_json::Value;
 
 use super::{
-    CanonicalTokens, ParsedUsage, Provider, anthropic_tokens, codex_tokens, deepseek_tokens,
-    generic_tokens, merge_anthropic, openai_tokens, parsed,
+    CanonicalTokens, ParsedUsage, Provider, accounting_for, anthropic_tokens, codex_tokens,
+    deepseek_tokens, generic_tokens, merge_anthropic, openai_tokens, parsed,
 };
 
 /// Stream usage assembly. Each frame is observed once; the latest cumulative usage wins, so
@@ -100,13 +100,8 @@ impl UsageStream {
             | Provider::Pi
             | Provider::Muse
             | Provider::Cursor
-            | Provider::Generic => {
-                let input_is_inclusive = matches!(
-                    self.provider,
-                    Provider::Acp | Provider::Cursor | Provider::Muse
-                );
-                generic_tokens(usage, input_is_inclusive).or_else(|| openai_tokens(usage))
-            }
+            | Provider::Generic => generic_tokens(usage, accounting_for(self.provider))
+                .or_else(|| openai_tokens(usage)),
             _ => openai_tokens(usage),
         };
         let Some(tokens) = tokens else {

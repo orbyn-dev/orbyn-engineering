@@ -241,7 +241,7 @@ fn openai_tokens(raw: &Value) -> Option<CanonicalTokens> {
 
 fn deepseek_tokens(raw: &Value) -> Option<CanonicalTokens> {
     if raw.get("prompt_tokens").is_none() {
-        return generic_tokens(raw, true);
+        return generic_tokens(raw, InputAccounting::InclusiveUnlessDisjointTotal);
     }
     let prompt = count(raw, &["prompt_tokens"])?;
     let completion = count(raw, &["completion_tokens"]);
@@ -349,7 +349,24 @@ fn codex_tokens(raw: &Value) -> Option<(CanonicalTokens, &'static str)> {
     None
 }
 
-fn generic_tokens(raw: &Value, input_is_inclusive: bool) -> Option<CanonicalTokens> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum InputAccounting {
+    Disjoint,
+    InclusiveUnlessDisjointTotal,
+    AlwaysInclusive,
+}
+
+pub(super) fn accounting_for(provider: Provider) -> InputAccounting {
+    match provider {
+        Provider::Cursor => InputAccounting::AlwaysInclusive,
+        Provider::Acp | Provider::Muse | Provider::DeepSeek => {
+            InputAccounting::InclusiveUnlessDisjointTotal
+        }
+        _ => InputAccounting::Disjoint,
+    }
+}
+
+fn generic_tokens(raw: &Value, accounting: InputAccounting) -> Option<CanonicalTokens> {
     let input = count(raw, &["inputTokens", "input_tokens", "input"]);
     let output = count(raw, &["outputTokens", "output_tokens", "output"]);
     let cache_read = count(
@@ -396,21 +413,36 @@ fn generic_tokens(raw: &Value, input_is_inclusive: bool) -> Option<CanonicalToke
     let anthropic_disjoint = raw.get("cache_read_input_tokens").is_some()
         || raw.get("cache_creation_input_tokens").is_some();
     let total_field = count(raw, &["tokens", "totalTokens", "total_tokens"]);
+    let out = output.unwrap_or(0);
+    let thought = reasoning.unwrap_or(0);
     let inclusive = !anthropic_disjoint
-        && input_is_inclusive
-        && input.is_some_and(|i| {
-            cache_total <= i
-                && total_field.is_none_or(|t| {
-                    let out = output.unwrap_or(0);
-                    let disjoint_total = i.saturating_add(cache_total).saturating_add(out);
-                    cache_total == 0 || t != disjoint_total || t == i.saturating_add(out)
-                })
-        });
+        && match accounting {
+            InputAccounting::Disjoint => false,
+            InputAccounting::AlwaysInclusive => input.is_some_and(|i| cache_total <= i),
+            InputAccounting::InclusiveUnlessDisjointTotal => input.is_some_and(|i| {
+                cache_total <= i
+                    && total_field.is_none_or(|t| {
+                        let disjoint_no_thought = i.saturating_add(cache_total).saturating_add(out);
+                        let disjoint_with_thought = disjoint_no_thought.saturating_add(thought);
+                        let inclusive_no_thought = i.saturating_add(out);
+                        let inclusive_with_thought = inclusive_no_thought.saturating_add(thought);
+                        let is_disjoint =
+                            t == disjoint_no_thought || (thought > 0 && t == disjoint_with_thought);
+                        let is_inclusive = t == inclusive_no_thought
+                            || (thought > 0 && t == inclusive_with_thought);
+                        cache_total == 0 || !is_disjoint || is_inclusive
+                    })
+            }),
+        };
     let (uncached_input, prompt) = if inclusive {
         (input.map(|i| i.saturating_sub(cache_total)), input)
     } else {
         (input, input.map(|i| i.saturating_add(cache_total)))
     };
+    let reasoning_in_output = !(thought > 0
+        && total_field.is_some_and(|t| {
+            prompt.is_some_and(|p| t == p.saturating_add(out).saturating_add(thought))
+        }));
     Some(CanonicalTokens {
         input: uncached_input,
         output: output.or(Some(0)),
@@ -418,7 +450,7 @@ fn generic_tokens(raw: &Value, input_is_inclusive: bool) -> Option<CanonicalToke
         cache_write,
         prompt,
         reasoning,
-        reasoning_in_output: true,
+        reasoning_in_output,
         total_only: None,
     })
 }
@@ -478,9 +510,7 @@ pub fn parse_usage(provider: Provider, raw: &Value) -> Option<ParsedUsage> {
             } else if raw.get("prompt_tokens").is_some() {
                 (openai_tokens(raw)?, "increment")
             } else {
-                let input_is_inclusive =
-                    matches!(provider, Provider::Acp | Provider::Cursor | Provider::Muse);
-                (generic_tokens(raw, input_is_inclusive)?, "increment")
+                (generic_tokens(raw, accounting_for(provider))?, "increment")
             }
         }
     };

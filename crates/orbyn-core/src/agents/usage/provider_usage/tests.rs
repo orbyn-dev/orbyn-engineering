@@ -112,3 +112,53 @@ fn deepseek_supports_both_snake_case_api_and_camel_case_acp() {
     assert_eq!(parsed_acp.tokens.reasoning, Some(30));
     assert_eq!(parsed_acp.tokens.total(), Some(1200));
 }
+
+#[test]
+fn acp_disjoint_total_with_and_without_thought_tokens() {
+    let with_thought = json!({
+        "inputTokens": 1000,
+        "outputTokens": 200,
+        "cachedReadTokens": 600,
+        "thoughtTokens": 50,
+        "totalTokens": 1850
+    });
+    let parsed = parse_usage(Provider::Acp, &with_thought).expect("acp disjoint with thought");
+    assert_eq!(parsed.tokens.input, Some(1000));
+    assert_eq!(parsed.tokens.cache_read, Some(600));
+    assert_eq!(parsed.tokens.prompt, Some(1600));
+    assert_eq!(parsed.tokens.output, Some(200));
+    assert_eq!(parsed.tokens.reasoning, Some(50));
+    assert!(!parsed.tokens.reasoning_in_output);
+    assert_eq!(parsed.tokens.total(), Some(1850));
+
+    let without_thought = json!({
+        "inputTokens": 1000,
+        "outputTokens": 200,
+        "cachedReadTokens": 600,
+        "totalTokens": 1800
+    });
+    let parsed = parse_usage(Provider::Acp, &without_thought).expect("acp disjoint");
+    assert_eq!(parsed.tokens.input, Some(1000));
+    assert_eq!(parsed.tokens.cache_read, Some(600));
+    assert_eq!(parsed.tokens.prompt, Some(1600));
+    assert_eq!(parsed.tokens.output, Some(200));
+    assert_eq!(parsed.tokens.total(), Some(1800));
+}
+
+#[test]
+fn cursor_is_always_inclusive_even_when_total_tokens_equals_disjoint_sum() {
+    // Recorded Cursor multi_turn.ndjson numbers: totalTokens == inputTokens + cachedInputTokens + outputTokens,
+    // even though inputTokens already includes cachedInputTokens.
+    let raw = json!({
+        "inputTokens": 11667,
+        "outputTokens": 21,
+        "cachedInputTokens": 11616,
+        "totalTokens": 23304
+    });
+    let parsed = parse_usage(Provider::Cursor, &raw).expect("cursor usage");
+    assert_eq!(parsed.tokens.prompt, Some(11667));
+    assert_eq!(parsed.tokens.input, Some(51));
+    assert_eq!(parsed.tokens.cache_read, Some(11616));
+    assert_eq!(parsed.tokens.output, Some(21));
+    assert_eq!(parsed.tokens.total(), Some(11688));
+}

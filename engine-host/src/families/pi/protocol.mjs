@@ -140,16 +140,57 @@ export const summarize = (value) => {
   return text.length > 200 ? `${text.slice(0, 200)}...` : text;
 };
 
-export const usageOf = (u, contextWindow) =>
-  isObject(u)
-    ? {
-        inputTokens: num(u, "input"),
-        outputTokens: num(u, "output"),
-        cachedInputTokens: num(u, "cacheRead"),
-        reasoningTokens: num(u, "reasoning"),
-        ...(contextWindow !== undefined ? { contextWindow } : {}),
-      }
-    : undefined;
+const costOf = (value) => {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (isObject(value)) {
+    const total = num(value, "total");
+    if (total !== undefined) {
+      const currency = typeof value.currency === "string" && value.currency.trim() ? value.currency.trim() : undefined;
+      return currency ? { total, currency } : { total };
+    }
+  }
+  return undefined;
+};
+
+export function accumulateUsage(current, u) {
+  if (!isObject(u)) return current;
+  const sum = current ?? { input: 0, output: 0, cacheRead: 0, reasoning: 0 };
+  sum.input += num(u, "input") ?? 0;
+  sum.output += num(u, "output") ?? 0;
+  sum.cacheRead += num(u, "cacheRead") ?? 0;
+  sum.reasoning += num(u, "reasoning") ?? 0;
+  const write = num(u, "cacheWrite");
+  if (write !== undefined) sum.cacheWrite = (sum.cacheWrite ?? 0) + write;
+  const cost = costOf(u.cost);
+  if (cost !== undefined) {
+    const add = typeof cost === "number" ? cost : cost.total;
+    const currency = typeof cost === "object" ? cost.currency : undefined;
+    if (sum.cost === undefined) {
+      sum.cost = typeof cost === "number" ? add : { total: add, ...(currency ? { currency } : {}) };
+    } else if (typeof sum.cost === "number") {
+      sum.cost = currency ? { total: sum.cost + add, currency } : sum.cost + add;
+    } else {
+      const mergedCurrency = sum.cost.currency ?? currency;
+      sum.cost = { total: sum.cost.total + add, ...(mergedCurrency ? { currency: mergedCurrency } : {}) };
+    }
+  }
+  return sum;
+}
+
+export const usageOf = (u, contextWindow) => {
+  if (!isObject(u)) return undefined;
+  const cacheWrite = num(u, "cacheWrite");
+  const cost = costOf(u.cost);
+  return {
+    inputTokens: num(u, "input"),
+    outputTokens: num(u, "output"),
+    cachedInputTokens: num(u, "cacheRead"),
+    ...(cacheWrite !== undefined ? { cacheWrite } : {}),
+    reasoningTokens: num(u, "reasoning"),
+    ...(cost !== undefined ? { cost } : {}),
+    ...(contextWindow !== undefined ? { contextWindow } : {}),
+  };
+};
 
 export const recordContextWindow = (session, candidate) => {
   const window = num(candidate, "contextWindow");

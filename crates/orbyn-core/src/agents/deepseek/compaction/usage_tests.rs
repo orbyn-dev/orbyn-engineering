@@ -226,3 +226,80 @@ async fn watch_emits_dsh_usage_only_when_acp_emitted_no_billable_usage() {
         "tokenless usage_update must not suppress DSH durable billable usage"
     );
 }
+
+#[tokio::test]
+async fn watch_emits_per_message_rows_and_turn_sum_for_multi_message_turn() {
+    let temp = TempDir::new();
+    let home = temp.path().join("dsh-home");
+    let cwd = PathBuf::from(CWD);
+    let initial = vec![header(SESSION)];
+    let appended = vec![
+        header(SESSION),
+        event(
+            "assistant/message",
+            10,
+            json!({
+                "model": "deepseek-v4-flash",
+                "usage": {
+                    "inputTokens": 1000,
+                    "outputTokens": 200,
+                    "cacheReadTokens": 750,
+                    "cacheWriteTokens": 0,
+                    "totalTokens": 1200
+                }
+            }),
+        ),
+        event(
+            "assistant/message",
+            14,
+            json!({
+                "model": "deepseek-v4-flash",
+                "usage": {
+                    "inputTokens": 1500,
+                    "outputTokens": 300,
+                    "cacheReadTokens": 1000,
+                    "cacheWriteTokens": 50,
+                    "totalTokens": 1800
+                }
+            }),
+        ),
+    ];
+
+    write_log(&home, &cwd, SESSION, &initial, true);
+    let (tx, mut rx) = mpsc::channel(64);
+    let proxy = watch(tx, home.clone(), cwd.clone());
+    proxy
+        .send(EngineEvent::Session(SESSION.to_owned()))
+        .await
+        .unwrap();
+    let _ = rx.recv().await.unwrap();
+    write_log(&home, &cwd, SESSION, &appended, true);
+    proxy
+        .send(EngineEvent::Finished(EngineOutcome::Completed))
+        .await
+        .unwrap();
+    drop(proxy);
+    let events = forward(&mut rx).await;
+    let usages: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            EngineEvent::Usage(u) => Some(u),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        usages.len(),
+        3,
+        "2 per-message rows + 1 turn summary: {usages:?}"
+    );
+    assert_eq!(usages[0].total_tokens, Some(1200));
+    assert!(usages[0].raw.get("runSummaryOnly").is_none());
+    assert_eq!(usages[1].total_tokens, Some(1800));
+    assert!(usages[1].raw.get("runSummaryOnly").is_none());
+    assert_eq!(usages[2].total_tokens, Some(3000));
+    assert_eq!(usages[2].raw["inputTokens"], 2500);
+    assert_eq!(usages[2].raw["outputTokens"], 500);
+    assert_eq!(usages[2].raw["cacheReadTokens"], 1750);
+    assert_eq!(usages[2].raw["cacheWriteTokens"], 50);
+    assert_eq!(usages[2].raw["runSummaryOnly"], true);
+}

@@ -80,6 +80,7 @@ pub(super) struct PumpState {
     pub(super) is_compact: bool,
     pub(super) usage_sequence: u32,
     pub(super) last_usage_fingerprint: Option<String>,
+    pub(super) saw_context_usage: bool,
     pub(super) recovery: RecoveryTracker,
     /// Generation captured for the observed compaction episode: run start, first session, or
     /// the last `context.compacting`. A session change later makes the terminal stale.
@@ -331,9 +332,21 @@ impl PumpState {
             } else {
                 "user"
             };
+            let is_context = crate::agents::usage::provider_usage::is_context_reading(&usage.raw);
+            if is_context {
+                self.saw_context_usage = true;
+            }
             self.record_request_usage(runs, thread, scope, &usage, activity);
             if usage.context_window.is_none() && self.last_context_window.is_some() {
                 usage.context_window = self.last_context_window;
+            }
+            if !is_context && self.saw_context_usage {
+                // Keep the last context-occupancy reading on `threads.usage` (and Crew's
+                // context gauge) while recording the billable total on `runs.usage`.
+                if let Err(error) = runs.store.record_run_usage_only(&scope.run_id, &usage) {
+                    tracing::debug!(%error, "could not keep run usage");
+                }
+                return None;
             }
             if let Err(error) = runs.store.record_usage(&scope.run_id, &usage) {
                 tracing::debug!(%error, "could not keep usage");
@@ -363,6 +376,9 @@ impl PumpState {
         usage: &ThreadUsage,
         activity: &str,
     ) {
+        if usage.raw.get("runSummaryOnly").and_then(Value::as_bool) == Some(true) {
+            return;
+        }
         let provider = Provider::from_harness(&scope.family);
         let Some(parsed) = parse_usage(provider, &usage.raw) else {
             return;
