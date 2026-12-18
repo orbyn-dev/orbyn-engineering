@@ -1,4 +1,4 @@
--- Migration 142: durable idempotency index for keyed crew_delegate dispatch intents.
+-- Migration 143: durable idempotency index for keyed crew_delegate dispatch intents.
 -- This is an index, not a scheduler, task ledger or receipt: one row maps a canonical
 -- dispatch key to the real existing task. Prompts, paths and leases are not stored here.
 -- Retention is bounded in the store (MAX_DISPATCH_KEYS_PER_PROJECT, 7 days, oldest first).

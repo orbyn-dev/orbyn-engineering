@@ -13,7 +13,7 @@ use crate::tests::fixture;
 use crate::{AuditRecord, NewProject, NewThread, Store};
 
 #[test]
-fn migration_141_and_142_upgrade_from_133_preserving_existing_rows_and_passes_health_check() {
+fn migration_142_and_143_upgrade_from_133_preserving_existing_rows_and_passes_health_check() {
     let dir = TempDir::new();
     let path = dir.path().join("upgrade-141.sqlite3");
     let conn = rusqlite::Connection::open(&path).unwrap();
@@ -49,9 +49,9 @@ fn migration_141_and_142_upgrade_from_133_preserving_existing_rows_and_passes_he
     drop(conn);
 
     let store = Store::open(&path, "epoch-141").unwrap();
-    let upgrade = store.upgrade().expect("expected upgrade from 133 to 142");
+    let upgrade = store.upgrade().expect("expected upgrade from 133 to 143");
     assert_eq!(upgrade.from, 133);
-    assert_eq!(upgrade.to, 142);
+    assert_eq!(upgrade.to, 143);
     store.quick_health_check().unwrap();
 
     assert_eq!(store.project("proj-1").unwrap().name, "repo");
