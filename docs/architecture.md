@@ -1240,6 +1240,8 @@ fresh once, logging `CUSTOM engine.session_lost`. A second loss fails the run.
 
 ## Usage
 
+Account billing shows local reported and estimated amounts separately for each currency in both the summary and table.
+
 `UsageCenter` reads local session history and nothing else: `projects/**/*.jsonl`
 under `~/.claude` (or `CLAUDE_CONFIG_DIR`), `sessions/**/*.jsonl` under `~/.codex`
 (or `CODEX_HOME`), and `sessions/**/session.jsonl` under Muse's home
