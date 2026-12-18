@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
-import type { Thread } from "../../src/generated/Thread";
-import { createMockApi } from "../api";
+import type { Thread } from "../../../src/generated/Thread";
+import { createMockApi } from "../../api";
 
 it("keeps a supervised side conversation in the family while its parent awaits approval", () => {
   const api = createMockApi();

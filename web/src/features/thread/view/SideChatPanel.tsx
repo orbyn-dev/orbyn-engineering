@@ -1,4 +1,4 @@
-import "../../../styles/side-chat.css";
+import "../../../styles/thread/side-chat.css";
 import { CornerUpLeft, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiFailure, api } from "../api";
