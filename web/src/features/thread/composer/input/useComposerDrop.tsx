@@ -6,7 +6,8 @@ import { useTranscripts } from "../transcripts/useTranscripts";
 
 /**
  * Files dragged over and dropped on the composer box: a file mention from the file tree, transcripts (B43, the real attach route)
- * and every other file, which goes to `upload`. `boxProps` goes on the box, `layer` inside it.
+ * and every other file, which goes to `upload`. `boxProps` goes on the box, `layer` inside it; `take` is for files dropped
+ * elsewhere in the window.
  */
 export function useComposerDrop(thread: { id: string }, upload: (files: File[]) => void, mention: (name: string) => void) {
   const transcripts = useTranscripts(thread);
@@ -17,8 +18,14 @@ export function useComposerDrop(thread: { id: string }, upload: (files: File[]) 
     setDragging(false);
     setLine(null);
   };
+  const take = (files: File[]) => {
+    const rest = transcripts.take(files);
+    if (rest.length > 0) upload(rest);
+  };
   return {
     transcripts,
+    /** Files for this box, however they got here: transcripts become transcripts, the rest goes to `upload`. */
+    take,
     boxProps: {
       "data-dragging": dragging || undefined,
       onDragOver(event: DragEvent) {
@@ -40,8 +47,7 @@ export function useComposerDrop(thread: { id: string }, upload: (files: File[]) 
           return mention(repository === null ? mentioned : `${repository.repoName}/${mentioned}`);
         }
         if (event.dataTransfer.files.length === 0) return;
-        const rest = transcripts.take([...event.dataTransfer.files]);
-        if (rest.length > 0) upload(rest);
+        take([...event.dataTransfer.files]);
       },
     },
     layer: (

@@ -18,7 +18,8 @@
         "minWidth": 720,
         "minHeight": 480,
         "url": "index.html",
-        "create": false
+        "create": false,
+        "dragDropEnabled": false
       }
     ],
     "security": {

@@ -57,6 +57,7 @@ import { useRouteFocus, useToastClearance } from "./focus";
 import { RouteView, ScreenPainted, type PageRoute } from "./routes";
 import { ScreenBoundary } from "./ScreenBoundary";
 import { useCloseOnEscape } from "./closeOnEscape";
+import { FileDrop } from "./fileDrop/FileDrop";
 
 /** Settings is a route screen too, drawn by the shell over the page it covers. */
 const SettingsPage = lazy(() => import("../../features/settings").then((module) => ({ default: module.SettingsPage })));
@@ -277,6 +278,7 @@ export function Shell() {
           <Sidebar route={underneath} returnTo={lastChat.current} inert={docked && !showNav} />
         )
       ) : null}
+      <FileDrop route={route} draftShown={route.name === "new" || (route.name === "home" && !phone)} />
       <BackgroundAnnouncer />
       <QuitConfirmation />
       {!integratedIde ? (

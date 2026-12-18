@@ -3,6 +3,7 @@ import "./styles/thread-core.css";
 import "./styles/thread-markdown.css";
 import "./styles/thread-attachments.css";
 export { EffortTrigger, useTraitsMenu } from "./composer/chips/ComposerTraits";
+export { isHistoricalRecord } from "./crew/AskChief";
 export { sizeComposerField, toolbarModel, toolbarEffort } from "./composer/composerConstants";
 export { ModelPickerTrigger } from "./composer/models/ModelPicker";
 export { SessionPlanDialog } from "./session-plan/SessionPlanDialog";
