@@ -22,7 +22,7 @@ pub(super) const MAX_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
 
 pub(super) const MAX_SKILLS: usize = 10_000;
 pub(crate) const MAX_REFERENCED_BYTES: u64 = 4 * 1024 * 1024;
-pub(super) const MAX_SKILL_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_SKILL_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) const MAX_LIBRARY_FILES: usize = 20_000;
 pub(crate) const MAX_LIBRARY_BYTES: u64 = 128 * 1024 * 1024;
 pub(super) const MAX_TREE_ENTRIES: usize = 20_000;
@@ -36,7 +36,7 @@ pub(super) struct KeptFile {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct ValidatedLibrary {
+pub(crate) struct ValidatedLibrary {
     pub(super) files: Vec<KeptFile>,
     pub(super) tree_digest: String,
     pub(super) skills: Vec<String>,
@@ -121,7 +121,7 @@ pub(super) fn read_bounded_regular(path: &Path, limit: u64, what: &str) -> Resul
     Ok(bytes)
 }
 
-pub(super) use super::walk::validate_library_tree;
+pub(crate) use super::walk::validate_library_tree;
 
 /// Validate a published revision directory and its manifest against each other.
 pub(super) fn validate_published(

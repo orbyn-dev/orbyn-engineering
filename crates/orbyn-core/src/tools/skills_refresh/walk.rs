@@ -370,7 +370,7 @@ impl TreeWalk<'_> {
 
 /// Validate a staged library tree. Returns the tracked files, their tree digest and the
 /// listed skills. Never follows a symlink.
-pub(super) fn validate_library_tree(root: &Path) -> Result<ValidatedLibrary> {
+pub(crate) fn validate_library_tree(root: &Path) -> Result<ValidatedLibrary> {
     let meta =
         std::fs::symlink_metadata(root).map_err(|_| refused("the staged folder is missing"))?;
     if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
