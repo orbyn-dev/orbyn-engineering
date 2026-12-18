@@ -20,6 +20,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::conversation::checkpoints::checkpoint_ref;
+use crate::conversation::context::ContextProvenance;
 use crate::crew::channel_runner::context_restore;
 use crate::crew::plan_restore::injected_plan_restore;
 use crate::crew::{
@@ -37,6 +38,7 @@ const MAX_MONITORING_BLOCK_CHARS: usize = 2_400;
 /// The service-attested run event name. Provider events with this name are refused by
 /// the run event writer.
 pub const EVENT: &str = "context.injection";
+pub(crate) mod provenance;
 mod skills;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,6 +249,16 @@ fn monitoring_record(store: &Store, worker: &str, context: &str) -> Option<(Valu
 /// changed, removed or omitted since this worker's last attempt, without treating a
 /// partial read as a deletion.
 pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
+    build_with_provenance(store, input, None)
+}
+
+/// Build the `context.injection` record (`schema: 1`), optionally attaching
+/// metadata-only contributor provenance without altering schema compatibility.
+pub fn build_with_provenance(
+    store: &Store,
+    input: &Injection<'_>,
+    provenance: Option<&ContextProvenance>,
+) -> Result<Value> {
     let previous_event = store.latest_custom_event(Some(input.worker), EVENT, None)?;
     let previous_value = previous_event.map(|(_, value)| value);
     let previous_seq = store.latest_custom_event_seq(input.worker, EVENT)?;
@@ -563,6 +575,7 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
     if let Some((_, record)) = delegated_work {
         value["delegated_work"] = record;
     }
+    provenance::attach(&mut value, provenance);
     Ok(value)
 }
 
