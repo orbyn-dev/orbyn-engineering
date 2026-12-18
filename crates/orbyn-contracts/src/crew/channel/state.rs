@@ -5,9 +5,8 @@ use ts_rs::TS;
 
 use super::bot_drain::BotSessionState;
 use crate::crew::profile::{
-    BotFaceShape, BotFaceStyle, CrewBotRole, CrewPolicyRead, CrewThreadMode,
+    BotFaceShape, BotFaceStyle, CrewBotRole, CrewGoalStatusRead, CrewPolicyRead, CrewThreadMode,
 };
-use super::session_view::CrewGoalStatusRead;
 use crate::crew::{FlowSubagentRow, FlowSubagents};
 
 wire_enum! {

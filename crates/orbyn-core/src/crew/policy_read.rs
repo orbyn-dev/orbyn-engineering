@@ -5,8 +5,7 @@
 //! free-text summaries remain authoritative detail.
 
 use orbyn_contracts::{
-    CrewGoal, CrewGoalAttempt, CrewGoalStatusRead, CrewPolicyRead, CrewStopCode,
-    ProjectCrewProfile,
+    CrewGoal, CrewGoalAttempt, CrewGoalStatusRead, CrewPolicyRead, CrewStopCode, ProjectCrewProfile,
 };
 
 /// Exact evidence sentence written when a person stops a goal (`orbyn-crew::goal::control`).
@@ -42,17 +41,11 @@ pub(crate) fn goal_status_read(goal: &CrewGoal) -> CrewGoalStatusRead {
         "paused" => (goal_pause_code(goal.summary.as_deref()), None),
         "stopped" => (
             None,
-            Some(
-                if goal
-                    .attempts
-                    .iter()
-                    .any(is_human_stopped_attempt)
-                {
-                    CrewStopCode::StoppedByYou
-                } else {
-                    CrewStopCode::Stopped
-                },
-            ),
+            Some(if goal.attempts.iter().any(is_human_stopped_attempt) {
+                CrewStopCode::StoppedByYou
+            } else {
+                CrewStopCode::Stopped
+            }),
         ),
         "exhausted" => (None, Some(CrewStopCode::AttemptBudgetExhausted)),
         _ => (None, None),
@@ -152,7 +145,10 @@ mod tests {
         assert_eq!(saved.version, 2);
         assert_eq!(saved.mode.label(), "adaptive");
         assert_eq!(read.effective_policy, CrewExecutionPolicy::default());
-        assert!(read.fallback, "unsupported saved policy falls back to finite");
+        assert!(
+            read.fallback,
+            "unsupported saved policy falls back to finite"
+        );
         assert_eq!(read.turn_budget, 40);
         assert_eq!(read.chief_wake_ceiling, 30);
 
@@ -165,31 +161,87 @@ mod tests {
     #[test]
     fn goal_status_maps_only_closed_pause_prefixes_and_human_stop_evidence() {
         let paused = |summary: &str| goal("paused", Some(summary), json!([]));
-        assert_eq!(goal_status_read(&paused("wake_ceiling_reached: ...")).pause_code, Some(CrewStopCode::WakeCeilingReached));
+        assert_eq!(
+            goal_status_read(&paused("wake_ceiling_reached: ...")).pause_code,
+            Some(CrewStopCode::WakeCeilingReached)
+        );
         assert_eq!(goal_status_read(&paused("The lead did not advance the goal after one corrective planning turn (no_progress_after_corrective_turn).")).pause_code, Some(CrewStopCode::NoProgressAfterCorrectiveTurn));
         assert_eq!(goal_status_read(&paused("The stored Crew goal plan is invalid. advance=invalid_plan; code=unknown_dependency")).pause_code, Some(CrewStopCode::InvalidPlan));
-        assert_eq!(goal_status_read(&paused("The Crew goal has no usable next step. advance=exhausted; failed=[dates]")).pause_code, Some(CrewStopCode::AttemptBudgetExhausted));
-        assert_eq!(goal_status_read(&paused("The Crew goal has a stale wait. advance=blocked; reason=stale_wait; steps=[verify]")).pause_code, Some(CrewStopCode::StaleWait));
+        assert_eq!(
+            goal_status_read(&paused(
+                "The Crew goal has no usable next step. advance=exhausted; failed=[dates]"
+            ))
+            .pause_code,
+            Some(CrewStopCode::AttemptBudgetExhausted)
+        );
+        assert_eq!(
+            goal_status_read(&paused(
+                "The Crew goal has a stale wait. advance=blocked; reason=stale_wait; steps=[verify]"
+            ))
+            .pause_code,
+            Some(CrewStopCode::StaleWait)
+        );
         assert_eq!(goal_status_read(&paused("The Crew goal is waiting for CI without a scheduled recheck (missing_wake_condition).")).pause_code, Some(CrewStopCode::MissingWakeCondition));
-        assert_eq!(goal_status_read(&paused("stall pause: repeated_failure; kind=repeated_failure; tool=Bash; count=3")).pause_code, Some(CrewStopCode::RepeatedFailure));
-        assert_eq!(goal_status_read(&paused("stall pause: unacknowledged_stall; kind=stall; tool=Bash; count=3")).pause_code, Some(CrewStopCode::UnacknowledgedStall));
-        assert_eq!(goal_status_read(&paused("stall pause: write_outcome_unknown; kind=repeated_failure; tool=Bash; count=3")).pause_code, Some(CrewStopCode::WriteOutcomeUnknown));
-        assert_eq!(goal_status_read(&paused("A worker was stopped. Resume after reviewing it.")).pause_code, None, "worker-stopped copy stays free text");
-        assert_eq!(goal_status_read(&paused("Something novel happened")).pause_code, None);
+        assert_eq!(
+            goal_status_read(&paused(
+                "stall pause: repeated_failure; kind=repeated_failure; tool=Bash; count=3"
+            ))
+            .pause_code,
+            Some(CrewStopCode::RepeatedFailure)
+        );
+        assert_eq!(
+            goal_status_read(&paused(
+                "stall pause: unacknowledged_stall; kind=stall; tool=Bash; count=3"
+            ))
+            .pause_code,
+            Some(CrewStopCode::UnacknowledgedStall)
+        );
+        assert_eq!(
+            goal_status_read(&paused(
+                "stall pause: write_outcome_unknown; kind=repeated_failure; tool=Bash; count=3"
+            ))
+            .pause_code,
+            Some(CrewStopCode::WriteOutcomeUnknown)
+        );
+        assert_eq!(
+            goal_status_read(&paused("A worker was stopped. Resume after reviewing it."))
+                .pause_code,
+            None,
+            "worker-stopped copy stays free text"
+        );
+        assert_eq!(
+            goal_status_read(&paused("Something novel happened")).pause_code,
+            None
+        );
 
         let human = goal("stopped", None, json!([attempt(HUMAN_STOP_EVIDENCE)]));
-        assert_eq!(goal_status_read(&human).stop_code, Some(CrewStopCode::StoppedByYou));
+        assert_eq!(
+            goal_status_read(&human).stop_code,
+            Some(CrewStopCode::StoppedByYou)
+        );
         assert_eq!(goal_status_read(&human).pause_code, None);
         let other = goal("stopped", None, json!([attempt("cancelled by service")]));
-        assert_eq!(goal_status_read(&other).stop_code, Some(CrewStopCode::Stopped));
+        assert_eq!(
+            goal_status_read(&other).stop_code,
+            Some(CrewStopCode::Stopped)
+        );
         let exhausted = goal("exhausted", None, json!([attempt("failed")]));
-        assert_eq!(goal_status_read(&exhausted).stop_code, Some(CrewStopCode::AttemptBudgetExhausted));
+        assert_eq!(
+            goal_status_read(&exhausted).stop_code,
+            Some(CrewStopCode::AttemptBudgetExhausted)
+        );
         let active = goal("active", None, json!([]));
         let read = goal_status_read(&active);
         assert_eq!(read.state, "active");
         assert_eq!(read.pause_code, None);
         assert_eq!(read.stop_code, None);
-        assert_eq!(goal_status_read(&goal("completed", None, json!([]))).stop_code, None);
-        assert_eq!(goal_status_read(&goal("planning", None, json!([]))).state, "planning");
+        assert_eq!(
+            goal_status_read(&goal("completed", None, json!([]))).stop_code,
+            None
+        );
+        assert_eq!(
+            goal_status_read(&goal("planning", None, json!([]))).state,
+            "planning"
+        );
     }
 }

@@ -8,10 +8,17 @@ use orbyn_contracts::CrewStopCode;
 #[tokio::test]
 async fn bots_response_maps_closed_goal_pause_and_human_stop_reads() {
     let w = lighthouse(arc(|_, _| Turn::Silent)).await;
-    let goal = w.core.store.create_crew_goal(&w.lead, board(), None).unwrap();
+    let goal = w
+        .core
+        .store
+        .create_crew_goal(&w.lead, board(), None)
+        .unwrap();
     let bots = w.core.crew_thread_bots(&w.lead).unwrap();
     let policy = bots.policy.expect("default project policy read");
-    assert_eq!(policy.effective_policy.mode, orbyn_contracts::CrewExecutionMode::Finite);
+    assert_eq!(
+        policy.effective_policy.mode,
+        orbyn_contracts::CrewExecutionMode::Finite
+    );
     assert_eq!(policy.turn_budget, 20);
     assert_eq!(policy.chief_wake_ceiling, 20);
     let status = bots.goal_status.expect("goal status read");
@@ -34,7 +41,10 @@ async fn bots_response_maps_closed_goal_pause_and_human_stop_reads() {
     assert_eq!(status.pause_code, Some(CrewStopCode::WakeCeilingReached));
     assert_eq!(status.stop_code, None);
 
-    w.core.store.control_crew_goal(&w.lead, &goal.id, "resume", None).unwrap();
+    w.core
+        .store
+        .control_crew_goal(&w.lead, &goal.id, "resume", None)
+        .unwrap();
     claim_step(&w, &goal.id, "T-docs", "t-docs").unwrap();
     start_attempt(&w, "t-docs");
     w.core
@@ -48,9 +58,10 @@ async fn bots_response_maps_closed_goal_pause_and_human_stop_reads() {
     assert_eq!(status.pause_code, None);
     let goal = stopped.goal.expect("goal record");
     assert!(
-        goal.attempts
-            .iter()
-            .any(|a| a.evidence.as_deref().is_some_and(|e| e.contains("Stopped by the person running this goal."))),
+        goal.attempts.iter().any(|a| a
+            .evidence
+            .as_deref()
+            .is_some_and(|e| e.contains("Stopped by the person running this goal."))),
         "stopped_by_you is backed by the stored human-stop evidence"
     );
 }

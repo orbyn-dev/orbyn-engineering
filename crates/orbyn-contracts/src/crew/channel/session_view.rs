@@ -83,47 +83,6 @@ pub struct ThreadSessionView {
 }
 }
 
-wire_enum! {
-/// Closed stop/pause causes the read model can honestly distinguish. Unknown is represented by
-/// `None`, never a fabricated human stop or generic code.
-pub enum CrewStopCode {
-    TurnBudget,
-    RepeatedFailure,
-    UnacknowledgedStall,
-    WriteOutcomeUnknown,
-    Stalled,
-    StoppedByYou,
-    RestartInterrupted,
-    /// Reserved for a later checkpoint-status read; P0 never emits it (unknown stays `None`).
-    PausedForOwner,
-    Failed,
-    Stopped,
-    WakeCeilingReached,
-    NoProgressAfterCorrectiveTurn,
-    InvalidPlan,
-    AttemptBudgetExhausted,
-    StaleWait,
-    MissingWakeCondition,
-}
-}
-
-wire! {
-/// Read-only goal state with closed pause/stop codes where the stored facts distinguish them.
-/// The free-text `CrewGoal.summary`/attempt evidence remains the authoritative detail; a code is
-/// `None` when the read cannot classify it honestly.
-pub struct CrewGoalStatusRead {
-    /// The stored goal state (`planning` | `plan_failed` | `exhausted` | `active` | `paused`
-    /// | `stopped` | `completed`).
-    pub state: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional = nullable)]
-    pub pause_code: Option<CrewStopCode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional = nullable)]
-    pub stop_code: Option<CrewStopCode>,
-}
-}
-
 wire! {
 /// The checkout, host and runtime facts the panel shows beside the work.
 pub struct SessionEnvironment {

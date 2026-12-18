@@ -323,7 +323,10 @@ fn policy_read_projects_saved_effective_fallback_turn_window_and_ceiling() {
     assert_eq!(read.turn_budget, 40);
     assert_eq!(read.chief_wake_ceiling, 40);
     let wire = serde_json::to_value(&read).unwrap();
-    assert!(wire.get("saved_policy").is_none(), "absent saved policy stays absent");
+    assert!(
+        wire.get("saved_policy").is_none(),
+        "absent saved policy stays absent"
+    );
     assert_eq!(wire["fallback"], false);
 
     // Supported continuous policy: effective continuous, never a fallback.
@@ -334,7 +337,10 @@ fn policy_read_projects_saved_effective_fallback_turn_window_and_ceiling() {
     let read = continuous.policy_read();
     assert_eq!(read.effective_policy.mode, CrewExecutionMode::Continuous);
     assert!(!read.fallback);
-    assert_eq!(read.saved_policy.as_ref().unwrap().mode, CrewExecutionMode::Continuous);
+    assert_eq!(
+        read.saved_policy.as_ref().unwrap().mode,
+        CrewExecutionMode::Continuous
+    );
 
     // Unsupported saved policy: preserved exactly; effective finite fallback; explicit ceiling kept.
     let unknown: ProjectCrewProfile = serde_json::from_str(
@@ -342,7 +348,10 @@ fn policy_read_projects_saved_effective_fallback_turn_window_and_ceiling() {
     )
     .unwrap();
     let read = unknown.policy_read();
-    let saved = read.saved_policy.clone().expect("saved unknown policy preserved");
+    let saved = read
+        .saved_policy
+        .clone()
+        .expect("saved unknown policy preserved");
     assert_eq!(saved.version, 2);
     assert_eq!(saved.mode.label(), "adaptive");
     assert_eq!(read.effective_policy, CrewExecutionPolicy::default());
@@ -358,7 +367,7 @@ fn policy_read_projects_saved_effective_fallback_turn_window_and_ceiling() {
 
 #[test]
 fn stop_and_goal_status_codes_round_trip_as_closed_snake_case() {
-    use crate::crew::channel::{CrewGoalStatusRead, CrewStopCode};
+    use crate::crew::profile::{CrewGoalStatusRead, CrewStopCode};
     for (code, text) in [
         (CrewStopCode::TurnBudget, "turn_budget"),
         (CrewStopCode::RepeatedFailure, "repeated_failure"),
@@ -376,7 +385,10 @@ fn stop_and_goal_status_codes_round_trip_as_closed_snake_case() {
             "no_progress_after_corrective_turn",
         ),
         (CrewStopCode::InvalidPlan, "invalid_plan"),
-        (CrewStopCode::AttemptBudgetExhausted, "attempt_budget_exhausted"),
+        (
+            CrewStopCode::AttemptBudgetExhausted,
+            "attempt_budget_exhausted",
+        ),
         (CrewStopCode::StaleWait, "stale_wait"),
         (CrewStopCode::MissingWakeCondition, "missing_wake_condition"),
     ] {
@@ -392,7 +404,10 @@ fn stop_and_goal_status_codes_round_trip_as_closed_snake_case() {
     let wire = serde_json::to_value(&status).unwrap();
     assert_eq!(wire["state"], "paused");
     assert_eq!(wire["pause_code"], "stale_wait");
-    assert!(wire.get("stop_code").is_none(), "absent stop code stays absent");
+    assert!(
+        wire.get("stop_code").is_none(),
+        "absent stop code stays absent"
+    );
     assert_eq!(
         serde_json::from_value::<CrewGoalStatusRead>(wire).unwrap(),
         status
