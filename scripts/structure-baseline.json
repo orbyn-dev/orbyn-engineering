@@ -15,7 +15,6 @@
     "crates/orbyn-core/src/account/tests/sealed.rs": 682,
     "crates/orbyn-core/src/agents/attention/mod.rs": 841,
     "crates/orbyn-core/src/agents/attention/tests.rs": 1261,
-    "crates/orbyn-core/src/agents/context_recovery/record.rs": 601,
     "crates/orbyn-core/src/agents/cursor_usage.rs": 740,
     "crates/orbyn-core/src/agents/cursor_usage_tests.rs": 912,
     "crates/orbyn-core/src/agents/driver/acp/events.rs": 987,

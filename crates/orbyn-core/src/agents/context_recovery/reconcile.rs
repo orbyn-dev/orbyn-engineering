@@ -29,6 +29,8 @@ pub struct RecoveryExtras<'a> {
     /// When set, records the route change (`from` -> `to`) on the record.
     pub route_change: Option<(&'a CompactionRoute, &'a CompactionRoute)>,
     pub after_compaction: Option<bool>,
+    /// Explicit attempt counter (`0` or `1`); defaults to `0`.
+    pub compaction: Option<u8>,
     /// Skip `owner_selected`; used when the record is about another provider candidate, not
     /// this thread's own generation.
     pub skip_owner_selected: bool,
@@ -69,7 +71,7 @@ fn build_record(
         route,
         owner: owner_label_for(code, route),
         code,
-        compaction: 0,
+        compaction: extras.compaction.unwrap_or(0),
     });
     if let Some(after) = extras.after_compaction {
         value["afterCompaction"] = json!(after);
@@ -97,20 +99,54 @@ fn build_record(
 /// Latest completed compaction episode (`compaction:<seq>`) on a thread, if any.
 pub fn latest_episode(store: &Store, thread_id: &str) -> Option<String> {
     // The observed episode is the terminal event Slice 1 recorded; a later duplicate provider row
-    // is not a new episode. Only when no observation exists yet use the latest compacted event.
-    if let Ok(events) = store.events_after(thread_id, 0, 5_000)
-        && let Some(episode) = read_records(&events)
-            .into_iter()
-            .rev()
-            .find_map(|record| record.episode)
+    // is not a new episode. Recovery records are read filtered and paged, and the fallback uses
+    // the newest compacted row, so neither depends on the first 5,000 thread events.
+    if let Some(episode) = store_records(store, thread_id)
+        .into_iter()
+        .rev()
+        .find_map(|record| record.episode)
     {
         return Some(episode);
     }
     store
-        .latest_custom_event_seq(thread_id, "context.compacted")
+        .latest_custom_event_row(thread_id, "context.compacted")
         .ok()
         .flatten()
-        .map(|seq| format!("compaction:{seq}"))
+        .map(|row| format!("compaction:{}", row.seq))
+}
+
+/// All parseable recovery records on a thread in event order, read filtered and paged
+/// (`Store::custom_events_after`), so a record beyond the first 5,000 thread events still counts.
+/// Unlike `read_records`, this does not cap the list: generation counters and episode lookup need
+/// every recovery record of the thread, and recovery records are sparse custom events.
+pub fn store_records(store: &Store, thread_id: &str) -> Vec<RecoveryRecord> {
+    const PAGE: u32 = 1_000;
+    let mut records = Vec::new();
+    let mut after = 0;
+    loop {
+        let page = match store.custom_events_after(thread_id, super::record::EVENT, after, PAGE) {
+            Ok(page) => page,
+            Err(error) => {
+                tracing::debug!(%error, thread = %thread_id, "could not read recovery records");
+                return records;
+            }
+        };
+        let Some(last) = page.last().map(|row| row.seq) else {
+            return records;
+        };
+        for row in &page {
+            if let AgUiEvent::Custom { name, value } = &row.event
+                && name == super::record::EVENT
+                && let Some(record) = parse_record(value)
+            {
+                records.push(record);
+            }
+        }
+        after = last;
+        if (page.len() as u32) < PAGE {
+            return records;
+        }
+    }
 }
 
 /// Record a durable handoff checkpoint (solo/lead path; no bot/task row is invented).
@@ -309,16 +345,30 @@ pub fn drops_compaction_capability(from: &CompactionRoute, to: &CompactionRoute)
 
 /// Latest injection task id recorded on a worker thread, when durable facts exist.
 pub fn latest_injection_task(store: &Store, thread_id: &str) -> Option<String> {
-    let events = store.events_after(thread_id, 0, 5_000).ok()?;
-    events.iter().rev().find_map(|row| match &row.event {
-        AgUiEvent::Custom { name, value } if name == "context.injection" => value
-            .get("task")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|task| !task.is_empty())
-            .map(str::to_owned),
-        _ => None,
-    })
+    // Filtered and paged: the newest non-empty task may sit beyond the first 5,000 events, and
+    // several injection rows may share a thread (a later row without a task does not erase it).
+    let mut task = None;
+    let mut after = 0;
+    loop {
+        let page = store
+            .custom_events_after(thread_id, "context.injection", after, 1_000)
+            .ok()?;
+        let Some(last) = page.last().map(|row| row.seq) else {
+            return task;
+        };
+        for row in &page {
+            if let AgUiEvent::Custom { value, .. } = &row.event
+                && let Some(found) = value
+                    .get("task")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|found| !found.is_empty())
+            {
+                task = Some(found.to_owned());
+            }
+        }
+        after = last;
+    }
 }
 
 /// Closed read-model summary of the latest parseable recovery record on a thread. Unknown codes
@@ -391,8 +441,7 @@ pub fn is_paused_recovery(code: RecoveryCode) -> bool {
 
 /// Latest owner label recorded for a thread generation, used to check one-owner arbitration.
 pub fn generation_owner(store: &Store, thread_id: &str, generation: &str) -> Option<OwnerLabel> {
-    let events = store.events_after(thread_id, 0, 5_000).ok()?;
-    read_records(&events)
+    store_records(store, thread_id)
         .into_iter()
         .rev()
         .find(|record| {
