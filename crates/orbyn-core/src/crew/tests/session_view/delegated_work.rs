@@ -332,6 +332,40 @@ async fn untrusted_and_scratch_threads_read_unknown_with_zero_counts() {
 }
 
 #[tokio::test]
+async fn a_running_job_after_two_hundred_finished_ids_is_visible_and_blocks_completion() {
+    let w = base_world().await;
+    for n in 0..200 {
+        w.core
+            .store
+            .append_thread_event(
+                &w.lead,
+                &AgUiEvent::Custom {
+                    name: "background.task.ended".into(),
+                    value: json!({"taskId": format!("a-{n}"), "state": "finished"}),
+                },
+            )
+            .unwrap();
+    }
+    w.core
+        .store
+        .append_thread_event(
+            &w.lead,
+            &AgUiEvent::Custom {
+                name: "background.task.started".into(),
+                value: json!({"taskId": "z-running", "kind": "shell"}),
+            },
+        )
+        .unwrap();
+
+    let view = w.core.crew_thread_session(&w.lead).await.unwrap();
+    assert_eq!(view.background_jobs.len(), 200);
+    assert_eq!(view.background_jobs[0].task_id, "z-running");
+    let work = view.delegated_work.unwrap();
+    assert_eq!(work.state, "work_remaining");
+    assert_eq!(work.running_jobs, 1);
+}
+
+#[tokio::test]
 async fn capped_running_job_history_reads_unknown_data_incomplete() {
     let w = base_world().await;
     for n in 0..200 {

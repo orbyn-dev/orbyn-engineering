@@ -351,3 +351,70 @@ async fn approval_and_verification_selection_applies_once_and_escapes_facts() {
     assert!(!view_json.contains("Run keyboard fixture"));
     assert!(!view_json.contains("RAW_DETAIL_CANARY"));
 }
+
+#[tokio::test]
+async fn a_cancel_racing_run_start_either_wins_or_sees_the_applied_selection() {
+    let f = fixture().await;
+    let w = &f.w;
+    message(w, &f.worker, "user", "race", "K9 cancel race payload.");
+    compaction(w, &f.worker, None);
+    let list = candidates(w, &f.worker);
+    let item = list
+        .candidates
+        .iter()
+        .find(|c| {
+            c.kind == "user_text"
+                && c.preview
+                    .as_deref()
+                    .is_some_and(|p| p.contains("K9 cancel race payload"))
+        })
+        .unwrap();
+    let request = select_request(&f.worker, &list.episode, "cancel-race", &[item]);
+    w.core
+        .crew_context_restore_select(&w.lead, &request)
+        .unwrap();
+    let cancel = orbyn_contracts::CancelContextRestoreRequest {
+        worker_thread_id: f.worker.clone(),
+        episode: list.episode,
+        selection_id: request.selection_id,
+    };
+    let thread = w.core.store.thread(&f.worker).unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    let core = &w.core;
+    let lead = &w.lead;
+    let (outcome, context) = std::thread::scope(|scope| {
+        let cancelling = scope.spawn(|| {
+            barrier.wait();
+            core.crew_context_restore_cancel(lead, &cancel)
+        });
+        barrier.wait();
+        let mut context = None;
+        core.attach_turn_restores(&thread, &mut context, "Continue.");
+        (cancelling.join().unwrap(), context.unwrap_or_default())
+    });
+    let delivered = context.contains("K9 cancel race payload.");
+    match outcome {
+        Ok(state) => {
+            assert_eq!(state.state, "cancelled");
+            assert!(!delivered);
+        }
+        Err(CoreError::Refused {
+            status: 409,
+            code: "restore_already_applied",
+            ..
+        }) => assert!(delivered),
+        other => panic!("unexpected cancellation result: {other:?}"),
+    }
+    let events = core.store.thread_event_tail(&f.worker, 500).unwrap();
+    let terminal = events
+        .iter()
+        .filter(|row| {
+            matches!(&row.event,
+                AgUiEvent::Custom { name, value } if name == "crew.context_restore"
+                    && value["selection_id"] == "cancel-race"
+                    && (value["state"] == "cancelled" || value["state"] == "applied")
+            )
+        })
+        .count();
+    assert_eq!(terminal, 1);
+}
