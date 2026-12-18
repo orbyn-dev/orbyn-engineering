@@ -371,7 +371,8 @@ it("account billing says not connected when no provider statement exists", async
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
   expect(card("Account billing")).toHaveTextContent("Not connected");
-  expect(screen.getAllByText(/Organization reporting is optional and separately authorized/).length).toBeGreaterThan(0);
+  expect(screen.getByText(/Optional organization billing — not connected\./)).toBeVisible();
+  expect(screen.queryByText(/Account billing is the provider’s own reported charges/)).toBeNull();
   // No organization rows exist, so no present-tense claim that unmatched/delayed rows are shown.
   await userEvent.click(screen.getByText("About account billing"));
   expect(screen.queryByText("Unmatched external use and delayed data stay in their own rows.")).toBeNull();
@@ -450,9 +451,10 @@ it("session usage separates context occupancy from cumulative usage and never ad
   expect(chiefRow).toHaveTextContent("~65 tok/s");
   expect(chiefRow).toHaveTextContent("34%");
   expect(card("Context occupancy · current")).toHaveTextContent("34%");
-  expect(card("Context occupancy · current")).toHaveTextContent("43,520 of 128,000 tokens in the current prompt and conversation");
+  expect(card("Context occupancy · current")).toHaveTextContent("43,520 / 128,000 tokens");
   expect(card("Cumulative usage · session")).toHaveTextContent("8,049,685");
-  expect(screen.getByText(/The same session has two readings/)).toBeVisible();
+  expect(card("Cumulative usage · session")).toHaveTextContent("All model calls in this session");
+  expect(screen.queryByText(/The same session has two readings/)).toBeNull();
   await userEvent.click(screen.getByText("Notes & definitions"));
   expect(screen.getByText("Do not add these rows")).toBeVisible();
   // Tokens/sec is honest about its basis: the first/last cumulative snapshot window, not provider decode telemetry.
@@ -467,7 +469,7 @@ it("session usage separates context occupancy from cumulative usage and never ad
   // Selecting a worker moves both cards to that session, keeping context and cumulative apart.
   await userEvent.click(screen.getByRole("button", { name: "U2 · Builder" }));
   expect(card("Context occupancy · current")).toHaveTextContent("51%");
-  expect(card("Context occupancy · current")).toHaveTextContent("65,536 of 128,000 tokens");
+  expect(card("Context occupancy · current")).toHaveTextContent("65,536 / 128,000 tokens");
   expect(card("Cumulative usage · session")).toHaveTextContent("5,800,000");
 
   // Unknown stays Unknown, never zero, and says why.

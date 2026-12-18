@@ -1,5 +1,5 @@
 import { usePullChecks, withCurrentChecks } from "./usePullChecks";
-import { allows, hostLink, hostName, PullHost, reviewHead, scopedHost } from "./pullHost";
+import { allows, hostLink, hostName, openHostLabel, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { Ellipsis, EllipsisVertical, ExternalLink, X } from "lucide-react";
 import "../pulls.css";
 import "../pullsWorkspace.css";
@@ -302,7 +302,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const submitReview = () => {
     if (review.head && allows(current, "review")) void run(api.review(projectId, number, "approve", "", [], undefined, review.head), "Approved", review.reject);
   };
-  const forgeAction = `Open on ${forge === "The host" ? "the forge" : forge}`;
+  const forgeAction = openHostLabel(forge);
   const forgeLink = link && (
     <a className="btn btn-secondary btn-small pull-forge" aria-label={forgeAction} title={forgeAction} href={link} target="_blank" rel="noreferrer" aria-disabled={offline || undefined} tabIndex={offline ? -1 : undefined} onClick={(event) => offline && event.preventDefault()}>
       <ExternalLink size={15} aria-hidden /><span>{forgeAction}</span>
