@@ -183,6 +183,21 @@ pub fn route(
     Ok(first)
 }
 
+/// Dispatches routing through `crew.routing.propose.v1` when active in `integrations`,
+/// falling back cleanly to `route` when off or `force_legacy`.
+pub(crate) fn route_via_registry(
+    integrations: &crate::plugins::kernel::IntegrationRegistry,
+    input: &RouteInput<'_>,
+    engines: &[EngineView],
+    config: &RouterConfig,
+    history: &EvalHistory,
+) -> Result<RouteDecision, RouteFailure> {
+    if integrations.is_active(super::kernel::ROUTING_INTEGRATION_KEY) {
+        return super::kernel::propose_route(input, engines, config, history);
+    }
+    route(input, engines, config, history)
+}
+
 fn route_at(
     input: &RouteInput<'_>,
     engines: &[EngineView],

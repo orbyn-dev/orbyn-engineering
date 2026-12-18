@@ -34,6 +34,7 @@ mod questions;
 mod redistribute;
 mod skills;
 mod stats;
+pub(crate) mod supervision_kernel;
 mod tasks;
 mod workers;
 mod writes;
