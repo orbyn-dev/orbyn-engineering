@@ -47,6 +47,9 @@ const INLINE_TARGETS = [
   { path: "styles/composer.css", selector: ".context-action", inline: true, what: "the composer's checkout, repositories and permission links" },
   { path: "features/settings/ScheduledTasks.css", selector: ".tasks-page .set-link", inline: false, what: "a task's name on the Tasks page" },
   { path: "features/usage/usage.css", selector: ".usage-table .text-action", inline: true, what: "the usage table's Set price link" },
+  { path: "features/usage/usage.css", selector: ".usage-tab-link", inline: true, what: "the usage reading cross-links" },
+  { path: "features/usage/usage.css", selector: ".usage-coverage-toggle", inline: true, what: "the usage coverage toggle" },
+  { path: "features/plugins/ui/plugins.css", selector: ".plugin-alias-banner a", inline: true, what: "the legacy settings alias banner link" },
   { path: "styles/thread-overlays.css", selector: ".diff-count", inline: true, what: "the changed-files toggle in the transcript" },
 ] as const;
 

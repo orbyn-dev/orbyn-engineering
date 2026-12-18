@@ -845,15 +845,13 @@
   gap: 8px 16px;
 }
 .usage-tab-link {
-  padding: 0;
-  border: 0;
-  background: none;
+  display: inline-flex; align-items: center;
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 0; border-radius: var(--radius-sm); background: none;
   color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-meta);
-  font-weight: 500;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  font: inherit; font-size: var(--text-meta); font-weight: 500;
+  text-decoration: underline; text-underline-offset: 2px;
   cursor: pointer;
 }
 .usage-tab-link:hover {
@@ -866,9 +864,11 @@
 }
 .usage-coverage-toggle {
   align-self: flex-start;
-  padding: 0;
-  border: 0;
-  background: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 2px;
+  border: 0; background: none;
   color: var(--color-muted);
   font: inherit;
   font-size: var(--text-meta);
