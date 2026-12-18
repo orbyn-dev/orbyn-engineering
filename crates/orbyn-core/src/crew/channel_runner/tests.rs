@@ -131,6 +131,7 @@ pub(super) fn test_profile(project_id: &str, bot: CrewBotConfig) -> ProjectCrewP
         max_parallel_bots: 4,
         turn_budget: 20,
         chief_wake_ceiling: None,
+        execution_policy: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),

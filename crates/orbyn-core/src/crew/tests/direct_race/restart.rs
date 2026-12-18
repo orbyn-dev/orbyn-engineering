@@ -43,6 +43,7 @@ fn removed_row_is_idempotent_across_restart_and_a_same_id_retry_reuses_one_row()
                 max_parallel_bots: 4,
                 turn_budget: 20,
                 chief_wake_ceiling: None,
+                execution_policy: None,
                 cleanup_worktrees: true,
                 max_depth: 1,
                 checks: Vec::new(),
