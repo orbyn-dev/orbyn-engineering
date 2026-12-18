@@ -317,6 +317,9 @@
   color: var(--color-textSoft);
   font-size: var(--text-small);
 }
+.diff-summary > .btn {
+  margin-left: auto;
+}
 .diff-add {
   padding: 0;
   color: var(--color-text);
