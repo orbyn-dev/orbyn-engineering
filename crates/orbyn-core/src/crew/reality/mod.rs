@@ -25,6 +25,7 @@ use crate::store::crew_reality::{
 use crate::util::{new_id, now};
 
 pub use crate::store::crew_reality::evaluate;
+pub(crate) mod kernel;
 pub mod measured;
 #[cfg(test)]
 mod tests;
