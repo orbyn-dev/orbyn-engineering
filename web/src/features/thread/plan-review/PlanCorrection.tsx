@@ -59,6 +59,6 @@ export function PlanCorrection({ current, message, onClose, onReview }: {
       {(props) => <textarea {...props} rows={4} value={acceptance} autoComplete="off"
         onChange={(event) => setAcceptance(event.target.value)} />}
     </Field>
-    <p className="sp-note">This replaces the selected step’s acceptance check. Future Solo turns and Crew handoffs for this step can include it. Attachments are excluded.</p>
+    <p className="sp-note">Replaces the selected step’s acceptance check for future turns and Crew handoffs.</p>
   </Dialog>;
 }

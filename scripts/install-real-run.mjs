@@ -43,7 +43,7 @@ try {
   writeFileSync(join(build, "ui", "index.html"), "<!doctype html><title>orbyn-real-run</title>");
   mkdirSync(join(build, "library"), { recursive: true });
   writeFileSync(join(build, "library", "REVISION"), "real-run\n");
-  const archive = packCli({ target, binaries, build, out: join(root, "release") });
+  const archive = await packCli({ target, binaries, build, out: join(root, "release") });
   const server = createServer((request, response) => {
     requests.push(request.url);
     const file = join(dirname(archive), basename(request.url));

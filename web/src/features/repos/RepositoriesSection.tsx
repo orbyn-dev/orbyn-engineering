@@ -129,8 +129,7 @@ export function RepositoriesSection({ projectId, projectName, disabled = false }
   const common = { projectId, onClose: () => setOpen(null), onDone: done };
   return (
     <section className="setting-group repos" aria-label="Repositories">
-      <div className="set-bh"><b>Repositories <StatusPill tone="preview" label="Beta" /></b></div>
-      <p className="setting-line-desc">The folders of this project. A thread can work in one or several.</p>
+      <div className="set-bh"><b>Repositories</b></div>
       <ul className="repos-list">
         {shown ? shown.repositories.map((row) => (
           <Row key={row.id} row={row} disabled={disabled} menuOpen={menu?.key === row.id} onAction={(kind, target) => setOpen({ kind, repo: target })}

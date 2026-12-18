@@ -20,7 +20,7 @@ it("moves between sources by keyboard and keeps actions outside the tab list", a
   const personalTab = within(tabs).getByRole("tab", { name: /^Personal/ });
   expect(personalTab).toHaveFocus();
   expect(personalTab).toHaveAttribute("aria-selected", "true");
-  expect(screen.getByRole("tabpanel", { name: /^Personal/ })).toHaveTextContent("Only on this computer");
+  expect(screen.getByRole("tabpanel", { name: /^Personal/ })).toHaveTextContent("Workflows · 2");
   await user.keyboard("{Home}");
   expect(repo).toHaveFocus();
   expect(repo).toHaveAttribute("aria-selected", "true");

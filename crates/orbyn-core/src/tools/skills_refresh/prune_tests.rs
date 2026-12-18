@@ -248,3 +248,37 @@ async fn a_pruned_or_tampered_revision_is_refetched_and_revalidated_on_reuse() {
     );
     assert_eq!(store.current_revision().as_deref(), Some("rev-4"));
 }
+
+#[tokio::test]
+async fn corrupt_current_promotes_first_valid_recent_revision_on_open() {
+    let dir = TempDir::new();
+    let data = dir.path().join("data");
+    let store = SkillLibraryStore::open(&data);
+    for rev in ["rev-1", "rev-2", "rev-3", "rev-4", "rev-5"] {
+        publish(&store, &source_library(&dir, &format!("src-{rev}")), rev).await;
+    }
+    drop(store);
+    let cache = cache(&dir);
+    let tamper = |rev: &str| {
+        let p = cache.join(format!("{REVISIONS_DIR}/{rev}/skills/how/SKILL.md"));
+        let text = format!("{}\nTAMPERED\n", std::fs::read_to_string(&p).unwrap());
+        std::fs::write(&p, text).unwrap();
+    };
+    tamper("rev-5");
+    let reopened = SkillLibraryStore::open(&data);
+    assert!(reopened.current_revision().as_deref() == Some("rev-4") && reopened.generation() == 1);
+    assert_eq!(revisions(&dir), ["rev-2", "rev-3", "rev-4"]);
+    let raw = std::fs::read(cache.join(CURRENT_FILE)).unwrap();
+    let ptr: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert!(ptr["revision"] == "rev-4" && ptr["recent"] == serde_json::json!(["rev-3", "rev-2"]));
+    drop(reopened);
+    tamper("rev-4");
+    tamper("rev-3");
+    let second = SkillLibraryStore::open(&data);
+    assert!(second.current_revision().as_deref() == Some("rev-2") && revisions(&dir) == ["rev-2"]);
+    drop(second);
+    tamper("rev-2");
+    let fallback = SkillLibraryStore::open(&data);
+    assert!(fallback.current().is_none() && fallback.generation() == 0);
+    assert!(revisions(&dir).is_empty());
+}

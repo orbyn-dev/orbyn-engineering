@@ -29,7 +29,7 @@ impl Core {
         ) {
             tracing::warn!(%error, %thread_id, "could not settle archived direct messages");
         }
-        let active_children: Vec<String> = {
+        let (active_children, cleared): (Vec<String>, Vec<String>) = {
             let mut reg = self
                 .crew
                 .channel_runs
@@ -51,11 +51,21 @@ impl Core {
                     true
                 }
             });
-            reg.persistent_child
-                .retain(|(parent, _), _| parent != thread_id);
+            let mut persisted_children = Vec::new();
+            reg.persistent_child.retain(|(parent, _), child| {
+                if parent == thread_id {
+                    persisted_children.push(child.clone());
+                    false
+                } else {
+                    true
+                }
+            });
             reg.wake.clear_thread(thread_id);
-            children
+            let mut cleared = children.clone();
+            cleared.extend(persisted_children);
+            (children, cleared)
         };
+        self.invalidate_wake_baselines(thread_id, &cleared);
         for child_id in active_children {
             if let Ok(stale_queued) = self.store.list_queue(&child_id) {
                 for queued in stale_queued {
@@ -395,6 +405,10 @@ impl Core {
                 .collect();
             (removed, persistent)
         };
+
+        let mut cleared: Vec<String> = persistent_children.clone();
+        cleared.extend(stopped_runs.iter().map(|(child_id, _)| child_id.clone()));
+        self.invalidate_wake_baselines(thread_id, &cleared);
 
         let mut affected_projects: BTreeSet<String> = self
             .crew

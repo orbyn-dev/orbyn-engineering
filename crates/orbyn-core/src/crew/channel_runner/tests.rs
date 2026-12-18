@@ -1,5 +1,7 @@
+mod continuity_replay;
 mod delegation;
 mod drain_failures;
+mod execution_policy;
 mod goal_outcome;
 mod goals;
 mod handoff;
@@ -14,6 +16,8 @@ mod session_plan_sync;
 mod solo_mode;
 mod wake_batches;
 mod wake_ceiling;
+mod wake_observation;
+mod wake_observation_safety;
 mod wake_parent;
 mod wake_settlement;
 mod workflows;
@@ -131,6 +135,7 @@ pub(super) fn test_profile(project_id: &str, bot: CrewBotConfig) -> ProjectCrewP
         max_parallel_bots: 4,
         turn_budget: 20,
         chief_wake_ceiling: None,
+        execution_policy: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),

@@ -31,9 +31,15 @@ from a copy in a temp folder, and never edit `artifacts/` here. Match the design
 exactly, in Light, Dark and Dim, including copy and motion; take every value from the
 design source. A UI change cites the artifact version and frame ids it builds, or links
 the design pull request there, and a pull request that changes `web/` names its frames
-in the description's `Frames built:` line ([docs/match-kit.md](docs/match-kit.md)); the
-UI preview workflow posts screenshots of our own screens from it, and is disabled on
-GitHub at the moment. Anything not designed or not in the plan goes to the Orbyn
+in the description's `Frames built:` line ([docs/match-kit.md](docs/match-kit.md)); automatic
+UI previews are disabled. Follow the [PR template](.github/pull_request_template.md)
+even when supplying a custom body. For visible changes, tick the UI box and embed sanitized before and
+after screenshots of the running app in the description. Reopen the saved PR and
+verify both images render in each row before marking ready or merging. If capture
+or upload fails, keep the draft and report the blocker. Local paths, measurements
+and design links alone do not qualify.
+
+Anything not designed or not in the plan goes to the Orbyn
 Product UI/UX Designer before it is built; never invent it. Public files may link
 [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) and
 [orbyn-doc](https://github.com/orbyn-dev/orbyn-doc); never link any private internal plan.
@@ -78,8 +84,8 @@ never replace full verification.
   active branches at least daily and deliver ready green batches daily.
 - Each checkout and worktree builds into its own `target/`; never share one
   `CARGO_TARGET_DIR` ([why](CONTRIBUTING.md#keep-cargo-artifacts-private-to-each-worktree)).
-- Merge by merge commit, never squash, after running local checks (no status check is
-  required on `main`; full `CI` runs only on manual `workflow_dispatch`). Never weaken a
+- Merge by merge commit, never squash, after running local checks and the
+  UI screenshots check. Full `CI` runs only on manual `workflow_dispatch`. Never weaken a
   check or merge red ([protected main](CONTRIBUTING.md#protected-main)).
 - Commit `web/src/generated` in the same commit as every contract change.
 - No agent or tool attribution in commits, titles or branch names. AI use goes only

@@ -105,12 +105,12 @@ export interface UpdateRun {
 const PROGRESS_POLL_MS = 1000;
 /** Nothing to list yet, which the quiet notice explains; not a failure to show on every surface. */
 const LIBRARY_MISSING = "workspace_required";
-
-export const engineHasUpdate = (engine: UpdateStatus["engines"][number]) =>
-  engine.latest !== null && engine.latest !== engine.current;
+export const engineHasUpdate = (engine: UpdateStatus["engines"][number]) => engine.latest !== null && engine.latest !== engine.current;
+/** No update channel: unconfigured, an unsupported updates API, or the exact older-desktop copy (R31). */
+export const noUpdateChannel = (status: Pick<UpdateStatus, "app" | "error"> | null | undefined): boolean =>
+  status?.app.unconfigured === true || status?.app.blocked_reason === "This build has no update channel." || status?.error === "This build has no update channel.";
 export const appHasUpdate = (status: UpdateStatus) =>
-  !status.app.unconfigured && status.app.latest !== null && status.app.latest !== status.app.current;
-
+  !noUpdateChannel(status) && status.app.latest !== null && status.app.latest !== status.app.current;
 /** What Update all will run, in the server's order. */
 export function plannedSteps(status: UpdateStatus, engines: readonly EngineStatus[]): UpdateRunStep[] {
   const step = (target: string, label: string): UpdateRunStep => ({

@@ -216,6 +216,32 @@ export function workspaceStatus(list: Project[], configured = true): WorkspaceSt
 }
 
 
+/**
+ * Packaged build with no update channel (R31/R32): app 0.1.0, no release manifest, nothing to
+ * install, engines and library current. `legacy` reproduces the R31 shape before W10 exposed the
+ * flag: `unconfigured:false`, blocked_reason "Orbyn is up to date.", top-level error "This build
+ * has no update channel.". The UI treats both shapes as no-channel; neither means "up to date".
+ */
+export function noChannelUpdates({ legacy = false }: { legacy?: boolean } = {}): UpdateStatus {
+  const base = updateStatus(0);
+  return {
+    ...base,
+    checked_at: new Date(T0 - 60_000).toISOString(),
+    error: "This build has no update channel.",
+    engines: base.engines.map((engine) => ({
+      ...engine, current: null as unknown as string, latest: null, support: "unknown" as const, can_apply: false, blocked_reason: "This engine is up to date.",
+    })),
+    library: {
+      current: rev("3a806e8"), latest: null, behind: 0, ahead: 0, dirty: false, incoming: [], can_apply: false,
+      blocked_reason: "The library is up to date.",
+    },
+    app: {
+      current: "0.1.0", latest: null, notes: null, mode: "desktop", phase: "idle", release_id: null as unknown as string | undefined, operation: 0,
+      can_apply: false, blocked_reason: legacy ? "Orbyn is up to date." : "This build has no update channel.", unconfigured: !legacy,
+    },
+  };
+}
+
 export function updateStatus(behind: number): UpdateStatus {
   return {
     checked_at: new Date(T0 - 600_000).toISOString(),

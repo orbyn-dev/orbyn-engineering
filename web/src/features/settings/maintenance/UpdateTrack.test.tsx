@@ -196,4 +196,121 @@ describe("update-tracks-switch", () => {
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("dialog", { name: "Switch to Nightly?" })).toBeVisible();
   });
+  it("dims Stable and Nightly and blocks every switch when this build has no update channel", async () => {
+    await setApp({ unconfigured: true, blocked_reason: "This build has no update channel.", latest: null, can_apply: false, phase: "idle", available_tracks: ["stable", "beta", "nightly"], track: "nightly" }, "stable");
+    const user = userEvent.setup();
+    const { container } = render(<MaintenanceSection />);
+
+    const tracks = await screen.findByRole("radiogroup", { name: "Update track" });
+    expect(tracks).toHaveAttribute("data-update-track", "unavailable");
+    const stable = within(tracks).getByRole("radio", { name: /^Stable/ });
+    const nightly = within(tracks).getByRole("radio", { name: /Nightly/ });
+    expect(within(tracks).queryByRole("radio", { name: /Beta/ })).toBeNull();
+    // Stable stays the Current track, but both tracks are dimmed/disabled and no switch can start.
+    expect(stable).toBeChecked();
+    expect(stable).toHaveTextContent("Current");
+    expect(stable).toHaveAttribute("data-track", "stable");
+    expect(stable).toHaveAttribute("aria-disabled", "true");
+    expect(stable).toHaveClass("off");
+    expect(stable).toHaveAttribute("tabindex", "-1");
+    expect(nightly).not.toBeChecked();
+    expect(nightly).toHaveAttribute("data-track", "nightly");
+    expect(nightly).toHaveAttribute("aria-disabled", "true");
+    expect(nightly).toHaveClass("off");
+    expect(nightly).toHaveAttribute("tabindex", "-1");
+    expect(within(tracks).queryByText(/Planned/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Back to Stable" })).toBeNull();
+    expect(screen.queryByText(/Stable will be installed/)).toBeNull();
+
+    await user.click(nightly);
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(stable).toBeChecked();
+    expect(trackWrites()).toEqual([]);
+
+    const background = screen.getByRole("switch", { name: "Background checks" });
+    expect(background).toBeChecked();
+    expect(background).toBeDisabled();
+    expect(screen.queryByText(/with no update channel no check runs/)).toBeNull();
+    expect(auditA11y(container)).toEqual([]);
+  });
+
+
+it("s-x-maint-updates-unavailable: packaged no-channel builds (R32 unconfigured and R31 legacy error) render the no-channel state, never up to date", async () => {
+  for (const scenario of ["update-unavailable", "update-unavailable-legacy"] as const) {
+    mock.reset(scenario);
+    await useWorkspace.getState().refreshUpdates();
+    // The fixture covers both API shapes: R32 unconfigured:true + blocked_reason, and the R31
+    // packaged shape (unconfigured:false + blocked "Orbyn is up to date.") with the exact error.
+    expect(mock.updates.error).toBe("This build has no update channel.");
+    expect(mock.updates.app).toMatchObject({ current: "0.1.0", latest: null, can_apply: false, phase: "idle" });
+    expect(mock.updates.app.unconfigured).toBe(scenario === "update-unavailable");
+    expect(mock.updates.app.blocked_reason).toBe(scenario === "update-unavailable" ? "This build has no update channel." : "Orbyn is up to date.");
+    expect(mock.updates.engines.map((engine) => engine.latest)).toEqual([null, null]);
+    expect(mock.updates.library.behind).toBe(0);
+
+    const view = render(<MaintenanceSection />);
+    const group = (await screen.findByRole("heading", { name: "App updates" })).closest("section") as HTMLElement;
+    expect(group).toHaveAttribute("data-update-state", "unavailable");
+    expect(within(group).getAllByText("App updates")).toHaveLength(1);
+    expect(await within(group).findByText("This build has no update channel.")).toBeVisible();
+    expect(within(group).getByText("0.1.0 · not checked yet")).toBeVisible();
+    const check = within(group).getByRole("button", { name: "Check for updates" });
+    expect(check).toBeVisible();
+    expect(check).toBeDisabled();
+    expect(within(group).queryByText(/up to date/i)).toBeNull();
+    expect(within(group).queryByText(/Couldn.t check for updates/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(group).queryByRole("button", { name: /Download update|Restart to update/ })).toBeNull();
+
+    const tracks = within(group).getByRole("radiogroup", { name: "Update track" });
+    expect(tracks).toHaveAttribute("data-update-track", "unavailable");
+    const stable = within(tracks).getByRole("radio", { name: /^Stable/ });
+    const nightly = within(tracks).getByRole("radio", { name: /Nightly/ });
+    expect(stable).toHaveAttribute("data-track", "stable");
+    expect(stable).toBeChecked();
+    expect(stable).toHaveTextContent("Current");
+    expect(stable).toHaveAttribute("aria-disabled", "true");
+    expect(stable).toHaveClass("off");
+    expect(stable).toHaveAttribute("tabindex", "-1");
+    expect(nightly).toHaveAttribute("data-track", "nightly");
+    expect(nightly).not.toBeChecked();
+    expect(nightly).toHaveAttribute("aria-disabled", "true");
+    expect(nightly).toHaveClass("off");
+    expect(nightly).toHaveAttribute("tabindex", "-1");
+    expect(within(tracks).queryByRole("radio", { name: /Beta/ })).toBeNull();
+    expect(within(tracks).queryByText(/Planned/)).toBeNull();
+    expect(within(group).queryByRole("button", { name: "Back to Stable" })).toBeNull();
+    expect(within(group).queryByText(/Stable will be installed/)).toBeNull();
+
+    const background = screen.getByRole("switch", { name: "Background checks" });
+    expect(background).toBeChecked();
+    expect(background).toBeDisabled();
+    expect(screen.queryByText(/with no update channel no check runs/)).toBeNull();
+    view.unmount();
+  }
+});
+
+it("s-x-maint-updates-unavailable: stale release/phase/error fields never override the no-channel state", async () => {
+  mock.patchUpdates({ error: "This build has no update channel." });
+  await setApp({
+    unconfigured: true, latest: "0.2.0", notes: "## Stale release notes", can_apply: true, phase: "available",
+    release_id: "stale-release-1", blocked_reason: "This build has no update channel.",
+    update_error: "network", failed_phase: "downloading", failed_version: "0.43.0",
+  });
+  render(<MaintenanceSection />);
+  const group = (await screen.findByRole("heading", { name: "App updates" })).closest("section") as HTMLElement;
+  expect(group).toHaveAttribute("data-update-state", "unavailable");
+  expect(await within(group).findByText("This build has no update channel.")).toBeVisible();
+  expect(within(group).getByText("0.42.1 · not checked yet")).toBeVisible();
+  expect(within(group).getByRole("button", { name: "Check for updates" })).toBeDisabled();
+  expect(within(group).queryByText(/up to date/i)).toBeNull();
+  expect(within(group).queryByRole("button", { name: /Download update|Restart to update/ })).toBeNull();
+  expect(within(group).queryByText(/Stale release notes|Couldn.t download|Couldn.t install/)).toBeNull();
+  expect(screen.queryByText("network")).toBeNull();
+  const tracks = within(group).getByRole("radiogroup", { name: "Update track" });
+  expect(within(tracks).getByRole("radio", { name: /^Stable/ })).toHaveAttribute("aria-disabled", "true");
+  expect(within(tracks).getByRole("radio", { name: /Nightly/ })).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("switch", { name: "Background checks" })).toBeDisabled();
+});
 });

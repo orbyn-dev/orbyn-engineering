@@ -10,6 +10,9 @@ import { MaintenanceSection } from "../maintenance/Maintenance";
 import { setEngineHostApi } from "../../enginehost";
 
 const minutes = (count: number) => new Date(Date.now() - count * 60_000).toISOString();
+const openDiagnostics = async (user = userEvent.setup()) => {
+  await user.click(screen.getByRole("button", { name: "Diagnostics & processes" }));
+};
 let mock: MockApi;
 
 beforeEach(async () => {
@@ -27,6 +30,7 @@ afterEach(() => setEngineHostApi(null));
 it("leaves Recent problems as it was while the service reports no host crash", async () => {
   const user = userEvent.setup();
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   expect(await screen.findByText("1 in the last 24 hours")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Show" }));
   expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
@@ -37,6 +41,7 @@ it("adds a row for each host crash, and Show opens how it ended and its last wor
   setEngineHostApi(createEngineHostMock({ crashes: [crash] }));
   const user = userEvent.setup();
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   expect(await screen.findByText("2 in the last 24 hours")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Show" }));
   const table = screen.getByRole("table", { name: "Recent problems" });
@@ -61,6 +66,7 @@ it("copies the report with the open crash, last words included, and without it w
   const written: string[] = [];
   const user = userEvent.setup();
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { written.push(text); } } });
   await user.click(await screen.findByRole("button", { name: "Show" }));
   await user.click(screen.getByRole("button", { name: "Copy report" }));
@@ -74,6 +80,7 @@ it("copies the report with the open crash, last words included, and without it w
 
 it("lists the engine hosts under Processes, above the ordinary ones, and leaves Processes alone while none is reported", async () => {
   render(<MaintenanceSection />);
+  await openDiagnostics();
   expect(await screen.findByText("Nothing is running long.")).toBeVisible();
   setEngineHostApi(createEngineHostMock({ hosts: [{ id: "claude", name: "Claude Code", state: "running", since: minutes(184), host_version: "0.1.0", can_retry: false }] }));
   const list = await screen.findByRole("list", { name: "Processes" });
@@ -88,6 +95,7 @@ it("shows how it ended alone for a crash that left no words, a signal as Stopped
   setEngineHostApi(createEngineHostMock({ crashes: [killed, bare] }));
   const user = userEvent.setup();
   render(<MaintenanceSection />);
+  await openDiagnostics(user);
   await user.click(await screen.findByRole("button", { name: "Show" }));
   const table = screen.getByRole("table", { name: "Recent problems" });
   // One toggle: the host that carried neither a way it ended nor words has nothing to open.

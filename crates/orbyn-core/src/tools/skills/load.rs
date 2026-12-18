@@ -1,6 +1,7 @@
 //! Reading one allowed skill file: pinned MCP loads with delivery receipts, and the
 //! plain reads the bootstrap list and settings use.
 
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use orbyn_contracts::Thread;
@@ -11,6 +12,7 @@ use crate::tools::skills_index::SkillOrigin;
 use crate::tools::skills_pin::{
     RunSkills, ServedSkill, SkillUnavailable, SkillUnavailableReason, normalize_skill_file,
 };
+use crate::tools::skills_refresh::{MAX_REFERENCED_BYTES, MAX_SKILL_BYTES};
 use crate::util::canonicalize;
 
 use super::SkillService;
@@ -237,15 +239,12 @@ impl SkillService {
         if !path.starts_with(&folder) {
             return Err(fail(SkillUnavailableReason::NotPartOfPinnedRevision));
         }
-        if pinned.origin == SkillOrigin::Device && relative == "SKILL.md" {
-            let size = std::fs::metadata(&path)
-                .map_err(|_| fail(SkillUnavailableReason::Unreadable))?
-                .len();
-            if size > crate::tools::local_skills::MAX_SKILL_BYTES as u64 {
-                return Err(fail(SkillUnavailableReason::TooLarge));
-            }
-        }
-        let bytes = std::fs::read(&path).map_err(|_| fail(SkillUnavailableReason::Unreadable))?;
+        let limit = match (pinned.origin, relative.as_str()) {
+            (SkillOrigin::Device, "SKILL.md") => crate::tools::local_skills::MAX_SKILL_BYTES as u64,
+            (SkillOrigin::Library, "SKILL.md") => MAX_SKILL_BYTES,
+            _ => MAX_REFERENCED_BYTES,
+        };
+        let bytes = read_bounded_bytes(&path, limit).map_err(fail)?;
         if crate::util::sha256_hex(&bytes) != expected {
             // Record the new state for later assignments; this attempt still refuses
             // rather than switching to a different revision mid-attempt.
@@ -309,6 +308,39 @@ impl SkillService {
         if !path.starts_with(&root) {
             return Err(CoreError::NotFound("skill file".into()));
         }
-        Ok((crate::crew::skills::read_bounded(&path)?, "library"))
+        let limit = if relative == Path::new("SKILL.md") {
+            MAX_SKILL_BYTES
+        } else {
+            MAX_REFERENCED_BYTES
+        };
+        let bytes = read_bounded_bytes(&path, limit).map_err(|reason| {
+            let msg = match reason {
+                SkillUnavailableReason::TooLarge => format!("skill file exceeds {limit} bytes."),
+                _ => "skill file could not be read.".into(),
+            };
+            CoreError::Invalid(msg)
+        })?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| CoreError::Invalid("skill file is not valid UTF-8.".into()))?;
+        Ok((text, "library"))
     }
+}
+
+fn read_bounded_bytes(
+    path: &Path,
+    limit: u64,
+) -> std::result::Result<Vec<u8>, SkillUnavailableReason> {
+    let err = |_| SkillUnavailableReason::Unreadable;
+    if std::fs::metadata(path).map_err(err)?.len() > limit {
+        return Err(SkillUnavailableReason::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(err)?
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(err)?;
+    (bytes.len() as u64 <= limit)
+        .then_some(bytes)
+        .ok_or(SkillUnavailableReason::TooLarge)
 }

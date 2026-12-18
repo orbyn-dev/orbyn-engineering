@@ -21,3 +21,7 @@ crates/orbyn-contracts/bindings/** text eol=lf
 
 # Stylesheet contract tests read source bytes, including LF-delimited rules.
 *.css text eol=lf
+
+# Compressed consumer lockfiles are generated binaries; their decompressed sha256 is pinned
+# in scripts/deepseek-pin.json and checked by scripts/deepseek/consumer/lock.mjs.
+scripts/deepseek/locks/*.yaml.gz binary

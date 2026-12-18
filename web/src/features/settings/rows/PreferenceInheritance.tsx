@@ -27,11 +27,20 @@ export function preferenceSource(view: PreferenceView, mixed?: boolean, members?
   return view.source === "project" ? "Set for this project" : view.source === "global" ? "From this device" : view.source === "file" ? `From ${view.project_file?.path ?? "project file"}` : "Default";
 }
 
+/** Whether provenance UI should be shown for a scoped row; quiet when All projects has no mixed values or overrides. */
+export function hasActiveInheritance(
+  all: boolean,
+  mixed?: boolean,
+  overrides?: readonly ScopedPreferenceOverride[],
+): boolean {
+  return !all || Boolean(mixed) || (overrides?.length ?? 0) > 0;
+}
+
 /** A reference-style provenance popover, kept inside the owning modal's top layer. */
-export function PreferenceInheritance({ row, view, global, members, overrides, mixed, disabled, onResetOverrides, onOpenOverride, portal = false }: {
+export function PreferenceInheritance({ row, view, global, members, overrides, mixed, all = false, disabled, onResetOverrides, onOpenOverride, portal = false }: {
   row: PreferenceRow; view: PreferenceView; global: PreferenceView;
   members?: ScopedPreferenceMember[]; overrides?: ScopedPreferenceOverride[];
-  mixed?: boolean; disabled?: boolean;
+  mixed?: boolean; all?: boolean; disabled?: boolean;
   onResetOverrides?(ids: string[]): void;
   onOpenOverride?(id: string): void;
   /** Render the popup in the body, out of a query container that would re-anchor its fixed placement. */
@@ -95,6 +104,7 @@ export function PreferenceInheritance({ row, view, global, members, overrides, m
       </div> : null}
     </div>
   );
+  if (!hasActiveInheritance(all, mixed, overrides)) return null;
   return (
     <div>
       <div ref={trigger}>

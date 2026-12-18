@@ -22,6 +22,7 @@ describe("provider usage", () => {
     await screen.findByRole("table", { name: "Providers" });
     await user.click(await screen.findByRole("button", { name: "Codex" }));
     await user.click(await screen.findByRole("tab", { name: "Usage" }));
+    await user.click(await screen.findByText("Details", { selector: "summary" }));
 
     const table = await screen.findByRole("table", { name: "Usage readings" });
     const row = (label: string) => within(table).getByText(label, { selector: "b" }).closest("tr") as HTMLElement;
@@ -40,8 +41,6 @@ describe("provider usage", () => {
     expect(within(row("Billing source")).getAllByText("Unknown").length).toBeGreaterThan(0);
 
     expect(screen.getByText("2 of 2 readings")).toBeVisible();
-    expect(screen.getByText("Four separate readings")).toBeVisible();
-    expect(screen.getByText("Unknown, estimated and unavailable")).toBeVisible();
     expect(screen.getByText("Billing mode")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open full Usage" })).toHaveAttribute("href", "#/usage");
 
@@ -59,13 +58,15 @@ describe("provider usage", () => {
     await screen.findByRole("table", { name: "Providers" });
     await user.click(await screen.findByRole("button", { name: "Custom adapter" }));
     await user.click(await screen.findByRole("tab", { name: "Usage" }));
+    await user.click(await screen.findByText("Details", { selector: "summary" }));
     const table = await screen.findByRole("table", { name: "Usage readings" });
     const row = (label: string) => within(table).getByText(label, { selector: "b" }).closest("tr") as HTMLElement;
     await waitFor(() => expect(within(row("Session totals")).getAllByText("Unavailable").length).toBeGreaterThan(0));
     expect(within(row("Limits")).getByText(/Unavailable — /)).toBeVisible();
     expect(within(row("Account cost")).getAllByText("Unavailable").length).toBeGreaterThan(0);
-    // No cost or usage claims are made for an adapter whose billing mode is unknown with no evidence.
-    expect(screen.getAllByText("No cost or usage claims").length).toBeGreaterThan(0);
+    // A provider with no usage route or billing evidence shows a single calm muted line instead of a spec callout.
+    expect(screen.getByText("Usage reporting isn’t available for this provider.")).toBeVisible();
+    expect(screen.queryByText("No cost or usage claims")).toBeNull();
   });
 
   it("provider-usage: a provider-reported charge replaces the rate-card estimate; billing source stays separate and unknown when the matrix does not declare it", async () => {
@@ -76,6 +77,7 @@ describe("provider usage", () => {
     await screen.findByRole("table", { name: "Providers" });
     await user.click(await screen.findByRole("button", { name: "Codex" }));
     await user.click(await screen.findByRole("tab", { name: "Usage" }));
+    await user.click(await screen.findByText("Details", { selector: "summary" }));
     const table = await screen.findByRole("table", { name: "Usage readings" });
     const row = (label: string) => within(table).getByText(label, { selector: "b" }).closest("tr") as HTMLElement;
     // The service reported a charge: it replaces the estimate in the figure and keeps both evidences named.

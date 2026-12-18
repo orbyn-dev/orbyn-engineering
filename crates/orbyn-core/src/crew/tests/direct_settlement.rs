@@ -43,6 +43,7 @@ fn save_profile(w: &World, project: &str, max_parallel_bots: u32) {
         max_parallel_bots,
         turn_budget: 20,
         chief_wake_ceiling: None,
+        execution_policy: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),
