@@ -328,6 +328,53 @@ describe("ComputerControlBar", () => {
     });
   });
 
+  it("ignores a stale config read that resolves after an in-flight pause settles", async () => {
+    type Config = Awaited<ReturnType<typeof api.computerConfig>>;
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    };
+    const enabled: Config = { enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true };
+    const disabled: Config = { enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true };
+    const staleFetch = deferred<Config>();
+    const pauseWrite = deferred<Config>();
+    vi.spyOn(api, "computerConfig")
+      .mockResolvedValueOnce(enabled)
+      .mockImplementationOnce(() => staleFetch.promise);
+    vi.spyOn(api, "updateComputerConfig").mockImplementationOnce(() => pauseWrite.promise);
+    render(<ComputerControlBar />);
+    await act(async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(useComputerControlStore.getState().config.enabled).toBe(true);
+
+    let pausing!: Promise<void>;
+    await act(async () => {
+      pausing = useComputerControlStore.getState().pause("Paused by user");
+      await Promise.resolve();
+      // A config/plugin update starts a GET while the pause write is in flight; it reads the old
+      // enabled config and resolves only after the pause has settled.
+      window.dispatchEvent(new CustomEvent("orbyn:plugins-updated"));
+      await Promise.resolve();
+      pauseWrite.resolve(disabled);
+      await pausing;
+      staleFetch.resolve(enabled);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(useComputerControlStore.getState()).toMatchObject({
+      pausedByHuman: true,
+      resumeMode: "controlled",
+      config: { enabled: false, mode: "off" },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Paused — you took control");
+    expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
+  });
+
   it("unregisters callbacks synchronously if unmounted before listen resolves and handles Escape×2 only while active", async () => {
     const unregisterCallback = vi.fn();
     let resolveListen!: (id: number) => void;

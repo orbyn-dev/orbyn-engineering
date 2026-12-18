@@ -287,8 +287,31 @@ async fn off_exposes_zero_computer_tools_and_rejects_calls() {
     );
 }
 
+#[test]
+fn desktop_schema_documents_the_clipboard_restore_tradeoff() {
+    let cfg = ComputerUseConfig {
+        enabled: true,
+        mode: ComputerMode::Controlled,
+        ..Default::default()
+    };
+    let specs = computer_tool_specs(&cfg);
+    let desktop = specs
+        .iter()
+        .find(|spec| spec["name"] == "computer_desktop")
+        .expect("computer_desktop spec");
+    let description = desktop["description"].as_str().unwrap_or_default();
+    assert!(description.contains("restore_clipboard"));
+    assert!(description.to_lowercase().contains("rich"));
+    let restore = &desktop["inputSchema"]["properties"]["restore_clipboard"];
+    assert_eq!(restore["type"], "boolean");
+    let help = restore["description"].as_str().unwrap_or_default();
+    assert!(help.contains("Defaults to true"));
+    assert!(help.contains("false"));
+    assert!(help.to_lowercase().contains("html"));
+}
+
 #[tokio::test]
-async fn guide_only_allows_observe_reports_unavailable_overlay_and_blocks_mutating_tools() {
+async fn guide_only_allows_observe_hides_unavailable_overlay_tools_and_blocks_mutating_tools() {
     let w = world();
     set_mode(&w, ComputerMode::GuideOnly);
 
@@ -297,9 +320,6 @@ async fn guide_only_allows_observe_reports_unavailable_overlay_and_blocks_mutati
         vec![
             "computer_list_apps",
             "computer_observe_window",
-            "computer_annotate",
-            "computer_clear_overlay",
-            "computer_stop",
             "computer_browser_text",
             "computer_browser_screenshot",
         ]
@@ -368,19 +388,29 @@ async fn guide_only_allows_observe_reports_unavailable_overlay_and_blocks_mutati
             .is_some()
     );
 
-    for cmd in [
-        json!({ "kind": "mark", "rect": { "x": 10.0, "y": 20.0, "width": 100.0, "height": 40.0 }, "label": "Click" }),
-        json!({ "kind": "arrow", "from": { "x": 5.0, "y": 5.0 }, "to": { "x": 50.0, "y": 50.0 } }),
-        json!({ "kind": "landmarks", "items": [{ "id": 1, "rect": { "x": 10.0, "y": 20.0, "width": 100.0, "height": 40.0 }, "label": "Submit" }] }),
+    // Overlay tools are hidden from tools/list and refuse calls before any approval prompt.
+    for (tool, args) in [
+        (
+            "computer_annotate",
+            json!({ "command": { "kind": "clear" } }),
+        ),
+        ("computer_clear_overlay", json!({})),
+        ("computer_stop", json!({})),
     ] {
-        let res = call_tool(&w, "computer_annotate", json!({ "command": cmd })).await;
-        assert_eq!(res["result"]["isError"], true, "{res}");
+        let res = call_tool(&w, tool, args).await;
+        assert_eq!(res["error"]["code"], METHOD_NOT_FOUND, "{tool}: {res}");
+        assert!(
+            res["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("unavailable"),
+            "{tool}: {res}"
+        );
     }
-
-    for tool in ["computer_stop", "computer_clear_overlay"] {
-        let res = call_tool(&w, tool, json!({})).await;
-        assert_eq!(res["result"]["isError"], true, "{res}");
-    }
+    assert!(
+        w.store.pending_for_thread(&w.thread_id).unwrap().is_empty(),
+        "hidden overlay tools must not request approval"
+    );
 }
 
 #[tokio::test]
@@ -393,9 +423,6 @@ async fn controlled_enforces_consent_blocks_protected_and_executes_native_action
         vec![
             "computer_list_apps",
             "computer_observe_window",
-            "computer_annotate",
-            "computer_clear_overlay",
-            "computer_stop",
             "computer_browser_text",
             "computer_browser_screenshot",
             "computer_ax_action",

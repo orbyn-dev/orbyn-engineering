@@ -31,6 +31,8 @@ use super::apps::hwnd_from_u64;
 use super::uia;
 
 const PASTE_POLL_INTERVAL_MS: u64 = 25;
+const FOREGROUND_WAIT_TIMEOUT_MS: u64 = 1_000;
+const FOREGROUND_POLL_INTERVAL_MS: u64 = 10;
 
 const ABS_VIRTUAL: MOUSE_EVENT_FLAGS = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
 
@@ -127,7 +129,7 @@ pub(crate) fn perform_key(window: &NativeWindow, action: &KeyAction) -> Result<(
             for &m in mod_vks.iter().rev() {
                 inputs.push(vk_input(m, KEYEVENTF_KEYUP));
             }
-            send_to_foreground(window, &inputs)
+            send_key_inputs(window, action, &inputs)
         }
         KeyAction::Down { key, modifiers } => {
             let vk = key_name_to_vk(key)?;
@@ -136,7 +138,7 @@ pub(crate) fn perform_key(window: &NativeWindow, action: &KeyAction) -> Result<(
                 inputs.push(vk_input(modifier_to_vk(m), 0));
             }
             inputs.push(vk_input(vk, 0));
-            send_to_foreground(window, &inputs)
+            send_key_inputs(window, action, &inputs)
         }
         KeyAction::Up { key, modifiers } => {
             let vk = key_name_to_vk(key)?;
@@ -145,7 +147,7 @@ pub(crate) fn perform_key(window: &NativeWindow, action: &KeyAction) -> Result<(
             for &m in modifiers.iter().rev() {
                 inputs.push(vk_input(modifier_to_vk(m), KEYEVENTF_KEYUP));
             }
-            send_to_foreground(window, &inputs)
+            send_key_inputs(window, action, &inputs)
         }
         KeyAction::TypeText { text } => {
             if text.is_empty() {
@@ -157,8 +159,26 @@ pub(crate) fn perform_key(window: &NativeWindow, action: &KeyAction) -> Result<(
                 inputs.push(unicode_input(unit, KEYEVENTF_UNICODE));
                 inputs.push(unicode_input(unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
             }
-            send_to_foreground(window, &inputs)
+            send_key_inputs(window, action, &inputs)
         }
+    }
+}
+
+/// Releases must not be blocked by a focus change: the key-down may already have reached the
+/// target, and refusing its key-up would leave a modifier or key held on the desktop.
+fn action_requires_foreground(action: &KeyAction) -> bool {
+    !matches!(action, KeyAction::Up { .. })
+}
+
+fn send_key_inputs(
+    window: &NativeWindow,
+    action: &KeyAction,
+    inputs: &[INPUT],
+) -> Result<(), ComputerError> {
+    if action_requires_foreground(action) {
+        send_to_foreground(window, inputs)
+    } else {
+        send_inputs(inputs)
     }
 }
 
@@ -172,31 +192,55 @@ pub(crate) fn activate_window(window: &NativeWindow) -> Result<(), ComputerError
         }
     }
     // SAFETY: `hwnd` is a validated live window handle.
-    let activated = unsafe { SetForegroundWindow(hwnd) } != 0;
-    check_foreground(hwnd, activated)
-}
-
-fn check_foreground(
-    hwnd: windows_sys::Win32::Foundation::HWND,
-    activated: bool,
-) -> Result<(), ComputerError> {
-    // SAFETY: GetForegroundWindow takes no arguments and returns a borrowed handle.
-    let current = unsafe { GetForegroundWindow() };
-    verify_focus(activated, current == hwnd)
-}
-
-fn verify_focus(activated: bool, target_is_foreground: bool) -> Result<(), ComputerError> {
-    if activated && target_is_foreground {
+    let _ = unsafe { SetForegroundWindow(hwnd) };
+    // `SetForegroundWindow` can return before a cross-thread-group window finishes becoming
+    // foreground; wait boundedly instead of failing on a stale `GetForegroundWindow`.
+    if wait_for_foreground(hwnd, Duration::from_millis(FOREGROUND_WAIT_TIMEOUT_MS)) {
         Ok(())
     } else {
-        Err(ComputerError::PlatformError(
-            "The selected window does not have keyboard focus.".into(),
-        ))
+        Err(focus_error())
+    }
+}
+
+fn focus_error() -> ComputerError {
+    ComputerError::PlatformError("The selected window does not have keyboard focus.".into())
+}
+
+fn wait_for_foreground(hwnd: windows_sys::Win32::Foundation::HWND, timeout: Duration) -> bool {
+    wait_until_foreground(hwnd, || unsafe { GetForegroundWindow() }, timeout)
+}
+
+fn wait_until_foreground(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    mut current: impl FnMut() -> windows_sys::Win32::Foundation::HWND,
+    timeout: Duration,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if current() == hwnd {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::sleep(
+            (deadline - now).min(Duration::from_millis(FOREGROUND_POLL_INTERVAL_MS)),
+        );
+    }
+}
+
+fn check_foreground(hwnd: windows_sys::Win32::Foundation::HWND) -> Result<(), ComputerError> {
+    // SAFETY: GetForegroundWindow takes no arguments and returns a borrowed handle.
+    if unsafe { GetForegroundWindow() } == hwnd {
+        Ok(())
+    } else {
+        Err(focus_error())
     }
 }
 
 fn send_to_foreground(window: &NativeWindow, inputs: &[INPUT]) -> Result<(), ComputerError> {
-    check_foreground(hwnd_from_u64(window.id)?, true)?;
+    check_foreground(hwnd_from_u64(window.id)?)?;
     send_inputs(inputs)
 }
 
@@ -207,9 +251,11 @@ pub(crate) fn safe_paste(
 ) -> Result<PasteResult, ComputerError> {
     activate_window(window)?;
 
+    // `activate_window` waited for the real foreground window, so this UIA read and the
+    // clipboard/paste focus checks no longer observe the previous window.
     let before_value = uia::focused_element_value();
     let mut clipboard = clipboard::PasteClipboard::write(text, options.restore_clipboard, || {
-        check_foreground(hwnd_from_u64(window.id)?, true)
+        check_foreground(hwnd_from_u64(window.id)?)
     })?;
     send_to_foreground(
         window,
@@ -237,18 +283,31 @@ pub(crate) fn safe_paste(
         std::thread::sleep(remaining.min(Duration::from_millis(PASTE_POLL_INTERVAL_MS)));
     }
 
-    let restored = clipboard.restore()?;
+    let restored = restore_after_paste(|| clipboard.restore());
+    Ok(finish_paste(
+        consumed,
+        restored,
+        options.paste_read_timeout_ms,
+    ))
+}
 
+/// A restore failure after Ctrl+V was delivered must not turn the paste into an error: the text
+/// may already be consumed and a retry would paste twice. Report `restored: false` instead.
+fn restore_after_paste(restore: impl FnOnce() -> Result<bool, ComputerError>) -> bool {
+    restore().unwrap_or(false)
+}
+
+fn finish_paste(consumed: bool, restored: bool, paste_read_timeout_ms: u64) -> PasteResult {
     if consumed {
-        Ok(PasteResult::Consumed { restored })
+        PasteResult::Consumed { restored }
     } else {
-        Ok(PasteResult::PasteNotConsumed {
+        PasteResult::PasteNotConsumed {
             restored,
             reason: format!(
                 "focused UIA element value did not change within {}ms after Ctrl+V",
-                options.paste_read_timeout_ms
+                paste_read_timeout_ms
             ),
-        })
+        }
     }
 }
 
@@ -429,10 +488,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keyboard_input_requires_both_activation_and_current_focus() {
-        assert!(verify_focus(false, false).is_err());
-        assert!(verify_focus(false, true).is_err());
-        assert!(verify_focus(true, false).is_err());
-        assert!(verify_focus(true, true).is_ok());
+    fn foreground_wait_tolerates_a_delayed_activation() {
+        let target: windows_sys::Win32::Foundation::HWND = 1usize as _;
+        let other: windows_sys::Win32::Foundation::HWND = std::ptr::null_mut();
+        let mut polls = 0;
+        assert!(wait_until_foreground(
+            target,
+            || {
+                polls += 1;
+                if polls < 3 { other } else { target }
+            },
+            Duration::from_millis(250),
+        ));
+        assert_eq!(polls, 3);
+        assert!(!wait_until_foreground(
+            target,
+            || other,
+            Duration::from_millis(10),
+        ));
+    }
+
+    #[test]
+    fn key_up_releases_without_waiting_for_focus() {
+        assert!(!action_requires_foreground(&KeyAction::Up {
+            key: "shift".into(),
+            modifiers: Vec::new(),
+        }));
+        assert!(action_requires_foreground(&KeyAction::Press {
+            key: "a".into(),
+            modifiers: Vec::new(),
+        }));
+        assert!(action_requires_foreground(&KeyAction::Down {
+            key: "a".into(),
+            modifiers: Vec::new(),
+        }));
+        assert!(action_requires_foreground(&KeyAction::TypeText {
+            text: "a".into(),
+        }));
+    }
+
+    #[test]
+    fn restore_failure_keeps_a_consumed_paste_successful_and_unrestored() {
+        let restored =
+            restore_after_paste(|| Err(ComputerError::ClipboardError("clipboard busy".into())));
+        assert!(!restored);
+        assert_eq!(
+            finish_paste(true, restored, 250),
+            PasteResult::Consumed { restored: false }
+        );
+        assert_eq!(
+            finish_paste(false, restored, 250),
+            PasteResult::PasteNotConsumed {
+                restored: false,
+                reason: "focused UIA element value did not change within 250ms after Ctrl+V".into(),
+            }
+        );
+        assert_eq!(
+            finish_paste(true, restore_after_paste(|| Ok(true)), 250),
+            PasteResult::Consumed { restored: true }
+        );
+        assert_eq!(
+            finish_paste(true, restore_after_paste(|| Ok(false)), 250),
+            PasteResult::Consumed { restored: false }
+        );
     }
 }

@@ -17,6 +17,7 @@ mod policy_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use orbyn_computer::DesktopDriver;
@@ -24,7 +25,7 @@ use orbyn_contracts::{
     ActionKind, ComputerAction, ComputerResult, ComputerStatus, ComputerUseConfig,
 };
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::{ApprovalGate, RunScope, Verdict};
@@ -101,6 +102,23 @@ pub struct ComputerGateway {
     store: Arc<Store>,
     gate: Arc<ApprovalGate>,
     backend: Arc<dyn ComputerBackend>,
+    /// Actions that have passed their final gate and may still dispatch input.
+    in_flight: AtomicUsize,
+    /// Wakes waiters when `in_flight` reaches zero.
+    idle: Notify,
+}
+
+/// Keeps an action counted until its dispatch and result audit finish.
+struct InFlightGuard<'a> {
+    gateway: &'a ComputerGateway,
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        if self.gateway.in_flight.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.gateway.idle.notify_waiters();
+        }
+    }
 }
 
 /// Who is acting. A run can wait for a person; a direct call cannot.
@@ -119,6 +137,8 @@ impl ComputerGateway {
             store,
             gate,
             backend,
+            in_flight: AtomicUsize::new(0),
+            idle: Notify::new(),
         }
     }
 
@@ -134,6 +154,27 @@ impl ComputerGateway {
         self.backend.shutdown().await;
     }
 
+    /// Counts an action before its final gate check so a disabling config write can wait for
+    /// every dispatch that could still inject input to finish before confirming a pause.
+    fn begin_action(&self) -> InFlightGuard<'_> {
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        InFlightGuard { gateway: self }
+    }
+
+    /// Waits until no action that already passed its final gate can still be dispatching.
+    /// Call this after persisting a disabled config, before reporting a pause as confirmed.
+    pub async fn wait_for_idle(&self) {
+        loop {
+            let notified = self.idle.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.in_flight.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            notified.await;
+        }
+    }
+
     pub async fn act(&self, caller: Caller<'_>, action: ComputerAction) -> Result<ComputerResult> {
         let resolved = self.backend.resolve(&action).await?;
         let resolved_target = self.backend.resolve_target(&action).await?;
@@ -147,11 +188,15 @@ impl ComputerGateway {
         let redacted_target = policy::redact_target(&action.action, &resolved.target);
         let redacted_args = policy::redact_args(&action.action, &action.args);
         let ask = policy::build_ask(&action, &resolved, &redacted_target, &redacted_args);
-        let (thread_id, run_id, actor, gate_decision) = match &caller {
+        let (thread_id, run_id, actor, gate_decision, _in_flight) = match &caller {
             Caller::Run(scope) => {
                 if let Verdict::Deny(reason) = self.gate.request(scope, ask).await {
                     return Err(CoreError::PolicyDenied(reason));
                 }
+                // Register before the final gate check: pause writes disabled config first
+                // and then waits for in-flight actions, so an action that passes this check
+                // either finishes before pause confirms or sees the disabled config here.
+                let in_flight = self.begin_action();
                 let gate_decision = policy::check_computer_gate(
                     &self.store,
                     &caller,
@@ -168,11 +213,26 @@ impl ComputerGateway {
                     Some(scope.run_id.clone()),
                     format!("engine:{}", scope.engine),
                     gate_decision,
+                    in_flight,
                 )
             }
             Caller::Direct { thread_id, actor } => {
                 policy::check_direct(&self.store, thread_id, actor, &ask)?;
-                ((*thread_id).to_owned(), None, (*actor).to_owned(), initial)
+                let in_flight = self.begin_action();
+                let gate_decision = policy::check_computer_gate(
+                    &self.store,
+                    &caller,
+                    &action,
+                    &resolved,
+                    resolved_target.as_ref(),
+                )?;
+                (
+                    (*thread_id).to_owned(),
+                    None,
+                    (*actor).to_owned(),
+                    gate_decision,
+                    in_flight,
+                )
             }
         };
         if let Some(ref id) = gate_decision.consume_allow_once

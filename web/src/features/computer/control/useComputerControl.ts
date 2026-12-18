@@ -190,6 +190,8 @@ async function disableControl(config: ComputerUseConfig): Promise<ComputerUseCon
   return saved;
 }
 
+// Bumped by local state changes and again when a control write settles, so a config GET
+// started during a pause/resume/stop cannot apply its stale reply over the settled state.
 let mutationSeq = 0;
 // A physical takeover can arrive while the resume request is in flight.
 // Serialize disabling writes behind it, with an abort taking precedence.
@@ -331,6 +333,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
     } catch (failure) {
       set({ error: toFailure(failure).message, visible: true });
     } finally {
+      mutationSeq += 1;
       await finishControlChange();
     }
   },
@@ -378,6 +381,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       }
       set({ error: toFailure(failure).message });
     } finally {
+      mutationSeq += 1;
       await finishControlChange();
     }
   },
@@ -408,6 +412,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
     } catch (failure) {
       set({ error: toFailure(failure).message, visible: true });
     } finally {
+      mutationSeq += 1;
       await finishControlChange(true);
     }
   },
@@ -453,7 +458,13 @@ export function useComputerControl(options: UseComputerControlOptions = {}): Com
       void api
         .computerConfig()
         .then((cfg) => {
-          if (cancelled || seqAtStart !== mutationSeq) return;
+          if (
+            cancelled ||
+            seqAtStart !== mutationSeq ||
+            useComputerControlStore.getState().busy
+          ) {
+            return;
+          }
           const current = useComputerControlStore.getState();
           if (!fromUpdateEvent) {
             const alreadyActiveLocally =
