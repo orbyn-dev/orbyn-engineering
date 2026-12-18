@@ -24,6 +24,7 @@ mod wake_observation;
 mod wake_observation_safety;
 mod wake_parent;
 mod wake_settlement;
+mod worker_brief;
 mod workflows;
 
 use std::sync::Arc;

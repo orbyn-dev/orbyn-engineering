@@ -21,6 +21,8 @@ use super::ActiveChannelBotRun;
 
 mod facts;
 mod sections;
+#[cfg(test)]
+mod tests;
 
 use facts::{changes_section, evidence_gaps_section, next_action_section, shared_facts_section};
 use sections::{dependency_sections, last_result_section};
