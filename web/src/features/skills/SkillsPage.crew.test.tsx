@@ -163,15 +163,11 @@ it("lists a skill approved from lessons under Added from lessons, as Personal", 
   expect(screen.getByRole("heading", { name: /^Built in/ })).toBeInTheDocument();
 });
 
-it("says where an approved skill will be listed while none is, and draws no Added heading", async () => {
+it("draws no Added heading or empty note when no skills are proposed or added", async () => {
   answers.proposals = { status: 200, body: { proposals: [] } };
   render(<SkillsPage />);
   expect(await screen.findByRole("heading", { name: /^Built in/ })).toBeInTheDocument();
-  expect(
-    screen.getByText(
-      "Nothing added from lessons yet. A skill you approve from a Crew proposal is listed here, above Built in, as Personal.",
-    ),
-  ).toBeInTheDocument();
+  expect(screen.queryByText(/Nothing added from lessons yet\./)).toBeNull();
   expect(screen.queryByRole("heading", { name: /^Added from lessons/ })).toBeNull();
   expect(screen.getByText("3 built in")).toBeInTheDocument();
 });
@@ -302,7 +298,7 @@ it("lists no added skill when the proposal carries none", async () => {
   render(<SkillsPage />);
   expect(await screen.findByRole("heading", { name: /^Built in/ })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: /^Added from lessons/ })).toBeNull();
-  expect(screen.getByText(/Nothing added from lessons yet\./)).toBeInTheDocument();
+  expect(screen.queryByText(/Nothing added from lessons yet\./)).toBeNull();
 });
 
 it("draws no added-skill line while a proposal waits", async () => {

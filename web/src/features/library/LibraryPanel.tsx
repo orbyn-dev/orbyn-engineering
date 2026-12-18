@@ -89,7 +89,6 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
   pick: Pick | null; setPick(pick: Pick | null): void; open: Open | null; setOpen(open: Open | null): void; notice: string; setNotice(text: string): void;
 }) {
   const id = useId();
-  const projectName = useWorkspace((state) => state.projects.data?.find((project) => project.id === projectId)?.name);
   const repoRead = useSuggestions(projectId);
   const suggestions: Suggestions = repoRead.data ?? { workflows: [], prompts: [], env_sets: [], problems: [] };
   const copying = useRef(false);
@@ -121,7 +120,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
     try {
       await libraryApi().copySuggestion(projectId, entry.file, entry.index);
       setTab("personal");
-      setNotice("Copied to Personal. It is on this computer only; nothing was written to the repository.");
+      setNotice("Copied to Personal.");
       reload();
     } catch (failure) {
       const known = failure instanceof ApiFailure ? new Map([["name_taken", "Personal already has an item with that name. Rename or delete it first."], ["library_limit", "The library is full for this kind. Delete one to add another."], ["folder_untrusted", "This folder is not trusted yet."]]).get(failure.code) : undefined;
@@ -171,7 +170,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
     try {
       const document = await libraryApi().exportLibrary();
       saveBlob(exportFileName(document.exported_at), new Blob([JSON.stringify(document, null, 2)], { type: "application/json" }));
-      setNotice("Exported library to JSON (env sets include key names only, never values).");
+      setNotice("Library exported.");
     } catch (failure) {
       const older = failure instanceof ApiFailure && (failure.status === 404 || failure.code === "not_found");
       setNotice(older ? "This service has no library export. Update Orbyn, then try again." : `Couldn’t export the library. ${failure instanceof ApiFailure ? plain(failure.message, 160) : "Something went wrong."}`);
@@ -284,7 +283,6 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
       </div>
       {needle ? <p className="lib-count" role="status">{shownTotal} of {total} items match “{plain(query.trim(), 40)}” <button type="button" className="lib-link" onClick={() => setQuery("")}>Clear search</button></p> : null}
       <div id={id} className="lib-scope" role="tabpanel" aria-labelledby={`${id}-${tab}`}>
-      <p className="lib-note">{tab === "repo" ? <>{projectName ? `${projectName} · ` : ""}Read from <code>.orbyn/</code> in this project’s committed files · read-only, shared through Git</> : <>Only on this computer · not in the repo</>}</p>
       {notice ? <p className="lib-notice" role="status">{notice}</p> : null}
       {tab === "repo" && repoRead.untrusted ? <p className="field-hint" role="note">This folder is not trusted yet, so its files are not read. Trust it first.</p> : null}
       {tab === "repo" && repoRead.error ? <p className="field-error" role="alert">Couldn’t read the repository’s files. {plain(repoRead.error.message, 160)}</p> : null}

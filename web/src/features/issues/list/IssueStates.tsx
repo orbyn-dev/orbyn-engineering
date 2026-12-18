@@ -25,8 +25,7 @@ export const NotReported = () => (
 
 export const NoIssues = ({ where, state }: { where: string; state: "open" | "closed" | "all" }) => (
   <Block icon={<CircleDot size={16} aria-hidden />} title={state === "all" ? "No issues" : `No ${state} issues`}>
-    <span>{state === "all" ? `Issues from ${where} show up here.` : `${state === "open" ? "Open" : "Closed"} issues from ${where} show up here.`}</span>{" "}
-    <span>Issues are created in the tracker itself.</span>
+    <span>{state === "all" ? `Issues from ${where} show up here.` : `${state === "open" ? "Open" : "Closed"} issues from ${where} show up here.`}</span>
   </Block>
 );
 
@@ -41,7 +40,7 @@ export const Unreachable = ({ who, onRetry, onCopy }: { who: string; onRetry(): 
       </>
     }
   >
-    {who === "the tracker" ? "The tracker" : who} did not answer. Your issues are not changed. Orbyn tries again when you press Retry.
+    {who === "the tracker" ? "The tracker" : who} didn’t respond.
   </Block>
 );
 
@@ -97,7 +96,7 @@ export function FailedTrackers({ failed, onRetry, onCopy }: { failed: IssueList[
       }
     >
       {one ? (
-        <>{one.message} Your issues are not changed.</>
+        <>{one.message}</>
       ) : (
         <>
           {failed.map(({ tracker, message }, at) => (
@@ -106,8 +105,6 @@ export function FailedTrackers({ failed, onRetry, onCopy }: { failed: IssueList[
               {at < failed.length - 1 ? <br /> : null}
             </span>
           ))}
-          <br />
-          Your issues are not changed.
         </>
       )}
     </Block>
