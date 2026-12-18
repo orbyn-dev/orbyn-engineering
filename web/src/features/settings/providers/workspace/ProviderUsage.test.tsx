@@ -64,8 +64,9 @@ describe("provider usage", () => {
     await waitFor(() => expect(within(row("Session totals")).getAllByText("Unavailable").length).toBeGreaterThan(0));
     expect(within(row("Limits")).getByText(/Unavailable — /)).toBeVisible();
     expect(within(row("Account cost")).getAllByText("Unavailable").length).toBeGreaterThan(0);
-    // No cost or usage claims are made for an adapter whose billing mode is unknown with no evidence.
-    expect(screen.getAllByText("No cost or usage claims").length).toBeGreaterThan(0);
+    // A provider with no usage route or billing evidence shows a single calm muted line instead of a spec callout.
+    expect(screen.getByText("Usage reporting isn’t available for this provider.")).toBeVisible();
+    expect(screen.queryByText("No cost or usage claims")).toBeNull();
   });
 
   it("provider-usage: a provider-reported charge replaces the rate-card estimate; billing source stays separate and unknown when the matrix does not declare it", async () => {
