@@ -1,5 +1,7 @@
 //! Compiled driver-factory registry seam and `ORBYN_KERNEL_DRIVERS` rollback control.
 
+pub mod codex;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -134,6 +136,16 @@ pub struct DriverFactoryRegistry {
 impl DriverFactoryRegistry {
     pub fn empty(selector: KernelDriverSelector) -> Self {
         DriverFactoryBuilder::new().build(selector)
+    }
+
+    /// Default compiled driver registry shipped with Orbyn Core.
+    /// Keeps `Legacy` selector zero-cost by never invoking factory builders while inactive.
+    pub fn shipped(selector: KernelDriverSelector) -> Self {
+        let mut builder = DriverFactoryBuilder::new();
+        if let Err(err) = codex::register(&mut builder) {
+            tracing::error!(%err, "failed to register shipped Codex driver factory");
+        }
+        builder.build(selector)
     }
 
     pub(crate) fn selector(&self) -> &KernelDriverSelector {
