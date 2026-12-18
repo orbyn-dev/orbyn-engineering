@@ -5,7 +5,7 @@ import {
   STOP_TASK_KEEP_COPY,
   STOP_TASK_STOP_COPY,
   STOP_TASK_SUB_COPY,
-} from "./continuityCopy";
+} from "../../../crew";
 
 export interface StopRequest {
   /** Human-facing task/bot label for the error line and tests; the title stays "Stop this task?". */

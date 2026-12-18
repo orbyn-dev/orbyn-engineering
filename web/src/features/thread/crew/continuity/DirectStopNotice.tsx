@@ -1,7 +1,7 @@
 import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import type { CrewStopCode } from "../../../../generated/CrewStopCode";
 import { formatCount, shortClock } from "../session/sessionFormat";
-import { G4_STOP_COPY, PROJECTION_CHIP, policyView, stopLabelOf } from "./continuityCopy";
+import { G4_STOP_COPY, PROJECTION_CHIP, policyView, stopLabelOf } from "../../../crew";
 import { useLiveHumanStop } from "./liveStop";
 import type { WorkerRunRead } from "./RunStateCard";
 

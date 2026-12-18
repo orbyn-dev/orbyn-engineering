@@ -10,7 +10,7 @@ import {
   runLimitView,
   stopLabelOf,
   turnWindowView,
-} from "./continuityCopy";
+} from "../../../crew";
 import "./continuity.css";
 
 /** P0 B worker fields read structurally until the generated SessionWorker carries them. */

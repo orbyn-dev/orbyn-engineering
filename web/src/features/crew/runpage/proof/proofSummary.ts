@@ -437,7 +437,7 @@ export function proofSummary(input: ProofSummaryInput): ProofSummary {
     cleanText: "Not recorded",
     environmentText: "Not recorded for this check",
     commitNote:
-      "Ordinary task Evidence records commit, command, outcome, log hash and artifacts; it does not record a tree id, clean flag or environment digest. Comparison RunnerTree fields (commit, tree, tree_digest, clean, workspace, binary_digest, ui_digest) are not joined in this slice; they are shown only when such a comparison record exists. Not recorded is never inferred or filled with a passing value.",
+      "Ordinary task Evidence records commit, command, outcome, log hash and artifacts; it does not record a tree id, clean flag or environment digest. Comparison RunnerTree fields (commit, tree, tree_digest, clean, workspace, binary_digest, ui_digest) are not joined in this slice; if a comparison record exists, those fields come only from that record. Not recorded is never inferred or filled with a passing value.",
     bindText: `Run proof binds commit ${receiptShort ?? "Unknown"} + brief_digest + evidence IDs.`,
     bannerTone,
     bannerTitle,

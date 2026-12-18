@@ -69,3 +69,40 @@
     width: 100%;
   }
 }
+
+.cng-session-held {
+  color: var(--color-warnText);
+  font-weight: 550;
+}
+
+.cng-session-stop {
+  padding: 6px 8px;
+  border: 1px solid var(--color-warnBorder);
+  border-radius: 8px;
+  background: var(--color-warnSoft);
+  color: var(--color-warnText);
+}
+
+.cng-session-stop b {
+  color: var(--color-warnText);
+}
+
+.cng-session-running {
+  color: var(--color-textSoft);
+  font-size: 12.5px;
+}
+
+.cng-session-turns {
+  color: var(--color-text);
+  font-size: 12.5px;
+}
+
+.cng-session-step {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.cng-session-note {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

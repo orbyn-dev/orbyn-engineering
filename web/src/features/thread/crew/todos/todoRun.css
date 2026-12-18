@@ -54,3 +54,14 @@
     width: 100%;
   }
 }
+
+.cng-todo-collapsed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--color-textSoft);
+  font-size: 12px;
+  line-height: 1.45;
+}

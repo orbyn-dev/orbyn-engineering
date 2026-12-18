@@ -36,3 +36,15 @@
   .rp-proof-banner { padding: 8px; }
   .rp-proof-verify { align-items: flex-start; flex-direction: column; gap: 6px; }
 }
+
+.rp-proof-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1.5;
+  white-space: nowrap;
+}

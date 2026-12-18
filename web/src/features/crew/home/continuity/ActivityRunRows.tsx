@@ -2,7 +2,8 @@ import type { JSX } from "react";
 import { LinkButton } from "../../../../ui/controls";
 import { BotFace } from "../../bot-faces";
 import { routeHref } from "../../../../product/state/route";
-import { ACTIVITY_RUN_LEGEND_ENTRIES, ACTIVITY_RUN_LEGEND_GOAL, ACTIVITY_RUN_LEGEND_HEADING, ACTIVITY_RUN_LEGEND_LABEL, ACTIVITY_RUN_LEGEND_PARTIAL, ACTIVITY_RUN_LEGEND_PROJECTION, type ActivityRunRow } from "./activityRunRowsModel";
+import { ACTIVITY_RUN_LEGEND_ENTRIES, ACTIVITY_RUN_LEGEND_GOAL, ACTIVITY_RUN_LEGEND_HEADING, ACTIVITY_RUN_LEGEND_LABEL, ACTIVITY_RUN_LEGEND_PARTIAL, ACTIVITY_RUN_LEGEND_PROJECTION } from "../../shared/continuityCopy";
+import type { ActivityRunRow } from "./activityRunRowsModel";
 import "./activityRunRows.css";
 
 function RunRow({ row }: { row: ActivityRunRow }): JSX.Element {
@@ -25,8 +26,10 @@ function RunRow({ row }: { row: ActivityRunRow }): JSX.Element {
 export function ActivityRunRows({ rows, projectId }: { rows: readonly ActivityRunRow[]; projectId: string }): JSX.Element | null {
   if (rows.length === 0) return null;
   return (
-    <div className="ch-run-list" role="list" aria-label="Run state">
-      {rows.map((row) => <RunRow key={row.id} row={row} />)}
+    <div className="ch-run-wrap">
+      <div className="ch-run-list" role="list" aria-label="Run state">
+        {rows.map((row) => <RunRow key={row.id} row={row} />)}
+      </div>
       <div className="ch-run-foot">
         <a
           className="ch-run-legend-link"
