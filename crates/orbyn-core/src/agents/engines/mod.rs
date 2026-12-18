@@ -230,7 +230,8 @@ impl EngineManager {
             );
         }
         let legacy_drivers = drivers.clone();
-        let driver_registry = factory::DriverFactoryRegistry::empty(config.kernel_drivers.clone());
+        let driver_registry =
+            factory::DriverFactoryRegistry::shipped(config.kernel_drivers.clone());
         Self {
             catalog: CatalogCache::new(config.cache_dir.clone()),
             store,
