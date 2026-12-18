@@ -176,7 +176,8 @@ fn cursor_open_options_support_plan_agent_auto_review_full_access_and_state_dir(
     spec.mode = PermissionMode::FullAccess;
     spec.options
         .insert(crate::agents::selection::MODE.into(), "plan".into());
-    let full = cursor::open_options(&spec, Some("work-1"), Some(&state_dir));
+    let empty = crate::agents::driver::InstanceEnv::default();
+    let full = cursor::open_options(&spec, Some("work-1"), Some(&state_dir), &empty);
     assert_eq!(full["mode"], "plan");
     assert_eq!(full["runtimeMode"], "full-access");
     assert_eq!(full["autoReview"], false);
@@ -187,7 +188,7 @@ fn cursor_open_options_support_plan_agent_auto_review_full_access_and_state_dir(
 
     spec.mode = PermissionMode::Supervised;
     spec.options.insert("autoReview".into(), "true".into());
-    let supervised = cursor::open_options(&spec, None, None);
+    let supervised = cursor::open_options(&spec, None, None, &empty);
     assert_eq!(supervised["runtimeMode"], "supervised");
     assert_eq!(supervised["autoReview"], true);
     assert_eq!(supervised["expandWorkspaceMcp"], false);

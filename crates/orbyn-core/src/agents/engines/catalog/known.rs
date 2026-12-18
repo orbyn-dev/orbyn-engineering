@@ -331,17 +331,17 @@ impl KnownEngine {
     }
 }
 
-fn is_agy_cli(program: &str) -> bool {
-    let base = program
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(program)
-        .to_ascii_lowercase();
+/// True for the Antigravity CLI executable (`agy` or managed `antigravity`),
+/// false for the standalone `agy_acp_server` binary.
+pub(crate) fn is_agy_cli(program: &str) -> bool {
+    let program = program.trim();
+    let base = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let base = base.to_ascii_lowercase();
     let stem = base
         .strip_suffix(".exe")
         .or_else(|| base.strip_suffix(".cmd"))
         .unwrap_or(&base);
-    stem == "agy"
+    matches!(stem, "agy" | "antigravity")
 }
 
 /// True when `file` has the components of one of `packages` (an npm scope and name

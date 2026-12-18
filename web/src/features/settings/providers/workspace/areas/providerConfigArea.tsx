@@ -11,6 +11,7 @@ import { NativeButton } from "../../../../../ui/native";
 import { ApiFailure, api } from "../../../api";
 import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { familyOf, shortenHome } from "../providerWorkspaceData";
+import { useConfigPreview } from "./mcp/useConfigPreview";
 import { useDraftValue } from "../state/providerDrafts";
 import type { MatrixEntry } from "../providerWorkspaceData";
 import { ANTIGRAVITY_CONFIG, ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, closedKeyErrors, configOwnershipOf, editsFor, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
@@ -36,10 +37,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   const isAntigravity = family === "antigravity";
   const connections = engines.filter((entry) => entry.instance_of === family);
   const targets = [{ id: engine.id, label: engine.name }, ...connections.map((entry) => ({ id: entry.id, label: entry.name }))];
-  // The unsent Config draft (edit mode, values, preview and its edits) is kept per engine and target, so a readiness
-  // Recheck/Recheck all, model refresh, window refocus or tab/page switch never discards it. Saving, resetting, discarding
-  // or switching ownership to Orbyn clears it through the same setters. Conflict, notice and prior generation are
-  // transient server-derived outcomes and stay local to this mount, so a later revisit never shows a stale result.
+  // Ordinary drafts survive target switches. Write-only inputs and their previews stay local.
   const [storedTarget, setTarget] = useDraftValue<string>(`config-target:${engine.id}`, engine.id);
   const target = targets.some((entry) => entry.id === storedTarget) ? storedTarget : engine.id;
   useEffect(() => { if (storedTarget !== target) setTarget(target); }, [storedTarget, target, setTarget]);
@@ -48,8 +46,8 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   const slot = `config:${engine.id}:${target}`;
   const [ownership, setOwnership] = useDraftValue<"orbyn" | "edit">(`${slot}:ownership`, "orbyn");
   const [drafts, setDrafts] = useDraftValue<Record<string, string>>(`${slot}:drafts`, {});
-  const [preview, setPreview] = useDraftValue<ProviderConfigPreview | null>(`${slot}:preview`, null);
   const [mcpEdits, setMcpEdits] = useState<ConfigMcpEdit[]>([]);
+  const { preview, setPreview } = useConfigPreview(slot, mcpEdits);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ConfigConflict | null>(null);
   const [notice, setConfigNotice] = useState<ConfigNotice | null>(null);
@@ -215,9 +213,10 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         return;
       }
       const nextPreview = await api.previewProviderConfig(target, { edits: conflict.pending, reset: false, ...configMcp(conflict.mcpEdits ?? []) });
-      setPreview(nextPreview);
+      const inputs = conflict.mcpEdits ?? [];
+      setPreview(nextPreview, inputs);
       setEdits(conflict.pending);
-      setMcpEdits(conflict.mcpEdits ?? []);
+      setMcpEdits(inputs);
       setDrafts(Object.fromEntries(conflict.pending.map((edit) => [edit.key, edit.value ?? ""])));
       setConflict(null);
     } catch (failure) {
@@ -238,7 +237,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
       }
       const pendingMcp = conflict.mcpEdits ?? [];
       const nextPreview = await api.previewProviderConfig(target, { edits: conflict.pending, reset: false, ...configMcp(pendingMcp) });
-      setPreview(nextPreview);
+      setPreview(nextPreview, pendingMcp);
       setEdits(conflict.pending);
       setMcpEdits(pendingMcp);
       setConflict(null);
@@ -323,7 +322,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         <div className="pw-inline-form">
           <label className="pw-field" htmlFor="pw-config-target">
             Configuration for
-            <select id="pw-config-target" value={target} onChange={(event) => setTarget(event.target.value)}>
+            <select id="pw-config-target" disabled={busy !== null} value={target} onChange={(event) => setTarget(event.target.value)}>
               {targets.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
             </select>
           </label>

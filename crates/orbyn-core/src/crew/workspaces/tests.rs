@@ -366,6 +366,7 @@ fn channel_browser_requires_live_host_binding_and_fences_takeover_and_revocation
                 native_subagents: Default::default(),
                 waiting_approval: false,
                 turn_budget: 10,
+                execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
                 turn_budget_hit: false,

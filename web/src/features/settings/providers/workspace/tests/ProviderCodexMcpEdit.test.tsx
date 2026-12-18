@@ -109,6 +109,18 @@ describe("Codex MCP server editing in Config (Round-28)", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
   });
 
+  it("drops the preview when leaving Config discards write-only inputs", async () => {
+    const user = await openMcp("providers-codex-mcp");
+    await fillAdd(user, { name: "docs", command: "docs-cli" });
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    await screen.findByRole("button", { name: "Apply changes" });
+    await user.click(screen.getByRole("tab", { name: "Models" }));
+    await user.click(await screen.findByRole("tab", { name: "Config" }));
+    await screen.findByRole("heading", { name: /^MCP servers/ });
+    expect(screen.queryByRole("button", { name: "Apply changes" })).toBeNull();
+    expect(puts()).toHaveLength(0);
+  });
+
   it("rename-only update preserves the saved connection: payload has no command/args/url and preview says Preserved", async () => {
     const user = await openMcp("providers-codex-mcp");
     const form = await editRow(user, "notion");

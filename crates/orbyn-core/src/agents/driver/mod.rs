@@ -6,6 +6,7 @@ pub mod agui;
 pub mod claude;
 pub mod codex;
 pub mod diagnostics;
+mod effort;
 pub mod failure;
 pub mod host;
 pub(crate) mod pipes;
@@ -16,11 +17,15 @@ pub mod worker_identity;
 
 use std::path::PathBuf;
 
+pub(crate) use crate::agents::context_recovery::{
+    CompactionRoute, acp_route, claude_route, codex_route, default_route, refuse_static_compact,
+};
 use async_trait::async_trait;
+pub(crate) use effort::effort_option;
 pub use failure::{Failure, RetryInfo, RetryWhy, ThreadDisposition};
 use orbyn_contracts::{
     ActionKind, AgUiEvent, AuthState, EngineAgent, EngineCapabilities, EngineFeedbackReceipt,
-    EngineFeedbackRequest, EngineTier, InstallerKind, ModelInfo, ModelOption, ModelOptionValue,
+    EngineFeedbackRequest, EngineTier, InstallerKind, ModelInfo, ModelOption,
 };
 use serde_json::Value;
 pub use spec::{ApprovalSpec, InstanceEnv, RunSpec};
@@ -313,6 +318,11 @@ pub trait EngineDriver: Send + Sync {
         self.descriptor().id
     }
 
+    /// How this route declares and negotiates context compaction. Declared only; nothing triggers.
+    fn compaction_route(&self) -> CompactionRoute {
+        default_route(self.family().as_str(), self.descriptor().tier)
+    }
+
     /// This driver under an instance's id, name and program, for a native driver.
     /// Every other engine is rebuilt from its launch instead.
     fn instance(
@@ -567,38 +577,6 @@ pub trait EngineDriver: Send + Sync {
         Err(crate::error::CoreError::Unsupported(
             "This engine cannot safely generate source control text. Enter text manually.".into(),
         ))
-    }
-}
-
-/// An `effort` option from the levels a model reports, in its order.
-pub(crate) fn effort_option<'a>(
-    levels: impl IntoIterator<Item = &'a str>,
-    default: Option<&str>,
-) -> ModelOption {
-    ModelOption {
-        id: crate::agents::selection::EFFORT.into(),
-        label: "Effort".into(),
-        values: levels
-            .into_iter()
-            .map(|id| ModelOptionValue {
-                id: id.to_owned(),
-                label: effort_label(id),
-                default: Some(id) == default,
-                description: None,
-            })
-            .collect(),
-    }
-}
-
-fn effort_label(id: &str) -> String {
-    match id {
-        "xhigh" => "Extra high".to_owned(),
-        other => {
-            let mut chars = other.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(chars).collect()
-            })
-        }
     }
 }
 

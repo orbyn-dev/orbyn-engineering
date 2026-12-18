@@ -241,14 +241,8 @@ describe("Welcome page, the marks of an engine Orbyn cannot ask before (frame en
   const acp = (id: string, name: string, over: Partial<EngineStatus> = {}) =>
     engine({ id, name, tier: "acp", capabilities: { managed: false } as EngineStatus["capabilities"], ...over });
 
-  it("shows Unmanaged and Not verified pills after the status word of an Unmanaged ACP engine, Not verified alone for Kimi Code, and none for Claude Code (frame engine-picker-welcome-agents)", async () => {
+  it("shows Unmanaged pill after the status word of an Unmanaged ACP engine, omits Not verified, and shows none for Claude Code (frame engine-picker-welcome-agents)", async () => {
     mock.reset("default");
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      if (String(input).includes("/api/providers")) {
-        return new Response(JSON.stringify({ providers: [{ id: "kiro", labels: ["not_verified"] }, { id: "kimi", labels: ["not_verified"] }, { id: "claude", labels: [] }] }), { status: 200, headers: { "content-type": "application/json" } });
-      }
-      return new Response("{}", { status: 404 });
-    });
     load([
       engine({ capabilities: { managed: true } as EngineStatus["capabilities"] }),
       acp("kiro", "Kiro"),
@@ -256,16 +250,16 @@ describe("Welcome page, the marks of an engine Orbyn cannot ask before (frame en
     ]);
     render(<WelcomePage />);
     const rowOf = (name: string) => screen.getByText(name, { selector: "b" }).closest("li")!;
-    await waitFor(() => expect(within(rowOf("Kiro")).getByText("Not verified")).toBeVisible());
     expect(within(rowOf("Kiro")).getByText("Unmanaged")).toBeVisible();
     expect(within(rowOf("Kiro")).getByText("Ready")).toBeVisible();
-    expect(within(rowOf("Kimi Code")).getByText("Not verified")).toBeVisible();
+    expect(within(rowOf("Kiro")).queryByText("Not verified")).toBeNull();
+    expect(within(rowOf("Kimi Code")).queryByText("Not verified")).toBeNull();
     expect(within(rowOf("Kimi Code")).queryByText("Unmanaged")).toBeNull();
     expect(within(rowOf("Claude Code")).queryByText("Unmanaged")).toBeNull();
     expect(within(rowOf("Claude Code")).queryByText("Not verified")).toBeNull();
-    // The pills sit after the status word, in its own cell.
+    // The pill sits after the status word, in its own cell.
     const status = within(rowOf("Kiro")).getByText("Ready").parentElement!;
-    expect([...status.children].map((node) => node.textContent)).toEqual(["Ready", "Unmanaged", "Not verified"]);
+    expect([...status.children].map((node) => node.textContent)).toEqual(["Ready", "Unmanaged"]);
   });
 
   it("draws no pill and no placeholder while the capabilities and the provider list are not known (frame engine-picker-welcome-agents)", () => {

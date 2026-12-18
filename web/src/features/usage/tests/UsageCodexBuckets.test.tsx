@@ -125,7 +125,14 @@ it("renders separate Codex account instances without placing them in unsupported
   const reported = screen.getByRole("region", { name: "Reported by each engine" });
   expect(within(reported).getByText("Codex · Personal")).toBeVisible();
   expect(within(reported).queryByText("Codex · Work")).toBeNull();
-  expect(within(reported).getByText("OpenCode")).toBeVisible();
+  expect(within(reported).queryByText("OpenCode")).toBeNull();
+
+  // Unsupported engines collapse inside "Other providers".
+  const other = screen.getByText("Other providers").closest("details")!;
+  expect(other).not.toHaveAttribute("open");
+  expect(within(other).getByText("1 not reported")).toBeVisible();
+  await user.click(within(other).getByText("Other providers"));
+  expect(within(other).getByText("OpenCode")).toBeVisible();
 
   await user.click(within(reported).getByRole("button", { name: "Try again" }));
   expect(onRetry).toHaveBeenCalledWith("codex-personal");

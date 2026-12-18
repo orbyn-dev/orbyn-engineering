@@ -120,7 +120,7 @@ export function UsageSessions({
     ? selected.unknown
       ? "The provider reported no usage, so no context reading is claimed."
       : selected.context_used_tokens !== null && selected.context_window_tokens !== null
-        ? `${formatCount(selected.context_used_tokens)} of ${formatCount(selected.context_window_tokens)} tokens in the current prompt and conversation. Current, not cumulative.`
+        ? `${formatCount(selected.context_used_tokens)} / ${formatCount(selected.context_window_tokens)} tokens`
         : "No current context reading for this session."
     : "Select a session to read its current context.";
   const cumulativeValue = selected ? (selected.unknown ? "Unknown" : tokenText(selected)) : "—";
@@ -129,7 +129,7 @@ export function UsageSessions({
       ? "The thread has runs but the provider reported no usage. Unknown is not zero."
       : selected.measured_zero
         ? "No call has run in this session yet: a measured zero, not missing data."
-        : "Tokens across every model call in this session, including cache reads and output."
+        : "All model calls in this session"
     : "Select a session to read its cumulative usage.";
   const showEmpty = rows.length === 0;
 
@@ -139,9 +139,6 @@ export function UsageSessions({
         <ReadingCard label="Context occupancy · current" value={contextValue} note={contextNote} />
         <ReadingCard label="Cumulative usage · session" value={cumulativeValue} note={cumulativeNote} />
       </div>
-      <p className="usage-reading-sub">
-        The same session has two readings. Context occupancy is what the next request carries. Cumulative usage is every request so far. Neither is spending and neither predicts a subscription allowance.
-      </p>
       {only ? (
         <p className="usage-reading-sub">
           Provider filter shows sessions with {nameOf(only)} in this window; a session's token totals cover the whole session.

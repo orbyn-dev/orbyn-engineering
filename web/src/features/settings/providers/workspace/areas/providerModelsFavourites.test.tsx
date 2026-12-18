@@ -58,7 +58,8 @@ describe("model favourites", () => {
     expect(within(stale).getByText("Favourited")).toBeVisible();
     expect(within(stale).getByRole("button", { name: "Remove favourite" })).toBeVisible();
     expect(screen.getByText("Saved favourites not in the current list are kept")).toBeVisible();
-    // Facts: count with IDs, stale count, existing model facts kept; no empty callout.
+    // Facts live inside the collapsed Accounts & defaults disclosure: count with IDs, stale count, existing model facts kept.
+    await user.click(screen.getByText("Accounts & defaults", { selector: "summary" }));
     expect(screen.getByText("Favourites", { selector: "small" })).toBeVisible();
     expect(screen.getByText("3 — gpt-6-astra, atlas-custom-1, custom:atlas-codex")).toBeVisible();
     expect(screen.getByText("1 saved ID is not in the current list; kept and labelled Not in the current list")).toBeVisible();
@@ -87,6 +88,7 @@ describe("model favourites", () => {
   it("empty state reads None yet and removing the last favourite leaves None yet without inventing a default", async () => {
     const user = await show("providers-models-favourites-empty", "Codex", ["codex"]);
     const table = await screen.findByRole("table", { name: "Models for Codex" });
+    await user.click(screen.getByText("Accounts & defaults", { selector: "summary" }));
     expect(screen.getByText("None yet")).toBeVisible();
     const defaultBefore = screen.getByText("Default model", { selector: "small" }).parentElement?.textContent;
 
@@ -106,6 +108,7 @@ describe("model favourites", () => {
   it("a refused save shows the service's limit error, changes nothing and re-enables the controls", async () => {
     const user = await show("providers-models-favourites-error", "Codex", ["codex"]);
     const table = await screen.findByRole("table", { name: "Models for Codex" });
+    await user.click(screen.getByText("Accounts & defaults", { selector: "summary" }));
     expect(screen.getByText("1 — gpt-6-astra")).toBeVisible();
     const add = screen.getByRole("button", { name: "Favourite gpt-6-mini" });
     await user.click(add);
@@ -129,6 +132,7 @@ describe("model favourites", () => {
     // Work starts with its own saved atlas-coder-2 (never Personal's atlas-mini).
     const workTable = await screen.findByRole("table", { name: "Models for Work" });
     await waitFor(() => expect(within(rowOf(workTable, "atlas-coder-2")).getByText("Favourited")).toBeVisible());
+    await user.click(screen.getByText("Accounts & defaults", { selector: "summary" }));
     expect(screen.getByText("1 — atlas-coder-2")).toBeVisible();
 
     await user.click(within(tabs).getByRole("button", { name: "Personal" }));
@@ -161,6 +165,7 @@ describe("model favourites", () => {
     await openProvider(user, "Codex");
     await user.click(await screen.findByRole("tab", { name: "Models" }));
     await screen.findByRole("table", { name: "Models for Codex" });
+    await user.click(screen.getByText("Accounts & defaults", { selector: "summary" }));
     expect(screen.getByText("None yet")).toBeVisible();
     expect(screen.queryByText("Stale favourite", { selector: "small" })).toBeNull();
     expect(screen.getByRole("switch", { name: "Show gpt-6-mini" })).toBeVisible();

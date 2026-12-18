@@ -68,3 +68,13 @@ it("hides WelcomeStepsRows once every onboarding step is finished", () => {
   const { container } = render(<WelcomeStepsRows />);
   expect(container).toBeEmptyDOMElement();
 });
+
+it("renders only the actionable Welcome steps row without a Finished steps row when steps remain", () => {
+  const engine = { id: "claude", name: "Claude", installed: true, auth: "logged_in" } as unknown as EngineStatus;
+  useWorkspace.setState({ engines: { data: [engine], error: null, loading: false }, projects: { data: [], error: null, loading: false } });
+  useUi.getState().setPrefs({ welcomeDone: true, welcomeHistoryDone: false });
+  render(<WelcomeStepsRows />);
+  expect(screen.getByText("Welcome steps")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Continue where I left off" })).toBeVisible();
+  expect(screen.queryByText("Finished steps")).toBeNull();
+});

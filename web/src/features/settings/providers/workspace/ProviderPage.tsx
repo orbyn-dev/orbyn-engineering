@@ -31,7 +31,7 @@ import type { ProviderInstanceRecord } from "../providerInstanceData";
 import type { InstanceStore } from "../ProviderInstances";
 
 const AREA_TITLE: Record<ProviderTab, string> = {
-  Runtime: "", Connections: "Connections", Models: "Models", Behavior: "Behavior", Config: "Config ownership", Usage: "Usage",
+  Runtime: "", Connections: "Connections", Models: "Models", Behavior: "Behavior", Config: "Config", Usage: "Usage",
 };
 
 export interface ProviderPageProps {

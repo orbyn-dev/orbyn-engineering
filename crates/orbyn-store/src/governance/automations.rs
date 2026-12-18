@@ -100,6 +100,36 @@ impl Store {
         })
     }
 
+    /// Settle a firing without replacing a concurrent edit, pause or clock claim.
+    /// An absent row means the person deleted the task while the firing was in progress.
+    pub fn record_task_status(&self, id: &str, status: &str, ran_at: Option<&str>) -> Result<()> {
+        self.commit(|tx, _| {
+            tx.execute(
+                "UPDATE scheduled_tasks SET task = json_set(task,
+                     '$.last_status', ?2,
+                     '$.last_run_at', COALESCE(?3, json_extract(task, '$.last_run_at')))
+                 WHERE id = ?1",
+                params![id, status, ran_at],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Claim the observed follow-up before waiting for engine limits or queuing any work.
+    pub fn claim_follow_up(&self, task: &ScheduledTask, run_id: &str) -> Result<bool> {
+        self.commit(|tx, _| {
+            let changed = tx.execute(
+                "UPDATE scheduled_tasks SET task = json_set(task, '$.after_run', ?2)
+                 WHERE id = ?1 AND json_extract(task, '$.enabled') = 1
+                   AND json_extract(task, '$.schedule.kind') = 'after_thread'
+                   AND json_extract(task, '$.schedule.after_thread') = ?3
+                   AND json_extract(task, '$.after_run') IS ?4",
+                params![task.id, run_id, task.schedule.after_thread, task.after_run],
+            )?;
+            Ok(changed == 1)
+        })
+    }
+
     /// A thread's newest run, active or ended.
     pub fn latest_run(&self, thread_id: &str) -> Result<Option<Run>> {
         Ok(self

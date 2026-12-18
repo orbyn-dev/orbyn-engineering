@@ -219,11 +219,13 @@ test("antigravity: agy launches with ['acp'], strips 18 ambient env vars case-in
   assert.deepEqual(hooks.launchArgsFor("/usr/local/bin/agy"), ["acp"]);
   assert.deepEqual(hooks.launchArgsFor("C:\\Tools\\AGY.EXE"), ["acp"]);
   assert.deepEqual(hooks.launchArgsFor("agy.cmd"), ["acp"]);
-  assert.deepEqual(hooks.launchArgsFor("antigravity"), []);
+  assert.deepEqual(hooks.launchArgsFor("antigravity"), ["acp"]);
+  assert.deepEqual(hooks.launchArgsFor("agy_acp_server"), []);
   assert.deepEqual(hooks.launchArgsFor(""), []);
   assert.deepEqual(acpAgentArgs({ command: "/opt/agy", args: [], id: "antigravity" }), ["acp"]);
   assert.deepEqual(acpAgentArgs({ command: "/opt/agy", args: ["--flag"], id: "antigravity" }), ["--flag"]);
-  assert.deepEqual(acpAgentArgs({ command: "antigravity", args: [], id: "antigravity" }), []);
+  assert.deepEqual(acpAgentArgs({ command: "antigravity", args: [], id: "antigravity" }), ["acp"]);
+  assert.deepEqual(acpAgentArgs({ command: "agy_acp_server", args: [], id: "antigravity" }), []);
 
   const agent = scriptedAcp({
     onSessionNew: () => ({

@@ -62,18 +62,20 @@ pub(super) fn supersede_old_pending(
     events: &[ThreadEvent],
     latest_seq: i64,
 ) {
-    let pending = events.iter().rev().find_map(|row| {
-        let value = restore_value(row)?;
-        let state = value.get("state").and_then(Value::as_str)?;
-        let episode = value
-            .get("episode")
-            .and_then(Value::as_str)
-            .and_then(parse_episode)?;
-        (state == "requested" && episode != latest_seq).then_some((episode, value))
-    });
-    let Some((episode, value)) = pending else {
+    // A previously requested selection may since have been applied or cancelled.
+    let Some(value) = events.iter().rev().find_map(restore_value) else {
         return;
     };
+    let Some(episode) = value
+        .get("episode")
+        .and_then(Value::as_str)
+        .and_then(parse_episode)
+    else {
+        return;
+    };
+    if state_of(value) != "requested" || episode == latest_seq {
+        return;
+    }
     let Some(selection_id) = value.get("selection_id").and_then(Value::as_str) else {
         return;
     };
@@ -232,8 +234,16 @@ impl Core {
                 ));
             }
         }
-        supersede_old_pending(self, &target.worker.id, &target.events, target.latest_seq);
+        let _claim = self.crew.lock_restore(&target.worker.id);
         let events = self.store.thread_event_tail(&target.worker.id, 5_000)?;
+        if super::latest_completed_compaction(&events) != Some(target.latest_seq) {
+            return Err(refuse(
+                409,
+                "restore_episode_superseded",
+                "A newer compaction episode has replaced this selection episode.",
+            ));
+        }
+        supersede_old_pending(self, &target.worker.id, &events, target.latest_seq);
         if let Some(existing) = latest_for_selection(&events, target.latest_seq, &selection_id) {
             let latest = latest_for_episode(&events, target.latest_seq);
             let state = state_of(existing);
@@ -418,7 +428,15 @@ impl Core {
         actor: &str,
     ) -> Result<SessionContextRestore> {
         let selection_id = valid_selection_id(&request.selection_id)?;
+        let _claim = self.crew.lock_restore(&target.worker.id);
         let events = self.store.thread_event_tail(&target.worker.id, 5_000)?;
+        if super::latest_completed_compaction(&events) != Some(target.latest_seq) {
+            return Err(refuse(
+                409,
+                "restore_episode_superseded",
+                "A newer compaction episode has replaced this selection episode.",
+            ));
+        }
         let Some(existing) = latest_for_selection(&events, target.latest_seq, &selection_id) else {
             return Err(CoreError::NotFound(format!(
                 "context restore selection {selection_id}"

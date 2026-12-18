@@ -53,7 +53,8 @@ function failingLabel(record: ReadinessRecord): string | null {
   const first = record.first_failing_step;
   if (!first) return null;
   const stage = stageOf(record, first);
-  return `${STEP_LABELS[first]}${stage?.status === "unknown" ? " (not verified)" : ""}`;
+  if (stage?.status === "unknown") return null;
+  return STEP_LABELS[first];
 }
 
 /** The bundled runtime cannot start: Repair Orbyn, never an external installer or PATH runtime. */
@@ -186,31 +187,44 @@ export function RuntimeArea(props: RuntimeAreaProps) {
   if (record && limited) return <LimitedRuntime engine={engine} record={record} matrix={matrix} callbacks={callbacks} />;
 
   const ready = record !== null && !record.first_failing_step;
-  const failing = record ? failingLabel(record) : null;
+  const healthy = record !== null && status.tone === "good";
+  const failing = record && !healthy ? failingLabel(record) : null;
   const actions = record ? displayedActions(record, engine, limited) : ["recheck" as const];
   const recoveryActions = actions.filter((action) => action !== "recheck");
+  const showSignInCommand = Boolean(engine.sign_in_command) && (
+    engine.auth === "logged_out"
+    || engine.start_issue?.kind === "signed_out"
+    || record?.first_failing_step === "authenticated"
+    || (engine.tier === "acp" && engine.auth === "not_applicable")
+  );
+
+  const summaryStrip = record ? (
+    <SummaryStrip>
+      <span>Last probe <b>{formatProbeTime(record.probed_at)}</b>{relativeFrom(record.probed_at) ? ` · ${relativeFrom(record.probed_at)}` : ""}</span>
+      <span>Runtime source <b>{runtimeSourceText(record)}</b></span>
+      {record.runtime.path ? <span>Executable <b>{shortenHome(record.runtime.path)}</b></span> : null}
+      {failing ? <span>Failing at <b>{failing}</b></span> : null}
+      <span>Evidence <b>{evidenceText(record)}</b></span>
+    </SummaryStrip>
+  ) : null;
 
   return (
     <>
-      {record ? (
-        <SummaryStrip>
-          <span>Last probe <b>{formatProbeTime(record.probed_at)}</b>{relativeFrom(record.probed_at) ? ` · ${relativeFrom(record.probed_at)}` : ""}</span>
-          <span>Runtime source <b>{runtimeSourceText(record)}</b></span>
-          {record.runtime.path ? <span>Executable <b>{shortenHome(record.runtime.path)}</b></span> : null}
-          {failing ? <span>Failing at <b>{failing}</b></span> : null}
-          <span>Evidence <b>{evidenceText(record)}</b></span>
-        </SummaryStrip>
+      {!healthy ? (
+        <>
+          {summaryStrip}
+          <h3 className="pw-h">Readiness</h3>
+          {record ? (
+            <ReadinessSteps engine={engine} record={record} models={models} />
+          ) : error ? (
+            <Callout title="Readiness couldn’t be read" tone="alert" role="alert" actions={<NativeButton size="sm" onClick={callbacks.onRecheck}>Recheck</NativeButton>}>
+              <p>{error}</p>
+            </Callout>
+          ) : (
+            <p className="pw-muted" role="status">Reading readiness…</p>
+          )}
+        </>
       ) : null}
-      <h3 className="pw-h">Readiness</h3>
-      {record ? (
-        <ReadinessSteps engine={engine} record={record} models={models} />
-      ) : error ? (
-        <Callout title="Readiness couldn’t be read" tone="alert" role="alert" actions={<NativeButton size="sm" onClick={callbacks.onRecheck}>Recheck</NativeButton>}>
-          <p>{error}</p>
-        </Callout>
-      ) : (
-        <p className="pw-muted" role="status">Reading readiness…</p>
-      )}
       {checking && record ? <p className="pw-muted" role="status">Checking again…</p> : null}
       {offline && record ? <p className="pw-muted">Offline · showing the last known result from {formatProbeTime(record.probed_at)}.</p> : null}
       {record && status.tone !== "good" && recoveryActions.length > 0 ? (
@@ -224,7 +238,7 @@ export function RuntimeArea(props: RuntimeAreaProps) {
           })}
         </div>
       ) : null}
-      {engine.sign_in_command ? (
+      {showSignInCommand && engine.sign_in_command ? (
         <div className="pw-row-actions">
           <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" />
         </div>
@@ -236,6 +250,13 @@ export function RuntimeArea(props: RuntimeAreaProps) {
       ) : null}
       <details className="pw-disclosure">
         <summary>Runtime diagnostics</summary>
+        {healthy && record ? (
+          <>
+            {summaryStrip}
+            <h3 className="pw-h">Readiness</h3>
+            <ReadinessSteps engine={engine} record={record} models={models} />
+          </>
+        ) : null}
         <h3 className="pw-h">Role capabilities</h3>
         <RoleCapabilities engine={engine} record={record} ready={ready} limited={limited} />
         <Facts items={[

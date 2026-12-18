@@ -110,12 +110,12 @@ export function ReadinessSteps({ engine, record, models }: {
   const stages = readinessStagePlan(record);
   const first = record.first_failing_step;
   const failingStage = first ? stageOf(record, first) : null;
-  const failingNote = failingStage?.status === "unknown" ? " (not verified)" : "";
+  const actualFailure = first && failingStage?.status !== "unknown" ? first : null;
   return (
     <>
       <ol className="pw-steps" aria-label="Readiness steps">
         {stages.map((stage) => {
-          const isFirst = first === stage.step;
+          const isFirst = actualFailure === stage.step;
           const icon = stage.status === "ready" ? <Check size={13} strokeWidth={2} aria-hidden />
             : stage.status === "failed" ? <X size={13} strokeWidth={2} aria-hidden />
               : <Minus size={13} strokeWidth={2} aria-hidden />;
@@ -131,11 +131,11 @@ export function ReadinessSteps({ engine, record, models }: {
           );
         })}
       </ol>
-      <p className="pw-first-failing">
-        {first
-          ? <>First failing step: <b>{STEP_LABELS[first]}{failingNote}</b>.</>
-          : <>First failing step: <b>none</b>. All five steps passed.</>}
-      </p>
+      {actualFailure ? (
+        <p className="pw-first-failing">First failing step: <b>{STEP_LABELS[actualFailure]}</b>.</p>
+      ) : !first ? (
+        <p className="pw-first-failing">First failing step: <b>none</b>. All five steps passed.</p>
+      ) : null}
     </>
   );
 }

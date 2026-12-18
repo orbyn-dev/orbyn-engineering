@@ -22,7 +22,7 @@ export function resolveModelSlug(slug, reported) {
 const THINKING_LABELS = { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Max" };
 
 /** The levels a model offers (T3 modelCapabilities.ts): none without reasoning; a null in its map removes one; xhigh and max need the map's opt-in. */
-function thinkingLevelsOf(model) {
+export function thinkingLevelsOf(model) {
   if (model.reasoning !== true) return [];
   const map = isObject(model.thinkingLevelMap) ? model.thinkingLevelMap : undefined;
   return THINKING_ORDER.filter((level) => {
@@ -30,6 +30,22 @@ function thinkingLevelsOf(model) {
     if (mapped === null) return false;
     return level === "xhigh" || level === "max" ? mapped !== undefined : true;
   });
+}
+
+/** True when a Pi model descriptor carries capability metadata for thinking-level validation. */
+const hasThinkingMetadata = (model) => isObject(model) && typeof model.reasoning === "boolean";
+
+/** Picks the richest model descriptor from `selected`, `fallback`, or the cached `models` catalog, then checks `effort`. */
+export function unsupportedThinkingLevelMessage(selected, effort, { models, requestedModel } = {}) {
+  let target = isObject(selected) ? selected : undefined;
+  if (!hasThinkingMetadata(target) && Array.isArray(models) && isObject(target)) {
+    const fromCatalog = models.find((m) => str(m, "provider") === str(target, "provider") && str(m, "id") === str(target, "id"));
+    if (fromCatalog !== undefined) target = fromCatalog;
+  }
+  if (!hasThinkingMetadata(target)) return undefined;
+  if (thinkingLevelsOf(target).includes(effort)) return undefined;
+  const label = requestedModel ?? `${str(target, "provider")}/${str(target, "id")}`;
+  return `Pi model '${label}' does not support thinking level '${effort}'.`;
 }
 
 /** The reported level if offered, else the nearest higher one, then the nearest lower, else the first (T3 clampPiThinkingLevel). */

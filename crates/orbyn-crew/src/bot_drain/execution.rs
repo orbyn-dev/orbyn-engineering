@@ -248,6 +248,22 @@ impl BotDrainScheduler {
         out
     }
 
+    /// Snapshot of every tracked session in one project (advisory overlap only; never authority).
+    pub fn project_snapshots(&self, project_id: &str) -> Vec<BotDrainSnapshot> {
+        let sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        let mut out: Vec<BotDrainSnapshot> = sessions
+            .values()
+            .filter(|s| s.project_id == project_id)
+            .map(BotSession::snapshot)
+            .collect();
+        out.sort_by(|a, b| {
+            a.thread_id
+                .cmp(&b.thread_id)
+                .then_with(|| a.bot_id.cmp(&b.bot_id))
+        });
+        out
+    }
+
     /// Clones the currently active queue item for `(thread_id, bot_id)`, if any.
     pub fn peek_active_item(&self, thread_id: &str, bot_id: &str) -> Option<BotQueueItem> {
         let sessions = self.sessions.lock().expect("bot_drain mutex poisoned");

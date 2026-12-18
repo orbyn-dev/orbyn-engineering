@@ -7,9 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbyn_contracts::{
-    BotSessionState, CrewGoal, CrewGoalAttempt, DelegatedBotSummary, LeaseMode, LeaseState,
-    ProjectCrewProfile, ProjectCrewProfileState, RunState, SessionCheckpoint, SessionNotice,
-    SessionTask, ThreadEvent,
+    BotSessionState, CrewGoal, CrewGoalAttempt, DelegatedBotSummary, DelegationOrigin, LeaseMode,
+    LeaseState, ProjectCrewProfile, ProjectCrewProfileState, RunState, SessionCheckpoint,
+    SessionNotice, SessionTask, ThreadEvent,
 };
 
 use super::monitor::{
@@ -270,6 +270,7 @@ pub(super) fn f3_f4_f5_notices(
 /// monitoring route. The two reads must never diverge on notice rules.
 pub(super) struct NoticeInputs<'a> {
     pub(super) core: &'a Core,
+    pub(super) thread_id: &'a str,
     pub(super) goal: Option<&'a CrewGoal>,
     pub(super) profile: Option<&'a ProjectCrewProfile>,
     pub(super) bots: &'a [DelegatedBotSummary],
@@ -284,6 +285,7 @@ pub(super) struct NoticeInputs<'a> {
 pub(super) fn collect_notices(input: NoticeInputs<'_>) -> Vec<SessionNotice> {
     let NoticeInputs {
         core,
+        thread_id,
         goal,
         profile,
         bots,
@@ -302,6 +304,27 @@ pub(super) fn collect_notices(input: NoticeInputs<'_>) -> Vec<SessionNotice> {
             .max(core.config.crew_quiet_secs.max(1)),
     };
     let mut notices: Vec<SessionNotice> = Vec::new();
+    let goal_tasks: BTreeSet<&str> = goal
+        .map(|goal| goal.attempts.iter().map(|a| a.task_id.as_str()).collect())
+        .unwrap_or_default();
+    // E2: non-goal channel workers are active channel entries with a non-human origin; direct
+    // @bot/human work and formal Crew lanes have no such entry and keep their existing behavior.
+    let active_origins: BTreeMap<String, bool> = core
+        .crew
+        .channel_runs
+        .lock()
+        .map(|reg| {
+            reg.active_by_child
+                .iter()
+                .map(|(worker, active)| {
+                    (
+                        worker.clone(),
+                        !matches!(active.origin, DelegationOrigin::Human),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     for task in shared_tasks {
         if task.state != "completed" {
             continue;
@@ -392,6 +415,61 @@ pub(super) fn collect_notices(input: NoticeInputs<'_>) -> Vec<SessionNotice> {
             }
         }
     }
+    // E2: non-goal channel workers get the same read-only repeat/quiet/stall notices as goal
+    // attempts. Direct @bot/human work is skipped (origin Human or no active channel entry).
+    for bot in bots {
+        let Some(task_id) = bot.active_task_id.as_deref() else {
+            continue;
+        };
+        if goal_tasks.contains(task_id)
+            || !matches!(
+                bot.state,
+                BotSessionState::Executing
+                    | BotSessionState::Acquiring
+                    | BotSessionState::Compacting
+            )
+            || bot.status_label.contains("Waiting for CI")
+        {
+            continue;
+        }
+        let Some(worker) = bot.worker_thread_id.as_deref() else {
+            continue;
+        };
+        if !active_origins.get(worker).copied().unwrap_or(false) {
+            continue;
+        }
+        if core.store.thread(worker).is_ok_and(|thread| {
+            thread
+                .active_run
+                .as_ref()
+                .is_some_and(|run| run.state == RunState::AwaitingApproval)
+        }) {
+            continue;
+        }
+        let events = events_by_thread
+            .get(worker)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let scan = scan_progress(events);
+        if scan.running_jobs > 0 {
+            continue;
+        }
+        let Some(last_progress) = scan.last_progress else {
+            continue;
+        };
+        if let Some((code, reason)) = notice_of_progress(&scan, last_progress, now_secs, policy) {
+            notices.push(SessionNotice {
+                code: code.into(),
+                tone: "warning".into(),
+                reason,
+                task_id: Some(task_id.to_owned()),
+                attempt_id: Some(task_id.to_owned()),
+                bot_id: Some(bot.bot_id.clone()),
+                worker_thread_id: Some(worker.to_owned()),
+                checkpoint: None,
+            });
+        }
+    }
     // Chief checkpoint asks: one honest notice per running attempt's latest request. Pending
     // stays pending (“No answer yet”); only a real worker report/progress acknowledges it.
     if let Some(goal) = goal {
@@ -430,10 +508,63 @@ pub(super) fn collect_notices(input: NoticeInputs<'_>) -> Vec<SessionNotice> {
             });
         }
     }
+    // E2: pending/acknowledged durable asks for non-goal channel workers use the same honest
+    // checkpoint notice shape as goal attempts.
+    for bot in bots {
+        let Some(task_id) = bot.active_task_id.as_deref() else {
+            continue;
+        };
+        if goal_tasks.contains(task_id)
+            || !matches!(
+                bot.state,
+                BotSessionState::Executing
+                    | BotSessionState::Acquiring
+                    | BotSessionState::Compacting
+            )
+        {
+            continue;
+        }
+        let Some(worker) = bot.worker_thread_id.as_deref() else {
+            continue;
+        };
+        if !active_origins.get(worker).copied().unwrap_or(false) {
+            continue;
+        }
+        let Some(checkpoint) = checkpoints.get(task_id).cloned() else {
+            continue;
+        };
+        let pending = checkpoint.acknowledged_at.is_none();
+        notices.push(SessionNotice {
+            code: if pending {
+                "checkpoint_requested"
+            } else {
+                "checkpoint_acknowledged"
+            }
+            .into(),
+            tone: if pending { "warning" } else { "neutral" }.into(),
+            reason: if pending {
+                "Checkpoint requested; no answer yet. Work continues and was not cancelled."
+            } else {
+                "Checkpoint acknowledged. Work continues."
+            }
+            .into(),
+            task_id: Some(task_id.to_owned()),
+            attempt_id: Some(task_id.to_owned()),
+            bot_id: Some(bot.bot_id.clone()),
+            worker_thread_id: Some(worker.to_owned()),
+            checkpoint: Some(checkpoint),
+        });
+    }
     notices.extend(f3_f4_f5_notices(
         core,
         goal,
         profile,
+        bots,
+        task_workers,
+        events_by_thread,
+    ));
+    notices.extend(recovery_notices(
+        thread_id,
         bots,
         task_workers,
         events_by_thread,
@@ -451,5 +582,102 @@ pub(super) fn collect_notices(input: NoticeInputs<'_>) -> Vec<SessionNotice> {
         ))
     });
     notices.truncate(NOTICE_ROWS_MAX);
+    notices
+}
+
+/// Closed notices for worker recovery records (restart/checkpoint/grant/restore). Read only from
+/// existing `context.recovery` events; no run is started, resumed or changed by this read.
+fn recovery_notices(
+    thread_id: &str,
+    bots: &[DelegatedBotSummary],
+    task_workers: &BTreeMap<String, String>,
+    events_by_thread: &BTreeMap<String, Vec<ThreadEvent>>,
+) -> Vec<SessionNotice> {
+    use crate::agents::context_recovery::{RecoveryCode, read_records};
+
+    let mut notices = Vec::new();
+    for (worker, events) in events_by_thread {
+        if worker == thread_id {
+            continue;
+        }
+        let records = read_records(events);
+        let Some(latest) = records.last() else {
+            continue;
+        };
+        let bot = bots
+            .iter()
+            .find(|bot| bot.worker_thread_id.as_deref() == Some(worker.as_str()));
+        let task_id = task_workers
+            .iter()
+            .find_map(|(task, worker_id)| (worker_id == worker).then(|| task.clone()))
+            .or_else(|| bot.and_then(|bot| bot.active_task_id.clone()));
+        let names = |record: &crate::agents::context_recovery::RecoveryRecord| {
+            record.required_restored.join(", ")
+        };
+        let (code, tone, reason) = match latest.code {
+            RecoveryCode::GrantRevoked => (
+                "worker_recovery_grant_revoked",
+                "error",
+                "Recovery is blocked because project trust or a grant is closed. Nothing was resumed automatically.".to_owned(),
+            ),
+            RecoveryCode::PrivateHistoryNotRestored => (
+                "worker_private_history_not_restored",
+                "warning",
+                "A recorded-context selection was not restored automatically after a restart. It stays pending for explicit action.".to_owned(),
+            ),
+            RecoveryCode::RestartInterrupted | RecoveryCode::CheckpointSaved => (
+                "worker_restart_paused",
+                "warning",
+                "A restart interrupted this run. A paused checkpoint is saved; nothing continues automatically until a person resumes it.".to_owned(),
+            ),
+            RecoveryCode::CheckpointUnavailable => (
+                "worker_restart_no_checkpoint",
+                "warning",
+                "A restart interrupted this run and no durable checkpoint was saved. Nothing continues automatically.".to_owned(),
+            ),
+            RecoveryCode::ReplayUnsafe | RecoveryCode::WriteOutcomeUnknown => (
+                "worker_restart_paused",
+                "warning",
+                "A restart interrupted a tool action; replay safety is unknown. Nothing continues automatically.".to_owned(),
+            ),
+            RecoveryCode::Stopped => (
+                "worker_restart_stopped",
+                "neutral",
+                "Automatic continuation after the restart did not start.".to_owned(),
+            ),
+            RecoveryCode::RequiredSourceUnavailable => (
+                "worker_restore_unavailable",
+                "warning",
+                format!(
+                    "After compaction, a required source could not be re-sent: {}.",
+                    names(latest)
+                ),
+            ),
+            RecoveryCode::NativeReconciled => (
+                "worker_compaction_reconciled",
+                "neutral",
+                format!(
+                    "A native compaction completed; the next run re-sent: {}.",
+                    names(latest)
+                ),
+            ),
+            RecoveryCode::StaleGeneration => (
+                "worker_compaction_stale",
+                "warning",
+                "A compaction completion for an older generation was recorded and not attributed to the current session.".to_owned(),
+            ),
+            _ => continue,
+        };
+        notices.push(SessionNotice {
+            code: code.into(),
+            tone: tone.into(),
+            reason,
+            task_id: task_id.clone(),
+            attempt_id: task_id,
+            bot_id: bot.map(|bot| bot.bot_id.clone()),
+            worker_thread_id: Some(worker.clone()),
+            checkpoint: None,
+        });
+    }
     notices
 }

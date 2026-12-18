@@ -63,7 +63,7 @@ impl Core {
                 "Worker replay safety is unknown.".into(),
             ));
         };
-        self.crew_save_worker_checkpoint(
+        let checkpoint = self.crew_save_worker_checkpoint(
             project,
             SaveCheckpointRequest {
                 run_id: run.into(),
@@ -81,6 +81,25 @@ impl Core {
                 status: Some(CheckpointStatus::PausedForOwner),
             },
         )?;
+        if let Ok(child) = self.store.thread(thread) {
+            let route = match self.engines.driver(&child.engine) {
+                Ok(driver) => crate::agents::context_recovery::route_for(
+                    &self.store,
+                    &child.engine,
+                    driver.as_ref(),
+                ),
+                Err(_) => crate::agents::context_recovery::CompactionRoute::unsupported(),
+            };
+            if let Err(error) = crate::agents::context_recovery::record_worker_checkpoint_saved(
+                &self.store,
+                &child,
+                Some(run),
+                &route,
+                &checkpoint.id,
+            ) {
+                tracing::warn!(%error, thread = %thread, "could not record the worker checkpoint");
+            }
+        }
         Ok(())
     }
 }

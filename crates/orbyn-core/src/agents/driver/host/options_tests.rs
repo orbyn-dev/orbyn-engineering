@@ -60,7 +60,8 @@ fn cursor_options_carry_model_mode_runtime_policy_and_mcp() {
     let mut spec = run_spec();
     spec.model = Some("composer-2.5".into());
     spec.mode = PermissionMode::Supervised;
-    let options = super::cursor(&spec);
+    let empty = crate::agents::driver::InstanceEnv::default();
+    let options = super::cursor(&spec, &empty);
     assert_eq!(options["model"], json!({"id": "composer-2.5"}));
     assert_eq!(options["mode"], "agent");
     assert_eq!(options["runtimeMode"], "supervised");
@@ -80,7 +81,7 @@ fn cursor_options_carry_model_mode_runtime_policy_and_mcp() {
     );
 
     spec.mcp_url = None;
-    assert!(super::cursor(&spec).get("mcpServers").is_none());
+    assert!(super::cursor(&spec, &empty).get("mcpServers").is_none());
 }
 
 #[test]
@@ -88,8 +89,9 @@ fn muse_options_carry_model_effort_mode_sandbox_and_mcp_url() {
     let mut spec = run_spec();
     spec.model = Some("muse-spark-1.3-contributor".into());
     spec.mode = PermissionMode::Supervised;
+    let empty = crate::agents::driver::InstanceEnv::default();
     assert_eq!(
-        muse(&spec),
+        muse(&spec, &empty),
         json!({
             "model": "muse-spark-1.3-contributor",
             "effort": "high",
@@ -100,13 +102,13 @@ fn muse_options_carry_model_effort_mode_sandbox_and_mcp_url() {
     );
 
     spec.mode = PermissionMode::Auto;
-    let auto_opts = muse(&spec);
+    let auto_opts = muse(&spec, &empty);
     assert_eq!(auto_opts["mode"], "auto");
     assert_eq!(auto_opts["disableSandbox"], false);
 
     spec.mode = PermissionMode::FullAccess;
     spec.mcp_url = None;
-    let full_opts = muse(&spec);
+    let full_opts = muse(&spec, &empty);
     assert_eq!(full_opts["mode"], "full-access");
     assert_eq!(full_opts["disableSandbox"], true);
     assert!(full_opts.get("mcpUrl").is_none());
@@ -302,7 +304,7 @@ fn pi_options_validate_launch_arguments() {
     spec.run_dir = dir.path().to_path_buf();
     spec.mcp_url = None;
     let valid = vec!["--account".into(), "work".into(), "--offline".into()];
-    let options = super::pi(&spec, "/people/bin/pi", &valid).unwrap();
+    let options = super::pi(&spec, "/people/bin/pi", &valid, &Default::default()).unwrap();
     assert_eq!(options["args"], json!(["--account", "work", "--offline"]));
 
     for bad in [
@@ -310,7 +312,10 @@ fn pi_options_validate_launch_arguments() {
         vec!["-e".into(), "/tmp/ext.mjs".into()],
         vec!["--provider".into(), "openrouter".into()],
     ] {
-        assert!(super::pi(&spec, "pi", &bad).is_err(), "{bad:?}");
+        assert!(
+            super::pi(&spec, "pi", &bad, &Default::default()).is_err(),
+            "{bad:?}"
+        );
     }
 }
 
@@ -505,4 +510,22 @@ fn a_legacy_plain_auth_token_is_withheld_from_a_confined_claude_run() {
         "a legacy plain token is withheld from a confined worker: {env}"
     );
     assert_eq!(env["PLAIN_SETTING"], "plain-value");
+}
+
+#[test]
+fn antigravity_host_options_never_send_yolo_or_auto_edit() {
+    let known = crate::agents::engines::known::known_engine("antigravity").unwrap();
+    let mut engine = known.as_custom();
+    engine.target = std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let agent = crate::agents::driver::host::HostAcpAgent::for_engine(&engine, Some(known));
+    let mut spec = run_spec();
+    spec.mode = PermissionMode::FullAccess;
+    spec.options.insert("mode".into(), "yolo".into());
+    assert_eq!(super::acp(&spec, &agent).unwrap()["mode"], "default");
+    spec.options.clear();
+    spec.mode = PermissionMode::Auto;
+    assert_eq!(super::acp(&spec, &agent).unwrap()["mode"], "auto");
 }

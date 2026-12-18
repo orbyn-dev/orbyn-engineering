@@ -3,6 +3,7 @@
 pub mod acp_registry;
 pub mod antigravity;
 pub(crate) mod attention;
+pub mod context_recovery;
 pub(crate) mod cursor_usage;
 pub mod deepseek;
 pub mod driver;
