@@ -418,6 +418,7 @@ impl Store {
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn record_authorized_fallback_audit(
         &self,
         project_id: &str,
@@ -426,9 +427,22 @@ impl Store {
         run_id: Option<String>,
         target: &FallbackTarget,
         interruption_reason: Option<ProviderHoldReason>,
+        recovery: Option<&serde_json::Value>,
     ) -> Result<()> {
         self.commit(|tx, _| {
             check_trusted(tx, project_id)?;
+            let mut fields = json!({
+                "botId": bot_id,
+                "provider": target.provider,
+                "model": target.model,
+                "effort": target.effort,
+                "interruptionReason": interruption_reason.map(ProviderHoldReason::as_str),
+            });
+            if let Some(extra) = recovery.and_then(serde_json::Value::as_object) {
+                for (key, value) in extra {
+                    fields[key] = value.clone();
+                }
+            }
             audit(
                 tx,
                 project_id,
@@ -436,13 +450,7 @@ impl Store {
                 "core",
                 thread_id,
                 run_id,
-                json!({
-                    "botId": bot_id,
-                    "provider": target.provider,
-                    "model": target.model,
-                    "effort": target.effort,
-                    "interruptionReason": interruption_reason.map(ProviderHoldReason::as_str),
-                }),
+                fields,
             )
         })
     }

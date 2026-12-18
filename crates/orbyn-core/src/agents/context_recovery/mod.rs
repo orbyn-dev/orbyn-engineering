@@ -5,9 +5,17 @@
 //! refusals and stale observations). It neither triggers nor retries compaction, changes no
 //! provider default, and adds no scheduler, ledger, table or compactor.
 
+mod reconcile;
 mod record;
 mod route;
 
+pub use reconcile::{
+    PRIVATE_HISTORY_NOTE, RESTART_INTERRUPTED_REASON, RecoveryExtras, RecoverySummary,
+    drops_compaction_capability, generation_owner, is_paused_recovery, latest_episode,
+    latest_injection_task, latest_recovery, read_records, read_summary, record_handoff_saved,
+    record_native_reconciliation, record_worker_checkpoint_saved, required_sources_unavailable,
+    write_recovery,
+};
 pub use record::{
     EVENT, Observation, OwnerLabel, RecoveryCode, RecoveryRecord, RecoveryTracker, SCHEMA,
     TerminalOutcome, current_generation, ensure_owner_selected, failure_code, generation_for,
