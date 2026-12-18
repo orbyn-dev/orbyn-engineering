@@ -136,7 +136,7 @@ describe("Order 5 S2 run state card", () => {
     const onReview = vi.fn();
     const running: WorkerRunRead = { bot_id: "build", bot_name: "Builder", worker_thread_id: "w-build", group: "running", status_label: "Working", turns_used: 24, stop_code: null, policy: finite({ saved_policy: { mode: "continuous", version: 2 }, effective_policy: { mode: "continuous", version: 2 } }) };
     render(<RunStateCard policy={finite({ saved_policy: { mode: "continuous", version: 2 }, effective_policy: { mode: "continuous", version: 2 } })} workers={[running]} goalState="active" onStop={onStop} onReviewChanges={onReview} />);
-    const card = screen.getByRole("status", { name: "Running · Continuous" });
+    const card = screen.getByRole("status", { name: "Continuous run running" });
     expect(card).toHaveAttribute("data-run-state", "running-continuous");
     expect(card).toHaveAttribute("data-execution-policy", "continuous");
     expect(card).toHaveTextContent("Running · Continuous");
@@ -151,6 +151,20 @@ describe("Order 5 S2 run state card", () => {
     expect(onReview).toHaveBeenCalled();
     expect(card).not.toHaveTextContent("Paused");
     expect(card).not.toHaveTextContent("Stopped · turn budget");
+  });
+  it("does not render the Running card before the run is past the finite window or without a live bot", () => {
+    const continuousPolicy = finite({ saved_policy: { mode: "continuous", version: 2 }, effective_policy: { mode: "continuous", version: 2 } });
+    const early: WorkerRunRead = { bot_id: "build", bot_name: "Builder", group: "running", status_label: "Working", turns_used: 3, policy: continuousPolicy };
+    const { container, rerender } = render(<RunStateCard policy={continuousPolicy} workers={[early]} goalState="active" />);
+    expect(screen.queryByRole("status", { name: "Continuous run running" })).toBeNull();
+    expect(container).not.toHaveTextContent("past the 20-turn finite window");
+    rerender(<RunStateCard policy={continuousPolicy} workers={[early]} goalState="active" live={false} />);
+    expect(screen.queryByRole("status", { name: "Continuous run running" })).toBeNull();
+    const past = { ...early, turns_used: 24 };
+    rerender(<RunStateCard policy={continuousPolicy} workers={[past]} goalState="active" live={false} />);
+    expect(screen.queryByRole("status", { name: "Continuous run running" })).toBeNull();
+    rerender(<RunStateCard policy={continuousPolicy} workers={[past]} goalState="active" live />);
+    expect(screen.getByRole("status", { name: "Continuous run running" })).toBeVisible();
   });
   it("passes the a11y audit for fallback, paused and running cards", () => {
     const fallback = finite({ saved_policy: { mode: "finite", version: 2 }, fallback: true });

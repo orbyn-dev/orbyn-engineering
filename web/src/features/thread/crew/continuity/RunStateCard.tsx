@@ -69,6 +69,7 @@ export function RunStateCard({
   onContinue,
   onStop,
   onReviewChanges,
+  live = true,
 }: {
   policy?: CrewPolicyRead | null;
   workers?: readonly WorkerRunRead[];
@@ -77,6 +78,8 @@ export function RunStateCard({
   onContinue?: (worker: WorkerRunRead) => void;
   onStop?: (worker: WorkerRunRead) => void;
   onReviewChanges?: () => void;
+  /** False when no delegated bot is live; a running worker row alone must not show the Running card. */
+  live?: boolean;
 }) {
   const pv = policyView(policy);
   const pausedWorker = workers.find((worker) => {
@@ -98,7 +101,12 @@ export function RunStateCard({
     fallback,
   }) : null;
   const runningWorker = workers.find((worker) => worker.group === "running" || /^(Running|Working)/i.test(worker.status_label ?? "")) ?? null;
-  const running = !pv.fallback && pv.tone === "continuous" && goalActive && !paused && runningWorker;
+  const runningBudget = runningWorker ? (runningWorker.policy?.turn_budget ?? pv.turnBudget) : null;
+  const runningTurns = runningWorker?.turns_used ?? null;
+  // The Running · Continuous copy says the run is past the finite window: require known effective turns
+  // beyond the known window (24 > 20), and at least one live bot; turns 3 or unknown must not claim it.
+  const pastWindow = typeof runningTurns === "number" && runningBudget !== null && runningTurns > runningBudget;
+  const running = live && !pv.fallback && pv.tone === "continuous" && goalActive && !paused && runningWorker !== null && pastWindow;
   // Nothing to show (no policy fallback, no known-budget pause, no running Continuous card): omit cleanly.
   if (!pv.fallback && !limit && !running) return null;
   const workerPolicy = paused?.policy ?? policy;
@@ -126,7 +134,7 @@ export function RunStateCard({
         <section
           className="cng-limit cng-running"
           role="status"
-          aria-label="Running · Continuous"
+          aria-label="Continuous run running"
           data-run-state="running-continuous"
           data-execution-policy="continuous"
         >
@@ -136,16 +144,16 @@ export function RunStateCard({
             <span className="cng-chip cng-chip-stop">Stop always available</span>
           </div>
           <p className="cng-lead">
-            {runningWorker.bot_name?.trim() || "Builder"} is past the {pv.turnBudget === null ? "finite" : `${pv.turnBudget}-turn`} finite window and still making progress.
+            {runningWorker?.bot_name?.trim() || "Builder"} is past the {runningBudget === null ? "finite" : `${runningBudget}-turn`} finite window and still making progress.
           </p>
           <dl className="cng-grid">
-            <div><dt>Turns</dt><dd>{runningWorker.turns_used ?? "Unknown"}</dd></div>
-            <div><dt>Current step</dt><dd>{currentStepOf(runningWorker.plan)}</dd></div>
-            <div><dt>Last activity</dt><dd>{activityOf(runningWorker)}</dd></div>
+            <div><dt>Turns</dt><dd>{runningTurns ?? "Unknown"}</dd></div>
+            <div><dt>Current step</dt><dd>{currentStepOf(runningWorker?.plan)}</dd></div>
+            <div><dt>Last activity</dt><dd>{runningWorker ? activityOf(runningWorker) : "Unknown"}</dd></div>
           </dl>
           <p className="cng-note">No stop reason is recorded while running. Stop ends the active run; recorded changes, checks and receipts are kept.</p>
           <div className="cng-actions">
-            {onStop ? <Button small tone="secondary" onClick={() => onStop(runningWorker)}>Stop</Button> : null}
+            {onStop && runningWorker ? <Button small tone="secondary" onClick={() => onStop(runningWorker)}>Stop</Button> : null}
             {onReviewChanges ? (
               <button type="button" className="text-action" onClick={onReviewChanges}>Review changes</button>
             ) : null}
