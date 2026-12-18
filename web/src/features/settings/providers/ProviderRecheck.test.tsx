@@ -38,7 +38,7 @@ it("keeps the prior catalogue and shows the existing error when a check fails", 
   const user = userEvent.setup(); render(<ProvidersSection />);
   expect(await screen.findByText("Old catalogue")).toBeVisible();
   mock.fail("/api/engines/refresh", 1, 500, "internal", internal);
-  await user.click(screen.getByRole("button", { name: "Check again" }));
+  await user.click(screen.getByRole("button", { name: "Recheck" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(internal);
   expect(screen.getByText("Old catalogue")).toBeVisible();
 });
@@ -47,8 +47,8 @@ it("retains the catalogue when its refresh fails", async () => {
   const user = userEvent.setup(); render(<ProvidersSection />);
   expect(await screen.findByText("Old catalogue")).toBeVisible();
   mock.fail("/api/providers", 1, 500, "internal", internal);
-  await user.click(screen.getByRole("button", { name: "Check again" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Recheck" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Recheck" })).toBeEnabled());
   expect(screen.getByText("Old catalogue")).toBeVisible();
 });
 
@@ -58,7 +58,7 @@ it("ignores a catalogue reply after unmount and a newer page read", async () => 
   // The next catalogue read is slow: the service answers it with what it knows now, and the reply is late.
   mock.setFoundPrograms([found("Stale catalogue")]);
   const slow = holdFetch("GET", "/api/providers", { times: 1 });
-  await user.click(screen.getByRole("button", { name: "Check again" }));
+  await user.click(screen.getByRole("button", { name: "Recheck" }));
   await waitFor(() => expect(slow.signals).toHaveLength(1));
   page.unmount();
   mock.setFoundPrograms([found("Current catalogue")]);

@@ -286,6 +286,24 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The newest custom event called `name` on one thread, with no fixed scan bound: the
+    /// descending primary key stops at the first match. Used for the latest occupancy, episode
+    /// and recovery record, which a bounded first-5,000-events scan would miss on long threads.
+    pub fn latest_custom_event_row(
+        &self,
+        thread_id: &str,
+        name: &str,
+    ) -> Result<Option<ThreadEvent>> {
+        let conn = self.reader();
+        let mut statement = conn.prepare_cached(
+            "SELECT thread_id, seq, run_id, ts, event FROM thread_events
+             WHERE thread_id = ?1 AND json_extract(event, '$.name') = ?2
+             ORDER BY seq DESC LIMIT 1",
+        )?;
+        let rows = statement.query_map(params![thread_id, name], event_row)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?.into_iter().next())
+    }
+
     /// The newest `limit` events of a thread in `seq` order, oldest first.
     pub fn thread_event_tail(&self, thread_id: &str, limit: u32) -> Result<Vec<ThreadEvent>> {
         let conn = self.reader();

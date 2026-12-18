@@ -7,9 +7,9 @@ use std::collections::HashMap;
 
 use orbyn_contracts::{
     AuthState, CompatibilityStatus, EngineCapabilities, EngineControlMatrix, EngineModels,
-    EngineStartIssueKind, EngineStatus, EngineTier, ProviderReadiness, ReadinessAction,
-    ReadinessEvidence, ReadinessRoleCapabilities, ReadinessRuntime, ReadinessStage,
-    ReadinessStageStatus, ReadinessStep, RuntimeSource,
+    EngineStartIssue, EngineStartIssueKind, EngineStatus, EngineTier, ProviderReadiness,
+    ReadinessAction, ReadinessEvidence, ReadinessRoleCapabilities, ReadinessRuntime,
+    ReadinessStage, ReadinessStageStatus, ReadinessStep, RuntimeSource,
 };
 
 use crate::agents::engines::known::known_engine;
@@ -173,11 +173,20 @@ pub fn provider_readiness_with(
     });
 
     // 2. Runtime reachable: a probe answered.
+    // `EngineManager::with_start_issue` mirrors `start_issue.message` into `status.problem`
+    // when no probe problem existed; that indicates a downstream auth or session issue, not an
+    // unreachable runtime.
+    let start_issue_mirrored_in_problem = status
+        .start_issue
+        .as_ref()
+        .is_some_and(|issue| problem == Some(issue.message.trim()));
     let installed_ready =
         stage_status(&stages, ReadinessStep::RuntimeInstalled) == ReadinessStageStatus::Ready;
     stages.push(if !installed_ready {
         not_checked(ReadinessStep::RuntimeReachable)
-    } else if let Some(problem) = problem {
+    } else if let Some(problem) = problem
+        && !start_issue_mirrored_in_problem
+    {
         stage(
             ReadinessStep::RuntimeReachable,
             ReadinessStageStatus::Failed,
@@ -382,6 +391,7 @@ pub struct ReadinessLedger {
     generations: HashMap<String, u64>,
     in_flight: HashMap<String, u64>,
     records: HashMap<String, ProviderReadiness>,
+    last_start_issues: HashMap<String, Option<EngineStartIssue>>,
 }
 
 impl ReadinessLedger {
@@ -406,6 +416,7 @@ impl ReadinessLedger {
         let next = self.generation(engine) + 1;
         self.generations.insert(engine.to_owned(), next);
         self.records.remove(engine);
+        self.last_start_issues.remove(engine);
         self.in_flight.remove(engine);
         next
     }
@@ -418,7 +429,17 @@ impl ReadinessLedger {
     /// Publish a probe answer. A stale generation is discarded and reported as false. A failed
     /// answer keeps the previous record's `last_good_at` so a repair screen can still name the
     /// last good probe while showing the current failure.
-    pub fn publish(&mut self, mut record: ProviderReadiness) -> bool {
+    pub fn publish(&mut self, record: ProviderReadiness) -> bool {
+        self.publish_with_issue(record, None)
+    }
+
+    /// Publish a probe answer together with the `start_issue` snapshot it was built from so
+    /// subsequent non-refresh reads invalidate automatically when `start_issue` changes.
+    pub(crate) fn publish_with_issue(
+        &mut self,
+        mut record: ProviderReadiness,
+        issue: Option<EngineStartIssue>,
+    ) -> bool {
         if record.generation != self.generation(&record.engine) {
             if self.in_flight.get(&record.engine) == Some(&record.generation) {
                 self.in_flight.remove(&record.engine);
@@ -434,6 +455,7 @@ impl ReadinessLedger {
                 .get(&record.engine)
                 .and_then(|old| old.last_good_at.clone());
         }
+        self.last_start_issues.insert(record.engine.clone(), issue);
         self.records.insert(record.engine.clone(), record);
         true
     }
@@ -441,6 +463,22 @@ impl ReadinessLedger {
     /// The shared record Crew setup and chat pickers both read.
     pub fn record(&self, engine: &str) -> Option<&ProviderReadiness> {
         self.records.get(engine)
+    }
+
+    /// Returns the cached record only if the engine's `start_issue` matches what was observed
+    /// when the record was built.
+    pub(crate) fn fresh_record(
+        &self,
+        engine: &str,
+        current_issue: Option<&EngineStartIssue>,
+    ) -> Option<&ProviderReadiness> {
+        let record = self.records.get(engine)?;
+        let recorded = self.last_start_issues.get(engine)?;
+        if recorded.as_ref() == current_issue {
+            Some(record)
+        } else {
+            None
+        }
     }
 
     pub fn in_flight(&self, engine: &str) -> bool {
@@ -483,7 +521,10 @@ impl Core {
     /// existing status and model list only, so it sends no prompt and no paid model traffic.
     pub async fn engine_readiness(&self, id: &str, refresh: bool) -> Result<ProviderReadiness> {
         self.engines.driver(id)?;
-        let current = lock_ledger(&self.readiness).record(id).cloned();
+        let current_issue = crate::agents::engines::start_issue::start_issue(id);
+        let current = lock_ledger(&self.readiness)
+            .fresh_record(id, current_issue.as_ref())
+            .cloned();
         if !refresh && let Some(record) = current.as_ref() {
             return Ok(record.clone());
         }
@@ -496,11 +537,14 @@ impl Core {
                 return Ok(record);
             }
             let generation = lock_ledger(&self.readiness).generation(id);
-            return self.build_readiness(id, refresh, generation).await;
+            return self
+                .build_readiness(id, refresh, generation)
+                .await
+                .map(|(record, _)| record);
         };
         match self.build_readiness(id, refresh, generation).await {
-            Ok(record) => {
-                lock_ledger(&self.readiness).publish(record.clone());
+            Ok((record, issue)) => {
+                lock_ledger(&self.readiness).publish_with_issue(record.clone(), issue);
                 Ok(record)
             }
             Err(error) => {
@@ -515,18 +559,22 @@ impl Core {
         id: &str,
         refresh: bool,
         generation: u64,
-    ) -> Result<ProviderReadiness> {
+    ) -> Result<(ProviderReadiness, Option<EngineStartIssue>)> {
         let status = self.engines.status(id).await?;
         let models = self.engine_models(id, refresh).await.ok();
         let started = session_started(&status, models.as_ref());
         let probed_at = crate::util::now();
-        Ok(provider_readiness_with(
-            &status,
-            models.as_ref(),
-            started,
-            generation,
-            "local",
-            &probed_at,
+        let issue = status.start_issue.clone();
+        Ok((
+            provider_readiness_with(
+                &status,
+                models.as_ref(),
+                started,
+                generation,
+                "local",
+                &probed_at,
+            ),
+            issue,
         ))
     }
 }

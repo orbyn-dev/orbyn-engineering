@@ -125,15 +125,15 @@ it("says nothing matches and keeps independent reset actions", async () => {
   expect(screen.getAllByRole("button", { name: "Clear filters" }).length).toBeGreaterThan(0);
 });
 
-it("says which tracker is empty and where to make an issue, with no create button", async () => {
+it("says which tracker is empty and keeps New issue available", async () => {
   setIssuesApi(createIssuesMock({ issues: [] }));
   render(<IssuesPage />);
   expect(await screen.findByText("No open issues")).toBeVisible();
-  expect(screen.getByText("Issues are created in the tracker itself.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /new issue|create/i })).toBeNull();
+  expect(screen.queryByText("Issues are created in the tracker itself.")).toBeNull();
+  expect(screen.getByRole("button", { name: "New issue" })).toBeVisible();
 });
 
-it("draws the New issue control with a list and not in the no-issues block, which no frame draws it for", async () => {
+it("draws the New issue control both with rows and when a tracker has no issues", async () => {
   setIssuesApi(createIssuesMock());
   const listed = render(<IssuesPage />);
   expect(await screen.findByRole("button", { name: "New issue" })).toBeVisible();
@@ -141,10 +141,10 @@ it("draws the New issue control with a list and not in the no-issues block, whic
   setIssuesApi(createIssuesMock({ issues: [] }));
   render(<IssuesPage />);
   expect(await screen.findByText("No open issues")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "New issue" })).toBeNull();
+  expect(screen.getByRole("button", { name: "New issue" })).toBeVisible();
 });
 
-it("says what failed, that nothing changed, and retries and copies the details", async () => {
+it("says what failed, and retries and copies the details", async () => {
   const mock = createIssuesMock();
   mock.failNext("list");
   setIssuesApi(mock);
@@ -152,7 +152,7 @@ it("says what failed, that nothing changed, and retries and copies the details",
   const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   render(<IssuesPage />);
   expect(await screen.findByText("Can’t reach the tracker")).toBeVisible();
-  expect(screen.getByText("The tracker did not answer. Your issues are not changed. Orbyn tries again when you press Retry.")).toBeVisible();
+  expect(screen.getByText("The tracker didn’t respond.")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Copy details" }));
   expect(writeText).toHaveBeenCalledWith("GitHub did not answer.");
   await user.click(screen.getByRole("button", { name: "Retry" }));
@@ -506,4 +506,11 @@ it("restores the search and row after returning from a later issue page", async 
   await user.click(await screen.findByRole("link", { name: "Back to Issues" }));
   await waitFor(() => expect(screen.getByRole("button", { name: title })).toHaveFocus());
   expect(screen.getByRole("searchbox")).toHaveValue("picker");
+});
+
+it("keeps issue row buttons, Copy link, and Search issues input at WCAG 24px+ target height", () => {
+  const css = readFileSync(join(process.cwd(), "src/features/issues/issues.css"), "utf8");
+  expect(css).toMatch(/\.iss-search\s+input\s*\{[^}]*height:\s*26px;/s);
+  expect(css).toMatch(/\.iss-clear\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/s);
+  expect(css).toMatch(/\.iss-open\s*\{[^}]*min-height:\s*24px;/s);
 });

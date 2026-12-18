@@ -12,14 +12,15 @@ export function useEscapeClose(active: boolean, onClose: () => void, trigger: ()
   latest.current = { onClose, trigger };
   useEffect(() => {
     if (!active) return;
-    const focusReturn = captureFocusReturn(latest.current.trigger());
+    const initialFocusReturn = captureFocusReturn(latest.current.trigger());
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       // A menu in its exit fade is already closed: it is inert and marked closing.
       const live = ":not([data-closing]):not([inert])";
       if (document.querySelector(`dialog[open], [aria-modal='true'], [data-menu-root]${live}, [data-popover-root]${live}`)) return;
       event.preventDefault();
-      moveFocus(focusReturn, "escape");
+      const currentTrigger = latest.current.trigger();
+      moveFocus(currentTrigger ? captureFocusReturn(currentTrigger) : initialFocusReturn, "escape");
       latest.current.onClose();
     };
     document.addEventListener("keydown", onKeyDown);

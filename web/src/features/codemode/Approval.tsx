@@ -192,7 +192,7 @@ export function ViaClosed({ approval, via }: { approval: Approval; via: Approval
         <span className="approval-wait">Expired{time ? ` · ${time}` : ""}</span>
       </div>
       <ViaFacts approval={approval} via={via} />
-      <p className="cm-banner">Nobody answered in time. The call did not run; the script got a refusal.</p>
+      <p className="cm-banner">Timed out — call declined.</p>
     </article>
   );
 }

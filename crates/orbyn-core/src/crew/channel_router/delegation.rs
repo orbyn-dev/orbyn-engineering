@@ -67,7 +67,7 @@ impl ThreadChannelService {
 
     /// Enqueues a bot delegation using a caller-generated `task_id` so callers such as
     /// `crew_delegate_tool` can register the task in `ChannelWakeCoordinator` before the task
-    /// becomes visible to `BotDrainScheduler`.
+    /// becomes visible to `BotDrainScheduler`. Existing callers keep the settled-pause behavior.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::crew) fn dispatch_bot_delegation_with_id(
         &self,
@@ -82,6 +82,72 @@ impl ThreadChannelService {
         batch_run_id: Option<String>,
         goal_step: bool,
         caller: Option<DirectCaller>,
+    ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
+        self.dispatch_bot_delegation_inner(
+            task_id,
+            thread_id,
+            profile,
+            cfg,
+            prompt,
+            owned_paths,
+            depth,
+            origin,
+            batch_run_id,
+            goal_step,
+            caller,
+            true,
+        )
+    }
+
+    /// Enqueues a keyed `crew_delegate` dispatch without silently settling a paused task: a new
+    /// dispatch for the same bot queues behind the paused task and reports `same_bot_paused` as
+    /// advisory; only explicit human resume/retry/stop changes the paused task.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::crew) fn dispatch_bot_delegation_with_id_preserving_pause(
+        &self,
+        task_id: String,
+        thread_id: &str,
+        profile: &ProjectCrewProfile,
+        cfg: &CrewBotConfig,
+        prompt: &str,
+        owned_paths: Vec<String>,
+        depth: u8,
+        origin: DelegationOrigin,
+        batch_run_id: Option<String>,
+        goal_step: bool,
+        caller: Option<DirectCaller>,
+    ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
+        self.dispatch_bot_delegation_inner(
+            task_id,
+            thread_id,
+            profile,
+            cfg,
+            prompt,
+            owned_paths,
+            depth,
+            origin,
+            batch_run_id,
+            goal_step,
+            caller,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_bot_delegation_inner(
+        &self,
+        task_id: String,
+        thread_id: &str,
+        profile: &ProjectCrewProfile,
+        cfg: &CrewBotConfig,
+        prompt: &str,
+        owned_paths: Vec<String>,
+        depth: u8,
+        origin: DelegationOrigin,
+        batch_run_id: Option<String>,
+        goal_step: bool,
+        caller: Option<DirectCaller>,
+        settle_paused: bool,
     ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
         if depth > CREW_MAX_DEPTH {
             return Err(CoreError::Invalid(format!(
@@ -104,7 +170,9 @@ impl ThreadChannelService {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
             let rec = threads.entry(thread_id.to_owned()).or_default();
             rec.sync_roles_from(profile);
-            self.settle_paused_for_new_dispatch(thread_id, rec, &cfg.id);
+            if settle_paused {
+                self.settle_paused_for_new_dispatch(thread_id, rec, &cfg.id);
+            }
 
             // A principal bot's own dispatch resolves its saved/global selection in drain, so it
             // carries no copied legacy fields; only an explicit override (different provider, model

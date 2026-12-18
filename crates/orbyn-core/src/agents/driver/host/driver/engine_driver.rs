@@ -17,19 +17,7 @@ use crate::error::Result;
 #[async_trait]
 impl EngineDriver for HostDriver {
     fn descriptor(&self) -> EngineDescriptor {
-        let mut descriptor = self.inner.descriptor();
-        // The Cursor SDK has no approval request: the one mode is No approvals, whatever the Rust driver offered.
-        if self.pool.family == "cursor" {
-            descriptor.capabilities.permission_modes =
-                vec![orbyn_contracts::PermissionMode::NoApprovals];
-        }
-        // When configured for the CLI path, the wrapped Rust driver runs and owns its capabilities.
-        let cli_path = (self.path)().is_ok_and(|path| path == EnginePath::Cli);
-        if !cli_path {
-            apply_host_family_capabilities(&self.pool.family, &mut descriptor.capabilities);
-        }
-        // Pi reaches Orbyn's MCP tools (skill tools included) through Orbyn's own extension (`pi_extension`).
-        descriptor
+        self.host_descriptor()
     }
     fn supports_approval(&self) -> bool {
         self.inner.supports_approval()
@@ -104,6 +92,10 @@ impl EngineDriver for HostDriver {
 
     fn family(&self) -> String {
         self.inner.family()
+    }
+
+    fn compaction_route(&self) -> CompactionRoute {
+        self.host_compaction_route()
     }
 
     fn instance(
@@ -283,6 +275,7 @@ impl EngineDriver for HostDriver {
                 return Err(error);
             }
         };
+        self.note_opencode_handshake(&family, &opened);
         let open_session = opened
             .get("engineSessionId")
             .and_then(Value::as_str)

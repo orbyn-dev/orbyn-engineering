@@ -19,6 +19,7 @@ pub mod continuity;
 pub mod counterexamples;
 pub mod decisions;
 mod deliverables;
+mod dispatch_intent;
 pub mod escapes;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
@@ -42,6 +43,7 @@ pub(crate) mod scope_hints;
 mod session_view;
 pub(crate) mod skill_inventory;
 pub mod skills;
+pub(crate) mod stall;
 mod start;
 mod task_lifecycle;
 mod tool_groups;

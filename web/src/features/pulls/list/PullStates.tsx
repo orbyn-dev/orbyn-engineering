@@ -108,7 +108,7 @@ export const Unreachable = ({ forge, onRetry, onCopy }: { forge: string; onRetry
       </>
     }
   >
-    {forge} did not answer. Your pull requests are not changed. Orbyn tries again when you press Retry.
+    {forge} didn’t respond.
   </Block>
 );
 
@@ -127,7 +127,7 @@ export const SignedOut = ({ forge, onSignIn, onLater }: { forge: string; onSignI
       </>
     }
   >
-    Orbyn needs your {forge} account to list pull requests, checks and reviews. Nothing is posted without you.
+    Sign in to {forge} to view pull requests and reviews.
   </Block>
 );
 

@@ -261,6 +261,21 @@ describe("BotFace", () => {
     }
   });
 
+  it("marks compact faces (size <= 24, including 17-23px) static with data-compact and data-animated='false'", () => {
+    for (const size of [16, 20, 24] as const) {
+      const { container, unmount } = render(<BotFace role="builder" state="working" size={size as BotSize} animated />);
+      const face = container.querySelector(".bf-root");
+      expect(face).toHaveAttribute("data-compact", "true");
+      expect(face).toHaveAttribute("data-animated", "false");
+      expect(face).toHaveAttribute("data-anim-mode", "off");
+      unmount();
+    }
+    const { container } = render(<BotFace role="builder" state="working" size={28} animated />);
+    const full = container.querySelector(".bf-root");
+    expect(full).not.toHaveAttribute("data-compact");
+    expect(full).toHaveAttribute("data-animated", "true");
+  });
+
   it("switches subtle, expressive and off motion and gives each seed its own phase", () => {
     const { container, rerender } = render(
       <BotFace role="builder" state="working" phaseSeed="alpha" />,
@@ -448,8 +463,11 @@ describe("babyFounder.css animation and theme rules", () => {
     expect(babyCssText).toContain('[data-state="failed"]');
     expect(babyCssText).toContain('[data-size="16"]');
     expect(babyCssText).toContain('[data-size="24"]');
+    expect(babyCssText).toContain('[data-compact="true"]');
     expect(babyCssText).toContain("[data-offscreen]");
     expect(babyCssText).toContain("[data-background]");
+    expect(babyCssText).toContain(".main-view[hidden]");
+    expect(babyCssText).not.toMatch(/\[data-state="idle"\][^}]*animation:\s*bb-/);
     expect(babyCssText).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*animation:\s*none\s*!important/);
     const faintToken = ["--color", "faint"].join("-");
     expect(babyCssText).not.toContain(faintToken);

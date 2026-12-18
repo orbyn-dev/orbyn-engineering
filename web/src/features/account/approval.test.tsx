@@ -119,7 +119,7 @@ describe("a new device waiting for a trusted one", () => {
     expect(screen.queryByText(/expires in/)).toBeNull();
     expect(screen.queryAllByRole("textbox")).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: "Back to Account" }));
-    expect(await screen.findByText("Use an account to sync your settings")).toBeVisible();
+    expect(await screen.findByText("Sign in to sync settings")).toBeVisible();
   });
 
   it("a locked request closes for good: Try again goes back to the password", async () => {
@@ -192,7 +192,7 @@ describe("a new device waiting for a trusted one", () => {
     expect(await screen.findByText("Denied or cancelled.", undefined, SLOW)).toBeVisible();
     expect(screen.queryByText("The codes didn’t match")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Back to Account" }));
-    expect(await screen.findByText("Use an account to sync your settings")).toBeVisible();
+    expect(await screen.findByText("Sign in to sync settings")).toBeVisible();
   });
 
   it("the request expired: neutral words, new digits next time, and Try again goes back to the password", async () => {
@@ -522,7 +522,7 @@ describe("a session the service ended, told once", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "You were signed out" })).toBeNull());
     first.unmount();
     render(<AccountSection />);
-    expect(await screen.findByText("Use an account to sync your settings")).toBeVisible();
+    expect(await screen.findByText("Sign in to sync settings")).toBeVisible();
     expect(screen.queryByRole("dialog", { name: "You were signed out" })).toBeNull();
   });
 });

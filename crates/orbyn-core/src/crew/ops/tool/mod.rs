@@ -61,6 +61,11 @@ pub(crate) fn delegate_tool_spec() -> Value {
             `owned_paths` is an optional list of relative paths or `dir/**` prefixes (or `**` for whole \
             worktree) for parallel write-lease scoping. `target_repo` is an optional nested repository \
             slug (or `repo/<slug>`) under `<project>/repo/` when targeting a nested Git repository. \
+            `dispatch_key` is an optional explicit attempt identity (1–128 chars of A-Z a-z 0-9 . _ : -): \
+            the same key returns the prior assignment without creating or enqueuing another task; a new \
+            key is an explicit new attempt. When omitted, the identity is derived from the run id and \
+            canonical arguments, so a retransmission in the same run deduplicates while a later turn \
+            or run is a new attempt; pass distinct keys for intentional identical work in one run. \
             Returns immediately; Orbyn automatically wakes the caller in a follow-up turn with \
             `<crew-bot-results>` once every bot delegated in the turn settles — end your turn cleanly \
             instead of polling with `orbyn_thread_wait`.",
@@ -75,6 +80,12 @@ pub(crate) fn delegate_tool_spec() -> Value {
                     "items": { "type": "string" },
                 },
                 "target_repo": { "type": "string" },
+                "dispatch_key": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9._:-]+$",
+                    "description": "Optional explicit attempt identity (1-128 chars of A-Z a-z 0-9 . _ : -; one line, no secrets). Same key returns the prior assignment; a new key starts a new attempt. Omitted derives identity from run id + canonical args: a retransmission in the same run deduplicates, a later turn/run is a new attempt, and intentional identical work in one run must pass distinct keys."
+                },
                 "history": {
                     "type": "array",
                     "maxItems": 8,
@@ -91,7 +102,7 @@ pub(crate) fn delegate_tool_spec() -> Value {
 /// bot and prompt schema separate from the lead's plan and receipt calls.
 pub(in crate::crew) fn enable_goal_actions(spec: &mut Value) {
     spec["description"] = json!(
-        "Delegate with bot, prompt, optional owned_paths and target_repo. For a person's Crew goal request, first use action=plan with steps (work, check, review and optional delivery), or action=plan with workflow_id to start the plan from a saved project workflow. Save the current goal's plan as a reusable template with action=save_workflow, goal_id, name and optional include_prompts (default true). Inspect with action=status. Dispatch each ready step with goal_id, step_id, reason, bot and prompt. End the turn after dispatching all ready work. Before verification use action=integrate with goal_id to merge the recorded writer commits. Request authorized delivery or verify an existing pull with action=deliver, goal_id, step_id, reason and delivery. Present selected final files with action=present, goal_id, step_id and path (observed changed files or files inside the step's write scope only). Ask a running step's worker once for a progress checkpoint with action=checkpoint, goal_id, step_id and optional note (up to 500 characters): this never cancels, stops or restarts work, and a real report or progress acknowledges it. Finish with action=complete, goal_id and summary. If a human decision is essential, use action=ask with goal_id and summary to pause."
+        "Delegate with bot, prompt, optional owned_paths, target_repo and dispatch_key. dispatch_key is an optional explicit attempt identity (1-128 chars of A-Z a-z 0-9 . _ : -): the same key returns the prior assignment without enqueuing again; a new key is an explicit new attempt; when omitted it derives from the run id and canonical args (same-run retransmissions deduplicate, a later turn/run is a new attempt; pass distinct keys for intentional identical work in one run). For a person's Crew goal request, first use action=plan with steps (work, check, review and optional delivery), or action=plan with workflow_id to start the plan from a saved project workflow. Save the current goal's plan as a reusable template with action=save_workflow, goal_id, name and optional include_prompts (default true). Inspect with action=status. Dispatch each ready step with goal_id, step_id, reason, bot and prompt. End the turn after dispatching all ready work. Before verification use action=integrate with goal_id to merge the recorded writer commits. Request authorized delivery or verify an existing pull with action=deliver, goal_id, step_id, reason and delivery. Present selected final files with action=present, goal_id, step_id and path (observed changed files or files inside the step's write scope only). Ask a running step's worker once for a progress checkpoint with action=checkpoint, goal_id, step_id and optional note (up to 500 characters): this never cancels, stops or restarts work, and a real report or progress acknowledges it. Finish with action=complete, goal_id and summary. If a human decision is essential, use action=ask with goal_id and summary to pause."
     );
     let schema = &mut spec["inputSchema"];
     schema["required"] = json!([]);

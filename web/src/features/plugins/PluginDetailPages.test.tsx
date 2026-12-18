@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { StrictMode } from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -10,6 +12,7 @@ import { installMockFetch } from "../../test-support";
 import { resetSnapshotRuntimeForTests } from "../snapshot/runtime";
 import { SnapshotRuntime } from "../snapshot";
 import { installSnapshotTransport } from "../snapshot/shell";
+import * as pluginsApi from "./api";
 import { api } from "./api";
 import { PluginsPage } from "./PluginsPage";
 import { resetPluginsStore, usePluginsStore } from "./state/pluginsStore";
@@ -524,5 +527,72 @@ describe("Plugin detail pages", () => {
     expect(screen.queryByText(/Couldn’t read the browser profiles/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("renders a single Plugins breadcrumb back link on detail pages and meets 24px+ target sizes", async () => {
+    render(<PluginsPage plugin="computer_use" />);
+    expect(await screen.findByRole("heading", { name: "Computer Use" })).toBeVisible();
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumbs).getByRole("link", { name: "Plugins" })).toHaveAttribute("href", "#/plugins");
+    expect(screen.queryByRole("link", { name: "Back to Plugins" })).toBeNull();
+
+    const pluginsCss = readFileSync(join(process.cwd(), "src/features/plugins/ui/plugins.css"), "utf8");
+    const surfacesCss = readFileSync(join(process.cwd(), "src/features/plugins/ui/plugins-surfaces.css"), "utf8");
+    expect(pluginsCss).toMatch(/\.plugins-crumbs\s+a\s*\{[^}]*min-height:\s*24px;/s);
+    expect(pluginsCss).toMatch(/\.plugins-history-thread\s*\{[^}]*min-height:\s*24px;/s);
+    expect(pluginsCss).toMatch(/\.plugins-search-wrap\s+\.native-search-input\s*\{[^}]*height:\s*26px;/s);
+    expect(surfacesCss).toMatch(/\.plugins-page\s+:is\(\.tg-toggle,\s*\.tg-open-skills\)\s*\{[^}]*min-height:\s*var\(--hit\);/s);
+  });
+
+  it("SemPluginPage renders identical DOM and Verify behavior with or without Kernel metadata", async () => {
+    const user = userEvent.setup();
+    const semStatusSpy = vi.spyOn(pluginsApi, "semStatus").mockResolvedValue({
+      available: true,
+      version: "0.30.1",
+      source: "bundled",
+      local_only: true,
+      pinned_version: "0.30.1",
+      pinned_commit: "9f4a8b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a",
+      reason: null,
+    });
+
+    const baseline = render(<PluginsPage plugin="sem" />);
+    expect(await screen.findByRole("heading", { name: "Semantic Code (sem)" })).toBeVisible();
+    await waitForOverviewSettled();
+    expect(await screen.findByText("v0.30.1 · Bundled helper")).toBeVisible();
+    const baselineHtml = screen.getByRole("region", {
+      name: "Semantic VCS (sem) local status",
+    }).outerHTML;
+    baseline.unmount();
+
+    const currentOverview = usePluginsStore.getState().overview!;
+    usePluginsStore.setState({
+      overview: {
+        ...currentOverview,
+        plugins: currentOverview.plugins.map((entry) =>
+          entry.id === "sem"
+            ? {
+                ...entry,
+                kernel_plugin_id: "orbyn.vcs.sem",
+                client_view: "sem.overview",
+                availability: "ready",
+              }
+            : entry,
+        ),
+      },
+    });
+    vi.spyOn(api, "pluginsOverview").mockResolvedValue(usePluginsStore.getState().overview!);
+
+    render(<PluginsPage plugin="sem" />);
+    expect(await screen.findByRole("heading", { name: "Semantic Code (sem)" })).toBeVisible();
+    expect(await screen.findByText("v0.30.1 · Bundled helper")).toBeVisible();
+    const withKernelHtml = screen.getByRole("region", {
+      name: "Semantic VCS (sem) local status",
+    }).outerHTML;
+    expect(withKernelHtml).toBe(baselineHtml);
+
+    const callsBeforeVerify = semStatusSpy.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    await waitFor(() => expect(semStatusSpy.mock.calls.length).toBe(callsBeforeVerify + 1));
   });
 });

@@ -442,25 +442,13 @@ input.welcome-radio:checked {
 }
 
 /* Pass 617, chat-empty. The draft grows around its composer until it needs to scroll. */
-.draft-stage.thread-stage[data-hero] .composer-lane {
-  min-height: min-content;
-  padding: 24px 0 max(32px, env(safe-area-inset-bottom));
-}
 .draft-stage .hero .logo { color: var(--color-textSoft); }
 .draft-stage .hero-title { font-size: clamp(20px, 2vw, 26px); }
 .draft-stage .hero-sub { margin: 0; }
-.draft-ideas { color: var(--color-textSoft); font-size: var(--text-small); }
-.draft-ideas summary { cursor: pointer; width: fit-content; margin-inline: auto; }
-.draft-ideas[open] summary { margin-bottom: 10px; }
 .draft-stage .composer-box { min-height: 100px; }
 @media (max-height: 540px) {
   .draft-stage .hero .logo { display: none; }
   .draft-stage.thread-stage[data-hero] .composer-lane { padding-block: 12px; }
-}
-.draft-stage .composer-bar {
-  flex-wrap: wrap;
-  height: auto;
-  min-height: 42px;
 }
 .draft-stage.thread-stage[data-hero] .composer-context {
   position: static;

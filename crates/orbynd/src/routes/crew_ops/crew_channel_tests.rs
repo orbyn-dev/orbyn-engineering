@@ -486,6 +486,8 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
         roster: vec![builder.clone(), reviewer.clone()],
         max_parallel_bots: 4,
         turn_budget: 20,
+        chief_wake_ceiling: None,
+        execution_policy: None,
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),

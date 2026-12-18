@@ -18,28 +18,28 @@ afterEach(() => vi.restoreAllMocks());
 const puts = () => vi.mocked(fetch).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT");
 
 describe("the Code Mode switch of an engine", () => {
-  it("is off by default and says so, with no Planned pill", async () => {
+  it("is off by default with a single concise description and no Planned pill", async () => {
     render(<CodeModeSetting engine={engine()} />);
     const toggle = await screen.findByRole("switch", { name: "Use Code Mode" });
     await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle).not.toBeChecked();
     expect(screen.queryByText("Planned")).toBeNull();
-    expect(screen.getByText("Off by default.")).toBeInTheDocument();
-    expect(screen.getByText(/Every call in the script still asks as usual\./)).toBeInTheDocument();
+    expect(screen.queryByText("Off by default.")).toBeNull();
+    expect(screen.getByText("Let this engine run multi-tool scripts. Approvals still apply.")).toBeInTheDocument();
     expect(puts()).toHaveLength(0);
     expect(mock.codeMode.writes).toHaveLength(0);
   });
 
-  it("writes once per click, and turning it on names the three tools", async () => {
+  it("writes once per click without leaking internal MCP tool names", async () => {
     render(<CodeModeSetting engine={engine()} />);
     const toggle = await screen.findByRole("switch", { name: "Use Code Mode" });
     await waitFor(() => expect(toggle).toBeEnabled());
     await userEvent.click(toggle);
     await waitFor(() => expect(toggle).toBeChecked());
     expect(mock.codeMode.writes).toEqual([{ engine: "claude", enabled: true }]);
-    expect(screen.getByText("orbyn_code_search")).toBeInTheDocument();
-    expect(screen.getByText("orbyn_code_describe")).toBeInTheDocument();
-    expect(screen.getByText("orbyn_code_run")).toBeInTheDocument();
+    expect(screen.queryByText("orbyn_code_search")).toBeNull();
+    expect(screen.queryByText("orbyn_code_describe")).toBeNull();
+    expect(screen.queryByText("orbyn_code_run")).toBeNull();
     await userEvent.click(toggle);
     await waitFor(() => expect(toggle).not.toBeChecked());
     expect(mock.codeMode.writes).toEqual([{ engine: "claude", enabled: true }, { engine: "claude", enabled: false }]);
@@ -160,9 +160,9 @@ describe("the Code Mode switch of an engine", () => {
     expect(mock.codeMode.writes).toHaveLength(0);
   });
 
-  it("adds Codex's own code mode to the description for a Codex engine", async () => {
+  it("uses the same concise description for a Codex engine", async () => {
     render(<CodeModeSetting engine={engine({ id: "codex", name: "Codex" })} />);
-    expect(await screen.findByText(/Codex also has its own code mode\. Both work, and neither needs the other\./)).toBeInTheDocument();
+    expect(await screen.findByText("Let this engine run multi-tool scripts. Approvals still apply.")).toBeInTheDocument();
   });
 
   it("ignores a write's answer that comes back after the engine changed", async () => {
