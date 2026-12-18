@@ -36,7 +36,8 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::conversation::automations::kernel::register_kernel(builder)?;
         crate::tools::mcp::kernel::register_kernel(builder)?;
         crate::browser::preview::kernel::register_kernel(builder)?;
-        crate::issues::kernel::register_kernel(builder)
+        crate::issues::kernel::register_kernel(builder)?;
+        crate::crew::flow::kernel::register_kernel(builder)
     })
 }
 
@@ -168,6 +169,7 @@ mod tests {
     use crate::conversation::plan_kernel::PlanQuery;
     use crate::crew::always_on::kernel::AlwaysOnReadQuery;
     use crate::crew::briefing::kernel::BriefingQuery;
+    use crate::crew::flow::kernel::{FlowBoardReadQuery, FlowRunReadQuery};
     use crate::crew::maintenance::kernel::MaintenanceQuery;
     use crate::governance::computer::kernel::ComputerStateReadQuery;
     use crate::plugins::kernel::{AvailabilityState, Outcome};
@@ -183,7 +185,7 @@ mod tests {
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
         let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 17);
+        assert_eq!(registry.plugins().len(), 19);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible
@@ -241,12 +243,11 @@ mod tests {
         let is = registry
             .read_availability::<crate::issues::kernel::IssuesThreadStateReadQuery>()
             .state;
+        let fb = registry.read_availability::<FlowBoardReadQuery>().state;
+        let fr = registry.read_availability::<FlowRunReadQuery>().state;
         assert_eq!(
-            (sw, lp, vc, bp, cap, ny, at, ah, mcp, is),
-            (
-                eligible, eligible, eligible, eligible, eligible, eligible, eligible, eligible,
-                eligible, eligible
-            )
+            [sw, lp, vc, bp, cap, ny, at, ah, mcp, is, fb, fr],
+            [eligible; 12]
         );
     }
 

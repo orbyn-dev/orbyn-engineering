@@ -23,7 +23,7 @@ mod dispatch_intent;
 pub mod escapes;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
-mod flow;
+pub(crate) mod flow;
 pub mod futures;
 pub(crate) mod goal;
 pub(crate) mod goal_delivery;
