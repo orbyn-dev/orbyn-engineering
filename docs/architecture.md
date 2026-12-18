@@ -1318,7 +1318,12 @@ then validated before anything is published: `skills/catalog.json` and
 frontmatter names it, every reference file must stay inside its skill folder,
 and the tree must contain no traversal, no symlink under `skills/` and no link
 outside the library except the library's own host skill links into
-`skills/<name>`. Kept files are bounded across the whole revision (4 MiB
+`skills/<name>`. Mandatory closure (cataloged `SKILL.md` and transitive local
+Markdown links in `skills/`) rejects missing targets, symlinks, traversal and
+dev-only paths (`.git/`, `repo/`, `output/`, `orbyn-references/`); external
+links, placeholders, vendored `upstream/` links, optional root docs and
+non-executing `PATH` helper-script probes stay diagnostics. Kept files are
+bounded across the whole revision (4 MiB
 per file, 20,000 tracked files and 128 MiB per library) and covered by per-file
 SHA-256 digests and a tree digest. A mismatched caller-pinned digest or a
 serialized manifest larger than the 8 MiB reopen limit refuses the refresh

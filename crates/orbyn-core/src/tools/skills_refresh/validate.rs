@@ -41,6 +41,7 @@ pub(crate) struct ValidatedLibrary {
     pub(super) tree_digest: String,
     pub(super) skills: Vec<String>,
     pub(super) bytes: u64,
+    pub(super) closure: super::closure::LibraryClosureReport,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -121,6 +122,7 @@ pub(super) fn read_bounded_regular(path: &Path, limit: u64, what: &str) -> Resul
     Ok(bytes)
 }
 
+pub(crate) use super::closure::validate_library_closure;
 pub(crate) use super::walk::validate_library_tree;
 
 /// Validate a published revision directory and its manifest against each other.
