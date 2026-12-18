@@ -57,45 +57,14 @@ const usageReport = (engines: Engine[]): UsageReport => ({
 });
 
 const requestRow = (over: Partial<UsageRequestRow> = {}): UsageRequestRow => ({
-  id: 1,
-  request_key: "claude:claude-work:-:req-1:a0",
-  workspace: null,
-  account: "claude-work",
-  harness: "claude",
-  backend: null,
-  endpoint: null,
-  runtime_version: null,
-  session: null,
-  run: null,
-  bot: null,
-  attempt: 0,
-  request_id: "req-1",
-  sequence: 0,
-  at,
-  day: today,
-  evidence: "stream_final",
-  activity: "user",
-  model: "local-model",
-  tier: "standard",
-  input_tokens: 400,
-  output_tokens: 200,
-  cache_read_tokens: 600,
-  cache_write_tokens: 0,
-  prompt_tokens: 1000,
-  reasoning_tokens: 50,
-  reasoning_in_output: true,
-  total_tokens: 1200,
-  semantics: "increment",
-  operation: "billable",
-  reported_cost: null,
-  reported_currency: null,
-  estimated_cost: null,
-  cost_currency: null,
-  pricing_source: "rate_card",
-  rate_version: "undated",
-  parent_key: null,
-  overlap: "none",
-  billable: true,
+  id: 1, request_key: "claude:claude-work:-:req-1:a0", workspace: null, account: "claude-work", harness: "claude",
+  backend: null, endpoint: null, runtime_version: null, session: null, run: null, bot: null, attempt: 0,
+  request_id: "req-1", sequence: 0, at, day: today, evidence: "stream_final", activity: "user",
+  model: "local-model", tier: "standard", input_tokens: 400, output_tokens: 200, cache_read_tokens: 600,
+  cache_write_tokens: 0, prompt_tokens: 1000, reasoning_tokens: 50, reasoning_in_output: true, total_tokens: 1200,
+  semantics: "increment", operation: "billable", reported_cost: null, reported_currency: null,
+  estimated_cost: null, cost_currency: null, pricing_source: "rate_card", rate_version: "undated",
+  parent_key: null, overlap: "none", billable: true,
   ...over,
 });
 
@@ -174,20 +143,22 @@ it("tokens overview shows measured tokens, cache hit and an unreported cache wri
 
   expect(screen.getByRole("heading", { name: "Measured tokens" })).toBeVisible();
   await waitFor(() => expect(card("Total tokens")).toHaveTextContent("1,200"));
-  await waitFor(() => expect(card("Total tokens")).toHaveTextContent("Measured · 1 request · input + output"));
+  await waitFor(() => expect(card("Total tokens")).toHaveTextContent("1 request"));
   expect(card("Input")).toHaveTextContent("1,000");
   expect(card("Input")).toHaveTextContent("Uncached 400 · cache read 600");
   expect(card("Output")).toHaveTextContent("200");
-  expect(card("Output")).toHaveTextContent("Includes 50 reasoning tokens");
+  expect(card("Output")).toHaveTextContent("Includes 50 reasoning");
   expect(card("Cache hit")).toHaveTextContent("60%");
 
+  await userEvent.click(screen.getByText("Token breakdown"));
   const cacheWrite = screen.getByRole("row", { name: /Cache write/ });
   expect(cacheWrite).toHaveTextContent("Unavailable");
   expect(cacheWrite).toHaveTextContent("not reported by this provider, not zero");
   expect(screen.getByRole("row", { name: /Cache read/ })).toHaveTextContent("600");
   expect(screen.getByRole("row", { name: /Reasoning/ })).toHaveTextContent("50");
+
+  await userEvent.click(screen.getByText("Coverage & notes"));
   expect(screen.getByText("Unknown is not zero")).toBeVisible();
-  expect(screen.getByText("Four readings stay separate")).toBeVisible();
   expect(screen.getByText("Coverage notes")).toBeVisible();
   expect(screen.getByText(/Local history is aggregated per day and model/)).toBeVisible();
 
@@ -197,8 +168,8 @@ it("tokens overview shows measured tokens, cache hit and an unreported cache wri
   expect(screen.getByRole("columnheader", { name: "Case" })).toBeVisible();
   expect(screen.getByText("Partial history is labelled, not hidden")).toBeVisible();
 
-  // A callout link opens the Cost reading and keeps the four tabs in step.
-  await userEvent.click(within(screen.getByText("Four readings stay separate").parentElement as HTMLElement).getByRole("button", { name: "Cost" }));
+  // Switching tabs opens the Cost reading and keeps the tabs in step.
+  await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
 });
 
@@ -240,8 +211,9 @@ it("cost reading separates estimated, reported and unpriced requests and shows p
   expect(card("Reported")).toHaveTextContent("$0.0020");
   expect(card("Unpriced")).toHaveTextContent("1");
   expect(card("Unpriced")).toHaveTextContent("Requests with neither a rate nor a reported charge in this window");
-  expect(card("Other currencies")).toHaveTextContent("None");
+  expect(screen.queryByText("Other currencies")).toBeNull();
 
+  await userEvent.click(screen.getByText("Request breakdown"));
   const reported = screen.getByRole("row", { name: /req-reported/ });
   expect(reported).toHaveTextContent("$0.0020");
   expect(reported).toHaveTextContent("Reported");
@@ -250,6 +222,8 @@ it("cost reading separates estimated, reported and unpriced requests and shows p
   expect(unpriced).toHaveTextContent("Unpriced");
   expect(unpriced).toHaveTextContent("Unavailable");
   expect(unpriced).toHaveTextContent("no rate or reported charge");
+
+  await userEvent.click(screen.getByText("Rate provenance & notes"));
   expect(screen.getByText("Rate provenance")).toBeVisible();
   expect(screen.getByText("Unpriced is not zero")).toBeVisible();
   expect(screen.getByText("A reported charge replaces an estimate, never adds to it")).toBeVisible();
@@ -299,6 +273,7 @@ it("unknown splits stay Unknown rather than zero and unpriced is not free", asyn
   await waitFor(() => expect(card("Input")).toHaveTextContent("1,000"));
   await waitFor(() => expect(card("Input")).toHaveTextContent("Uncached Unavailable · cache read Unavailable"));
   expect(card("Cache hit")).toHaveTextContent("Unknown");
+  await userEvent.click(screen.getByText("Token breakdown"));
   expect(screen.getByRole("row", { name: /Uncached input/ })).toHaveTextContent("Unknown");
   expect(screen.getByRole("row", { name: /Cache read/ })).toHaveTextContent("Unavailable");
   expect(screen.getByRole("row", { name: /^Total/ })).toHaveTextContent("1,200");
@@ -307,6 +282,7 @@ it("unknown splits stay Unknown rather than zero and unpriced is not free", asyn
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
   expect(card("Unpriced")).toHaveTextContent("1");
+  await userEvent.click(screen.getByText("Request breakdown"));
   const unknown = screen.getByRole("row", { name: /req-unknown/ });
   expect(unknown).toHaveTextContent("Unpriced");
   expect(unknown).toHaveTextContent("1,000 input (cache split unknown)");
@@ -348,6 +324,7 @@ it("cost reading pages older requests and shows a currency that is not combined"
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
   expect(card("Estimated")).toHaveTextContent("€3.00");
+  await userEvent.click(screen.getByText("Request breakdown"));
   expect(screen.getByText("Showing newest 1 of 2 requests.")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Show older" }));
   expect(await screen.findByRole("row", { name: /req-old/ })).toBeVisible();
@@ -376,6 +353,7 @@ it("account billing keeps a provider statement separate or says not connected", 
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
   expect(card("Account billing")).toHaveTextContent("$5.00");
   expect(screen.getByText(/Grok Build \(Cursor\) account statement/)).toBeVisible();
+  await userEvent.click(screen.getByText("About account billing"));
   expect(screen.getByText("Never add a provider statement to local estimates")).toBeVisible();
   expect(screen.getByText("What is authorized")).toBeVisible();
   // Organization rows do not exist while reporting is not connected: the old present-tense
@@ -395,6 +373,7 @@ it("account billing says not connected when no provider statement exists", async
   expect(card("Account billing")).toHaveTextContent("Not connected");
   expect(screen.getAllByText(/Organization reporting is optional and separately authorized/).length).toBeGreaterThan(0);
   // No organization rows exist, so no present-tense claim that unmatched/delayed rows are shown.
+  await userEvent.click(screen.getByText("About account billing"));
   expect(screen.queryByText("Unmatched external use and delayed data stay in their own rows.")).toBeNull();
   expect(screen.getByText(/When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here\./)).toBeVisible();
 });
@@ -460,7 +439,7 @@ it("session usage separates context occupancy from cumulative usage and never ad
   );
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  await userEvent.click(screen.getByRole("button", { name: "Session breakdown" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
 
   const chiefRow = await screen.findByRole("row", { name: /Chief of Staff/ });
@@ -474,6 +453,7 @@ it("session usage separates context occupancy from cumulative usage and never ad
   expect(card("Context occupancy · current")).toHaveTextContent("43,520 of 128,000 tokens in the current prompt and conversation");
   expect(card("Cumulative usage · session")).toHaveTextContent("8,049,685");
   expect(screen.getByText(/The same session has two readings/)).toBeVisible();
+  await userEvent.click(screen.getByText("Notes & definitions"));
   expect(screen.getByText("Do not add these rows")).toBeVisible();
   // Tokens/sec is honest about its basis: the first/last cumulative snapshot window, not provider decode telemetry.
   expect(
@@ -577,14 +557,15 @@ it("U1 to U3 rendered numbers: measured tokens, cache hit and an unknown split s
   // The total can settle from the aggregate usage report before the per-request list arrives; wait for
   // the request-dependent subtitle and unknown-split note together rather than reading them mid-settle.
   await waitFor(() => {
-    expect(card("Total tokens")).toHaveTextContent("Measured · 2 requests · input + output");
-    expect(card("Total tokens")).toHaveTextContent("includes 1,000 unknown-split");
+    expect(card("Total tokens")).toHaveTextContent("2 requests");
+    expect(card("Total tokens")).toHaveTextContent("1,000 unknown-split");
   });
   expect(card("Input")).toHaveTextContent("1,000");
   expect(card("Input")).toHaveTextContent("Uncached 400 · cache read 600");
   expect(card("Output")).toHaveTextContent("400");
-  expect(card("Output")).toHaveTextContent("Includes 50 reasoning tokens");
+  expect(card("Output")).toHaveTextContent("Includes 50 reasoning");
   expect(card("Cache hit")).toHaveTextContent("60%");
+  await userEvent.click(screen.getByText("Token breakdown"));
   expect(
     screen.getAllByRole("row", { name: /Total/ }).some((row) => /2,400/.test(row.textContent ?? "")),
   ).toBe(true);
@@ -592,6 +573,7 @@ it("U1 to U3 rendered numbers: measured tokens, cache hit and an unknown split s
   // U3's request row keeps its split Unknown, never zero on the Cost reading.
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  await userEvent.click(screen.getByText("Request breakdown"));
   const unknown = await screen.findByRole("row", { name: /req-u3/ });
   expect(unknown).toHaveTextContent("Input Unknown");
   expect(unknown).toHaveTextContent("Unpriced");

@@ -323,20 +323,18 @@ it("moves between the four usage readings with the arrow keys and reads a meter 
   const cost = screen.getByRole("tab", { name: "Cost" });
   const limits = screen.getByRole("tab", { name: "Limits" });
   const billing = screen.getByRole("tab", { name: "Account billing" });
+  const sessions = screen.getByRole("tab", { name: "Sessions" });
   expect(tokens).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", tokens.id);
   tokens.focus();
   await userEvent.keyboard("{ArrowRight}");
-  expect(cost).toHaveAttribute("aria-selected", "true");
-  expect(cost).toHaveFocus();
+  expect(cost).toHaveAttribute("aria-selected", "true"); expect(cost).toHaveFocus();
   await userEvent.keyboard("{ArrowRight}");
-  expect(limits).toHaveAttribute("aria-selected", "true");
-  expect(limits).toHaveFocus();
+  expect(limits).toHaveAttribute("aria-selected", "true"); expect(limits).toHaveFocus();
   expect(await screen.findByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuetext", "85% used");
-  await userEvent.keyboard("{End}");
-  expect(billing).toHaveAttribute("aria-selected", "true");
-  await userEvent.keyboard("{Home}");
-  expect(tokens).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{ArrowRight}"); expect(billing).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{End}"); expect(sessions).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{Home}"); expect(tokens).toHaveAttribute("aria-selected", "true");
 });
 
 it("usage-claude-windows: renders Claude Code reported windows when available and falls back to Not reported otherwise", async () => {
@@ -586,8 +584,8 @@ it("usage: names the page, the four reading tabs, the periods, the provider filt
   for (const label of ["Past 24h", "7 days", "30 days", "90 days"]) expect(within(periods).getByRole("radio", { name: label })).toBeVisible();
   expect(screen.getByRole("button", { name: /All providers/ })).toBeVisible();
   const totals = screen.getByRole("region", { name: "Totals" });
-  expect(totals).toHaveTextContent("Processed tokens");
-  expect(totals).toHaveTextContent("Cache hits");
+  expect(totals).toHaveTextContent("Total tokens");
+  expect(totals).toHaveTextContent("Cache hit");
   expect(screen.getByRole("heading", { name: "Measured tokens" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Breakdown" })).toBeVisible();
   for (const head of ["Model", "Cost", "Cache hit", "Share", "Tokens"]) expect(screen.getAllByRole("columnheader", { name: head }).length).toBeGreaterThan(0);
@@ -681,7 +679,8 @@ it("renders Connected computers and switches device when clicking a peer PC row"
 it("shows Show all providers reset button when selecting an inactive provider", async () => {
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  await userEvent.click(screen.getByRole("button", { name: /OpenCode/ }));
+  await userEvent.click(screen.getByRole("button", { name: /All providers/ }));
+  await userEvent.click(screen.getByRole("menuitem", { name: /OpenCode/ }));
   expect(screen.getByText("No usage for OpenCode in this period.")).toBeVisible();
   const reset = screen.getByRole("button", { name: "Show all providers" });
   expect(reset).toBeVisible();
