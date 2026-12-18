@@ -203,7 +203,7 @@ describe("runpage-stale", () => {
     serve({ pull: { ...publishedPull, proof: proofOn(`b19d00c${"2".repeat(33)}`) } });
     await open(NOW);
     expect(screen.getByText(/new commits since this run/)).toBeVisible();
-    expect(screen.getAllByText("Stale")).toHaveLength(2);
+    expect(screen.getAllByText("Stale")).toHaveLength(3);
     expect(screen.queryByText(/the pull request’s latest commit\.$/)).toBeNull();
   });
 

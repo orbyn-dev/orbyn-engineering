@@ -37,6 +37,9 @@ const renderPage = async (element: Parameters<typeof render>[0]) => {
   return view;
 };
 
+/** A finished run whose checks all passed, for the green verified-proof cases (the default fixture keeps a failing check). */
+const passingRun = () => runPage({ checks: runPage().checks.map((one) => ({ ...one, outcome: "pass", exit_code: 0 })) });
+
 /** Save as file and Copy PR comment both open the panel (frame `runpage-publish-menu`); the action is then taken inside it. */
 const panel = async (user: ReturnType<typeof userEvent.setup>, opener: string) => {
   await user.click(screen.getByRole("button", { name: opener }));
@@ -238,17 +241,17 @@ describe("the Run page", () => {
 });
 
 describe("Verify signed proof (frame `runpage-verify`)", () => {
-  it("shows green Verified · signed at {time} when the service verifies the proof", async () => {
+  it("shows green Run proof: Verified on this device (signed_at {time}) when the service verifies the proof", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === "POST" && String(url).endsWith("/api/crew/flow/runs/task-redirect/verify")) {
         return Promise.resolve(answer({ status: "verified", signed_at: "2026-11-07T14:58:00Z" }));
       }
-      return Promise.resolve(answer(runPage()));
+      return Promise.resolve(answer(passingRun()));
     }));
-    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await renderPage(<RunPage detail={taskDetail()} pull={142} currentHead="a41c9e2" />);
     await user.click(screen.getByRole("button", { name: "Verify" }));
-    const status = await screen.findByText("Verified · signed at 2026-11-07 14:58 UTC");
+    const status = await screen.findByText("Run proof: Verified on this device (signed_at 2026-11-07 14:58 UTC)");
     expect(status).toHaveClass("rp-verify-ok");
     expect(screen.getByText("Return people to the page they came from. Add tests.")).toBeInTheDocument();
   });
@@ -318,11 +321,11 @@ describe("Verify signed proof (frame `runpage-verify`)", () => {
           ? Promise.resolve(answer({ code: "internal", message: "Verify retry failed." }, 500))
           : Promise.resolve(answer({ status: "verified", signed_at: "2026-11-07T14:58:00Z" }));
       }
-      return Promise.resolve(answer(runPage()));
+      return Promise.resolve(answer(passingRun()));
     }));
-    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await renderPage(<RunPage detail={taskDetail()} pull={142} currentHead="a41c9e2" />);
     await user.click(screen.getByRole("button", { name: "Verify" }));
-    expect(await screen.findByText("Verified · signed at 2026-11-07 14:58 UTC")).toHaveClass("rp-verify-ok");
+    expect(await screen.findByText("Run proof: Verified on this device (signed_at 2026-11-07 14:58 UTC)")).toHaveClass("rp-verify-ok");
 
     shouldFail = true;
     await user.click(screen.getByRole("button", { name: "Verify" }));

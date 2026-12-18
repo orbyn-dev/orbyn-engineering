@@ -21,7 +21,7 @@ import {
 } from "./runExport";
 import { SaveError, SavedNotice } from "./SaveNotice";
 import { ProofBanners, useProof } from "./ProofBanners";
-import { SignedProof } from "./SignedProof";
+import { RunProofDetail } from "./proof/RunProofDetail";
 import { provedOf, shortHead, staleOf } from "./stale";
 import { RunPageShape } from "./shape";
 import "./runpage.css";
@@ -323,7 +323,7 @@ export function RunPage({
         {model.plan ? <PlanSteps steps={model.plan} /> : null}
       </div>
 
-      <div className="rp-sec">
+      <div className="rp-sec" id="rp-checks">
         <h3>Checks</h3>
         {!liveTaskAbsent && model.finished ? (
           <div className="rp-actions">
@@ -552,9 +552,12 @@ export function RunPage({
         </div>
       ) : null}
 
-      <SignedProof
+      <RunProofDetail
+        detail={detail}
+        run={run ?? null}
         taskId={taskId}
-        disabledReason={liveTaskAbsent ? LIVE_ABSENT_REASON : null}
+        currentHead={currentHead}
+        liveTaskAbsent={liveTaskAbsent}
       />
     </section>
   );
