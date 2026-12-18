@@ -33,7 +33,8 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::agents::adapter::kernel_read::register_kernel(builder)?;
         crate::crew::needs_you_kernel::register_kernel(builder)?;
         crate::conversation::automations::kernel::register_kernel(builder)?;
-        crate::tools::mcp::kernel::register_kernel(builder)
+        crate::tools::mcp::kernel::register_kernel(builder)?;
+        crate::browser::preview::kernel::register_kernel(builder)
     })
 }
 
@@ -47,6 +48,7 @@ pub(super) fn build_integrations(kernel_integrations: &[String]) -> IntegrationR
         crate::crew::routing_kernel::INTEGRATION,
         crate::plugins::voice::kernel::INTEGRATION,
         crate::tools::mcp::kernel::APP_TOOL_INFO_INTEGRATION,
+        crate::browser::preview::kernel::INTEGRATION,
     ] {
         if let Err(error) = registry.register(descriptor) {
             tracing::error!(
@@ -176,7 +178,7 @@ mod tests {
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
         let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 14);
+        assert_eq!(registry.plugins().len(), 15);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible
@@ -211,6 +213,9 @@ mod tests {
         let vc = registry
             .read_availability::<crate::plugins::voice::kernel::VoiceConfigReadQuery>()
             .state;
+        let bp = registry
+            .read_availability::<crate::browser::preview::kernel::BrowserPreviewsReadQuery>()
+            .state;
         let cap = registry
             .read_availability::<crate::agents::adapter::kernel_read::CapabilityQuery>()
             .state;
@@ -225,9 +230,10 @@ mod tests {
             .read_availability::<crate::tools::mcp::kernel::McpCatalogToolsReadQuery>()
             .state;
         assert_eq!(
-            (sw, lp, vc, cap, ny, at, ah, mcp),
+            (sw, lp, vc, bp, cap, ny, at, ah, mcp),
             (
-                eligible, eligible, eligible, eligible, eligible, eligible, eligible, eligible
+                eligible, eligible, eligible, eligible, eligible, eligible, eligible, eligible,
+                eligible
             )
         );
     }

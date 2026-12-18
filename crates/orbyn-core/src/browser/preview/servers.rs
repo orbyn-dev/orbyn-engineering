@@ -175,10 +175,39 @@ pub(super) async fn listeners(checkout: &Path) -> Vec<LocalServer> {
     servers
 }
 
+async fn listeners_via_adapter(checkout: &Path) -> Vec<LocalServer> {
+    if cfg!(windows) {
+        let ps = output("powershell.exe", WINDOWS_LISTENERS)
+            .await
+            .unwrap_or_default();
+        let mut found = parse_windows_listeners(&ps);
+        if found.is_empty() {
+            let ns = output("netstat", &["-ano", "-p", "TCP"])
+                .await
+                .unwrap_or_default();
+            found = parse_netstat(&ns);
+        }
+        return super::kernel::filter_local_servers(found, checkout, true, process_folder);
+    }
+    let text = output("lsof", &["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"])
+        .await
+        .unwrap_or_default();
+    super::kernel::project_lsof_servers(&text, checkout, process_folder)
+}
+
 impl Core {
     /// Servers listening from this thread's checkout. Where a process's folder
     /// cannot be read, every loopback listener is shown and marked as such.
     pub async fn local_servers(&self, thread_id: &str) -> Result<Vec<LocalServer>> {
+        if self.kernel_integration_selected(super::kernel::LOCAL_SERVERS_ADAPTER_KEY) {
+            let thread = self.store.thread(thread_id)?;
+            let checkout = crate::util::canonicalize(Path::new(&thread.cwd))?;
+            return Ok(listeners_via_adapter(&checkout).await);
+        }
+        self.local_servers_original(thread_id).await
+    }
+
+    pub(crate) async fn local_servers_original(&self, thread_id: &str) -> Result<Vec<LocalServer>> {
         let thread = self.store.thread(thread_id)?;
         let checkout = crate::util::canonicalize(Path::new(&thread.cwd))?;
         Ok(listeners(&checkout).await)
