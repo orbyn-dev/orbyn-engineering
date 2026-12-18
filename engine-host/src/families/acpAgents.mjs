@@ -266,7 +266,7 @@ export function antigravityLaunchArgs(command) {
   if (typeof command !== "string") return [];
   const base = command.trim().split(/[\\/]/).pop() ?? "";
   const stem = base.replace(/\.(?:exe|cmd)$/i, "").toLowerCase();
-  return stem === "agy" ? ["acp"] : [];
+  return stem === "agy" || stem === "antigravity" ? ["acp"] : [];
 }
 
 /** Kiro's V3 ACP launch; the V2 engine rejects these flags and mode/model are per session. */

@@ -349,6 +349,13 @@ pub async fn probe_version(executable: &Path) -> Option<String> {
 }
 
 pub fn probe_version_blocking(executable: &Path) -> Option<String> {
+    probe_version_blocking_with_timeout(executable, PROBE_TIMEOUT)
+}
+
+pub(crate) fn probe_version_blocking_with_timeout(
+    executable: &Path,
+    timeout: Duration,
+) -> Option<String> {
     let mut cmd = std::process::Command::new(executable);
     crate::host::child_env::for_engine(&mut cmd);
     cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
@@ -356,11 +363,37 @@ pub fn probe_version_blocking(executable: &Path) -> Option<String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let output = cmd.output().ok()?;
-    output
-        .status
+    let mut child = cmd.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let mut limited = std::io::Read::take(&mut stdout, 8 * 1024);
+        let _ = std::io::Read::read_to_end(&mut limited, &mut buf);
+        buf
+    });
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let output = reader.join().ok()?;
+    status
         .success()
-        .then(|| format_version_stdout(&output.stdout))
+        .then(|| format_version_stdout(&output))
         .flatten()
 }
 
