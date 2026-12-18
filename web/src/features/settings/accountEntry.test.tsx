@@ -17,7 +17,7 @@ describe("the Account category in Settings", () => {
     expect(general).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("link", { name: "Account" })).toBeNull();
     expect(screen.queryByText("Account")).toBeNull();
-    expect(screen.getByText("Applies to this computer")).toBeVisible();
+    expect(screen.queryByText("Applies to this computer")).toBeNull();
     expect(await screen.findByText("Quit confirmation")).toBeVisible();
     expect(screen.getByText("New threads start in")).toBeVisible();
     expect(screen.getByText("Thread notifications")).toBeVisible();
