@@ -10,7 +10,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
 use std::time::Instant;
 
 use super::access::{InFlight, ServiceAccess, failure_class, refusal_class};
@@ -18,7 +18,7 @@ use super::access::{InFlight, ServiceAccess, failure_class, refusal_class};
 use super::contract::{Availability, AvailabilityState, KernelPluginReport, Observation};
 use super::contract::{
     BuildResult, Call, CallCancel, CallOptions, KernelError, KernelPluginDescriptor,
-    KernelPluginKind, Outcome, QueryHandler, ReadQuery, RequestScope, ScopeKind,
+    KernelPluginKind, Outcome, QueryHandler, ReadQuery, ScopeKind, ScopedReader,
 };
 
 #[cfg(test)]
@@ -51,6 +51,7 @@ pub(super) struct PluginRecord {
     pub(super) kind: KernelPluginKind,
     pub(super) dependencies: Vec<usize>,
     pub(super) state: Mutex<Lifecycle>,
+    pub(super) ready: RwLock<Option<Arc<dyn Any + Send + Sync>>>,
 }
 
 /// The compiled registry: immutable registrations plus per-plugin lifecycle state.
@@ -188,25 +189,30 @@ impl Registry {
     /// Runs a typed read through its registered handler. A handler refusal is returned unchanged
     /// even when shutdown/cancellation races the call; `Unavailable`, `Failed` and `Cancelled` may
     /// fall back to the host's original implementation, which re-checks authority.
-    pub(crate) fn invoke<Q: ReadQuery>(
-        &self,
-        scope: &RequestScope,
-        reader: &Q::Reader,
+    pub(crate) fn invoke<'a, Q: ReadQuery>(
+        &'a self,
+        reader: Q::Reader<'a>,
         input: Q::Input,
     ) -> std::result::Result<Q::Output, KernelError> {
-        self.invoke_with::<Q>(scope, reader, input, CallOptions::default())
+        self.invoke_with::<Q>(reader, input, CallOptions::default())
     }
 
     /// Runs a typed read with optional per-request cancellation and deadline.
-    pub(crate) fn invoke_with<Q: ReadQuery>(
-        &self,
-        scope: &RequestScope,
-        reader: &Q::Reader,
+    pub(crate) fn invoke_with<'a, Q: ReadQuery>(
+        &'a self,
+        reader: Q::Reader<'a>,
         input: Q::Input,
-        options: CallOptions<'_>,
+        options: CallOptions<'a>,
     ) -> std::result::Result<Q::Output, KernelError> {
+        let scope = reader.scope();
         let started = (cfg!(test) || tracing::enabled!(tracing::Level::DEBUG)).then(Instant::now);
-        let Some(&index) = self.capabilities.get(Q::KEY) else {
+        let Some(index) = (if self.records.len() <= 8 {
+            self.records
+                .iter()
+                .position(|r| r.descriptor.provides == Q::KEY)
+        } else {
+            self.capabilities.get(Q::KEY).copied()
+        }) else {
             return Err(KernelError::Unavailable {
                 plugin: Q::KEY,
                 reason: "no plugin provides this read query".into(),
@@ -244,16 +250,22 @@ impl Registry {
             self.observe(record, scope.kind(), started, &error);
             return Err(error);
         }
-        let instance = match self.activate(index) {
-            Ok(instance) => instance,
-            Err(error) => {
-                self.observe(record, scope.kind(), started, &error);
-                return Err(error);
+        let mut ready = Some(record.ready.read().unwrap_or_else(PoisonError::into_inner));
+        let cold;
+        let instance = match ready.as_deref().and_then(Option::as_deref) {
+            Some(instance) => instance,
+            None => {
+                ready = None;
+                cold = self
+                    .activate(index)
+                    .inspect_err(|error| self.observe(record, scope.kind(), started, error))?;
+                &*cold
             }
         };
-        let handler = match instance.downcast::<QueryHandlerBox<Q>>() {
-            Ok(handler) => handler,
-            Err(_) => {
+        let handler = match instance.downcast_ref::<QueryHandlerBox<Q>>() {
+            Some(handler) => handler,
+            None => {
+                drop(ready);
                 let cause = "the registered handler has an unexpected type".to_owned();
                 self.fail_ready(record, &cause);
                 let error = KernelError::Failed {
@@ -266,12 +278,12 @@ impl Registry {
         };
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             handler.0.read(Call {
-                scope,
                 reader,
                 cancel,
                 input,
             })
         }));
+        drop(ready);
         let failure = match outcome {
             // A refusal is never converted into cancellation: the host must see a denial as a
             // denial and must never retry it through the original implementation.
@@ -312,6 +324,7 @@ impl Registry {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut replaced = None;
         if matches!(*state, Lifecycle::Ready(_)) {
+            *record.ready.write().unwrap_or_else(PoisonError::into_inner) = None;
             let next = Lifecycle::Failed {
                 cause: cause.to_owned(),
             };

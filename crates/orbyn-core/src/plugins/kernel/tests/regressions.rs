@@ -72,7 +72,7 @@ fn a_panicking_factory_fails_the_plugin_and_wakes_waiters() {
         let tx = result_tx.clone();
         thread::spawn(move || {
             let scope = RequestScope::project("p-panic").unwrap();
-            let _ = tx.send(registry.invoke::<ProbeQuery>(&scope, &(), ()));
+            let _ = tx.send(registry.invoke::<ProbeQuery>(scope, ()));
         })
     };
     entered.wait();
@@ -81,7 +81,7 @@ fn a_panicking_factory_fails_the_plugin_and_wakes_waiters() {
         let tx = result_tx.clone();
         thread::spawn(move || {
             let scope = RequestScope::project("p-panic").unwrap();
-            let _ = tx.send(registry.invoke::<ProbeQuery>(&scope, &(), ()));
+            let _ = tx.send(registry.invoke::<ProbeQuery>(scope, ()));
         })
     };
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -128,7 +128,7 @@ fn a_panicking_dependency_fails_the_parent_without_wedging() {
     register_probe(&mut builder, &["test.service.v1"], ok_probe()).unwrap();
     let registry = builder.build().unwrap();
     let scope = RequestScope::project("p-dep-panic").unwrap();
-    let error = registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap_err();
+    let error = registry.invoke::<ProbeQuery>(scope, ()).unwrap_err();
     match error {
         KernelError::Unavailable { plugin, reason } => {
             assert_eq!(plugin, "test.probe");
@@ -191,7 +191,7 @@ fn a_refusal_survives_cancellation_and_is_never_converted_to_cancelled() {
         let registry = Arc::clone(&registry);
         thread::spawn(move || {
             let scope = RequestScope::project("p-refusal-cancel").unwrap();
-            registry.invoke::<ProbeQuery>(&scope, &(), ())
+            registry.invoke::<ProbeQuery>(scope, ())
         })
     };
     entered_rx
@@ -231,7 +231,7 @@ fn a_panicking_handler_is_isolated_and_the_plugin_stays_ready() {
     .unwrap();
     let registry = builder.build().unwrap();
     let scope = RequestScope::project("p-handler-panic").unwrap();
-    match registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap_err() {
+    match registry.invoke::<ProbeQuery>(scope, ()).unwrap_err() {
         KernelError::Failed { plugin, cause } => {
             assert_eq!(plugin, "test.probe");
             assert!(cause.contains("panicked"), "{cause}");
@@ -243,7 +243,7 @@ fn a_panicking_handler_is_isolated_and_the_plugin_stays_ready() {
         AvailabilityState::Ready
     );
     assert_eq!(
-        registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap(),
+        registry.invoke::<ProbeQuery>(scope, ()).unwrap(),
         "recovered"
     );
     let observations = registry.observations();
@@ -269,7 +269,7 @@ fn services_never_satisfy_read_queries() {
     );
     let scope = RequestScope::project("p-kind").unwrap();
     assert!(matches!(
-        registry.invoke::<ProbeQuery>(&scope, &(), ()),
+        registry.invoke::<ProbeQuery>(scope, ()),
         Err(KernelError::Unavailable { .. })
     ));
     assert!(registry.observations().is_empty());
@@ -286,7 +286,7 @@ fn factory_causes_are_bounded_before_they_reach_state_and_observations() {
         .unwrap();
     let registry = builder.build().unwrap();
     let scope = RequestScope::project("p-cause").unwrap();
-    match registry.invoke::<ProbeQuery>(&scope, &(), ()).unwrap_err() {
+    match registry.invoke::<ProbeQuery>(scope, ()).unwrap_err() {
         KernelError::Failed { cause, .. } => {
             assert!(cause.chars().count() <= 160, "{}", cause.chars().count());
             assert!(cause.ends_with('…'), "{cause}");
@@ -322,7 +322,7 @@ fn per_request_cancel_deadlines_and_concurrent_shutdown_barrier() {
         let (flag, e, r) = (DropFlag(Arc::clone(&d)), Arc::clone(&e), Arc::clone(&r));
         Ok(Box::new(handler::<ProbeQuery, _>(move |call| {
             let _flag = &flag;
-            match call.scope.id() {
+            match call.reader.id() {
                 "p-cancel" => {
                     let _ = e.lock().unwrap().send(());
                     while !call.cancel.is_cancelled() {
@@ -355,7 +355,7 @@ fn per_request_cancel_deadlines_and_concurrent_shutdown_barrier() {
     ) -> std::result::Result<String, KernelError> {
         let s = RequestScope::project(id).unwrap();
         let o = CallOptions { cancel, deadline };
-        r.invoke_with::<ProbeQuery>(&s, &(), (), o)
+        r.invoke_with::<ProbeQuery>(s, (), o)
     }
     let (tok, rc) = (CancelToken::new(), Arc::clone(&reg));
     let tc = tok.clone();

@@ -34,7 +34,7 @@ impl ReadQuery for ScaleQuery {
     const SCOPE: ScopeKind = ScopeKind::Project;
     type Input = ();
     type Output = usize;
-    type Reader = ();
+    type Reader<'a> = RequestScope<'a>;
 }
 
 pub(crate) struct ScaleHandler;
@@ -215,12 +215,12 @@ pub(crate) fn build_graph(graph: &Graph, fail: Fail, record_drops: bool) -> Buil
     })
 }
 
-pub(crate) fn scope() -> RequestScope {
+pub(crate) fn scope() -> RequestScope<'static> {
     RequestScope::project("scale-project").unwrap()
 }
 
 pub(crate) fn activate(built: &Built) -> std::result::Result<usize, KernelError> {
-    built.registry.invoke::<ScaleQuery>(&scope(), &(), ())
+    built.registry.invoke::<ScaleQuery>(scope(), ())
 }
 
 pub(crate) fn measure<T>(label: &str, count: usize, mut run: impl FnMut() -> T) -> Vec<Duration> {
