@@ -3278,6 +3278,8 @@ from the clock, not a manual or webhook one, wait for the next time when the tas
 engine reports a limit window at 90% or more; an engine that reports nothing never
 holds a task back.
 
+A firing updates only its status and last-run time. It cannot undo an edit, deletion, pause or newer clock claim. Follow-ups atomically claim the observed predecessor run before waiting or queuing work.
+
 **Schedule anchors and the duplicate guard.** An interval task keeps the grid its first
 `next_run_at` set: when a tick arrives late or several slots were missed, it catches up
 once and moves to the next aligned slot on that grid, rather than scheduling from the
