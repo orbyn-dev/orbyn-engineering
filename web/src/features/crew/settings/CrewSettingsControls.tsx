@@ -241,6 +241,18 @@ export function CrewGlobalPolicyNote() {
       </div>
       <p className="crew-policy-lead">Execution policy and Chief wake ceiling are saved for each project, not in the global defaults. Select a project under “Applying settings for” to choose Finite or Continuous and set its wake ceiling.</p>
       <p className="crew-policy-note">New projects start Finite with a 20-wake ceiling. Existing projects keep their saved policy and turn limit.</p>
+      <details className="crew-policy-examples">
+        <summary>Execution policy examples</summary>
+        <div className="crew-policy-examples-body">
+          <dl>
+            <dt>Finite</dt>
+            <dd>Pause and ask you before a bot runs past its turn limit.</dd>
+            <dt>Continuous</dt>
+            <dd>Keep working past the turn limit while steps make progress. Continuous work may incur charges until you stop it or a provider or budget limit stops it.</dd>
+          </dl>
+          <p>Execution policy and Chief wake ceiling are saved for each project, not in the global defaults.</p>
+        </div>
+      </details>
     </section>
   );
 }

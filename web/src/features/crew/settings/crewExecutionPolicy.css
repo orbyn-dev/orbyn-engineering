@@ -219,6 +219,64 @@
   gap: 8px;
 }
 
+.crew-policy-examples {
+  margin-top: 2px;
+  min-width: 0;
+}
+
+.crew-policy-examples summary {
+  width: max-content;
+  max-width: 100%;
+  color: var(--color-primary);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.crew-policy-examples summary:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.crew-policy-examples-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-10);
+  background: var(--color-sunken);
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.crew-policy-examples-body dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 8px;
+  margin: 0;
+}
+
+.crew-policy-examples-body dt {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.crew-policy-examples-body dd {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.crew-policy-examples-body p {
+  margin: 0;
+  color: var(--color-muted);
+}
+
 .crew-execution-dialog {
   width: min(480px, 100%);
 }
@@ -247,6 +305,15 @@
   .crew-policy-field {
     justify-content: flex-start;
     width: 100%;
+  }
+
+  .crew-policy-examples-body dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+  }
+
+  .crew-policy-examples-body dd {
+    margin-bottom: 4px;
   }
 
   .crew-execution-dialog {
