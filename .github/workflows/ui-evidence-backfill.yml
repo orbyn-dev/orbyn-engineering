@@ -1,0 +1,62 @@
+name: Backfill UI screenshots
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: write
+
+concurrency:
+  group: ui-evidence-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/ci/check_ui_evidence.py
+      - name: Check open PR descriptions against the trusted validator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+          sys.path.insert(0, "scripts/ci")
+          from check_ui_evidence import visible_change, has_screenshots
+
+          repo = "repos/" + os.environ["GITHUB_REPOSITORY"]
+          numbers = subprocess.check_output([
+              "gh", "api", "--paginate", repo + "/pulls?state=open&per_page=100",
+              "--jq", ".[].number"
+          ], text=True).split()
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              for number in numbers:
+                  pr = json.loads(subprocess.check_output([
+                      "gh", "api", "-H", "Accept: application/vnd.github.full+json",
+                      f"{repo}/pulls/{number}"
+                  ]))
+                  if pr["state"] != "open":
+                      continue
+                  result, reason = "skipped", "No visible change declared."
+                  if visible_change(pr["body"] or ""):
+                      if has_screenshots(pr["body_html"] or ""):
+                          result, reason = "success", "Distinct before and after images found."
+                      else:
+                          result, reason = "failure", "Embed distinct screenshots in each Before / After row."
+                  check = {
+                      "name": "UI screenshots", "head_sha": pr["head"]["sha"],
+                      "status": "completed", "conclusion": result,
+                      "output": {"title": f"PR #{number}", "summary": reason}
+                  }
+                  subprocess.run(["gh", "api", repo + "/check-runs", "--input", "-", "--silent"],
+                                 input=json.dumps(check), text=True, check=True)
+                  print(f"- #{number} — {result}", file=summary)
+          PY
