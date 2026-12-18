@@ -224,7 +224,6 @@ export function ComputerConsentCard({
               <span className="status-dot tone-warn" aria-hidden />
               Needs you · Computer Use
             </p>
-            <span className="cc-wait">Waiting for approval</span>
           </div>
 
           <div className="cc-app-row">
@@ -236,18 +235,13 @@ export function ComputerConsentCard({
               )}
             </span>
             <div className="cc-app-meta">
-              <strong className="cc-app-name">{displayName}</strong>
-              {bundleOrAumid ? <span className="cc-app-bundle">{bundleOrAumid}</span> : null}
+              <strong className="cc-app-name" title={bundleOrAumid ?? undefined}>{displayName}</strong>
             </div>
           </div>
 
           <div className="cc-action-strip">
             <code>{previewText}</code>
           </div>
-
-          <p className="cc-scope-note">
-            Protected password managers and system keychains stay blocked.
-          </p>
 
           <div className="cc-actions">
             <button

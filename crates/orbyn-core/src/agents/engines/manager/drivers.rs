@@ -148,20 +148,6 @@ impl EngineManager {
         Ok(self.hosted_with_env(rust, &engine, known, launch_env, extra_secrets))
     }
 
-    /// The bundled DeepSeek runtime as this manager can launch it. The manager's
-    /// cache folder sits inside the data folder, so its parent is Orbyn's data folder.
-    fn deepseek_bundled(&self) -> crate::agents::deepseek::runtime::Bundled {
-        let data_dir = self
-            .config
-            .cache_dir
-            .as_deref()
-            .and_then(std::path::Path::parent);
-        crate::agents::deepseek::runtime::resolve(self.config.deepseek_runtime.as_deref(), data_dir)
-            .unwrap_or_else(|| crate::agents::deepseek::runtime::Bundled::Unavailable {
-                problem: "This Orbyn build does not include the DeepSeek runtime. Install a release build of Orbyn to use DeepSeek.".to_owned(),
-            })
-    }
-
     /// Every engine the native ACP driver serves goes through the ACP host when its flag
     /// is on. Cursor keeps its own family flag, and non-ACP tiers are untouched.
     fn hosted_with_env(
@@ -243,9 +229,16 @@ impl EngineManager {
     /// A built-in, custom or known engine: anything that is not an instance. Custom
     /// comes before known, so a person's own launch of an agent wins.
     fn base_driver(&self, id: &str) -> Result<Option<Arc<dyn EngineDriver>>> {
+        if let Some(driver) = self.registered_driver(id) {
+            return Ok(Some(driver));
+        }
         // A saved executable override builds the driver with that program, ahead of the
         // cached default driver, so status, probes and runs all see the chosen executable.
-        if let Some(program) = self.executable_override_for(id, id)? {
+        let program = self.executable_override_for(id, id)?;
+        if let Some(driver) = self.resolve_factory_base(id, program.as_deref())? {
+            return Ok(Some(driver));
+        }
+        if let Some(program) = program {
             if let Some(driver) = self.native_driver_with_program(id, &program) {
                 return Ok(Some(driver));
             }
@@ -285,6 +278,9 @@ impl EngineManager {
         &self,
         instance: &ProviderInstance,
     ) -> Result<Arc<dyn EngineDriver>> {
+        if let Some(driver) = self.resolve_factory_instance(instance)? {
+            return Ok(driver);
+        }
         // A DeepSeek instance keeps its name and id, but runs Orbyn's bundled
         // runtime: an obsolete program or argument override is ignored.
         if instance.driver == "deepseek" {
@@ -527,9 +523,12 @@ impl EngineManager {
         &self,
         mut is_installed: impl FnMut(&KnownEngine) -> bool,
     ) -> Result<Vec<Arc<dyn EngineDriver>>> {
-        let mut drivers: Vec<Arc<dyn EngineDriver>> = Vec::new();
+        let mut drivers = self.active_factory_drivers()?;
         for driver in lock(&self.drivers).clone() {
             let id = driver.descriptor().id;
+            if drivers.iter().any(|d| d.descriptor().id == id) {
+                continue;
+            }
             // Rebuild a cached driver whose connection has a saved executable override so
             // status, probes and model lists follow the chosen program.
             if let Some(program) = self.executable_override_for(&id, &id)? {

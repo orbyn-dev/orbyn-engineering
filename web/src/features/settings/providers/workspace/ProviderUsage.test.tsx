@@ -22,6 +22,7 @@ describe("provider usage", () => {
     await screen.findByRole("table", { name: "Providers" });
     await user.click(await screen.findByRole("button", { name: "Codex" }));
     await user.click(await screen.findByRole("tab", { name: "Usage" }));
+    await user.click(await screen.findByText("Details", { selector: "summary" }));
 
     const table = await screen.findByRole("table", { name: "Usage readings" });
     const row = (label: string) => within(table).getByText(label, { selector: "b" }).closest("tr") as HTMLElement;
@@ -40,8 +41,6 @@ describe("provider usage", () => {
     expect(within(row("Billing source")).getAllByText("Unknown").length).toBeGreaterThan(0);
 
     expect(screen.getByText("2 of 2 readings")).toBeVisible();
-    expect(screen.getByText("Four separate readings")).toBeVisible();
-    expect(screen.getByText("Unknown, estimated and unavailable")).toBeVisible();
     expect(screen.getByText("Billing mode")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open full Usage" })).toHaveAttribute("href", "#/usage");
 
@@ -59,6 +58,7 @@ describe("provider usage", () => {
     await screen.findByRole("table", { name: "Providers" });
     await user.click(await screen.findByRole("button", { name: "Custom adapter" }));
     await user.click(await screen.findByRole("tab", { name: "Usage" }));
+    await user.click(await screen.findByText("Details", { selector: "summary" }));
     const table = await screen.findByRole("table", { name: "Usage readings" });
     const row = (label: string) => within(table).getByText(label, { selector: "b" }).closest("tr") as HTMLElement;
     await waitFor(() => expect(within(row("Session totals")).getAllByText("Unavailable").length).toBeGreaterThan(0));
@@ -76,6 +76,7 @@ describe("provider usage", () => {
     await screen.findByRole("table", { name: "Providers" });
     await user.click(await screen.findByRole("button", { name: "Codex" }));
     await user.click(await screen.findByRole("tab", { name: "Usage" }));
+    await user.click(await screen.findByText("Details", { selector: "summary" }));
     const table = await screen.findByRole("table", { name: "Usage readings" });
     const row = (label: string) => within(table).getByText(label, { selector: "b" }).closest("tr") as HTMLElement;
     // The service reported a charge: it replaces the estimate in the figure and keeps both evidences named.

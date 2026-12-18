@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ChevronRight,
   FileSearch,
   FolderOpen,
   Loader2,
@@ -378,9 +379,7 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
             >
               <FileSearch size={22} className="inspect-dropzone-icon" aria-hidden />
               <p className="inspect-dropzone-title">Drop one local build here</p>
-              <p className="inspect-dropzone-hint">
-                Read-only local metadata check. Nothing is run, extracted, or uploaded.
-              </p>
+              <p className="inspect-dropzone-hint">Read-only local metadata check.</p>
               {canPickWithDesktop ? (
                 <Button
                   tone="secondary"
@@ -422,7 +421,6 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
             <div className="inspect-card">
               <div className="inspect-card-head">
                 <h2 className="inspect-card-title">Overview</h2>
-                <span className="inspect-kv-source">Read-only · local header metadata</span>
               </div>
 
               <dl className="inspect-kv-list">
@@ -430,7 +428,6 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
                   <dt className="inspect-kv-label">File</dt>
                   <dd className="inspect-kv-value">
                     <span className="inspect-filename">{view.data.basename}</span>
-                    <span className="inspect-kv-source">Basename only (full path is not retained)</span>
                   </dd>
                 </div>
 
@@ -438,7 +435,6 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
                   <dt className="inspect-kv-label">Size</dt>
                   <dd className="inspect-kv-value">
                     <span className="inspect-kv-main">{formatByteSize(view.data.size_bytes)}</span>
-                    <span className="inspect-kv-source">Local filesystem metadata</span>
                   </dd>
                 </div>
 
@@ -446,7 +442,6 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
                   <dt className="inspect-kv-label">Format</dt>
                   <dd className="inspect-kv-value">
                     <span className="inspect-kv-main">{view.data.format}</span>
-                    <span className="inspect-kv-source">Source: {view.data.format_source}</span>
                   </dd>
                 </div>
 
@@ -458,7 +453,6 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
                         ? view.data.architectures.join(", ")
                         : "Not reported"}
                     </span>
-                    <span className="inspect-kv-source">Source: {view.data.format_source}</span>
                   </dd>
                 </div>
 
@@ -480,7 +474,6 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
                         Embedded signer metadata: {view.data.signing.signer}
                       </span>
                     ) : null}
-                    <span className="inspect-kv-source">Source: {view.data.signing.source}</span>
                     <p className="inspect-trust-note">
                       Signing metadata is unverified and does not imply that this file is trusted or safe.
                     </p>
@@ -502,13 +495,38 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
               </div>
             ) : null}
 
-            <p className="inspect-footnote">
-              <Lock size={13} aria-hidden />
-              <span>
-                Bounded read: up to {formatByteSize(view.data.limits.read_cap_bytes)} header inspected,{" "}
-                {formatByteSize(view.data.limits.max_bytes)} file limit.
-              </span>
-            </p>
+            <details className="inspect-details">
+              <summary className="inspect-details-summary">
+                <ChevronRight size={13} className="inspect-details-chevron" aria-hidden />
+                <Lock size={13} aria-hidden />
+                <span>Inspection details</span>
+              </summary>
+              <dl className="inspect-details-list">
+                <div>
+                  <dt>Scope</dt>
+                  <dd>Read-only · local header metadata (basename only; full path is not retained)</dd>
+                </div>
+                <div>
+                  <dt>Size source</dt>
+                  <dd>Local filesystem metadata</dd>
+                </div>
+                <div>
+                  <dt>Format &amp; architecture source</dt>
+                  <dd>Source: {view.data.format_source}</dd>
+                </div>
+                <div>
+                  <dt>Signing source</dt>
+                  <dd>Source: {view.data.signing.source}</dd>
+                </div>
+                <div>
+                  <dt>Read limits</dt>
+                  <dd>
+                    Bounded read: up to {formatByteSize(view.data.limits.read_cap_bytes)} header inspected,{" "}
+                    {formatByteSize(view.data.limits.max_bytes)} file limit.
+                  </dd>
+                </div>
+              </dl>
+            </details>
           </section>
         ) : null}
       </div>

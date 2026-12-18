@@ -411,7 +411,6 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
             <NativeButton size="sm" disabled={busy} onClick={() => void run({ type: "hinge", angle: draft }, "set the hinge of")}>Set angle</NativeButton>
             {PRESETS.map(({ preset, label }) => <NativeButton key={preset} size="sm" variant="ghost" disabled={busy} onClick={() => void run({ type: "hinge_preset", preset }, "set the hinge of")}>{label}</NativeButton>)}
           </div>
-          <p className="dev-note">Closed and Open are what Fold and Unfold do. The device answers with the posture it ends in.</p>
         </div>
       ) : null}
       {busy ? <p className="dev-note" role="status">Working on {plain(device.name, 40)}…</p> : null}

@@ -285,9 +285,8 @@ it("renders header metadata pills, progress bar, owner bot badge, semantic step 
   render(<SessionPlanDialog threadId="t-done" bots={bots} onClose={vi.fn()} />);
   const dialog = await screen.findByRole("dialog", { name: "Native session plan polish" });
   const meta = within(dialog).getByLabelText("Session metadata");
-  expect(within(meta).getByText("Claude · Opus 4.6")).toBeVisible();
   expect(within(meta).getByText("feat/native-plan")).toBeVisible();
-  expect(within(meta).getByText("Rev 1 · Auto-synced")).toBeVisible();
+  expect(within(meta).getByText("Rev 1")).toBeVisible();
   expect(within(dialog).getByRole("progressbar", { name: "Completed steps" })).toHaveAttribute("value", "1");
   expect(within(dialog).getByText("1 of 3 complete")).toBeVisible();
   await waitFor(() => expect(within(dialog).getAllByText("Builder").length).toBeGreaterThanOrEqual(2));
@@ -303,7 +302,7 @@ it("renders header metadata pills, progress bar, owner bot badge, semantic step 
 it("explains automatic Chief of Staff plan attachment in the empty state with a secondary Attach plan button", async () => {
   render(<SessionPlanDialog threadId="t-done" onClose={vi.fn()} />);
   expect(await screen.findByText("No plan attached")).toBeVisible();
-  expect(screen.getByText(/Chief of Staff attaches a session plan automatically/)).toBeVisible();
+  expect(screen.getByText("Attach a plan manually, or let Chief of Staff create one.")).toBeVisible();
   const attach = screen.getByRole("button", { name: "Attach plan" });
   expect(attach).toBeVisible();
   expect(attach.className).not.toContain("btn-primary");

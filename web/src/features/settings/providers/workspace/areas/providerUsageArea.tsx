@@ -138,6 +138,33 @@ export function UsageArea({ engine, matrix, record, usage }: UsageAreaProps) {
               <TonePill tone={billing === "unknown" ? "muted" : "good"} label={billing === "unknown" ? "Unknown" : "Declared"} />
             </div>
           </div>
+          {data.coverage.length > 0 ? (
+            <Callout title="Coverage caveats">
+              <ul className="pw-key-list">{data.coverage.map((line) => <li key={line}>{line}</li>)}</ul>
+            </Callout>
+          ) : null}
+          {data.unknownTokens > 0 || data.unpricedTokens > 0 ? (
+            <p className="pw-muted">
+              {data.unknownTokens > 0 ? `${formatTokens(data.unknownTokens)} tokens have an unknown split (never counted as input). ` : ""}
+              {data.unpricedTokens > 0 ? `${formatTokens(data.unpricedTokens)} tokens are unpriced (not zero cost).` : ""}
+            </p>
+          ) : null}
+        </>
+      ) : null}
+      <div className="pw-row-actions">
+        <a className="pw-link-button" href="#/usage">Open full Usage</a>
+      </div>
+      {noClaims ? (
+        <Callout title="No cost or usage claims" tone="warn">
+          <p>
+            Billing mode is unknown, so Orbyn shows no cost estimates and no rate card. Token counts are Unavailable, not zero. A
+            provider with no such route says so rather than rendering a blank row.
+          </p>
+        </Callout>
+      ) : null}
+      <details className="pw-disclosure">
+        <summary>Details</summary>
+        {data ? (
           <div className="pw-table-wrap">
             <table className="pw-table pw-usage-table" aria-label="Usage readings">
               <thead>
@@ -155,51 +182,16 @@ export function UsageArea({ engine, matrix, record, usage }: UsageAreaProps) {
               </tbody>
             </table>
           </div>
-          {data.coverage.length > 0 ? (
-            <Callout title="Coverage caveats">
-              <ul className="pw-key-list">{data.coverage.map((line) => <li key={line}>{line}</li>)}</ul>
-            </Callout>
-          ) : null}
-          {data.unknownTokens > 0 || data.unpricedTokens > 0 ? (
-            <p className="pw-muted">
-              {data.unknownTokens > 0 ? `${formatTokens(data.unknownTokens)} tokens have an unknown split (never counted as input). ` : ""}
-              {data.unpricedTokens > 0 ? `${formatTokens(data.unpricedTokens)} tokens are unpriced (not zero cost).` : ""}
-            </p>
-          ) : null}
-        </>
-      ) : null}
-      {noClaims ? (
-        <Callout title="No cost or usage claims" tone="warn">
-          <p>
-            Billing mode is unknown, so Orbyn shows no cost estimates and no rate card. Token counts are Unavailable, not zero. A
-            provider with no such route says so rather than rendering a blank row.
-          </p>
-        </Callout>
-      ) : null}
-      <Callout
-        title="Four separate readings"
-        actions={<a className="pw-link-button" href="#/usage">Open full Usage</a>}
-      >
-        <p>
-          Session tokens, limits, account cost and billing source keep their own windows and evidence. Never convert context
-          occupancy into spend, add a provider statement to a local estimate, or infer remaining allowance from token totals.
-        </p>
-      </Callout>
-      <Callout title="Unknown, estimated and unavailable">
-        <p>
-          A zero charge is not missing pricing. An endpoint that returns no usage shows Unavailable, not zero. Rate provenance and
-          coverage are shown on Cost; provider reconciliation stays on Account billing. Limits come from the provider’s own report and
-          are never derived from token totals.
-        </p>
-      </Callout>
-      <Facts items={[
-        ["Provider", engine.name],
-        ["Account", account ?? "—"],
-        ["Billing mode", billingLabel],
-        ["Window", windowLabel],
-        ["Last refresh", data ? formatProbeTime(data.scannedAt) : "—"],
-        ["Limits", windows.length > 0 ? `${windows.length} window${windows.length === 1 ? "" : "s"} reported` : "Unavailable"],
-      ]} />
+        ) : null}
+        <Facts items={[
+          ["Provider", engine.name],
+          ["Account", account ?? "—"],
+          ["Billing mode", billingLabel],
+          ["Window", windowLabel],
+          ["Last refresh", data ? formatProbeTime(data.scannedAt) : "—"],
+          ["Limits", windows.length > 0 ? `${windows.length} window${windows.length === 1 ? "" : "s"} reported` : "Unavailable"],
+        ]} />
+      </details>
     </div>
   );
 }

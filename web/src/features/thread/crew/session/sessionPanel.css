@@ -426,6 +426,24 @@
 .crew-sp-durable-progress { color: var(--color-text); }
 .crew-sp-durable-detail { color: var(--color-muted); }
 .crew-sp-task-progress { margin: 4px 0; }
+
+.session-tech-details {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border);
+}
+.session-tech-details > summary {
+  cursor: pointer;
+  padding: 4px 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+  user-select: none;
+}
+.session-tech-details > summary:hover { color: var(--color-textSoft); }
+.session-tech-details > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 @media (max-width: 560px) {
   .crew-sp-scroll { padding: 8px 8px 12px; }
   .crew-sp-row { grid-template-columns: auto minmax(0, 1fr); }

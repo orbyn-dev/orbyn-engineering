@@ -111,11 +111,12 @@ pub(crate) fn crew_merge_config(
 }
 
 /// Pure Kernel read-selector parser. `legacy`/`0`/`false`/`off` or an empty value keeps every
-/// original path; `registered`/`1`/`true`/`on` routes every registered pilot read through the
+/// Pure Kernel read-selector parser. `legacy`/`0`/`false`/`off` or an empty value keeps every
+/// original path; `registered`/`1`/`true`/`on`/`*` routes every registered pilot read through the
 /// Kernel; a comma-separated list selects exact query keys (whitespace trimmed). Keywords are
 /// recognized only as the whole value: a mixed list such as `legacy,crew.briefing.read.v1` is
 /// treated as exact keys, so do not mix keywords and keys. Unset (`None`) keeps the compiled
-/// default. This is a trusted local recovery control, not a user setting.
+/// default (both pilot reads). This is a trusted local recovery control, not a user setting.
 pub(crate) fn parse_kernel_reads(raw: Option<&str>) -> Option<Vec<String>> {
     let raw = raw?;
     let trimmed = raw.trim();

@@ -60,13 +60,6 @@ function sessionUsageText(row: UsageSessionRow | null, loading: boolean): string
   return parts.join(" · ");
 }
 
-function sessionUsageNote(row: UsageSessionRow | null, loading: boolean): string | null {
-  if (!row) return loading ? null : "No request-level usage is recorded for this session yet.";
-  if (row.unknown) return "The provider reported no usage; Unknown is not zero.";
-  if (row.measured_zero) return "No call has run in this session yet: a measured zero.";
-  return "Cumulative across every model call in this session, including cache reads and output.";
-}
-
 /** How full the context window is, as the engine last reported it. */
 /** The ring alone reads as a spinner when little is used, so the number sits beside it. */
 export const percentLabel = (value: number) =>
@@ -166,7 +159,6 @@ export function ContextMeter({ threadId, disabled }: { threadId: string; disable
   const row = sessions.find((entry) => entry && typeof entry === "object" && typeof entry.thread_id === "string") ?? null;
   const sessionLoading = session.status === "loading";
   const sessionText = sessionUsageText(row, sessionLoading);
-  const sessionNote = sessionUsageNote(row, sessionLoading);
   return (
     <div
       ref={wrapRef}
@@ -210,9 +202,6 @@ export function ContextMeter({ threadId, disabled }: { threadId: string; disable
             <div className="context-pop-metric">
               {count(share.used)} / {count(share.window)} tokens
             </div>
-            <p className="context-pop-note">
-              Current prompt and conversation, not cumulative spend
-            </p>
             {commands.data ? (
               <div className="context-pop-compact">
                 <Button
@@ -235,7 +224,6 @@ export function ContextMeter({ threadId, disabled }: { threadId: string; disable
             <div className="context-pop-metric">
               {sessionText}
             </div>
-            {sessionNote ? <p className="context-pop-note">{sessionNote}</p> : null}
           </section>
           <div className="context-pop-foot">
             <Button

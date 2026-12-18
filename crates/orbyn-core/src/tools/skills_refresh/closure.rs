@@ -1,6 +1,6 @@
 //! Mandatory vs optional skill asset closure validation for a library tree.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::Path;
 
@@ -30,10 +30,48 @@ pub struct LibraryClosureReport {
     pub optional_diagnostics: Vec<ClosureDiagnostic>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LibraryClosureInspection {
+    pub missing_by_skill: BTreeMap<String, Vec<String>>,
+    pub optional_counts: BTreeMap<String, usize>,
+}
+
+pub(crate) fn inspect_skill_closure(root: &Path) -> LibraryClosureInspection {
+    let mut out = LibraryClosureInspection::default();
+    let listed: BTreeSet<String> = fs::read(root.join("skills/catalog.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|j| j["skills"].as_array().cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s["name"].as_str().map(str::to_owned))
+        .collect();
+    if let Ok(report) = walk_closure(root, &listed, Some(&mut out)) {
+        for diag in report.optional_diagnostics {
+            if let Some(o) = skill_owner(&diag.source) {
+                *out.optional_counts.entry(o.to_owned()).or_insert(0) += 1;
+            }
+        }
+    }
+    out
+}
+
+fn skill_owner(src: &str) -> Option<&str> {
+    src.strip_prefix("skills/")?.split('/').next()
+}
+
 /// Validate mandatory asset closure for every cataloged skill in `root`.
 pub(crate) fn validate_library_closure(
     root: &Path,
     listed: &BTreeSet<String>,
+) -> Result<LibraryClosureReport> {
+    walk_closure(root, listed, None)
+}
+
+fn walk_closure(
+    root: &Path,
+    listed: &BTreeSet<String>,
+    mut inspect: Option<&mut LibraryClosureInspection>,
 ) -> Result<LibraryClosureReport> {
     use OptionalAssetKind::*;
     let root = root
@@ -49,10 +87,34 @@ pub(crate) fn validate_library_closure(
         visited.insert(entry.clone());
         queue.push_back((entry, vec!["skills".into(), skill.clone()], true));
     }
+    macro_rules! or_issue {
+        (fail: $src:expr, $rel:expr, $msg:expr) => {
+            or_issue!(Err(refused($msg)), $src, $rel)
+        };
+        ($expr:expr, $src:expr, $rel:expr) => {
+            match $expr {
+                Ok(v) => v,
+                Err(err) => {
+                    let Some(out) = inspect.as_deref_mut() else {
+                        return Err(err);
+                    };
+                    if let Some(o) = skill_owner($src) {
+                        let list = out.missing_by_skill.entry(o.to_owned()).or_default();
+                        if !list.iter().any(|x| x == $rel) {
+                            list.push($rel.to_owned());
+                        }
+                    }
+                    continue;
+                }
+            }
+        };
+    }
     while let Some((src, dir, is_root)) = queue.pop_front() {
         let cap = [MAX_REFERENCED_BYTES, MAX_SKILL_BYTES][usize::from(is_root)];
-        let bytes = read_bounded_regular(&root.join(&src), cap, &src)?;
-        let text = String::from_utf8(bytes).map_err(|_| refused(format!("{src} is not UTF-8")))?;
+        let res = read_bounded_regular(&root.join(&src), cap, &src);
+        let bytes = or_issue!(res, &src, &src);
+        let utf8 = String::from_utf8(bytes).map_err(|_| refused(format!("{src} is not UTF-8")));
+        let text = or_issue!(utf8, &src, &src);
         for raw in extract_markdown_links(&text) {
             let trimmed = raw.trim();
             let tok = match trimmed.strip_prefix('<').and_then(|s| s.split_once('>')) {
@@ -78,22 +140,25 @@ pub(crate) fn validate_library_closure(
             if path_part.is_empty() {
                 continue;
             }
-            let Some(parts) = resolve_parts(&dir, path_part) else {
-                return Err(refused(format!("{src} has path traversal {tok:?}")));
-            };
+            let parts = or_issue!(
+                resolve_parts(&dir, path_part)
+                    .ok_or_else(|| refused(format!("{src} has path traversal {tok:?}"))),
+                &src,
+                &src
+            );
             let (rel, top) = (parts.join("/"), parts[0].as_str());
             if matches!(top, ".git" | "repo" | "output" | "orbyn-references")
                 || parts.iter().any(|p| p == ".git")
             {
-                return Err(refused(format!("{src} references developer-only {rel}")));
+                or_issue!(fail: &src, &rel, format!("{src} references developer-only {rel}"));
             }
             if top != "skills" {
                 if !matches!(top, "docs" | "README.md") && !KEPT_ROOT_FILES.contains(&top) {
-                    return Err(refused(format!("{src} escapes skills bundle to {rel}")));
+                    or_issue!(fail: &src, &rel, format!("{src} escapes skills bundle to {rel}"));
                 }
                 let full = root.join(&rel);
                 if fs::symlink_metadata(&full).is_ok() {
-                    verify_target(&root, &full, &src, &rel)?;
+                    or_issue!(verify_target(&root, &full, &src, &rel), &src, &rel);
                 }
                 if rel != "AGENTS.md" {
                     push_diag(&mut report, &src, &rel, OutsideBundle);
@@ -101,9 +166,10 @@ pub(crate) fn validate_library_closure(
                 continue;
             }
             if parts.len() >= 3 && !listed.contains(&parts[1]) {
-                return Err(refused(format!("{src} references uncataloged {rel}")));
+                or_issue!(fail: &src, &rel, format!("{src} references uncataloged {rel}"));
             }
-            let is_file = verify_target(&root, &root.join(&rel), &src, &rel)?;
+            let target = verify_target(&root, &root.join(&rel), &src, &rel);
+            let is_file = or_issue!(target, &src, &rel);
             report.mandatory_assets.insert(rel.clone());
             if is_file && rel.ends_with(".md") {
                 if parts[2.min(parts.len())..].iter().any(|p| p == "upstream") {

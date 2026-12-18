@@ -21,9 +21,9 @@ import { ExecutableNotice, LocateDialog } from "./providerExecutable";
 import { RuntimeArea } from "./providerRuntimeArea";
 import { RuntimeExtras } from "./providerRuntimeExtras";
 import { UsageArea } from "./areas/providerUsageArea";
-import { TonePill } from "./providerReadinessUi";
+import { Mark, TonePill } from "./providerReadinessUi";
 import {
-  LIMITED_TABS, PROVIDER_TABS, STEP_LABELS, displayedActions, familyOf, isCustomAdapter, providerInitials,
+  LIMITED_TABS, PROVIDER_TABS, STEP_LABELS, displayedActions, familyOf, isCustomAdapter,
   readinessStatus, readinessStagePlan, shortenHome, useProviderUsage, useReadiness,
   type ProviderTab, type ReadinessRecord,
 } from "./providerWorkspaceData";
@@ -245,7 +245,7 @@ export function ProviderPage(props: ProviderPageProps) {
     <div className="pw-provider">
       <h2 ref={headingRef} tabIndex={-1} className="pw-title">{title}</h2>
       <div className="pw-head">
-        <span className="pw-mark" aria-hidden="true">{providerInitials(engine)}</span>
+        <Mark engine={engine} />
         <p className="pw-head-sub">{subtitle}</p>
         <span className="pw-grow" />
         <TonePill tone={status.tone} label={status.label} />

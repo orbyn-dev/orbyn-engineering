@@ -13,7 +13,6 @@ import { ProviderLogo } from "../../product/ui/ProviderLogo";
 import { ErrorState } from "../../product/ui/states";
 import { ProjectBadge } from "../../product/ui/badges";
 import { NativeButton, StatusPill } from "../../ui/native";
-import { AppDataNoticePanel } from "../../product/dataNotice/AppDataNotice";
 import { useTrackers, WelcomeTrackers } from "../issues";
 import { SkillsNotice } from "./SkillsNotice";
 import { useDefaultEngine } from "./useDefaultEngine";
@@ -83,7 +82,6 @@ export function WelcomePage() {
   const threads = useWorkspace((state) => state.threads);
   const trackers = useTrackers();
   const defaults = useDefaultEngine();
-  const [notice, setNotice] = useState(false);
   const rows = listedAgents(engines ?? []).map(agentRow);
   const notVerified = useNotVerified(rows.map((row) => row.engine));
   const recent = recentProjects(projects ?? [], threads);
@@ -104,19 +102,9 @@ export function WelcomePage() {
         <p>Open a project{trackers.rows !== null ? ", connect a tracker" : ""} and pick the engine your threads start with.</p>
         <div className="welcome-project-actions">
           <NativeButton size="sm" onClick={() => reopenWelcome(0)}>Guided setup</NativeButton>
-          <NativeButton
-            size="sm"
-            variant="ghost"
-            aria-expanded={notice}
-            aria-label={notice ? "Hide the app data notice" : "Read the app data notice"}
-            onClick={() => setNotice(!notice)}
-          >
-            {notice ? "Hide" : "Read the app data notice"}
-          </NativeButton>
         </div>
       </header>
       <SkillsNotice />
-      {notice ? <AppDataNoticePanel /> : null}
       <section aria-labelledby="welcome-projects">
         <h2 id="welcome-projects">Projects</h2>
         <div className="welcome-project-actions">

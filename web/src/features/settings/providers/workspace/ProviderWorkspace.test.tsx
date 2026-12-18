@@ -44,13 +44,14 @@ describe("providers index", () => {
     const table = await screen.findByRole("table", { name: "Providers" });
     const row = (name: string) => within(table).getByRole("button", { name: `Open ${name}` }).closest("tr") as HTMLElement;
 
-    await waitFor(() => expect(within(row("Codex")).getByText("Ready · session unverified")).toBeVisible());
-    expect(within(row("Codex")).getByText("0.14.2 · found")).toBeVisible();
+    await waitFor(() => expect(within(row("Codex")).getByText("Ready")).toBeVisible());
+    expect(within(row("Codex")).getByText("0.14.2")).toBeVisible();
     expect(within(row("Codex")).getByText("Signed in · w•••@example.com")).toBeVisible();
     expect(within(row("Codex")).getByText("gpt-6-astra")).toBeVisible();
-    expect(within(row("Codex")).getByText("Effort Medium (advertised)")).toBeVisible();
+    expect(within(row("Codex")).getByText("Effort Medium")).toBeVisible();
+    expect(row("Codex").querySelector(".pw-mark svg.provider-logo")).not.toBeNull();
 
-    expect(within(row("Claude Code")).getByText("Ready · session unverified")).toBeVisible();
+    expect(within(row("Claude Code")).getByText("Ready")).toBeVisible();
     expect(within(row("Claude Code")).getByText("Sonnet 4.6")).toBeVisible();
     expect(within(row("Claude Code")).getByText("Effort High")).toBeVisible();
 
@@ -60,14 +61,13 @@ describe("providers index", () => {
 
     // DeepSeek is bundled: the ready runtime has no account evidence, so the row says sign-in is not required.
     expect(within(row("DeepSeek Harness")).getByText("Ready")).toBeVisible();
-    expect(within(row("DeepSeek Harness")).getByText("0.3.0-rc.2 · bundled")).toBeVisible();
+    expect(within(row("DeepSeek Harness")).getByText("0.3.0-rc.2")).toBeVisible();
     expect(within(row("DeepSeek Harness")).getByText("Sign-in not required")).toBeVisible();
     expect(within(row("DeepSeek Harness")).getByText("deepseek-chat")).toBeVisible();
 
-    // Antigravity is installed but unusable: the first failing step is named instead of a model.
-    await waitFor(() => expect(within(row("Antigravity")).getByText("Installed · not usable")).toBeVisible());
-    expect(within(row("Antigravity")).getByText("Sign in required")).toBeVisible();
-    expect(within(row("Antigravity")).getByText("First failing step: Authenticated")).toBeVisible();
+    // Antigravity is installed but signed out: readiness, account and default model stay plain without raw step prefixes.
+    await waitFor(() => expect(within(row("Antigravity")).getAllByText("Sign in required").length).toBeGreaterThan(0));
+    expect(within(row("Antigravity")).queryByText(/First failing step/)).toBeNull();
 
     // OpenCode lists its accounts and is keyed by account: Work endpoint, Personal native login.
     expect(within(row("OpenCode")).getByText("Ready")).toBeVisible();
@@ -81,23 +81,25 @@ describe("providers index", () => {
     expect(within(row("Custom adapter")).getByText("acme-default")).toBeVisible();
     expect(within(row("Custom adapter")).getByText("Default only · unverified")).toBeVisible();
 
-    expect(screen.getByText("Readiness is shared")).toBeVisible();
-    expect(screen.getByRole("button", { name: "See the shared record" })).toBeVisible();
-    expect(screen.getByText("Installed is not usable")).toBeVisible();
-    const callout = screen.getByText("Installed is not usable").closest(".pw-callout") as HTMLElement;
-    expect(within(callout).getByRole("button", { name: "Open Antigravity" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Recheck all" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Add custom adapter" })).toBeVisible();
+    expect(screen.queryByText("Readiness is shared")).toBeNull();
+    expect(screen.queryByText("Installed is not usable")).toBeNull();
+    const nav = screen.getByRole("navigation", { name: "Providers" });
+    expect(within(nav).queryByRole("button", { name: "Readiness states" })).toBeNull();
+    expect(within(nav).queryByRole("button", { name: "Shared readiness record" })).toBeNull();
+    const actions = document.querySelector("[data-pw-index-actions]") as HTMLElement;
+    expect(within(actions).getByRole("button", { name: "Recheck" })).toBeVisible();
+    expect(within(actions).getByRole("button", { name: "Add provider" })).toBeVisible();
     // The per-scope in-use switch is kept on each row, labelled by engine name.
     expect(screen.getByRole("switch", { name: "Use Codex" })).toBeVisible();
   });
 
-  it("providers-index: Recheck all asks the shared ledger for a fresh probe of the listed engines", async () => {
+  it("providers-index: Recheck asks the shared ledger for a fresh probe of the listed engines", async () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await screen.findByRole("table", { name: "Providers" });
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Codex" })).toBeEnabled());
-    await user.click(screen.getByRole("button", { name: "Recheck all" }));
+    const actions = document.querySelector("[data-pw-index-actions]") as HTMLElement;
+    await user.click(within(actions).getByRole("button", { name: "Recheck" }));
     await waitFor(() => expect(wire().some((call) => call.path === "/api/engines/deepseek/readiness?refresh=true")).toBe(true));
   });
 });
@@ -111,6 +113,11 @@ describe("selected harness", () => {
     await waitFor(() => expect(screen.getAllByText("Ready").length).toBeGreaterThan(0));
     expect(await screen.findByText("Bundled runtime · Orbyn-owned ACP profile · Local service on this Mac")).toBeVisible();
     expect(screen.getByText((_, element) => element?.tagName === "P" && element.textContent === "First failing step: none. All five steps passed.")).toBeVisible();
+    expect(screen.getByText(/Sign-in is not required for this adapter/)).toBeVisible();
+    // Bundled: no path picker anywhere; external dsh/PATH is never invoked.
+    expect(screen.queryByRole("button", { name: "Locate executable" })).toBeNull();
+    // Role capabilities live inside the collapsed Runtime diagnostics disclosure.
+    await user.click(screen.getByText("Runtime diagnostics", { selector: "summary" }));
     const caps = screen.getByRole("group", { name: "Role capabilities for DeepSeek Harness" });
     expect(within(caps).getAllByText("Supported").length).toBeGreaterThan(0);
     expect(within(caps).getByText("Unavailable")).toBeVisible();
@@ -118,14 +125,8 @@ describe("selected harness", () => {
     // evidence and auth=not_applicable, so role fit is limited and Auth reads "Sign-in not required" (design frame
     // showed all roles and a native account; the matrix/readiness record is authoritative).
     expect(within(caps).getByText("Chat works · role limited")).toBeVisible();
-    expect(screen.getByText(/Sign-in is not required for this adapter/)).toBeVisible();
     expect(screen.getByText("Sign-in not required")).toBeVisible();
     expect(screen.getByText("Last good probe")).toBeVisible();
-    expect(screen.getByText("One capability at a time")).toBeVisible();
-    // Bundled: no path picker anywhere; external dsh/PATH is never invoked.
-    expect(screen.queryByRole("button", { name: "Locate executable" })).toBeNull();
-    expect(screen.getByText("No Locate executable for DeepSeek Harness")).toBeVisible();
-    expect(screen.getByText(/An external dsh on PATH, a saved path override or another app installation is ignored/)).toBeVisible();
     expect(screen.getByText("Execution host")).toBeVisible();
     expect(screen.getAllByText("Orbyn package (bundled)").length).toBeGreaterThan(0);
 
@@ -166,10 +167,11 @@ describe("selected harness", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "Antigravity");
-    await waitFor(() => expect(screen.getAllByText("Installed · not usable").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText("Sign in required").length).toBeGreaterThan(0));
     expect(await screen.findByText(/External CLI · ~\/.local\/bin\/agy · v2\.4\.0/)).toBeVisible();
-    expect(screen.getByText("Installed does not mean usable")).toBeVisible();
+    expect(screen.queryByText("Installed does not mean usable")).toBeNull();
     expect(screen.getByText(/Session expired at 10:42\. Sign in again in your browser\./)).toBeVisible();
+    await user.click(screen.getByText("Runtime diagnostics", { selector: "summary" }));
     const caps = screen.getByRole("group", { name: "Role capabilities for Antigravity" });
     expect(within(caps).getAllByText("Declared · not verified").length).toBeGreaterThan(0);
     expect(within(caps).getByText("Crew unavailable until sign-in")).toBeVisible();
@@ -221,14 +223,15 @@ describe("selected harness", () => {
   it("provider-readiness-shared: one record page reads the same shared hook and names the surfaces that read it", async () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
-    await user.click(screen.getByRole("button", { name: "See the shared record" }));
+    await openProvider(user, "Antigravity");
+    await openTab(user, "Config");
+    await user.click((await screen.findAllByRole("button", { name: "Shared readiness record" }))[0]!);
     const heading = await screen.findByRole("heading", { name: "One readiness record" });
     await waitFor(() => expect(heading).toHaveFocus());
     await waitFor(() => expect(screen.getByText("Last probe")).toBeVisible());
     // The live record for the installed-but-unusable provider, shared with Settings.
     const card = screen.getByRole("region", { name: /Settings → Providers: Antigravity/ });
-    expect(await within(card).findByText("Installed · not usable")).toBeVisible();
+    expect(await within(card).findByText("Sign in required")).toBeVisible();
     expect(within(card).getByText(/First failing step/)).toBeVisible();
     expect(within(card).getByText("Authenticated")).toBeVisible();
     expect(within(card).getByRole("button", { name: "Sign in" })).toBeVisible();
@@ -242,8 +245,9 @@ describe("selected harness", () => {
   it("provider-readiness-states: lists the reference readiness states and links to real provider pages", async () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
-    await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "Readiness states" }));
+    await openProvider(user, "DeepSeek Harness");
+    await openTab(user, "Config");
+    await user.click((await screen.findAllByRole("button", { name: "Readiness states" }))[0]!);
     const heading = await screen.findByRole("heading", { name: "Provider readiness states" });
     await waitFor(() => expect(heading).toHaveFocus());
     for (const title of ["Ready", "Stale or offline", "Expired session", "No models", "Incompatible executable", "Checking · one probe", "Chat works, role limited"]) {
@@ -269,7 +273,7 @@ describe("models, behavior and connections", () => {
     await waitFor(() => expect(within(row("gpt-6-astra")).getByText("Default, Low, Medium, High, Max")).toBeVisible());
     expect(within(row("gpt-6-astra")).getByText("Default: Medium")).toBeVisible();
     expect(within(row("gpt-6-astra")).getByText("Codex · Default model")).toBeVisible();
-    expect(within(row("gpt-6-astra")).getByText("Effort Medium (advertised)")).toBeVisible();
+    expect(within(row("gpt-6-astra")).getByText("Effort Medium")).toBeVisible();
     expect(within(row("gpt-6-mini")).getByText("Default: Low")).toBeVisible();
     expect(within(row("atlas-custom-1")).getByText("Custom ID")).toBeVisible();
     expect(within(row("atlas-custom-1")).getByText("Unverified")).toBeVisible();
@@ -277,8 +281,6 @@ describe("models, behavior and connections", () => {
     expect(within(row("gpt-5-legacy")).getByText("Stale")).toBeVisible();
     expect(within(row("gpt-5-legacy")).getByText("Saved choice preserved")).toBeVisible();
     expect(within(row("gpt-5-legacy")).getByText("Ask for a replacement before sending")).toBeVisible();
-    expect(screen.getByText("No silent Medium override")).toBeVisible();
-    expect(screen.getByText("Stale and unavailable entries stay visible")).toBeVisible();
     expect(screen.getByText("Refresh does not spend tokens")).toBeVisible();
     expect(screen.getByText("Custom model IDs")).toBeVisible();
     // ModelInfo carries only id/label/description/default/custom/options/input modalities/upgrade: no context limit
@@ -291,13 +293,13 @@ describe("models, behavior and connections", () => {
     render(<ProvidersSection />);
     await openProvider(user, "Claude Code");
     await openTab(user, "Behavior");
+    await user.click(await screen.findByText("Resolution details", { selector: "summary" }));
     const controls = await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
     const effort = within(controls).getByText("Effort", { selector: "b" }).closest("tr") as HTMLElement;
     expect(within(effort).getByText("High")).toBeVisible();
     expect(within(effort).getByText("effort=high")).toBeVisible();
     // The capability matrix declares Claude's readback unconfirmed; the UI never presents it as confirmed.
     expect(within(effort).getByText("Unconfirmed")).toBeVisible();
-    expect(screen.getByText("Unconfirmed is a visible state, not a failure")).toBeVisible();
     expect(screen.getByText("Effective source")).toBeVisible();
     expect(screen.getByText(/Claude Code’s own settings; precedence is not read by Orbyn/)).toBeVisible();
     const modifiers = screen.getByRole("table", { name: "Prompt modifiers" });
@@ -314,6 +316,7 @@ describe("models, behavior and connections", () => {
     await openProvider(user, "Pi");
     await openTab(user, "Behavior");
     expect(await screen.findByText("Saved choice Max isn’t offered for example/atlas-coder-2")).toBeVisible();
+    await user.click(screen.getByText("Resolution details", { selector: "summary" }));
     expect(screen.getByText("Max (not offered)")).toBeVisible();
     expect(screen.getByText("Not sent — replacement requested")).toBeVisible();
     expect(screen.getByText("Provider and model are selected together; changing one re-reads the other.")).toBeVisible();
@@ -321,7 +324,6 @@ describe("models, behavior and connections", () => {
     const map = screen.getByRole("table", { name: "Thinking values per model" });
     expect(within(map).getByText(/Off · Minimal · Low · Medium · High/)).toBeVisible();
     expect(within(map).getAllByText(/Max excluded/).length).toBeGreaterThan(0);
-    expect(screen.getByText("Default and Off are different")).toBeVisible();
     expect(screen.getByText("A pair change re-reads the map")).toBeVisible();
     // Off/Minimal are offered as their own values, never merged into Low.
     expect(screen.getByText(/Offered: Default, Off, Minimal, Low, Medium, High/)).toBeVisible();
@@ -335,8 +337,7 @@ describe("models, behavior and connections", () => {
     await openProvider(user, "OpenCode");
     await openTab(user, "Connections");
     // The binding comes from GET .../binding: saved alias, host and bound state, never a value.
-    await waitFor(() => expect(screen.getByText(/OPENAI_API_KEY is bound to api\.example\.com\. Changing the endpoint does not move the credential/)).toBeVisible());
-    expect(screen.getByText("Bound to api.example.com · OPENAI_API_KEY")).toBeVisible();
+    await waitFor(() => expect(screen.getByText("Bound to api.example.com · OPENAI_API_KEY")).toBeVisible());
     expect(screen.getByRole("heading", { name: "Work · compatible endpoint" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Personal · native login" })).toBeVisible();
     expect(screen.getByText("Orbyn secret store · OPENAI_API_KEY")).toBeVisible();
@@ -345,7 +346,6 @@ describe("models, behavior and connections", () => {
     expect(screen.getByRole("button", { name: "Native login" })).toBeVisible();
     expect(screen.getByRole("button", { name: "API key" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Compatible endpoint" })).toBeVisible();
-    expect(screen.getByText("Not the same as the direct API")).toBeVisible();
 
     // Test connection calls POST .../test: one empty GET plus the shared readiness probe, no prompt.
     const test = screen.getAllByRole("button", { name: "Test connection" })[0]!;
@@ -434,6 +434,7 @@ describe("models, behavior and connections", () => {
     render(<ProvidersSection />);
     await openProvider(user, "OpenCode");
     await openTab(user, "Behavior");
+    await user.click(await screen.findByText("Resolution details", { selector: "summary" }));
     const controls = await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
     const variant = within(controls).getByText("Variant", { selector: "b" }).closest("tr") as HTMLElement;
     expect(within(variant).getByText("team-review (not offered)")).toBeVisible();
@@ -456,6 +457,7 @@ describe("models, behavior and connections", () => {
     render(<ProvidersSection />);
     await openProvider(user, "Antigravity");
     await openTab(user, "Behavior");
+    await user.click(await screen.findByText("Resolution details", { selector: "summary" }));
     const controls = await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
     // Core's matrix declares Antigravity readback Confirmed but option_id None. With no stable option id the applied
     // value cannot be read back, so the UI keeps Unconfirmed (lead decision; the design frame matches).

@@ -9,7 +9,7 @@ use orbyn_contracts::{
 };
 
 use super::super::kernel::{
-    BRIEFING_PLUGIN, BriefingInput, BriefingQuery, BriefingReader, load_snapshot, register_kernel,
+    BRIEFING_PLUGIN, BriefingQuery, BriefingReader, load_snapshot, register_kernel,
     register_kernel_with_loader,
 };
 use super::super::read::BriefingSnapshot;
@@ -17,8 +17,8 @@ use crate::app::{Core, CoreConfig};
 use crate::crew::fixtures;
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
-    AvailabilityState, Call, CallCancel, CancelToken, HOST_API, KernelError, Outcome, QueryHandler,
-    Registry, RegistryBuilder, RequestScope, ScopeKind,
+    AvailabilityState, Call, CallCancel, CancelToken, HOST_API, Outcome, QueryHandler, Registry,
+    RegistryBuilder, RequestScope, ScopeKind, ScopedReader,
 };
 
 fn open_with(reads: &[&str]) -> (Core, crate::testing::TempDir) {
@@ -61,7 +61,7 @@ fn normalized(mut briefing: CrewReturnBriefing) -> CrewReturnBriefing {
 }
 
 fn failing_snapshot(
-    _reader: &BriefingReader,
+    _reader: &BriefingReader<'_>,
     _generated_at: &str,
     _cancel: CallCancel<'_>,
 ) -> Result<BriefingSnapshot> {
@@ -212,7 +212,7 @@ fn a_failing_briefing_factory_falls_back_to_the_original() {
 fn load_snapshot_stops_when_cancelled() {
     let (core, dir) = open_with(&["crew.briefing.read.v1"]);
     let project_id = trusted_project_with_record(&core, &dir);
-    let reader = BriefingReader::for_project(core.store.clone(), project_id);
+    let reader = BriefingReader::for_project(&core.store, &project_id).unwrap();
     let cancel = CancelToken::new();
     cancel.cancel();
     assert!(matches!(
@@ -234,7 +234,7 @@ impl QueryHandler<BriefingQuery> for ScriptedHandler {
         match self.calls.fetch_add(1, Ordering::SeqCst) {
             0 => Err(CoreError::FolderUntrusted),
             1 => Err(CoreError::NotFound("project".into())),
-            _ => Ok(fake_briefing(call.scope.id())),
+            _ => Ok(fake_briefing(call.reader.project_id())),
         }
     }
 }
@@ -388,31 +388,13 @@ fn registered_selection_keeps_preview_and_trust_gates_before_the_kernel() {
 }
 
 #[test]
-fn a_reader_for_another_project_is_refused_as_an_internal_failure() {
+fn briefing_reader_carries_validated_project_scope_and_rejects_invalid_ids() {
     let (core, dir) = open_with(&["crew.briefing.read.v1"]);
     let project_id = trusted_project_with_record(&core, &dir);
-    let reader = BriefingReader::for_project(core.store.clone(), project_id.clone());
-    let other_scope = RequestScope::project("another-project").unwrap();
-    let error = core
-        .kernel
-        .invoke::<BriefingQuery>(
-            &other_scope,
-            &reader,
-            BriefingInput {
-                generated_at: "2026-12-17T00:00:00Z".into(),
-            },
-        )
-        .unwrap_err();
-    match error {
-        KernelError::Failed { plugin, cause } => {
-            assert_eq!(plugin, "orbyn.crew.return-briefing");
-            assert_eq!(cause, "internal");
-        }
-        other => panic!("expected an internal failure, got {other:?}"),
-    }
-    let observation = core.kernel.observations().pop().unwrap();
-    assert_eq!(observation.outcome, Outcome::Failed);
-    // The normal host path still uses the matching scope and succeeds.
+    assert!(BriefingReader::for_project(&core.store, "").is_err());
+    assert!(BriefingReader::for_project(&core.store, "bad\nid").is_err());
+    let reader = BriefingReader::for_project(&core.store, &project_id).unwrap();
+    assert_eq!(reader.scope(), RequestScope::project(&project_id).unwrap());
     core.crew_return_briefing(&project_id).unwrap();
 }
 
@@ -438,6 +420,41 @@ fn two_trusted_projects_read_their_own_registered_briefing() {
     assert_eq!(core.kernel.observations().len(), 2);
 }
 
+#[test]
+fn legacy_selection_keeps_the_original_preview_missing_and_untrusted_gates() {
+    // Preview off on the explicit legacy path: the original gate answers NotFound.
+    let (core, dir) = open_with_preview(&[], false);
+    let project = fixtures::project(
+        &core,
+        &dir.path().to_string_lossy(),
+        "BriefingLegacyPreviewOff",
+        false,
+    );
+    core.store.trust_project(&project.id, "test").unwrap();
+    assert!(matches!(
+        core.crew_return_briefing(&project.id),
+        Err(CoreError::NotFound(_))
+    ));
+
+    // Untrusted and missing projects keep their original refusals on the legacy path.
+    let (core, dir) = open_with(&[]);
+    let project = fixtures::project(
+        &core,
+        &dir.path().to_string_lossy(),
+        "BriefingLegacyUntrusted",
+        false,
+    );
+    assert!(matches!(
+        core.crew_return_briefing(&project.id),
+        Err(CoreError::FolderUntrusted)
+    ));
+    assert!(matches!(
+        core.crew_return_briefing("missing-project"),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(core.kernel.observations().is_empty());
+}
+
 fn seed_decision(core: &Core, project_id: &str) {
     core.crew_record_decision(
         project_id,
@@ -460,7 +477,7 @@ fn seed_decision(core: &Core, project_id: &str) {
 }
 
 fn untrust_before_decisions_read(
-    reader: &BriefingReader,
+    reader: &BriefingReader<'_>,
     _generated_at: &str,
     _cancel: CallCancel<'_>,
 ) -> Result<BriefingSnapshot> {
@@ -470,7 +487,7 @@ fn untrust_before_decisions_read(
 }
 
 fn untrust_before_checkpoints_read(
-    reader: &BriefingReader,
+    reader: &BriefingReader<'_>,
     _generated_at: &str,
     _cancel: CallCancel<'_>,
 ) -> Result<BriefingSnapshot> {

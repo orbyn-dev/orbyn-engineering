@@ -10,8 +10,6 @@ import { SearchEngineRows } from "./SearchEngineRows";
 
 const MOD = typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘" : "Ctrl";
 
-const IDLE_COMPACTION_WHY = "Compaction spends model usage you did not ask for at that moment";
-
 export function ChatSection() {
   const math = useUi((state) => state.mathRendering);
   const wordWrap = useUi((state) => state.wordWrap);
@@ -133,19 +131,6 @@ export function ChatSection() {
             title: "",
             rows: [
               { key: "compact_idle_threads", title: settingsLabel("chat-compact-idle-threads") },
-              {
-                key: "idle_compaction",
-                title: settingsLabel("chat-idle-compaction"),
-                description: "Other choices are disabled because idle compaction uses unrequested model tokens.",
-                segmented: true,
-                // Never is the only live choice; a stored value of either disabled choice reads as Never, because nothing compacts.
-                shown: () => "never",
-                options: [
-                  { value: "on_return", label: "On return", disabled: true, why: IDLE_COMPACTION_WHY },
-                  { value: "before_cache_expiry", label: "Before cache expiry", disabled: true, why: IDLE_COMPACTION_WHY },
-                  { value: "never", label: "Never" },
-                ],
-              },
               { key: "snooze_limited_threads", title: settingsLabel("chat-snooze-until-limits-reset") },
               { key: "auto_resume_limited_threads", title: settingsLabel("chat-resume-after-usage-limits") },
             ],

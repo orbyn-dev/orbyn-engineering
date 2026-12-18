@@ -282,7 +282,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(screen.getByRole("link", { name: "Customize" })).toHaveAttribute("href", "#/crew/setup?project=p-global");
 
     expect(screen.getByText("Needs re-check")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Re-probe" })).toHaveAttribute("href", "#/crew/setup?project=p-stale");
+    expect(screen.getByRole("link", { name: "Re-scan" })).toHaveAttribute("href", "#/crew/setup?project=p-stale");
 
     expect(screen.getByText("Not set up yet")).toBeVisible();
     expect(screen.getByRole("link", { name: "Set up with Chief of Staff" })).toHaveAttribute(
@@ -291,7 +291,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     );
   });
 
-  it("toggles Advanced and updates Max parallel bots, Turn limit, Clean up bot worktrees, and shows 1-level lock", async () => {
+  it("toggles Advanced and updates Max parallel bots, Turn limit, and Clean up bot worktrees", async () => {
     const user = userEvent.setup();
     render(<CrewSettingsPage />);
 
@@ -314,11 +314,10 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     await user.click(screen.getByRole("option", { name: "Manually" }));
     expect(useCrewProfiles.getState().global.worktreeCleanup).toBe("manual");
 
-    expect(screen.getByText("1 level (Chief of Staff only)")).toBeVisible();
     expect(document.getElementById("crew-advanced")).not.toBeNull();
   });
 
-  it("shows only the 4 active Advanced controls and does not mount retired legacy doors", async () => {
+  it("shows only the 3 active Advanced controls and does not mount retired legacy doors", async () => {
     const user = userEvent.setup();
     render(<CrewSettingsPage />);
 
@@ -327,7 +326,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(screen.getByRole("group", { name: "Max parallel bots" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Turn limit per task" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Clean up bot worktrees" })).toBeVisible();
-    expect(screen.getByText("1 level (Chief of Staff only)")).toBeVisible();
+    expect(screen.queryByText("1 level (Chief of Staff only)")).toBeNull();
 
     expect(screen.queryByRole("region", { name: "Review capacity" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Escapes" })).toBeNull();

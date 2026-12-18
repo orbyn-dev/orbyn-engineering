@@ -3,6 +3,7 @@
 pub mod automations;
 pub mod checkpoints;
 pub mod composer;
+pub mod context;
 pub mod delegation;
 pub mod file_changes;
 pub mod photo_conversion;

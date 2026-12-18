@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { EngineBilledRead, LimitsOverview, UsageReport } from "../../../api/types";
 import { UsageBilling } from "../UsageBilling";
@@ -91,59 +92,60 @@ describe("account billing reconciliation: Cursor statement vs local estimates an
     ] })];
     renderBilling(usageReport([local]));
     for (const entry of [card("Local measured"), screen.getByText("Local measured requests").closest("tr")]) {
-      expect(entry).toHaveTextContent(/USD reported .*1/);
-      expect(entry).toHaveTextContent(/USD estimated .*9/);
-      expect(entry).toHaveTextContent(/EUR reported .*3/);
+      expect(entry).toHaveTextContent("USD reported $1.00");
+      expect(entry).toHaveTextContent("USD estimated $9.00");
+      expect(entry).toHaveTextContent("EUR reported €3.00");
     }
   });
 
-  it("renders a connected Cursor read with zero spend as a measured $0.00 statement, not Not connected", () => {
+  it("renders a connected Cursor read with zero spend as a measured $0.00 statement, not Not connected", async () => {
     const report = usageReport([localEngine(), cursorEngine(0, read(true))]);
     renderBilling(report);
     expect(card("Account billing")).toHaveTextContent("$0.00");
     expect(card("Account billing")).not.toHaveTextContent("Not connected");
     expect(card("Local measured")).toHaveTextContent("$0.0020");
-    expect(screen.getByText("Reported events")).toBeVisible();
+    expect(screen.getByText("Reported")).toBeVisible();
     expect(screen.getByText(/Account read covers 13–18 Dec 2026\./)).toBeVisible();
     expect(screen.getByText("Organization reporting")).toBeVisible();
     expect(screen.getByText(/Grok Build \(Cursor\) account statement/)).toBeVisible();
     // A read that found no spend is still not an organization total or a claim about org rows.
+    await userEvent.click(screen.getByText("About account billing"));
     expect(screen.queryByText(/Unmatched external use and delayed data stay in their own rows\./)).toBeNull();
     expect(screen.getByText(/When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here\./)).toBeVisible();
     expect(screen.queryByText("Organization total")).toBeNull();
   });
 
-  it("shows a partial read with known events as partial, never as a complete total", () => {
+  it("shows a partial read with known events as partial, never as a complete total", async () => {
     const report = usageReport([localEngine(), cursorEngine(500, read(false))]);
     renderBilling(report);
     expect(card("Account billing")).toHaveTextContent("$5.00");
     expect(card("Account billing")).toHaveTextContent("Partial read (13–18 Dec 2026); reported events known so far; never added to local estimates");
     expect(card("Account billing")).not.toHaveTextContent("Not connected");
     expect(card("Local measured")).toHaveTextContent("$0.0020");
-    expect(screen.getByText("Partial read")).toBeVisible();
     expect(screen.getByText(/Account read covers 13–18 Dec 2026 and does not cover the full selected window, so reported events are partial\./)).toBeVisible();
     expect(screen.getByText("Grok Build (Cursor) account statement (partial)")).toBeVisible();
     expect(screen.getByText(/Read 13–18 Dec 2026; selected window 19 Nov – 18 Dec 2026\. Reported events are partial and never added to local estimates\./)).toBeVisible();
     expect(screen.getByText("Partial")).toBeVisible();
     expect(screen.queryByText("Not complete")).toBeNull();
     expect(screen.getByText("Organization reporting")).toBeVisible();
+    await userEvent.click(screen.getByText("About account billing"));
     expect(screen.getByText(/When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here\./)).toBeVisible();
   });
 
-  it("shows a partial read with zero known events as Partial read / Not complete, never $0.00", () => {
+  it("shows a partial read with zero known events as Partial read / Not complete, never $0.00", async () => {
     const report = usageReport([localEngine(), cursorEngine(0, read(false))]);
     renderBilling(report);
     expect(card("Account billing")).toHaveTextContent("Partial read");
     expect(card("Account billing")).toHaveTextContent("No reported events in the account read window (13–18 Dec 2026); a complete zero is not claimed");
     expect(card("Account billing")).not.toHaveTextContent("$0.00");
-    expect(screen.getAllByText("Partial read").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Not complete")).toBeVisible();
     expect(screen.getByText("Grok Build (Cursor) account statement (partial)")).toBeVisible();
     expect(screen.queryByText("$0.00")).toBeNull();
+    await userEvent.click(screen.getByText("About account billing"));
     expect(screen.getByText(/When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here\./)).toBeVisible();
   });
 
-  it("keeps an absent statement Not connected and never turns it into a measured zero", () => {
+  it("keeps an absent statement Not connected and never turns it into a measured zero", async () => {
     const report = usageReport([localEngine()]);
     renderBilling(report);
     expect(card("Account billing")).toHaveTextContent("Not connected");
@@ -153,6 +155,7 @@ describe("account billing reconciliation: Cursor statement vs local estimates an
     expect(within(table).getByText("Account statement")).toBeVisible();
     expect(within(table).getByText("Not reported")).toBeVisible();
     expect(screen.getAllByText(/Organization reporting is optional and separately authorized/).length).toBeGreaterThan(0);
+    await userEvent.click(screen.getByText("About account billing"));
     expect(screen.getByText(/When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here\./)).toBeVisible();
     expect(screen.queryByText(/Unmatched external use and delayed data stay in their own rows\./)).toBeNull();
   });

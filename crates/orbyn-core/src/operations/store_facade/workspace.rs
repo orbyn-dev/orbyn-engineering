@@ -6,8 +6,8 @@ use orbyn_contracts::{
 };
 
 use crate::Core;
+use crate::conversation::plan_kernel::{PlanQuery, PlanReader};
 use crate::error::Result;
-use crate::plugins::kernel::{KernelError, RequestScope};
 
 impl Core {
     pub fn project(&self, id: &str) -> Result<Project> {
@@ -47,33 +47,13 @@ impl Core {
         }
         // The original accepted any id and answered NotFound for unknown ones; scope validation
         // would answer Invalid, so malformed ids keep the original path.
-        let Ok(scope) = RequestScope::thread(thread) else {
+        let Ok(reader) = PlanReader::for_thread(&self.store, thread) else {
             return self.session_plan_original(thread);
         };
-        let reader = crate::conversation::plan_kernel::PlanReader::for_thread(
-            self.store.clone(),
-            thread.to_owned(),
-        );
-        match self
-            .kernel
-            .invoke::<crate::conversation::plan_kernel::PlanQuery>(&scope, &reader, ())
-        {
-            Ok(state) => Ok(state),
-            Err(KernelError::Refused(error)) => Err(error),
-            Err(error) => {
-                debug_assert!(error.may_fall_back());
-                // Warn once per process so a sticky failure is visible without flooding logs; shutdown
-                // cancellations also land here and repeat on every request until the process exits.
-                static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
-                FALLBACK_WARNED.call_once(|| {
-                    tracing::warn!(
-                        plugin = error.plugin(),
-                        "the registered session plan read is unavailable; falling back to the original implementation (later fallbacks are not logged)"
-                    );
-                });
-                self.session_plan_original(thread)
-            }
-        }
+        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
+        self.invoke_or_original::<PlanQuery>(reader, (), &FALLBACK_WARNED, || {
+            self.session_plan_original(thread)
+        })
     }
 
     /// The original session plan read (one latest-revision snapshot), kept as the fallback.

@@ -24,6 +24,7 @@ it("s-x-maint-diag-copied: Copy report copies the facts and says Report copied",
   const write = vi.fn(async () => undefined);
   Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
   render(<MaintenanceSection />);
+  await user.click(screen.getByRole("button", { name: "Diagnostics & processes" }));
   const card = await screen.findByRole("group", { name: "Service" });
   expect(within(card).getByText("Service")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Copy report" }));
@@ -55,17 +56,18 @@ it("s-x-maint-otel: OpenTelemetry export names its three endpoints with Test, te
   expect(await within(traces).findByText("Reached, 200")).toBeVisible();
 });
 
-it("s-maintenance: Maintenance draws Diagnostics, Retention, OpenTelemetry export and App updates as groups, in the design's order", async () => {
+it("s-maintenance: Maintenance keeps App updates, Storage & cleanup, and Danger zone top-level and collapses advanced sections", async () => {
   // Retention and OpenTelemetry belong to the all-projects scope, so the page is drawn inside its scope provider as Settings does.
+  const user = userEvent.setup();
   render(<SettingsScopeProvider section="maintenance"><MaintenanceSection /></SettingsScopeProvider>);
-  const card = await screen.findByRole("group", { name: "Service" });
-  expect(within(card).getByText("Running · 0.42.1")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Repair database" })).toBeVisible();
   const order = [
-    await screen.findByRole("heading", { name: "Diagnostics" }),
-    await screen.findByRole("heading", { name: "Retention" }),
-    await screen.findByRole("heading", { name: "OpenTelemetry export" }),
     await screen.findByRole("heading", { name: "App updates" }),
+    await screen.findByRole("heading", { name: "Retention" }),
+    screen.getByRole("button", { name: "Diagnostics & processes" }),
+    screen.getByRole("button", { name: "OpenTelemetry export" }),
+    screen.getByRole("button", { name: "Skills library" }),
+    screen.getByRole("button", { name: "Semantic Code (sem)" }),
+    screen.getByRole("heading", { name: "Danger zone" }),
   ];
   expect(await screen.findByText("Delete old browser artifacts")).toBeVisible();
   expect(screen.getByText("Delete old rotated logs")).toBeVisible();
@@ -75,4 +77,17 @@ it("s-maintenance: Maintenance draws Diagnostics, Retention, OpenTelemetry expor
   for (let at = 1; at < order.length; at += 1) {
     expect(order[at - 1]!.compareDocumentPosition(order[at]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
+  const diagToggle = screen.getByRole("button", { name: "Diagnostics & processes" });
+  expect(diagToggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("group", { name: "Service" })).toBeNull();
+  await user.click(diagToggle);
+  expect(diagToggle).toHaveAttribute("aria-expanded", "true");
+  const card = await screen.findByRole("group", { name: "Service" });
+  expect(within(card).getByText("Running · 0.42.1")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Repair database" })).toBeVisible();
+
+  const semToggle = screen.getByRole("button", { name: "Semantic Code (sem)" });
+  expect(semToggle).toHaveAttribute("aria-expanded", "false");
+  document.getElementById("maintenance-sem-status")?.dispatchEvent(new Event("reveal-setting", { bubbles: true }));
+  await waitFor(() => expect(semToggle).toHaveAttribute("aria-expanded", "true"));
 });

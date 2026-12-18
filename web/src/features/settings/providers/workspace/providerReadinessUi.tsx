@@ -4,9 +4,10 @@ import type { ReactNode } from "react";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
 import type { ReadinessStage } from "../../../../generated/ReadinessStage";
 import type { ReadinessStep } from "../../../../generated/ReadinessStep";
+import { ProviderLogo } from "../../../../product/ui/ProviderLogo";
 import { StatusPill, type StatusPillTone } from "../../../../ui/native";
 import {
-  STEP_LABELS, providerInitials, readinessStagePlan, shortenHome, stageOf, type ReadinessRecord, type StatusTone,
+  STEP_LABELS, readinessStagePlan, shortenHome, stageOf, type ReadinessRecord, type StatusTone,
 } from "./providerWorkspaceData";
 
 export const pillTone = (tone: StatusTone): StatusPillTone =>
@@ -18,7 +19,11 @@ export function TonePill({ tone, label }: { tone: StatusTone; label: string }) {
 }
 
 export function Mark({ engine }: { engine: Pick<EngineStatus, "id" | "name" | "instance_of"> }) {
-  return <span className="pw-mark" aria-hidden="true">{providerInitials(engine)}</span>;
+  return (
+    <span className="pw-mark" aria-hidden="true">
+      <ProviderLogo engine={engine} size={16} decorative />
+    </span>
+  );
 }
 
 export function SummaryStrip({ children }: { children: ReactNode }) {
