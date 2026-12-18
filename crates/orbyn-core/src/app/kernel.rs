@@ -27,7 +27,8 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::crew::maintenance::kernel::register_kernel(builder)?;
         crate::crew::always_on::kernel::register_kernel(builder)?;
         crate::crew::roster_kernel::register_kernel(builder)?;
-        crate::source_control::scm::watch_kernel::register_kernel(builder)
+        crate::source_control::scm::watch_kernel::register_kernel(builder)?;
+        crate::source_control::scm::step_watch_kernel::register_kernel(builder)
     })
 }
 
@@ -136,6 +137,7 @@ mod tests {
     use crate::crew::briefing::kernel::BriefingQuery;
     use crate::crew::maintenance::kernel::MaintenanceQuery;
     use crate::plugins::kernel::{AvailabilityState, Outcome};
+    use crate::source_control::scm::step_watch_kernel::{LinkedPullsQuery, StepWatchQuery};
 
     fn test_selection() -> Vec<String> {
         vec![
@@ -147,7 +149,7 @@ mod tests {
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
         let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 6);
+        assert_eq!(registry.plugins().len(), 8);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible
@@ -176,6 +178,10 @@ mod tests {
                 .state,
             AvailabilityState::Eligible
         );
+        let eligible = AvailabilityState::Eligible;
+        let sw = registry.read_availability::<StepWatchQuery>().state;
+        let lp = registry.read_availability::<LinkedPullsQuery>().state;
+        assert_eq!((sw, lp), (eligible, eligible));
     }
 
     #[test]

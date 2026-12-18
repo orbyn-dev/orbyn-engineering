@@ -69,8 +69,40 @@ impl Core {
         self.store.attachment(id)
     }
 
+    fn check_linked_pull_repo(&self, id: &str, repo: &str) -> Result<Option<String>> {
+        let Ok(t) = self.store.thread(id) else {
+            return Ok(None);
+        };
+        let row = self.store.repo(&t.project_id, repo)?;
+        if repo != t.project_id && row.is_some_and(|r| !r.trusted) {
+            return Err(crate::error::CoreError::RepoUntrusted(
+                "Trust this repository before using it.".into(),
+            ));
+        }
+        Ok(Some(t.project_id))
+    }
+
     pub fn linked_pulls(&self, thread_id: &str, repo_id: &str) -> Result<Vec<PullRequest>> {
-        self.store.linked_pulls(thread_id, repo_id)
+        use crate::source_control::scm::step_watch_kernel as k;
+        let Some(project_id) = self.check_linked_pull_repo(thread_id, repo_id)? else {
+            return self.linked_pulls_original(thread_id, repo_id);
+        };
+        if !self.kernel_read_selected(k::LINKED_PULLS_QUERY_KEY) {
+            return self.linked_pulls_original(thread_id, repo_id);
+        }
+        let Ok(reader) = k::LinkedPullsReader::for_thread(&self.store, thread_id) else {
+            return self.linked_pulls_original(thread_id, repo_id);
+        };
+        let input = (project_id, repo_id.to_owned());
+        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
+        self.invoke_or_original::<k::LinkedPullsQuery>(reader, input, &FALLBACK_WARNED, || {
+            self.linked_pulls_original(thread_id, repo_id)
+        })
+    }
+
+    pub(crate) fn linked_pulls_original(&self, id: &str, repo: &str) -> Result<Vec<PullRequest>> {
+        self.check_linked_pull_repo(id, repo)?;
+        self.store.linked_pulls(id, repo)
     }
 
     pub fn thread_events_after(

@@ -386,12 +386,7 @@ impl Store {
 
     /// One SQLite writer drains the outbox, including on the first read after a restart.
     /// Replacing a projection by id is idempotent even if no UI was connected.
-    pub fn step_cards(
-        &self,
-        project: Option<&str>,
-        thread: Option<&str>,
-        repo: Option<&str>,
-    ) -> Result<Vec<StepWatch>> {
+    pub fn drain_pending_step_cards(&self) -> Result<()> {
         let pending: bool = self.reader().query_row(
             "SELECT EXISTS(SELECT 1 FROM step_watches WHERE pending)",
             [],
@@ -406,6 +401,16 @@ impl Store {
                 Ok(())
             })?;
         }
+        Ok(())
+    }
+
+    /// Pure read-only step-watch projection query (no outbox write).
+    pub fn step_cards_readonly(
+        &self,
+        project: Option<&str>,
+        thread: Option<&str>,
+        repo: Option<&str>,
+    ) -> Result<Vec<StepWatch>> {
         let conn = self.reader();
         let mut stmt = conn.prepare_cached(
             "SELECT w.delivered FROM step_watches w JOIN threads t ON t.id=w.thread_id AND t.project_id=w.project_id
@@ -422,6 +427,16 @@ impl Store {
                 parse_json(0, &r.get::<_, String>(0)?)
             })?
             .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn step_cards(
+        &self,
+        project: Option<&str>,
+        thread: Option<&str>,
+        repo: Option<&str>,
+    ) -> Result<Vec<StepWatch>> {
+        self.drain_pending_step_cards()?;
+        self.step_cards_readonly(project, thread, repo)
     }
 }
 
