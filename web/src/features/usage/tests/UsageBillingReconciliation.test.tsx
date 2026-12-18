@@ -82,6 +82,21 @@ const renderOverview = (report: UsageReport) =>
   render(<UsageView report={report} metric="cost" days={30} only={null} nameOf={defaultProviderLabel} onSaved={() => undefined} />);
 
 describe("account billing reconciliation: Cursor statement vs local estimates and organization reporting", () => {
+  it("keeps separate estimates, reported charges and currencies in the local window", () => {
+    const local = localEngine();
+    local.models = [model({ costs_by_currency: [
+      { currency: "USD", tokens: 200, reported_cost: 1, estimated_cost: null },
+      { currency: "USD", tokens: 500, reported_cost: null, estimated_cost: 9 },
+      { currency: "EUR", tokens: 500, reported_cost: 3, estimated_cost: null },
+    ] })];
+    renderBilling(usageReport([local]));
+    for (const entry of [card("Local measured"), screen.getByText("Local measured requests").closest("tr")]) {
+      expect(entry).toHaveTextContent(/USD reported .*1/);
+      expect(entry).toHaveTextContent(/USD estimated .*9/);
+      expect(entry).toHaveTextContent(/EUR reported .*3/);
+    }
+  });
+
   it("renders a connected Cursor read with zero spend as a measured $0.00 statement, not Not connected", () => {
     const report = usageReport([localEngine(), cursorEngine(0, read(true))]);
     renderBilling(report);

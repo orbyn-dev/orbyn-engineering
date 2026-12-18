@@ -39,8 +39,10 @@ export function UsageBilling({
   const models = engines.flatMap((engine) => engine.models);
   const totals = usageTotals(engines, days, new Date(now));
   const currencies = costByCurrency(models);
-  const primary = currencies.find((entry) => entry.estimated !== null || entry.reported !== null) ?? currencies[0];
-  const currency = primary?.currency ?? "USD";
+  const localCosts = currencies.flatMap(({ currency, reported, estimated }) => [
+    ...(reported === null ? [] : [currency + " reported " + formatCost(reported, currency)]),
+    ...(estimated === null ? [] : [currency + " estimated " + formatCost(estimated, currency)]),
+  ]).join(" · ") || "No local cost data";
   const billed = engines.filter((engine) => typeof engine.billed_cents === "number" || engine.billed_read != null);
   const billedCents = billed.reduce((sum, engine) => sum + (engine.billed_cents ?? 0), 0);
   const read = billed.map((engine) => engine.billed_read).find((entry) => entry != null) ?? null;
@@ -62,9 +64,6 @@ export function UsageBilling({
       ? ` Account read covers ${readWindow} and does not cover the full selected window, so reported events are partial.`
       : ` Account read covers ${readWindow}.`
     : "";
-  const localCost = primary?.reported ?? primary?.estimated ?? null;
-  const localKind = primary?.reported !== null && primary?.reported !== undefined ? "reported" : "estimated";
-
   return (
     <div className="usage-reading">
       <div className="usage-summary-strip">
@@ -77,7 +76,7 @@ export function UsageBilling({
         <ReadingCard
           label="Local measured"
           value={formatCount(totals.tokens)}
-          note={`${localKind} cost ${formatCost(localCost, currency)} · from request-level evidence, history and imports`}
+          note={`${localCosts} · from request-level evidence, history and imports`}
         />
         <ReadingCard
           label="Account billing"
@@ -92,8 +91,8 @@ export function UsageBilling({
         <tbody>
           <tr>
             <td><b>Local measured requests</b></td>
-            <td>{formatCost(localCost, currency)} <small>{formatCount(totals.tokens)} tokens</small></td>
-            <td>From this device, local history and imported devices. {localKind === "reported" ? "Provider-reported charges replace the estimate for those requests." : "Estimated from the rate card; no reported charge in this window."}</td>
+            <td>{localCosts} <small>{formatCount(totals.tokens)} tokens</small></td>
+            <td>From this device, local history and imported devices. Reported charges and estimates may overlap. Each currency is shown separately.</td>
           </tr>
           {billed.length > 0 ? (
             billed.map((engine) => {
