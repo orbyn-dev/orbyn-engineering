@@ -106,10 +106,6 @@ fn the_shipped_briefing_registrations_build_and_report_availability() {
         .unwrap();
     assert_eq!(query.availability.state, AvailabilityState::Eligible);
     assert!(query.descriptor.requires.is_empty());
-    assert_eq!(
-        query.descriptor.client_view,
-        Some("crew.return-briefing.v1")
-    );
     assert_eq!(query.descriptor.scope, ScopeKind::Project);
     assert_eq!(query.descriptor.host_api, HOST_API);
 }

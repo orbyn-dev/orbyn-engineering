@@ -55,8 +55,6 @@ pub(crate) struct KernelPluginDescriptor {
     /// Capabilities that must be ready before this plugin may start. A blocked dependency never
     /// starts the dependent.
     pub(crate) requires: &'static [&'static str],
-    /// Stable client view id contributed by this plugin, when it contributes one.
-    pub(crate) client_view: Option<&'static str>,
 }
 
 /// A scope issued by the host for one call after the route's own authority checks.

@@ -43,7 +43,7 @@ impl RegistryBuilder {
     }
 
     /// Registers a typed read query. The descriptor must provide exactly [`ReadQuery::KEY`] in the
-    /// query's scope; `client_view` names the static frontend contribution, when there is one.
+    /// query's scope.
     pub(crate) fn register_query<Q: ReadQuery>(
         &mut self,
         descriptor: KernelPluginDescriptor,
@@ -255,9 +255,6 @@ fn validate_descriptor(descriptor: &KernelPluginDescriptor) -> BuildResult<()> {
             ));
         }
         seen.push(required);
-    }
-    if let Some(view) = descriptor.client_view {
-        validate_identity(view, "client view id")?;
     }
     Ok(())
 }

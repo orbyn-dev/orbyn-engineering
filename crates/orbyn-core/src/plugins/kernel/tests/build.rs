@@ -128,7 +128,6 @@ fn registration_resolves_dependencies_and_refuses_missing_cross_scope_or_cyclic_
         scope: ScopeKind::Thread,
         provides: "test.thread.v1",
         requires: &["test.service.v1"],
-        client_view: None,
     };
     builder
         .register_query::<ThreadQuery>(
@@ -248,15 +247,6 @@ fn registration_refuses_kind_mismatches_and_bad_shapes() {
         error.contains("more than 16 required capabilities"),
         "{error}"
     );
-
-    let bad_view = KernelPluginDescriptor {
-        client_view: Some("Bad View"),
-        ..desc("test.view", "test.probe.v1", &[])
-    };
-    let error = RegistryBuilder::new()
-        .register_query::<ProbeQuery>(bad_view, factory::<ProbeQuery, _>(ok_probe()))
-        .unwrap_err();
-    assert!(error.contains("client view id"), "{error}");
 
     for (version, expected) in [
         ("01.0.0", "major.minor.patch"),

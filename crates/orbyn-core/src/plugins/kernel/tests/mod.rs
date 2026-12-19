@@ -121,7 +121,6 @@ pub(super) fn desc(
         scope: ScopeKind::Project,
         provides,
         requires,
-        client_view: None,
     }
 }
 
@@ -182,7 +181,6 @@ pub(super) fn register_thread(
         scope: ScopeKind::Thread,
         provides: "test.thread.v1",
         requires: &[],
-        client_view: None,
     };
     builder.register_query::<ThreadQuery>(descriptor, factory::<ThreadQuery, _>(handler))
 }
