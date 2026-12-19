@@ -248,7 +248,6 @@ async fn antigravity_custom_driver_uses_engine_manager_credentials_and_bypasses_
         cache_dir: Some(data.join("model-cache")),
         engine_host: Some(crate::agents::driver::host::HostConfig {
             program: std::path::PathBuf::from("nonexistent-engine-host"),
-            claude: true,
             cursor: true,
             acp: true,
             pi: true,

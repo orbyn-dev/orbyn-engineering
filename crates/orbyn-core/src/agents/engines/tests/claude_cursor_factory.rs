@@ -22,7 +22,6 @@ use crate::testing::TempDir;
 fn mgr(dir: &TempDir, sel: &str, prog: &str, hosted: bool, sec: InstanceSecrets) -> EngineManager {
     let engine_host = hosted.then(|| HostConfig {
         program: PathBuf::from("nonexistent-engine-host"),
-        claude: true,
         cursor: true,
         acp: false,
         pi: false,
@@ -83,6 +82,10 @@ fn claude_cursor_parity_selective_listing_and_shadowing() {
     let (d1, d2, d3) = (TempDir::new(), TempDir::new(), TempDir::new());
     let only = mgr(&d1, "claude", "claude", true, sec.clone());
     assert!(only.driver_registry().is_active_for("claude"));
+    assert!(
+        !only.host().unwrap().runs_on_host("claude"),
+        "Claude is never wrapped by the engine host, even with the host configured"
+    );
     assert!(!only.driver_registry().is_active_for("codex"));
     assert!(!only.driver_registry().is_active_for("cursor"));
     for id in ["codex", "cursor"] {

@@ -202,7 +202,6 @@ fn a_running_host_reports_when_it_started_its_sdk_and_what_it_can_do() {
 async fn a_wrapped_rust_driver_is_reported_and_a_bare_pool_is_not() {
     let config = HostConfig {
         program: "/nonexistent/orbyn-engine-host".into(),
-        claude: false,
         cursor: true,
         acp: false,
         pi: false,
