@@ -55,7 +55,9 @@ impl Core {
         match plugin_id {
             COMPUTER_USE_ID => {
                 let next = apply_computer_use_toggle(computer_use, req)?;
-                target.enabled = self.store.save_computer_use_config(&next)?.enabled;
+                let saved = self.store.save_computer_use_config(&next)?;
+                target.enabled = saved.enabled;
+                self.shell.set_overlay_mode(saved.mode);
             }
             STREAMING_VOICE_ID => {
                 let next = apply_voice_toggle(voice, req)?;
@@ -84,7 +86,9 @@ impl Core {
 
     /// Normalizes and persists the Computer Use configuration without touching voice state.
     pub fn set_computer_use_config(&self, config: ComputerUseConfig) -> Result<ComputerUseConfig> {
-        self.store.save_computer_use_config(&config)
+        let saved = self.store.save_computer_use_config(&config)?;
+        self.shell.set_overlay_mode(saved.mode);
+        Ok(saved)
     }
 
     /// Reports OS permission capability status without spawning subprocesses.
@@ -248,7 +252,7 @@ fn builtin_and_beta_plugins(
         (
             COMPUTER_USE_ID,
             "Computer Use",
-            "Screen observation and consented desktop actions; on-screen guidance overlays are not available yet.",
+            "Screen observation, click-through guidance overlays, and consented desktop actions.",
             PluginGroup::Beta,
             computer_use.enabled,
             "#/plugins/computer_use",

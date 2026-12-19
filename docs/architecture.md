@@ -5724,7 +5724,9 @@ the service, which asks the shell over stdin/stdout; results return through
 `GET /api/shell/events`, which also carries `data_changed` when data the service answers from
 memory changed ([Instant reads](#instant-reads)). `ShellBridge` owns this Core channel. Events wait, eight at
 most, for the first window; `GET /api/shell` counts attached windows. Lines belonging
-to app updates continue to `UpdateCenter`.
+to app updates continue to `UpdateCenter`. Computer Use overlay requests
+(`computer_overlay_dispatch`, `computer_overlay_set_mode`) use the same channel and each is
+answered on the reverse line channel with its request id and result.
 
 **Background refresh.** With a desktop shell attached, the activity profile paces provider
 health and a fetch of only trusted projects' `origin`: saver 3x, balanced 1x, performance
@@ -7302,13 +7304,13 @@ Built-in streaming voice (`crates/orbyn-voice`, wired into core via `crates/orby
 Native Computer Use (`crates/orbyn-computer`, governed by `crates/orbyn-core/src/governance/computer/mod.rs`, `crates/orbyn-core/src/governance/computer/policy.rs`, and `crates/orbyn-core/src/governance/computer/native.rs`) is **off by default** and labelled `(Beta)`.
 
 - **Tool exposure & execution gating (`crates/orbyn-core/src/tools/mcp/computer.rs`, `crates/orbyn-core/src/governance/computer/policy.rs`):**
-  - Tool exposure (`computer_tool_specs`) gates on global `ComputerUseConfig` (`enabled` and `mode`: read tools in `GuideOnly`, full desktop control tools in `Controlled`; overlay tools stay hidden until the desktop shell can confirm drawing).
-  - `GuideOnly` is presented in settings as read-only, and `pointer_pause` is shown as Unavailable until it is wired to the desktop safety monitor (#3747 tracks exposing overlay annotation tools).
+  - Tool exposure (`computer_tool_specs`) gates on global `ComputerUseConfig` (`enabled` and `mode`: read and click-through overlay tools in `GuideOnly`, full desktop control tools in `Controlled`).
+  - `GuideOnly` lets the agent read and annotate without clicking. `computer_annotate`, `computer_clear_overlay`, and `computer_stop` send `computer_overlay_dispatch` to the attached desktop shell and report success only after its `computer_overlay_answer` acknowledgement; mode changes send `computer_overlay_set_mode` so the shell's overlay follows the service mode, and turning Computer Use off clears active annotations. Without a desktop shell these actions fail. `pointer_pause` is shown as Unavailable until it is wired to the desktop safety monitor.
   - Execution gating (`check_computer_gate`) enforces global `enabled`/`mode` plus the `GuideOnly` allowlist, protected-target hard-block and window/app mismatch checks, and `Controlled`-mode `computer_app_grants` (returning `PolicyDenied` when a required grant is missing).
   - macOS OS permissions (`Accessibility`, `Screen Recording`, `Microphone`) are probed and opened via the Tauri `permissions_guide` (`desktop/src-tauri/src/computer_safety/permissions_guide.rs`) rather than gated inside `orbyn-core`.
 - **Desktop safety & human-takeover controls:**
   - Pause disables Computer Use in the service before the bar confirms takeover; the disabling write waits for any action that already passed its final gate to finish, so no input dispatches after pause confirms. Resume restores the prior mode. Stop takes priority over pending changes.
-  - Windows waits boundedly for the asynchronous foreground switch and checks the foreground window handle before typing or pasting. Windows and macOS refuse paste when the clipboard cannot be restored safely: Windows snapshots and restores `CF_TEXT`, `CF_OEMTEXT`, `CF_UNICODETEXT` and `CF_LOCALE` byte-for-byte and refuses every other format; macOS accepts plain-text aliases only. Callers can pass `restore_clipboard=false` to overwrite, and the `computer_desktop` schema documents the default and refusal. Overlay tools are not exposed or executable until the desktop shell can acknowledge drawing.
+  - Windows waits boundedly for the asynchronous foreground switch and checks the foreground window handle before typing or pasting. Windows and macOS refuse paste when the clipboard cannot be restored safely: Windows snapshots and restores `CF_TEXT`, `CF_OEMTEXT`, `CF_UNICODETEXT` and `CF_LOCALE` byte-for-byte and refuses every other format; macOS accepts plain-text aliases only. Callers can pass `restore_clipboard=false` to overwrite, and the `computer_desktop` schema documents the default and refusal.
   - Click-through `DesktopDrawingOverlay` (`desktop/src-tauri/src/computer_overlay/mod.rs`) highlights active automation boundaries without stealing focus or pointer input.
   - `ComputerSafety` (`desktop/src-tauri/src/computer_safety/mod.rs`) and `PhysicalInputMonitorState` (`desktop/src-tauri/src/computer_safety/state.rs`) detect physical mouse or keyboard input from the person and immediately pause/abort automation for human takeover.
   - `HeldInputRelease` (`desktop/src-tauri/src/computer_safety/held_keys.rs`) guarantees any synthesized modifier keys or mouse buttons are released on pause, cancel, or crash recovery.

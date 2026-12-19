@@ -29,6 +29,7 @@ use tokio::sync::{Mutex, Notify};
 
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::{ApprovalGate, RunScope, Verdict};
+use crate::host::shell::ShellBridge;
 use crate::plugins::kernel::CallCancel;
 use crate::store::Store;
 use cdp::{BrowserSession, LaunchOptions};
@@ -305,6 +306,7 @@ pub struct LocalBackend {
     driver: Arc<dyn DesktopDriver>,
     native_available: bool,
     browser: Mutex<Option<BrowserSession>>,
+    shell: Option<Arc<ShellBridge>>,
 }
 
 impl LocalBackend {
@@ -314,6 +316,7 @@ impl LocalBackend {
             driver: Arc::from(orbyn_computer::native_driver()),
             native_available: cfg!(any(target_os = "macos", windows)),
             browser: Mutex::new(None),
+            shell: None,
         }
     }
 
@@ -323,7 +326,14 @@ impl LocalBackend {
             driver,
             native_available: true,
             browser: Mutex::new(None),
+            shell: None,
         }
+    }
+
+    /// Routes overlay drawing to the attached desktop shell, which must acknowledge it.
+    pub fn with_shell(mut self, shell: Arc<ShellBridge>) -> Self {
+        self.shell = Some(shell);
+        self
     }
 
     fn browser_path(&self) -> Option<PathBuf> {
@@ -514,14 +524,7 @@ impl ComputerBackend for LocalBackend {
                 desktop::run(&sidecar, command, args).await
             }
             ComputerCommand::DesktopOverlay { command, payload } => {
-                if command == "overlay.annotate" {
-                    native::validate_overlay_command(payload)?;
-                }
-                // Validation alone cannot confirm that a separate desktop shell
-                // rendered or cleared anything. Never manufacture a successful result.
-                Err(CoreError::Computer(
-                    "Desktop overlay dispatch is unavailable in this service.".into(),
-                ))
+                overlay::dispatch_to_shell(self.shell.as_ref(), command, payload).await
             }
         }
     }

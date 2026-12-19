@@ -117,7 +117,7 @@ const BUILTIN_PLUGINS: readonly [id: string, name: string, description: string, 
 ];
 
 const BETA_PLUGINS: readonly [id: string, name: string, description: string, fallback: boolean][] = [
-  ["computer_use", "Computer Use", "Screen observation and consented desktop actions; on-screen guidance overlays are not available yet.", false],
+  ["computer_use", "Computer Use", "Screen observation, click-through guidance overlays, and consented desktop actions.", false],
   ["labs", "Labs", "Experimental opt-in capabilities and preview workflows.", false],
 ];
 

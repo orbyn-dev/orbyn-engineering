@@ -1,9 +1,7 @@
 //! Owns the `orbynd` child. Its stdin is the lifetime link: `--parent-stdin`
 //! makes the service exit when this process dies, even after a crash.
-
 mod child_owner;
 mod readiness;
-
 use child_owner::{StartupGuard, reap_after_grace};
 pub(crate) use readiness::phase as startup_phase;
 use serde::Deserialize;
@@ -14,7 +12,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
-
 #[derive(Deserialize)]
 struct Ready {
     url: String,
@@ -24,7 +21,6 @@ struct Ready {
     #[serde(default)]
     person_key: Option<String>,
 }
-
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServiceMessage {
@@ -43,6 +39,14 @@ pub enum ServiceMessage {
     PreviewWindow {
         thread_id: String,
         tab_id: String,
+    },
+    ComputerOverlayDispatch {
+        request_id: String,
+        command: crate::computer_overlay::DesktopOverlayCommand,
+    },
+    ComputerOverlaySetMode {
+        request_id: String,
+        mode: crate::computer_overlay::OverlayMode,
     },
     Activity(Activity),
     /// Show the native image dialog; the answer names this request.
@@ -91,7 +95,6 @@ pub enum ServiceMessage {
         probe: Option<String>,
     },
 }
-
 /// Running work, and whether the machine should stay awake for it.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 pub struct Activity {
@@ -105,7 +108,6 @@ pub struct Activity {
     #[serde(default)]
     pub quit_confirmation: QuitConfirmation,
 }
-
 /// How `Cmd+Q` quits. Only `Direct` keeps it on the menu; otherwise the page owns
 /// the key so it can see it held or pressed twice.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
@@ -119,7 +121,6 @@ pub enum QuitConfirmation {
     #[serde(other)]
     Unknown,
 }
-
 impl QuitConfirmation {
     /// The menu's accelerator for Quit under this mode.
     pub fn accelerator(self) -> Option<&'static str> {
@@ -129,7 +130,6 @@ impl QuitConfirmation {
         }
     }
 }
-
 /// The closed list in `ShellAction` on the service's side. A newer one is ignored.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
