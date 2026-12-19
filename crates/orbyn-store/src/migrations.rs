@@ -194,7 +194,6 @@ CREATE TABLE engine_installs (
 );
 CREATE INDEX engine_installs_by_engine ON engine_installs (engine, finished_at DESC);
 "#;
-
 // The account's settings sync, per zone: the cursor and the capture switch, the local copy
 // of the zone's record with each field's stamp (and whether this device applied it: only a field
 // that came from the account is ever applied, and once), the outbox of fields not yet uploaded (one row
