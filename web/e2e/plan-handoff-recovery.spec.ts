@@ -45,10 +45,8 @@ for (const width of [375, 1440]) {
       }
     });
 
-    if (width === 375) {
-      await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Session", exact: true }).click();
-    } else await page.getByRole("button", { name: "Session", exact: true }).click();
+    await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
     const session = page.getByRole("dialog", { name: "Explain how the event log resumes", exact: true });
     await session.getByRole("button", { name: "Open step for Crew" }).click();
     await page.getByRole("option", { name: first.title, exact: true }).click();

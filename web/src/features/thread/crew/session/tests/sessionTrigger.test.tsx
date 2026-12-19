@@ -103,17 +103,18 @@ afterEach(() => {
 });
 
 describe("ThreadView session panel trigger", () => {
-  it("opens the thread-scoped panel only while Crew Preview is on, eliminates duplicate Session icon, and opening reads without posting", async () => {
+  it("uses one panel toggle instead of dual Session and Show side panel buttons, and opens the Crew session in place", async () => {
     useConnection.setState({ crewPreview: false });
     const off = render(<ThreadView id={thread.id} />);
     expect(document.querySelector("[data-crew-session-trigger]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Session" })).toBeNull();
     off.unmount();
 
     useConnection.setState({ crewPreview: true });
     render(<ThreadView id={thread.id} />);
-    const trigger = await screen.findByRole("button", { name: "Session" });
-    expect(trigger).toHaveAttribute("data-crew-session-trigger");
-    expect(screen.getAllByRole("button", { name: "Session" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Session" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Session plan" })).toBeNull();
+    const trigger = await screen.findByRole("button", { name: "Show side panel" });
     expect(trigger).toHaveAttribute("aria-pressed", "false");
     const user = userEvent.setup();
     await user.click(trigger);
@@ -124,11 +125,10 @@ describe("ThreadView session panel trigger", () => {
     expect(calls.some((call) => call.method === "POST" && call.url.includes("/runs"))).toBe(false);
   });
 
-  it("closes the session panel on Escape and returns focus to its trigger", async () => {
+  it("closes the session panel on Escape and returns focus to the one panel toggle", async () => {
     render(<ThreadView id={thread.id} />);
     const user = userEvent.setup();
-    const trigger = await screen.findByRole("button", { name: "Session" });
-    expect(trigger).toHaveAttribute("data-crew-session-trigger");
+    const trigger = await screen.findByRole("button", { name: "Show side panel" });
     await user.click(trigger);
     expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
     trigger.blur();
@@ -138,18 +138,12 @@ describe("ThreadView session panel trigger", () => {
     expect(trigger).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("returns focus to Show side panel on Escape when opened via the side panel toggle at overlay width", async () => {
+  it("opens the generic panel when Crew Preview is off and returns focus to the same toggle on Escape", async () => {
+    useConnection.setState({ crewPreview: false });
     setViewportWidth(800);
     render(<ThreadView id={thread.id} />);
     const user = userEvent.setup();
-    const sessionTrigger = await screen.findByRole("button", { name: "Session" });
-    await user.click(sessionTrigger);
-    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
-    expect(document.activeElement).toBe(sessionTrigger);
-
-    const panelToggle = screen.getByRole("button", { name: "Show side panel" });
+    const panelToggle = await screen.findByRole("button", { name: "Show side panel" });
     await user.click(panelToggle);
     expect(await screen.findByRole("complementary", { name: "Thread context" })).toBeInTheDocument();
     panelToggle.blur();
@@ -158,28 +152,13 @@ describe("ThreadView session panel trigger", () => {
     expect(document.activeElement).toBe(panelToggle);
   });
 
-  it("updates Escape focus return when switching from Show side panel to Session while open, and resets after Terminal", async () => {
+  it("switches from the session panel to Terminal while open and returns focus to the panel toggle", async () => {
     setViewportWidth(800);
     render(<ThreadView id={thread.id} />);
     const user = userEvent.setup();
     const panelToggle = await screen.findByRole("button", { name: "Show side panel" });
-    const sessionTrigger = screen.getByRole("button", { name: "Session" });
-
-    // Open via Show side panel, then switch to Session while still open -> Escape returns to Session.
     await user.click(panelToggle);
-    expect(await screen.findByRole("complementary", { name: "Thread context" })).toBeInTheDocument();
-    await user.click(sessionTrigger);
     expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
-    sessionTrigger.blur();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
-    expect(document.activeElement).toBe(sessionTrigger);
-
-    // Open via Session, close, then open Terminal from Thread menu -> Escape returns to Show side panel.
-    await user.click(sessionTrigger);
-    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
     await user.click(screen.getByRole("button", { name: "Thread menu" }));
     await user.click(await screen.findByRole("menuitem", { name: "Terminal" }));
     expect(await screen.findByRole("complementary", { name: "Thread context" })).toBeInTheDocument();
@@ -188,51 +167,44 @@ describe("ThreadView session panel trigger", () => {
     expect(document.activeElement).toBe(panelToggle);
   });
 
-  it("returns focus from the panel close button to whichever trigger opened the panel without rendering a duplicate close button", async () => {
+  it("returns focus from the panel close button to the panel toggle without rendering a duplicate close button", async () => {
     setViewportWidth(800);
     render(<ThreadView id={thread.id} />);
     const user = userEvent.setup();
-    const sessionTrigger = await screen.findByRole("button", { name: "Session" });
-    const panelToggle = screen.getByRole("button", { name: "Show side panel" });
-
-    await user.click(sessionTrigger);
+    const panelToggle = await screen.findByRole("button", { name: "Show side panel" });
+    await user.click(panelToggle);
     expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close session panel" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Close side panel" }));
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
-    expect(document.activeElement).toBe(sessionTrigger);
+    expect(document.activeElement).toBe(panelToggle);
 
-    // Reopen via Show side panel (SESSION_TAB is still active) -> Close side panel returns to Show side panel.
     await user.click(panelToggle);
     await user.click(await screen.findByRole("button", { name: "Close side panel" }));
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
     expect(document.activeElement).toBe(panelToggle);
   });
 
-  it("shows only one pressed panel trigger: Session or Show side panel, never both", async () => {
+  it("keeps one pressed panel toggle whether the session or another panel tab is open", async () => {
     render(<ThreadView id={thread.id} />);
     const user = userEvent.setup();
-    const session = await screen.findByRole("button", { name: "Session" });
-    const side = screen.getByRole("button", { name: "Show side panel" });
-    expect(session).toHaveAttribute("aria-pressed", "false");
+    const side = await screen.findByRole("button", { name: "Show side panel" });
     expect(side).toHaveAttribute("aria-pressed", "false");
-    await user.click(session);
+    await user.click(side);
     expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
-    expect(session).toHaveAttribute("aria-pressed", "true");
-    expect(side).toHaveAttribute("aria-pressed", "false");
-    await user.click(session);
-    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
+    expect(side).toHaveAttribute("aria-pressed", "true");
     await user.click(screen.getByRole("button", { name: "Thread menu" }));
     await user.click(await screen.findByRole("menuitem", { name: "Terminal" }));
     expect(await screen.findByRole("complementary", { name: "Thread context" })).toBeInTheDocument();
     expect(side).toHaveAttribute("aria-pressed", "true");
-    expect(session).toHaveAttribute("aria-pressed", "false");
+    await user.click(side);
+    await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
   });
 
-  it("closes a maximized Session from its trigger and exits maximize", async () => {
+  it("closes a maximized Session from the single toggle and exits maximize", async () => {
     useUi.setState({ panelOpen: true, panelTab: "session-panel", panelMaximized: true, panelAnimationMs: 0 });
     render(<ThreadView id={thread.id} />);
-    const trigger = document.querySelector<HTMLElement>("[data-crew-session-trigger]");
+    const trigger = document.querySelector<HTMLElement>("[data-panel-toggle]");
     expect(trigger).not.toBeNull();
     fireEvent.click(trigger!);
     await waitFor(() => expect(useUi.getState().panelOpen).toBe(false));
@@ -243,7 +215,7 @@ describe("ThreadView session panel trigger", () => {
     setViewportWidth(1400);
     render(<ThreadView id={thread.id} />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Session" }));
+    await user.click(await screen.findByRole("button", { name: "Show side panel" }));
     expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Maximise panel" }));
     expect(useUi.getState().panelMaximized).toBe(true);
@@ -253,6 +225,7 @@ describe("ThreadView session panel trigger", () => {
   });
 
   it("closes a docked right pane of any tab on Escape and returns focus to its trigger", async () => {
+    useConnection.setState({ crewPreview: false });
     setViewportWidth(1400);
     render(<ThreadView id={thread.id} />);
     const user = userEvent.setup();

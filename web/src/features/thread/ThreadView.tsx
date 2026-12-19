@@ -17,7 +17,7 @@ import { StarterPrompts } from "../../product/ui/StarterPrompts";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
-import { CrewSummaryCard, useBotSessionFocus } from "../crew";
+import { CrewSummaryCard, useBotSessionFocus, useCrewFlag } from "../crew";
 import { FamilyPanel } from "../family";
 import { DetailsPanel } from "./details/DetailsPanel";
 import { SideThreadActions } from "./view/SideChatPanel";
@@ -237,6 +237,7 @@ export function ThreadView({ id }: { id: string }) {
     useUi.getState().setPanelNarrow(phone);
   }, [phone]);
   const focused = useFocusView((state) => state.threadId === id);
+  const crewPreview = useCrewFlag();
   const panelOpen = panelPref && !focused;
   const wasFocused = useRef(false);
   useLayoutEffect(() => {
@@ -249,14 +250,7 @@ export function ThreadView({ id }: { id: string }) {
     wasFocused.current = focused;
   }, [focused, panelPref, maximized]);
   const effectivePanelOpen = panelOpen && !ideIntegrated;
-  const panelTriggerRef = useRef<"session" | "panel">(panelTab === SESSION_TAB ? "session" : "panel");
-  const panelReturnTarget = () => {
-    if (panelTriggerRef.current === "session") {
-      const sessionTrigger = document.querySelector<HTMLElement>("[data-crew-session-trigger]");
-      if (sessionTrigger) return sessionTrigger;
-    }
-    return document.querySelector<HTMLElement>("[data-panel-toggle]");
-  };
+  const panelReturnTarget = () => document.querySelector<HTMLElement>("[data-panel-toggle]");
   // Close the open panel on Escape (docked, overlay, sheet or maximized), returning focus to its trigger.
   useEscapeClose(
     effectivePanelOpen,
@@ -339,29 +333,19 @@ export function ThreadView({ id }: { id: string }) {
           thread={thread}
           project={project}
           detailsShown={panelOpen && panelTab === "activity"}
-          panelShown={panelOpen && !phone && panelTab !== SESSION_TAB}
+          panelShown={panelOpen && !phone}
           ideIntegrated={ideIntegrated}
-          onToggleDetails={() => { if (focused) useFocusView.getState().leave(); panelTriggerRef.current = "panel"; openActivityDetails(thread.id); }}
+          onToggleDetails={() => { if (focused) useFocusView.getState().leave(); openActivityDetails(thread.id); }}
           onTogglePanel={() => {
             if (focused) useFocusView.getState().leave();
-            if (!panelOpen) panelTriggerRef.current = "panel";
-            setPanelOpen(!panelOpen);
-          }}
-          onToggleSession={() => {
-            if (focused) useFocusView.getState().leave();
-            if (panelOpen && panelTab === SESSION_TAB) {
-              setPanelOpen(false);
-            } else {
-              panelTriggerRef.current = "session";
-              openPanelTab(SESSION_TAB);
-            }
+            if (panelOpen) { setPanelOpen(false); return; }
+            if (crewPreview && panelTab === null) openPanelTab(SESSION_TAB);
+            else setPanelOpen(true);
           }}
           onToggleTerminal={() => {
             if (focused) useFocusView.getState().leave();
-            panelTriggerRef.current = "panel";
             useUi.getState().togglePanel("terminal");
           }}
-          sessionShown={panelOpen && panelTab === SESSION_TAB}
           bots={crewChannel.bots}
         />
         {thread.lifecycle?.relation === "side" ? <SideThreadActions key={id} side={thread} /> : null}
@@ -388,7 +372,6 @@ export function ThreadView({ id }: { id: string }) {
               readUpTo={lastVisit}
               onOpenSession={() => {
                 if (focused) useFocusView.getState().leave();
-                panelTriggerRef.current = "session";
                 openPanelTab(SESSION_TAB);
               }}
               header={
@@ -408,7 +391,6 @@ export function ThreadView({ id }: { id: string }) {
                     handoff={crewChannel.handoff}
                     selectedBotId={botPanelTabs.activeBotId}
                     onSelectBot={(botId) => {
-                      panelTriggerRef.current = "panel";
                       botPanelTabs.openBotTab(botId);
                     }}
                     onStopAll={requestStopAll}
@@ -482,7 +464,6 @@ export function ThreadView({ id }: { id: string }) {
           <TerminalBar
             threadId={id}
             onOpen={() => {
-              panelTriggerRef.current = "panel";
               openPanelTab("terminal");
             }}
           />

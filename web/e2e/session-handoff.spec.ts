@@ -13,9 +13,10 @@ test("Session keeps an unconfirmed Crew handoff through reload and detachment", 
   const draft = "Leave this question unsent while I check the CSV.";
   const message = page.getByRole("textbox", { name: /^Message/ });
   await message.fill(draft);
-  const open = page.getByRole("button", { name: "Session", exact: true });
+  const open = page.getByRole("button", { name: "Thread menu", exact: true });
   const session = page.getByRole("dialog", { name: "Explain how the event log resumes", exact: true });
   await open.click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   await session.getByRole("button", { name: "Attach plan" }).click();
   const editor = page.getByRole("dialog", { name: "Attach plan", exact: true });
   await editor.getByLabel("Title", { exact: true }).fill("Review invoice exports");
@@ -46,6 +47,7 @@ test("Session keeps an unconfirmed Crew handoff through reload and detachment", 
   await page.reload();
   await expect(message).toHaveValue(draft);
   await open.click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   const handoffs = session.getByRole("region", { name: "Crew handoffs" });
   await expect(handoffs).toContainText("No dispatch claim reported");
   await expect(handoffs).toContainText("doesn’t confirm worker acceptance");
@@ -95,7 +97,7 @@ test("refresh shows a worker’s explicit acceptance without completing or reiss
     }] });
   });
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Session", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   const session = page.getByRole("dialog", { name: "Explain how the event log resumes", exact: true });
   const handoffs = session.getByRole("region", { name: "Crew handoffs" });
   const stepDetails = session.getByLabel("Step details for Check the CSV header", { exact: true });

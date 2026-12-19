@@ -54,9 +54,10 @@ test("a person continues a saved checklist in an empty Solo session and can retu
     const draft = "Keep this question in the original draft.";
     const composer = (title: string) => page.getByRole("textbox", { name: `Message ${title}`, exact: true });
     await composer(source.title).fill(draft);
-    const open = page.getByRole("button", { name: "Session", exact: true });
+    const open = page.getByRole("button", { name: "Thread menu", exact: true });
     const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
     await open.click();
+    await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
     await session.getByRole("button", { name: "Attach plan" }).click();
     const editor = page.getByRole("dialog", { name: "Attach plan", exact: true });
     await editor.getByLabel("Title", { exact: true }).fill("Invoice export");
@@ -96,6 +97,7 @@ test("a person continues a saved checklist in an empty Solo session and can retu
     await page.reload();
     await expect(composer(target.title)).toHaveValue("");
     await open.click();
+    await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
     await expect(session).toContainText("1 of 2 complete");
     await expect(session).toContainText("Continued from");
     await session.getByRole("button", { name: source.title, exact: true }).click();
@@ -103,6 +105,7 @@ test("a person continues a saved checklist in an empty Solo session and can retu
     await page.reload();
     await expect(composer(source.title)).toHaveValue(draft);
     await open.click();
+    await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
     await expect(session).toContainText("Continued in");
     await expect(session.getByRole("button", { name: "Continue in new session…" })).toHaveCount(0);
     await session.getByRole("button", { name: target.title, exact: true }).click();
@@ -202,7 +205,8 @@ test("a saved prerequisite blocks stale completion and unlocks only after the re
       ],
     } });
     const openSession = async (tab: Page) => {
-      await tab.getByRole("button", { name: "Session", exact: true }).click();
+      await tab.getByRole("button", { name: "Thread menu", exact: true }).click();
+      await tab.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
       return tab.getByRole("dialog", { name: /.+/ }).filter({ has: tab.getByLabel("Session metadata") });
     };
     const revise = async (tab: Page) => {
@@ -290,7 +294,10 @@ test("two desktop windows review a combined plan without saving until the latest
     await desktopPerson(other, service.personKey ?? "");
     const session = (tab: Page) => tab.getByRole("dialog", { name: /.+/ }).filter({ has: tab.getByLabel("Session metadata") });
     const editor = (tab: Page) => tab.getByRole("dialog", { name: "Revise plan", exact: true });
-    const open = (tab: Page) => tab.getByRole("button", { name: "Session", exact: true }).click();
+    const open = async (tab: Page) => {
+      await tab.getByRole("button", { name: "Thread menu", exact: true }).click();
+      return tab.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
+    };
     const revise = (tab: Page) => session(tab).getByRole("button", { name: "Revise plan", exact: true }).click();
     const save = (tab: Page) => editor(tab).getByRole("button", { name: "Save revision", exact: true }).click();
     for (const tab of [page, other]) {
@@ -401,9 +408,10 @@ test("acceptance checks carry forward while evidence and dependent completion st
     } });
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto(`${service.page}#/threads/${source.id}`);
-    const open = page.getByRole("button", { name: "Session", exact: true });
+    const open = page.getByRole("button", { name: "Thread menu", exact: true });
     const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
     await open.click();
+    await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
     await session.getByRole("button", { name: "Revise plan" }).click();
     const editor = page.getByRole("dialog", { name: "Revise plan", exact: true });
     await editor.getByRole("button", { name: "Check and evidence for step 1" }).click();
@@ -428,6 +436,7 @@ test("acceptance checks carry forward while evidence and dependent completion st
 
     await page.reload();
     await open.click();
+    await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
     await expect(session).toContainText("2 of 2 complete");
     const sourceDetails = session.getByLabel("Step details for Review dates", { exact: true });
     await sourceDetails.focus();
@@ -444,6 +453,7 @@ test("acceptance checks carry forward while evidence and dependent completion st
     await preview.getByRole("button", { name: "Open linked session" }).click();
     await expect(page.getByRole("textbox", { name: "Message Plan continuation", exact: true })).toHaveValue("");
     await open.click();
+    await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
     await expect(session).toContainText("0 of 2 complete");
     await expect(session).toContainText("Waiting for Review dates");
     await session.getByLabel("Step details for Review dates", { exact: true }).click();

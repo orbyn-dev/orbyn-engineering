@@ -11,7 +11,7 @@ import * as actions from "../../workspace/sidebar/threadActions";
 import * as clipboard from "../../../product/ui/copyText";
 import { ArchivedBanner } from "../ThreadStates";
 import { emptyLog } from "../../../product/timeline/projection";
-import { familyOf, SessionButton, ThreadHeaderMenu } from "./ThreadHeaderMenu";
+import { familyOf, ThreadHeaderMenu } from "./ThreadHeaderMenu";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import * as transcriptExport from "../transcriptFile/exportAction";
 
@@ -288,7 +288,7 @@ describe("the archived banner", () => {
   });
 });
 
-it("eng2-session: the direct Session button reads only this thread’s plan and shows its cached evidence", async () => {
+it("eng2-session: the Session menu entry reads only this thread’s plan and shows its cached evidence", async () => {
   const user = userEvent.setup();
   const thread = { ...base, id: "t-done", goal: { objective: "Check output", status: "active", tokens_used: null, token_budget: null, seconds_used: null } };
   useWorkspace.setState({ threads: { "t-done": thread } });
@@ -300,8 +300,9 @@ it("eng2-session: the direct Session button reads only this thread’s plan and 
     ] },
     other: { ...emptyLog, items: [{ ...item, kind: "diff", files: [{ path: "other.csv", additions: 1, deletions: 0 }] }] },
   } });
-  render(<SessionButton threadId={thread.id} />);
-  await user.click(screen.getByRole("button", { name: "Session" }));
+  render(<ThreadHeaderMenu thread={thread} />);
+  await user.click(screen.getByRole("button", { name: "Thread menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Session" }));
   const summary = await screen.findByLabelText("Session details");
   expect(summary).toHaveTextContent("Goal · Check output · active");
   expect(summary).toHaveTextContent("invoice.csv");

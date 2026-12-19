@@ -11,9 +11,10 @@ test("a linked continuation preserves progress and the unsent source draft witho
   const message = page.getByRole("textbox", { name: /^Message/ });
   const draft = "Unsent question about the date format";
   await message.fill(draft);
-  const open = page.getByRole("button", { name: "Session", exact: true });
+  const open = page.getByRole("button", { name: "Thread menu", exact: true });
   const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
   await open.click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   await session.getByRole("button", { name: "Continue in new session…" }).click();
   const preview = page.getByRole("dialog", { name: "Continue in new session" });
   await expect(preview).toContainText("Improve invoice exports · Revision 2");
@@ -28,6 +29,7 @@ test("a linked continuation preserves progress and the unsent source draft witho
   await expect(message).toHaveValue("");
   await page.reload();
   await open.click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   await expect(session).toContainText("Current revision 1");
   await expect(session).toContainText("1 of 3 complete");
   await expect(session).toContainText("Continued from");
@@ -35,6 +37,7 @@ test("a linked continuation preserves progress and the unsent source draft witho
   await expect(page).toHaveURL(/#\/threads\/t-done$/);
   await expect(message).toHaveValue(draft);
   await open.click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   await expect(session).toContainText("Continued in");
   await expect(session.getByRole("button", { name: "Continue in new session…" })).toHaveCount(0);
   expect(writes).toEqual(["/api/threads/t-done/session-plan/continue"]);
@@ -55,7 +58,7 @@ test("a 375px continuation preview fits and Cancel restores focus without touchi
     }
   });
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Session", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
   const trigger = session.getByRole("button", { name: "Continue in new session…", exact: true });
   await trigger.click();
