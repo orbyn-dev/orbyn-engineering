@@ -241,3 +241,57 @@ fn effective_stream_holds_one_snapshot_across_pages_and_writes() {
     assert!(!after.contains(&"c0".to_owned()));
     assert!(!after.contains(&"base-260".to_owned()));
 }
+
+#[test]
+fn four_concurrent_streams_with_nested_reads_complete() {
+    let f = fixture();
+    insert_many(&f.store, 300);
+    let store = &f.store;
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(move || {
+                let mut count = 0;
+                for row in store.effective_usage_requests_iter(None) {
+                    let row = row.unwrap();
+                    let nested = store.usage_request(&row.request_key).unwrap().unwrap();
+                    assert_eq!(nested.id, row.id);
+                    count += 1;
+                }
+                assert_eq!(count, 300);
+            });
+        }
+    });
+}
+
+#[test]
+fn stream_and_reset_in_place_complete_with_nested_reads() {
+    let f = fixture();
+    insert_many(&f.store, 300);
+    let store = &f.store;
+    let path = f.path.clone();
+    let mut stream = store.effective_usage_requests_iter(None);
+    assert!(stream.next().unwrap().is_ok());
+    let (reset_tx, reset_rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            store.reset_in_place(&path).unwrap();
+            let _ = reset_tx.send(());
+        });
+        std::thread::yield_now();
+        assert!(
+            reset_rx
+                .recv_timeout(std::time::Duration::from_millis(50))
+                .is_err()
+        );
+        for row in stream.by_ref() {
+            let row = row.unwrap();
+            assert!(store.usage_request(&row.request_key).unwrap().is_some());
+        }
+        drop(stream);
+        assert!(
+            reset_rx
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .is_ok()
+        );
+    });
+}

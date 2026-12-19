@@ -178,9 +178,7 @@ pub(crate) fn reconcile_statement(
     statement: &OrgStatement,
 ) -> Result<OrgBillingReconciliationReport, OrgBillingError> {
     let since_day = since.date().to_string();
-    let rows = store
-        .effective_usage_requests(Some(&since_day))
-        .map_err(|err| OrgBillingError::Store(err.to_string()))?;
+    let rows = store.effective_usage_requests_iter(Some(&since_day));
 
     let mut local_by_day: BTreeMap<String, LocalDayBucket> = BTreeMap::new();
     let mut total_local_tokens: u64 = 0;
@@ -188,14 +186,15 @@ pub(crate) fn reconcile_statement(
     let mut total_local_estimated: BTreeMap<String, f64> = BTreeMap::new();
     let mut total_local_reported: BTreeMap<String, f64> = BTreeMap::new();
 
-    for row in &rows {
+    for row in rows {
+        let row = row.map_err(|err| OrgBillingError::Store(err.to_string()))?;
         if row.operation != "billable"
             || row.overlap == "included_in_parent"
             || row.overlap == "included_in_account"
         {
             continue;
         }
-        if !row_matches_provider(row, provider) {
+        if !row_matches_provider(&row, provider) {
             continue;
         }
         let Ok(row_at) = OffsetDateTime::parse(&row.at, &Rfc3339) else {
@@ -206,14 +205,14 @@ pub(crate) fn reconcile_statement(
             continue;
         }
         let day = row_at_utc.date().to_string();
-        let (tokens, unknown, _reasoning) = row_tokens(row);
+        let (tokens, unknown, _reasoning) = row_tokens(&row);
         let row_total_tokens = tokens
             .input
             .saturating_add(tokens.output)
             .saturating_add(tokens.cache_read)
             .saturating_add(tokens.cache_write)
             .saturating_add(unknown);
-        let (price, _) = price_row(settings, row);
+        let (price, _) = price_row(settings, &row);
 
         let entry = local_by_day.entry(day).or_default();
         entry.tokens = entry.tokens.saturating_add(row_total_tokens);

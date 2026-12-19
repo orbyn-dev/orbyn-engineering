@@ -241,7 +241,8 @@ impl UsageCenter {
         let mut unattributed_steps = 0usize;
         let mut cursor_statement = false;
 
-        for row in store.effective_usage_requests(since.as_deref())? {
+        for row in store.effective_usage_requests_iter(since.as_deref()) {
+            let row = row?;
             if row.operation != "billable" {
                 continue;
             }
