@@ -6,5 +6,6 @@
 //! on PATH and never installed from npm; a missing, altered or incompatible copy is
 //! reported so the person can repair Orbyn instead.
 
+pub(crate) mod auth;
 pub(crate) mod compaction;
 pub mod runtime;
