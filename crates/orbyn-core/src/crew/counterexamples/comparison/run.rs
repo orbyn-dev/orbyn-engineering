@@ -189,6 +189,7 @@ impl Core {
         let mut versions: Vec<ComparisonVersionResult> = Vec::with_capacity(4);
         let mut failed: Option<String> = None;
         for (index, (engine_version, variant, candidate_id, label)) in slots.iter().enumerate() {
+            let version_started = Instant::now();
             let runner_variant =
                 support::runner_variant(*engine_version, &record.revision, &plan.a, &plan.b);
             let mut repeat_results: Vec<ScheduleResult> = Vec::new();
@@ -249,17 +250,38 @@ impl Core {
                     }
                 }
             }
-            let Some(observed) = first.filter(|_| failure.is_none()) else {
-                let reason =
-                    failure.unwrap_or_else(|| "The version produced no observation.".into());
-                failed.get_or_insert_with(|| reason.clone());
-                versions.push(support::unobserved_version(
-                    *variant,
-                    label.clone(),
-                    candidate_id.clone(),
-                    reason,
-                ));
-                continue;
+            let observed = match (first, failure) {
+                (Some(observed), None) => observed,
+                (first, failure) => {
+                    let reason =
+                        failure.unwrap_or_else(|| "The version produced no observation.".into());
+                    failed.get_or_insert_with(|| reason.clone());
+                    tracing::warn!(
+                        comparison = %record.id,
+                        variant = ?variant,
+                        reason = %reason,
+                        elapsed_ms = version_started.elapsed().as_millis() as u64,
+                        "a Counterexamples comparison version was inconclusive"
+                    );
+                    let recorded = first.as_ref().map(|observed| support::RecordedTrace {
+                        violation: observed.result.violation.map(wire_violation),
+                        earliest: observed.result.earliest.as_ref().map(wire_sample),
+                        timeline: observed
+                            .samples
+                            .iter()
+                            .take(MAX_TIMELINE_FRAMES)
+                            .cloned()
+                            .collect(),
+                    });
+                    versions.push(support::unobserved_version(
+                        *variant,
+                        label.clone(),
+                        candidate_id.clone(),
+                        reason,
+                        recorded,
+                    ));
+                    continue;
+                }
             };
             let stability = Stability::from_results(repeat_results);
             let confidence = stability.confidence;
@@ -270,7 +292,7 @@ impl Core {
                 confidence,
             ));
             observations[index] = Some(observed.observation.clone());
-            versions.push(ComparisonVersionResult {
+            let version = ComparisonVersionResult {
                 variant: *variant,
                 label: label.clone(),
                 candidate_id: candidate_id.clone(),
@@ -299,7 +321,19 @@ impl Core {
                     .cloned()
                     .collect(),
                 observed_tree: observed.tree.clone(),
-            });
+            };
+            tracing::info!(
+                comparison = %record.id,
+                variant = ?version.variant,
+                status = ?version.status,
+                outcome = ?version.outcome,
+                confidence = ?version.confidence,
+                repeats = version.repeats,
+                failures = version.failures,
+                elapsed_ms = version_started.elapsed().as_millis() as u64,
+                "observed a Counterexamples comparison version"
+            );
+            versions.push(version);
         }
         self.crew.counterexamples.finish_cancel(&record.id);
 

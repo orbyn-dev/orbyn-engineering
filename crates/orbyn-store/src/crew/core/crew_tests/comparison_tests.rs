@@ -150,7 +150,7 @@ pub(super) fn answer(choice: ComparisonChoice) -> ComparisonAnswer {
     }
 }
 
-fn rule_request(comparison: &CounterexampleComparison) -> RecordDecisionRequest {
+pub(super) fn rule_request(comparison: &CounterexampleComparison) -> RecordDecisionRequest {
     RecordDecisionRequest {
         domain: "product_behavior".into(),
         setting_key: Some("counterexample.reviews.switch-identity.v1".into()),

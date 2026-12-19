@@ -492,6 +492,9 @@ async fn a_candidate_tree_change_between_repeats_is_inconclusive() {
         .expect("A slot");
     assert_eq!(a.status, ComparisonVersionStatus::Inconclusive);
     assert!(a.observed_tree.is_none());
+    // The first replay was really recorded: keep its trace and earliest frame for inspection
+    // while the version stays inconclusive and no tree identity is accepted.
+    assert_eq!(a.timeline.len(), 2);
     assert!(core.store.list_decisions(&project).unwrap().is_empty());
 }
 

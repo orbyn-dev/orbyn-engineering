@@ -55,6 +55,8 @@ pub(super) enum Mode {
     MismatchedTree,
     /// A reports a different tree on its second call than on its first.
     ShiftingTree,
+    /// A fails its first replay and then errors before the fresh repeats finish.
+    MismatchThenError,
     /// A and B differ observably while the combined version fails repeatably.
     InteractionQuestion,
     /// A and B differ observably while the combined version is unstable/inconclusive.
@@ -286,6 +288,10 @@ impl VariantRunner {
             Mode::MissingTree | Mode::DirtyTree | Mode::MismatchedTree | Mode::ShiftingTree => {
                 Frames::Pass
             }
+            Mode::MismatchThenError => match slot {
+                "a" => Frames::Mismatch,
+                _ => Frames::Pass,
+            },
             Mode::LeakyCombined => Frames::Pass,
             Mode::ErrorCombined => Frames::Pass,
             Mode::MismatchPlain => match slot {
@@ -339,6 +345,12 @@ impl ScenarioRunner for VariantRunner {
         if matches!(self.mode, Mode::LeakyCombined) && slot == "combined" {
             return Err(RunnerFailure {
                 reason: "runner stderr: raw page prose sk-abcdefghijklmnopqrstuvwxyz1234567890\nsecond raw line".into(),
+                timed_out: false,
+            });
+        }
+        if matches!(self.mode, Mode::MismatchThenError) && slot == "a" && call > 1 {
+            return Err(RunnerFailure {
+                reason: "The candidate runner failed after its first replay.".into(),
                 timed_out: false,
             });
         }

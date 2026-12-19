@@ -172,3 +172,73 @@ async fn a_checkout_revision_change_after_the_comparison_blocks_choosing() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn choosing_on_an_unchanged_git_checkout_records_the_rule() {
+    let fixture = super::reality::build_fixture(RealityEvaluationCriteria::default(), 900, true);
+    let view = super::reality::run_comparison(&fixture, Mode::TwoValidFixes).await;
+    assert_eq!(view.comparison.state, ComparisonState::AwaitingDecision);
+    assert_eq!(view.comparison.revision.len(), 40, "a real Git revision");
+    let chosen = fixture
+        .core
+        .crew_counterexample_decide(
+            &fixture.project,
+            &view.comparison.id,
+            ComparisonDecideRequest {
+                digest: view.comparison.digest.clone(),
+                choice: ComparisonChoice::ChooseFix2,
+                reason: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(chosen.comparison.state, ComparisonState::Decided);
+    assert_eq!(
+        fixture
+            .core
+            .store
+            .list_decisions(&fixture.project)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_version_that_fails_after_its_first_replay_keeps_the_recorded_trace() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::MismatchThenError)));
+    let started = core
+        .crew_counterexample_compare_start(&project, start_body(&scenario))
+        .await
+        .unwrap();
+    let view = wait_comparison(&core, &project, &started.comparison.id).await;
+    assert_eq!(view.comparison.state, ComparisonState::Inconclusive);
+    assert!(
+        view.comparison
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("failed after its first replay")),
+        "{:?}",
+        view.comparison.error
+    );
+    let a = view
+        .comparison
+        .versions
+        .iter()
+        .find(|version| version.variant == ComparisonVariant::A)
+        .expect("A slot");
+    assert_eq!(a.status, ComparisonVersionStatus::Inconclusive);
+    assert_eq!(a.outcome, ScheduleOutcome::Inconclusive);
+    assert!(a.observed_tree.is_none());
+    assert_eq!(a.timeline.len(), 3);
+    assert_eq!(
+        a.earliest
+            .as_ref()
+            .and_then(|sample| sample.body.as_deref()),
+        Some("old")
+    );
+    assert_eq!(a.violation, Some(ViolationKind::BodyMismatch));
+    assert!(core.store.list_decisions(&project).unwrap().is_empty());
+}

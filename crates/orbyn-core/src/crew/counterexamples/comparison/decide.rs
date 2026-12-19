@@ -329,20 +329,20 @@ impl Core {
             }
             _ => None,
         };
-        let expected_revision = record.revision.clone();
-        let revision_root = if matches!(
+        let check_revision = if matches!(
             body.choice,
             ComparisonChoice::ChooseFix1
                 | ComparisonChoice::ChooseFix2
                 | ComparisonChoice::AcceptBoth
         ) {
-            self.scenario_checkout_root(&record.project_id, record.thread_id.as_deref())?
-        } else {
-            None
-        };
-        let check_revision = revision_root.map(|root| {
-            move || -> Result<()> {
-                let current = crate::source_control::git::head_commit_blocking(&root)?;
+            let project = record.project_id.clone();
+            let thread = record.thread_id.clone();
+            let expected_revision = record.revision.clone();
+            Some(move || -> Result<()> {
+                // Re-resolve the root and HEAD inside the store transaction: a commit or a
+                // thread worktree change between the read check and the answer write must
+                // refuse the answer instead of saving a rule from stale evidence.
+                let current = self.scenario_revision_blocking(&project, thread.as_deref())?;
                 if current != expected_revision {
                     return Err(CoreError::Stale(
                         "The checkout revision changed after this comparison. Replay it before choosing."
@@ -350,8 +350,10 @@ impl Core {
                     ));
                 }
                 Ok(())
-            }
-        });
+            })
+        } else {
+            None
+        };
         let recheck = check_revision
             .as_ref()
             .map(|check| check as &dyn Fn() -> Result<()>);

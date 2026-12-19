@@ -166,3 +166,65 @@ async fn checkout_revision_fails_closed_on_git_errors() {
         "runner"
     );
 }
+
+#[tokio::test]
+async fn the_blocking_checkout_revision_matches_the_async_one_and_fails_closed() {
+    let dir = TempDir::new();
+    let core = open(dir.path());
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        command.arg("-C").arg(&repo).args(args);
+        orbyn_host::child_env::for_tool(&mut command);
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    std::fs::write(repo.join("README.md"), "base\n").unwrap();
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=Counterexamples Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let project = fixtures::project(&core, &repo.to_string_lossy(), "Git", true);
+    core.store.trust_project(&project.id, "test").unwrap();
+    assert_eq!(head.len(), 40);
+    assert_eq!(
+        core.scenario_revision(&project.id, None).await.unwrap(),
+        head
+    );
+    assert_eq!(
+        core.scenario_revision_blocking(&project.id, None).unwrap(),
+        head
+    );
+
+    let broken = dir.path().join("not-a-repo");
+    std::fs::create_dir_all(&broken).unwrap();
+    let broken_project = fixtures::project(&core, &broken.to_string_lossy(), "Broken", true);
+    core.store
+        .trust_project(&broken_project.id, "test")
+        .unwrap();
+    assert!(matches!(
+        core.scenario_revision_blocking(&broken_project.id, None),
+        Err(CoreError::Git(_))
+    ));
+
+    let plain_path = dir.path().join("plain");
+    let plain = fixtures::project(&core, &plain_path.to_string_lossy(), "Plain", false);
+    assert_eq!(
+        core.scenario_revision_blocking(&plain.id, None).unwrap(),
+        "runner"
+    );
+}
