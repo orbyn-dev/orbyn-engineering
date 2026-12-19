@@ -225,8 +225,14 @@ fn count_distinct_layers(paths: &[String]) -> usize {
     layers.len()
 }
 
-/// Deterministically classifies task complexity and selects bounded skill obligations.
-pub fn select_skill_obligations(input: &SkillSelectionInput<'_>) -> SkillSelectionPlan {
+struct CandidateScan {
+    all_paths: Vec<String>,
+    positive_tokens: HashSet<String>,
+    candidates: BTreeMap<&'static str, (u32, Option<&'static str>, String)>,
+    has_substantive: bool,
+}
+
+fn scan_candidates(input: &SkillSelectionInput<'_>) -> CandidateScan {
     let capped: String = input.task_text.chars().take(4096).collect();
     let lower = capped.to_ascii_lowercase();
 
@@ -271,12 +277,11 @@ pub fn select_skill_obligations(input: &SkillSelectionInput<'_>) -> SkillSelecti
 
     // Pure non-actionable question with no paths, no worker role, and no explicit skills -> 0 skills.
     if !has_substantive {
-        return SkillSelectionPlan {
-            tier: TaskComplexityTier::Simple,
-            token_budget: TaskComplexityTier::Simple.max_tokens(),
-            estimated_tokens: 0,
-            skills: Vec::new(),
-            language_guides: Vec::new(),
+        return CandidateScan {
+            all_paths,
+            positive_tokens,
+            candidates: BTreeMap::new(),
+            has_substantive,
         };
     }
 
@@ -420,6 +425,52 @@ pub fn select_skill_obligations(input: &SkillSelectionInput<'_>) -> SkillSelecti
             add_candidate(spec.skill_name, score, None, reason);
         }
     }
+
+    CandidateScan {
+        all_paths,
+        positive_tokens,
+        candidates,
+        has_substantive,
+    }
+}
+
+/// Matches every reviewed manifest skill (all 50) against the task and changed paths,
+/// returning each matched skill's reviewed obligation. Unlike `select_skill_obligations`
+/// this returns the complete matching set for guidance inventories and check lists.
+pub fn manifest_obligations(
+    input: &SkillSelectionInput<'_>,
+) -> BTreeMap<&'static str, &'static str> {
+    let scan = scan_candidates(input);
+    if !scan.has_substantive {
+        return BTreeMap::new();
+    }
+    scan.candidates
+        .into_iter()
+        .filter_map(|(name, (_score, obligation_override, _reason))| {
+            let spec = lookup_skill(name)?;
+            let obligation = obligation_override
+                .or_else(|| spec.obligations.first().copied())
+                .unwrap_or("Verify skill obligations on the changed scope");
+            Some((spec.skill_name, obligation))
+        })
+        .collect()
+}
+
+/// Deterministically classifies task complexity and selects bounded skill obligations.
+pub fn select_skill_obligations(input: &SkillSelectionInput<'_>) -> SkillSelectionPlan {
+    let scan = scan_candidates(input);
+    if !scan.has_substantive {
+        return SkillSelectionPlan {
+            tier: TaskComplexityTier::Simple,
+            token_budget: TaskComplexityTier::Simple.max_tokens(),
+            estimated_tokens: 0,
+            skills: Vec::new(),
+            language_guides: Vec::new(),
+        };
+    }
+    let all_paths = scan.all_paths;
+    let positive_tokens = scan.positive_tokens;
+    let candidates = scan.candidates;
 
     // Determine complexity tier
     let tier = if candidates.is_empty() {

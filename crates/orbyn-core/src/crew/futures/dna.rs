@@ -8,101 +8,51 @@ use serde_json::{Value, json};
 
 use crate::{
     app::Core,
+    crew::skills::{SkillSelectionInput, manifest_obligations},
     tools::skills::{DEFAULT_PROFILE, SkillService},
 };
 
-/// Each obligation names the check that remains available without the skill.
-pub(crate) fn obligations(operation: &FuturesOperation) -> Vec<(&'static str, &'static str)> {
-    let mut rows = vec![
-        ("orbyn-plan", "Identify the policy decision"),
-        ("how", "Trace the saved state through restart"),
-        ("language-best-practices", "Check the serialized setting"),
-        ("orbyn-backend-design", "Compare persisted values"),
-        ("tdd", "Replay the expected outcome"),
-    ];
+fn operation_text(operation: &FuturesOperation) -> String {
+    let base = "Prepare an execution plan; trace the changed behavior, verify tests, check types and contracts, and review API persistence";
     match operation {
-        FuturesOperation::Paradox { .. } => rows.extend([
-            (
-                "orbyn-data-migration",
-                "Check whether older records retain intent",
-            ),
-            ("orbyn-ui-design", "Compare the two visible outcomes"),
-            (
-                "orbyn-webapp-testing",
-                "Check the changed default after reload",
-            ),
-        ]),
-        FuturesOperation::Rehearse { .. } => rows.extend([
-            (
-                "architect",
-                "Compare both candidates under the same future change",
-            ),
-            (
-                "orbyn-data-migration",
-                "Check restoration after removing a lock",
-            ),
-        ]),
-        FuturesOperation::Combine { .. } => rows.extend([
-            ("orbyn-ui-design", "Compare the selected behaviors"),
-            ("orbyn-modern-web", "Check the disconnected state"),
-            (
-                "orbyn-webapp-testing",
-                "Replay every selected behavior together",
-            ),
-        ]),
-        FuturesOperation::Stress { .. } => rows.extend([
-            ("orbyn-modern-web", "Find the disconnected boundary"),
-            ("orbyn-ci-design", "Reproduce the smallest failure twice"),
-        ]),
+        FuturesOperation::Paradox { .. } => format!(
+            "{base}; compare stored data migration and schema behavior, review UI states, and check browser reload after restart."
+        ),
+        FuturesOperation::Rehearse { .. } => format!(
+            "{base}; compare candidate architecture designs and stored data migration restoration."
+        ),
+        FuturesOperation::Combine { .. } => format!(
+            "{base}; review UI layout, offline disconnected state, and browser reload tests."
+        ),
+        FuturesOperation::Stress { .. } => format!(
+            "{base}; reproduce the offline disconnected boundary and CI workflow failure twice."
+        ),
     }
-    rows
+}
+
+fn manifest_for(task_text: &str, paths: &[String]) -> BTreeMap<&'static str, &'static str> {
+    manifest_obligations(&SkillSelectionInput {
+        task_text,
+        role: None,
+        owned_paths: paths,
+        diff_paths: &[],
+        stack: None,
+        explicit_skills: &[],
+    })
+}
+
+/// Each obligation names the check that remains available without the skill, sourced from
+/// the reviewed 50-skill manifest rather than a separate Futures-only skill map.
+pub(crate) fn obligations(operation: &FuturesOperation) -> Vec<(&'static str, &'static str)> {
+    manifest_for(&operation_text(operation), &[])
+        .into_iter()
+        .collect()
 }
 
 /// A thread can share its checkout with other work. Only enrich the guidance when
 /// its own recorded edits are known, never from another thread's last commit.
 pub(crate) fn changed_obligations(paths: &[String]) -> BTreeMap<&'static str, &'static str> {
-    let mut rows = BTreeMap::new();
-    for name in paths {
-        let path = name.replace('\\', "/").to_ascii_lowercase();
-        if path.ends_with(".md")
-            || path.ends_with(".mdx")
-            || path.starts_with("locales/")
-            || path.contains("/locales/")
-        {
-            rows.insert(
-                "orbyn-content-design",
-                "Review the changed wording in context",
-            );
-        } else if path.ends_with(".sql")
-            || path
-                .split('/')
-                .any(|part| matches!(part, "migrations" | "store" | "persistence"))
-        {
-            rows.insert(
-                "orbyn-data-migration",
-                "Replay an existing record after the storage change",
-            );
-            rows.insert(
-                "orbyn-backend-design",
-                "Check the updated write and read paths",
-            );
-        } else if path.ends_with(".tsx") || path.ends_with(".vue") || path.ends_with(".css") {
-            rows.insert(
-                "orbyn-ui-design",
-                "Check the visible result in the changed view",
-            );
-            rows.insert(
-                "orbyn-webapp-testing",
-                "Reload the changed view and compare the result",
-            );
-        } else if path.starts_with(".github/workflows/") {
-            rows.insert(
-                "orbyn-ci-design",
-                "Check that the affected job still selects the replay",
-            );
-        }
-    }
-    rows
+    manifest_for("", paths)
 }
 
 fn delivery(native: bool, capabilities: &[SkillDelivery]) -> &'static str {
