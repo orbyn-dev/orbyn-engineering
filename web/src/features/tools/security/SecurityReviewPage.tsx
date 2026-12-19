@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { navigate, useRoute } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
+import { Loading } from "../../../product/ui/states";
 import {
   ApiFailure,
   securityApi,
@@ -213,9 +214,11 @@ export function SecurityReviewPage({
         try {
           const report = await securityApi.getReport(selectedProject.id, reportId, controller.signal);
           if (controller.signal.aborted) return;
+          const finding = routeFindingId ? report.findings.find((item) => item.id === routeFindingId) : undefined;
           setActiveReport(report);
-          setActiveFindingId(null);
-          setReportError(null);
+          setActiveFindingId(finding?.id ?? null);
+          setView(finding ? "finding" : "report");
+          setReportError(routeFindingId && !finding ? "That finding was not found in this report." : null);
           setRouteError(null);
           return;
         } catch (error) {
@@ -230,6 +233,7 @@ export function SecurityReviewPage({
           }
         }
       }
+      let lookupError: unknown = null;
       for (const project of projects) {
         if (!project.trusted || project.id === selectedProject?.id) continue;
         try {
@@ -242,12 +246,15 @@ export function SecurityReviewPage({
         } catch (error) {
           if (controller.signal.aborted) return;
           if (isAccessLoss(error)) continue;
+          lookupError = error;
         }
       }
-      if (!controller.signal.aborted) setRouteError("That report was not found in a trusted project.");
+      if (!controller.signal.aborted) {
+        setRouteError(lookupError ? errorMessage(lookupError) : "That report was not found in a trusted project.");
+      }
     })();
     return () => controller.abort();
-  }, [route, projectsLoaded, projects, selectedProject, clearPrivateState]);
+  }, [route, routeFindingId, projectsLoaded, projects, selectedProject, clearPrivateState]);
 
   useEffect(() => {
     if (route.name !== "security-review" || routeReportId) return;
@@ -446,6 +453,11 @@ export function SecurityReviewPage({
     () => activeReport?.findings.find((f) => f.id === activeFindingId) ?? null,
     [activeReport, activeFindingId],
   );
+  const resolvingRouteReport =
+    route.name === "security-review" &&
+    routeReportId !== undefined &&
+    activeReport?.id !== routeReportId &&
+    routeError === null;
 
   return (
     <div className="psr-page">
@@ -456,6 +468,10 @@ export function SecurityReviewPage({
               {routeError}
             </div>
           )}
+          {resolvingRouteReport ? (
+            <Loading label="Opening report" rows={4} />
+          ) : (
+            <>
           {view === "start" && (
             <SecurityReviewStart
               projects={projects}
@@ -517,6 +533,8 @@ export function SecurityReviewPage({
               }}
               onUpdateDisposition={handleUpdateDisposition}
             />
+          )}
+            </>
           )}
         </div>
 

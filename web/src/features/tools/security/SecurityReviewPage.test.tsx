@@ -370,4 +370,23 @@ describe("SecurityReviewPage", () => {
     expect(getReport).toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Request private review" })).toBeInTheDocument();
   });
+
+  it("R8: distinguishes a cross-project lookup failure from a missing report", async () => {
+    vi.spyOn(securityApi, "listReports").mockImplementation(async (projectId) => {
+      if (projectId === "proj-beta") {
+        throw new ApiFailure("internal", "Lookup service unavailable.", 500);
+      }
+      return [];
+    });
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview());
+    vi.spyOn(securityApi, "getReport").mockRejectedValue(
+      new ApiFailure("not_found", "Report not found.", 404),
+    );
+
+    window.location.hash = "#/security-review/missing-report";
+    render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Lookup service unavailable.");
+    expect(screen.queryByText("That report was not found in a trusted project.")).toBeNull();
+  });
 });
