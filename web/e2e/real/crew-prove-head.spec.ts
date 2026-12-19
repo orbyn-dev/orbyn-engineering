@@ -17,15 +17,15 @@ import { libraryReady, startService, type Service } from "./service";
 
 /**
  * #2805 (`runpage-stale`): proving a passed Crew task's checks on its pull request's new head against the real `orbynd`
- * service, a real browser, `crew-forge-stand-in.ts`, and a fake Claude worker on macOS.
+ * service, a real browser, `crew-forge-stand-in.ts`, and a fake Claude worker on macOS or Linux.
  *
- * Crew workers run only on macOS, so this spec skips on every other platform.
+ * Crew workers need macOS sandbox-exec or Linux Landlock/bwrap, so this spec skips on unsupported platforms.
  */
 
 const WINDOW = { width: 1500, height: 1000 };
 const PAGE_READY = 30_000;
 
-test.skip(process.platform !== "darwin", "A crew worker runs on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

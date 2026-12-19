@@ -13,7 +13,7 @@ import { startProject, type Service } from "./service";
  * 1. `on_failing: "needs_you"` (all platforms, no engine installed): a passing baseline raises nothing, the pass->fail
  *    change raises one Needs you row, the fail->pass change writes "Passing again" (`action: "resolved"`) and clears
  *    that row, and turning the watch off writes one `turned_off` row.
- * 2. `on_failing: "template"` (macOS-only, stand-in engine): a passing baseline raises nothing and keeps no `run_id`,
+ * 2. `on_failing: "template"` (macOS and Linux, stand-in engine): a passing baseline raises nothing and keeps no `run_id`,
  *    the pass->fail change starts the crew's template (`action: "started_template"` with `run_id`), the started run
  *    is verified via `BackgroundRunDetail` API and Crew Activity, and the fail->pass recovery writes "Passing again"
  *    (`action: "none"`) in the API history with an empty Crew Inbox.
@@ -185,8 +185,8 @@ test.describe("watch recovery with needs_you", () => {
 
 test.describe("watch recovery with on_failing: template", () => {
   test.skip(
-    process.platform !== "darwin",
-    "Crew workers are macOS-only in beta",
+    process.platform !== "darwin" && process.platform !== "linux",
+    "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).",
   );
 
   let service: Service;

@@ -17,8 +17,8 @@ import { startProject, type Service } from "./service";
  *
  * What this cannot reach, and why (the parity row says so): a result change row (pass->fail) needs a turn between two
  * `every_hours` windows, where the second window is the next epoch-hour boundary (up to an hour away), and with it the
- * refusals and the template start; a template start on this Linux box would also be refused by the host confinement
- * (Crew workers are macOS-only in the beta) before any model.
+ * refusals and the template start; a template start needs a confined worker (macOS sandbox-exec or Linux
+ * Landlock/bwrap) before any model.
  */
 
 const WINDOW = { width: 1280, height: 792 };
