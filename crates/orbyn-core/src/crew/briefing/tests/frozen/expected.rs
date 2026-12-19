@@ -268,6 +268,7 @@ pub(super) fn expected_briefing(core: &Core, project_id: &str) -> CrewReturnBrie
         paused_checkpoints,
         recommended_next_actions: next_actions.into_iter().collect(),
         routines,
+        paused_routine_receipts: paused_receipts,
         generated_at: String::new(),
     }
 }

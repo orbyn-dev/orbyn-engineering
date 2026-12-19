@@ -66,6 +66,7 @@ pub(crate) fn aggregate(snapshot: BriefingSnapshot) -> CrewReturnBriefing {
     let mut discovered_regressions = Vec::new();
     let mut paused_checkpoints = Vec::new();
     let mut next_actions = BTreeSet::new();
+    let paused_routine_receipts = paused_receipts.clone();
 
     let mut seen_verified = HashSet::new();
     let mut seen_blockers = HashSet::new();
@@ -336,6 +337,7 @@ pub(crate) fn aggregate(snapshot: BriefingSnapshot) -> CrewReturnBriefing {
         paused_checkpoints,
         recommended_next_actions: next_actions.into_iter().collect(),
         routines,
+        paused_routine_receipts,
         generated_at,
     }
 }

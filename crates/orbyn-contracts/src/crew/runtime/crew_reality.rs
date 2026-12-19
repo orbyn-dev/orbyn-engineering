@@ -139,8 +139,12 @@ pub struct CrewRealityCandidate {
     #[ts(optional)]
     pub memory_peak_mb: Option<u32>,
     pub migration_compatible: bool,
-    pub offline_compatible: bool,
-    pub accessibility_passed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub offline_compatible: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub accessibility_passed: Option<bool>,
     pub security_passed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

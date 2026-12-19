@@ -211,6 +211,9 @@ pub struct CrewReturnBriefing {
     pub paused_checkpoints: Vec<BriefingItem>,
     pub recommended_next_actions: Vec<String>,
     pub routines: Vec<CrewRoutineChain>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub paused_routine_receipts: Vec<CrewRoutineReceipt>,
     pub generated_at: String,
 }
 }

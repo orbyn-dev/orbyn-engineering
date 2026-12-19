@@ -80,6 +80,7 @@ fn fake_briefing(project_id: &str) -> CrewReturnBriefing {
         paused_checkpoints: vec![],
         recommended_next_actions: vec!["registered-value".into()],
         routines: vec![],
+        paused_routine_receipts: vec![],
         generated_at: "2026-12-17T00:00:00Z".into(),
     }
 }

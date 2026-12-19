@@ -2,6 +2,7 @@
 
 use super::crew_schema::*;
 use super::store_sql as sql;
+
 pub const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL),
     (2, THREAD_LIFECYCLE),
@@ -139,7 +140,6 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (131, sql!("crew_routines_and_maintenance.sql")),
     (132, sql!("crew_planning/crew_counterexamples.sql")),
     (133, sql!("crew_planning/crew_counterexamples_reality.sql")),
-    // 128–131 Next-Gen; 132–133 Counterexamples; 134–140 reconciled stack; 141 plugins/voice/computer; 143 dispatch-intent index (renumbered; E2 holds 142).
     (134, sql!("threads/usage_requests.sql")),
     (135, sql!("crew_planning/direct/crew_direct_messages.sql")),
     (
@@ -161,7 +161,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (140, sql!("crew_planning/crew_workflows.sql")),
     (141, sql!("core/plugins_and_computer_grants.sql")),
     // 142 E2 all-channel stall asks; 143 dispatch intents (C renumbered); 144–147 store
-    // hardening/cascade/index migrations; 148 channel crew runs; 149 claude path cleanup; 150 provenance.
+    // hardening/cascade/index migrations; 148 channel runs; 149 optional Reality gates.
     (
         142,
         sql!("crew_planning/checkpoints/crew_checkpoint_requests_all_channel.sql"),
@@ -173,7 +173,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (147, sql!("usage_requests_cumulative_index.sql")),
     (148, sql!("crew_continuity/crew_channel_runs.sql")),
     (149, sql!("core/claude_engine_path_cleanup.sql")),
-    (150, sql!("crew_planning/direct/provenance.sql")),
+    (150, sql!("crew_reality_optional_gates.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"

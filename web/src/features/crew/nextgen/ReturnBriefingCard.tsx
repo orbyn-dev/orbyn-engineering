@@ -3,6 +3,7 @@ import { RecordSection } from "./ActivityRecords";
 import type { BriefingItem } from "../../../generated/BriefingItem";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
+import type { CrewRoutineReceipt } from "../../../generated/CrewRoutineReceipt";
 import { ReturnBriefingProofRows } from "../home/proof/ProofRows";
 import { ReturnBriefingRunRows } from "../home/continuity/ActivityRunRows";
 import type { ActivityRunRow } from "../home/continuity/activityRunRowsModel";
@@ -16,8 +17,8 @@ export interface ReturnBriefingCardProps {
   proofRows?: readonly ProofRow[];
   /** S2 run-state rows (turn budget, fallback, stopped, goal pause/stop); separate from ledger/proof. */
   runRows?: readonly ActivityRunRow[];
-  onApproveRoutine?: (routine: CrewRoutineChain) => void;
-  onKeepRoutinePaused?: (routine: CrewRoutineChain) => void;
+  onApproveRoutine?: (routine: CrewRoutineChain, receipt: CrewRoutineReceipt) => void;
+  onKeepRoutinePaused?: (routine: CrewRoutineChain, receipt: CrewRoutineReceipt) => void;
   onStopRoutine?: (routine: CrewRoutineChain) => void;
   disabled?: boolean;
 }
@@ -48,7 +49,7 @@ export function hasBriefingContent(briefing: CrewReturnBriefing): boolean {
     briefing.decisionsNeedingAttention.length > 0 ||
     briefing.pausedCheckpoints.length > 0 ||
     briefing.discoveredRegressions.length > 0 ||
-    briefing.routines.some((routine) => routine.enabled && routine.requiresApproval)
+    (briefing.pausedRoutineReceipts ?? []).length > 0
   );
 }
 
@@ -98,7 +99,14 @@ export function ReturnBriefingCard({
     },
   ];
 
-  const pausedRoutines = briefing.routines.filter((routine) => routine.enabled && routine.requiresApproval);
+  // Only an actual PausedForApproval receipt pauses a routine. An enabled routine that
+  // requires approval but has never paused shows no banner.
+  const pausedEntries = (briefing.pausedRoutineReceipts ?? [])
+    .map((receipt) => ({
+      receipt,
+      routine: briefing.routines.find((routine) => routine.id === receipt.routineId),
+    }))
+    .filter((entry): entry is { receipt: CrewRoutineReceipt; routine: CrewRoutineChain } => Boolean(entry.routine));
 
   return (
     <section className="cng-section" aria-label="Return Briefing">
@@ -148,9 +156,9 @@ export function ReturnBriefingCard({
         ) : null}
       </div>
 
-      {pausedRoutines.map((routine) => (
+      {pausedEntries.map(({ routine, receipt }) => (
         <div
-          key={routine.id}
+          key={`${routine.id}:${receipt.sourceRevision}`}
           className="cng-card cng-card-amber"
           role="status"
           aria-label="Conditional routine chain pause"
@@ -160,7 +168,8 @@ export function ReturnBriefingCard({
             <span className="cng-tag cng-tag-amber">{routine.name}</span>
           </div>
           <p className="cng-body">
-            Conditional guard paused <strong>{routine.name}</strong> ({routine.actionKind}). No further routine steps
+            Conditional guard paused <strong>{routine.name}</strong> ({routine.actionKind}) at revision{" "}
+            <span className="cng-mono">{receipt.sourceRevision}</span> (hop {receipt.hopCount}). No further routine steps
             will run until you approve.
           </p>
           <div className="cng-actions">
@@ -169,7 +178,7 @@ export function ReturnBriefingCard({
                 type="button"
                 className="cng-btn cng-btn-primary"
                 disabled={disabled}
-                onClick={() => onApproveRoutine(routine)}
+                onClick={() => onApproveRoutine(routine, receipt)}
               >
                 Approve next step
               </button>
@@ -179,7 +188,7 @@ export function ReturnBriefingCard({
                 type="button"
                 className="cng-btn"
                 disabled={disabled}
-                onClick={() => onKeepRoutinePaused(routine)}
+                onClick={() => onKeepRoutinePaused(routine, receipt)}
               >
                 Keep paused
               </button>
