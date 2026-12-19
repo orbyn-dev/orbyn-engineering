@@ -115,7 +115,12 @@ pub(super) fn comparison(project: &str, id: &str) -> CounterexampleComparison {
 
 /// Seeds the scenario version a comparison was admitted for, so the answer transaction's current-
 /// scenario recheck has a row to read. The comparison record itself carries the digest/version.
-fn seed_scenario(store: &Store, project: &str, record: &CounterexampleComparison, status: &str) {
+pub(super) fn seed_scenario(
+    store: &Store,
+    project: &str,
+    record: &CounterexampleComparison,
+    status: &str,
+) {
     store
         .writer()
         .execute(
@@ -135,7 +140,7 @@ fn seed_scenario(store: &Store, project: &str, record: &CounterexampleComparison
         .unwrap();
 }
 
-fn answer(choice: ComparisonChoice) -> ComparisonAnswer {
+pub(super) fn answer(choice: ComparisonChoice) -> ComparisonAnswer {
     ComparisonAnswer {
         choice,
         reason: None,

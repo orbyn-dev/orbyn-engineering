@@ -186,6 +186,31 @@ impl Store {
         change: impl FnOnce(&mut CounterexampleComparison) -> Result<()>,
         rule: Option<ComparisonRuleWrite<'_>>,
     ) -> Result<CounterexampleComparison> {
+        self.counterexample_answer_comparison_checked(
+            project,
+            id,
+            expected_digest,
+            action,
+            change,
+            rule,
+            None,
+        )
+    }
+
+    /// [`Self::counterexample_answer_comparison`] with an optional read of the external checkout
+    /// revision run inside this transaction, after the digest, answer and current-scenario checks
+    /// and before the rule or answer commit. A changed revision aborts before anything is written.
+    #[allow(clippy::too_many_arguments)]
+    pub fn counterexample_answer_comparison_checked(
+        &self,
+        project: &str,
+        id: &str,
+        expected_digest: &str,
+        action: &str,
+        change: impl FnOnce(&mut CounterexampleComparison) -> Result<()>,
+        rule: Option<ComparisonRuleWrite<'_>>,
+        recheck: Option<&dyn Fn() -> Result<()>>,
+    ) -> Result<CounterexampleComparison> {
         self.commit(|tx, _| {
             check(tx, project)?;
             let mut record = comparison_record(tx, project, id)?;
@@ -243,6 +268,9 @@ impl Store {
                     return Err(CoreError::Stale(
                         "The scenario changed or was retired. Reopen it before choosing.".into(),
                     ));
+                }
+                if let Some(recheck) = recheck {
+                    recheck()?;
                 }
             }
             if record == before {

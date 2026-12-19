@@ -24,6 +24,7 @@ mod reality;
 mod reality_e2e;
 mod reality_edges;
 use double::*;
+mod hardening;
 mod safety;
 mod variants;
 

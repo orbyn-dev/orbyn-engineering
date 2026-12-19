@@ -329,6 +329,32 @@ impl Core {
             }
             _ => None,
         };
+        let expected_revision = record.revision.clone();
+        let revision_root = if matches!(
+            body.choice,
+            ComparisonChoice::ChooseFix1
+                | ComparisonChoice::ChooseFix2
+                | ComparisonChoice::AcceptBoth
+        ) {
+            self.scenario_checkout_root(&record.project_id, record.thread_id.as_deref())?
+        } else {
+            None
+        };
+        let check_revision = revision_root.map(|root| {
+            move || -> Result<()> {
+                let current = crate::source_control::git::head_commit_blocking(&root)?;
+                if current != expected_revision {
+                    return Err(CoreError::Stale(
+                        "The checkout revision changed after this comparison. Replay it before choosing."
+                            .into(),
+                    ));
+                }
+                Ok(())
+            }
+        });
+        let recheck = check_revision
+            .as_ref()
+            .map(|check| check as &dyn Fn() -> Result<()>);
         let action = action_for(body.choice);
         let next_state = state_for(body.choice);
         let answer = ComparisonAnswer {
@@ -352,22 +378,24 @@ impl Core {
                     tested_revision: &record.revision,
                     config_digest: &record.digest,
                 };
-                self.store.counterexample_answer_comparison(
+                self.store.counterexample_answer_comparison_checked(
                     project,
                     id,
                     &record.digest,
                     action,
                     change,
                     Some(rule),
+                    recheck,
                 )?
             }
-            None => self.store.counterexample_answer_comparison(
+            None => self.store.counterexample_answer_comparison_checked(
                 project,
                 id,
                 &record.digest,
                 action,
                 change,
                 None,
+                recheck,
             )?,
         };
         Ok(self.comparison_view(saved).await)

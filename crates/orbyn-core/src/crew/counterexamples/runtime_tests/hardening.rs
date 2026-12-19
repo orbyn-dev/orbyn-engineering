@@ -144,3 +144,24 @@ async fn a_timed_out_runner_is_killed_and_its_core_owned_temp_root_is_removed() 
     let _ = std::fs::remove_file(&capture);
     assert!(!std::path::Path::new(root.trim()).exists(), "{root}");
 }
+
+#[tokio::test]
+async fn checkout_revision_fails_closed_on_git_errors() {
+    let dir = TempDir::new();
+    let core = open(dir.path());
+    let folder = dir.path().join("not-a-repo");
+    std::fs::create_dir_all(&folder).unwrap();
+    let project = fixtures::project(&core, &folder.to_string_lossy(), "Git", true);
+    core.store.trust_project(&project.id, "test").unwrap();
+    let error = core
+        .scenario_revision(&project.id, None)
+        .await
+        .expect_err("a git read error must fail closed");
+    assert!(matches!(error, CoreError::Git(_)), "{error:?}");
+    let plain_path = dir.path().join("plain");
+    let plain = fixtures::project(&core, &plain_path.to_string_lossy(), "Plain", false);
+    assert_eq!(
+        core.scenario_revision(&plain.id, None).await.unwrap(),
+        "runner"
+    );
+}

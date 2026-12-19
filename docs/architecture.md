@@ -5290,8 +5290,8 @@ check `project_test`, with `source_ref_id` naming the comparison, bound to the c
 revision and comparison digest, with repo-path scopes for the selected pair); accept both,
 decide later and dismiss record no policy. A changed scenario or checkout revision marks the
 comparison stale: choosing is refused, while decide later and dismiss remain available and still
-record no rule; the answer transaction rechecks the scenario version, digest and status, while the
-checkout revision is read before it. A question
+record no rule; the answer transaction rechecks the scenario version, digest, status and checkout
+revision inside the transaction. A question
 is a persisted `crew.counterexample_comparison` timeline event rendered as a paired card
 hydrated from the Local comparison read; routes are `POST
 /api/crew/projects/{id}/counterexamples/comparisons`, `GET

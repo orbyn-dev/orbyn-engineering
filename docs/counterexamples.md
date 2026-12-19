@@ -280,7 +280,9 @@ pair is relevant, no comparison is created.
   stays readable but is marked stale: choosing fix 1, fix 2 or accept both is refused and the
   card shows `needs replay`; decide later and dismiss remain available and still record no
   rule. Repeating an identical answer is harmless; a conflicting or second final answer is
-  refused. A service restart marks an interrupted running comparison `inconclusive`.
+  refused. The checkout revision is re-read inside the answer transaction as well as before it, so
+  a commit landing between the read and the answer write is refused. A service restart marks an
+  interrupted running comparison `inconclusive`.
 - **Inline experience.** In a Chief thread the question is a persisted
   `crew.counterexample_comparison` event with a plain fallback message, hydrated from the Local
   comparison read. The paired card plays both recorded fixes on one timeline with a text
