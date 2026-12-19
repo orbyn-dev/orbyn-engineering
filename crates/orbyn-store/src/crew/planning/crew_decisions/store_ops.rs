@@ -1,26 +1,10 @@
 use super::*;
 
-fn list_decisions_conn(conn: &Connection, project_id: &str) -> Result<Vec<CrewDecision>> {
-    let mut stmt = conn.prepare(
-        "SELECT id FROM crew_decisions
-         WHERE project_id = ?1 AND deleted_at IS NULL
-         ORDER BY updated_at DESC, id DESC",
-    )?;
-    let ids: Vec<String> = stmt
-        .query_map([project_id], |row| row.get::<_, String>(0))?
-        .collect::<std::result::Result<_, _>>()?;
-    let mut out = Vec::with_capacity(ids.len());
-    for id in ids {
-        out.push(load_decision(conn, project_id, &id)?);
-    }
-    Ok(out)
-}
-
 impl Store {
     pub fn list_decisions(&self, project_id: &str) -> Result<Vec<CrewDecision>> {
         let conn = self.reader();
         check_trusted_conn(&conn, project_id)?;
-        list_decisions_conn(&conn, project_id)
+        super::list_ops::list_decisions_conn(&conn, project_id)
     }
 
     /// Fail-closed read for deterministic task resolution: returns empty when the project
@@ -28,7 +12,7 @@ impl Store {
     pub fn list_active_decisions_if_trusted(&self, project_id: &str) -> Result<Vec<CrewDecision>> {
         let conn = self.reader();
         match check_trusted_conn(&conn, project_id) {
-            Ok(()) => list_decisions_conn(&conn, project_id),
+            Ok(()) => super::list_ops::list_decisions_conn(&conn, project_id),
             Err(
                 CoreError::FolderUntrusted | CoreError::NotFound(_) | CoreError::ProjectRemoved(_),
             ) => Ok(Vec::new()),

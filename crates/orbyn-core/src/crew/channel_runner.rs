@@ -17,6 +17,7 @@ mod goals;
 mod observe;
 pub(super) mod parallel;
 mod planning;
+mod planning_context;
 mod prompts;
 pub(crate) mod restore;
 mod retire;
