@@ -199,10 +199,23 @@ seeded into a user's app.
   otherwise another enabled specialist), then dispatches the owner through the ordinary Crew
   delegation path and records the task on the assignment. If no Ready roster with two distinct
   enabled specialists or a Chief thread exists, the finding stays open for a Person to assign.
-- A failed verification increments attempts; at the configured limit the finding escalates to the
-  person instead of looping. A passed verification marks it verified.
-- Not wired yet: an explicit unseen-variation verification run, an acting-verifier identity on the
-  verification record, and an assignment digest. The Person routes remain the only writers.
+- When the owner task settles, the core dispatches the verifier bot as its own task. When that
+  verifier task settles, the core replays the unchanged scenario version and one deterministic
+  unseen timing variation (the same steps with the opposite cache state and fresh reply holds, not
+  among the discovered schedules) through the approved runner, persists both runs as verification
+  runs, and records the verdict with the acting verifier bot and both run ids in
+  `CounterexampleFinding.verification`. Both runs must pass to verify the finding. The
+  `verificationStarted` claim and `verifierTaskId` on the assignment are written atomically so a
+  repeated task-settled signal cannot start a second check. Confidence describes the two
+  observations together: Repeatable when they agree and Unstable when they disagree, so a
+  single-observation run is never labelled Repeatable. An inconclusive observation, an unavailable
+  or mismatched runner or a verification error spends no attempt and invents no verdict; the
+  verifier task and claim are cleared and the finding escalates with its Needs-you row so a person
+  decides instead of leaving it stuck in Verifying.
+- A failed verification increments attempts; at the limit the finding escalates to the person
+  instead of looping. A passed verification marks it verified. The Person `verify` route accepts
+  an optional `variationRunId` and validates it as a second passing run of the same scenario
+  version finished after the assignment.
 - Only a person can dismiss a finding or retire a scenario. Dismissal creates no policy.
 - Evidence is redacted by default; raw captures are not retained unless explicitly kept.
   Invalidating findings when a linked decision or source is deleted (and marking them

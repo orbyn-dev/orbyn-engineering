@@ -5311,8 +5311,17 @@ independent verifier are required, verification needs a passing run finished aft
 assignment, and a failed-verification attempt limit escalates to the person. A repeatable finding
 in a Ready project automatically selects one repair owner (a Builder writer first) and a different
 independent verifier (a Reviewer first), dispatches the owner through Crew delegation and records
-the task on the assignment. When the owner task settles, the core dispatches the verifier bot.
-Evidence is redacted
+the task on the assignment. When the owner task settles, the core dispatches the verifier bot;
+when the verifier task settles, it replays the unchanged scenario version and one deterministic
+unseen timing variation from fresh state, persists both runs and records the verdict with the
+acting verifier bot and both run ids. Passing both verifies the finding; a failure increments the
+attempt counter. The two verification observations set the run confidence together: Repeatable
+when they agree and Unstable when they disagree, never Repeatable from one observation. A failed
+fresh observation that is inconclusive, has no usable runner or fails to run spends no attempt and
+records no verdict; it clears the verifier task and claim and escalates the finding with a Needs-you
+row rather than leaving it in Verifying. The verification claim and verifier task
+id on the assignment are written atomically, so a repeated task-settled signal cannot start a
+second check. Evidence is redacted
 by default and the scenario retired or revised mid-run makes that run stale. A repeatable
 failure records the redacted observed frames of its first failing fresh repeat for the inline
 replay; a pass records none. In a Chief thread the finding is a persisted

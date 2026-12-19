@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    CounterexampleFixture, FindingState, RunStatus, ScenarioRunStart, WorkspaceSetup,
+    Confidence, CounterexampleFixture, FindingState, NeedsYouKind, RunStatus, ScenarioRunStart,
+    WorkspaceSetup,
 };
 
 use super::test_support::{
@@ -209,5 +210,99 @@ async fn owner_task_settles_into_independent_verifier_dispatch() {
     assert!(bots.bots.iter().any(|b| b.bot_id == "reviewer"), "{bots:?}");
     assert!(!has_pending_batches(&core, &thread.id));
     assert!(!session_plan_has_steps(&core, &thread.id));
+    core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn passing_unseen_variation_and_scenario_runs_verify_the_finding_with_runs_recorded() {
+    let dir = TempDir::new();
+    let (core, project, thread) = setup_team(&dir).await;
+    let runner = VerifyRunner::new(false, "verify-digest");
+    core.set_counterexample_runner_for_test(Some(runner.clone()));
+    let scenario = core
+        .crew_counterexample_create(
+            &project,
+            scenario_draft("Switching reviews keeps the detail", None, None),
+            true,
+        )
+        .unwrap();
+    let started = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, &thread.id))
+        .await
+        .unwrap();
+    assert_eq!(
+        wait_run(&core, &project, &started.id).await.status,
+        RunStatus::Failed
+    );
+    // The repair will be checked from fresh state against the unchanged scenario and one unseen
+    // timing variation; both pass here.
+    runner.set_pass(true);
+    wait_until(
+        || finding_of(&core, &project).state == FindingState::Verified,
+        "the automated verification verdict",
+    )
+    .await;
+    let verified = finding_of(&core, &project);
+    assert_eq!(verified.attempts, 0);
+    let verification = verified
+        .verification
+        .clone()
+        .expect("a verification record");
+    assert_eq!(verification.verifier_bot_id, "reviewer");
+    assert!(verification.passed);
+    assert!(verification.task_id.is_some());
+    let run_id = verification.run_id.clone().expect("the scenario run");
+    let variation_id = verification
+        .variation_run_id
+        .clone()
+        .expect("the unseen variation run");
+    assert_ne!(run_id, variation_id);
+    for id in [&run_id, &variation_id] {
+        let run = core.crew_counterexample_run(&project, id).unwrap();
+        assert_eq!(run.status, RunStatus::Passed);
+        assert_eq!(run.scenario_id, scenario.id);
+        assert_eq!(run.scenario_version, scenario.version);
+        assert_eq!(run.digest, scenario.digest);
+        assert_eq!(run.thread_id.as_deref(), Some(thread.id.as_str()));
+        let report = run.report.expect("a verification report");
+        assert_eq!(report.schedules_run, 1);
+        assert_eq!(report.results.len(), 1);
+        assert_eq!(report.confidence, Confidence::Repeatable);
+        assert_eq!(
+            report.results[0].outcome,
+            orbyn_contracts::ScheduleOutcome::Pass
+        );
+    }
+    let labels: Vec<String> = [&run_id, &variation_id]
+        .iter()
+        .map(|id| {
+            core.crew_counterexample_run(&project, id)
+                .unwrap()
+                .report
+                .unwrap()
+                .results[0]
+                .label
+                .clone()
+        })
+        .collect();
+    assert!(
+        labels.iter().any(|label| label == "unseen variation"),
+        "{labels:?}"
+    );
+    // No escalation item appeared and no policy was written.
+    let needs = core.crew_needs_you().unwrap();
+    assert!(
+        !needs
+            .items
+            .iter()
+            .any(|item| item.id == verified.id || item.kind == NeedsYouKind::TaskNeedsPerson),
+        "{needs:?}"
+    );
+    assert!(
+        core.crew_decisions_project(&project)
+            .unwrap()
+            .decisions
+            .is_empty()
+    );
     core.runs.shutdown().await;
 }

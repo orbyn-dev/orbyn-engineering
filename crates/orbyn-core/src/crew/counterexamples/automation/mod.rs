@@ -11,17 +11,20 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    CounterexampleFixture, FindingState, PermissionMode, RepairAssignment, Thread,
+    CounterexampleFinding, CounterexampleFixture, FindingState, PermissionMode, RepairAssignment,
+    Thread,
 };
 use serde_json::json;
 
-use super::tools::repair_prompt;
+use super::tools::{repair_prompt, verifier_prompt};
 use crate::app::Core;
 use crate::crew::channel_runner::CrewDelegateOptions;
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::RunScope;
 use crate::tools::mcp::McpBinding;
 use crate::util::{new_id, now};
+
+mod verify;
 
 fn auto_binding(thread: &Thread, run_id: String) -> McpBinding {
     McpBinding {
@@ -215,6 +218,11 @@ impl Core {
         if assignment.task_id.as_deref() == Some(task_id) && finding.state == FindingState::Assigned
         {
             self.counterexample_dispatch_verifier(&finding).await?;
+        } else if assignment.verifier_task_id.as_deref() == Some(task_id)
+            && finding.state == FindingState::Verifying
+        {
+            self.counterexample_verify_with_runs(&finding, task_id)
+                .await?;
         }
         Ok(true)
     }
