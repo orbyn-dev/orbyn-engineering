@@ -117,24 +117,42 @@ pub(super) struct ScanCache {
 #[derive(Default)]
 pub(super) struct EngineProgress {
     counts: AtomicU64,
+    /// Bumped on every count change so a progress stream wakes without polling.
+    changed: Option<Arc<tokio::sync::watch::Sender<u64>>>,
 }
 
 impl EngineProgress {
     const DONE_UNIT: u64 = 1 << 32;
 
+    pub(super) fn notifying(changed: Arc<tokio::sync::watch::Sender<u64>>) -> Self {
+        Self {
+            counts: AtomicU64::new(0),
+            changed: Some(changed),
+        }
+    }
+
+    fn bump(&self) {
+        if let Some(changed) = &self.changed {
+            changed.send_modify(|version| *version = version.wrapping_add(1));
+        }
+    }
+
     pub(super) fn reset(&self) {
         self.counts.store(0, Ordering::Relaxed);
+        self.bump();
     }
 
     /// Records the listed file count. Only the scan that owns this engine calls it, right after
     /// `reset`, so `done` is still zero.
     pub(super) fn set_total(&self, total: u32) {
         self.counts.store(u64::from(total), Ordering::Relaxed);
+        self.bump();
     }
 
     /// Counts one more file as ended. The low half never carries into the high one.
     pub(super) fn file_done(&self) {
         self.counts.fetch_add(Self::DONE_UNIT, Ordering::Relaxed);
+        self.bump();
     }
 
     pub(super) fn snapshot(&self) -> (u32, u32) {

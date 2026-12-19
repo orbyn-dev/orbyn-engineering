@@ -9,7 +9,8 @@ use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
-use orbyn_contracts::{ConsumeResetCreditRequest, OrgBillingConnectRequest};
+use futures_util::Stream;
+use orbyn_contracts::{ConsumeResetCreditRequest, OrgBillingConnectRequest, UsageScanProgress};
 use orbyn_core::agents::driver::claude::account::{credits, env as claude_env};
 use orbyn_core::agents::usage::billing::org::OrgBillingError;
 use orbyn_core::agents::usage::requests::parse_cursor;
@@ -139,6 +140,14 @@ async fn refresh_usage(
 /// How far the usage scan has got, while it runs. It never waits on the scan.
 async fn scan_progress(State(state): State<AppState>) -> impl IntoResponse {
     Json(state.core.usage.scan_progress())
+}
+
+/// The `usage-scan` stream topic: the progress now, then each changed value, the same wire shape as
+/// `GET /api/usage/scan`. Core bumps the change watch on a scan start or end and on every file count.
+pub(crate) fn scan_progress_stream(
+    core: &orbyn_core::Core,
+) -> impl Stream<Item = UsageScanProgress> + use<> {
+    core.usage.scan_progress_stream()
 }
 
 /// Request-level usage rows with identity, canonical counters and cost evidence. Paginated by

@@ -1,11 +1,12 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
+import { resetStreamHub, withoutSharedStream } from "../../api/streamHub";
 import type { UsageReport, UsageScanProgress } from "../../api/types";
 import { MOTION } from "../../lib/motion";
 import { UsagePage } from "./UsagePage";
-import { USAGE_SCAN_POLL_MS } from "./useUsageScan";
+import { USAGE_SCAN_POLL_MS, useUsageScan } from "./useUsageScan";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -25,16 +26,56 @@ const progress = (done: number, total: number, running = true): UsageScanProgres
   running, engines: [{ engine: "claude", files_done: done, files_total: total }],
 });
 
+const encoder = new TextEncoder();
+
+/** A stand-in for the window stream: GET /api/stream sends a hello and accepts pushed usage-scan frames. */
+function streamService(options: { subscribe?: number } = {}) {
+  const topics: string[] = [];
+  let push: (event: unknown) => void = () => undefined;
+  let end: () => void = () => undefined;
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      if (input.endsWith("/subscribe")) {
+        const body = JSON.parse(String(init.body)) as { topic: string };
+        topics.push(body.topic);
+        if (options.subscribe) {
+          return new Response(JSON.stringify({ code: "invalid_input", message: "That topic is not valid." }), {
+            status: options.subscribe,
+            headers: { "content-type": "application/json" },
+          });
+        }
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (input === "/api/stream") {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          let closed = false;
+          const send = (event: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+          push = (event) => send({ topic: "usage-scan", seq: null, event });
+          end = () => { closed = true; controller.close(); };
+          init?.signal?.addEventListener("abort", () => { if (!closed) controller.error(new DOMException("Aborted", "AbortError")); });
+          send({ stream_id: "st1", version: 1 });
+        },
+      });
+      return new Response(body, { status: 200 });
+    }
+    throw new Error(`unexpected ${input}`);
+  });
+  return { topics, push: (event: unknown) => push(event), end: () => end() };
+}
+
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
 const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(USAGE_SCAN_POLL_MS); });
 
 beforeEach(() => {
+  withoutSharedStream();
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.restoreAllMocks();
   vi.spyOn(api, "usage").mockResolvedValue(report(101));
   vi.spyOn(api, "usageScan").mockResolvedValue(progress(0, 0, false));
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); resetStreamHub(); });
 
 it("usage-env-scanning, usage-scan: asks how far the scan is only while a refresh is pending, and says files done of files total", async () => {
   const refresh = deferred<UsageReport>();
@@ -134,4 +175,59 @@ it("usage-env-scanning: dims figures only after the 400 ms wait while keeping ol
   } finally {
     localStorage.removeItem("orbyn.usage.v1");
   }
+});
+
+it("usage-scan: follows the pushed progress and stops polling once the window stream is live", async () => {
+  resetStreamHub();
+  const service = streamService();
+  const { result, unmount } = renderHook(() => useUsageScan(true));
+  await waitFor(() => expect(service.topics).toContain("usage-scan"));
+  await act(async () => { service.push(progress(212, 412)); });
+  await waitFor(() => expect(result.current).toEqual({ done: 212, total: 412 }));
+  await settle();
+
+  const calls = vi.mocked(api.usageScan).mock.calls.length;
+  await act(async () => { await vi.advanceTimersByTimeAsync(USAGE_SCAN_POLL_MS + 100); });
+  expect(api.usageScan).toHaveBeenCalledTimes(calls);
+
+  await act(async () => { service.push(progress(300, 412)); });
+  await waitFor(() => expect(result.current).toEqual({ done: 300, total: 412 }));
+  await act(async () => { service.push(progress(412, 412, false)); });
+  await waitFor(() => expect(result.current).toBeNull());
+  expect(api.usageScan).toHaveBeenCalledTimes(calls);
+  unmount();
+});
+
+it("usage-scan: falls back to the timed read when the service refuses the stream topic", async () => {
+  resetStreamHub();
+  streamService({ subscribe: 400 });
+  vi.mocked(api.usageScan).mockResolvedValue(progress(1, 10));
+  const { result, unmount } = renderHook(() => useUsageScan(true));
+  await settle();
+  expect(result.current).toEqual({ done: 1, total: 10 });
+  expect(api.usageScan).toHaveBeenCalledTimes(1);
+
+  vi.mocked(api.usageScan).mockResolvedValue(progress(2, 10));
+  await tick();
+  expect(result.current).toEqual({ done: 2, total: 10 });
+  expect(api.usageScan).toHaveBeenCalledTimes(2);
+  unmount();
+});
+
+it("usage-scan: resumes the timed read when the window stream drops", async () => {
+  resetStreamHub();
+  const service = streamService();
+  vi.mocked(api.usageScan).mockResolvedValue(progress(3, 10));
+  const { result, unmount } = renderHook(() => useUsageScan(true));
+  await waitFor(() => expect(service.topics).toContain("usage-scan"));
+  await act(async () => { service.push(progress(5, 10)); });
+  await waitFor(() => expect(result.current).toEqual({ done: 5, total: 10 }));
+  await settle();
+
+  const before = vi.mocked(api.usageScan).mock.calls.length;
+  vi.mocked(api.usageScan).mockResolvedValue(progress(6, 10));
+  await act(async () => { service.end(); });
+  await waitFor(() => expect(vi.mocked(api.usageScan).mock.calls.length).toBeGreaterThan(before));
+  await waitFor(() => expect(result.current).toEqual({ done: 6, total: 10 }));
+  unmount();
 });

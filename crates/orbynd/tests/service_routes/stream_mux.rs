@@ -117,7 +117,7 @@ async fn the_service_advertises_the_stream_and_each_window_holds_one_connection(
     assert_eq!(open_count(&service).await, 2);
 
     // Subscribing every kind of topic opens no further connection.
-    for topic in ["environment", "shell", "engine-updates"] {
+    for topic in ["environment", "shell", "engine-updates", "usage-scan"] {
         let (status, body) = service
             .send(
                 &format!("/api/stream/{a}/subscribe"),

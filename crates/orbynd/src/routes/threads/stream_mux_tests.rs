@@ -316,3 +316,43 @@ async fn epoch_mismatch_emits_resync_control_frame() {
         "expected epoch_mismatch resync"
     );
 }
+
+#[tokio::test]
+async fn usage_scan_topic_sends_the_progress_snapshot_first() {
+    use orbyn_core::{Core, CoreConfig};
+
+    assert!(matches!(Topic::parse("usage-scan"), Ok(Topic::UsageScan)));
+    let folder = crate::routes::fixture::TempDir::new("stream-mux-usage-scan");
+    let dir = folder.path().to_owned();
+    let config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
+    let core = Arc::new(Core::open(config).unwrap());
+    let hub = Arc::new(Hub::with_patience(Duration::from_secs(1)));
+    let (id, mut rx, _lease) = hub.open("alice").unwrap();
+    let tx = hub.sender(&id, "alice").unwrap();
+    start(
+        core,
+        hub,
+        id,
+        tx,
+        "usage-scan".into(),
+        Topic::UsageScan,
+        0,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let first = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.topic, "usage-scan");
+    assert_eq!(first.seq, None);
+    match first.body {
+        Body::Event(value) => {
+            assert_eq!(value["running"], false);
+            assert_eq!(value["engines"].as_array().unwrap().len(), 6);
+        }
+        _ => panic!("expected a progress event"),
+    }
+}

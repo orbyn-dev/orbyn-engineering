@@ -50,6 +50,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use futures_util::{Stream, stream};
 use orbyn_contracts::{EngineScanProgress, UsageScanProgress};
 #[cfg(test)]
 use serde_json::Value;
@@ -148,6 +149,8 @@ pub struct UsageCenter {
     /// second; this lock is never held while scanning, so the progress read can take it.
     inflight: Arc<Mutex<Option<ScanFlight>>>,
     progress: Arc<[EngineProgress; 6]>,
+    /// Bumped whenever any progress counter changes or a scan starts or ends.
+    progress_changes: Arc<tokio::sync::watch::Sender<u64>>,
     #[cfg(test)]
     scans_started: std::sync::atomic::AtomicU32,
     #[cfg(test)]
@@ -175,12 +178,17 @@ impl UsageCenter {
                 id
             }
         };
+        let progress_changes = Arc::new(tokio::sync::watch::channel(0u64).0);
+        let progress: Arc<[EngineProgress; 6]> = Arc::new(std::array::from_fn(|_| {
+            EngineProgress::notifying(progress_changes.clone())
+        }));
         Ok(Self {
             host_id,
             data_dir: data_dir.to_path_buf(),
             cache: Arc::default(),
             inflight: Arc::default(),
-            progress: Arc::default(),
+            progress,
+            progress_changes,
             #[cfg(test)]
             scans_started: AtomicU32::new(0),
             #[cfg(test)]
@@ -244,6 +252,29 @@ impl UsageCenter {
         }
     }
 
+    /// The scan progress now, then a fresh value whenever it changes. Equal answers are skipped, so a
+    /// stream frame is one a viewer can act on, and a scan start or end is always announced.
+    pub fn scan_progress_stream(self: &Arc<Self>) -> impl Stream<Item = UsageScanProgress> + use<> {
+        stream::unfold(
+            (
+                Arc::clone(self),
+                self.progress_changes.subscribe(),
+                None::<UsageScanProgress>,
+            ),
+            |(center, mut changes, last)| async move {
+                loop {
+                    let next = center.scan_progress();
+                    if last.as_ref() != Some(&next) {
+                        return Some((next.clone(), (center, changes, Some(next))));
+                    }
+                    if changes.changed().await.is_err() {
+                        return None;
+                    }
+                }
+            },
+        )
+    }
+
     /// The scan a read waits for: the one already running, or a new one. A scan runs on its own
     /// task, so a read that gives up does not stop the others waiting on it.
     async fn scans(&self) -> Result<Scans> {
@@ -279,6 +310,7 @@ impl UsageCenter {
                 let data_dir = self.data_dir.clone();
                 let progress = self.progress.clone();
                 let inflight = self.inflight.clone();
+                let progress_changes = self.progress_changes.clone();
                 #[cfg(test)]
                 let hold = self.scan_hold.clone();
                 tokio::spawn(async move {
@@ -316,6 +348,7 @@ impl UsageCenter {
                     *inflight
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                    progress_changes.send_modify(|version| *version = version.wrapping_add(1));
                     let _ = sender.send(Some(scanned));
                 });
                 flight
