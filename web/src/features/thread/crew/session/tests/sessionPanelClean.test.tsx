@@ -91,7 +91,75 @@ afterEach(() => {
 
 const panel = () => render(<SessionPanel thread={thread()} goal={null} />);
 
-describe("SessionPanel worker disclosure", () => {
+describe("SessionPanel clean Solo and disclosure", () => {
+  it("renders a calm Solo session: inline plan steps with Edit, changed files and one collapsed Details", async () => {
+    const soloView = {
+      thread_id: "lead",
+      project_id: "p1",
+      generated_at: ago(0),
+      environment: { project_name: "Atlas", trusted: true, branch: "main" },
+      workers: [],
+      shared_tasks: [],
+      background_jobs: [],
+      notices: [],
+      questions: [],
+      deliverables: [],
+      stats: { turns: null, steps_completed: null, cache_hit_percent: null, tokens_per_second: null, effective_model: null, effective_effort: null, measured_zero: false, unknown: true },
+    } as unknown as ThreadSessionView;
+    const plan = {
+      revision: 1,
+      plan: {
+        id: "plan-1",
+        title: "Remember notifications",
+        markdown: "Plan notes",
+        constraints: "",
+        steps: [
+          { id: "s1", title: "Read existing preferences in settings.ts", completed: true },
+          { id: "s2", title: "Keep explicit Off when team defaults sync", completed: false, status: "in_progress" },
+          { id: "s3", title: "Run notification preference tests", completed: false },
+        ],
+      },
+    };
+    const diff = [{ path: "src/settings.ts", status: "modified", additions: 12, deletions: 3, patch: "" }];
+    installFetch((url) => {
+      if (url === "/api/crew/threads/lead/session") return new Response(JSON.stringify(soloView), { status: 200 });
+      if (url === "/api/threads/lead/session-plan") return new Response(JSON.stringify(plan), { status: 200 });
+      if (url === "/api/threads/lead/diff") return new Response(JSON.stringify(diff), { status: 200 });
+      return null;
+    });
+    const user = userEvent.setup();
+    panel();
+    const planSection = await screen.findByRole("region", { name: "Plan" });
+    expect(planSection).toHaveTextContent("3 steps");
+    expect(within(planSection).getByText("Read existing preferences in settings.ts")).toBeInTheDocument();
+    expect(within(planSection).getByText("Keep explicit Off when team defaults sync")).toBeInTheDocument();
+    expect(within(planSection).getByText("Run notification preference tests")).toBeInTheDocument();
+    expect(within(planSection).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+
+    const filesSection = await screen.findByRole("region", { name: "Files" });
+    expect(within(filesSection).getByText("1 changed")).toBeInTheDocument();
+    expect(within(filesSection).getByText("src/settings.ts")).toBeInTheDocument();
+    expect(within(filesSection).getByText("Modified")).toBeInTheDocument();
+    expect(within(filesSection).getByText("Changed")).toBeInTheDocument();
+
+    const details = document.querySelector("details.crew-sp-details");
+    expect(details).not.toHaveAttribute("open");
+    expect(details?.querySelector("summary")).toHaveTextContent("Details");
+    expect(document.querySelectorAll("details.crew-sp-details")).toHaveLength(1);
+
+    // No Unknown stats wall and no empty Crew placeholders on a Solo thread.
+    expect(screen.queryByText("Session stats")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Session statistics" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Workers" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Shared tasks" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Deliverables" })).toBeNull();
+    expect(screen.queryByText("No workers")).toBeNull();
+    expect(screen.queryByText("No shared tasks")).toBeNull();
+
+    await user.click(within(planSection).getByRole("button", { name: "Edit" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
   it("keeps Continue reachable in a click-expanded worker disclosure without hover unmounting", async () => {
     const view = sampleView();
     view.workers = [worker({
@@ -129,5 +197,59 @@ describe("SessionPanel worker disclosure", () => {
     expect(within(workers).getByRole("note", { name: "Details for U2 · Builder" })).toBeInTheDocument();
     await user.click(within(detail).getByRole("button", { name: /Continue/ }));
     await waitFor(() => expect(requests.some((request) => request.method === "POST" && request.url === "/api/crew/threads/lead/bots/U2/messages")).toBe(true));
+  });
+
+  it("keeps a Team Session to Workers, Shared tasks and Deliverables with Delegated work only inside Details", async () => {
+    const teamView = {
+      ...sampleView(),
+      delegated_work: {
+        state: "work_remaining", at: ago(0),
+        running_workers: 1, waiting_workers: 0, open_tasks: 1, awaiting_verification: 0,
+        blocked_tasks: 0, ready_tasks: 0, running_jobs: 0, queued_direct_messages: 0,
+      },
+    } as ThreadSessionView;
+    installFetch((url) => (url === "/api/crew/threads/lead/session" ? new Response(JSON.stringify(teamView), { status: 200 }) : null));
+    panel();
+    await screen.findByRole("region", { name: "Workers" });
+    const topLevel = Array.from(document.querySelectorAll(".crew-sp-scroll > section")).map((el) => el.getAttribute("aria-label"));
+    expect(topLevel).toEqual(["Workers", "Shared tasks", "Deliverables"]);
+    const details = document.querySelector(".crew-sp-scroll > details.crew-sp-details");
+    expect(details).not.toHaveAttribute("open");
+    expect(details?.querySelector("summary")).toHaveTextContent("Details");
+    // G11 status stays available inside the collapsed Details, never as a fourth top-level section.
+    expect(details?.querySelector("[data-g11-session-status]")).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "Delegated work" })?.closest("details")).toBe(details);
+  });
+
+  it("keeps real jobs, questions, notices and recovery visible on a Solo thread", async () => {
+    const soloWithActivity = {
+      thread_id: "lead",
+      project_id: "p1",
+      generated_at: ago(0),
+      environment: { project_name: "Atlas", trusted: true, branch: "main", goal_state: "paused" },
+      workers: [],
+      shared_tasks: [],
+      background_jobs: [{
+        task_id: "j1", title: "npm test", kind: "shell", state: "running",
+        started_at: ago(2), elapsed_secs: 120 as unknown as bigint, stoppable: false,
+      }],
+      notices: [{ code: "stuck_quiet", tone: "warning", reason: "Quiet for a while.", bot_id: "U9" }],
+      questions: [{
+        id: "q-pending", thread_id: "lead", worker_thread_id: null, task_id: null, state: "pending",
+        asked_at: ago(2), decided_at: null, answer_option_labels: [],
+        prompts: [{ header: "Plan", question: "Include the migration note?", options: ["Yes", "No"], multi_select: false, allow_other: false, secret: false }],
+      }],
+      deliverables: [],
+    } as unknown as ThreadSessionView;
+    installFetch((url) => (url === "/api/crew/threads/lead/session" ? new Response(JSON.stringify(soloWithActivity), { status: 200 }) : null));
+    panel();
+    expect(await screen.findByRole("region", { name: "Background jobs" })).toHaveTextContent("npm test");
+    expect(screen.getByRole("region", { name: "Questions" })).toHaveTextContent("Include the migration note?");
+    expect(screen.getByRole("region", { name: "Monitoring notices" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Recovery" })).toHaveTextContent("The goal is paused");
+    expect(screen.queryByRole("region", { name: "Workers" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Shared tasks" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Deliverables" })).toBeNull();
+    expect(document.querySelectorAll(".crew-sp-scroll > details.crew-sp-details")).toHaveLength(1);
   });
 });

@@ -359,6 +359,13 @@ export function BotSessionPanel({
             ) : null}
           </div>
 
+          <WorkerStats
+            botName={bot.bot_name}
+            worker={worker}
+            fallbackContextPercent={contextPercent ?? bot.context_percent ?? null}
+            turns={transcript.turnCount}
+          />
+
           <BotHelpersSection subagents={resolvedSubagents} helpers={resolvedHelpers} />
         </div>
       ) : null}
@@ -434,14 +441,6 @@ export function BotSessionPanel({
           </section>
         </div>
       ) : null}
-
-      <WorkerStats
-        botName={bot.bot_name}
-        worker={worker}
-        fallbackContextPercent={contextPercent ?? bot.context_percent ?? null}
-        turns={transcript.turnCount}
-      />
-
       <div className="crew-direct-footer-actions">
         {transcript.lastAssistantText ? (
           <Button small tone="quiet" disabled={!canQuote} title={canQuote ? "Quote the latest reply in your Chief draft" : "Parent chat unavailable"} onClick={quoteToChief}>

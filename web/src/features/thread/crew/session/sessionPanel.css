@@ -93,6 +93,16 @@
   text-transform: uppercase;
   color: var(--color-textSoft);
 }
+.crew-session-panel .crew-sp-section-head {
+  align-items: center;
+  margin-bottom: 6px;
+}
+.crew-session-panel .crew-sp-section-head b {
+  font-size: 12px;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--color-text);
+}
 .crew-sp-count {
   color: var(--color-muted);
   font-size: 11px;
@@ -438,12 +448,14 @@
 .crew-sp-durable-detail { color: var(--color-muted); }
 .crew-sp-task-progress { margin: 4px 0; }
 
-.session-tech-details {
+.session-tech-details,
+.crew-sp-details {
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px solid var(--color-border);
 }
-.session-tech-details > summary {
+.session-tech-details > summary,
+.crew-sp-details > summary {
   cursor: pointer;
   padding: 4px 2px;
   font-size: 11.5px;
@@ -455,6 +467,61 @@
 }
 .session-tech-details > summary:hover { color: var(--color-textSoft); }
 .session-tech-details > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+.crew-sp-details > summary:hover { color: var(--color-textSoft); }
+.crew-sp-details > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+.crew-session-panel .crew-sp-details > summary {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--color-textSoft);
+}
+
+/* Simplified Session panel: Solo plan steps and changed files. */
+.crew-sp-edit {
+  margin-left: auto;
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.crew-sp-edit:hover { background: var(--color-rowHover); }
+.crew-sp-edit:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.crew-sp-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  min-width: 0;
+}
+.crew-sp-step > span:last-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.crew-sp-step-glyph { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; }
+.crew-sp-step-dot { display: block; width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; }
+.crew-sp-step-dot.done { background: var(--color-green); }
+.crew-sp-step-dot.ongoing { background: var(--color-blue); box-shadow: 0 0 0 3px var(--color-blueSoft); }
+.crew-sp-step-dot.idle { background: transparent; border: 1.5px solid var(--color-muted); }
+.crew-sp-step-dot.failed { background: var(--color-danger); }
+.crew-sp-files { display: flex; flex-direction: column; }
+.crew-sp-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  min-width: 0;
+  font-size: 12.5px;
+}
+.crew-sp-file-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.crew-sp-file-meta b { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crew-sp-file-meta small { display: block; font-size: 11.5px; color: var(--color-muted); }
+.crew-sp-pill.muted { background: var(--color-chip); color: var(--color-muted); }
 @media (max-width: 560px) {
   .crew-sp-scroll { padding: 8px 8px 12px; }
   .crew-sp-row { grid-template-columns: auto minmax(0, 1fr); }

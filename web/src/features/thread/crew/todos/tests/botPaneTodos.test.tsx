@@ -129,7 +129,9 @@ describe("BotSessionPanel execution view", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(10);
     expect(within(list).getAllByRole("listitem")[0]).toHaveTextContent("Read the dialog code and keyboard fixture");
 
-    // Worker-session statistics: context occupancy and cumulative usage from the worker week only.
+    // Worker-session statistics live in Details, not in a second footer block.
+    expect(screen.queryByText("Context occupancy 51%")).toBeNull();
+    await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
     await waitFor(() => expect(screen.getByText("Context occupancy 51%")).toBeInTheDocument());
     expect(screen.getByText("Cumulative 5,800,000 tokens")).toBeInTheDocument();
     expect(screen.getByText(/Steps, cache hit, tok\/s: Unknown/)).toBeInTheDocument();
@@ -210,13 +212,15 @@ describe("BotSessionPanel execution view", () => {
     // The session-view worker plan wins over the transcript's ten-item plan activity.
     expect(await screen.findByRole("button", { name: /To-dos · 1 done · 1 pending/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /3 done · 1 active · 6 pending/ })).toBeNull();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Toggle session details" }));
     await waitFor(() => expect(screen.getByText("Attempt")).toBeInTheDocument());
     expect(screen.getByText("Verified for e421c7a")).toBeInTheDocument();
     expect(screen.getByText(/Elapsed 12 min · Steps, cache hit, tok\/s: Unknown/)).toBeInTheDocument();
     // The selected worker's session-view context record feeds the Explain Context tab (no raw event here).
     const explain = screen.getByRole("button", { name: /Explain execution/ });
     expect(explain).toHaveTextContent("Context · 2 sources");
-    await userEvent.setup().click(explain);
+    await user.click(explain);
     const contextPanel = screen.getByRole("tabpanel", { name: "Context" });
     expect(within(contextPanel).getByText("worker-notes.md")).toBeInTheDocument();
     expect(within(contextPanel).getByText(/640 bytes/)).toBeInTheDocument();
