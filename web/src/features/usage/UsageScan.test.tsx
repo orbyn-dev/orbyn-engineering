@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
+import { resetStreamHub, withoutSharedStream } from "../../api/streamHub";
 import type { UsageReport, UsageScanProgress } from "../../api/types";
 import { MOTION } from "../../lib/motion";
 import { UsagePage } from "./UsagePage";
@@ -29,12 +30,13 @@ const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
 const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(USAGE_SCAN_POLL_MS); });
 
 beforeEach(() => {
+  withoutSharedStream();
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.restoreAllMocks();
   vi.spyOn(api, "usage").mockResolvedValue(report(101));
   vi.spyOn(api, "usageScan").mockResolvedValue(progress(0, 0, false));
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); resetStreamHub(); });
 
 it("usage-env-scanning, usage-scan: asks how far the scan is only while a refresh is pending, and says files done of files total", async () => {
   const refresh = deferred<UsageReport>();
