@@ -2653,6 +2653,16 @@ and re-checks the original gates. `invoke_with` adds per-request cancellation an
 `Registry::shutdown` is a `draining -> stopped` barrier draining in-flight calls before disposing
 ready plugins outside locks. Adding a first-party
 capability is documented in [kernel-plugins.md](kernel-plugins.md).
+
+Only the two pilot reads are compiled into the shipped registry (`crew.briefing.read.v1` and
+`thread.plan.read.v1`); the 17 default-off experimental read queries, the bool-only
+integration adapter registry and the unused ProviderAdapter usage helpers were retired in the
+consolidation (#3808), and the plugin catalog no longer projects kernel plugin ids or client
+views. All `ORBYN_KERNEL_*` startup selectors
+are read through `orbynd` `config_env.rs` into `CoreConfig`, including `ORBYN_KERNEL_CONTEXT`,
+`ORBYN_KERNEL_DRIVERS` and `ORBYN_KERNEL_PROVIDERS`; a wildcard read selection with legacy
+context keeps the wildcard. `Core::shutdown` also shuts down the engine driver-factory and
+provider-adapter registries.
 On the web side, Settings sections resolve through one compiled table and sidebar, palette
 and composer contributions always render through the contribution host; the duplicate legacy
 fallback maps and surface mode switches were retired.

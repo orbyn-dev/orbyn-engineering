@@ -7,10 +7,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::app::Core;
-use crate::plugins::kernel::{
-    IntegrationRegistry, KernelError, KernelIntegrationSelector, ReadQuery, Registry,
-    RegistryBuilder,
-};
+use crate::plugins::kernel::{KernelError, ReadQuery, Registry, RegistryBuilder};
 
 pub(crate) const CONTEXT_ASSEMBLE_KEY: &str = "context.assemble.v1";
 
@@ -23,13 +20,8 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
     }
     build_with(|builder| {
         crate::crew::briefing::kernel::register_kernel(builder)?;
-        crate::conversation::plan_kernel::register_kernel(builder)?;
-        Ok(())
+        crate::conversation::plan_kernel::register_kernel(builder)
     })
-}
-
-pub(super) fn build_integrations(kernel_integrations: &[String]) -> IntegrationRegistry {
-    IntegrationRegistry::new(KernelIntegrationSelector::from_keys(kernel_integrations))
 }
 
 /// Registers the compiled pilot plugins through `register` and builds the registry. A defect in
@@ -93,19 +85,6 @@ impl Core {
         }
     }
 
-    /// Whether the compiled Kernel integration adapter `key` is active (registered, selected,
-    /// not forced legacy, and not shut down).
-    #[allow(dead_code)]
-    pub(crate) fn kernel_integration_selected(&self, key: &str) -> bool {
-        self.integrations.is_active(key)
-    }
-
-    /// Compiled Kernel integration adapter registry.
-    #[allow(dead_code)]
-    pub(crate) fn integration_registry(&self) -> &IntegrationRegistry {
-        &self.integrations
-    }
-
     /// Invokes registered read `Q`; surfaces refusals and falls back to `original` once-logged.
     pub(crate) fn invoke_or_original<'a, Q: ReadQuery>(
         &'a self,
@@ -142,7 +121,7 @@ mod tests {
             "crew.briefing.read.v1".to_owned(),
             "thread.plan.read.v1".to_owned(),
         ]);
-        assert!(registry.plugins().len() >= 2);
+        assert_eq!(registry.plugins().len(), 2);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible

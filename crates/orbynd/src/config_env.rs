@@ -186,31 +186,8 @@ pub(crate) fn parse_kernel_providers(raw: Option<&str>) -> KernelProviderSelecto
     }
 }
 
-/// Pure Kernel integration-selector parser (`ORBYN_KERNEL_INTEGRATIONS`). Unset, empty, or
-/// `legacy`/`0`/`false`/`off` returns an empty list (never auto-enables anything);
-/// `registered`/`1`/`true`/`on`/`*` selects all (`["*"]`); a comma-separated list selects
-/// trimmed, lowercased integration adapter keys.
-pub(crate) fn parse_kernel_integrations(raw: Option<&str>) -> Vec<String> {
-    let Some(trimmed) = raw.map(str::trim) else {
-        return Vec::new();
-    };
-    match trimmed.to_ascii_lowercase().as_str() {
-        "" | "legacy" | "0" | "false" | "off" => Vec::new(),
-        "registered" | "1" | "true" | "on" | "*" => vec!["*".to_owned()],
-        _ => trimmed
-            .split(',')
-            .map(|key| key.trim().to_ascii_lowercase())
-            .filter(|key| !key.is_empty())
-            .collect(),
-    }
-}
-
-/// Reads the trusted local Kernel integration selector from `ORBYN_KERNEL_INTEGRATIONS`.
-pub(crate) fn kernel_integrations_from_env() -> Vec<String> {
-    parse_kernel_integrations(std::env::var("ORBYN_KERNEL_INTEGRATIONS").ok().as_deref())
-}
-
-/// Applies parsed Kernel read, context, driver and provider selector values to `CoreConfig`.
+/// Applies parsed Kernel selector values to `CoreConfig`; every `ORBYN_KERNEL_*` variable is
+/// read and routed here.
 pub(crate) fn apply_kernel_values(
     config: &mut orbyn_core::CoreConfig,
     reads: Option<&str>,
@@ -226,8 +203,7 @@ pub(crate) fn apply_kernel_values(
     config.engines.kernel_providers = parse_kernel_providers(providers);
 }
 
-/// Applies trusted local Kernel read, context, driver, provider and integration selectors to
-/// `CoreConfig`.
+/// Applies trusted local Kernel read, context, driver and provider selectors to `CoreConfig`.
 pub(crate) fn apply_kernel_env(config: &mut orbyn_core::CoreConfig) {
     let reads = std::env::var("ORBYN_KERNEL_READS").ok();
     let context = std::env::var("ORBYN_KERNEL_CONTEXT").ok();
@@ -240,14 +216,13 @@ pub(crate) fn apply_kernel_env(config: &mut orbyn_core::CoreConfig) {
         drivers.as_deref(),
         providers.as_deref(),
     );
-    config.kernel_integrations = kernel_integrations_from_env();
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_kernel_values, parse_kernel_context, parse_kernel_drivers, parse_kernel_integrations,
-        parse_kernel_providers, parse_kernel_reads,
+        apply_kernel_values, parse_kernel_context, parse_kernel_drivers, parse_kernel_providers,
+        parse_kernel_reads,
     };
     use orbyn_core::CoreConfig;
     use orbyn_core::agents::KernelProviderSelector;
@@ -347,21 +322,6 @@ mod tests {
         let only = parse_kernel_providers(Some(" Codex , claude, codex "));
         let want = KernelProviderSelector::Only(vec!["codex".into(), "claude".into()]);
         assert_eq!(only, want);
-    }
-
-    #[test]
-    fn kernel_integration_selector_defaults_legacy_and_normalizes_keys() {
-        assert_eq!(parse_kernel_integrations(None), Vec::<String>::new());
-        for raw in ["", "   ", "legacy", " LEGACY ", "off", "OFF", "0", "false"] {
-            assert_eq!(parse_kernel_integrations(Some(raw)), Vec::<String>::new());
-        }
-        for raw in ["registered", "1", "true", "on", "*", " * "] {
-            assert_eq!(parse_kernel_integrations(Some(raw)), vec!["*".to_owned()]);
-        }
-        assert_eq!(
-            parse_kernel_integrations(Some(" Browser.Adapter.V1 ,  VOICE.ADAPTER.V1 , ")),
-            vec!["browser.adapter.v1", "voice.adapter.v1"]
-        );
     }
 
     #[test]
