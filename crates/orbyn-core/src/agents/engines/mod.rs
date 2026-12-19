@@ -41,6 +41,7 @@ use crate::agents::driver::{ModelCatalog, UpdatePlan};
 use crate::error::{CoreError, Result};
 use crate::host::terminal::TerminalManager;
 use crate::store::Store;
+use catalog::is_builtin_engine;
 use catalog_cache::CatalogCache;
 use known::known_engine;
 use manifest::TestedManifest;
@@ -70,11 +71,6 @@ pub struct EngineConfig {
     pub engine_host: Option<crate::agents::driver::host::HostConfig>,
     /// Where Option B per-instance Cursor browser auth files live (`<data_dir>/cursor-auth`).
     pub cursor_auth_dir: Option<PathBuf>,
-    /// The bundled DeepSeek Harness runtime folder this package ships, from
-    /// `ORBYN_DEEPSEEK_RUNTIME` (`deepseek` in the app resources). `None` means this
-    /// build ships no runtime, so DeepSeek is not offered at all; `Some` always uses
-    /// that folder and never PATH.
-    pub deepseek_runtime: Option<PathBuf>,
     /// Trusted local selector for compiled Kernel driver factories (`ORBYN_KERNEL_DRIVERS`).
     /// Defaults to `Legacy`, which keeps every legacy driver path unchanged.
     pub kernel_drivers: factory::KernelDriverSelector,
@@ -96,9 +92,6 @@ impl Default for EngineConfig {
             approval_timeout: crate::app::DEFAULT_APPROVAL_TIMEOUT,
             engine_host: None,
             cursor_auth_dir: None,
-            deepseek_runtime: std::env::var_os("ORBYN_DEEPSEEK_RUNTIME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from),
             kernel_drivers: factory::KernelDriverSelector::from_env(),
             kernel_providers: crate::agents::providers::adapter::KernelProviderSelector::from_env(),
         }
@@ -374,13 +367,13 @@ impl EngineManager {
         id: &str,
     ) -> crate::error::Result<Option<orbyn_contracts::CustomEngine>> {
         let hosted = lock(&self.drivers).iter().any(|d| d.descriptor().id == id);
-        if matches!(id, "claude" | "codex" | "deepseek") || hosted {
+        if is_builtin_engine(id) || hosted {
             return Ok(None);
         }
         let rows = self.store.list_custom_engines()?;
         Ok(rows
             .into_iter()
-            .find(|e| e.id == id && !known::is_bundled(&e.id)))
+            .find(|e| e.id == id && !is_builtin_engine(&e.id)))
     }
 
     pub(in crate::agents::engines) fn resolve_custom_driver(
@@ -465,17 +458,6 @@ impl EngineManager {
             }
         }
         Ok(drivers)
-    }
-
-    pub(in crate::agents::engines) fn deepseek_bundled(
-        &self,
-    ) -> crate::agents::deepseek::runtime::Bundled {
-        let cache = self.config.cache_dir.as_deref();
-        let data = cache.and_then(std::path::Path::parent);
-        crate::agents::deepseek::runtime::resolve(self.config.deepseek_runtime.as_deref(), data)
-            .unwrap_or_else(|| crate::agents::deepseek::runtime::Bundled::Unavailable {
-                problem: "This Orbyn build does not include the DeepSeek runtime. Install a release build of Orbyn to use DeepSeek.".to_owned(),
-            })
     }
 
     /// The Cursor engine-host pool, when the Cursor host is active.

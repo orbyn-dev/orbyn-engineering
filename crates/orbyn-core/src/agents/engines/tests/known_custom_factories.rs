@@ -23,7 +23,6 @@ fn mgr(dir: &TempDir, sel: &str, hosted: bool) -> EngineManager {
     });
     let cfg = EngineConfig {
         lookup_latest: false,
-        deepseek_runtime: None,
         engine_host,
         kernel_drivers: parse_kernel_drivers(Some(sel)),
         ..Default::default()
@@ -65,7 +64,7 @@ async fn remaining_known_and_custom_factories_parity_guardrails_and_rollback() {
     save_pref(&reg, EXECUTABLE_OVERRIDES, ds_ov);
     let (ds, ds_all) = (reg.driver("deepseek").unwrap(), reg.all_drivers().unwrap());
     assert!(ds.check_launch_available().is_err());
-    assert!(!ds_all.iter().any(|d| d.descriptor().id == "deepseek"));
+    assert!(ds_all.iter().any(|d| d.descriptor().id == "deepseek"));
     let oc = r#"[{"id":"oc-r","driver":"opencode","server_url":"https://opencode.example"}]"#;
     save_pref(&off, "provider_instances", oc.into());
     let oc_err = off.driver("oc-r");
@@ -118,4 +117,22 @@ async fn remaining_known_and_custom_factories_parity_guardrails_and_rollback() {
         let is_c = |e| matches!(e, EngineEvent::Finished(EngineOutcome::Cancelled));
         assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(is_c));
     }
+}
+
+#[test]
+fn a_dsh_on_path_is_discovered_as_deepseek() {
+    let dir = TempDir::new();
+    let dsh = dir
+        .path()
+        .join(if cfg!(windows) { "dsh.exe" } else { "dsh" });
+    std::fs::copy(std::env::current_exe().unwrap(), &dsh).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dsh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let search = std::env::join_paths([dir.path()]).unwrap();
+    let deepseek = known_engine("deepseek").unwrap();
+    assert!(deepseek.found_in(&search));
+    assert_eq!(deepseek.program_in(&search), "dsh");
 }

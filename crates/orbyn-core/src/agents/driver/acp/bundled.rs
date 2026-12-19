@@ -110,6 +110,7 @@ fn has_dsh_home_credentials(dsh_home: &Path) -> bool {
 impl AcpDriver {
     /// Uses the bundled runtime state instead of resolving the engine target. The
     /// bundled runtime is the only program this driver may start for DeepSeek.
+    #[allow(dead_code)]
     pub(crate) fn with_bundled(mut self, state: Bundled) -> Self {
         self.bundled = Some(state);
         self
