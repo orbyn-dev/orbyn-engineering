@@ -99,6 +99,9 @@ jobs:
       # The parity counter's own tests: scripts/ is Rust scope, so this runs whenever the counter changes.
       - if: env.RUST == 'true'
         run: python3 scripts/test_count_parity.py
+      # Counterexamples security gate unit tests (scripts/ is Rust scope).
+      - if: env.RUST == 'true'
+        run: python3 -m unittest discover -s scripts/counterexamples -p 'test_*.py'
       - if: env.RUST == 'true' || env.WEB == 'true' || env.ENGINE_HOST == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
