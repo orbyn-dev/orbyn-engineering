@@ -281,8 +281,10 @@ pair is relevant, no comparison is created.
   card shows `needs replay`; decide later and dismiss remain available and still record no
   rule. Repeating an identical answer is harmless; a conflicting or second final answer is
   refused. The checkout revision is re-read inside the answer transaction as well as before it, so
-  a commit landing between the read and the answer write is refused. A service restart marks an
-  interrupted running comparison `inconclusive`.
+  a commit landing between the read and the answer write is refused. A Person can cancel a live
+  comparison through `POST .../comparisons/{comparison}/cancel`; it marks the comparison
+  `inconclusive` (never a pass or a question), signals the runner tree and a late result cannot
+  overwrite it. A service restart marks an interrupted running comparison `inconclusive`.
 - **Inline experience.** In a Chief thread the question is a persisted
   `crew.counterexample_comparison` event with a plain fallback message, hydrated from the Local
   comparison read. The paired card plays both recorded fixes on one timeline with a text
@@ -378,7 +380,9 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   thread's message, an untrusted project or extra/unknown fields are refused. It never accepts
   the scenario, starts a run, records a finding or writes policy; the person's correction text is
   never copied into the scenario. Core validation rejects a correction source that is not a
-  person message on every creation path.
+  person message on every creation path. The calibration fixture is not in the draft tool's
+  allowlisted spec and is refused explicitly; it remains Person-route creatable for demos and
+  tests, and a comparison on it is refused before execution.
 - **Repair dispatch (`crew_counterexample_dispatch`).** A lead/Chief Crew tool that routes the
   Person-assigned repair owner through the existing `crew_delegate` path as exactly one Crew bot
   task and records that task id in `assignment.taskId`. It refuses an unassigned finding, a
@@ -386,7 +390,7 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   dispatched assignment, a finding bound to another conversation and any worker call. It never
   assigns an owner, verifies, decides, merges or changes policy: the Person `assign`/`verify`
   routes remain authoritative. A second owner cannot be assigned while a dispatched task is
-  linked.
+  linked. A calibration-scenario finding is refused by `crew_counterexample_dispatch`.
 - **Escalation.** After two failed verifications the finding becomes `escalated` and stops
   dispatching; a third verification is refused. If `assignment.taskId` names a Crew task row,
   the core calls `crew_needs_person` on it, so the existing Needs you inbox lists the repair as

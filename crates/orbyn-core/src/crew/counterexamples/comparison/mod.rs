@@ -18,8 +18,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    ComparisonStart, ComparisonState, CounterexampleComparison, CounterexampleComparisonView,
-    CounterexampleScenario, FindingState, RunnerIdentity, ScenarioStatus,
+    ComparisonClassification, ComparisonStart, ComparisonState, CounterexampleComparison,
+    CounterexampleComparisonView, CounterexampleFixture, CounterexampleScenario, FindingState,
+    RunnerIdentity, ScenarioStatus,
 };
 use orbyn_crew::counterexamples::{
     Budget as EngineBudget, CandidateChange, MAX_PAIR_SELECTIONS, ScenarioSpec as EngineSpec,
@@ -140,6 +141,11 @@ impl Core {
         if scenario.status != ScenarioStatus::Active {
             return Err(CoreError::Invalid(
                 "Accept the draft before comparing fixes.".into(),
+            ));
+        }
+        if scenario.spec.fixture == CounterexampleFixture::ReviewsSwitchIdentityFixture {
+            return Err(CoreError::Invalid(
+                "The calibration fixture is test scaffolding and cannot be compared across variants.".into(),
             ));
         }
         let candidates = support::clean_candidates(self, &body.candidates)?;
@@ -333,7 +339,11 @@ impl Core {
             created_at: created.clone(),
             updated_at: created,
         };
-        self.store.counterexample_insert_comparison(&record)?;
+        let cancel = self.crew.counterexamples.register_cancel(&record.id);
+        if let Err(error) = self.store.counterexample_insert_comparison(&record) {
+            self.crew.counterexamples.finish_cancel(&record.id);
+            return Err(error);
+        }
         let plan = ComparisonPlan {
             scenario,
             spec,
@@ -348,11 +358,59 @@ impl Core {
         let admitted = record.clone();
         let core = self.clone();
         tokio::spawn(async move {
-            if let Err(error) = core.comparison_finish(record, plan).await {
+            if let Err(error) = core.comparison_finish(record, plan, cancel).await {
                 tracing::warn!(%error, "a Counterexamples comparison could not finish");
             }
         });
         Ok(self.comparison_view(admitted).await)
+    }
+
+    /// Cancels one live comparison and signals its runner process tree. The comparison becomes
+    /// inconclusive, never a pass or a question, and a late result cannot overwrite it.
+    pub async fn crew_counterexample_cancel_comparison(
+        &self,
+        project: &str,
+        id: &str,
+    ) -> Result<CounterexampleComparisonView> {
+        self.counterexample_access(project)?;
+        let record = self.store.counterexample_comparison(project, id)?;
+        let record = match record.state {
+            ComparisonState::Running => {
+                let cancelled = self.store.counterexample_transition_comparison(
+                    project,
+                    id,
+                    "comparison.cancel",
+                    |row| {
+                        if row.state == ComparisonState::Running {
+                            row.state = ComparisonState::Inconclusive;
+                            row.error = Some("The comparison was cancelled.".into());
+                            row.classification = Some(ComparisonClassification::Inconclusive);
+                            row.classification_reason =
+                                Some("The comparison was cancelled.".into());
+                        }
+                        Ok(())
+                    },
+                )?;
+                self.crew.counterexamples.cancel(id);
+                if cancelled.error.as_deref() != Some("The comparison was cancelled.") {
+                    return Err(CoreError::Invalid(
+                        "The comparison already finished.".into(),
+                    ));
+                }
+                cancelled
+            }
+            ComparisonState::Inconclusive
+                if record.error.as_deref() == Some("The comparison was cancelled.") =>
+            {
+                record
+            }
+            _ => {
+                return Err(CoreError::Invalid(
+                    "The comparison already finished.".into(),
+                ));
+            }
+        };
+        Ok(self.comparison_view(record).await)
     }
 
     /// Reads one comparison with its current freshness and what the person may do now.

@@ -10,8 +10,8 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    CounterexampleFinding, CrewBotConfig, CrewError, ErrorCode, FindingState,
-    ProjectCrewProfileState, ScenarioDraft, ScenarioSpec, Thread, ThreadMessage,
+    CounterexampleFinding, CounterexampleFixture, CrewBotConfig, CrewError, ErrorCode,
+    FindingState, ProjectCrewProfileState, ScenarioDraft, ScenarioSpec, Thread, ThreadMessage,
 };
 use serde_json::{Value, json};
 
@@ -61,11 +61,7 @@ fn draft_spec() -> Value {
                     "properties": {
                         "fixture": {
                             "type": "string",
-                            "enum": [
-                                "reviewsSwitchIdentity",
-                                "issuesSwitchIdentity",
-                                "reviewsSwitchIdentityFixture",
-                            ],
+                            "enum": ["reviewsSwitchIdentity", "issuesSwitchIdentity"],
                         },
                         "items": {
                             "type": "array",
@@ -269,6 +265,11 @@ impl Core {
         // The contract types are closed: unknown fields, fixtures, rules, steps and caches fail here.
         let spec: ScenarioSpec = serde_json::from_value(spec_value.clone())
             .map_err(|error| invalid(format!("spec: {error}")))?;
+        if spec.fixture == CounterexampleFixture::ReviewsSwitchIdentityFixture {
+            return Err(invalid(
+                "spec.fixture: the calibration fixture is test scaffolding and cannot be drafted by the Chief.",
+            ));
+        }
         let message =
             self.correction_message(&thread.id, &binding.scope.run_id, explicit.as_deref())?;
         let draft = ScenarioDraft {
@@ -327,6 +328,22 @@ impl Core {
             .store
             .counterexample_finding(&thread.project_id, finding_id)
             .map_err(|error| invalid(error.public_message()))?;
+        let calibration = self
+            .store
+            .counterexample_scenario(
+                &thread.project_id,
+                &finding.scenario_id,
+                Some(finding.scenario_version),
+            )
+            .is_ok_and(|scenario| {
+                scenario.spec.fixture == CounterexampleFixture::ReviewsSwitchIdentityFixture
+            });
+        if calibration {
+            return Err(CrewError::new(
+                ErrorCode::InvalidObject,
+                "The calibration fixture is test scaffolding; a person repairs or retires it outside Chief dispatch.",
+            ));
+        }
         if finding.thread_id.as_deref() != Some(thread.id.as_str()) {
             return Err(invalid(
                 "This finding is not bound to this conversation; dispatch it from its Chief thread.",
