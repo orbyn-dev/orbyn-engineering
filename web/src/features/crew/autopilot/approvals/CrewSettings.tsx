@@ -1,18 +1,16 @@
 import { useRoute } from "../../../../product/state/route";
-import { LiveBacktest } from "../../backtest/live/LiveBacktest";
 import { LiveCapacity } from "../../capacity/live/LiveCapacity";
 import { LiveEscapeSettings } from "../../escape/live/LiveEscapeSettings";
 import { LiveEscapes } from "../../escape/live/LiveEscapes";
 import { AutonomyAreas } from "./AutonomyAreas";
 import { AutonomyThresholds } from "./AutonomyThresholds";
-import { LiveOracle } from "../../oracle/live/LiveOracle";
 import { LiveLessons } from "../../lessons/LiveLessons";
 import { LessonAddPage } from "../../lessons/LessonAddPage";
 import { LessonCardPage } from "../../lessons/LessonCardPage";
 import { SkillProposalPage } from "../../lessons/proposals/SkillProposalPage";
 import { CrewSettingsPage } from "../../settings/CrewSettingsPage";
 
-/** Settings › Crew: main Crew settings page, plus its dedicated sub-pages (Autopilot by area, thresholds, capacity, coverage, escapes, oracle, backtest and lessons). */
+/** Settings › Crew: main Crew settings page, plus its live sub-pages (Autopilot by area, thresholds, capacity, coverage, escapes and lessons). */
 export function CrewSettingsSection() {
   const route = useRoute();
   const page = route.name === "settings" ? route.crewPage : undefined;
@@ -41,16 +39,6 @@ export function CrewSettingsSection() {
         <LiveEscapeSettings />
       ) : page === "escape" ? (
         <LiveEscapes view="detail" id={id} />
-      ) : page === "oracle" ? (
-        <LiveOracle view="settings" initial={repo} />
-      ) : page === "oracle-report" ? (
-        <LiveOracle view="report" initial={repo} />
-      ) : page === "backtest" ? (
-        <LiveBacktest view="page" />
-      ) : page === "estimate" ? (
-        <LiveBacktest view="estimate" />
-      ) : page === "report" ? (
-        <LiveBacktest view="report" id={id} />
       ) : page === "lessons" ? (
         <LiveLessons view="list" initial={repo} />
       ) : page === "lesson" ? (
