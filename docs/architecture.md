@@ -2603,8 +2603,10 @@ an agent. Pending approval and quiet hours stop traversal before descendants.
 A person registers a watcher without asserting a verified revision. After a stored
 checks gate the verifier matches the project, brief paths and check IDs. A clean
 checkout at the same nonzero commit before and after checks is required. Failure
-of a bound check can trigger a bounded repair proposal. Recovery requires every
-bound check to pass and links back to the stored evidence.
+of a bound check can trigger a bounded repair proposal. The watcher toggle has one atomic batch
+route (`POST /api/crew/projects/:id/maintenance/watcher`) so pausing every watcher
+cannot race per-feature writes. Recovery requires every bound check to pass and links back
+to the stored evidence.
 
 Return Briefing keeps its original end-to-end method (`crew_return_briefing_original`)
 as the independent fallback and adds a registered Kernel read beside it. The original
@@ -5411,7 +5413,9 @@ inconclusive or unconfirmed outcomes, and supplies `Measurements` to the in-proc
 `orbyn://counterexample/comparison/<id>@<digest>`). Exactly two measured candidates are supported;
 import is atomic, leaves the run proposed on any failure, writes no candidate rows on refusal and
 never merges or moves candidate branches. No HTTP route or model tool exposes the binding, gate
-receipts or import. The existing Reality Compare card renders the imported matrix.
+receipts or import. The existing Reality Compare card renders the imported matrix. Unmeasured
+optional offline/accessibility gates stay absent (`None`, shown `N/A` or `Unknown`) instead of
+being recorded as false.
 
 The measured pair must declare two canonical Git checkout roots before any gate starts.
 The first merge on the combined first-parent chain must have exactly A and B as its ordered
@@ -5435,7 +5439,8 @@ database created by an unmerged feature build with the old ledger must stay unto
 until it has a supported migration path. Version 133 requires both the Reality schema
 at 130 and the Counterexamples schema at 132. Migration 150 rebuilds the decision version and
 evidence tables to add the dedicated `counterexample_comparison` source and check kinds while
-copying every existing row.
+copying every existing row. Migration 151 (`crew_reality_optional_gates.sql`)
+adds optional gate measurement flags.
 
 In a trusted project the Chief/Crew planning context (`crew_turn_context`) also carries a bounded
 `<crew-counterexample trust="data">` section with the latest active scenarios and unresolved
@@ -7160,7 +7165,7 @@ every method, path and which routes need a credential.
 | `GET /api/crew/projects/:id/workflows`, `DELETE /api/crew/projects/:id/workflows/:workflow_id` | Crew Reusable Workflows (migration 140, `sql/crew_planning/crew_workflows.sql`; read `Local`, delete `Person` + `local_only`, Preview). Project-scoped plan templates saved from a goal plan through `crew_delegate(action="save_workflow")` and started through `crew_delegate(action="plan", workflow_id, objective?)`; same plan rules and secret scan, 20/project, unique names, `404` unknown/other-project, no silent HTTP save or run. |
 | `GET /api/crew/projects/:id/briefing`, `POST /api/crew/projects/:id/routines`, `DELETE /api/crew/projects/:id/routines/:routine_id` | Crew Return Briefing & Connected Conditional Routines (migration 131, `sql/crew_routines_and_maintenance.sql`; read `Local`, writes `Person` + `local_only`, Preview). Return Briefing is a pure SQLite aggregation with **0 LLM calls** across decisions, continuity checkpoints, always-on observations, feature health, and paused routine receipts. The original method remains the end-to-end fallback; the registered `crew.briefing.read.v1` query (`BriefingReader` + inline `load_snapshot` + pure `read::aggregate`) is selected by default (the compiled default names both pilot reads; `ORBYN_KERNEL_READS=legacy` restores the original) and falls back on internal, unavailable or cancelled/shutdown failures, never on a refusal. The Activity card renders `ProjectReturnBriefing` directly (the static frontend contribution map was retired). Conditional routines reject cycles statically via DFS (`makes_loop`), cap runtime hops at `MAX_CHAIN_HOPS = 4`, deduplicate by `(routine_id, source_revision)` over a 7-day receipt window, honour UTC quiet hours, and pause (`paused_for_approval`) before any mutating step without human approval. |
 | `GET /api/crew/projects/:id/maintenance`, `POST /api/crew/projects/:id/maintenance/features`, `POST /api/crew/projects/:id/maintenance/features/:feature_id/watcher` | Autonomous Engineering Maintenance & Continuous Verification (migration 131, `sql/crew_routines_and_maintenance.sql`; read `Local`, writes `Person` + `local_only`, Preview). Tracks feature health `Verified -> AtRisk -> Invalidated -> Restored`, selectively marking only affected watched features `AtRisk`, never treating model confidence as proof (passing revalidation requires `evidence_uri`), capping repair proposals at `max_repair_attempts = 2` per revision with mandatory independent review, and preserving all health state and evidence when a watcher is disabled. |
-| `GET, POST /api/crew/projects/:id/reality`, `POST /api/crew/projects/:id/reality/:run_id/{evaluate,cancel}` | Parallel Reality Testing (migration 130, `sql/crew_reality.sql`; read `Local`, writes `Person` + `local_only`, Preview). The HTTP evaluation route rejects client metrics. Only the in-process `Core::import_reality_measurements` adapter may atomically compare a complete batch against frozen project, base, fixture, branch, tree, isolation, budget and independent gate receipts. The Counterexamples producer supplies trusted records (migration 133 binding, independent gate receipts and the Core-only MeasurementSource); no route can supply a score. `store::crew_reality::evaluate::compare_candidates` leaves ties and unranked trade-offs for a person. Cancellation preserves branches. |
+| `GET, POST /api/crew/projects/:id/reality`, `POST /api/crew/projects/:id/reality/:run_id/{evaluate,cancel}` | Parallel Reality Testing (migrations 130 and 151, `sql/crew_reality.sql`, `sql/crew_reality_optional_gates.sql`; read `Local`, writes `Person` + `local_only`, Preview). The HTTP evaluation route rejects client metrics. Only the in-process `Core::import_reality_measurements` adapter may atomically compare a complete batch against frozen project, base, fixture, branch, tree, isolation, budget and independent gate receipts. The Counterexamples producer supplies trusted records (migration 133 binding, independent gate receipts and the Core-only MeasurementSource); no route can supply a score. Unmeasured optional offline/accessibility gates persist as absent and render `N/A`/`Unknown` rather than red `Fail`. `store::crew_reality::evaluate::compare_candidates` leaves ties and unranked trade-offs for a person. Cancellation preserves branches. |
 | `GET /api/ide/status`, `POST /api/ide/{mode,open,handoff}` | `Local`. In-memory ADE ↔ IDE mode status, surface/dock switching, file-open coordination and code/diagnostic handoff (`#3335`, `host::ide`). |
 | `GET /api/plugins`, `PUT /api/plugins/:id` | Unified Plugins Hub overview (`Local`) and per-plugin enable/disable & config write (`Person`). |
 | `GET, PUT /api/computer/config`, `GET /api/computer/permissions`, `GET, PUT /api/computer/grants`, `DELETE /api/computer/grants/:app_id`, `GET /api/computer/history` | Computer Use `(Beta)` config, permission status, per-app consent grants, and action history (reads `Local`, writes/deletes `Person`). |

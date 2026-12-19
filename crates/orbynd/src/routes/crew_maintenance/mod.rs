@@ -26,6 +26,10 @@ pub fn writes() -> Router<AppState> {
             "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher",
             post(set_watcher),
         )
+        .route(
+            "/api/crew/projects/{id}/maintenance/watcher",
+            post(set_all_watchers),
+        )
 }
 
 async fn state(
@@ -54,4 +58,16 @@ async fn set_watcher(
         &feature_id,
         req.enabled,
     )?))
+}
+
+async fn set_all_watchers(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    ApiJson(req): ApiJson<wire::SetFeatureWatcherRequest>,
+) -> ApiResult<Json<wire::CrewMaintenanceState>> {
+    Ok(Json(
+        state
+            .core
+            .set_all_feature_watchers_enabled(&project, req.enabled)?,
+    ))
 }

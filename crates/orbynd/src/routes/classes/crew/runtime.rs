@@ -177,4 +177,9 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher",
         "Crew Maintenance: person key, local only, Preview, enable or disable a feature watcher while preserving evidence",
     ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/watcher",
+        "Crew Maintenance: person key, local only, Preview, pause or resume every feature watcher atomically",
+    ),
 ];

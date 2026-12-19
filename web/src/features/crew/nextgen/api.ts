@@ -182,6 +182,13 @@ export function setFeatureWatcher(
   return request<CrewFeatureHealth>("POST", `${projectBase(projectId)}/maintenance/features/${id}/watcher`, body);
 }
 
+export function setAllFeatureWatchers(
+  projectId: string,
+  body: SetFeatureWatcherRequest,
+): Promise<CrewMaintenanceState> {
+  return request<CrewMaintenanceState>("POST", `${projectBase(projectId)}/maintenance/watcher`, body);
+}
+
 export function crewNextGenApi(projectId: string) {
   validatePathSegment(projectId);
   return {
@@ -214,5 +221,6 @@ export function crewNextGenApi(projectId: string) {
     registerFeatureHealth: (body: RegisterFeatureHealthRequest) => registerFeatureHealth(projectId, body),
     setFeatureWatcher: (featureId: string, body: SetFeatureWatcherRequest) =>
       setFeatureWatcher(projectId, featureId, body),
+    setAllFeatureWatchers: (body: SetFeatureWatcherRequest) => setAllFeatureWatchers(projectId, body),
   };
 }

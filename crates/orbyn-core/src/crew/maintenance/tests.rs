@@ -292,3 +292,73 @@ fn register_feature_health_rejects_verified_without_evidence_uri() {
         Err(CoreError::Invalid(_))
     ));
 }
+
+#[test]
+fn batch_watcher_toggle_preserves_health_state_and_evidence() {
+    let (core, dir) = open_core();
+    let project_id = trusted_project(&core, &dir);
+    let register = |key: &str, paths: &[&str]| {
+        core.register_feature_health(
+            &project_id,
+            RegisterFeatureHealthRequest {
+                feature_key: key.into(),
+                title: key.into(),
+                bound_decision_ids: vec![],
+                bound_check_ids: vec![],
+                bound_paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+                bound_design_frames: vec![],
+                verified_revision: Some("rev-1".into()),
+                watcher_enabled: Some(true),
+                evidence_uri: Some("artifact://one".into()),
+            },
+        )
+        .unwrap()
+    };
+    let first = register("sem", &["src/auth/session.rs"]);
+    let second = register("design", &["src/theme.ts"]);
+
+    let paused = core
+        .set_all_feature_watchers_enabled(&project_id, false)
+        .unwrap();
+    assert!(
+        paused
+            .features
+            .iter()
+            .all(|feature| !feature.watcher_enabled)
+    );
+    assert!(
+        paused
+            .features
+            .iter()
+            .all(|feature| feature.health_state == FeatureHealthState::Verified)
+    );
+    assert!(
+        paused
+            .features
+            .iter()
+            .all(|feature| feature.evidence_uri.as_deref() == Some("artifact://one"))
+    );
+    let resumed = core
+        .set_all_feature_watchers_enabled(&project_id, true)
+        .unwrap();
+    assert!(
+        resumed
+            .features
+            .iter()
+            .all(|feature| feature.watcher_enabled)
+    );
+    assert_eq!(
+        core.store
+            .get_crew_feature_health(&project_id, &first.id)
+            .unwrap()
+            .health_state,
+        FeatureHealthState::Verified
+    );
+    assert_eq!(
+        core.store
+            .get_crew_feature_health(&project_id, &second.id)
+            .unwrap()
+            .health_state,
+        FeatureHealthState::Verified
+    );
+}

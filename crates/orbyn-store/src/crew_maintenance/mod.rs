@@ -9,6 +9,8 @@ use serde_json::json;
 use super::{AuditRecord, Store, ensure_live, insert_audit, project_row};
 use crate::error::{CoreError, Result};
 
+mod batch;
+
 const MAX_FEATURES_PER_PROJECT: usize = 500;
 
 /// Parameters for registering or updating a tracked feature's health record.
@@ -170,27 +172,31 @@ fn fetch_feature_by_key(
     }
 }
 
+fn list_features_in_conn(conn: &Connection, project_id: &str) -> Result<Vec<CrewFeatureHealth>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, feature_key, title, health_state,
+                bound_decision_ids_json, bound_check_ids_json,
+                bound_paths_json, bound_design_frames_json,
+                verified_revision, last_checked_at, repair_attempts_for_rev,
+                watcher_enabled, evidence_uri, created_at, updated_at
+         FROM crew_feature_health
+         WHERE project_id = ?1
+         ORDER BY updated_at DESC, id DESC
+         LIMIT ?2",
+    )?;
+    let mut rows = stmt.query(params![project_id, MAX_FEATURES_PER_PROJECT as i64])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push(feature_from_row(row)?);
+    }
+    Ok(out)
+}
+
 impl Store {
     pub fn list_crew_feature_health(&self, project_id: &str) -> Result<Vec<CrewFeatureHealth>> {
         let conn = self.reader();
         check_trusted_conn(&conn, project_id)?;
-        let mut stmt = conn.prepare(
-            "SELECT id, project_id, feature_key, title, health_state,
-                    bound_decision_ids_json, bound_check_ids_json,
-                    bound_paths_json, bound_design_frames_json,
-                    verified_revision, last_checked_at, repair_attempts_for_rev,
-                    watcher_enabled, evidence_uri, created_at, updated_at
-             FROM crew_feature_health
-             WHERE project_id = ?1
-             ORDER BY updated_at DESC, id DESC
-             LIMIT ?2",
-        )?;
-        let mut rows = stmt.query(params![project_id, MAX_FEATURES_PER_PROJECT as i64])?;
-        let mut out = Vec::new();
-        while let Some(row) = rows.next()? {
-            out.push(feature_from_row(row)?);
-        }
-        Ok(out)
+        list_features_in_conn(&conn, project_id)
     }
 
     pub fn get_crew_feature_health(

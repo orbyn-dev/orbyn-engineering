@@ -1,8 +1,26 @@
 import { render, screen, within } from "@testing-library/react";
-import { expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import * as client from "../../../api/client";
+import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
 import type { CrewRealityRun } from "../../../generated/CrewRealityRun";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
-import { RealityCompareCard, ReturnBriefingCard, hasBriefingContent } from "./index";
+import {
+  FeatureHealthCard,
+  RealityCompareCard,
+  ReturnBriefingCard,
+  clearProviderHold,
+  crewNextGenApi,
+  getBriefing,
+  hasBriefingContent,
+  resumeCheckpoint,
+  revokeRoleGrant,
+  validatePathSegment,
+} from "./index";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const TS = "2026-12-14T06:00:00Z";
 const sampleBriefing: CrewReturnBriefing = {
@@ -21,6 +39,14 @@ const sampleRealityRun: CrewRealityRun = {
     status: "passed", functionalPassed: true, existingTestsPassed: true, latencyP95Ms: 42, memoryPeakMb: 148,
     migrationCompatible: true, offlineCompatible: true, accessibilityPassed: true, securityPassed: true, metrics: {}, createdAt: TS, updatedAt: TS,
   })),
+};
+
+const sampleMaintenance: CrewMaintenanceState = {
+  projectId: "p1",
+  features: [
+    { id: "feat-1", projectId: "p1", featureKey: "theme-persistence", title: "Workspace theme persistence", healthState: "verified", boundDecisionIds: ["dec-1"], boundCheckIds: ["chk-1"], boundPaths: ["src/theme.ts"], boundDesignFrames: [], repairAttemptsForRev: 0, watcherEnabled: true, createdAt: TS, updatedAt: TS },
+    { id: "feat-2", projectId: "p1", featureKey: "offline-recovery", title: "Offline restart recovery", healthState: "at_risk", boundDecisionIds: [], boundCheckIds: [], boundPaths: [], boundDesignFrames: [], repairAttemptsForRev: 0, watcherEnabled: false, createdAt: TS, updatedAt: TS },
+  ],
 };
 
   it("shows no paused banner for an enabled approval routine without a paused receipt", () => {
@@ -44,4 +70,64 @@ const sampleRealityRun: CrewRealityRun = {
     expect(within(table).getAllByText("Pass · 4/4")).toHaveLength(2);
     expect(within(table).getAllByText("N/A")).toHaveLength(4);
     expect(within(table).queryByText("Fail")).toBeNull();
+  });
+
+  it("batches the bulk watcher toggle into one request callback", async () => {
+    const user = userEvent.setup();
+    const onToggleAllWatchers = vi.fn();
+    const onToggleWatcher = vi.fn();
+    render(
+      <FeatureHealthCard
+        state={sampleMaintenance}
+        onToggleWatcher={onToggleWatcher}
+        onToggleAllWatchers={onToggleAllWatchers}
+      />,
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Pause watcher" }));
+    expect(onToggleAllWatchers).toHaveBeenCalledExactlyOnceWith(false);
+    expect(onToggleWatcher).not.toHaveBeenCalled();
+    const paused = screen.getByRole("status", { name: "Watcher paused" });
+    await user.click(within(paused).getByRole("button", { name: "Resume watcher" }));
+    expect(onToggleAllWatchers).toHaveBeenLastCalledWith(true);
+  });
+
+  it("validates API path segments strictly and calls typed endpoints", async () => {
+    for (const bad of ["", ".", "..", "a/b", "a\\b", "a..b", "foo%2fbar"]) {
+      expect(() => validatePathSegment(bad)).toThrow("Invalid Crew Next-Gen path segment.");
+      expect(() => getBriefing(bad)).toThrow("Invalid Crew Next-Gen path segment.");
+      expect(() => resumeCheckpoint("p1", bad)).toThrow("Invalid Crew Next-Gen path segment.");
+    }
+
+    const spy = vi.spyOn(client, "request").mockResolvedValue({} as never);
+    await clearProviderHold("proj-1", "hold-9");
+    expect(spy).toHaveBeenCalledWith("DELETE", "/api/crew/projects/proj-1/continuity/holds/hold-9");
+
+    await revokeRoleGrant("proj-1", "grant-4");
+    expect(spy).toHaveBeenCalledWith("DELETE", "/api/crew/projects/proj-1/workspaces/grants/grant-4");
+
+    const api = crewNextGenApi("proj-1");
+    await api.setFeatureWatcher("feat-2", { enabled: false });
+    expect(spy).toHaveBeenCalledWith(
+      "POST",
+      "/api/crew/projects/proj-1/maintenance/features/feat-2/watcher",
+      { enabled: false },
+    );
+    await api.setAllFeatureWatchers({ enabled: true });
+    expect(spy).toHaveBeenCalledWith(
+      "POST",
+      "/api/crew/projects/proj-1/maintenance/watcher",
+      { enabled: true },
+    );
+    await api.heartbeatWorkspaceControl("ws-1", { leaseId: "lease-1" });
+    expect(spy).toHaveBeenCalledWith(
+      "POST",
+      "/api/crew/projects/proj-1/workspaces/ws-1/takeover/heartbeat",
+      { leaseId: "lease-1" },
+    );
+    await api.createRoleGrant({ role: "qa", appId: "github", scope: "read", ttlSecs: 60n });
+    expect(spy).toHaveBeenCalledWith(
+      "POST",
+      "/api/crew/projects/proj-1/workspaces/grants",
+      { role: "qa", appId: "github", scope: "read", ttlSecs: 60 },
+    );
   });

@@ -167,6 +167,32 @@ async fn maintenance_http_trust_person_gate_and_watcher_toggle() {
     assert_eq!(toggled["watcherEnabled"], json!(false));
     assert!(toggled["verifiedRevision"].is_null());
     assert!(toggled["evidenceUri"].is_null());
+
+    // Bulk watcher toggle is one Person request and preserves health state.
+    let watcher_all_url = format!("{base}/watcher");
+    assert_eq!(
+        served
+            .call(
+                "POST",
+                &watcher_all_url,
+                false,
+                Some(json!({ "enabled": true }))
+            )
+            .await
+            .0,
+        403
+    );
+    let (status, all) = served
+        .call(
+            "POST",
+            &watcher_all_url,
+            true,
+            Some(json!({ "enabled": true })),
+        )
+        .await;
+    assert_eq!(status, 200, "{all}");
+    assert_eq!(all["features"][0]["watcherEnabled"], json!(true));
+    assert_eq!(all["features"][0]["healthState"], json!("at_risk"));
 }
 
 #[tokio::test]

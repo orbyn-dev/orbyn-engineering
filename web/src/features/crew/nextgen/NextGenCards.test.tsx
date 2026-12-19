@@ -17,12 +17,6 @@ import {
   RealityCompareCard,
   ReturnBriefingCard,
   WorkspacesCard,
-  clearProviderHold,
-  crewNextGenApi,
-  getBriefing,
-  resumeCheckpoint,
-  revokeRoleGrant,
-  validatePathSegment,
 } from "./index";
 import { WorkspacesRecord } from "./WorkspacesRecord";
 
@@ -313,40 +307,7 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     expect(onToggleWatcher).toHaveBeenCalledWith(sampleMaintenance.features[0], false);
   });
 
-  it("validates API path segments strictly and calls typed endpoints", async () => {
-    for (const bad of ["", ".", "..", "a/b", "a\\b", "a..b", "foo%2fbar"]) {
-      expect(() => validatePathSegment(bad)).toThrow("Invalid Crew Next-Gen path segment.");
-      expect(() => getBriefing(bad)).toThrow("Invalid Crew Next-Gen path segment.");
-      expect(() => resumeCheckpoint("p1", bad)).toThrow("Invalid Crew Next-Gen path segment.");
-    }
 
-    const spy = vi.spyOn(client, "request").mockResolvedValue({} as never);
-    await clearProviderHold("proj-1", "hold-9");
-    expect(spy).toHaveBeenCalledWith("DELETE", "/api/crew/projects/proj-1/continuity/holds/hold-9");
-
-    await revokeRoleGrant("proj-1", "grant-4");
-    expect(spy).toHaveBeenCalledWith("DELETE", "/api/crew/projects/proj-1/workspaces/grants/grant-4");
-
-    const api = crewNextGenApi("proj-1");
-    await api.setFeatureWatcher("feat-2", { enabled: false });
-    expect(spy).toHaveBeenCalledWith(
-      "POST",
-      "/api/crew/projects/proj-1/maintenance/features/feat-2/watcher",
-      { enabled: false },
-    );
-    await api.heartbeatWorkspaceControl("ws-1", { leaseId: "lease-1" });
-    expect(spy).toHaveBeenCalledWith(
-      "POST",
-      "/api/crew/projects/proj-1/workspaces/ws-1/takeover/heartbeat",
-      { leaseId: "lease-1" },
-    );
-    await api.createRoleGrant({ role: "qa", appId: "github", scope: "read", ttlSecs: 60n });
-    expect(spy).toHaveBeenCalledWith(
-      "POST",
-      "/api/crew/projects/proj-1/workspaces/grants",
-      { role: "qa", appId: "github", scope: "read", ttlSecs: 60 },
-    );
-  });
 });
 
 it("reads only the requested Activity record and hides it after project change", async () => {

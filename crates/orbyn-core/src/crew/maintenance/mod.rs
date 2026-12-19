@@ -387,4 +387,22 @@ impl Core {
         self.store
             .set_crew_feature_watcher_enabled(project_id, feature_id, enabled, "person", &ts)
     }
+
+    /// Enables or disables every feature watcher in the project atomically, preserving
+    /// all bound decisions, checks and evidence.
+    pub fn set_all_feature_watchers_enabled(
+        &self,
+        project_id: &str,
+        enabled: bool,
+    ) -> Result<CrewMaintenanceState> {
+        self.maintenance_access(project_id)?;
+        let ts = now();
+        let features = self
+            .store
+            .set_all_crew_feature_watchers_enabled(project_id, enabled, "person", &ts)?;
+        Ok(CrewMaintenanceState {
+            project_id: project_id.to_owned(),
+            features,
+        })
+    }
 }
