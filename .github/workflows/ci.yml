@@ -238,6 +238,19 @@ jobs:
           cargo test -p orbyn-contracts
           git add --intent-to-add web/src/generated
           git diff --exit-code --stat -- web/src/generated
+      # Release-profile optimization and debug-assertions-off coverage for the compiled Kernel:
+      # the normal nextest shards build the dev/test profile. `cargo test --release` still links
+      # the test harness with unwind, so this step does not exercise `panic = "abort"`; the
+      # desktop/release builds cover that profile. LTO/codegen overrides keep the step short.
+      - if: matrix.shard == 1
+        name: Release-profile Kernel tests
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: |
+          cargo test --release -p orbyn-core --lib plugins::kernel::tests
+          cargo test --release -p orbyn-core --lib crew::briefing
+          cargo test --release -p orbyn-core --lib app::kernel
 
   # Rust on Linux, lint half: clippy in its own job so it runs beside the tests, not inside
   # them. Same runner, scope and timeout as rust-linux-build, but its own cache key: a check build shares no artifacts with the test build, and one key would let whichever job finishes first on main save a cache the other cannot use. Not an aggregate name:
