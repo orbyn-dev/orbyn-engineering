@@ -8,6 +8,9 @@ import { readThreadFile } from "../api";
 import { EditorSurface } from "./EditorSurface";
 import { fileKey, isDirty, saveSession, useEditorSessions } from "./editorSessions";
 import { movedFromTab } from "../../../product/state/fileTabMoves";
+import { openCodeLocation } from "../../../product/state/navigation/codeNavigation";
+import { useWorkspace } from "../../../product/state/workspace";
+import { useUi } from "../../../product/state/ui";
 import { endingLabel, endingsOf, toLF } from "./editorModel";
 import { OpenedInFull } from "./LargeFile";
 
@@ -18,6 +21,7 @@ import { OpenedInFull } from "./LargeFile";
  */
 export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, repoName, locked = false, openedInFull = false, onReload }: { threadId: string; tabId: string; path: string; file: FileContent; line: number | null; cwd: string; /** Another repository of the thread whose worktree holds `path`: the read, the write and the line comments carry it. */ repoId?: string; /** That repository's name, so a line comment says where the file is. */ repoName?: string; /** The worktree is locked: the file reads, and nothing is saved. */ locked?: boolean; /** editor-large: the file is over the plain read's cap and was opened in full on request, so it says it may be slow and reads again in full. */ openedInFull?: boolean; onReload(fresh: FileContent): void }) {
   const key = fileKey(threadId, cwd, path, repoId);
+  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? "");
   // The file's permissions forbid writing (the service says so on the read), or its worktree is locked: it reads, nothing is saved.
   const frozen = locked || file.read_only === true;
   const session = useEditorSessions((state) => state.sessions[key]);
@@ -80,6 +84,17 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
   // editor-large: said once the file is open, under any trouble the editor has to report.
   const slow = openedInFull ? <OpenedInFull size={file.size} /> : null;
   if (frozen) {
+    const worktreePath = repoId === undefined
+      ? cwd
+      : repoName && cwd ? `${cwd.replace(/[\\/]+$/, "")}/${repoName}` : "";
+    const canOpenInCode = projectId !== "" && (repoId === undefined || worktreePath !== "");
+    const openInCode = (line: number, column: number) => {
+      void openCodeLocation({
+        project_id: projectId, path, line, column, switch_to_ide: true,
+        ...(worktreePath ? { worktreePath } : {}),
+        ...(repoId === undefined ? {} : { repoId }),
+      }).catch(() => useUi.getState().pushToast("Couldn’t open this checkout in Code."));
+    };
     return (
       <EditorSurface
         path={path}
@@ -87,15 +102,22 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
         text={file.content}
         reveal={line}
         standing="read-only"
+        {...(canOpenInCode ? { onOpenInCode: openInCode } : {})}
         banner={
-          locked ? (
-            <div className="x2banner" role="status">
-              <Lock size={14} aria-hidden />
-              <span>This worktree is locked. Files open read-only.</span>
-            </div>
-          ) : (
-            slow
-          )
+          <>
+            {locked ? (
+              <div className="x2banner" role="status">
+                <Lock size={14} aria-hidden />
+                <span>This worktree is locked. Files open read-only.</span>
+              </div>
+            ) : file.read_only === true ? (
+              <div className="x2banner" role="status">
+                <Lock size={14} aria-hidden />
+                <span>Read-only. This file cannot be written here.</span>
+              </div>
+            ) : null}
+            {slow}
+          </>
         }
       />
     );

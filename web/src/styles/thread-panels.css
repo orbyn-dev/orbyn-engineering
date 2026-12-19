@@ -438,8 +438,8 @@
   padding: 0 2px 0 8px;
 }
 .surface-tab .icon-btn {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   flex: none;
 }
 .surface-tab:not([data-selected]):hover,

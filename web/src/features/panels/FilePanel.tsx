@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { panelOverlays, useLayoutWidth } from "../../lib/useLayout";
 import { isFileTab, parseFileTab, useUi, type FileTabId } from "../../product/state/ui";
 import { Button, IconButton } from "../../ui/controls";
@@ -87,7 +87,8 @@ export function FilePanelAside({ files }: { files: FileTabId[] }) {
           onClick={closePanel}
         />
       ) : null}
-      <aside className="context" aria-label="Files" data-mode={mode} style={!sheet && !readingDrawer ? { width: width ?? PANEL_DEFAULT } : undefined}>
+      <aside className="context" aria-label="Files" data-mode={mode} data-moves={!sheet && !readingDrawer ? "true" : undefined}
+        style={!sheet && !readingDrawer ? { width: width ?? PANEL_DEFAULT, "--panel-request": `${width ?? PANEL_DEFAULT}px` } as CSSProperties : undefined}>
         {sheet || readingDrawer ? null : <PanelResizer />}
         {sheet ? (
           <header className="drawer-head">

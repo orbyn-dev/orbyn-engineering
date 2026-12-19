@@ -10,7 +10,7 @@ import type { ActivitySections } from "./activity/ActivityPanel";
 import { PanelBody } from "./PanelBody";
 import { EditorTitleExtras } from "./editor/EditorTitleExtras";
 import { SaveChangesDialog } from "./editor/SaveChangesDialog";
-import { isDirty, saveSession, sessionOfTab, useEditorSessions, type EditorSession } from "./editor/editorSessions";
+import { isDirty, isLocked, saveSession, sessionOfTab, useEditorSessions, type EditorSession } from "./editor/editorSessions";
 import { useFileTabMenu, withFileItems } from "./editor/useFileTabMenu";
 import { threadPathOf, useExplorer, useFileTabNames } from "../workspace";
 import { useWorkspace } from "../../product/state/workspace";
@@ -232,6 +232,8 @@ export function PanelHost({
     }
     return set;
   }, [dirtyKey]);
+  // Read-only previews say so once in their banner and offer Open in Code; drop the duplicate header filename and pill.
+  const lockedTab = useEditorSessions((state) => (tab !== null && isFileTab(tab) ? isLocked(state.locked, thread.id, tab) : false));
   // Closed file tabs leave the order, so this includes every file folded into More tabs too.
   const folders = useMemo(() => fileTabFolders(order, repoName), [order, repoName]);
   const tabMeta = useCallback((id: RightTab) => {
@@ -530,9 +532,9 @@ export function PanelHost({
       />
       {tab !== null && isFileTab(tab) ? (
         <div className="ctx-title">
-          <b title={tabMeta(tab).title}>{tabOf(tab, repoName).label}</b>
+          {lockedTab ? null : <b title={tabMeta(tab).title}>{tabOf(tab, repoName).label}</b>}
           {subtitle ? <span className="ctx-sub">{subtitle}</span> : null}
-          <EditorTitleExtras threadId={thread.id} tabId={tab} onSave={() => { const own = sessionOfTab(useEditorSessions.getState().sessions, thread.id, cwd, tab); return own ? saveSession(own.key) : undefined; }} />
+          {lockedTab ? null : <EditorTitleExtras threadId={thread.id} tabId={tab} onSave={() => { const own = sessionOfTab(useEditorSessions.getState().sessions, thread.id, cwd, tab); return own ? saveSession(own.key) : undefined; }} />}
         </div>
       ) : null}
       <Presence>{plusMenu ? <Menu x={plusMenu.x} y={plusMenu.y} label="Open a tab" items={launcher} onClose={() => setPlusMenu(null)} /> : null}</Presence>

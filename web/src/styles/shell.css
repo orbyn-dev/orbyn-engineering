@@ -61,6 +61,12 @@
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-lights]) {
   --bar-lead: calc(16px + var(--lights-w) + 4 * 28px + 3 * 2px + 12px);
 }
+.shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-focus]) {
+  --bar-lead: calc(16px + 4 * 28px + 3 * 2px + 12px + 100px);
+}
+.shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-focus][data-lights]) {
+  --bar-lead: calc(16px + var(--lights-w) + 4 * 28px + 3 * 2px + 12px + 100px);
+}
 .shell[data-nav="hidden"]:has(> .titlebar[data-bar="float"]) {
   grid-template-rows: minmax(0, 1fr);
 }
@@ -121,6 +127,28 @@
   color: var(--color-faint);
   opacity: 0.55;
   cursor: default;
+}
+.focus-exit {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-7);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-meta);
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.focus-exit:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
 }
 .titlebar-end {
   position: absolute;

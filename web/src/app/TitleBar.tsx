@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, PanelLeft } from "lucide-react";
+import { ChevronLeft, ChevronRight, Minimize2, PanelLeft, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import { inDesktopApp, onShellChange, readShellStatus } from "../api/shell";
@@ -123,6 +123,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   const controls = frame === "controls";
   const focusView = useFocusView();
   const toggleSidebar = useUi((state) => state.toggleSidebar);
+  const setPalette = useUi((state) => state.setPalette);
   const ledger = useUi((state) => state.workspaceLayout === "ledger");
   const waiting = useWaitingCount();
   const account = useSignedInAccount();
@@ -195,6 +196,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
       data-nav={(settings ? shown : shown && !useDrawer) ? "shown" : "hidden"}
       data-bar={row ? "row" : "float"}
       data-lights={lights || undefined}
+      data-focus={focusView.active || undefined}
       data-frame={controls ? "windows" : undefined}
     >
       <div ref={dragLayer} className="titlebar-drag" aria-hidden />
@@ -207,6 +209,23 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
             <PanelLeft size={16} aria-hidden />
           </button>
         </>
+      ) : null}
+      {!code && focusView.active ? (
+        <button type="button" className="focus-exit" onClick={() => {
+          focusView.leave();
+          requestAnimationFrame(() => {
+            if (document.activeElement !== document.body) return;
+            document.querySelector<HTMLElement>(".composer-field textarea")?.focus({ preventScroll: true });
+          });
+        }}>
+          <Minimize2 size={14} aria-hidden />
+          Exit Focus
+        </button>
+      ) : null}
+      {!code && (small || phone) ? (
+        <button type="button" className="tbi" aria-label="Search chats" title="Search chats" onClick={() => setPalette("root")}>
+          <Search size={16} aria-hidden />
+        </button>
       ) : null}
       {!code ? <>
       <button type="button" className="tbi" aria-label="Back" title={backTitle} aria-disabled={!trail.back} data-dim={!trail.back || undefined} onClick={() => trail.back && goBack()}>
