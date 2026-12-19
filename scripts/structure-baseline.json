@@ -219,7 +219,7 @@
     "crates/orbynd/tests/projects/media/project_icon_metadata.rs": 698,
     "crates/orbynd/tests/projects/media/project_image_http.rs": 616,
     "crates/orbynd/tests/projects/media/project_image_picker.rs": 609,
-    "crates/orbynd/tests/projects/repos/multi_repo.rs": 753,
+    "crates/orbynd/tests/projects/repos/multi_repo.rs": 751,
     "crates/orbynd/tests/scm/checkpoints.rs": 659,
     "crates/orbynd/tests/scm/scm.rs": 1326,
     "crates/orbynd/tests/scm/scm/pull_repo.rs": 603,

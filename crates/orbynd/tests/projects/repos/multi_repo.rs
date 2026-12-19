@@ -1,8 +1,6 @@
 //! A thread over two repositories through the real service: the Changes and Git reads name one repository, so a
 //! task folder is never handed to Git.
 
-mod watch_kernel;
-
 use std::path::{Path, PathBuf};
 
 use crate::support::{self, Options, Service, TempDir, run_git};
