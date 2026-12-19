@@ -107,6 +107,8 @@ Rules enforced by the builder at startup:
 
 - A descriptor may require at most 16 capabilities; requirements must be registered service capabilities,
   cannot cross scopes, cannot reference the plugin itself and cannot form a cycle (the error names the path).
+- A dependency chain is at most 64 plugins deep, counting the dependent down to its base; a deeper
+  chain is refused at build, which bounds recursive activation, disposal and availability walks.
 - Plugin ids and capability keys are unique; versions and ids are shape-checked; the host API is fixed.
 - Requirements are resolved when the requiring plugin activates; `ServiceAccess::required` resolves only the
   capabilities its descriptor declares, in the same scope and as a service. A factory receives the access only
@@ -119,9 +121,9 @@ Rules enforced by the builder at startup:
   implementation. Never make registration failure a startup crash. (Panic containment is unwind-only; the
   shipped release uses `panic = "abort"`.)
 
-Keep the dependency graph narrow and shallow. Deep chains recurse during activation and disposal, and
-availability checks walk dependencies without memoisation; prefer composition over chains longer than a few
-dozen links, and run the synthetic scale harness before adding hundreds of capabilities.
+Keep the dependency graph narrow and shallow. The depth cap bounds recursive activation, disposal and
+availability walks; availability checks still walk dependencies without memoisation, so run the synthetic
+scale harness before adding hundreds of capabilities.
 
 ## 4. Host gates, permissions and reader design
 
@@ -155,6 +157,8 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
   `Failed` outcome **only when the binary unwinds** (dev/test builds). The shipped release profile sets
   `panic = "abort"` (`Cargo.toml`), so a release panic in a factory, handler or `Drop` terminates the
   process: keep all three panic-free. A `Drop` panic is never caught; locks and waiters drop before `Drop`.
+  A test pins that a panicking `Drop` is not caught in unwinding builds and leaves the registry stopped
+  and idempotent.
 - `Registry::shutdown` is a `draining -> stopped` barrier: it wakes `Starting` waiters, drains in-flight
   calls, disposes ready plugins in reverse dependency order outside locks and blocks concurrent callers
   until disposal finishes (`Drop` repeats safely; re-entrant calls inside `invoke` mark closing without
@@ -183,8 +187,8 @@ follow `docs/match-kit.md` / `orbyn-designs` first.
   are not enabled implicitly.
 - `ORBYN_KERNEL_READS` at service start is a trusted local recovery control, not a user setting:
   `legacy`/`0`/`false`/`off`/blank clears the selection; `registered`/`1`/`true`/`on`/`*` selects every registered
-  read; a comma list selects exact keys; unset keeps the compiled default. Parsing is pure and unit-tested in
-  `crates/orbynd/src/config_env.rs`.
+  read; a comma list selects exact keys; mixing a keyword with keys is refused at startup; unset keeps the
+  compiled default. Parsing is pure and unit-tested in `crates/orbynd/src/config_env.rs`.
 - `ORBYN_KERNEL_CONTEXT` (`contributors`/`1`/`true`/`on` or `legacy`/`0`/`false`/`off`) overrides only
   turn-context assembly; with `ORBYN_KERNEL_READS=*` and legacy context the wildcard stays selected.
   `ORBYN_KERNEL_DRIVERS` and `ORBYN_KERNEL_PROVIDERS` use the same grammar and are parsed in the same
@@ -259,7 +263,7 @@ Before enabling a capability by default:
 - [ ] Release performance within the 5% p95 / memory-noise budget on the agreed journeys, with noise controls;
       regressions investigated, not hand-waved.
 - [ ] Selector/rollback rehearsal: compiled default, explicit legacy, previous-build rollback; no data restore.
-      Remember: keywords are recognized only as the whole value; a comma list is exact keys (do not mix).
+      Remember: keywords are recognized only as the whole value; mixing a keyword with keys is refused at startup.
 - [ ] Repository checks: `cargo fmt --all --check`, focused `cargo test`/`cargo clippy`, structure audit, rust arch,
       hygiene, `web` check/tests, `pr_scope.py`; independent reviewer before opening/marking ready.
 - [ ] Old host path retained; retirement issue filed if cleanup is deferred.
@@ -279,6 +283,7 @@ Before enabling a capability by default:
 - A query handler cannot call another query directly; reuse shared work through a declared service.
 - Registration is validated at startup and failures degrade to the original path; observations are bounded and
   redacted, and not yet exposed through a product diagnostic surface.
-- Deep dependency chains and very wide graphs are bounded by recursion/linear scans in the current
-  implementation; see the scalability evidence before adding chains beyond dozens of links.
+- Dependency chains are capped at 64 plugins at build (bounding recursive activation, disposal and
+  diagnostics); availability scans remain linear in graph size, so check the scalability evidence before
+  very wide graphs.
 - No new route, schema, user setting, generated contract or design frame is introduced by a Kernel migration.
