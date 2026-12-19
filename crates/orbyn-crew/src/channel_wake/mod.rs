@@ -165,6 +165,7 @@ pub struct WakeTransition {
     pub changed: bool,
 }
 
+mod counters;
 mod persist;
 mod prompt;
 
@@ -182,6 +183,9 @@ pub struct ChannelWakeCoordinator {
     task_to_batch: HashMap<(String, String), String>,
     /// Consecutive auto-wake turns per parent thread (reset on every human message).
     consecutive_wakes: HashMap<String, u32>,
+    /// Consecutive goal follow-up auto-wakes (CI rechecks and idle-goal reminders), kept apart
+    /// from settled-batch wakes and reset on every human message.
+    goal_wakes: HashMap<String, u32>,
 }
 
 impl ChannelWakeCoordinator {
@@ -214,6 +218,11 @@ impl ChannelWakeCoordinator {
         for (thread_id, count) in state.consecutive_wakes {
             if count > 0 {
                 coord.consecutive_wakes.insert(thread_id, count);
+            }
+        }
+        for (thread_id, count) in state.goal_wakes {
+            if count > 0 {
+                coord.goal_wakes.insert(thread_id, count);
             }
         }
         coord
@@ -270,9 +279,16 @@ impl ChannelWakeCoordinator {
             .filter(|(_, count)| **count > 0)
             .map(|(k, v)| (k.clone(), *v))
             .collect();
+        let goal_wakes = self
+            .goal_wakes
+            .iter()
+            .filter(|(_, count)| **count > 0)
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
         PersistedWakeState {
             batches,
             consecutive_wakes,
+            goal_wakes,
         }
     }
 
@@ -429,12 +445,6 @@ impl ChannelWakeCoordinator {
         ready
     }
 
-    /// Resets the consecutive auto-wake counter when a human sends a new message on the thread.
-    /// Returns true if a non-zero counter was cleared.
-    pub fn on_human_message(&mut self, parent_thread_id: &str) -> bool {
-        self.consecutive_wakes.remove(parent_thread_id).is_some()
-    }
-
     /// Removes a pre-registered task if dispatch fails before enqueueing.
     pub fn unregister_task(&mut self, parent_thread_id: &str, task_id: &str) {
         let Some(batch_run_id) = self
@@ -472,18 +482,6 @@ impl ChannelWakeCoordinator {
         });
     }
 
-    /// Discards all pending batches for `parent_thread_id` (used on manual cancel / force-stop / stop_all).
-    /// Returns true if any batch or pending task entry was removed.
-    pub fn clear_thread(&mut self, parent_thread_id: &str) -> bool {
-        let before_batches = self.batches.len();
-        let before_tasks = self.task_to_batch.len();
-        self.batches
-            .retain(|(thread_id, _), _| thread_id != parent_thread_id);
-        self.task_to_batch
-            .retain(|(thread_id, _), _| thread_id != parent_thread_id);
-        self.batches.len() != before_batches || self.task_to_batch.len() != before_tasks
-    }
-
     /// Release only results that unlock new work. The remaining siblings keep their
     /// original task registrations. A snapshot after this transition contains just the
     /// undelivered results, so restoring the batch cannot repeat this wake.
@@ -501,7 +499,7 @@ impl ChannelWakeCoordinator {
                 (key.0 == thread && batch.can_release(task, goal)).then(|| key.clone())
             })
         })?;
-        if !self.reserve_goal_wake(thread, cap) {
+        if !self.reserve_batch_wake(thread, cap) {
             return None;
         }
         let batch = self.batches.get_mut(&key)?;
@@ -519,36 +517,6 @@ impl ChannelWakeCoordinator {
         })
     }
 
-    /// An idle lead follow-up consumes the same project allowance as a settled batch.
-    /// Read-only Order 4 F1 check: is one more automatic wake within the ceiling for this
-    /// thread? Never mutates the counter. A skip must not consume or refund budget.
-    pub fn can_reserve_goal_wake(&self, thread: &str, max: u32) -> bool {
-        self.consecutive_wakes.get(thread).copied().unwrap_or(0) < max
-    }
-
-    pub fn reserve_goal_wake(&mut self, thread: &str, max: u32) -> bool {
-        let count = self.consecutive_wakes.entry(thread.to_owned()).or_default();
-        if *count >= max {
-            return false;
-        }
-        *count += 1;
-        true
-    }
-
-    pub fn has_pending_batches(&self, parent_thread_id: &str) -> bool {
-        self.batches
-            .keys()
-            .any(|(thread_id, _)| thread_id == parent_thread_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn consecutive_wakes_for(&self, parent_thread_id: &str) -> u32 {
-        self.consecutive_wakes
-            .get(parent_thread_id)
-            .copied()
-            .unwrap_or(0)
-    }
-
     fn try_flush(
         &mut self,
         parent_thread_id: &str,
@@ -563,26 +531,30 @@ impl ChannelWakeCoordinator {
         if !ready {
             return None;
         }
-        let batch = self.batches.remove(&key)?;
-        if batch.parent_cancelled_or_failed || batch.outcomes.is_empty() {
-            return None;
-        }
-        if batch.outcomes.iter().all(|o| o.status == "Stopped") {
-            return None;
-        }
         let limit = if max_consecutive_wakes == 0 {
             DEFAULT_MAX_CONSECUTIVE_WAKES
         } else {
             max_consecutive_wakes
         };
-        let wakes = self
+        if self
             .consecutive_wakes
-            .entry(parent_thread_id.to_owned())
-            .or_insert(0);
-        if *wakes >= limit {
+            .get(parent_thread_id)
+            .copied()
+            .unwrap_or(0)
+            >= limit
+        {
             return None;
         }
-        *wakes += 1;
+        let batch = self.batches.get(&key)?;
+        if batch.parent_cancelled_or_failed || batch.outcomes.is_empty() {
+            self.batches.remove(&key);
+            return None;
+        }
+        let batch = self.batches.remove(&key)?;
+        *self
+            .consecutive_wakes
+            .entry(parent_thread_id.to_owned())
+            .or_insert(0) += 1;
         let prompt = format_wake_prompt(&batch.batch_run_id, &batch.outcomes);
         Some(ReadyWake {
             prompt,

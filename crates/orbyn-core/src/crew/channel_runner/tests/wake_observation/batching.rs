@@ -151,7 +151,7 @@ async fn simultaneous_completions_produce_one_candidate_and_one_wake() {
 }
 
 #[tokio::test]
-async fn all_stopped_is_no_candidate_and_mixed_stop_done_is_observed_changed() {
+async fn all_stopped_wakes_as_a_candidate_and_mixed_stop_done_is_observed_changed() {
     let dir = TempDir::new();
     let starts = Arc::new(AtomicUsize::new(0));
     let core = core_with_driver(
@@ -169,9 +169,14 @@ async fn all_stopped_is_no_candidate_and_mixed_stop_done_is_observed_changed() {
             .on_parent_run_ended(&parent, "batch-stop", RunState::Completed, 20);
     }
     core.record_cos_wake_outcome(&parent, &project_id, outcome("task-stop", "Stopped"));
+    wait_for_wake_runs(&core, &starts, 1, &parent).await;
     let after_all_stopped = core.wake_observation_snapshot(&project_id);
-    assert_eq!(after_all_stopped.counters.automatic_candidates, 0);
-    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    assert_eq!(after_all_stopped.counters.automatic_candidates, 1);
+    assert_eq!(after_all_stopped.records.len(), 1);
+    assert_eq!(after_all_stopped.records[0].edge, "batch_settlement");
+    assert_eq!(after_all_stopped.records[0].outcomes.stopped, 1);
+    assert_eq!(after_all_stopped.records[0].outcomes.total, 1);
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
 
     {
         let mut reg = core.crew.channel_runs.lock().unwrap();
@@ -183,15 +188,15 @@ async fn all_stopped_is_no_candidate_and_mixed_stop_done_is_observed_changed() {
             .on_parent_run_ended(&parent, "batch-mixed", RunState::Completed, 20);
     }
     core.record_cos_wake_outcome(&parent, &project_id, outcome("task-s", "Stopped"));
-    assert_eq!(core.wake_observation_snapshot(&project_id).records.len(), 0);
+    assert_eq!(core.wake_observation_snapshot(&project_id).records.len(), 1);
     core.record_cos_wake_outcome(&parent, &project_id, outcome("task-d", "Done"));
-    wait_for_wake_runs(&core, &starts, 1, &parent).await;
+    wait_for_wake_runs(&core, &starts, 2, &parent).await;
     let snapshot = core.wake_observation_snapshot(&project_id);
-    assert_eq!(snapshot.records.len(), 1);
-    assert_eq!(snapshot.records[0].edge, "batch_settlement");
-    assert_eq!(snapshot.records[0].outcomes.stopped, 1);
-    assert_eq!(snapshot.records[0].outcomes.done, 1);
-    assert_eq!(snapshot.records[0].outcomes.total, 2);
+    assert_eq!(snapshot.records.len(), 2);
+    assert_eq!(snapshot.records[1].edge, "batch_settlement");
+    assert_eq!(snapshot.records[1].outcomes.stopped, 1);
+    assert_eq!(snapshot.records[1].outcomes.done, 1);
+    assert_eq!(snapshot.records[1].outcomes.total, 2);
     core.runs.shutdown().await;
 }
 

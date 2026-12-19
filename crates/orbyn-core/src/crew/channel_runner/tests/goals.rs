@@ -262,10 +262,11 @@ fn goal_input_requires_exactly_the_person_fields() {
 }
 
 #[test]
-fn idle_recovery_draws_from_the_real_wake_budget() {
+fn idle_recovery_uses_goal_wakes_not_the_batch_wake_budget() {
     use crate::crew::channel_wake::{BotWakeOutcome, ChannelWakeCoordinator};
     let mut wake = ChannelWakeCoordinator::default();
     assert!(wake.reserve_goal_wake("thread", 1));
+    assert!(!wake.reserve_goal_wake("thread", 1));
     wake.register_delegation("thread", "lead", "work");
     wake.on_parent_run_ended("thread", "lead", RunState::Completed, 1);
     let transition = wake.on_bot_settled(
@@ -281,8 +282,10 @@ fn idle_recovery_draws_from_the_real_wake_budget() {
         },
         1,
     );
-    assert!(transition.ready.is_none());
-    assert!(!wake.reserve_goal_wake("thread", 1));
+    assert!(
+        transition.ready.is_some(),
+        "settled workers have their own wake allowance"
+    );
     assert!(wake.on_human_message("thread"));
     assert!(wake.reserve_goal_wake("thread", 1));
 }
