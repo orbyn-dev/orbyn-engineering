@@ -280,8 +280,13 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
-        "/api/crew/projects/{id}/reality/{run_id}/evaluate",
-        "core crew_reality_project: Preview, person transport, trusted project, rejects caller-supplied measurements without mutation; local only",
+        "/api/crew/projects/{id}/reality/{run_id}/bind",
+        "core crew_counterexample_bind_reality: Preview, person transport, trusted project, binds settled Counterexamples comparison to proposed Reality run, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/import",
+        "core import_counterexample_measurements: Preview, person transport, trusted project, verifies independent gates if provided and imports bound comparison measurements without accepting caller scores; local only",
     ),
     (
         "POST",

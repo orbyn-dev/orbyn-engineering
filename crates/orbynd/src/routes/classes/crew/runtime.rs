@@ -144,8 +144,13 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
-        "/api/crew/projects/{id}/reality/{run_id}/evaluate",
-        "Crew Reality: person key, local only, Preview, record a candidate evaluation and deterministically compare candidates",
+        "/api/crew/projects/{id}/reality/{run_id}/bind",
+        "Crew Reality: person key, local only, Preview, bind a settled Counterexamples comparison to a proposed reality run",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/import",
+        "Crew Reality: person key, local only, Preview, verify independent gates and import bound comparison measurements",
     ),
     (
         "POST",

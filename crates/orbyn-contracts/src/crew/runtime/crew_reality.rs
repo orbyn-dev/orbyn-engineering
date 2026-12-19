@@ -228,3 +228,110 @@ pub struct CrewRealityProject {
     pub runs: Vec<CrewRealityRun>,
 }
 }
+
+wire! {
+/// One explicit entry of the one-to-one comparison-candidate to Reality-candidate map.
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RealityCandidateMap {
+    pub comparison_candidate_id: String,
+    pub reality_candidate_id: String,
+}
+}
+
+wire! {
+/// Binds a settled Counterexamples comparison to a proposed Reality run.
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BindRealityComparisonRequest {
+    pub comparison_id: String,
+    pub candidate_map: Vec<RealityCandidateMap>,
+}
+}
+
+wire! {
+/// One independent gate command a person configured for the verifier. Never a shell.
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GateCommand {
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cwd: Option<String>,
+    pub timeout_secs: u64,
+}
+}
+
+wire! {
+/// Optional numeric metric command for independent gates.
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GateMetricsCommand {
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cwd: Option<String>,
+    pub timeout_secs: u64,
+}
+}
+
+wire! {
+/// Person-configured independent gate commands, run at each bound candidate's exact commit/tree.
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GateProfile {
+    pub unmetered: bool,
+    pub tests: GateCommand,
+    pub migration: GateCommand,
+    pub security: GateCommand,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub offline: Option<GateCommand>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub accessibility: Option<GateCommand>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub metrics: Option<GateMetricsCommand>,
+}
+}
+
+wire! {
+/// Imports a bound comparison's trusted measurements into a Reality run. An optional
+/// person-configured gate profile runs the independent verifier before preparation.
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportRealityMeasurementsRequest {
+    pub comparison_id: String,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gate_profile: Option<GateProfile>,
+}
+}
+
+wire_enum! {
+/// Where a comparison-to-Reality binding stands: bound or ready for import.
+pub enum RealityBindingState {
+    Bound,
+    Ready,
+}
+}
+
+wire! {
+/// The bounded binding summary a Person screen reads; raw receipts stay Core-owned.
+#[serde(rename_all = "camelCase")]
+pub struct RealityBindingSummary {
+    pub comparison_id: String,
+    pub reality_run_id: String,
+    pub state: RealityBindingState,
+    pub binding_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub evidence_digest: Option<String>,
+    pub updated_at: String,
+}
+}

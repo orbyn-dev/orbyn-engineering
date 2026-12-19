@@ -6,7 +6,10 @@ use std::time::Duration;
 use orbyn_contracts::RealityEvaluationCriteria;
 use orbyn_store::{GateReceipt, gate_receipt_digest};
 
-use super::{GATE_VERIFIER, GateCommand, GateProfile, parse_metrics, passed, run_command};
+use super::{
+    GATE_VERIFIER, GateCommand, GateProfile, GateProfileValidation, parse_metrics, passed,
+    run_command,
+};
 use crate::app::Core;
 use crate::crew::reality::measured::IndependentGates;
 use crate::error::{CoreError, Result};
