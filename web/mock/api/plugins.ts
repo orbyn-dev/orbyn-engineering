@@ -11,6 +11,7 @@ import type {
   VoiceConfig,
   VoiceEngineKind,
 } from "../../src/api/types.ts";
+import { validateVoiceHotkey } from "../../src/features/voice/api/voiceHotkey.ts";
 import { consentDemoGrants, consentDemoHistory } from "./consentDemo.ts";
 import { err, type MockResponse } from "./types.ts";
 import { createVoicePluginMock, type VoiceStreamFrame } from "./voicePlugin.ts";
@@ -72,7 +73,7 @@ function defaultComputerUse(): ComputerUseConfig {
 
 function defaultVoice(): VoiceConfig {
   return {
-    enabled: true,
+    enabled: false,
     engine: "builtin_sherpa",
     hotkey: "Option+Space",
     floating_pill: true,
@@ -107,7 +108,7 @@ function defaultHistory(): ComputerHistoryEntry[] {
 }
 
 const BUILTIN_PLUGINS: readonly [id: string, name: string, description: string, fallback: boolean][] = [
-  ["streaming_voice", "Streaming Voice", "Always-available speech-to-Chief-of-Staff capture (built-in or OS-native).", true],
+  ["streaming_voice", "Streaming Voice", "Speech-to-Chief-of-Staff capture from built-in or OS-native engines.", true],
   ["snap_shot", "Snap Shot", "Instant region & window screenshot capture into chat.", true],
   ["browser", "Browser & Page Checks", "Governed browser profiles, CDP inspection, and page checks.", true],
   ["sem", "Semantic Code (sem)", "Structural code entity search, semantic diffs, and impact analysis.", true],
@@ -116,7 +117,7 @@ const BUILTIN_PLUGINS: readonly [id: string, name: string, description: string, 
 ];
 
 const BETA_PLUGINS: readonly [id: string, name: string, description: string, fallback: boolean][] = [
-  ["computer_use", "Computer Use", "Screen observation, click-through guidance overlays, and consented desktop actions.", false],
+  ["computer_use", "Computer Use", "Screen observation and consented desktop actions; on-screen guidance overlays are not available yet.", false],
   ["labs", "Labs", "Experimental opt-in capabilities and preview workflows.", false],
 ];
 
@@ -346,8 +347,9 @@ export function createPluginsMock() {
         }
       }
       const trimmedHotkey = next.hotkey.trim();
-      if (!trimmedHotkey) {
-        return err(400, "invalid_input", "Voice hotkey must not be empty.");
+      const hotkeyError = validateVoiceHotkey(trimmedHotkey);
+      if (hotkeyError) {
+        return err(400, "invalid_input", hotkeyError);
       }
       voice = { ...next, hotkey: trimmedHotkey };
       return {
@@ -451,8 +453,9 @@ export function createPluginsMock() {
       return err(400, "invalid_input", "Invalid Streaming Voice configuration.");
     }
     const hotkey = body.hotkey.trim();
-    if (!hotkey) {
-      return err(400, "invalid_input", "Voice hotkey must not be empty.");
+    const hotkeyError = validateVoiceHotkey(hotkey);
+    if (hotkeyError) {
+      return err(400, "invalid_input", hotkeyError);
     }
     voice = {
       enabled: body.enabled,

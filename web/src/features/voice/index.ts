@@ -2,6 +2,7 @@ export {
   DEFAULT_VOICE_HOTKEY,
   matchesVoiceHotkey,
 } from "./api/voiceBridge";
+export { validateVoiceHotkey } from "./api/voiceHotkey";
 export {
   ComposerVoiceButton,
   ComposerVoiceTray,
