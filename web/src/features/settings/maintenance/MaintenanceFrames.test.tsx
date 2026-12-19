@@ -91,3 +91,18 @@ it("s-maintenance: Maintenance keeps App updates, Storage & cleanup, and Danger 
   document.getElementById("maintenance-sem-status")?.dispatchEvent(new Event("reveal-setting", { bubbles: true }));
   await waitFor(() => expect(semToggle).toHaveAttribute("aria-expanded", "true"));
 });
+
+it("keeps Retention, CrewDiskGuard, and TelemetryForm visible and enabled when navigating from a selected project", async () => {
+  const user = userEvent.setup();
+  window.location.hash = "#/settings/maintenance?project=mock%3Ap-app&checkout=p-app";
+  render(<SettingsScopeProvider section="maintenance"><MaintenanceSection /></SettingsScopeProvider>);
+  expect(await screen.findByRole("heading", { name: "Retention" })).toBeVisible();
+  expect(screen.getByRole("spinbutton", { name: "Delete old browser artifacts in days" })).toBeEnabled();
+  expect(screen.getByRole("spinbutton", { name: "Delete old rotated logs in days" })).toBeEnabled();
+  expect(await screen.findByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeEnabled();
+
+  await user.click(screen.getByRole("button", { name: "OpenTelemetry export" }));
+  expect(await screen.findByRole("form", { name: "OpenTelemetry export" })).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Traces endpoint" })).toBeEnabled();
+  expect(screen.queryByText(/Choose one environment to configure its telemetry exports/)).toBeNull();
+});

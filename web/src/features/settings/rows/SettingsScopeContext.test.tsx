@@ -33,6 +33,19 @@ function Harness() {
   const route = useRoute();
   return <SettingsScopeProvider section={route.name === "settings" ? route.section ?? "general" : "general"}><Probe /></SettingsScopeProvider>;
 }
+function HarnessWithSection() {
+  const route = useRoute();
+  const section = route.name === "settings" ? route.section ?? "general" : "general";
+  return <SettingsScopeProvider section={section}><Probe /></SettingsScopeProvider>;
+}
+function GlobalProbe() {
+  const context = useSettingsScope();
+  return <>
+    <output data-testid="global-active">{String(context?.active)}</output>
+    <output data-testid="global-query">{JSON.stringify(context?.query)}</output>
+    <output data-testid="global-kind">{context?.catalog?.selection.kind ?? ""}</output>
+  </>;
+}
 
 it("s-x-scope: selects a logical project and physical checkout, retaining IDs across device pages", async () => {
   mock.reset("settings-checkouts"); window.location.hash = "#/settings/worktrees";
@@ -151,6 +164,34 @@ it("does not label a missing physical checkout as its logical group", async () =
   expect(window.location.hash).toContain("checkout=removed");
 });
 
-it("shows the scope line only on the projects section", () => {
-  expect([...SCOPE_LINE_SECTIONS]).toEqual(["projects"]);
+it("shows the scope line on all project-scoped sections so overrides stay switchable", async () => {
+  expect([...SCOPE_LINE_SECTIONS]).toEqual(["diffs", "providers", "threads", "worktrees", "projects", "source-control"]);
+
+  const user = userEvent.setup();
+  window.location.hash = "#/settings/diffs?project=mock%3Ap-app&checkout=p-app";
+  render(<HarnessWithSection />);
+  expect(await screen.findByRole("button", { name: "Project scope: orbyn-engineering-app" })).toBeEnabled();
+  expect(screen.getByText("Applying settings for")).toBeVisible();
+  expect(screen.getByTestId("query")).toHaveTextContent('"project_id":"p-app"');
+
+  await user.click(screen.getByRole("button", { name: "Project scope: orbyn-engineering-app" }));
+  await user.click(screen.getByRole("menuitemradio", { name: "All projects" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Project scope: All projects" })).toBeEnabled());
+  expect(screen.getByTestId("query")).toHaveTextContent("{}");
+  expect(window.location.hash).toBe("#/settings/diffs");
+});
+
+it("global-only sections ignore sticky project selection and treat effective scope as all_projects", async () => {
+  for (const section of ["maintenance", "tasks", "crew"] as const) {
+    window.location.hash = `#/settings/${section}?project=mock%3Ap-app&checkout=p-app`;
+    const { unmount } = render(
+      <SettingsScopeProvider section={section}>
+        <GlobalProbe />
+      </SettingsScopeProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("global-kind")).toHaveTextContent("all_projects"));
+    expect(screen.getByTestId("global-active")).toHaveTextContent("false");
+    expect(screen.getByTestId("global-query")).toHaveTextContent("{}");
+    unmount();
+  }
 });

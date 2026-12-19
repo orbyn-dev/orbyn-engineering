@@ -2,10 +2,14 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
+import { createIssuesMock } from "../../../../mock/issues";
 import { useConnection } from "../../../product/state/connection";
+import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import { setIssuesApi } from "../../issues/api";
 import { WorktreeCleanup } from "../maintenance/WorktreeCleanup";
 import { ProjectsSection } from "../projects/Projects";
+import { ScopeSentence } from "../rows/ScopeSentence";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
 import { sentEdits } from "../rows/preferenceWrites.test-support";
 import { SourceControlSection } from "./SourceControlSection";
@@ -19,6 +23,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  setIssuesApi(null);
+  useWorkspace.setState({ projects: { data: null, error: null, loading: false } });
   useConnection.setState({ offline: false });
 });
 
@@ -279,4 +285,54 @@ it("s-source-coauthor: Source control renders Co-authored attribution switch in 
   await waitFor(() => expect(sentEdits().at(-1)).toEqual({ orbyn_coauthor_attribution: { op: "inherit" } }));
   await waitFor(() => expect(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "Default" })).toHaveAttribute("aria-checked", "true"));
   expect(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "false");
+});
+
+it("keeps RepositoryAccess and Linear repository bindings reachable when >= 2 projects exist and no scope is selected", async () => {
+  const user = userEvent.setup();
+  serveForges([]);
+  useWorkspace.setState({
+    projects: {
+      data: [
+        { id: "p-app", name: "orbyn-engineering-app", path: "/Users/dev/code/app", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-10-01T00:00:00Z" },
+        { id: "p-site", name: "marketing-site", path: "/Users/dev/code/site", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-10-02T00:00:00Z" },
+      ],
+      error: null,
+      loading: false,
+    },
+  });
+  const issues = createIssuesMock({
+    trackers: [
+      { tracker: "github", connected: true },
+      { tracker: "linear", connected: true, host: "https://api.linear.app", scope: "ORB" },
+    ],
+    scopes: {
+      linear: { scopes: ["Orbyn team", "Platform"], can_list: true },
+    },
+  });
+  setIssuesApi(issues);
+
+  render(
+    <SettingsScopeProvider section="source-control">
+      <ScopeSentence />
+      <SourceControlSection />
+    </SettingsScopeProvider>,
+  );
+
+  expect(await screen.findByRole("button", { name: "Project scope: All projects" })).toBeEnabled();
+  const repoAccess = await screen.findByRole("region", { name: "Repository access" });
+  expect(repoAccess).toBeVisible();
+  const projectPicker = within(repoAccess).getByRole("button", { name: "Project" });
+  expect(projectPicker).toHaveTextContent("orbyn-engineering-app");
+  expect(await screen.findByText("None chosen")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Choose…" })).toBeEnabled();
+
+  // Switching the inline project picker switches both RepositoryAccess and the Linear binding target.
+  await user.click(projectPicker);
+  await user.click(screen.getByRole("option", { name: "marketing-site" }));
+  expect(projectPicker).toHaveTextContent("marketing-site");
+
+  await user.click(screen.getByRole("button", { name: "Choose…" }));
+  await user.click(await screen.findByRole("radio", { name: "Orbyn team" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(issues.writes).toContain("bind:p-site:linear:Orbyn team"));
 });

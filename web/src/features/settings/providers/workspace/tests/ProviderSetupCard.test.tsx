@@ -39,9 +39,9 @@ describe("recoverable setup card", () => {
     expect(within(waiting).queryByText(/Installed:/)).toBeNull();
     expect(within(waiting).getByRole("button", { name: "Locate executable" })).toBeVisible();
     expect(within(waiting).getByRole("button", { name: "Recheck" })).toBeVisible();
-    // Existing row actions wait for the provider to be usable.
+    // Existing row Use toggle waits for the provider to be usable, while opening the provider stays enabled.
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeDisabled());
-    expect(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" })).toBeDisabled();
+    expect(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" })).toBeEnabled();
     // Ready providers keep their actions.
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Codex" })).toBeEnabled());
     expect(within(row("Codex")).getByRole("button", { name: "Open Codex" })).toBeEnabled();
@@ -77,9 +77,14 @@ describe("recoverable setup card", () => {
     expect(within(signIn).queryByText(/Authenticated:/)).toBeNull();
     expect(within(signIn).queryByRole("button", { name: "Locate executable" })).toBeNull();
     expect(within(signIn).getByRole("button", { name: "Sign in" })).toBeVisible();
-    expect(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" })).toBeDisabled();
+    expect(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" })).toBeEnabled();
     expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeDisabled();
-    await user.click(within(signIn).getByRole("button", { name: "Sign in" }));
+    // Clicking a setup !== null provider row opens that provider's detail page directly.
+    await user.click(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" }));
+    expect(await screen.findByRole("heading", { name: /^Antigravity/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "All providers" }));
+
+    await user.click(within(await card("Antigravity")).getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "Antigravity · Connections" })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Connections", selected: true })).toBeVisible();
     // Back on the index the failure still waits, so only the recovery card offers the action.

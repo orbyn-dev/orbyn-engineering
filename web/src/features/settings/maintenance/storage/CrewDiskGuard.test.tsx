@@ -53,13 +53,24 @@ it("keeps the draft and reports a conflict without overwriting the newer value",
   expect(writes()).toHaveLength(1);
 });
 
-it("does not expose a device write for a selected checkout", async () => {
+it("ignores a checkout selection in Maintenance and keeps CrewDiskGuard active in all_projects scope", async () => {
   installMockFetch();
   window.location.hash = "#/settings/maintenance?project=mock%3Ap-app&checkout=p-app";
   function Scope() {
     return <span>{useSettingsScope()?.catalog?.selection.kind}</span>;
   }
   render(<SettingsScopeProvider section="maintenance"><Scope /><CrewDiskGuard /></SettingsScopeProvider>);
+  await screen.findByText("all_projects");
+  expect(await screen.findByRole("spinbutton", { name })).toBeEnabled();
+});
+
+it("does not expose a device write inside a project-scoped checkout provider", async () => {
+  installMockFetch();
+  window.location.hash = "#/settings/worktrees?project=mock%3Ap-app&checkout=p-app";
+  function Scope() {
+    return <span>{useSettingsScope()?.catalog?.selection.kind}</span>;
+  }
+  render(<SettingsScopeProvider section="worktrees"><Scope /><CrewDiskGuard /></SettingsScopeProvider>);
   await screen.findByText("checkout");
   expect(screen.queryByRole("spinbutton", { name })).toBeNull();
   expect(writes()).toHaveLength(0);

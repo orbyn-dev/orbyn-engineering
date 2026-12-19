@@ -30,38 +30,51 @@ const lengthText = (minutes: number) =>
   minutes % 60 === 0 ? `${minutes / 60} ${minutes === 60 ? "hour" : "hours"}` : `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
 
 /** The choices a thread's Snooze menu offers, in this order. */
-function SnoozePresets({ presets, save }: { presets: SnoozePreset[]; save(next: SnoozePreset[]): void }) {
+function SnoozePresets({ presets, save, disabled, onSwitchGlobal }: {
+  presets: SnoozePreset[];
+  save(next: SnoozePreset[]): void;
+  disabled?: boolean;
+  onSwitchGlobal?: () => void;
+}) {
   const [label, setLabel] = useState("");
   const [minutes, setMinutes] = useState("");
   const valid = label.trim() !== "" && Number(minutes) > 0 && Number(minutes) <= MAX_MINUTES;
   return (
     <>
       <p className="set-grp">Snooze presets</p>
-      <SettingGroup>
-        {presets.map((preset) => (
-          <SettingRow key={preset.label} title={preset.label}>
-            <span className="t3">{lengthText(preset.minutes)}</span>
-            <Button small tone="quiet" aria-label={`Remove ${preset.label}`} onClick={() => save(presets.filter((entry) => entry !== preset))}>
-              Remove
-            </Button>
-          </SettingRow>
-        ))}
-      </SettingGroup>
-      <div className="set-add" aria-label={settingsLabel("threads-add-a-preset")} id="threads-add-a-preset" tabIndex={-1}>
-        <input aria-label="Preset name" placeholder="Name" value={label} onChange={(event) => setLabel(event.target.value)} />
-        <input aria-label="Preset minutes" type="number" min="1" placeholder="Minutes" value={minutes} onChange={(event) => setMinutes(event.target.value)} />
-        <Button
-          small
-          disabled={!valid || presets.length >= MAX_PRESETS}
-          onClick={() => {
-            save([...presets, { label: label.trim(), minutes: Number(minutes) }]);
-            setLabel("");
-            setMinutes("");
-          }}
-        >
-          Add
-        </Button>
-      </div>
+      {disabled ? (
+        <p className="setting-line-desc">
+          Applies to this device. Switch to All projects to edit snooze presets.
+          {onSwitchGlobal ? <>{" "}<Button small tone="quiet" onClick={onSwitchGlobal}>Switch to All projects</Button></> : null}
+        </p>
+      ) : null}
+      <fieldset className="preference-control" disabled={disabled}>
+        <SettingGroup>
+          {presets.map((preset) => (
+            <SettingRow key={preset.label} title={preset.label}>
+              <span className="t3">{lengthText(preset.minutes)}</span>
+              <Button small tone="quiet" aria-label={`Remove ${preset.label}`} onClick={() => save(presets.filter((entry) => entry !== preset))}>
+                Remove
+              </Button>
+            </SettingRow>
+          ))}
+        </SettingGroup>
+        <div className="set-add" aria-label={settingsLabel("threads-add-a-preset")} id="threads-add-a-preset" tabIndex={-1}>
+          <input aria-label="Preset name" placeholder="Name" value={label} onChange={(event) => setLabel(event.target.value)} />
+          <input aria-label="Preset minutes" type="number" min="1" placeholder="Minutes" value={minutes} onChange={(event) => setMinutes(event.target.value)} />
+          <Button
+            small
+            disabled={!valid || presets.length >= MAX_PRESETS}
+            onClick={() => {
+              save([...presets, { label: label.trim(), minutes: Number(minutes) }]);
+              setLabel("");
+              setMinutes("");
+            }}
+          >
+            Add
+          </Button>
+        </div>
+      </fieldset>
     </>
   );
 }
@@ -117,9 +130,12 @@ export function ThreadsSection() {
           description: "How a thread’s name is written", multiline: true },
       ] }]} />
       <TextGenerators />
-      <fieldset className="preference-control" disabled={Boolean(projectScoped)}>
-        <SnoozePresets presets={data.snooze_presets} save={(snooze_presets) => save((current) => ({ ...current, snooze_presets }))} />
-      </fieldset>
+      <SnoozePresets
+        presets={data.snooze_presets}
+        disabled={Boolean(projectScoped)}
+        onSwitchGlobal={scope ? () => scope.select(undefined) : undefined}
+        save={(snooze_presets) => save((current) => ({ ...current, snooze_presets }))}
+      />
       {error ? (
         <p className="field-error" role="alert">
           {error}

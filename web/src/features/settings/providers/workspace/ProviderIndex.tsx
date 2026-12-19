@@ -92,7 +92,8 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
   epoch: number;
 } & Openable) {
   const { record, checking, error } = useReadiness(engine, epoch);
-  // While setup (install/executable/sign-in) is failing, the setup card owns the recovery actions; Use/Open wait for Recheck.
+  // While setup (install/executable/sign-in) is failing, the setup card owns the recovery actions and Use waits for Recheck;
+  // the provider row stays clickable so users can always inspect detail, runtime, connections, and custom instances.
   const setup = setupFailure(record, engine, limited);
   const canModels = engine !== null && engine.installed && engine.auth !== "logged_out" && engine.start_issue?.kind !== "signed_out";
   const models = useEngineModels(canModels ? engine.id : null);
@@ -104,7 +105,7 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
   const model = defaultModelCell({ engine, models, limited, status, canModels });
   const account = accountLines(engine, record, allEngines, instances, limited);
   const rowButton = openable ? (
-    <button type="button" className="pw-row-open" data-pw-open={openId} aria-label={`Open ${title}`} disabled={setup !== null} onClick={() => onOpen(openId)}>
+    <button type="button" className="pw-row-open" data-pw-open={openId} aria-label={`Open ${title}`} onClick={() => onOpen(openId)}>
       <Mark engine={engine ?? { id: title, name: title }} />
       <span className="pw-row-name">
         <b>{title}</b>
