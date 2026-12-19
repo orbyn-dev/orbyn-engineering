@@ -4,6 +4,7 @@
 
 mod availability;
 mod build;
+mod hardening;
 mod lifecycle;
 mod regressions;
 mod runtime;

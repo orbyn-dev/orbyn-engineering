@@ -2,6 +2,7 @@
 
 mod frozen;
 mod kernel;
+mod kernel_hardening;
 mod read_model;
 
 use orbyn_contracts::{
