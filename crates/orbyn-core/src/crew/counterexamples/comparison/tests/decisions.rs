@@ -75,7 +75,10 @@ async fn choosing_fix_2_saves_one_project_rule_and_blocks_other_answers() {
         .as_ref()
         .expect("a current version");
     assert_eq!(version.choice_kind, "custom");
-    assert_eq!(version.source_kind, DecisionSourceKind::PersonDirect);
+    assert_eq!(
+        version.source_kind,
+        DecisionSourceKind::CounterexampleComparison
+    );
     assert_eq!(version.source_ref_id.as_deref(), Some(id.as_str()));
     assert_eq!(version.approved_by, "person");
     assert_eq!(version.rule_summary, rule_summary);
@@ -83,7 +86,7 @@ async fn choosing_fix_2_saves_one_project_rule_and_blocks_other_answers() {
     assert_eq!(version.evidence.len(), 1);
     assert_eq!(
         version.evidence[0].check_kind,
-        DecisionEvidenceCheckKind::ProjectTest
+        DecisionEvidenceCheckKind::CounterexampleComparison
     );
     assert_eq!(version.evidence[0].result, DecisionEvidenceResult::Pass);
     assert_eq!(version.evidence[0].check_id, format!("counterexample:{id}"));

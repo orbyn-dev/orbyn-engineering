@@ -275,10 +275,11 @@ pair is relevant, no comparison is created.
   those frames and the description derived from them.
 - **Answers and policy.** The answers are choose fix 1, choose fix 2, accept both, decide later
   and dismiss. Only choosing fix 1 or fix 2 records a binding `crew_decisions` row, written in
-  the same transaction as the answer with `source_kind = person_direct`,
-  `source_ref_id = comparison id`, a `project_test` evidence check bound to the compared
-  revision and comparison digest, and `RepoPath` scopes for the pair's behavior-bearing paths.
-  Accept both, decide later and dismiss record no policy.
+  the same transaction as the answer with `source_kind = counterexample_comparison`,
+  `source_ref_id = comparison id`, a `counterexample_comparison` evidence check bound to the
+  compared revision and comparison digest, and `RepoPath` scopes for the pair's behavior-bearing
+  paths. Migration 150 widens the decisions CHECK lists for these dedicated values while copying
+  every existing row. Accept both, decide later and dismiss record no policy.
 - **Stale eligibility.** A comparison binds the scenario version/digest, the checkout revision
   and the comparison digest. When the scenario or checkout revision changes, the old replay
   stays readable but is marked stale: choosing fix 1, fix 2 or accept both is refused and the
@@ -433,11 +434,10 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   superseding an earlier chosen rule from a later comparison, are follow-ups. Accept both records
   the answer on the comparison only; an explicit "either is valid" project rule would be a
   separate decision.
-- **Decision provenance reuse.** The decisions tables pin closed CHECK lists for source and
-  evidence kinds. A chosen comparison rule therefore reuses `person_direct` and `project_test`
-  and identifies the comparison through `source_ref_id`, its setting key and its rationale;
-  dedicated `counterexample_comparison` values need a migration that rebuilds those CHECK
-  constraints and are a follow-up.
+- **Decision provenance.** Migration 150 adds dedicated `counterexample_comparison` source and
+  evidence check kinds for a chosen comparison rule; the comparison is still named through
+  `source_ref_id`, its setting key and its rationale, and the evidence check binds the compared
+  revision and comparison digest.
 - The browser runner observes the Reviews identity fixture against a real local service and a
   stand-in forge; Issues identity is a contract-level fixture only. The calibration fixture
   (`reviews.switch-identity-fixture.v1`) instead serves the hand-authored broken Reviews page
