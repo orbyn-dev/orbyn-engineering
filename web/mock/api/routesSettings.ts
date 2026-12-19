@@ -146,8 +146,6 @@ export function handleSettingsRoutes(
         const webhook = edit.schedule.kind === "webhook";
         Object.assign(task, {
           name: edit.name, prompt: edit.prompt, engine: edit.engine, project_id: edit.project_id,
-          ...(edit.model !== undefined ? { model: edit.model } : {}),
-          ...(edit.permission_mode !== undefined ? { permission_mode: edit.permission_mode } : {}),
           thread_id: edit.thread_id ?? null, schedule: edit.schedule,
           signature: webhook ? edit.signature ?? null : null,
           has_secret: webhook && (task.has_secret || Boolean(data.secret)),
@@ -155,6 +153,8 @@ export function handleSettingsRoutes(
           max_age_seconds: webhook ? edit.max_age_seconds ?? null : null,
           timestamp_path: webhook ? edit.timestamp_path ?? null : null,
         });
+        if (edit.model === undefined) delete task.model; else task.model = edit.model;
+        if (edit.permission_mode === undefined) delete task.permission_mode; else task.permission_mode = edit.permission_mode;
         return { status: 200, body: structuredClone(task) };
       }
       case "POST /api/tasks": {

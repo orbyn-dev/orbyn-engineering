@@ -25,6 +25,43 @@ async fn a_task_keeps_its_saved_model_and_permission_mode() {
 }
 
 #[tokio::test]
+async fn a_fired_task_creates_its_new_thread_with_the_saved_targets() {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let project = core.new_project("app", false, None).await.unwrap();
+    core.store.trust_project(&project.id, "t").unwrap();
+    let mut request = interval_task(&project.id);
+    request.model = Some("opus".into());
+    request.permission_mode = Some(orbyn_contracts::PermissionMode::AutoEdits);
+    let task = core.save_task(request, "user").unwrap();
+    let thread = core
+        .store
+        .thread(&core.run_task(&task.id).await.unwrap())
+        .unwrap();
+    assert_eq!(thread.engine, "claude");
+    assert_eq!(thread.model.as_deref(), Some("opus"));
+    assert_eq!(
+        thread.lifecycle.as_ref().unwrap().permission_mode,
+        orbyn_contracts::PermissionMode::AutoEdits
+    );
+
+    let mut cleared = interval_task(&project.id);
+    cleared.id = Some(task.id.clone());
+    let cleared = core.save_task(cleared, "user").unwrap();
+    assert!(cleared.model.is_none());
+    assert!(cleared.permission_mode.is_none());
+    let default_thread = core
+        .store
+        .thread(&core.run_task(&cleared.id).await.unwrap())
+        .unwrap();
+    assert_ne!(default_thread.model.as_deref(), Some("opus"));
+    assert_eq!(
+        default_thread.lifecycle.unwrap().permission_mode,
+        orbyn_contracts::PermissionMode::FullAccess
+    );
+}
+
+#[tokio::test]
 async fn the_clock_fires_due_tasks_and_a_refusal_is_recorded_and_rescheduled() {
     let dir = TempDir::new();
     let core = core(&dir).await;
