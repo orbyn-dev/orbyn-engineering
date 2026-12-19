@@ -28,6 +28,8 @@ pub fn fixture_version(fixture: CounterexampleFixture) -> &'static str {
     match fixture {
         CounterexampleFixture::ReviewsSwitchIdentity
         | CounterexampleFixture::IssuesSwitchIdentity
+        | CounterexampleFixture::InboxDraftPreservation
+        | CounterexampleFixture::ChiefModelInheritance
         | CounterexampleFixture::ReviewsSwitchIdentityFixture => "1",
     }
 }
@@ -41,6 +43,13 @@ pub fn fixture_digest(fixture: CounterexampleFixture) -> &'static str {
         CounterexampleFixture::IssuesSwitchIdentity => {
             "20afcb4564fb99d156a386dab89973fa74000ad32beef061637f70b715a110f6"
         }
+        // Code-owned P6 fixtures: Inbox -> Chat draft preservation and Chief inheritance.
+        CounterexampleFixture::InboxDraftPreservation => {
+            "b29c7d656f7e27cbe055133205f203a2d69c4fb05ecc50802ca5b4444ec9695c"
+        }
+        CounterexampleFixture::ChiefModelInheritance => {
+            "2309e72f689d350b316316f832a3a3c78198a4a19da433028f15ac8a0acc3b87"
+        }
         // Code-owned calibration fixture: the hand-authored broken Reviews page. It is not the
         // production app; see docs/counterexamples.md.
         CounterexampleFixture::ReviewsSwitchIdentityFixture => {
@@ -53,6 +62,8 @@ pub fn fixture_name(fixture: CounterexampleFixture) -> &'static str {
     match fixture {
         CounterexampleFixture::ReviewsSwitchIdentity => "reviews.switch-identity",
         CounterexampleFixture::IssuesSwitchIdentity => "issues.switch-identity",
+        CounterexampleFixture::InboxDraftPreservation => "inbox.draft-preservation",
+        CounterexampleFixture::ChiefModelInheritance => "chief.model-inheritance",
         CounterexampleFixture::ReviewsSwitchIdentityFixture => "reviews.switch-identity-fixture",
     }
 }
@@ -166,6 +177,22 @@ pub fn normalize_spec(spec: &ScenarioSpec) -> Result<ScenarioSpec> {
             _ => None,
         })
         .collect();
+    let fixture_rule_matches = match (spec.fixture, spec.rule) {
+        (CounterexampleFixture::InboxDraftPreservation, ScenarioRule::Preservation) => true,
+        (CounterexampleFixture::ChiefModelInheritance, ScenarioRule::Inheritance) => true,
+        (
+            CounterexampleFixture::InboxDraftPreservation
+            | CounterexampleFixture::ChiefModelInheritance,
+            _,
+        ) => false,
+        (_, ScenarioRule::Preservation | ScenarioRule::Inheritance) => false,
+        _ => true,
+    };
+    if !fixture_rule_matches {
+        return Err(CoreError::Invalid(
+            "Use preservation with the Inbox draft fixture and inheritance with the Chief selection fixture.".into(),
+        ));
+    }
     match spec.rule {
         ScenarioRule::Identity => {
             let distinct: std::collections::HashSet<&str> = selects.iter().copied().collect();
@@ -180,6 +207,14 @@ pub fn normalize_spec(spec: &ScenarioSpec) -> Result<ScenarioSpec> {
             {
                 return Err(CoreError::Invalid(
                     "A completion scenario selects an item and waits for it.".into(),
+                ));
+            }
+        }
+        ScenarioRule::Preservation | ScenarioRule::Inheritance => {
+            if selects.len() != 1 || !waits.iter().any(|w| selects.contains(w)) {
+                return Err(CoreError::Invalid(
+                    "A preservation or inheritance scenario selects one item and waits for it."
+                        .into(),
                 ));
             }
         }

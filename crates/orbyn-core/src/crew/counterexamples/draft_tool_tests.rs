@@ -286,4 +286,14 @@ fn draft_tool_is_registered_for_crew_lead_listing() {
             .iter()
             .any(|spec| spec["name"] == "crew_counterexample_dispatch")
     );
+    let draft = listed
+        .iter()
+        .find(|spec| spec["name"] == TOOL)
+        .expect("draft tool schema");
+    let rules = draft["inputSchema"]["properties"]["spec"]["properties"]["rule"]["enum"]
+        .as_array()
+        .expect("rule enum");
+    for rule in ["preservation", "inheritance"] {
+        assert!(rules.iter().any(|value| value == rule), "{rules:?}");
+    }
 }

@@ -285,6 +285,55 @@ pub fn generate_schedules(spec: &ScenarioSpec, budget: &Budget) -> Vec<Schedule>
     schedules
 }
 
+/// One deterministic timing variation that is not among the generated discovery schedules: the
+/// same steps as `base`, the opposite cache state, fresh reply holds and a seed of its own. Used
+/// by the independent verifier, never by ordinary discovery, so a repair cannot pass only the
+/// exact timing it was discovered with.
+pub fn unseen_variation(spec: &ScenarioSpec, base: &Schedule) -> Option<Schedule> {
+    if spec.validate().is_err() || spec.validate_schedule_steps(&base.steps).is_err() {
+        return None;
+    }
+    let target = base.target().map(str::to_owned)?;
+    let order = release_order(&base.steps, false);
+    if order.is_empty() {
+        return None;
+    }
+    let holds: Vec<u64> = order
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let index = index as u64;
+            if *item == target {
+                915 + index * 37
+            } else {
+                335 + index * 143
+            }
+        })
+        .collect();
+    let replies: Vec<ReplyPlan> = order
+        .iter()
+        .zip(holds)
+        .map(|(item, hold_ms)| ReplyPlan {
+            item: item.clone(),
+            hold_ms,
+        })
+        .collect();
+    let cache = base.cache.toggled();
+    let key = Schedule::content_key(&base.steps, &replies, cache);
+    let seed = seed_for(
+        &spec.canonical_digest(),
+        &format!("unseen variation\n{key}"),
+    );
+    Some(Schedule {
+        id: base.id,
+        label: "unseen variation".to_owned(),
+        steps: base.steps.clone(),
+        cache,
+        replies,
+        seed,
+    })
+}
+
 /// Candidate builder shared by every variation. A candidate that no longer
 /// expresses the rule's minimum shape is skipped.
 fn push_candidate(
