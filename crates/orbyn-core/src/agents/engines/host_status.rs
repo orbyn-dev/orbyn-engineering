@@ -193,8 +193,13 @@ impl EngineManager {
         }
     }
 
-    /// Stops an open background task belonging to `thread_id` on whichever host owns it.
+    /// Stops an open background task belonging to `thread_id`, routing first through any
+    /// active native Claude CLI run (`RunControl::StopTask`) and falling back to the engine
+    /// host that owns it.
     pub async fn stop_background_task(&self, thread_id: &str, task_id: &str) -> bool {
+        if crate::agents::driver::claude::stop_background_task(thread_id, task_id) {
+            return true;
+        }
         match &self.host {
             Some(hub) => hub.stop_background_task(thread_id, task_id).await,
             None => false,

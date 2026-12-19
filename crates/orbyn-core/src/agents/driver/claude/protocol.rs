@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -11,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 mod frames;
 
 use super::events::StreamMapper;
-use super::workflows::Workflows;
+use super::workflows::{Workflows, active_task_ids, stop_task_request};
 use super::{EXIT_GRACE, HOLD_GRACE, HOLD_IDLE, HOLD_LIMIT, INTERRUPT_GRACE};
 use crate::agents::driver::pipes::{EngineProcess, exit_message, lines};
 use crate::agents::driver::{
@@ -19,10 +21,11 @@ use crate::agents::driver::{
 };
 use frames::{interrupt_request, write_frame};
 
-/// What a run takes while it works: steering messages and controls.
+/// What a run takes while it works: steering messages, controls, and tracked background tasks.
 pub(super) struct Inputs {
     pub(super) steering: mpsc::UnboundedReceiver<SteerMessage>,
     pub(super) controls: mpsc::UnboundedReceiver<RunControl>,
+    pub(super) live_tasks: Arc<Mutex<HashSet<String>>>,
 }
 
 async fn sleep_until(due: Option<tokio::time::Instant>) {
@@ -98,6 +101,7 @@ pub(super) async fn run_protocol(
     let Inputs {
         mut steering,
         mut controls,
+        live_tasks,
     } = inputs;
     // The prompt goes over stdin, never argv: it can exceed ARG_MAX and argv is
     // visible to other processes.
@@ -129,6 +133,7 @@ pub(super) async fn run_protocol(
         &events,
         &mut steering,
         &mut controls,
+        &live_tasks,
         &cancel,
     )
     .await;
@@ -192,6 +197,7 @@ pub(super) async fn run_protocol(
 /// Reads the engine's frames until the run ends: a turn reports its result, the stream closes, the
 /// hold's caps run out, the run is cancelled, or nothing is listening any more. `stdin` takes the
 /// steering messages the CLI folds into the running turn.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn read_frames<S, W>(
     mut stream: S,
     stdin: &mut W,
@@ -199,6 +205,7 @@ pub(super) async fn read_frames<S, W>(
     events: &mpsc::Sender<EngineEvent>,
     steering: &mut mpsc::UnboundedReceiver<SteerMessage>,
     controls: &mut mpsc::UnboundedReceiver<RunControl>,
+    live_tasks: &Mutex<HashSet<String>>,
     cancel: &CancellationToken,
 ) -> End
 where
@@ -223,14 +230,19 @@ where
             () = sleep_until(limit_due), if interrupt_due.is_none() && limit_due.is_some() => return End::Limit,
             () = sleep_until(idle_due), if interrupt_due.is_none() && idle_due.is_some() => return End::Idle,
             Some(control) = controls.recv(), if interrupt_due.is_none() => {
-                let RunControl::StopWorkflow { tool_call_id } = control;
-                if let Some(frame) = mapper.workflows.stop_request(&tool_call_id) {
-                    if let Err(error) = stdin.write_all(format!("{frame}\n").as_bytes()).await {
-                        tracing::debug!(%error, "could not ask Claude to stop a workflow");
+                match control {
+                    RunControl::StopWorkflow { tool_call_id } => {
+                        if let Some(frame) = mapper.workflows.stop_request(&tool_call_id) {
+                            let _ = write_frame(stdin, &frame, "stop a workflow").await;
+                        } else if events.send(Workflows::already_ended(&tool_call_id)).await.is_err() {
+                            return End::Abandoned;
+                        }
                     }
-                    let _ = stdin.flush().await;
-                } else if events.send(Workflows::already_ended(&tool_call_id)).await.is_err() {
-                    return End::Abandoned;
+                    RunControl::StopTask { task_id } => {
+                        if let Some(frame) = stop_task_request(mapper, &task_id) {
+                            let _ = write_frame(stdin, &frame, "stop a background task").await;
+                        }
+                    }
                 }
             }
             Some(steer) = steering.recv(), if interrupt_due.is_none() => {
@@ -250,6 +262,10 @@ where
                     if events.send(event).await.is_err() {
                         return End::Abandoned;
                     }
+                }
+                if matches!(frame.get("type").and_then(Value::as_str), Some("system" | "user")) {
+                    *live_tasks.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        active_task_ids(mapper);
                 }
                 if interrupt_due.is_some()
                     && (mapper.outcome.is_some()
@@ -368,6 +384,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let mut stdin = tokio::io::sink();
         let mut mapper = StreamMapper::default();
+        let live_tasks = Mutex::new(HashSet::new());
         let began = tokio::time::Instant::now();
         let end = read_frames(
             script(steps),
@@ -376,6 +393,7 @@ mod tests {
             &events,
             &mut steering,
             &mut controls,
+            &live_tasks,
             &cancel,
         )
         .await;

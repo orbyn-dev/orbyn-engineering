@@ -23,6 +23,9 @@ pub use catalog::parse_capabilities;
 pub(crate) use mcp::McpListed;
 pub(crate) use protocol::prompt_uuid;
 pub(crate) use sdk::SdkMapper;
+#[cfg(test)]
+pub(crate) use workflows::has_live_task_for_test as protocol_has_live_task_for_test;
+pub(crate) use workflows::stop_background_task;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -59,6 +62,7 @@ use mcp::{SERVERS_LEARNED, claude_tools, learn_servers, list_mcp};
 use protocol::{Inputs, run_protocol};
 use settings::{launch_settings, run_settings_path};
 use usage::parse_usage_report;
+use workflows::register_active_run;
 
 const EXIT_GRACE: Duration = Duration::from_secs(3);
 /// How long cancellation waits after sending an `interrupt` control request for the CLI to
@@ -411,15 +415,21 @@ fn handle_for(
     let cancel = CancellationToken::new();
     let (input, steering) = mpsc::unbounded_channel();
     let (control, controls) = mpsc::unbounded_channel();
+    let (live_tasks, active_guard) = register_active_run(&spec.thread_id, control.clone());
     let protocol = run_protocol(
         process,
         spec,
         events,
-        Inputs { steering, controls },
+        Inputs {
+            steering,
+            controls,
+            live_tasks,
+        },
         cancel.clone(),
     );
     let task = tokio::spawn(async move {
         let _dir = dir;
+        let _active_guard = active_guard;
         protocol.await;
     });
     RunHandle {

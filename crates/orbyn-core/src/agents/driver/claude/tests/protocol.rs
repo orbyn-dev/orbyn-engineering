@@ -1,4 +1,6 @@
+use std::collections::HashSet;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 
 use futures_util::stream::Stream;
 use tokio::io::AsyncBufReadExt;
@@ -10,11 +12,14 @@ use super::super::INTERRUPT_GRACE;
 use super::super::events::StreamMapper;
 use super::super::protocol::{End, read_frames};
 use super::*;
+use crate::agents::driver::RunControl;
 
 struct Harness {
     frame_tx: mpsc::UnboundedSender<Option<Value>>,
+    control_tx: mpsc::UnboundedSender<RunControl>,
     event_rx: mpsc::Receiver<EngineEvent>,
     reader: tokio::io::BufReader<tokio::io::DuplexStream>,
+    live_tasks: Arc<Mutex<HashSet<String>>>,
     cancel: CancellationToken,
     handle: tokio::task::JoinHandle<(End, Duration)>,
 }
@@ -23,7 +28,8 @@ fn spawn_harness(drop_reader: bool) -> Harness {
     let (frame_tx, frame_rx) = mpsc::unbounded_channel::<Option<Value>>();
     let (events, event_rx) = mpsc::channel(64);
     let (_steer_tx, mut steering) = mpsc::unbounded_channel();
-    let (_control_tx, mut controls) = mpsc::unbounded_channel();
+    let (control_tx, mut controls) = mpsc::unbounded_channel();
+    let live_tasks = Arc::new(Mutex::new(HashSet::new()));
     let cancel = CancellationToken::new();
     let (mut stdin_writer, stdin_reader) = tokio::io::duplex(4096);
     let (_, dummy_rx) = tokio::io::duplex(16);
@@ -35,7 +41,7 @@ fn spawn_harness(drop_reader: bool) -> Harness {
     });
     let mut mapper = StreamMapper::default();
     let began = tokio::time::Instant::now();
-    let task_cancel = cancel.clone();
+    let (task_live, task_cancel) = (live_tasks.clone(), cancel.clone());
     let stream: Pin<Box<dyn Stream<Item = Result<String, LinesCodecError>> + Send>> = Box::pin(
         futures_util::stream::unfold(frame_rx, |mut rx| async move {
             let frame = rx.recv().await??;
@@ -50,6 +56,7 @@ fn spawn_harness(drop_reader: bool) -> Harness {
             &events,
             &mut steering,
             &mut controls,
+            &task_live,
             &task_cancel,
         )
         .await;
@@ -57,8 +64,10 @@ fn spawn_harness(drop_reader: bool) -> Harness {
     });
     Harness {
         frame_tx,
+        control_tx,
         event_rx,
         reader,
+        live_tasks,
         cancel,
         handle,
     }
@@ -106,4 +115,45 @@ async fn cancel_sends_interrupt_flushes_result_and_times_out_when_hung() {
     let (end, elapsed) = broken.handle.await.unwrap();
     assert_eq!(end, End::Cancelled);
     assert!(elapsed < INTERRUPT_GRACE);
+}
+
+#[tokio::test]
+async fn stop_task_control_writes_stop_task_without_workflow_stop_failed() {
+    let mut h = spawn_harness(false);
+    h.frame_tx
+        .send(Some(started("bg-1", "local_bash")))
+        .unwrap();
+    crate::testing::poll_until(Duration::from_secs(2), || {
+        h.live_tasks.lock().unwrap().contains("bg-1").then_some(())
+    })
+    .await
+    .unwrap();
+    h.control_tx
+        .send(RunControl::StopTask {
+            task_id: "missing".into(),
+        })
+        .unwrap();
+    h.control_tx
+        .send(RunControl::StopTask {
+            task_id: "bg-1".into(),
+        })
+        .unwrap();
+    let sent = read_json_line(&mut h.reader).await;
+    assert_eq!(
+        (
+            sent["request"]["subtype"].as_str(),
+            sent["request"]["task_id"].as_str()
+        ),
+        (Some("stop_task"), Some("bg-1"))
+    );
+    let req_id = sent["request_id"].as_str().unwrap().to_owned();
+    h.frame_tx
+        .send(Some(json!({ "type": "control_response", "response": { "subtype": "error", "request_id": req_id, "error": "gone" } })))
+        .unwrap();
+    h.frame_tx
+        .send(Some(json!({ "type": "system", "subtype": "task_notification", "task_id": "bg-1", "status": "stopped" })))
+        .unwrap();
+    h.frame_tx.send(Some(done())).unwrap();
+    assert_eq!(h.handle.await.unwrap().0, End::Finished);
+    assert!(!std::iter::from_fn(|| h.event_rx.try_recv().ok()).any(|ev| matches!(ev, EngineEvent::Agui(AgUiEvent::Custom { ref name, .. }) if name == "workflow.stop_failed")));
 }

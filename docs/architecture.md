@@ -161,6 +161,9 @@ admitted -> starting -> running <-> awaiting_approval
   the CLI reports as `stopped`. Stopping the run still ends everything, and a workflow
   still running when its run ends is reported `stopped`. The delegated-run silence
   watchdog does not count a run waiting on a running workflow as stuck.
+  Stopping an open background task through Core likewise sends the CLI a `stop_task`
+  control request through the active native Claude CLI run, without requiring the engine
+  host.
   The script view reads an inline script from the call, and otherwise only a `.js`
   regular file whose resolved path is inside the CLI's own `projects` or `workflows`
   folder or the thread's checkout, cut at 256 KiB. Nothing else in the CLI's config is
