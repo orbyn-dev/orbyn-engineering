@@ -57,30 +57,17 @@ impl EngineManager {
         self.instance_launch_env(&instance).all()
     }
 
-    /// Applies Orbyn's bundled DeepSeek launch and built-in keychain secret (when `engine.id == "deepseek"`),
-    /// preserving any user/instance env while keeping Orbyn-managed `DSH_*` variables authoritative.
-    pub(super) fn apply_deepseek_bundled(
+    /// Applies DeepSeek's built-in keychain key (when `engine.id == "deepseek"`) and removes
+    /// Orbyn-managed `DSH_*` overrides from a connection's environment. Plain environment,
+    /// `DSH_HOME`, and bound instance secrets are otherwise preserved for external `dsh`.
+    pub(super) fn apply_deepseek_env(
         &self,
-        engine: &mut orbyn_contracts::CustomEngine,
+        engine: &orbyn_contracts::CustomEngine,
         launch_env: &mut Vec<(String, String)>,
         extra_secrets: &mut Vec<(String, String)>,
         creds: &crate::credentials::Credentials,
-    ) -> crate::agents::deepseek::runtime::Bundled {
-        let not_dsh_managed = |(k, _): &(String, String)| {
-            !k.eq_ignore_ascii_case("DSH_HOME")
-                && !k.eq_ignore_ascii_case("DSH_AGENTS_HOME")
-                && !k.eq_ignore_ascii_case("DSH_PERMISSION_MODE")
-        };
-        launch_env.retain(not_dsh_managed);
-        extra_secrets.retain(not_dsh_managed);
-        let state = self.deepseek_bundled();
-        if let crate::agents::deepseek::runtime::Bundled::Ready(launch) = &state {
-            let mut bundled_engine = crate::agents::deepseek::runtime::engine(launch);
-            bundled_engine.id.clone_from(&engine.id);
-            bundled_engine.name.clone_from(&engine.name);
-            *engine = bundled_engine;
-            crate::agents::agent_access::merge_env(launch_env, launch.env.clone());
-        }
+    ) {
+        crate::agents::deepseek::auth::strip_managed_env(launch_env, extra_secrets);
         if engine.id == "deepseek"
             && let Ok(Some(secret)) =
                 crate::credentials::engine_spawn_secret_from(&self.store, creds, "deepseek")
@@ -90,6 +77,185 @@ impl EngineManager {
                 vec![(secret.env.to_owned(), secret.expose().to_owned())],
             );
         }
-        state
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::agents::engines::factory::parse_kernel_drivers;
+    use crate::credentials::InstanceSecrets;
+    use orbyn_contracts::{AuthState, CustomEngine, EngineTier, ProviderInstance};
+
+    use crate::agents::engines::{EngineConfig, EngineManager};
+    use crate::credentials::{Credentials, DEV_SERVICE, MemoryBackend};
+    use crate::host::terminal::TerminalManager;
+    use crate::store::Store;
+    use crate::testing::TempDir;
+
+    #[test]
+    fn deepseek_base_gets_keychain_secret_and_named_instance_keeps_own_env() {
+        let dir = TempDir::new();
+        let store = Arc::new(Store::open(&dir.path().join("s.sqlite3"), "test").unwrap());
+        let creds = Credentials::new(Arc::new(MemoryBackend::default()), DEV_SERVICE);
+        creds.save("deepseek", true, "sk-keychain").unwrap();
+        store
+            .set_setting("engine_credentials.deepseek", "1")
+            .unwrap();
+        let manager = EngineManager::new(
+            store,
+            Arc::new(TerminalManager::default()),
+            reqwest::Client::new(),
+            EngineConfig::default(),
+        )
+        .with_credentials(creds.clone());
+
+        let mut plain = vec![
+            ("PLAIN_SETTING".into(), "plain-val".into()),
+            ("DSH_HOME".into(), "/user/dsh-home".into()),
+            ("DSH_PERMISSION_MODE".into(), "danger-full-access".into()),
+            ("DSH_TELEMETRY_DISABLED".into(), "0".into()),
+        ];
+        let mut secrets = Vec::new();
+        let engine = CustomEngine {
+            id: "deepseek".into(),
+            name: "DeepSeek".into(),
+            tier: EngineTier::Acp,
+            target: "dsh".into(),
+            args: vec!["--profile".into(), "acp".into()],
+        };
+        manager.apply_deepseek_env(&engine, &mut plain, &mut secrets, &creds);
+        assert!(
+            plain
+                .iter()
+                .any(|(k, v)| k == "PLAIN_SETTING" && v == "plain-val")
+        );
+        assert!(
+            plain
+                .iter()
+                .any(|(k, v)| k == "DSH_HOME" && v == "/user/dsh-home")
+        );
+        assert!(!plain.iter().any(|(k, _)| k == "DSH_PERMISSION_MODE"));
+        assert!(!plain.iter().any(|(k, _)| k == "DSH_TELEMETRY_DISABLED"));
+        assert!(
+            secrets
+                .iter()
+                .any(|(k, v)| k == "DEEPSEEK_API_KEY" && v == "sk-keychain")
+        );
+
+        // A named instance keeps its own bound secrets and does not inherit the built-in keychain key.
+        let mut instance_plain = vec![("PLAIN_SETTING".into(), "instance".into())];
+        let mut instance_secrets = vec![("DEEPSEEK_API_KEY".into(), "sk-bound".into())];
+        let instance = CustomEngine {
+            id: "deepseek:work".into(),
+            name: "DeepSeek Work".into(),
+            tier: EngineTier::Acp,
+            target: "dsh".into(),
+            args: Vec::new(),
+        };
+        manager.apply_deepseek_env(
+            &instance,
+            &mut instance_plain,
+            &mut instance_secrets,
+            &creds,
+        );
+        assert_eq!(
+            instance_plain,
+            vec![("PLAIN_SETTING".to_owned(), "instance".to_owned())]
+        );
+        assert_eq!(
+            instance_secrets,
+            vec![("DEEPSEEK_API_KEY".to_owned(), "sk-bound".to_owned())]
+        );
+    }
+
+    #[tokio::test]
+    async fn deepseek_instance_env_and_bound_key_reach_legacy_and_registered_factories() {
+        for sel in ["legacy", "registered"] {
+            let dir = TempDir::new();
+            let memory = Arc::new(MemoryBackend::default());
+            let creds = Credentials::new(memory.clone(), DEV_SERVICE);
+            let secrets = InstanceSecrets::new(memory, "test-deepseek-instance-env");
+            let store = Arc::new(Store::open(&dir.path().join("s.sqlite3"), "test").unwrap());
+            let dsh_home = dir.path().join("dsh-home");
+            std::fs::create_dir_all(&dsh_home).unwrap();
+            std::fs::write(dsh_home.join(".env"), "DEEPSEEK_API_KEY=sk-dsh-home-file\n").unwrap();
+            let empty_home = dir.path().join("empty-home");
+            std::fs::create_dir_all(&empty_home).unwrap();
+            let program = std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let instances = vec![
+                ProviderInstance {
+                    id: "ds-env".into(),
+                    driver: "deepseek".into(),
+                    program: Some(program.clone()),
+                    environment: [
+                        (
+                            "DSH_HOME".to_owned(),
+                            dsh_home.to_string_lossy().into_owned(),
+                        ),
+                        (
+                            "DSH_PERMISSION_MODE".to_owned(),
+                            "danger-full-access".to_owned(),
+                        ),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    ..ProviderInstance::default()
+                },
+                ProviderInstance {
+                    id: "ds-key".into(),
+                    driver: "deepseek".into(),
+                    program: Some(program.clone()),
+                    environment: [(
+                        "DSH_HOME".to_owned(),
+                        empty_home.to_string_lossy().into_owned(),
+                    )]
+                    .into_iter()
+                    .collect(),
+                    ..ProviderInstance::default()
+                },
+            ];
+            let value = serde_json::to_string(&instances).unwrap();
+            store
+                .change_settings(|_| {
+                    Ok((
+                        (),
+                        vec![crate::store::scoped_settings::SettingWrite::Global {
+                            key: "pref:provider_instances".into(),
+                            value: Some(value.clone()),
+                        }],
+                    ))
+                })
+                .unwrap();
+            secrets
+                .save("ds-key", "DEEPSEEK_API_KEY", "sk-bound-instance")
+                .unwrap();
+            let manager = EngineManager::new(
+                store,
+                Arc::new(TerminalManager::default()),
+                reqwest::Client::new(),
+                EngineConfig {
+                    lookup_latest: false,
+                    kernel_drivers: parse_kernel_drivers(Some(sel)),
+                    ..EngineConfig::default()
+                },
+            )
+            .with_credentials(creds)
+            .with_instance_secrets(secrets);
+            for id in ["ds-env", "ds-key"] {
+                let driver = manager.driver(id).unwrap();
+                let probe = driver.probe().await;
+                assert_eq!(
+                    probe.auth,
+                    Some(AuthState::LoggedIn),
+                    "{sel} {id} must receive its named env or bound DEEPSEEK_API_KEY"
+                );
+                assert!(probe.path.is_some(), "{sel} {id} resolves its program");
+            }
+        }
     }
 }
