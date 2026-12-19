@@ -584,6 +584,7 @@ export function CrewSettingsPage() {
         <CrewContinuousConfirm
           turnLimit={activeTurnLimit}
           wakeCeiling={wakeCeiling}
+          reset={continuousConfirm === "reset"}
           onClose={() => setContinuousConfirm(null)}
           onConfirm={async () => {
             if (continuousConfirm === "reset") resetProjectToDefaults(selectedProject.id);
