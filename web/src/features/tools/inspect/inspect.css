@@ -38,6 +38,13 @@
   min-width: 0;
 }
 
+.inspect-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .inspect-title {
   margin: 0;
   font-size: var(--text-heading);

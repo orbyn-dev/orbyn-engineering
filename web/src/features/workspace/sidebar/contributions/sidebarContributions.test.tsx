@@ -68,7 +68,7 @@ describe("sidebar work & palette contributions", () => {
 
   it("resolves palette optional contributions in deterministic order and preserves parity & core entries in fallback mode", async () => {
     const resolved = resolvePaletteCommandContributions({ crewPreview: true }, [...PALETTE_COMMAND_CONTRIBUTIONS].reverse());
-    expect(resolved.commands.map((c) => c.key)).toEqual(["plugins", "usage", "tasks", "skills", "memory", "reviews", "issues", "gate", "security-review"]);
+    expect(resolved.commands.map((c) => c.key)).toEqual(["plugins", "usage", "tasks", "skills", "memory", "reviews", "issues", "gate", "inspect", "security-review"]);
     expect(resolved.crew.map((c) => c.key)).toEqual(["crew:team", "crew:activity", "crew:reviewer-ledger", "crew:inbox", "crew:setup"]);
     expect(resolvePaletteCommandContributions({ crewPreview: false }, []).commands).toEqual([]);
 

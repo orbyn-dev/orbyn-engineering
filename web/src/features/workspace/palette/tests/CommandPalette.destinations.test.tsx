@@ -14,6 +14,7 @@ const DESTINATIONS = [
   { label: "Reviews", query: "reviews", hash: "#/pulls" },
   { label: "Issues", query: "issues", hash: "#/issues" },
   { label: "Review gate", query: "review gate", hash: "#/gate" },
+  { label: "Inspect", query: "inspect artifact", hash: "#/inspect" },
   { label: "Security review", query: "security review", hash: "#/security-review" },
 ] as const;
 
