@@ -184,20 +184,6 @@ impl Core {
 
     /// Reads the persisted Streaming Voice configuration without touching Computer Use state.
     pub fn voice_config(&self) -> Result<VoiceConfig> {
-        if self.kernel_read_selected(voice::kernel::VOICE_CONFIG_QUERY_KEY) {
-            static WARNED: Once = Once::new();
-            let reader = voice::kernel::VoiceConfigReader::for_device(&self.store);
-            return self.invoke_or_original::<voice::kernel::VoiceConfigReadQuery>(
-                reader,
-                (),
-                &WARNED,
-                || self.voice_config_original(),
-            );
-        }
-        self.voice_config_original()
-    }
-
-    pub(crate) fn voice_config_original(&self) -> Result<VoiceConfig> {
         self.store.voice_config()
     }
 
@@ -211,15 +197,6 @@ impl Core {
 
     /// Reports the current Streaming Voice readiness and model status.
     pub fn voice_status(&self) -> Result<VoiceStatus> {
-        if self.kernel_integration_selected(voice::kernel::VOICE_STATUS_ADAPTER_KEY) {
-            let config = self.voice_config()?;
-            let snapshot = self.voice.status(&config);
-            return Ok(voice::kernel::project_voice_status(&config, snapshot));
-        }
-        self.voice_status_original()
-    }
-
-    pub(crate) fn voice_status_original(&self) -> Result<VoiceStatus> {
         let config = self.voice_config()?;
         Ok(self.voice.status(&config))
     }
