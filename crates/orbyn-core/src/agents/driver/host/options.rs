@@ -253,7 +253,8 @@ pub fn muse(spec: &RunSpec, env: &InstanceEnv) -> Value {
     Value::Object(options)
 }
 /// OpenCode: model, effort, the run's MCP endpoint, optional `disabledSkills`,
-/// and `disableBackgroundCompaction` (off by default and always off for Crew workers).
+/// and `disableBackgroundCompaction` (off by default and always off for Crew tasks and
+/// channel-bot child runs).
 pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
     let mut options = Map::new();
     // A connection that declares a server URL attaches to that running server; an unbound
@@ -326,6 +327,7 @@ pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
     }
     let opt = &spec.options;
     let disable_bg = spec.crew_task.is_none()
+        && !spec.is_channel_bot()
         && opt
             .get("disableBackgroundCompaction")
             .or_else(|| opt.get("disable_background_compaction"))

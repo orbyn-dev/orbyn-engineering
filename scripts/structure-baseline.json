@@ -49,7 +49,7 @@
     "crates/orbyn-core/src/conversation/runs/link_scan.rs": 602,
     "crates/orbyn-core/src/conversation/runs/shape.rs": 689,
     "crates/orbyn-core/src/conversation/runs/tests/compact.rs": 663,
-    "crates/orbyn-core/src/conversation/runs/turn/start.rs": 628,
+    "crates/orbyn-core/src/conversation/runs/turn/start.rs": 627,
     "crates/orbyn-core/src/conversation/threads.rs": 674,
     "crates/orbyn-core/src/crew/autopilot/merge/correction.rs": 678,
     "crates/orbyn-core/src/crew/autopilot/merge/gitops.rs": 875,

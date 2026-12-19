@@ -142,7 +142,8 @@ impl CompactionRoute {
     /// OpenCode's declared owner depends on the server's reported background-compaction
     /// capability: with `supportsDisableBackgroundCompaction` the host can own triggering (only
     /// an explicit `disableBackgroundCompaction` opt-in on a non-Crew run disables auto);
-    /// without it the provider stays native-auto. Crew workers never disable background auto.
+    /// without it the provider stays native-auto. Crew tasks and channel-bot child runs never
+    /// disable background auto.
     pub fn opencode(handshake: Option<&OpenCodeHandshake>) -> Self {
         let Some(handshake) = handshake else {
             return Self {

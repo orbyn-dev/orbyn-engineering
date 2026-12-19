@@ -140,12 +140,21 @@ fn opencode_options_carry_model_effort_mcp_disabled_skills_and_compaction() {
     assert_eq!(enabled["disableBackgroundCompaction"], true);
     assert!(enabled.get("mcpUrl").is_none());
 
-    // Channel bots / Crew workers must never disable background compaction even if opted in.
+    // Crew tasks and channel-bot child runs must never disable background compaction even if opted in.
     spec.crew_task = Some("task-crew-1".into());
     let crew_bot = super::opencode(&spec, &crate::agents::driver::InstanceEnv::default());
     assert_eq!(crew_bot["disableBackgroundCompaction"], false);
 
     spec.crew_task = None;
+    spec.options.insert(
+        crate::agents::driver::RunSpec::CHANNEL_BOT_OPTION.into(),
+        "1".into(),
+    );
+    let channel_bot = super::opencode(&spec, &crate::agents::driver::InstanceEnv::default());
+    assert_eq!(channel_bot["disableBackgroundCompaction"], false);
+
+    spec.options
+        .remove(crate::agents::driver::RunSpec::CHANNEL_BOT_OPTION);
     spec.options
         .insert("disableBackgroundCompaction".into(), "false".into());
     let custom = super::opencode(&spec, &crate::agents::driver::InstanceEnv::default());

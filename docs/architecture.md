@@ -893,9 +893,10 @@ until one is advertised. OpenCode reads the engine host's read-only
 `supportsDisableBackgroundCompaction` and `serverVersion` from the `open` reply: with the
 capability (server 2.3.1 or later) the declared route is host-triggered; without it the provider
 stays native-auto; before the first open the route is undecided/unsupported. OpenCode run options
-keep native background compaction on by default and never disable it for Crew workers, so
-compaction stays available when host-triggered compaction is off or blocked (channel bots); only
-an explicit `disableBackgroundCompaction` opt-in on a non-Crew run turns background auto off.
+keep native background compaction on by default and never disable it for Crew tasks or
+channel-bot child runs, so compaction stays available when host-triggered compaction is off or
+blocked; only an explicit `disableBackgroundCompaction` opt-in on an ordinary run turns
+background auto off.
 DeepSeek and Antigravity compact natively and add manual support only when `compact` is
 advertised. The composer shows Orbyn's `compact` only for routes that
 statically offer it, and shows negotiated routes only through engine-advertised commands; a
