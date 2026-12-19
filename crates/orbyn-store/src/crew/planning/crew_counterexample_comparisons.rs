@@ -2,7 +2,7 @@
 //! A person's answer is recorded with the comparison in one commit; only choosing fix 1 or
 //! fix 2 records a project decision, atomically. Deferral and dismissal record no policy.
 use orbyn_contracts::{
-    ComparisonChoice, ComparisonState, CounterexampleComparison, DecisionEvidenceResult,
+    AgUiEvent, ComparisonChoice, ComparisonState, CounterexampleComparison, DecisionEvidenceResult,
     RecordDecisionRequest,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -278,6 +278,45 @@ impl Store {
                 "UPDATE crew_counterexample_comparisons SET record=?3 WHERE project_id=?1 AND id=?2",
                 params![project, id, serde_json::to_string(&record)?],
             )?;
+            Ok(record)
+        })
+    }
+
+    /// Settles one running comparison and appends its thread card event in the same transaction.
+    /// A cancelled or already settled comparison cannot be overwritten and emits no event.
+    pub fn counterexample_settle_comparison(
+        &self,
+        project: &str,
+        id: &str,
+        action: &str,
+        change: impl FnOnce(&mut CounterexampleComparison) -> Result<()>,
+        events: Option<(&str, &[AgUiEvent])>,
+    ) -> Result<CounterexampleComparison> {
+        self.commit(|tx, appended| {
+            check(tx, project)?;
+            let mut record = comparison_record(tx, project, id)?;
+            let before = record.clone();
+            change(&mut record)?;
+            if record != before {
+                record.updated_at = now();
+                audit(tx, project, action, id)?;
+                tx.execute(
+                    "UPDATE crew_counterexample_comparisons SET record=?3 WHERE project_id=?1 AND id=?2",
+                    params![project, id, serde_json::to_string(&record)?],
+                )?;
+                if let Some((thread_id, events)) = events {
+                    let belongs: i64 = tx.query_row(
+                        "SELECT count(*) FROM threads WHERE id=?1 AND project_id=?2",
+                        params![thread_id, project],
+                        |row| row.get(0),
+                    )?;
+                    if belongs > 0 {
+                        for event in events {
+                            super::insert_event(tx, appended, thread_id, None, event)?;
+                        }
+                    }
+                }
+            }
             Ok(record)
         })
     }
