@@ -447,10 +447,63 @@ impl SkillLibraryStore {
         }
     }
 
-    /// Put back a checkpoint's pointer and generation mappings, then prune what no
-    /// longer belongs to the restored state. Pins and active stages are untouched.
+    /// Put back a checkpoint's pointer and generation mappings without rewinding a
+    /// generation or pin created after it. Pins and active stages stay untouched.
     pub(crate) fn restore_overlay(&self, checkpoint: OverlayCheckpoint) -> Result<()> {
-        match &checkpoint.current {
+        let _files = self
+            .files
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut checkpoint = checkpoint;
+        let revisions = self.cache_dir.join(REVISIONS_DIR);
+        checkpoint.current = checkpoint.current.filter(|current| {
+            match validate_published(&current.root, &current.revision, Some(&current.tree_digest)) {
+                Ok(_) => true,
+                Err(error) => {
+                    tracing::warn!(%error, revision = %current.revision, path = %current.root.display(), "discarding an unavailable restored skill library root");
+                    false
+                }
+            }
+        });
+        checkpoint
+            .recent
+            .retain(|dir| valid_root_name(dir) && revisions.join(dir).is_dir());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut previous_roots = state.previous_roots.clone();
+        let mut previous_revisions = state.previous_revisions.clone();
+        for (generation, root) in &checkpoint.previous_roots {
+            previous_roots
+                .entry(*generation)
+                .or_insert_with(|| root.clone());
+        }
+        for (generation, revision) in &checkpoint.previous_revisions {
+            previous_revisions
+                .entry(*generation)
+                .or_insert_with(|| revision.clone());
+        }
+        let mut generation = state.generation;
+        if state.generation > checkpoint.generation {
+            if let Some(current) = &checkpoint.current {
+                previous_roots.insert(checkpoint.generation, current.root.clone());
+                previous_revisions.insert(checkpoint.generation, current.revision.clone());
+            }
+            if let Some(live) = &state.current
+                && state
+                    .pinned
+                    .get(&state.generation)
+                    .is_some_and(|pin| pin.count > 0)
+            {
+                previous_roots.insert(state.generation, live.root.clone());
+                previous_revisions.insert(state.generation, live.revision.clone());
+                generation += 1;
+            }
+        }
+        let current = checkpoint.current;
+        let recent = checkpoint.recent;
+        match &current {
             Some(current) => {
                 let root = current.root.file_name().and_then(|name| name.to_str());
                 let root = root.filter(|name| *name != current.revision);
@@ -458,23 +511,19 @@ impl SkillLibraryStore {
                     &self.cache_dir,
                     &current.revision,
                     &current.tree_digest,
-                    &checkpoint.recent,
+                    &recent,
                     root,
                 )?
             }
             None => remove_path_no_follow(&self.cache_dir.join(CURRENT_FILE))?,
         }
-        {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.generation = checkpoint.generation;
-            state.current = checkpoint.current;
-            state.recent = checkpoint.recent;
-            state.previous_roots = checkpoint.previous_roots;
-            state.previous_revisions = checkpoint.previous_revisions;
-        }
+        state.generation = generation;
+        state.previous_roots = previous_roots;
+        state.previous_revisions = previous_revisions;
+        state.current = current;
+        state.recent = recent;
+        drop(state);
+        drop(_files);
         self.prune_published();
         Ok(())
     }
