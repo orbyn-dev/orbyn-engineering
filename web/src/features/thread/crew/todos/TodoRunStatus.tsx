@@ -3,8 +3,6 @@ import type { SessionWorker } from "../../../../generated/SessionWorker";
 import { Button } from "../../../../ui/controls";
 import { shortClock } from "../session/sessionFormat";
 import {
-  PROJECTION_CHIP,
-  PROJECTION_NOTE,
   continueCopy,
   policyView,
   stopLabelOf,
@@ -15,12 +13,12 @@ import "./todoRun.css";
 
 function todoTurnsNote(turns: ReturnType<typeof turnWindowView>): string {
   if (!turns.known) return "Turns Unknown";
-  return `Turns ${turns.turnsUsed} of ${turns.turnBudget} effective window (pauses at step ${turns.turnBudget! + 1})`;
+  return `${turns.label} (${turns.note})`;
 }
 
 /**
  * Pass 642 to-do dock run state: collapsed shows Policy + no-stop-reason; expanded shows the paused
- * turn-budget state, turns, Continue/Stop and projection note. Reads only P0 worker/policy facts.
+ * turn-budget state, turns and Continue/Stop. Reads only the worker and policy facts.
  */
 export function TodoRunStatus({
   expanded,
@@ -60,7 +58,6 @@ export function TodoRunStatus({
     <p className="cng-todo-policy">
       <b>Policy:</b> {policyText}
       {pv.savedLimitChip ? <span className="cng-chip">{pv.savedLimitChip}</span> : null}
-      <span className="cng-chip">{PROJECTION_CHIP}</span>
     </p>
   );
 
@@ -98,8 +95,8 @@ export function TodoRunStatus({
           <p className="cng-todo-turns">{todoTurnsNote(turns)}</p>
           <p className="cng-todo-note">
             {turns.known
-              ? `Paused at the turn budget (${stop.label}; effective window ${turns.turnsUsed} of ${turns.turnBudget}, pauses at step ${turns.turnBudget! + 1}); ${goalActive ? "the goal stays Active; " : ""}nothing re-runs automatically.`
-              : `Paused at the turn budget (${stop.label}); ${goalActive ? "the goal stays Active; " : ""}nothing re-runs automatically.`}
+              ? `Paused at the turn limit (${stop.label}; ${turns.turnsUsed} of ${turns.turnBudget} turns used, pauses at turn ${turns.turnBudget! + 1}); ${goalActive ? "the goal stays Active; " : ""}nothing re-runs automatically.`
+              : `Paused at the turn limit (${stop.label}); ${goalActive ? "the goal stays Active; " : ""}nothing re-runs automatically.`}
           </p>
         </>
       ) : running ? (
@@ -115,7 +112,6 @@ export function TodoRunStatus({
           <Button small tone="secondary" onClick={onStop}>Stop {name}</Button>
         ) : null}
       </div>
-      <p className="cng-todo-projection">{PROJECTION_NOTE}</p>
     </div>
   );
 }

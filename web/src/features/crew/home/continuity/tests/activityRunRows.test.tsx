@@ -101,18 +101,17 @@ describe("Order 5 S2 PR C run rows model", () => {
   });
 
 
-  it("uses the shared precise labels for closed E1/E2 worker codes (dedup consequence)", () => {
-    // Before the shared mapping lift, C's local subset collapsed these to generic Stopped; the shared
-    // stopLabelOf maps the closed codes to the reviewed E1/E2 labels shown in the legend.
+  it("uses the shared precise labels for closed worker stop codes and preserves worker bot roles", () => {
     for (const [code, label] of [
       ["repeated_failure", "Stopped · repeated failure"],
       ["unacknowledged_stall", "Stopped · unacknowledged stall"],
       ["write_outcome_unknown", "Stopped · write outcome unknown"],
       ["stalled", "Stopped · stalled"],
     ] as const) {
-      const rows = buildActivityRunRows("p-app", [input({ workers: [worker({ group: "settled", status_label: "Stopped", stop_code: code })] })]);
+      const rows = buildActivityRunRows("p-app", [input({ workers: [worker({ role: "reviewer", group: "settled", status_label: "Stopped", stop_code: code })] })]);
       expect(rows).toHaveLength(1);
       expect(rows[0]!.kind).toBe("stopped");
+      expect(rows[0]!.botRole).toBe("reviewer");
       expect(rows[0]!.pill).toBe(label);
       expect(rows[0]!.meta).toContain(label);
       expect(rows[0]!.meta).not.toContain("Stopped by you");
@@ -139,30 +138,32 @@ describe("Order 5 S2 PR C run rows model", () => {
     expect(new Set(rows.map((row) => row.id)).size).toBe(rows.length);
   });
 
-  it("renders Activity run rows with Inspect links, E1/E2 legend link and a11y", () => {
-    const rows = buildActivityRunRows("p-app", [input({ workers: [worker({ group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20 })] })]);
+  it("renders Activity run rows with actual worker BotFace roles, clean legend link and a11y", () => {
+    const rows = buildActivityRunRows("p-app", [
+      input({ threadId: "t-build", workers: [worker({ role: "builder", group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20 })] }),
+      input({ threadId: "t-design", workers: [worker({ bot_id: "design", bot_name: "Designer", role: "designer", group: "settled", status_label: "Stopped", stop_code: "stopped" })] }),
+      input({ threadId: "t-unknown", workers: [worker({ bot_id: "w-1", bot_name: "Helper", role: null, group: "settled", status_label: "Stopped", stop_code: "stopped" })] }),
+      input({ threadId: "t-goal", workers: [], goal: goal({ state: "paused", summary: "Goal paused." }) }),
+    ]);
     const { container } = render(<ActivityRunRows rows={rows} projectId="p-app" />);
     const list = screen.getByRole("list", { name: "Run state" });
     expect(within(list).getByText("Builder paused at the turn limit")).toBeVisible();
-    expect(within(list).getByRole("link", { name: "Inspect" })).toHaveAttribute("href", "#/threads/t-1");
-    const legendLink = screen.getByRole("link", { name: "Stop label legend (E1/E2)" });
+    expect(within(list).getAllByRole("link", { name: "Inspect" })[0]).toHaveAttribute("href", "#/threads/t-build");
+    const faceRoles = Array.from(list.querySelectorAll(".bf-root")).map((el) => el.getAttribute("data-role"));
+    expect(faceRoles).toEqual(["builder", "designer", "custom", "chief_of_staff"]);
+    const legendLink = screen.getByRole("link", { name: "Stop label legend" });
     // Legend/link sit outside the role=list container (a11y tidy); rows stay listitems.
-    expect(within(list).queryByRole("link", { name: "Stop label legend (E1/E2)" })).toBeNull();
-    expect(within(list).queryByText("Stop labels (worker/task) and goal pause reasons")).toBeNull();
+    expect(within(list).queryByRole("link", { name: "Stop label legend" })).toBeNull();
+    expect(within(list).queryByText("Stop labels and goal pause reasons")).toBeNull();
     expect(legendLink).toHaveAttribute("href", expect.stringContaining("#/crew/activity"));
     const legend = document.getElementById("run-legend");
     expect(legend).not.toBeNull();
-    expect(legend).toHaveAttribute("data-legend", "partial");
-    expect(legend).toHaveTextContent("Stop labels (worker/task) and goal pause reasons");
-    expect(legend).toHaveTextContent("Partial legend. Shipped bot stop labels: Stopped · turn budget (worker/task pauses at the budget; goal stays Active; Continue resets task_turns_used), Stopped · repeated failure (E1), Stopped · unacknowledged stall (E1), Stopped · write outcome unknown (E1), and fallback Stopped · stalled (E2, older/unclassified stalls). Stopped · Stopped by you is live copy; after reload a bare Stopped is not distinguishable without a closed cause.");
-    expect(legend).toHaveTextContent("Goal pause reasons are free-text summaries (for example “A worker was stopped. Review its changes before resuming.” or “The lead did not advance the goal after one corrective planning turn…”), with structured codes only where shipped: no_progress_after_corrective_turn, wake_ceiling_reached, paused_for_owner, restart_interrupted, retry_exhausted. Partial / deferred: other goal pause reasons — invalid_plan, attempt budget exhausted, stale_wait, missing_wake_condition, CI waits, worker stopped and restart pauses — render from their free-text summary; no closed code is invented.");
-    expect(legend).toHaveTextContent("Worker/task paused at the turn budget; goal stays Active; Turns 20 of 20 effective window (turns_used + step_count − 1; pauses at step 21); Continue resets task_turns_used for an explicit new 20-turn window; no silent re-run.");
-    expect(legend).toHaveTextContent("Worker stopped after repeated failures; goal stays Active unless paused separately; existing changes are kept.");
-    expect(legend).toHaveTextContent("Worker stopped after an unacknowledged stall; no automatic retry or replacement.");
-    expect(legend).toHaveTextContent("Worker stopped with an unknown write outcome; verify the checkout before retrying; nothing is marked verified.");
-    expect(legend).toHaveTextContent("Older/unclassified stall; shown only when no E1 label applies.");
-    expect(legend).toHaveTextContent("“A worker was stopped. Review its changes before resuming.” Resume goal only clears the summary and wakes the lead; it does not reset a task’s turn window; Stop goal is final.");
-    expect(legend).toHaveTextContent("Design-ahead read projection: policy, effective turn window and structured stop labels are derived from the project profile + run fields; SessionWorker/CrewGoal do not persist them today. No new ledger or table; read-only projection.");
+    expect(legend).not.toHaveAttribute("data-legend");
+    expect(legend).toHaveTextContent("Stop labels and goal pause reasons");
+    expect(legend).toHaveTextContent("Worker stop labels reflect the recorded cause when available.");
+    expect(legend).toHaveTextContent("Goal pause reasons show the recorded pause summary when present. A recognized cause also shows its label (Wake ceiling reached, No progress after corrective turn, Invalid plan, Attempt budget exhausted, Stale wait, or Missing wake condition), and a stall pause shows its matching stop label.");
+    expect(legend).toHaveTextContent("Worker paused at the turn limit; goal stays Active; Continue resets the turn counter for an explicit new turn window; no silent re-run.");
+    expect(legend).not.toHaveTextContent(/Partial legend|E1|E2|design-ahead|SessionWorker|task_turns_used|turns_used \+ step_count|paused_for_owner|retry_exhausted/);
     legendLink.addEventListener("click", (event) => event.preventDefault());
     legendLink.click();
     expect(document.getElementById("run-legend")).toBe(legend);

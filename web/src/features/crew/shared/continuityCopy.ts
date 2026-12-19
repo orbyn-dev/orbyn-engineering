@@ -1,17 +1,14 @@
 // Order 5 S2 (Pass 642): shared, pure mapping/copy for run status, stop reasons and fail-safe states.
 //
 // No React, no store imports. Components read these helpers so the reviewed D5 copy lives once.
-// P0 supplies policy/turns/stop codes as a read projection (not persisted); a missing or
-// unclassified value stays Unknown/generic and is never inferred from free text or usage totals.
+// Policy, turns and stop codes come from the read model; a missing or unclassified value stays
+// Unknown/generic and is never inferred from free text or usage totals.
 import type { CrewGoal } from "../../../generated/CrewGoal";
 import type { CrewGoalStatusRead } from "../../../generated/CrewGoalStatusRead";
 import type { CrewPolicyRead } from "../../../generated/CrewPolicyRead";
 import type { CrewStopCode } from "../../../generated/CrewStopCode";
 import { routeHref } from "../../../product/state/route";
 
-export const PROJECTION_CHIP = "design-ahead read projection";
-export const PROJECTION_NOTE =
-  "Design-ahead read projection: policy, effective turn window and structured stop label are derived for display from the project profile and run fields; SessionWorker/CrewGoal do not persist them today. No new ledger or table; read-only projection.";
 export const STOP_RELOAD_CAVEAT =
   "Stopped · Stopped by you is live copy; after reload a bare Stopped is not distinguishable without a closed cause.";
 export const G4_STOP_COPY =
@@ -26,7 +23,7 @@ export const STOP_TASK_CONFIRM_BODY =
 export const STOP_TASK_KEEP_COPY = "Keep working";
 export const STOP_TASK_STOP_COPY = "Stop task";
 export const STOP_TASK_SUB_COPY =
-  "Keep working is the focused/default action. Stop is always available; Escape or Cancel returns without stopping, and nothing is cancelled before you confirm. Read projection: policy, effective turn window and stop labels are design-ahead (project profile + run fields), not persisted on SessionWorker/CrewGoal today; no new ledger/table.";
+  "Keep working is the focused/default action. Stop is always available; Escape or Cancel returns without stopping, and nothing is cancelled before you confirm.";
 
 const clean = (value: string | null | undefined, max = 240): string =>
   Array.from(value ?? "")
@@ -57,19 +54,15 @@ export interface PolicyView {
   /** Continuous: `saved turn limit N kept for a switch back to Finite`; Finite: `Saved turn limit N`. */
   savedLimitChip: string | null;
   fallbackAlert: { title: string; body: string; kept: string; updatesLabel: string; updatesHref: string } | null;
-  projectionChip: string;
-  projectionNote: string;
 }
 
 const POLICY_UNKNOWN_CHIP = "Policy: Unknown";
 const UPDATES_HREF = routeHref({ name: "settings", section: "maintenance" });
 
-/** P0 A/B read projection -> reviewed Pass 642 policy copy. Never infer from a current profile. */
+/** Project policy read -> plain policy copy. Never infer from a current profile. */
 export function policyView(policy: CrewPolicyRead | null | undefined): PolicyView {
-  const base = { projectionChip: PROJECTION_CHIP, projectionNote: PROJECTION_NOTE };
   if (!policy || typeof policy !== "object" || !policy.effective_policy) {
     return {
-      ...base,
       known: false,
       effective: "unknown",
       effectiveLabel: "Unknown",
@@ -120,7 +113,6 @@ export function policyView(policy: CrewPolicyRead | null | undefined): PolicyVie
       }
     : null;
   return {
-    ...base,
     known: true,
     effective: mode,
     effectiveLabel,
@@ -141,7 +133,7 @@ export interface TurnWindowView {
   known: boolean;
   /** `Turns N of M` when both readings exist; `Turns Unknown` otherwise. */
   label: string;
-  /** `effective window (turns_used + step_count − 1); pauses at step M + 1`. */
+  /** Plain-English turn limit note: `pauses at turn M + 1`. */
   note: string | null;
   turnsUsed: number | null;
   turnBudget: number | null;
@@ -157,7 +149,7 @@ export function turnWindowView(input: { turnsUsed?: number | null; turnBudget?: 
   return {
     known: true,
     label: `Turns ${used} of ${budget}`,
-    note: `effective window (turns_used + step_count − 1); pauses at step ${budget + 1}`,
+    note: `pauses at turn ${budget + 1}`,
     turnsUsed: used,
     turnBudget: budget,
   };
@@ -193,27 +185,6 @@ const STOP_CODE_LABELS: Record<CrewStopCode, { label: string; tone: StopTone }> 
   stale_wait: { label: "Stale wait", tone: "warn" },
   missing_wake_condition: { label: "Missing wake condition", tone: "warn" },
 };
-
-export const E1_E2_STOP_LABELS = [
-  { code: "turn_budget", group: "shipped", label: "Stopped · turn budget", note: "worker/task pauses at the budget; goal stays Active; Continue resets task_turns_used" },
-  { code: "repeated_failure", group: "E1", label: "Stopped · repeated failure", note: "E1" },
-  { code: "unacknowledged_stall", group: "E1", label: "Stopped · unacknowledged stall", note: "E1" },
-  { code: "write_outcome_unknown", group: "E1", label: "Stopped · write outcome unknown", note: "E1" },
-  { code: "stalled", group: "E2", label: "Stopped · stalled", note: "E2 fallback (older/unclassified stalls)" },
-  { code: "stopped_by_you", group: "live", label: "Stopped · Stopped by you", note: "live copy; after reload a bare Stopped is not distinguishable without a closed cause" },
-] as const;
-
-export const GOAL_PAUSE_DEFERRED = [
-  "invalid_plan",
-  "attempt budget exhausted",
-  "stale_wait",
-  "missing_wake_condition",
-  "CI waits",
-  "worker stopped",
-  "restart pauses",
-  "paused_for_owner",
-  "retry_exhausted",
-] as const;
 
 const LEGACY_LABELS: ReadonlyMap<string, CrewStopCode> = new Map(
   (Object.entries(STOP_CODE_LABELS) as [CrewStopCode, { label: string }][]).map(([code, entry]) => [entry.label, code]),
@@ -308,7 +279,7 @@ export interface ContinueCopy {
   explicit: string;
   /** Direct-bot copy: resumes the same eligible session; one-shot children stay read-only. */
   direct: string;
-  /** To-do action copy: resets task_turns_used. */
+  /** To-do action copy: resets the turn counter. */
   todo: string;
   noSilent: string;
   savedLimit: string | null;
@@ -323,11 +294,11 @@ export function continueCopy(target: string, turnBudget: number | null, options:
   const savedPolicy = options.savedVersion != null ? `the saved policy stays version ${options.savedVersion}` : "the saved policy stays preserved";
   return {
     label: `Continue ${name}`,
-    runLimit: `Continue ${name} resets this task’s turn window (turns_used) and gives ${window} explicitly. If it hits the budget again, it pauses for you.`,
-    fallback: `Continue ${name} resets this task’s turn window (turns_used) and starts ${window} explicitly${goalPhrase}; no automatic replacement attempt is started; ${savedPolicy}.`,
-    explicit: `Continue ${name} resets this task’s turn window (turns_used) and starts ${window} explicitly${goalPhrase}.`,
+    runLimit: `Continue ${name} resets this task’s turn counter and gives ${window} explicitly. If it reaches the turn limit again, it pauses for you.`,
+    fallback: `Continue ${name} resets this task’s turn counter and starts ${window} explicitly${goalPhrase}; no automatic replacement attempt is started; ${savedPolicy}.`,
+    explicit: `Continue ${name} resets this task’s turn counter and starts ${window} explicitly${goalPhrase}.`,
     direct: `Continue ${name} resumes the same eligible session explicitly; one-shot children stay read-only.`,
-    todo: `Continue ${name} resets task_turns_used; explicit new window.`,
+    todo: `Continue ${name} resets this task’s turn counter; explicit new window.`,
     noSilent: goalActive ? `${NO_SILENT_RERUN} ${GOAL_STAYS_ACTIVE}` : NO_SILENT_RERUN,
     savedLimit: budget === null ? null : `The saved turn limit (${budget} turns) is preserved.`,
   };
@@ -361,11 +332,8 @@ export function runLimitView(input: { targetName?: string | null; turnBudget?: n
       ? `${target} reached the turn budget for this task.`
       : `${target} reached the ${budget}-turn budget for this task.`;
   const cont = continueCopy(target, budget, { savedVersion: input.savedVersion });
-  const savedPolicy = input.savedVersion != null ? `the saved policy stays version ${input.savedVersion}` : "the saved policy stays preserved";
   const noSilent = fallback
-    ? budget === null
-      ? `Stop and Continue stay usable. Continue ${target} resets this task’s turn window (turns_used) and starts another turn window explicitly; the goal stays Active; no automatic replacement attempt is started; ${savedPolicy}.`
-      : `Stop and Continue stay usable. Continue ${target} resets this task’s turn window (turns_used) and starts another ${budget}-turn window explicitly; the goal stays Active; no automatic replacement attempt is started; ${savedPolicy}.`
+    ? `Stop and Continue stay usable. ${cont.fallback}`
     : `${NO_SILENT_RERUN} ${GOAL_STAYS_ACTIVE} ${cont.savedLimit ?? ""} ${cont.runLimit}`.replace(/\s+/g, " " ).trim();
   return {
     pauseChip: "Paused",
@@ -422,17 +390,18 @@ export function stopTaskConfirmCopy(): { title: string; body: string; keep: stri
   return { title: STOP_TASK_CONFIRM_TITLE, body: STOP_TASK_CONFIRM_BODY, keep: STOP_TASK_KEEP_COPY, stop: STOP_TASK_STOP_COPY, danger: G4_STOP_COPY };
 }
 
-// Pass 643.5 E1/E2 legend copy shared by Activity/Return rows (formerly local to S2 C).
-export const ACTIVITY_RUN_LEGEND_LABEL = "Stop label legend (E1/E2)";
-export const ACTIVITY_RUN_LEGEND_HEADING = "Stop labels (worker/task) and goal pause reasons";
-export const ACTIVITY_RUN_LEGEND_PARTIAL = "Shipped bot stop labels: Stopped · turn budget (worker/task pauses at the budget; goal stays Active; Continue resets task_turns_used), Stopped · repeated failure (E1), Stopped · unacknowledged stall (E1), Stopped · write outcome unknown (E1), and fallback Stopped · stalled (E2, older/unclassified stalls). Stopped · Stopped by you is live copy; after reload a bare Stopped is not distinguishable without a closed cause.";
-export const ACTIVITY_RUN_LEGEND_GOAL = "Goal pause reasons are free-text summaries (for example “A worker was stopped. Review its changes before resuming.” or “The lead did not advance the goal after one corrective planning turn…”), with structured codes only where shipped: no_progress_after_corrective_turn, wake_ceiling_reached, paused_for_owner, restart_interrupted, retry_exhausted. Partial / deferred: other goal pause reasons — invalid_plan, attempt budget exhausted, stale_wait, missing_wake_condition, CI waits, worker stopped and restart pauses — render from their free-text summary; no closed code is invented.";
-export const ACTIVITY_RUN_LEGEND_PROJECTION = "Design-ahead read projection: policy, effective turn window and structured stop labels are derived from the project profile + run fields; SessionWorker/CrewGoal do not persist them today. No new ledger or table; read-only projection.";
+// Legend copy shared by Activity/Return rows, aligned with crates/orbyn-core/src/crew/policy_read.rs.
+export const ACTIVITY_RUN_LEGEND_LABEL = "Stop label legend";
+export const ACTIVITY_RUN_LEGEND_HEADING = "Stop labels and goal pause reasons";
+export const ACTIVITY_RUN_LEGEND_INTRO =
+  "Worker stop labels reflect the recorded cause when available. Stopped · Stopped by you is shown during the live session; after reload, a generic Stopped label is shown unless a specific stop cause was saved.";
+export const ACTIVITY_RUN_LEGEND_GOAL =
+  "Goal pause reasons show the recorded pause summary when present. A recognized cause also shows its label (Wake ceiling reached, No progress after corrective turn, Invalid plan, Attempt budget exhausted, Stale wait, or Missing wake condition), and a stall pause shows its matching stop label. Other pause reasons show only the recorded summary; no label is invented.";
 export const ACTIVITY_RUN_LEGEND_ENTRIES: readonly { label: string; note: string }[] = [
-  { label: "Stopped · turn budget", note: "Worker/task paused at the turn budget; goal stays Active; Turns 20 of 20 effective window (turns_used + step_count − 1; pauses at step 21); Continue resets task_turns_used for an explicit new 20-turn window; no silent re-run." },
-  { label: "Stopped · repeated failure (E1)", note: "Worker stopped after repeated failures; goal stays Active unless paused separately; existing changes are kept." },
-  { label: "Stopped · unacknowledged stall (E1)", note: "Worker stopped after an unacknowledged stall; no automatic retry or replacement." },
-  { label: "Stopped · write outcome unknown (E1)", note: "Worker stopped with an unknown write outcome; verify the checkout before retrying; nothing is marked verified." },
-  { label: "Stopped · stalled (E2 fallback)", note: "Older/unclassified stall; shown only when no E1 label applies." },
-  { label: "Goal paused · free-text summary", note: "“A worker was stopped. Review its changes before resuming.” Resume goal only clears the summary and wakes the lead; it does not reset a task’s turn window; Stop goal is final." },
+  { label: "Stopped · turn budget", note: "Worker paused at the turn limit; goal stays Active; Continue resets the turn counter for an explicit new turn window; no silent re-run." },
+  { label: "Stopped · repeated failure", note: "Worker stopped after repeated failures; goal stays Active unless paused separately; existing changes are kept." },
+  { label: "Stopped · unacknowledged stall", note: "Worker stopped after an unacknowledged stall; no automatic retry or replacement." },
+  { label: "Stopped · write outcome unknown", note: "Worker stopped with an unknown write outcome; verify the checkout before retrying; nothing is marked verified." },
+  { label: "Stopped · stalled", note: "Worker stopped due to a stall when no more specific cause was recorded." },
+  { label: "Goal paused", note: "Shows the recorded summary when available. Resume goal clears the pause summary and wakes the lead without resetting a task’s turn counter; Stop goal is final." },
 ];
