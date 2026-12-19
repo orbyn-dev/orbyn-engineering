@@ -7,6 +7,7 @@ pub(crate) mod events;
 pub(crate) mod import;
 pub(crate) mod lifecycle;
 pub(crate) mod native_sessions;
+pub(crate) mod open_calls;
 pub mod repos;
 pub mod search;
 #[cfg(test)]

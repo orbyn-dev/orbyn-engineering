@@ -10,6 +10,7 @@ use orbyn_contracts::{CrewGoal, CrewGoalAttempt, RunState};
 
 use super::target::{
     ActiveTarget, active_target, bot_held_or_paused, bot_queued_or_acquiring, bot_running_state,
+    has_open_tool_call,
 };
 
 use super::{
@@ -222,7 +223,7 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
     let exempt = has_approval_or_wait
         || ci_delivery
         || scan.running_jobs > 0
-        || scan.open_tool_calls > 0
+        || has_open_tool_call(core, worker)
         || scan.polling_wait_active;
     if exempt {
         // Approval, CI delivery, a running job, an open call or a successful polling wait is a
@@ -295,7 +296,7 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
         quiet_secs,
         stall_secs,
         running_jobs: scan.running_jobs,
-        open_tool_calls: scan.open_tool_calls,
+        open_tool_calls: usize::from(has_open_tool_call(core, worker)),
         polling_wait: scan.polling_wait_active,
         has_approval_or_wait,
         ci_delivery,
