@@ -9,6 +9,7 @@ import { useUi, applyTheme } from "../product/state/ui";
 import { ErrorState, Splash } from "../product/ui/states";
 import { onShellEvent, ScreenBoundary, Shell } from "./shell";
 import { useConnection, watchConnection } from "../product/state/connection";
+import { migrateLegacyModelPrefsOnce } from "../product/state/modelStore";
 import { useIdeMode } from "../features/ide";
 import { upgradeToast } from "../product/state/healthToasts";
 import { SnapshotRuntime } from "../features/snapshot";
@@ -170,6 +171,7 @@ function BootedApp() {
     if (!ready) return;
     void readShellStatus().catch(() => undefined);
     void useIdeMode.getState().load();
+    void migrateLegacyModelPrefsOnce().catch(() => undefined);
     const preview = matchPreviewWindowRoute(window.location.hash);
     const auxiliary = Boolean(preview || launcherWindowRoute(window.location.hash) || isComputerOverlayRoute(window.location.hash));
     return followShell((event) => {

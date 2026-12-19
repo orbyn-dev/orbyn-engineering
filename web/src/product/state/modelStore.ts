@@ -2,8 +2,11 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { api } from "../../api/client";
 import { asBackground } from "../../api/lanes";
+import { queryPreferences, updatePreferences } from "../../api/preferences";
 import type { EngineModels, ModelInfo } from "../../api/types";
 import { toFailure } from "../../lib/useAsync";
+import { useUi } from "./ui";
+import { clearLegacyModelPrefs, pendingLegacyModelPrefs } from "./ui/savedPrefs";
 
 interface ModelState {
   byEngine: Record<string, EngineModels>;
@@ -240,4 +243,48 @@ export function readFavouritesReadback(value: unknown, fallback: readonly string
   const favorites = Array.isArray(record.favorites) ? record.favorites.filter((entry): entry is string => typeof entry === "string") : null;
   const models = Array.isArray(record.models) ? (record.models as ModelInfo[]) : null;
   return { favorites: favorites ?? (models ? [...fallback] : null), models };
+}
+
+const prefStrings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+
+/** Moves the old browser-local hidden/ordered model lists into the service preferences. */
+export async function migrateLegacyModelPrefs(): Promise<boolean> {
+  const legacy = pendingLegacyModelPrefs();
+  if (!legacy) return false;
+  const read = await queryPreferences({ scope: {}, keys: ["hidden_models", "model_order"] });
+  const hiddenRow = read.rows.find((row) => row.key === "hidden_models");
+  const orderRow = read.rows.find((row) => row.key === "model_order");
+  if (!hiddenRow || !orderRow || read.catalog.selection.kind === "unavailable") {
+    throw new Error("Model preferences are unavailable.");
+  }
+  const hidden = prefStrings(hiddenRow.value);
+  const order = prefStrings(orderRow.value);
+  const nextHidden = [...new Set([...hidden, ...legacy.hidden])];
+  const nextOrder = order.length > 0 ? order : legacy.order;
+  const edits: Record<string, { op: "set"; value: string[] }> = {};
+  if (JSON.stringify(nextHidden) !== JSON.stringify(hidden)) edits.hidden_models = { op: "set", value: nextHidden };
+  if (JSON.stringify(nextOrder) !== JSON.stringify(order)) edits.model_order = { op: "set", value: nextOrder };
+  if (Object.keys(edits).length > 0) {
+    await updatePreferences({
+      scope: {},
+      membership_version: read.catalog.version,
+      if_match: {
+        ...(edits.hidden_models ? { hidden_models: hiddenRow.revision } : {}),
+        ...(edits.model_order ? { model_order: orderRow.revision } : {}),
+      },
+      edits,
+    });
+    useUi.getState().bumpPreferencesRevision();
+    await useModelStore.getState().revalidate();
+  }
+  clearLegacyModelPrefs();
+  return true;
+}
+
+let migrationInFlight: Promise<boolean> | null = null;
+
+export function migrateLegacyModelPrefsOnce(): Promise<boolean> {
+  if (!migrationInFlight) migrationInFlight = migrateLegacyModelPrefs().finally(() => { migrationInFlight = null; });
+  return migrationInFlight;
 }

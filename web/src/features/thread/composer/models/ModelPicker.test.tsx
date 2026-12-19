@@ -523,6 +523,26 @@ it("renders reasoning_effort tag when config:reasoning_effort is exposed at the 
   expect(chatOption.querySelector(".model-option-tag")).toHaveTextContent("reasoning_effort");
 });
 
+it("takes hidden models and order from the service catalog rather than browser-local preferences", async () => {
+  const served: EngineModels = {
+    ...catalog,
+    models: [
+      { id: "middle", label: "Middle model", description: null, is_default: false, custom: false, options: [] },
+      { id: "small", label: "Small model", description: null, is_default: true, custom: false, options: [] },
+      { id: "big", label: "Big model", description: null, is_default: false, custom: false, options: [] },
+    ],
+  };
+  mock.setEngineModels("codex", served);
+  mock.handle("PUT", "/api/preferences", { values: { hidden_models: ["codex:big"], model_order: ["codex:small"] } });
+  await useModelStore.getState().reload("codex");
+  const user = userEvent.setup();
+  render(<ModelPickerTrigger engines={engines} selected={{ engine: "codex", model: "small" }} onPick={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: "Small model" }));
+  const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+  expect(within(picker).getAllByRole("option").map((option) => option.querySelector("b")?.textContent)).toEqual(["Small model", "Middle model"]);
+  expect(within(picker).queryByRole("option", { name: /Big model/ })).toBeNull();
+});
+
 it("puts the model first on a narrow toolbar without changing its provider-qualified identifier", () => {
   const id = "opencode/deepseek-v4";
   lists({ codex: { ...catalog, models: [{ ...catalog.models[0]!, id, label: id }] } });
