@@ -240,7 +240,7 @@
     "crates/orbynd/tests/threads/preparation_retry.rs": 663,
     "crates/orbynd/tests/threads/threads.rs": 754,
     "desktop/src-tauri/src/app_update.rs": 694,
-    "desktop/src-tauri/src/browser/macos.rs": 911,
+    "desktop/src-tauri/src/browser/macos.rs": 684,
     "desktop/src-tauri/src/browser/mod.rs": 1040,
     "desktop/src-tauri/src/browser/windows.rs": 1274,
     "desktop/src-tauri/src/core_process.rs": 622,
