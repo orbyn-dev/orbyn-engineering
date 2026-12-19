@@ -23,6 +23,7 @@ use tokio::task::JoinHandle;
 
 use super::explorer::{explorer_lease, watch_pairs};
 use super::stream::{engine_update_stream, environment_stream, follower, shell_stream};
+use super::usage::scan_progress_stream;
 use crate::http::mux::{Body, Hub, Out};
 use crate::http::{ApiJson, ApiResult, AppState};
 
@@ -52,6 +53,7 @@ enum Topic {
     Shell,
     ShellAuxiliary,
     EngineUpdates,
+    UsageScan,
     Thread(String),
     CrewChannel(String),
     Explorer(String),
@@ -71,6 +73,7 @@ impl Topic {
             "shell" => Ok(Self::Shell),
             "shell-auxiliary" => Ok(Self::ShellAuxiliary),
             "engine-updates" => Ok(Self::EngineUpdates),
+            "usage-scan" => Ok(Self::UsageScan),
             _ => match raw.split_once(':') {
                 Some(("thread", id)) if !id.is_empty() && id.len() <= 128 => {
                     Ok(Self::Thread(id.to_owned()))
@@ -367,6 +370,17 @@ async fn start(
             }
             // The stream ended because this client fell behind a step it may have needed: it forgets what it showed.
             put(&hub, &id, &tx, control(&key, "resync", None)).await;
+        }),
+        Topic::UsageScan => tokio::spawn(async move {
+            let mut progress = Box::pin(scan_progress_stream(&core));
+            while let Some(next) = progress.next().await {
+                let Some(out) = event(&key, None, &next) else {
+                    continue;
+                };
+                if !put(&hub, &id, &tx, out).await {
+                    return;
+                }
+            }
         }),
         Topic::Explorer(pairs) => {
             let (ready, watches) = explorer_lease(&core, &pairs).await?;

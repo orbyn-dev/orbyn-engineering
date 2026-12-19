@@ -202,3 +202,65 @@ async fn a_second_scan_starts_every_engine_from_zero() {
     release_tx.send(()).unwrap();
     second.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn the_progress_stream_announces_a_scan_start_and_end_once() {
+    use futures_util::StreamExt;
+
+    let dir = crate::testing::TempDir::new();
+    let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = Mutex::new(release_rx);
+    let center = Arc::new(
+        UsageCenter::new(dir.path())
+            .unwrap()
+            .with_scan_hold(Arc::new(move || {
+                held_tx.send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            })),
+    );
+    let mut stream = Box::pin(center.scan_progress_stream());
+    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!first.running);
+
+    let settings = crate::store::default_settings();
+    let report = {
+        let center = center.clone();
+        tokio::spawn(async move { center.report(None, &settings, None).await })
+    };
+    tokio::task::spawn_blocking(move || held_rx.recv().unwrap())
+        .await
+        .unwrap();
+    let started = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(started.running);
+    assert_eq!(started.engines.len(), 6);
+
+    release_tx.send(()).unwrap();
+    report.await.unwrap().unwrap();
+    let finished = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let next = stream
+                .next()
+                .await
+                .expect("progress stream ends only when dropped");
+            if !next.running {
+                return next;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!finished.running);
+    // The settled answer is not repeated while nothing changes.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), stream.next())
+            .await
+            .is_err()
+    );
+}
