@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { startProject, type Service } from "../service";
@@ -9,6 +10,8 @@ const EVIDENCE = resolve(WEB, "test-results/real-variants");
 const VARIANTS = process.env.ORBYN_COUNTEREXAMPLES_VARIANTS;
 
 interface Variant { root: string; orbynd: string; ui: string; commit: string; }
+
+const binaryDigest = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 type Variants = Record<"base" | "a" | "b" | "combined", Variant>;
 
 interface ObservedTree {
@@ -215,7 +218,8 @@ test.describe("Counterexamples real variant runner", () => {
     expect(comparison.versions.map((version) => version.variant)).toEqual(["base", "a", "b", "combined"]);
     expect(comparison.versions.every((version) => version.outcome === "pass" && version.status === "pass")).toBe(true);
 
-    // Real distinct builds: every version identifies its own commit/tree and the shared binary.
+    // Real distinct builds: every version identifies its own commit/tree and its configured service
+    // binary, so backend-changing candidate variants run their own distinct orbynd binaries.
     const expectedCommits = [variants.base.commit, variants.a.commit, variants.b.commit, variants.combined.commit];
     comparison.versions.forEach((version, index) => {
       const tree = version.observedTree;
@@ -227,7 +231,8 @@ test.describe("Counterexamples real variant runner", () => {
       expect(tree.treeDigest).toMatch(/^[0-9a-f]{64}$/);
       const expectedWorkspace = realpathSync(String(variants[(["base", "a", "b", "combined"] as const)[index] ?? "base"].root));
       expect(tree.workspace).toBe(expectedWorkspace);
-      expect(tree.binaryDigest).toMatch(/^[0-9a-f]{64}$/);
+      const slot = (["base", "a", "b", "combined"] as const)[index] ?? "base";
+      expect(tree.binaryDigest).toBe(binaryDigest(variants[slot].orbynd));
       expect(tree.uiDigest).toMatch(/^[0-9a-f]{64}$/);
     });
     const trees = comparison.versions.map((version) => version.observedTree as ObservedTree);

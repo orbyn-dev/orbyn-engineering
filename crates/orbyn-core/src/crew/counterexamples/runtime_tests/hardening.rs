@@ -115,6 +115,7 @@ async fn a_timed_out_runner_is_killed_and_its_core_owned_temp_root_is_removed() 
                 "--nocapture".into(),
             ],
             cwd: None,
+            digest: None,
         },
     );
     let capture = std::env::temp_dir().join("orbyn-counterexample-temp-capture.txt");

@@ -5312,10 +5312,15 @@ support. The repository browser runner advertises variants when a person-configu
 map resolves four clean checkouts with distinct commits and trees, each with a matching build
 stamp and built UI; it returns the observed tree (commit, clean flag, custom tree digest, binary
 and UI digests), and the core requires frozen non-reserved candidate revisions, distinct four
-commits/trees and unchanged trees across repeats. A missing, dirty, duplicate, mismatched,
-shifting or unadvertised variant is inconclusive; the static calibration fixture is not
-advertised or accepted for variant requests, and the opt-in real-build spec exercises four real
-frontend trees over one shared backend (backend-changing binaries remain a follow-up). Relevance
+commits/trees and unchanged trees across repeats. The variant map may name a distinct `orbynd`
+binary per slot (`--<slot>-orbynd`), so backend-changing candidates run their own service
+binaries; each observed tree records the SHA-256 of its own configured binary. A runner digest
+pin in the person-configured runner JSON (`digest`) or config is checked against the capability
+probe's digest, and a mismatch reports the runner unavailable instead of trusting it. A missing,
+dirty, duplicate, mismatched, shifting or unadvertised variant is inconclusive; the static
+calibration fixture is not advertised or accepted for variant requests, and the opt-in real-build
+spec exercises four real variant trees (frontend variants over one backend in the shipped demo,
+distinct backend binaries when configured). Relevance
 selection keeps at most four overlapping pairs and replays the highest-ranked one; classification
 and question detection reuse the pure engine. Only a clean four-version result with two valid
 fixes that differ observably raises a question; a pre-existing base failure, an interaction, an
