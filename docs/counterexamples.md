@@ -41,7 +41,8 @@ A scenario is a small declarative record. It is not code and cannot name a progr
 selector, script, executable skill or model instruction:
 
 - `fixture`: an allowlisted, code-owned fixture: `reviews.switch-identity.v1`,
-  `issues.switch-identity.v1` or the calibration fixture `reviews.switch-identity-fixture.v1`.
+  `issues.switch-identity.v1`, `inbox.draft-preservation.v1`,
+  `chief.model-inheritance.v1` or the calibration fixture `reviews.switch-identity-fixture.v1`.
   Each fixture has a digest the runner must report.
 - `items`: 2 to 4 synthetic items `{ key, label, title }`; keys are lower-case letters, digits, `-`
   or `_`; labels and titles are short display lines without control characters or secrets.
@@ -49,10 +50,17 @@ selector, script, executable skill or model instruction:
   agree on every frame, and the selected row must match the shown detail outside a loading
   transition) or `completion` (the same frame checks, with the requested item visible at
   completion). A loading frame passes only when it shows no mismatched content: a blank panel, or
-  the previous item clearly labelled with its own heading and no enabled actions.
+  the previous item clearly labelled with its own heading and no enabled actions. The P6 rules are
+  `preservation` (with `inbox.draft-preservation.v1`: the visible detail must keep its draft body
+  across the Inbox -> Chat round trip) and `inheritance` (with `chief.model-inheritance.v1`: the
+  visible model and effort must both belong to the selected Chief default or explicit override).
+  Both select one item and wait for it; a non-loading frame that lost the body or detail heading is
+  a visible failure (`bodyMismatch` or `detailMismatch`), never merely `notCompleted`. A fixture
+  only accepts its own domain rule.
 - `steps`: 1 to 8 allowlisted steps: open the surface, select an item, wait for an item. The first
   step opens the surface. `identity` needs two different selections; `completion` needs a
-  selection and a wait for that item.
+  selection and a wait for that item; `preservation` and `inheritance` need one selection and a
+  wait for that item.
 - `cache`: `cold` or `warm`.
 - `source`: where it came from: an explicit correction (a thread and the person's selected
   message in it), an accepted decision, or a manual person write.

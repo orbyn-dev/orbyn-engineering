@@ -9,6 +9,12 @@ wire! {
 pub enum CounterexampleFixture {
     ReviewsSwitchIdentity,
     IssuesSwitchIdentity,
+    /// Code-owned Inbox -> Chat draft preservation fixture: the unsent draft must survive the
+    /// round trip back to its conversation.
+    InboxDraftPreservation,
+    /// Code-owned Chief model/effort inheritance fixture: a new chat keeps Chief's inherited model
+    /// and effort, or the person's explicit override, as one consistent pair.
+    ChiefModelInheritance,
     /// Calibration fixture: the hand-authored broken Reviews page served through the browser
     /// runner. It is code-owned test scaffolding, not a production app or a defect in Orbyn.
     ReviewsSwitchIdentityFixture,
@@ -27,6 +33,12 @@ pub enum ScenarioRule {
     Identity,
     /// The requested item must become visible; a legitimate loading frame passes only when it shows no mismatched content.
     Completion,
+    /// The selected conversation's visible detail must stay attached to the visible draft after an
+    /// Inbox -> Chat round trip; a non-loading frame with a detail heading and no draft fails.
+    Preservation,
+    /// The new chat's visible model and effort must both belong to the selected Chief default or
+    /// explicit override; a non-loading frame with a missing or mixed value fails.
+    Inheritance,
 }
 }
 

@@ -5264,9 +5264,14 @@ revision, acceptance and retirement, run start and cancellation, and finding ass
 verification and dismissal are `Person` routes that check project trust and write an append-only
 audit row (`crew.counterexamples.*`). A scenario is a closed declarative record over a
 code-owned fixture (`reviews.switch-identity.v1`, `issues.switch-identity.v1`,
+`inbox.draft-preservation.v1`, `chief.model-inheritance.v1`,
 `reviews.switch-identity-fixture.v1`), 2 to 4 synthetic
-items, allowlisted steps and an identity or completion rule; it never carries a program, path,
-URL, selector, script or command. Versions are append-only: a revision supersedes the previous
+items, allowlisted steps and an identity, completion, preservation or inheritance rule; it never
+carries a program, path, URL, selector, script or command. Preservation and inheritance are
+strict rules bound to their own P6 fixtures: each selects one item and waits for it, and a
+non-loading frame that lost the visible body or detail heading fails rather than being merely
+inconclusive. Those two fixtures have a cost ceiling of two schedules and a 30-second replay
+budget regardless of what the runner advertises. Versions are append-only: a revision supersedes the previous
 version in the same transaction and stamps a new canonical digest, and evidence binds the exact
 version and digest. A scenario names one source; a correction must name a thread and a person
 message in that thread. A correction- or decision-derived proposal is created as a draft and stays

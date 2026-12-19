@@ -3,4 +3,4 @@
 /**
  * The rule the observer checks on every sampled frame.
  */
-export type ScenarioRule = "identity" | "completion";
+export type ScenarioRule = "identity" | "completion" | "preservation" | "inheritance";

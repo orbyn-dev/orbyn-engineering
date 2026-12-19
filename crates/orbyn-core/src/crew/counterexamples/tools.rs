@@ -61,7 +61,7 @@ fn draft_spec() -> Value {
                     "properties": {
                         "fixture": {
                             "type": "string",
-                            "enum": ["reviewsSwitchIdentity", "issuesSwitchIdentity"],
+                            "enum": ["reviewsSwitchIdentity", "issuesSwitchIdentity", "inboxDraftPreservation", "chiefModelInheritance"],
                         },
                         "items": {
                             "type": "array",
@@ -78,7 +78,7 @@ fn draft_spec() -> Value {
                                 "required": ["key", "label", "title"],
                             },
                         },
-                        "rule": { "type": "string", "enum": ["identity", "completion"] },
+                        "rule": { "type": "string", "enum": ["identity", "completion", "preservation", "inheritance"] },
                         "steps": {
                             "type": "array",
                             "minItems": 1,

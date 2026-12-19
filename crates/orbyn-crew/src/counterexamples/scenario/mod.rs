@@ -44,6 +44,21 @@ pub enum FixtureKind {
         alias = "issues.switch-identity"
     )]
     IssuesSwitchIdentity,
+    /// Code-owned P6 fixture: the unsent composer draft must survive the Inbox -> Chat round trip.
+    #[serde(
+        rename = "inboxDraftPreservation",
+        alias = "inbox.draft-preservation.v1",
+        alias = "inbox.draft-preservation"
+    )]
+    InboxDraftPreservation,
+    /// Code-owned P6 fixture: a new chat keeps Chief's model and effort, or the explicit override,
+    /// as one consistent inherited pair.
+    #[serde(
+        rename = "chiefModelInheritance",
+        alias = "chief.model-inheritance.v1",
+        alias = "chief.model-inheritance"
+    )]
+    ChiefModelInheritance,
     /// Calibration fixture: the hand-authored broken Reviews page. It is code-owned test
     /// scaffolding that reproduces one known transient mismatch; it is not a production app.
     #[serde(
@@ -55,9 +70,11 @@ pub enum FixtureKind {
 }
 
 impl FixtureKind {
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 5] = [
         Self::ReviewsSwitchIdentity,
         Self::IssuesSwitchIdentity,
+        Self::InboxDraftPreservation,
+        Self::ChiefModelInheritance,
         Self::ReviewsSwitchIdentityFixture,
     ];
 
@@ -66,6 +83,8 @@ impl FixtureKind {
         match self {
             Self::ReviewsSwitchIdentity => "reviews.switch-identity.v1",
             Self::IssuesSwitchIdentity => "issues.switch-identity.v1",
+            Self::InboxDraftPreservation => "inbox.draft-preservation.v1",
+            Self::ChiefModelInheritance => "chief.model-inheritance.v1",
             Self::ReviewsSwitchIdentityFixture => "reviews.switch-identity-fixture.v1",
         }
     }
@@ -75,7 +94,33 @@ impl FixtureKind {
         match self {
             Self::ReviewsSwitchIdentity => "reviews.switch-identity",
             Self::IssuesSwitchIdentity => "issues.switch-identity",
+            Self::InboxDraftPreservation => "inbox.draft-preservation",
+            Self::ChiefModelInheritance => "chief.model-inheritance",
             Self::ReviewsSwitchIdentityFixture => "reviews.switch-identity-fixture",
+        }
+    }
+
+    /// The bounded budget ceiling for runs over this fixture. The P6 domain fixtures are small
+    /// hand-authored surfaces with a cost ceiling of two schedules and a 30-second replay budget.
+    pub fn cost_ceiling(self) -> Budget {
+        match self {
+            Self::InboxDraftPreservation | Self::ChiefModelInheritance => Budget {
+                max_schedules: 2,
+                repeats: MIN_REPEATS,
+                budget_ms: 30_000,
+            },
+            _ => Budget::default(),
+        }
+    }
+
+    /// Whether this fixture only accepts its matching domain rule.
+    pub fn rule_matches(self, rule: Rule) -> bool {
+        match (self, rule) {
+            (Self::InboxDraftPreservation, Rule::Preservation) => true,
+            (Self::ChiefModelInheritance, Rule::Inheritance) => true,
+            (Self::InboxDraftPreservation | Self::ChiefModelInheritance, _) => false,
+            (_, Rule::Preservation | Rule::Inheritance) => false,
+            _ => true,
         }
     }
 
@@ -92,6 +137,8 @@ impl FixtureKind {
             .or(match id {
                 "reviewsSwitchIdentity" => Some(Self::ReviewsSwitchIdentity),
                 "issuesSwitchIdentity" => Some(Self::IssuesSwitchIdentity),
+                "inboxDraftPreservation" => Some(Self::InboxDraftPreservation),
+                "chiefModelInheritance" => Some(Self::ChiefModelInheritance),
                 "reviewsSwitchIdentityFixture" => Some(Self::ReviewsSwitchIdentityFixture),
                 _ => None,
             })
@@ -154,6 +201,12 @@ pub enum Rule {
         actions: bool,
     },
     Completion,
+    /// The visible detail must keep its body (draft) across the Inbox -> Chat round trip; a
+    /// non-loading frame with a detail heading and no body fails, never only notCompleted.
+    Preservation,
+    /// The visible model and effort must both belong to the selected Chief default or override;
+    /// a non-loading frame with a missing or mixed value fails.
+    Inheritance,
 }
 
 impl Rule {
@@ -171,7 +224,15 @@ impl Rule {
         match self {
             Self::Identity { .. } => "identity",
             Self::Completion => "completion",
+            Self::Preservation => "preservation",
+            Self::Inheritance => "inheritance",
         }
+    }
+
+    /// True for the strict domain rules that fail a missing body or detail instead of only
+    /// reporting notCompleted.
+    pub fn is_strict(self) -> bool {
+        matches!(self, Self::Preservation | Self::Inheritance)
     }
 
     /// The enabled checks for an identity rule, or `None` for completion.
@@ -183,6 +244,7 @@ impl Rule {
                 actions,
             } => Some((detail, body, actions)),
             Self::Completion => None,
+            Self::Preservation | Self::Inheritance => Some((true, true, true)),
         }
     }
 }
@@ -192,6 +254,8 @@ impl Rule {
 enum RuleName {
     Identity,
     Completion,
+    Preservation,
+    Inheritance,
 }
 
 #[derive(Deserialize)]
@@ -222,6 +286,8 @@ impl Serialize for Rule {
                 actions: true,
             } => serializer.serialize_str("identity"),
             Self::Completion => serializer.serialize_str("completion"),
+            Self::Preservation => serializer.serialize_str("preservation"),
+            Self::Inheritance => serializer.serialize_str("inheritance"),
             // Partial checks are a pure-engine extension and keep their flags.
             Self::Identity {
                 detail,
@@ -245,6 +311,8 @@ impl<'de> Deserialize<'de> for Rule {
         Ok(match RuleWire::deserialize(deserializer)? {
             RuleWire::Name(RuleName::Identity) => Self::identity(),
             RuleWire::Name(RuleName::Completion) => Self::Completion,
+            RuleWire::Name(RuleName::Preservation) => Self::Preservation,
+            RuleWire::Name(RuleName::Inheritance) => Self::Inheritance,
             RuleWire::Object(RuleObject::Identity {
                 detail,
                 body,
