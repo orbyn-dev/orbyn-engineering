@@ -36,7 +36,8 @@ function Live({ children }: { children: ReactNode }) {
   // Keep the scope the person last chose in the Inbox so the sidebar's Inbox row returns there.
   const [last, setLast] = useState<string | null>(null);
   const inboxProject = entry === undefined ? last : entry;
-  const state = useNeedsYou(inboxProject);
+  // Only an Inbox address scopes the shared read; elsewhere every project's rows stay available.
+  const state = useNeedsYou(entry ?? null);
   const previous = useRef(entry);
   // The provider survives route changes. Recheck before the cached empty state can paint.
   useLayoutEffect(() => {
