@@ -47,6 +47,9 @@
 }
 .sidebar-foot button.nav-row:hover { background: var(--color-rowHover); }
 .sidebar-foot .nav-row[data-failed] { color: var(--color-danger); }
+.update-pill-failed { display: flex; align-items: center; gap: 2px; }
+.update-pill-failed > .nav-row { flex: 1; min-width: 0; }
+.update-pill-failed > .icon-btn { flex: none; }
 
 li[data-thread-item] { position: relative; }
 .sb-bot-face {

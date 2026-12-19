@@ -1,4 +1,4 @@
-import { AlertCircle, Check, ChevronDown, ChevronRight, CircleDashed, Loader2 } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, ChevronRight, CircleDashed, Loader2, X } from "lucide-react";
 import { useId, useState } from "react";
 import type { UpdateStatus } from "../../../api/types";
 import {
@@ -9,6 +9,7 @@ import {
   type UpdateRunStep,
 } from "../../../product/state/workspace";
 import { NativeButton } from "../../../ui/native";
+import { IconButton } from "../../../ui/controls";
 import { Markdown } from "../../content";
 import { Dialog } from "../../../ui/Dialog";
 import { Logo, LogoTile } from "../../../product/ui/Logo";
@@ -223,6 +224,7 @@ export function UpdateEverythingDialog({ onClose }: { onClose(): void }) {
 export function UpdatePill() {
   const status = useWorkspace((state) => state.updates.data);
   const run = useWorkspace((state) => state.updateRun);
+  const dismissUpdateRun = useWorkspace((state) => state.dismissUpdateRun);
   const [open, setOpen] = useState(false);
   if (!status) return null;
   const { app, library, engines } = availableSources(status);
@@ -245,10 +247,15 @@ export function UpdatePill() {
   return (
     <>
       {failed ? (
-        <button type="button" className="nav-row" data-failed aria-label="Update failed" title="Update failed — open Update everything" onClick={() => setOpen(true)}>
-          <AlertCircle size={14} aria-hidden />
-          <span className="nav-row-label">Update failed</span>
-        </button>
+        <div className="update-pill-failed">
+          <button type="button" className="nav-row" data-failed aria-label="Update failed" title="Update failed — open Update everything" onClick={() => setOpen(true)}>
+            <AlertCircle size={14} aria-hidden />
+            <span className="nav-row-label">Update failed</span>
+          </button>
+          <IconButton label="Dismiss update failure" onClick={() => { dismissUpdateRun(); setOpen(false); }}>
+            <X size={14} aria-hidden />
+          </IconButton>
+        </div>
       ) : run?.running ? (
         <button type="button" className="nav-row" data-running aria-label={`Updating ${done + 1}/${steps.length}`} title={`Updating ${done + 1}/${steps.length}`} onClick={() => setOpen(true)}>
           <Loader2 size={14} className="spin" aria-hidden />

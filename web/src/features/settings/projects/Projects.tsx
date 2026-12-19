@@ -8,6 +8,7 @@ import type { ProjectScopeCheckout } from "../../../generated/ProjectScopeChecko
 import type { ProjectScopesQuery } from "../../../generated/ProjectScopesQuery";
 import { toFailure } from "../../../lib/useAsync";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { ConfirmFacts } from "../rows/ConfirmFacts";
@@ -23,6 +24,7 @@ import { FallbackModel, ProjectModelDefaults } from "./ProjectModelDefaults";
 import { RepositoriesSection } from "../../repos";
 
 const short = (revision: string | null) => revision?.slice(0, 8) ?? "Unknown";
+const UP_TO_DATE_REASON = "The library is up to date.";
 
 const WINDOWS_SYMLINKS_ADVICE =
   /\s*On Windows, enable Developer Mode and set core\.symlinks to true, then clone again\./;
@@ -45,15 +47,53 @@ export function FallbackNotice() {
 
 export function Library({ library }: { library: LibraryStatus }) {
   const updates = useWorkspace((state) => state.updates.data);
+  const putManaged = useWorkspace((state) => state.putManaged);
+  const putUpdates = useWorkspace((state) => state.putUpdates);
   const refreshManaged = useWorkspace((state) => state.refreshManaged);
   const refreshUpdates = useWorkspace((state) => state.refreshUpdates);
+  const offline = useConnection((state) => state.offline);
   const [dialog, setDialog] = useState<"update" | "rollback" | null>(null);
-  const blocked =
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const updateBlocked =
     updates?.library.blocked_reason ??
     (library.dirty ? "The library has local changes. Commit or discard them first." : null);
-  const canUpdate = blocked === null && library.behind > 0;
-  const refresh = () => Promise.all([refreshManaged({ force: true }), refreshUpdates({ force: true })]).then(() => undefined);
+  const rollbackBlocked =
+    (updates?.library.blocked_reason && updates.library.blocked_reason !== UP_TO_DATE_REASON
+      ? updates.library.blocked_reason
+      : null) ??
+    (library.dirty ? "The library has local changes. Commit or discard them first." : null);
+  const canUpdate = updateBlocked === null && library.behind > 0;
+  const snapshotReason =
+    "This is the bundled snapshot. Check for updates to replace it with a live library.";
   const problem = library.problem ? libraryProblemText(library.problem) : null;
+  const failed = library.snapshot
+    ? [checkError, library.snapshot_error]
+    : [checkError, updates?.error];
+  const error = failed.find(
+    (value): value is string => typeof value === "string" && value.length > 0,
+  ) ?? null;
+  const statusReason = library.snapshot
+    ? snapshotReason
+    : (rollbackBlocked ?? updateBlocked ?? (library.behind === 0 ? UP_TO_DATE_REASON : null));
+  const refresh = () => Promise.all([refreshManaged({ force: true }), refreshUpdates({ force: true })]).then(() => undefined);
+  const check = async () => {
+    if (checking) return;
+    setChecking(true);
+    setCheckError(null);
+    try {
+      if (library.snapshot) {
+        putManaged(await api.setupWorkspace({}));
+      } else {
+        putUpdates(await api.checkUpdates());
+      }
+    } catch (failure) {
+      setCheckError(toFailure(failure).message);
+    } finally {
+      await Promise.all([refreshManaged({ force: true }), refreshUpdates({ force: true })]);
+      setChecking(false);
+    }
+  };
 
   return (
     <div className="set-library-block">
@@ -61,6 +101,18 @@ export function Library({ library }: { library: LibraryStatus }) {
         <p className="banner banner-warn">
           <TriangleAlert size={16} aria-hidden />
           {problem}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="banner banner-warn" role="alert">
+          <TriangleAlert size={16} aria-hidden />
+          <span>
+            {library.snapshot ? "Couldn’t upgrade the bundled library." : "Couldn’t check for updates."}{" "}
+            {error}
+          </span>
+          <Button small busy={checking} disabled={offline || checking} onClick={() => void check()}>
+            Retry
+          </Button>
         </p>
       ) : null}
       <dl className="facts facts-block">
@@ -101,22 +153,27 @@ export function Library({ library }: { library: LibraryStatus }) {
         </div>
       </dl>
       <div className="form-actions">
+        <Button
+          tone={library.snapshot ? "primary" : "secondary"}
+          small
+          busy={checking}
+          disabled={offline || checking}
+          onClick={() => void check()}
+        >
+          Check for updates
+        </Button>
         <Button tone="primary" small disabled={!canUpdate} onClick={() => setDialog("update")}>
           Review update
         </Button>
         <Button
           small
-          disabled={blocked !== null || !library.previous_revision}
+          disabled={rollbackBlocked !== null || !library.previous_revision}
           onClick={() => setDialog("rollback")}
         >
           Roll back
         </Button>
       </div>
-      {blocked ? (
-        <p className="update-reason">{blocked}</p>
-      ) : library.behind === 0 ? (
-        <p className="update-reason">The library is up to date.</p>
-      ) : null}
+      {statusReason ? <p className="update-reason">{statusReason}</p> : null}
       {dialog === "update" ? (
         <ConfirmDialog
           title="Update the library?"
