@@ -15,9 +15,6 @@ use crate::store::step_watches::Observation;
 use crate::util::{local_device_name, new_id, now};
 use orbyn_contracts::{ReviewStepWatch, StartStepWatch, StepWatch, StepWatchCheck};
 
-use super::step_watch_kernel::{
-    STEP_WATCHES_QUERY_KEY, StepWatchFilter, StepWatchQuery, StepWatchReader,
-};
 use super::watch::MAX_WATCH_FAILURES;
 
 /// Single-owner runner lease for the Step Watch polling pass.
@@ -235,33 +232,8 @@ impl Core {
         rows
     }
 
-    fn invoke_step_watches(
-        &self,
-        scope: Option<&str>,
-        filter: StepWatchFilter,
-        original: impl FnOnce() -> Result<Vec<StepWatch>>,
-    ) -> Result<Vec<StepWatch>> {
-        self.store.drain_pending_step_cards()?;
-        let reader = match scope {
-            Some(p) => StepWatchReader::for_project(&self.store, p),
-            None => StepWatchReader::for_all(&self.store),
-        };
-        let Ok(reader) = reader else {
-            return original();
-        };
-        let input = (filter, self.step_polling());
-        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
-        self.invoke_or_original::<StepWatchQuery>(reader, input, &FALLBACK_WARNED, original)
-    }
-
     pub fn project_step_watches(&self, project: &str) -> Result<Vec<StepWatch>> {
-        if !self.kernel_read_selected(STEP_WATCHES_QUERY_KEY) {
-            return self.project_step_watches_original(project);
-        }
-        self.store.project(project)?;
-        let f = StepWatchFilter::Project(project.to_owned());
-        let orig = || self.project_step_watches_original(project);
-        self.invoke_step_watches(Some(project), f, orig)
+        self.project_step_watches_original(project)
     }
 
     pub(crate) fn project_step_watches_original(&self, project: &str) -> Result<Vec<StepWatch>> {
@@ -270,13 +242,7 @@ impl Core {
     }
 
     pub fn thread_step_watches(&self, id: &str) -> Result<Vec<StepWatch>> {
-        if !self.kernel_read_selected(STEP_WATCHES_QUERY_KEY) {
-            return self.thread_step_watches_original(id);
-        }
-        let (thread, repo) = (self.scoped_thread(id)?, self.pull_repo(id)?);
-        let f = StepWatchFilter::Thread(thread.project_id.clone(), id.to_owned(), repo);
-        let orig = || self.thread_step_watches_original(id);
-        self.invoke_step_watches(Some(&thread.project_id), f, orig)
+        self.thread_step_watches_original(id)
     }
 
     pub(crate) fn thread_step_watches_original(&self, id: &str) -> Result<Vec<StepWatch>> {
@@ -290,11 +256,7 @@ impl Core {
     }
 
     pub fn step_needs_you(&self) -> Result<Vec<StepWatch>> {
-        if !self.kernel_read_selected(STEP_WATCHES_QUERY_KEY) {
-            return self.step_needs_you_original();
-        }
-        let orig = || self.step_needs_you_original();
-        self.invoke_step_watches(None, StepWatchFilter::NeedsYou, orig)
+        self.step_needs_you_original()
     }
 
     pub(crate) fn step_needs_you_original(&self) -> Result<Vec<StepWatch>> {
