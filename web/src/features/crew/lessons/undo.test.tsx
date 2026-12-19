@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useConnection } from "../../../product/state/connection";
 import { LiveLessons } from "./LiveLessons";
 import { LessonUndoToast } from "./UndoToast";
 import { clearLessonUndo, showLessonUndo, useLessonUndo } from "./undo";
@@ -16,6 +17,7 @@ const toastName = "Lesson deleted. Undo for 10 seconds";
 
 beforeEach(() => {
   calls = [];
+  useConnection.setState({ crewPreview: true });
   answers = {
     preview: { status: 200, body: { enabled: true } },
     projects: { status: 200, body: [project] },

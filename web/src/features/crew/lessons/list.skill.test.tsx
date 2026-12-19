@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useConnection } from "../../../product/state/connection";
 import { LiveLessons } from "./LiveLessons";
 import { lesson, list, project, stubFetch, type Answer, type Call } from "./support";
 
@@ -27,6 +28,7 @@ const rows = () => [
 
 beforeEach(() => {
   calls = [];
+  useConnection.setState({ crewPreview: true });
   answers = { list: { status: 200, body: list({ lessons: rows() }) } };
   useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
   stubFetch(answers, calls);

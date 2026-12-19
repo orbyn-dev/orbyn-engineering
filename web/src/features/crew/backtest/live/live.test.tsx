@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { LiveBacktest } from "./LiveBacktest";
 import { tokens } from "./model";
 import {
@@ -35,6 +36,7 @@ let answers: {
 
 beforeEach(() => {
   calls = [];
+  useConnection.setState({ crewPreview: true });
   answers = {
     preview: { status: 200, body: { enabled: true } },
     projects: { status: 200, body: [project] },
@@ -374,10 +376,10 @@ describe("the reviewer backtest on the real 4n + pass 505 routes", () => {
   });
 
   it("draws nothing and reads no backtest route while Crew Preview is off", async () => {
-    answers.preview = { status: 404, body: { code: "not_found", message: "Not found" } };
+    useConnection.setState({ crewPreview: false });
     const { container } = render(<LiveBacktest view="estimate" />);
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(false);
     expect(calls.some(({ url }) => url.includes("/api/crew/backtest"))).toBe(false);
   });
 

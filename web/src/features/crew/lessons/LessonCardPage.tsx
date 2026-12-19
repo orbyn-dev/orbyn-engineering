@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { useCrewPreview } from "../autopilot/approvals/useCrew";
+import { useCrewFlag } from "../flow/live/useCrewFlag";
 import { Frame } from "../shared/Frame";
 import { validLessonId } from "./api";
 import { LessonCard } from "./LessonCard";
@@ -21,7 +21,7 @@ function Card({ children }: { children: ReactNode }) {
  * answers 404 not_found from a service without the lessons routes, and the card draws nothing at all.
  */
 export function LessonCardPage({ id, repo }: { id?: string; repo?: string }) {
-  const on = useCrewPreview();
+  const on = useCrewFlag();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);

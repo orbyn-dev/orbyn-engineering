@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useConnection } from "../../../product/state/connection";
 import { LessonCardPage } from "./LessonCardPage";
 import { moment } from "./model";
 import { markAdded } from "./saved";
@@ -16,6 +17,7 @@ const notFound = { status: 404, body: { code: "not_found", message: "No such rou
 
 beforeEach(() => {
   calls = [];
+  useConnection.setState({ crewPreview: true });
   answers = {
     preview: { status: 200, body: { enabled: true } },
     projects: { status: 200, body: [project] },
@@ -33,10 +35,10 @@ const dialog = () => screen.findByRole("dialog", { hidden: true });
 
 describe("a lesson's card on the real route", () => {
   it("draws nothing and reads no lesson route while Crew Preview is off", async () => {
-    answers.preview = { status: 404, body: notFound.body };
+    useConnection.setState({ crewPreview: false });
     const { container } = open();
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(false);
     expect(calls.some(({ url }) => url.includes("/api/crew/lessons"))).toBe(false);
   });
 
@@ -646,7 +648,6 @@ describe("a lesson's card on the real route", () => {
 
   it("draws nothing for a repository the route names but the project list does not show", async () => {
     const { container } = render(<LessonCardPage id="les-1" repo="p-nowhere" />);
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
     expect(container).toBeEmptyDOMElement();
     expect(calls.some(({ url }) => url.includes("/api/crew/lessons"))).toBe(false);
   });
@@ -659,7 +660,6 @@ describe("a lesson's card on the real route", () => {
 
   it("draws nothing and reads no lesson when the id is not one the service accepts", async () => {
     const { container } = render(<LessonCardPage id="les 1/.." repo="p-app" />);
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
     expect(container).toBeEmptyDOMElement();
     expect(calls.some(({ url }) => url.includes("/api/crew/lessons"))).toBe(false);
   });

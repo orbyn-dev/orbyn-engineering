@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { useCrewPreview } from "../autopilot/approvals/useCrew";
+import { useCrewFlag } from "../flow/live/useCrewFlag";
 import { Frame } from "../shared/Frame";
 import { LessonsList } from "./LessonsList";
 
@@ -18,7 +18,7 @@ function Card({ children }: { children: ReactNode }) {
  * it is not visible.
  */
 export function LiveLessons({ view = "list", initial }: { view?: "list"; initial?: string }) {
-  const on = useCrewPreview();
+  const on = useCrewFlag();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);
