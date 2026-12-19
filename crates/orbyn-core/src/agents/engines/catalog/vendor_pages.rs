@@ -39,6 +39,11 @@ const PAGES: &[(&str, &str, &str)] = &[
         "https://antigravity.google/docs/getting-started",
         "antigravity.google",
     ),
+    (
+        "deepseek",
+        "https://github.com/deepseek-ai/deepseek-harness",
+        "github.com",
+    ),
     ("kiro", "https://kiro.dev/docs/cli/", "kiro.dev"),
     ("pi", "https://pi.dev", "pi.dev"),
     ("fx", "https://fx.sh", "fx.sh"),
@@ -68,6 +73,7 @@ mod tests {
         "docs.cline.bot",
         "docs.github.com",
         "antigravity.google",
+        "github.com",
         "kiro.dev",
         "pi.dev",
         "fx.sh",
@@ -110,8 +116,7 @@ mod tests {
         assert!(vendor_page("fx").is_some());
         assert!(vendor_page("grok").is_some());
         assert!(vendor_page("muse").is_some());
-        // DeepSeek ships with Orbyn; there is no vendor install page to offer.
-        assert!(vendor_page("deepseek").is_none());
+        assert!(vendor_page("deepseek").is_some());
         assert!(vendor_page("glm").is_none());
         assert!(vendor_page("not-an-engine").is_none());
     }

@@ -80,11 +80,7 @@ fn builtins_exact_parity_and_flags() {
             provider_usage::normalize(family, payload, &reg),
             "usage normalize parity for {family}"
         );
-        let want_src = if *family == "deepseek" {
-            RuntimeSource::Bundled
-        } else {
-            RuntimeSource::External
-        };
+        let want_src = RuntimeSource::External;
         assert_eq!(adapter.readiness_runtime_source(status), want_src);
         assert_eq!(
             adapter.supports_on_demand_variant_probe(),

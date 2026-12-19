@@ -1,6 +1,5 @@
 //! Per-connection executable overrides: the person's chosen program for a base engine or a
 //! named connection, stored in Orbyn's preferences and applied wherever a driver is resolved.
-//! DeepSeek never uses an override: it runs Orbyn's bundled runtime.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -32,16 +31,12 @@ impl EngineManager {
         Ok(map)
     }
 
-    /// The override that applies to a connection: its own, else its family's. DeepSeek is
-    /// bundled and never uses one.
+    /// The override that applies to a connection: its own, else its family's.
     pub fn executable_override_for(
         &self,
         connection: &str,
         family: &str,
     ) -> Result<Option<String>> {
-        if family == "deepseek" || family == "ds" {
-            return Ok(None);
-        }
         let map = self.executable_overrides()?;
         Ok(map.get(connection).or_else(|| map.get(family)).cloned())
     }

@@ -63,11 +63,6 @@ fn every_known_engine_has_a_row_and_only_evidence_backs_a_version_claim() {
     assert!(!antigravity.unverified);
     let deepseek = entry(&matrix, "deepseek");
     assert_eq!(deepseek.tested_version.as_deref(), Some("0.3.0-rc.4"));
-    assert_eq!(
-        deepseek.tested_version.as_deref(),
-        Some(crate::agents::deepseek::runtime::UPSTREAM_VERSION),
-        "the DeepSeek baseline must track the bundled candidate pin; refresh it with the pin"
-    );
     assert!(!deepseek.unverified);
     for engine in [
         "gemini", "copilot", "cursor", "kiro", "muse", "fx", "cline", "pi",

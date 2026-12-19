@@ -137,9 +137,8 @@ fn tested_version(engine: &str) -> Option<String> {
         "opencode" => Some("2.5.1".to_owned()),
         // Antigravity 1.5.31: real-install ACP/usage probes (rounds 19 and 24); unchanged.
         "antigravity" => Some("1.5.31".to_owned()),
-        // DeepSeek Harness 0.3.0-rc.4 (dsh-v0.3.0-rc.4): candidate pin plus real rc.3→rc.4 upgrade,
-        // rollback and session rehearsal and offline ACP smoke (rounds 22–30). This is the
-        // shipped candidate baseline (`production: null`), not a production qualification.
+        // DeepSeek Harness 0.3.0-rc.4: recorded from the real ACP probe and offline smoke
+        // (rounds 22–30). It is the external `dsh` adapter baseline, not a qualification.
         "deepseek" => Some("0.3.0-rc.4".to_owned()),
         _ => None,
     }

@@ -87,20 +87,6 @@ impl Core {
             )))
         };
         match family.as_str() {
-            "deepseek" => Ok(Resolution::Unsupported(Box::new(unsupported_view(
-                engine_id,
-                connection.as_deref(),
-                ConfigUnsupported {
-                    reason: "DeepSeek Harness runs from Orbyn's bundled runtime and keeps an Orbyn-owned profile. Orbyn does not edit it as a native configuration file."
-                        .to_owned(),
-                    reopen_native: false,
-                    reopen_hint: None,
-                },
-                None,
-                None,
-                false,
-                Vec::new(),
-            )))),
             "codex" => {
                 let Some(shared_home) = paths.codex_home() else {
                     return Ok(unsupported_external(
@@ -165,12 +151,18 @@ impl Core {
                 let Some(path) = paths.claude_settings(claude_config_dir.as_deref()) else {
                     return Ok(unsupported_external(
                         "Orbyn could not locate Claude's settings folder.".to_owned(),
-                        Some("Set CLAUDE_CONFIG_DIR or edit Claude's own configuration.".to_owned()),
+                        Some(
+                            "Set CLAUDE_CONFIG_DIR or edit Claude's own configuration.".to_owned(),
+                        ),
                     ));
                 };
                 let record = defaults::account_default(&self.store, &connection_id)?;
-                let orbyn_defaults =
-                    orbyn_defaults_for(AdapterKind::ClaudeJson, record.as_ref(), engine_id, &family);
+                let orbyn_defaults = orbyn_defaults_for(
+                    AdapterKind::ClaudeJson,
+                    record.as_ref(),
+                    engine_id,
+                    &family,
+                );
                 Ok(Resolution::Supported(Box::new(ProfilePlan {
                     engine: engine_id.to_owned(),
                     connection,
@@ -190,7 +182,10 @@ impl Core {
                 format!(
                     "Orbyn does not edit {display}'s configuration yet. Use the provider's own configuration instead."
                 ),
-                Some("Open the provider's own settings or configuration file, then recheck.".to_owned()),
+                Some(
+                    "Open the provider's own settings or configuration file, then recheck."
+                        .to_owned(),
+                ),
             )),
         }
     }

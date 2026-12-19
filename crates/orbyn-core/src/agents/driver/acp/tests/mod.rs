@@ -4,6 +4,7 @@ use super::*;
 use crate::governance::approvals::Verdict;
 use orbyn_contracts::AgUiEvent;
 
+mod deepseek_probe;
 mod kiro_and_compact;
 mod mapper;
 mod opencode_variants;

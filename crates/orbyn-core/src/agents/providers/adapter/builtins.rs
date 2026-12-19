@@ -37,10 +37,6 @@ impl StaticProviderAdapter {
             history_fallback_limits: false,
         }
     }
-    const fn runtime(mut self, source: RuntimeSource) -> Self {
-        self.runtime_source = source;
-        self
-    }
     const fn billing(mut self, billing: BillingMode) -> Self {
         self.billing = billing;
         self
@@ -93,8 +89,7 @@ impl ProviderAdapter for StaticProviderAdapter {
 const FIRST_CLASS: &[StaticProviderAdapter] = &[
     StaticProviderAdapter::external("orbyn.provider.opencode", "opencode", Provider::Acp)
         .opencode_flags(),
-    StaticProviderAdapter::external("orbyn.provider.deepseek", "deepseek", Provider::DeepSeek)
-        .runtime(RuntimeSource::Bundled),
+    StaticProviderAdapter::external("orbyn.provider.deepseek", "deepseek", Provider::DeepSeek),
     StaticProviderAdapter::external("orbyn.provider.antigravity", "antigravity", Provider::Acp)
         .billing(BillingMode::Subscription)
         .history_fallback(),
