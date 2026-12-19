@@ -19,8 +19,8 @@ impl AcpDriver {
         self.env_for(false)
     }
 
-    /// The launch environment for a run: plain settings always, bound secrets only while
-    /// unconfined.
+    /// The launch environment for a run: plain settings always (minus legacy secret-like keys
+    /// when confined), bound secrets only while unconfined.
     pub(super) fn env_for(&self, confined: bool) -> Vec<(String, String)> {
         let mut owned: Vec<(String, String)> = self
             .env
@@ -28,7 +28,16 @@ impl AcpDriver {
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
         if !self.launch_env.is_empty() {
-            crate::agents::agent_access::merge_env(&mut owned, self.launch_env.clone());
+            let plain: Vec<(String, String)> = if confined {
+                self.launch_env
+                    .iter()
+                    .filter(|(k, _)| !crate::agents::engines::instances::is_secret_like_env_key(k))
+                    .cloned()
+                    .collect()
+            } else {
+                self.launch_env.clone()
+            };
+            crate::agents::agent_access::merge_env(&mut owned, plain);
         }
         if !confined && !self.launch_secrets.is_empty() {
             crate::agents::agent_access::merge_env(&mut owned, self.launch_secrets.clone());
@@ -50,7 +59,10 @@ mod tests {
             target: "agent".into(),
             args: Vec::new(),
         })
-        .with_launch_env(vec![("PLAIN_SETTING".into(), "plain-value".into())])
+        .with_launch_env(vec![
+            ("PLAIN_SETTING".into(), "plain-value".into()),
+            ("DEEPSEEK_API_KEY".into(), "sk-legacy-plain".into()),
+        ])
         .with_launch_secrets(vec![
             ("ANTHROPIC_API_KEY".into(), "sk-bound".into()),
             ("ANTHROPIC_AUTH_TOKEN".into(), "token-bound".into()),
@@ -67,9 +79,15 @@ mod tests {
                 .any(|(k, v)| k == "PLAIN_SETTING" && v == "plain-value"),
             "plain connection settings still reach the agent"
         );
+        assert!(!confined.iter().any(|(k, _)| k == "DEEPSEEK_API_KEY"));
         assert!(!confined.iter().any(|(k, _)| k == "ANTHROPIC_API_KEY"));
         assert!(!confined.iter().any(|(k, _)| k == "ANTHROPIC_AUTH_TOKEN"));
         let unconfined = driver.env_for(false);
+        assert!(
+            unconfined
+                .iter()
+                .any(|(k, v)| k == "DEEPSEEK_API_KEY" && v == "sk-legacy-plain")
+        );
         assert!(
             unconfined
                 .iter()

@@ -63,6 +63,25 @@ fn parse(text: &str) -> Answer {
     }
 }
 
+/// Picks `"medium"` only when the engine's model catalog explicitly advertises `"medium"` as a
+/// supported effort value; otherwise omits effort so the harness uses its own default (for example,
+/// DeepSeek Harness supports `off | low | high | max`, not `medium`).
+fn approval_effort_for(
+    view: &crate::crew::EngineView,
+    pinned_model: &str,
+    admitted_model: &str,
+) -> Option<String> {
+    let models = view.models.as_deref()?;
+    let model = models
+        .iter()
+        .find(|m| m.id == pinned_model || m.id == admitted_model)?;
+    let supports_medium = model.options.iter().any(|opt| {
+        (opt.id == crate::agents::selection::EFFORT || opt.id == "config:reasoning_effort")
+            && opt.values.iter().any(|v| v.id == "medium")
+    });
+    supports_medium.then(|| "medium".to_owned())
+}
+
 struct EngineApprover {
     core: Weak<Core>,
     task: CrewTask,
@@ -308,8 +327,8 @@ impl Core {
                     view.id.as_str().to_owned(),
                     view.family.clone(),
                     ModelSelection {
+                        effort: approval_effort_for(view, &pinned, &admitted.model),
                         model: Some(pinned),
-                        effort: Some("medium".into()),
                         options: Default::default(),
                     },
                 ))
@@ -358,6 +377,67 @@ mod tests {
                 "x".repeat(301)
             ))
             .approve
+        );
+    }
+
+    #[test]
+    fn approval_effort_omits_medium_for_deepseek_and_uses_medium_when_supported() {
+        use orbyn_contracts::{
+            AuthState, CrewToken, EngineCapabilities, EngineCrewRole, EngineTier, ModelInfo,
+            ModelOption, ModelOptionValue,
+        };
+
+        let make_view = |id: &str, option_id: &str, levels: &[&str]| crate::crew::EngineView {
+            id: CrewToken::new(id.to_owned()).unwrap(),
+            name: id.to_owned(),
+            family: id.to_owned(),
+            tier: EngineTier::Acp,
+            turned_off: false,
+            installed: true,
+            auth: AuthState::LoggedIn,
+            broken: None,
+            capabilities: EngineCapabilities::default(),
+            models: Some(vec![ModelInfo {
+                id: "model-a".into(),
+                label: "Model A".into(),
+                description: None,
+                is_default: true,
+                custom: false,
+                options: vec![ModelOption {
+                    id: option_id.into(),
+                    label: "Reasoning".into(),
+                    values: levels
+                        .iter()
+                        .map(|level| ModelOptionValue {
+                            id: (*level).into(),
+                            label: (*level).into(),
+                            default: false,
+                            description: None,
+                        })
+                        .collect(),
+                }],
+                input_modalities: Vec::new(),
+                context_window: None,
+                supports_tools: None,
+                upgrade: None,
+            }]),
+            used_percent: None,
+            crew_refusal: None,
+            crew_role: EngineCrewRole::default(),
+            crew_role_reason: None,
+        };
+
+        let deepseek = make_view(
+            "deepseek",
+            "config:reasoning_effort",
+            &["off", "low", "high", "max"],
+        );
+        assert_eq!(approval_effort_for(&deepseek, "model-a", "model-a"), None);
+
+        let codex = make_view("codex", "effort", &["low", "medium", "high"]);
+        assert_eq!(
+            approval_effort_for(&codex, "model-a", "model-a").as_deref(),
+            Some("medium")
         );
     }
 }

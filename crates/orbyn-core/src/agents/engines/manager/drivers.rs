@@ -34,7 +34,7 @@ impl EngineManager {
         mut engine: CustomEngine,
         base: &str,
         extra_env: Vec<(String, String)>,
-        extra_secrets: Vec<(String, String)>,
+        mut extra_secrets: Vec<(String, String)>,
     ) -> Result<Arc<dyn EngineDriver>> {
         let known = known_engine(base);
         // A saved executable override replaces the program for a known or custom engine,
@@ -68,26 +68,16 @@ impl EngineManager {
         // DeepSeek runs only from Orbyn's bundled runtime. Any stored program,
         // argument list or path override is ignored, and PATH is never consulted;
         // a missing or altered runtime becomes the repair message the driver reports.
-        let mut bundled: Option<crate::agents::deepseek::runtime::Bundled> = None;
-        if known.is_some_and(|known| known.id == "deepseek") {
-            let state = self.deepseek_bundled();
-            if let crate::agents::deepseek::runtime::Bundled::Ready(launch) = &state {
-                // An instance keeps its own id and name; only the launch is the bundled one.
-                let mut bundled_engine = crate::agents::deepseek::runtime::engine(launch);
-                bundled_engine.id.clone_from(&engine.id);
-                bundled_engine.name.clone_from(&engine.name);
-                engine = bundled_engine;
-                launch_env.clone_from(&launch.env);
-            }
-            bundled = Some(state);
-        }
+        let creds = self.credentials();
+        let bundled = known.is_some_and(|known| known.id == "deepseek").then(|| {
+            self.apply_deepseek_bundled(&mut engine, &mut launch_env, &mut extra_secrets, &creds)
+        });
         let bundled_unavailable = bundled.as_ref().is_some_and(|state| {
             matches!(
                 state,
                 crate::agents::deepseek::runtime::Bundled::Unavailable { .. }
             )
         });
-        let creds = self.credentials();
         let secret_method = match secret_auth_method {
             Some(method)
                 if crate::agents::antigravity::auth::take_spawn_secret(
@@ -281,8 +271,13 @@ impl EngineManager {
         if let Some(driver) = self.resolve_factory_instance(instance)? {
             return Ok(driver);
         }
+        // The connection's non-secret environment and bound keychain secrets, released only
+        // while its endpoint binding matches. Native Claude and Codex attach these to their
+        // CLI process; ACP connections get them in their launch environment.
+        let launch_env = self.instance_launch_env(instance);
         // A DeepSeek instance keeps its name and id, but runs Orbyn's bundled
-        // runtime: an obsolete program or argument override is ignored.
+        // runtime: an obsolete program or argument override is ignored, while its
+        // plain environment and bound keychain secrets still reach the bundled runtime.
         if instance.driver == "deepseek" {
             let engine = CustomEngine {
                 id: instance.id.clone(),
@@ -291,12 +286,13 @@ impl EngineManager {
                 target: "dsh".to_owned(),
                 args: Vec::new(),
             };
-            return self.custom_driver_for(engine, "deepseek");
+            return self.custom_driver_for_with_env(
+                engine,
+                "deepseek",
+                launch_env.plain,
+                launch_env.secrets,
+            );
         }
-        // The connection's non-secret environment and bound keychain secrets, released only
-        // while its endpoint binding matches. Native Claude and Codex attach these to their
-        // CLI process; ACP connections get them in their launch environment.
-        let launch_env = self.instance_launch_env(instance);
         // An OpenCode connection that declares an external server URL runs through the
         // engine host's native OpenCode family, which attaches to that server. `opencode acp`
         // always starts its own private server and cannot be pointed at another one, so

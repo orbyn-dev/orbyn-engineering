@@ -38,6 +38,9 @@ impl Core {
         self.bindings()
             .set(instance_id, endpoint.as_deref(), &saved_after)
             .map_err(keychain_error)?;
+        crate::agents::engines::start_issue::clear_signed_out_start_issue(instance_id);
+        self.engines.invalidate_statuses_sync();
+        self.invalidate_readiness(instance_id);
         Ok(status)
     }
 
@@ -60,6 +63,9 @@ impl Core {
             .remove_instance_secret(instance_id, key)
             .map_err(secret_error)?;
         self.refresh_binding_after_removal(&instance);
+        crate::agents::engines::start_issue::clear_signed_out_start_issue(instance_id);
+        self.engines.invalidate_statuses_sync();
+        self.invalidate_readiness(instance_id);
         Ok(status)
     }
 
@@ -137,5 +143,88 @@ impl Core {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use orbyn_contracts::{EngineStartIssueKind, ProviderInstance};
+
+    use crate::agents::engines::start_issue::{clear_start_issue, note_start_issue, start_issue};
+    use crate::app::{Core, CoreConfig};
+    use crate::credentials::{Credentials, DEV_SERVICE, MemoryBackend};
+
+    #[tokio::test]
+    async fn named_secret_save_and_remove_invalidate_statuses_and_clear_only_signed_out() {
+        let dir = crate::testing::TempDir::new();
+        let memory = Arc::new(MemoryBackend::default());
+        let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        cfg.engines.lookup_latest = false;
+        let mut core = Core::open(cfg).unwrap();
+        core.credentials = Credentials::new(memory, DEV_SERVICE);
+
+        let id = "deepseek-status-cache-test";
+        let instance = ProviderInstance {
+            id: id.into(),
+            driver: "deepseek".into(),
+            name: Some("DeepSeek Work".into()),
+            enabled: true,
+            ..ProviderInstance::default()
+        };
+        let value = serde_json::to_string(&vec![instance]).unwrap();
+        core.store
+            .change_settings(|_| {
+                Ok((
+                    (),
+                    vec![crate::store::scoped_settings::SettingWrite::Global {
+                        key: "pref:provider_instances".into(),
+                        value: Some(value.clone()),
+                    }],
+                ))
+            })
+            .unwrap();
+
+        clear_start_issue(id);
+        note_start_issue(id, EngineStartIssueKind::SignedOut, "Signed out.");
+
+        // Populate EngineManager::statuses cache with a non-refresh read.
+        let before = core.engines.statuses(false).await.unwrap();
+        let before_entry = before.iter().find(|s| s.id == id).expect("instance listed");
+        assert_eq!(
+            before_entry.start_issue.as_ref().map(|i| i.kind),
+            Some(EngineStartIssueKind::SignedOut)
+        );
+
+        // Saving a secret invalidates the cached status list and clears SignedOut.
+        core.save_connection_secret(id, "DEEPSEEK_API_KEY", "sk-named-secret")
+            .unwrap();
+        assert!(start_issue(id).is_none());
+        let after_save = core.engines.statuses(false).await.unwrap();
+        let after_save_entry = after_save
+            .iter()
+            .find(|s| s.id == id)
+            .expect("instance listed");
+        assert!(after_save_entry.start_issue.is_none());
+
+        // An unrelated Failed start issue must survive secret save/remove.
+        note_start_issue(id, EngineStartIssueKind::Failed, "Runtime crashed.");
+        core.remove_connection_secret(id, "DEEPSEEK_API_KEY")
+            .unwrap();
+        assert_eq!(
+            start_issue(id).map(|i| i.kind),
+            Some(EngineStartIssueKind::Failed)
+        );
+        let after_remove = core.engines.statuses(false).await.unwrap();
+        let after_remove_entry = after_remove
+            .iter()
+            .find(|s| s.id == id)
+            .expect("instance listed");
+        assert_eq!(
+            after_remove_entry.start_issue.as_ref().map(|i| i.kind),
+            Some(EngineStartIssueKind::Failed)
+        );
+        clear_start_issue(id);
     }
 }

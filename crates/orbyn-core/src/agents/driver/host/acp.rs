@@ -94,13 +94,16 @@ impl HostAcpAgent {
         self.json_for(true)
     }
 
-    /// The agent JSON; `include_secrets` is false for a confined run, which gets the plain
-    /// environment only.
+    /// The agent JSON; `include_secrets` is false for a confined run, which withholds both
+    /// `secret_env` and any legacy secret-like keys in `env`.
     pub fn json_for(&self, include_secrets: bool) -> Result<Value> {
         let command = self.resolved()?;
         let env: serde_json::Map<String, Value> = self
             .env
             .iter()
+            .filter(|(name, _)| {
+                include_secrets || !crate::agents::engines::instances::is_secret_like_env_key(name)
+            })
             .chain(if include_secrets {
                 self.secret_env.iter()
             } else {
@@ -334,5 +337,35 @@ mod tests {
             start_issue(external_id).expect("external auth open_failed must record start_issue");
         assert_eq!(ext_issue.kind, EngineStartIssueKind::SignedOut);
         clear_start_issue(external_id);
+    }
+
+    #[test]
+    fn confined_host_acp_agent_drops_legacy_plain_secret_like_keys_and_secret_env() {
+        let exe = std::env::current_exe().unwrap();
+        let mut agent = HostAcpAgent::new(
+            "deepseek:work",
+            exe.to_string_lossy().into_owned(),
+            Vec::new(),
+            vec![
+                ("PLAIN_SETTING".into(), "plain-value".into()),
+                ("DEEPSEEK_API_KEY".into(), "sk-legacy-plain".into()),
+            ],
+            None,
+        );
+        agent.secret_env = vec![("DEEPSEEK_API_KEY".into(), "sk-bound".into())];
+        let confined = agent.json_for(false).unwrap();
+        let confined_env = confined["env"].as_object().unwrap();
+        assert_eq!(
+            confined_env.get("PLAIN_SETTING"),
+            Some(&json!("plain-value"))
+        );
+        assert!(!confined_env.contains_key("DEEPSEEK_API_KEY"));
+
+        let unconfined = agent.json_for(true).unwrap();
+        let unconfined_env = unconfined["env"].as_object().unwrap();
+        assert_eq!(
+            unconfined_env.get("DEEPSEEK_API_KEY"),
+            Some(&json!("sk-bound"))
+        );
     }
 }

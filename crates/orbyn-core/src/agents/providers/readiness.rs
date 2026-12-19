@@ -524,6 +524,12 @@ fn lock_ledger(
 }
 
 impl Core {
+    /// Drops any cached readiness record for `engine` and bumps its account/profile generation so
+    /// the next readiness read re-probes and any in-flight answer from before the change is discarded.
+    pub(crate) fn invalidate_readiness(&self, engine: &str) {
+        lock_ledger(&self.readiness).bump_generation(engine);
+    }
+
     /// The shared readiness record for one engine. One probe is in flight per engine; a late
     /// probe for an older account generation is discarded by the ledger. Discovery uses the
     /// existing status and model list only, so it sends no prompt and no paid model traffic.

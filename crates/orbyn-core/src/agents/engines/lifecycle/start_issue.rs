@@ -35,6 +35,17 @@ pub fn clear_start_issue(engine_id: &str) {
     issues().remove(engine_id);
 }
 
+/// Forgets a `SignedOut` start failure for `engine_id`, leaving unrelated failures intact.
+pub fn clear_signed_out_start_issue(engine_id: &str) {
+    let mut map = issues();
+    if map
+        .get(engine_id)
+        .is_some_and(|issue| issue.kind == EngineStartIssueKind::SignedOut)
+    {
+        map.remove(engine_id);
+    }
+}
+
 /// The last start failure for `engine_id`, when nothing has cleared it.
 pub fn start_issue(engine_id: &str) -> Option<EngineStartIssue> {
     issues().get(engine_id).cloned()
