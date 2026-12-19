@@ -8,7 +8,7 @@ import { ReturnBriefingProofRows } from "../home/proof/ProofRows";
 import { ReturnBriefingRunRows } from "../home/continuity/ActivityRunRows";
 import type { ActivityRunRow } from "../home/continuity/activityRunRowsModel";
 import type { ProofRow } from "../home/proof/proofRowsModel";
-import { getBriefing } from "./api";
+import { crewNextGenApi, getBriefing } from "./api";
 import "./nextgen.css";
 
 export interface ReturnBriefingCardProps {
@@ -212,10 +212,20 @@ export function ReturnBriefingCard({
 
 /** Keep the activity feed independent of the project briefing until it is opened. */
 export function ProjectReturnBriefing({ projectId, proofRows = [], runRows = [] }: { projectId: string; proofRows?: readonly ProofRow[]; runRows?: readonly ActivityRunRow[] }): JSX.Element {
+  const api = crewNextGenApi(projectId);
   return (
     <RecordSection title="While you were away" projectId={projectId} load={getBriefing}>
-      {(briefing) => proofRows.length > 0 || runRows.length > 0 || hasBriefingContent(briefing)
-        ? <ReturnBriefingCard briefing={briefing} proofRows={proofRows} runRows={runRows} />
+      {(briefing, write, busy) => proofRows.length > 0 || runRows.length > 0 || hasBriefingContent(briefing)
+        ? (
+          <ReturnBriefingCard
+            briefing={briefing}
+            proofRows={proofRows}
+            runRows={runRows}
+            disabled={busy}
+            onApproveRoutine={(routine, receipt) => write(() => api.approveRoutineChain(routine.id, { sourceRevision: receipt.sourceRevision }))}
+            onStopRoutine={(routine) => write(() => api.deleteRoutineChain(routine.id))}
+          />
+        )
         : <p>No updates yet.</p>}
     </RecordSection>
   );

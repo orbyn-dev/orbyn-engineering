@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as client from "../../../api/client";
@@ -7,6 +7,7 @@ import type { CrewRealityRun } from "../../../generated/CrewRealityRun";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import {
   FeatureHealthCard,
+  ProjectReturnBriefing,
   RealityCompareCard,
   ReturnBriefingCard,
   clearProviderHold,
@@ -133,6 +134,12 @@ const sampleMaintenance: CrewMaintenanceState = {
       "/api/crew/projects/proj-1/reality/real-1/import",
       { comparisonId: "cmp-1" },
     );
+    await api.approveRoutineChain("rt-1", { sourceRevision: "rev-1" });
+    expect(spy).toHaveBeenCalledWith(
+      "POST",
+      "/api/crew/projects/proj-1/routines/rt-1/approve",
+      { sourceRevision: "rev-1" },
+    );
     await api.heartbeatWorkspaceControl("ws-1", { leaseId: "lease-1" });
     expect(spy).toHaveBeenCalledWith(
       "POST",
@@ -146,3 +153,19 @@ const sampleMaintenance: CrewMaintenanceState = {
       { role: "qa", appId: "github", scope: "read", ttlSecs: 60 },
     );
   });
+
+it("approves a paused routine from the Activity briefing through the Person route", async () => {
+  const user = userEvent.setup();
+  const calls: Array<[string, string, unknown]> = [];
+  vi.spyOn(client, "request").mockImplementation(((method: string, url: string, body?: unknown) => {
+    calls.push([method, url, body]);
+    return Promise.resolve(method === "POST" ? {} : sampleBriefing);
+  }) as never);
+  render(<ProjectReturnBriefing projectId="p1" />);
+  await user.click(screen.getByText("While you were away"));
+  await screen.findByRole("region", { name: "Return Briefing" });
+  await user.click(screen.getByRole("button", { name: "Approve next step" }));
+  await waitFor(() => expect(calls).toContainEqual([
+    "POST", "/api/crew/projects/p1/routines/rt-1/approve", { sourceRevision: "rev-1" },
+  ]));
+});

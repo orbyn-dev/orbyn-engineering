@@ -115,6 +115,11 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss",
     ),
     ("POST", "/api/crew/projects/{id}/routines"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/routines/{routine_id}/approve",
+    ),
+    ("POST", "/api/crew/projects/{id}/routines/{routine_id}/link"),
     ("DELETE", "/api/crew/projects/{id}/routines/{routine_id}"),
     ("POST", "/api/crew/projects/{id}/maintenance/features"),
     (

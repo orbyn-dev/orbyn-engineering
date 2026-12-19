@@ -1,5 +1,6 @@
 export {
   abandonCheckpoint,
+  approveRoutineChain,
   bindRealityComparison,
   cancelRealityRun,
   clearProviderHold,
@@ -17,6 +18,7 @@ export {
   getWorkspaces,
   heartbeatWorkspaceControl,
   importRealityMeasurements,
+  linkRoutineChain,
   registerFeatureHealth,
   releaseWorkspaceControl,
   resumeCheckpoint,

@@ -289,4 +289,151 @@ fn observation_feeds_the_briefing_once_and_respects_the_approval_boundary() {
     let actions = briefing.recommended_next_actions.join(" ");
     assert!(actions.contains("Resolve 2 blocker"));
     assert!(!actions.contains("Review patch"));
+
+    // Approving the paused correction executes its bounded repair, creates a proposal and
+    // continues the linked chain without bypassing the next approval boundary.
+    let feature = core
+        .register_feature_watcher(
+            &project_id,
+            orbyn_contracts::RegisterFeatureHealthRequest {
+                feature_key: "checkout".into(),
+                title: "Checkout".into(),
+                bound_decision_ids: vec![],
+                bound_check_ids: vec!["chk".into()],
+                bound_paths: vec!["src/checkout".into()],
+                bound_design_frames: vec![],
+                verified_revision: None,
+                watcher_enabled: Some(true),
+                evidence_uri: None,
+            },
+        )
+        .unwrap();
+    let approved = core
+        .approve_crew_routine_chain(&project_id, &correction.id, "rev-2")
+        .unwrap();
+    assert_eq!(
+        approved.status,
+        orbyn_contracts::RoutineReceiptStatus::Completed
+    );
+    assert_eq!(
+        core.store
+            .get_crew_feature_health(&project_id, &feature.id)
+            .unwrap()
+            .repair_attempts_for_rev,
+        1
+    );
+    assert_eq!(
+        core.list_feature_repair_proposals(&project_id)
+            .unwrap()
+            .len(),
+        1
+    );
+    // Independent review has no reviewer worker to launch from a synchronous routine action;
+    // the receipt records that honest outcome instead of claiming a review completed.
+    assert_eq!(
+        core.store
+            .get_crew_routine_receipt(&project_id, &final_step.id, "rev-2")
+            .unwrap()
+            .unwrap()
+            .status,
+        orbyn_contracts::RoutineReceiptStatus::Failed
+    );
+}
+
+#[test]
+fn routine_actions_are_real_or_record_honest_skips() {
+    let (core, dir) = open_core();
+    let project_id = trusted_project(&core, &dir);
+    let register = |name: &str, action_kind| {
+        core.create_crew_routine_chain(
+            &project_id,
+            CreateRoutineChainRequest {
+                name: name.into(),
+                trigger_kind: RoutineTriggerKind::DesignChange,
+                next_routine_id: None,
+                action_kind,
+                requires_approval: Some(true),
+                quiet_hours_start: None,
+                quiet_hours_end: None,
+                enabled: Some(true),
+            },
+            "person",
+        )
+        .unwrap()
+    };
+    let run = |routine_id: &str, revision: &str| {
+        assert_eq!(
+            core.trigger_routine_chain(&project_id, routine_id, revision, 0, 14, false)
+                .unwrap(),
+            RoutineTriggerOutcome::PausedForApproval
+        );
+        core.approve_crew_routine_chain(&project_id, routine_id, revision)
+            .unwrap()
+            .status
+    };
+
+    let drift = register("Compare drift", RoutineActionKind::CompareDesignDrift);
+    assert_eq!(
+        run(&drift.id, "rev-drift"),
+        orbyn_contracts::RoutineReceiptStatus::Completed
+    );
+    let revalidate = register("Revalidate", RoutineActionKind::RevalidateFeature);
+    assert_eq!(
+        run(&revalidate.id, "rev-revalidate"),
+        orbyn_contracts::RoutineReceiptStatus::Completed
+    );
+    let correction = register("Prepare correction", RoutineActionKind::PrepareCorrection);
+    assert_eq!(
+        run(&correction.id, "rev-correction"),
+        orbyn_contracts::RoutineReceiptStatus::Completed
+    );
+
+    // These actions need a live page host, reviewer run or prepared branch. None exists in a
+    // synchronous routine dispatch, so each records a failed receipt and an audited skip reason.
+    for (name, action_kind, revision, reason_part) in [
+        (
+            "Visual drift check",
+            RoutineActionKind::RunVisualCheck,
+            "rev-visual",
+            "no browser check ran",
+        ),
+        (
+            "Review patch",
+            RoutineActionKind::IndependentReview,
+            "rev-review",
+            "no review ran",
+        ),
+        (
+            "Prepare linked PR",
+            RoutineActionKind::PrepareLinkedPr,
+            "rev-pr",
+            "no linked pull request was created",
+        ),
+    ] {
+        let routine = register(name, action_kind);
+        assert_eq!(
+            run(&routine.id, revision),
+            orbyn_contracts::RoutineReceiptStatus::Failed,
+            "{name}"
+        );
+        let audit = core
+            .store
+            .list_audit(None, 200)
+            .unwrap()
+            .into_iter()
+            .find(|row| {
+                row.action == "crew.routines.action_executed"
+                    && row.detail["routineId"] == routine.id
+                    && row.detail["sourceRevision"] == revision
+            })
+            .unwrap_or_else(|| panic!("{name} action audit"));
+        assert_eq!(audit.detail["detail"]["outcome"], "skipped", "{name}");
+        assert!(
+            audit.detail["detail"]["reason"]
+                .as_str()
+                .is_some_and(|text| text.contains(reason_part)),
+            "{name}: {}",
+            audit.detail["detail"]["reason"]
+        );
+    }
 }

@@ -102,6 +102,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["PUT", "/api/crew/settings"],
   ["POST", "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss"],
   ["POST", "/api/crew/projects/{id}/routines"],
+  ["POST", "/api/crew/projects/{id}/routines/{routine_id}/approve"],
+  ["POST", "/api/crew/projects/{id}/routines/{routine_id}/link"],
   ["DELETE", "/api/crew/projects/{id}/routines/{routine_id}"],
   ["DELETE", "/api/crew/projects/{id}/workflows/{workflow_id}"],
   ["POST", "/api/crew/projects/{id}/maintenance/features"],
