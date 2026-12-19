@@ -33,7 +33,7 @@ async fn plugins_overview_and_toggle_preserve_voice_decoupling() {
         .iter()
         .find(|p| p["id"] == "streaming_voice")
         .expect("streaming_voice in catalog");
-    assert_eq!(voice_plugin["enabled"], true);
+    assert_eq!(voice_plugin["enabled"], false);
     assert_eq!(voice_plugin["group"], "builtin");
     assert_eq!(voice_plugin["beta"], false);
 
@@ -63,7 +63,7 @@ async fn plugins_overview_and_toggle_preserve_voice_decoupling() {
     }
     assert_eq!(overview["computer_use"]["enabled"], false);
     assert_eq!(overview["computer_use"]["mode"], "off");
-    assert_eq!(overview["voice"]["enabled"], true);
+    assert_eq!(overview["voice"]["enabled"], false);
 
     let initial_voice = service.json("/api/voice/config").await;
 
@@ -108,7 +108,7 @@ async fn plugins_overview_and_toggle_preserve_voice_decoupling() {
         .iter()
         .find(|p| p["id"] == "streaming_voice")
         .unwrap();
-    assert_eq!(voice_after["enabled"], true);
+    assert_eq!(voice_after["enabled"], false);
 
     service.stop().await;
 }
@@ -183,7 +183,7 @@ async fn computer_config_permissions_grants_and_voice_endpoints_round_trip() {
 
     // Voice config & status
     let default_voice = service.json("/api/voice/config").await;
-    assert_eq!(default_voice["enabled"], true);
+    assert_eq!(default_voice["enabled"], false);
     assert_eq!(default_voice["engine"], "builtin_sherpa");
 
     let (status, voice_cfg) = send_json(
@@ -393,6 +393,22 @@ async fn voice_runtime_start_stop_stream_and_person_key_enforcement() {
         frame_text.contains("\"engine\":\"builtin_sherpa\""),
         "expected voice status JSON in SSE frame, got: {frame_text}"
     );
+
+    let (enable_status, _) = send_json(
+        &service,
+        Method::PUT,
+        "/api/voice/config",
+        json!({
+            "enabled": true,
+            "engine": "builtin_sherpa",
+            "hotkey": "Option+Space",
+            "floating_pill": true,
+            "tts_replies": false,
+            "include_active_window_default": false,
+        }),
+    )
+    .await;
+    assert_eq!(enable_status, 200);
 
     // 3. POST /api/voice/start with person key refuses unavailable production engines before capture.
     let start_resp = service

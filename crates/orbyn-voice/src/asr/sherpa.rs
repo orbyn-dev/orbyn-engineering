@@ -217,7 +217,9 @@ impl VoiceEngine for BuiltinSherpaBackend {
     }
 
     fn is_available(&self) -> bool {
-        self.resolve_model_paths("en-US").is_ok() && self.probe_runtime_library().is_ok()
+        // Verified model files and a loadable shared library are necessary but not
+        // sufficient: availability must match whether a live stream can actually start.
+        self.start_stream("availability-probe", "en-US").is_ok()
     }
 
     fn start_stream(&self, _session_id: &str, locale: &str) -> VoiceResult<Box<dyn AsrStream>> {
@@ -366,5 +368,21 @@ mod tests {
         assert!(resolved.decoder.ends_with("decoder.int8.onnx"));
         assert!(resolved.joiner.ends_with("joiner.int8.onnx"));
         assert!(resolved.tokens.ends_with("tokens.txt"));
+    }
+
+    #[test]
+    fn availability_reflects_start_stream_capability() {
+        let dir = tempdir().expect("tempdir");
+        let manifest = synthetic_sherpa_manifest(SHERPA_EN_PACK_ID, dir.path());
+        let resolver =
+            ModelDirResolver::with_overrides(Some(dir.path().to_path_buf()), None, None, None);
+        let backend = BuiltinSherpaBackend::with_manifest(manifest, resolver, None);
+
+        let can_start = backend.start_stream("availability-probe", "en-US").is_ok();
+        assert_eq!(backend.is_available(), can_start);
+        assert!(
+            !backend.is_available(),
+            "native C-API stream binding is still stubbed"
+        );
     }
 }

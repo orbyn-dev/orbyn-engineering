@@ -208,9 +208,7 @@ impl Core {
     /// Validates and persists the Streaming Voice configuration without touching Computer Use state.
     pub fn set_voice_config(&self, mut config: VoiceConfig) -> Result<VoiceConfig> {
         let hotkey = config.hotkey.trim();
-        if hotkey.is_empty() {
-            return Err(CoreError::Invalid("Voice hotkey must not be empty.".into()));
-        }
+        voice::validate_voice_hotkey(hotkey).map_err(CoreError::Invalid)?;
         config.hotkey = hotkey.to_owned();
         self.store.save_voice_config(&config)
     }
@@ -316,7 +314,7 @@ fn builtin_and_beta_plugins(
         (
             STREAMING_VOICE_ID,
             "Streaming Voice",
-            "Always-available speech-to-Chief-of-Staff capture (built-in or OS-native).",
+            "Speech-to-Chief-of-Staff capture from built-in or OS-native engines.",
             PluginGroup::Builtin,
             voice.enabled,
             "#/plugins/streaming_voice",
@@ -364,7 +362,7 @@ fn builtin_and_beta_plugins(
         (
             COMPUTER_USE_ID,
             "Computer Use",
-            "Screen observation, click-through guidance overlays, and consented desktop actions.",
+            "Screen observation and consented desktop actions; on-screen guidance overlays are not available yet.",
             PluginGroup::Beta,
             computer_use.enabled,
             "#/plugins/computer_use",
@@ -455,6 +453,7 @@ fn apply_computer_use_toggle(
 
 fn apply_voice_toggle(mut next: VoiceConfig, req: PluginToggleRequest) -> Result<VoiceConfig> {
     next.enabled = req.enabled;
+    let mut hotkey_changed = false;
     if let Some(map) = config_object(req.config)? {
         if let Some(engine) = map.get("engine") {
             next.engine = serde_json::from_value::<VoiceEngineKind>(engine.clone())
@@ -465,6 +464,7 @@ fn apply_voice_toggle(mut next: VoiceConfig, req: PluginToggleRequest) -> Result
                 .as_str()
                 .ok_or_else(|| CoreError::Invalid("voice.hotkey must be a string.".into()))?
                 .to_owned();
+            hotkey_changed = true;
         }
         if let Some(v) = json_bool(&map, "floating_pill", "voice.floating_pill")? {
             next.floating_pill = v;
@@ -481,10 +481,14 @@ fn apply_voice_toggle(mut next: VoiceConfig, req: PluginToggleRequest) -> Result
         }
     }
     let trimmed = next.hotkey.trim();
-    if trimmed.is_empty() {
-        return Err(CoreError::Invalid("Voice hotkey must not be empty.".into()));
+    if hotkey_changed {
+        voice::validate_voice_hotkey(trimmed).map_err(CoreError::Invalid)?;
+        next.hotkey = trimmed.to_owned();
+    } else if voice::validate_voice_hotkey(trimmed).is_err() {
+        next.hotkey = VoiceConfig::default().hotkey;
+    } else {
+        next.hotkey = trimmed.to_owned();
     }
-    next.hotkey = trimmed.to_owned();
     Ok(next)
 }
 
