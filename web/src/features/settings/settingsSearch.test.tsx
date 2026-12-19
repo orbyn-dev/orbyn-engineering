@@ -248,6 +248,35 @@ it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an A
   });
 });
 
+it.each([
+  ["Poll pull requests", "Poll pull requests in the background · General", "general-poll-pull-requests"],
+  ["Prefer saved logins", "Prefer saved logins · General", "general-prefer-saved-login"],
+  ["Device notifications", "Device notifications · Crew", "crew-device-notifications"],
+])("search result for %s lands on its row anchor", async (query, linkName, id) => {
+  const user = userEvent.setup();
+  installMockFetch();
+  useConnection.setState({ crewPreview: true });
+  window.location.hash = "#/settings/general";
+  function Harness() {
+    const route = useRoute();
+    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
+  }
+  render(<Harness />);
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), query);
+  await user.click(screen.getByRole("link", { name: linkName }));
+  const row = await waitFor(() => {
+    const element = document.getElementById(id);
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  await waitFor(() => {
+    expect(row).toHaveFocus();
+    expect(row).toHaveAttribute("data-anchored", "true");
+  });
+  const toggle = row.closest(".set-adv")?.querySelector("button[aria-expanded]");
+  if (toggle) expect(toggle).toHaveAttribute("aria-expanded", "true");
+});
+
 it("offers agent and bot aliases only while Crew is available", async () => {
   const user = userEvent.setup();
   installMockFetch();
