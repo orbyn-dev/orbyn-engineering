@@ -290,7 +290,16 @@ impl Core {
         passed: bool,
     ) -> Result<()> {
         let project = finding.project_id.clone();
+        let previous_task_id = finding
+            .assignment
+            .as_ref()
+            .and_then(|assignment| assignment.task_id.clone());
+        let previous_verifier_task_id = finding
+            .assignment
+            .as_ref()
+            .and_then(|assignment| assignment.verifier_task_id.clone());
         let mut just_escalated = false;
+        let mut redispatch = false;
         let updated = self.store.counterexample_transition_finding(
             &project,
             &finding.id,
@@ -324,6 +333,12 @@ impl Core {
                         row.state = FindingState::Escalated;
                     } else {
                         row.state = FindingState::Assigned;
+                        redispatch = true;
+                    }
+                    if redispatch && let Some(assignment) = row.assignment.as_mut() {
+                        assignment.task_id = None;
+                        assignment.verifier_task_id = None;
+                        assignment.verification_started = false;
                     }
                 }
                 Ok(())
@@ -331,6 +346,15 @@ impl Core {
         )?;
         if just_escalated {
             self.escalate_counterexample_finding(&updated);
+        }
+        if redispatch {
+            self.counterexample_redispatch_owner(
+                &project,
+                &updated.id,
+                previous_task_id,
+                previous_verifier_task_id,
+            )
+            .await?;
         }
         Ok(())
     }

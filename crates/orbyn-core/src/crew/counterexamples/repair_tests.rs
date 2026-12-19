@@ -477,15 +477,40 @@ async fn escalation_without_a_crew_task_wakes_the_chief_thread_and_writes_no_tas
             .flatten()
             .is_none()
     );
+    // The channel-delegated repair task is not a Crew task row, so it has no task_needs_person
+    // item of its own; the escalated finding surfaces one Inbox row for that channel task with the
+    // finding's title, reason and Chief thread, and it is answered by re-assigning or dismissing.
     let needs = core.crew_needs_you().unwrap();
+    let item = needs
+        .items
+        .iter()
+        .find(|item| item.id == "task-channel-bot")
+        .expect("the escalated channel repair should be in needs-you");
     assert!(
-        !needs
-            .items
-            .iter()
-            .any(|item| item.id == "task-channel-bot" || item.id == "find-note"),
-        "no invented needs-you item"
+        matches!(item.kind, NeedsYouKind::TaskNeedsPerson),
+        "{item:?}"
     );
-    // Instead the Chief thread is woken with a bounded escalation note.
+    assert!(!item.dismissible);
+    assert_eq!(item.project_id.as_deref(), Some(project.as_str()));
+    assert_eq!(item.thread_id.as_deref(), Some(thread.id.as_str()));
+    assert_eq!(item.checks_undecided, Some(true));
+    assert!(
+        item.name
+            .as_deref()
+            .is_some_and(|name| name.contains("Switching reviews keeps the detail")),
+        "{item:?}"
+    );
+    assert!(
+        item.reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("still failed")),
+        "{item:?}"
+    );
+    assert!(
+        !needs.items.iter().any(|item| item.id == "find-note"),
+        "the finding id itself is never a needs-you id"
+    );
+    // The Chief thread is also woken with a bounded escalation note.
     assert!(
         wait_event_contains(
             &core,
