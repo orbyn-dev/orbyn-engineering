@@ -10,6 +10,7 @@ use tokio::sync::mpsc;
 use tokio_util::codec::LinesCodecError;
 use tokio_util::sync::CancellationToken;
 
+mod elicitation;
 mod frames;
 mod steer;
 
@@ -220,21 +221,30 @@ where
     let mut interrupt_due = None;
     let mut hold = Held::default();
     let mut background = SteerBackground::default();
-    loop {
+    let mut pending: HashSet<String> = HashSet::new();
+    let mut replies = elicitation::Replies::new();
+    let end = 'frames: loop {
         let (limit_due, idle_due) = hold.due();
         let background_due = background.next_due();
         tokio::select! {
             biased;
             () = cancel.cancelled(), if interrupt_due.is_none() => {
+                elicitation::settle(&mut pending, stdin).await;
                 if write_frame(stdin, &interrupt_request(), "interrupt").await.is_err() {
-                    return End::Cancelled;
+                    break 'frames End::Cancelled;
                 }
                 interrupt_due = Some(tokio::time::Instant::now() + INTERRUPT_GRACE);
             }
-            () = sleep_until(interrupt_due), if interrupt_due.is_some() => return End::Cancelled,
-            () = sleep_until(grace), if interrupt_due.is_none() => return End::Grace,
-            () = sleep_until(limit_due), if interrupt_due.is_none() && limit_due.is_some() => return End::Limit,
-            () = sleep_until(idle_due), if interrupt_due.is_none() && idle_due.is_some() => return End::Idle,
+            () = sleep_until(interrupt_due), if interrupt_due.is_some() => break 'frames End::Cancelled,
+            Some((id, response)) = replies.next(), if !replies.is_empty() => {
+                if pending.remove(&id) {
+                    let frame = elicitation::response(&id, &response);
+                    let _ = write_frame(stdin, &frame, "answer an MCP elicitation").await;
+                }
+            }
+            () = sleep_until(grace), if interrupt_due.is_none() => break 'frames End::Grace,
+            () = sleep_until(limit_due), if interrupt_due.is_none() && limit_due.is_some() => break 'frames End::Limit,
+            () = sleep_until(idle_due), if interrupt_due.is_none() && idle_due.is_some() => break 'frames End::Idle,
             () = sleep_until(background_due), if interrupt_due.is_none() && background_due.is_some() => {
                 for frame in background.due_requests(tokio::time::Instant::now()) {
                     let _ = write_frame(stdin, &frame, "background a task").await;
@@ -246,7 +256,7 @@ where
                         if let Some(frame) = mapper.workflows.stop_request(&tool_call_id) {
                             let _ = write_frame(stdin, &frame, "stop a workflow").await;
                         } else if events.send(Workflows::already_ended(&tool_call_id)).await.is_err() {
-                            return End::Abandoned;
+                            break 'frames End::Abandoned;
                         }
                     }
                     RunControl::StopTask { task_id } => {
@@ -263,7 +273,7 @@ where
             }
             line = stream.next() => {
                 let Some(line) = line else {
-                    return if interrupt_due.is_some() { End::Cancelled } else { End::StreamEnded };
+                    break 'frames if interrupt_due.is_some() { End::Cancelled } else { End::StreamEnded };
                 };
                 let Ok(line) = line else { continue };
                 let Ok(frame) = serde_json::from_str::<Value>(&line) else {
@@ -272,30 +282,22 @@ where
                 };
                 match frame.get("type").and_then(Value::as_str) {
                     Some("control_request") => {
-                        if frame.pointer("/request/subtype").and_then(Value::as_str)
-                            == Some("elicitation")
-                            && let Some(request_id) =
-                                frame.get("request_id").and_then(Value::as_str)
-                        {
-                            let reply = json!({
-                                "type": "control_response",
-                                "response": {
-                                    "subtype": "success",
-                                    "request_id": request_id,
-                                    "response": { "action": "decline" },
-                                },
-                            })
-                            .to_string();
-                            let _ = write_frame(stdin, &reply, "decline an MCP elicitation").await;
+                        if let Some(request_id) = elicitation::request_id(&frame) {
+                            let request = frame.get("request").cloned().unwrap_or(Value::Null);
+                            let opened = elicitation::open(&request, request_id, events, &mut pending, &mut replies).await;
+                            if !opened {
+                                break 'frames End::Abandoned;
+                            }
                         }
                     }
+                    Some("control_cancel_request") => elicitation::cancel_request(&frame, &mut pending),
                     Some("control_response") => background.on_response(&frame),
                     _ => {}
                 }
                 background.on_frame(&frame);
                 for event in mapper.on_frame(&frame) {
                     if events.send(event).await.is_err() {
-                        return End::Abandoned;
+                        break 'frames End::Abandoned;
                     }
                 }
                 if matches!(frame.get("type").and_then(Value::as_str), Some("system" | "user")) {
@@ -305,10 +307,10 @@ where
                 if interrupt_due.is_some()
                     && (mapper.outcome.is_some() || frame.get("type").and_then(Value::as_str) == Some("result"))
                 {
-                    return End::Cancelled;
+                    break 'frames End::Cancelled;
                 }
                 if mapper.outcome.is_some() {
-                    return End::Finished;
+                    break 'frames End::Finished;
                 }
                 if mapper.waiting_on_hold() {
                     // The background work ended; the follow-up turn has a short grace, not a cap.
@@ -325,7 +327,9 @@ where
                 }
             }
         }
-    }
+    };
+    elicitation::settle(&mut pending, stdin).await;
+    end
 }
 
 /// How the CLI reports a `--resume` id it does not have.

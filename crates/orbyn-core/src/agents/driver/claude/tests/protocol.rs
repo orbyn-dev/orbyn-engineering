@@ -14,6 +14,8 @@ use super::super::protocol::{End, read_frames};
 use super::*;
 use crate::agents::driver::RunControl;
 use crate::agents::driver::SteerMessage;
+use crate::conversation::questions::Answers;
+use crate::governance::approvals::Verdict;
 
 struct Harness {
     frame_tx: mpsc::UnboundedSender<Option<Value>>,
@@ -155,28 +157,115 @@ async fn stop_task_control_writes_stop_task_without_workflow_stop_failed() {
     assert!(!std::iter::from_fn(|| h.event_rx.try_recv().ok()).any(|ev| matches!(ev, EngineEvent::Agui(AgUiEvent::Custom { ref name, .. }) if name == "workflow.stop_failed")));
 }
 
+async fn next_ask(rx: &mut mpsc::Receiver<EngineEvent>) -> EngineEvent {
+    tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+fn form(id: &str, message: &str, schema: Value) -> Value {
+    json!({ "type": "control_request", "request_id": id, "request": { "subtype": "elicitation", "mcp_server_name": "docs", "message": message, "mode": "form", "requested_schema": schema } })
+}
+
+fn url(id: &str) -> Value {
+    json!({ "type": "control_request", "request_id": id, "request": { "subtype": "elicitation", "mcp_server_name": "linear", "message": "Open browser to authorize", "mode": "url", "url": "https://linear.app/oauth", "display_name": "Linear", "title": "Authorize Linear" } })
+}
+
 #[tokio::test]
-async fn mcp_elicitation_control_request_is_declined_explicitly() {
+async fn mcp_elicitation_forms_ask_and_return_typed_content_or_decline() {
     let mut h = spawn_harness(false);
+    let schema = json!({ "type": "object", "required": ["slug"], "properties": { "slug": { "type": "string", "title": "Slug", "description": "Project slug" }, "env": { "type": "string", "title": "Env", "enum": ["prod", "staging"] } } });
     h.frame_tx
-        .send(Some(json!({
-            "type": "control_request",
-            "request_id": "req-1",
-            "request": {
-                "subtype": "elicitation",
-                "mcp_server_name": "demo",
-                "message": "Allow?",
-                "mode": "form",
-                "requested_schema": { "type": "object", "properties": {} },
-            },
-        })))
+        .send(Some(form("req-1", "Enter project details", schema)))
         .unwrap();
+    let EngineEvent::Question(ask) = next_ask(&mut h.event_rx).await else {
+        unreachable!()
+    };
+    let field = |id: &str| ask.questions.iter().find(|q| q.id == id).unwrap();
+    assert_eq!(
+        (
+            field("slug").header.as_str(),
+            field("slug").question.as_str()
+        ),
+        ("Slug", "Project slug")
+    );
+    assert_eq!(
+        (field("env").header.as_str(), field("env").question.as_str()),
+        ("Env", "Enter project details")
+    );
+    assert_eq!(
+        field("env")
+            .options
+            .iter()
+            .map(|o| (o.label.as_str(), o.description.as_str()))
+            .collect::<Vec<_>>(),
+        [("prod", "prod"), ("staging", "staging")]
+    );
+    let mut answers = Answers::new();
+    answers.insert("Project slug".into(), vec!["orbyn".into()]);
+    answers.insert("Enter project details".into(), vec!["prod".into()]);
+    ask.reply.send(Some(answers)).unwrap();
     let sent = read_json_line(&mut h.reader).await;
-    assert_eq!(sent["type"], "control_response");
-    assert_eq!(sent["response"]["request_id"], "req-1");
-    assert_eq!(sent["response"]["response"]["action"], "decline");
+    assert!(sent["response"]["response"]["content"] == json!({ "slug": "orbyn", "env": "prod" }));
+    h.frame_tx
+        .send(Some(form(
+            "req-2",
+            "Enter token",
+            json!({ "type": "object", "properties": { "token": { "type": "string" } } }),
+        )))
+        .unwrap();
+    let EngineEvent::Question(ask) = next_ask(&mut h.event_rx).await else {
+        unreachable!()
+    };
+    ask.reply.send(None).unwrap();
+    let declined = read_json_line(&mut h.reader).await;
+    assert!(
+        declined["response"]
+            == json!({ "subtype": "success", "request_id": "req-2", "response": { "action": "decline" } })
+    );
     h.frame_tx.send(Some(done())).unwrap();
     assert_eq!(h.handle.await.unwrap().0, End::Finished);
+}
+
+#[tokio::test]
+async fn mcp_elicitation_urls_ask_permission_and_settle_pending_on_abort() {
+    let mut h = spawn_harness(false);
+    h.frame_tx.send(Some(url("req-3"))).unwrap();
+    let EngineEvent::Permission(ask) = next_ask(&mut h.event_rx).await else {
+        unreachable!()
+    };
+    assert!(
+        ask.detail
+            == json!({ "tool": "mcp_elicitation", "input": { "serverName": "linear", "message": "Open browser to authorize", "mode": "url", "url": "https://linear.app/oauth", "displayName": "Linear", "title": "Authorize Linear" } })
+    );
+    ask.reply.send(Verdict::Allow).unwrap();
+    assert!(
+        read_json_line(&mut h.reader).await["response"]["response"]
+            == json!({ "action": "accept" })
+    );
+    h.frame_tx.send(Some(url("req-4"))).unwrap();
+    let EngineEvent::Permission(ask) = next_ask(&mut h.event_rx).await else {
+        unreachable!()
+    };
+    ask.reply.send(Verdict::Deny("no".into())).unwrap();
+    assert!(
+        read_json_line(&mut h.reader).await["response"]["response"]
+            == json!({ "action": "decline" })
+    );
+    h.frame_tx.send(Some(url("req-abort"))).unwrap();
+    let _ask = next_ask(&mut h.event_rx).await;
+    h.cancel.cancel();
+    assert!(
+        read_json_line(&mut h.reader).await["response"]["response"]
+            == json!({ "action": "cancel" })
+    );
+    assert_eq!(
+        read_json_line(&mut h.reader).await["request"]["subtype"],
+        "interrupt"
+    );
+    h.frame_tx.send(Some(done())).unwrap();
+    assert_eq!(h.handle.await.unwrap().0, End::Cancelled);
 }
 
 #[test]
