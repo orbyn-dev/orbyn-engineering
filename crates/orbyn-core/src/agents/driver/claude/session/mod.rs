@@ -24,6 +24,15 @@ use crate::util::write_private;
 static PENDING_RESUME: LazyLock<Mutex<HashMap<(String, String), String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+#[cfg(test)]
+pub(crate) fn pending_resume_at_for_test(instance_id: &str, session: &str) -> Option<String> {
+    PENDING_RESUME
+        .lock()
+        .ok()?
+        .get(&(instance_id.to_owned(), session.to_owned()))
+        .cloned()
+}
+
 const FORK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_FORK_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 

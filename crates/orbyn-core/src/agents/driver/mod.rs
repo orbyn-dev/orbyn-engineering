@@ -447,9 +447,9 @@ pub trait EngineDriver: Send + Sync {
     }
 
     /// Drops `before_turn` and every later turn from `session`'s own history, for a
-    /// rewind that keeps the session. Files are not touched. For the Claude host,
-    /// `before_turn` is the run's prompt message id: the host's own turn id is a counter
-    /// and never appears in the session file. Returns `Ok(None)` when the session stayed
+    /// rewind that keeps the session. Files are not touched. For Claude,
+    /// `before_turn` is the run's prompt message id, which is what the transcript records.
+    /// Returns `Ok(None)` when the session stayed
     /// in place, or `Ok(Some(new_session))` when the engine moved to a new session id/file
     /// (as Pi's fork-based rollback does). The default says this engine has no native
     /// rollback, and the rewind leaves a handoff instead.

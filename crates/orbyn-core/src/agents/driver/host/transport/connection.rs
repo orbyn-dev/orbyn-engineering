@@ -757,7 +757,7 @@ fn dispatch(
     false
 }
 
-/// One `log` frame from the host. A frame that carries an `envAdded` event names the keys the Claude family
+/// One `log` frame from the host. A frame that carries an `envAdded` event names the keys the host
 /// added to a confined child's environment: keys only, never a value, and worth an info line because they are
 /// the one part of that child environment the host chose. Every other frame stays at debug, as before.
 fn record_log(level: &str, event: Option<&Value>) {
@@ -1040,15 +1040,15 @@ mod tests {
     #[test]
     fn a_host_log_frame_records_the_environment_keys_it_added() {
         let logged = capture(
-            r#"{"type":"log","level":"info","event":{"type":"envAdded","keys":["CLAUDE_CODE_ADDED","CLAUDE_AGENT_SDK_ADDED"]}}"#,
+            r#"{"type":"log","level":"info","event":{"type":"envAdded","keys":["ENGINE_ADDED","OTHER_ADDED"]}}"#,
         );
         assert!(logged.contains("INFO"), "{logged}");
         assert!(
             logged.contains("engine host added environment keys"),
             "{logged}"
         );
-        assert!(logged.contains("CLAUDE_CODE_ADDED"), "{logged}");
-        assert!(logged.contains("CLAUDE_AGENT_SDK_ADDED"), "{logged}");
+        assert!(logged.contains("ENGINE_ADDED"), "{logged}");
+        assert!(logged.contains("OTHER_ADDED"), "{logged}");
     }
 
     #[test]

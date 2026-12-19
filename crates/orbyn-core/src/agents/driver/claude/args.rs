@@ -137,8 +137,8 @@ pub(crate) fn run_args_with_resume_at(
     }
     args.push("--settings".into());
     args.push(run_settings_path(spec).into());
-    // Context goes on Claude's own system-prompt channel, as on the SDK path, so
-    // every slash command (`/goal`, `/compact`) still reaches the CLI bare on stdin.
+    // Context goes on Claude's own system-prompt channel, so every slash command
+    // (`/goal`, `/compact`) still reaches the CLI bare on stdin.
     if !spec.context.trim().is_empty() {
         args.push("--append-system-prompt".into());
         args.push(spec.context.clone().into());

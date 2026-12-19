@@ -37,7 +37,7 @@ use std::sync::{Arc, OnceLock, Weak};
 
 pub use acp::HostAcpAgent;
 pub use connection::{BackgroundEventSink, BackgroundTaskRecord};
-pub use driver::{EnginePath, HostDriver, PathSetting, SavedKeyCheck};
+pub use driver::{HostDriver, SavedKeyCheck};
 pub use frames::{ErrorKind, HostSdk, PROTOCOL};
 #[cfg(test)]
 pub(crate) use outcome::host_stopped;
@@ -316,18 +316,7 @@ impl HostHub {
         inner: Arc<dyn EngineDriver>,
         program: String,
     ) -> Arc<dyn EngineDriver> {
-        self.wrap_with(family, inner, program, driver::always_sdk())
-    }
-
-    /// Like [`Self::wrap`], with the setting that picks the SDK or the CLI path at the start of each run.
-    pub fn wrap_with(
-        &self,
-        family: &str,
-        inner: Arc<dyn EngineDriver>,
-        program: String,
-        path: PathSetting,
-    ) -> Arc<dyn EngineDriver> {
-        self.wrap_with_args(family, inner, program, Vec::new(), path)
+        self.wrap_with_args(family, inner, program, Vec::new())
     }
 
     /// Like [`Self::wrap`], with the launch arguments the person configured for the program; the
@@ -339,7 +328,7 @@ impl HostHub {
         program: String,
         args: Vec<String>,
     ) -> Arc<dyn EngineDriver> {
-        self.wrap_with_args(family, inner, program, args, driver::always_sdk())
+        self.wrap_with_args(family, inner, program, args)
     }
 
     /// Wraps a Cursor driver or named Cursor instance through the host when Cursor runs on the host.
@@ -349,14 +338,7 @@ impl HostHub {
         program: String,
         instance_id: Option<String>,
     ) -> Arc<dyn EngineDriver> {
-        self.wrap_with_instance(
-            "cursor",
-            inner,
-            program,
-            Vec::new(),
-            driver::always_sdk(),
-            instance_id,
-        )
+        self.wrap_with_instance("cursor", inner, program, Vec::new(), instance_id)
     }
 
     fn wrap_with_args(
@@ -365,9 +347,8 @@ impl HostHub {
         inner: Arc<dyn EngineDriver>,
         program: String,
         args: Vec<String>,
-        path: PathSetting,
     ) -> Arc<dyn EngineDriver> {
-        self.wrap_with_instance(family, inner, program, args, path, None)
+        self.wrap_with_instance(family, inner, program, args, None)
     }
 
     fn wrap_with_instance(
@@ -376,7 +357,6 @@ impl HostHub {
         inner: Arc<dyn EngineDriver>,
         program: String,
         args: Vec<String>,
-        path: PathSetting,
         instance_id: Option<String>,
     ) -> Arc<dyn EngineDriver> {
         for slot in &self.slots {
@@ -384,9 +364,7 @@ impl HostHub {
                 && pool.family == family
             {
                 pool.mark_wrapped();
-                let mut driver = HostDriver::new(inner, pool.clone(), program)
-                    .with_args(args)
-                    .with_path(path);
+                let mut driver = HostDriver::new(inner, pool.clone(), program).with_args(args);
                 if family == "cursor" {
                     let check_browser_fallback = self.cursor_auth_dir.is_none();
                     driver = driver.with_instance_id(instance_id.clone()).with_saved_key(

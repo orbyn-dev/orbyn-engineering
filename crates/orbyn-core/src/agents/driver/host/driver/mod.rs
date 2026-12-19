@@ -8,7 +8,6 @@ use crate::agents::driver::host::acp::{self, HostAcpAgent};
 use crate::agents::driver::host::connection::RequestError;
 use crate::agents::driver::host::frames::ErrorKind;
 use crate::agents::driver::host::pool::{HostStatus, Pool};
-use crate::agents::driver::pipes::resolve_engine;
 use crate::agents::driver::{
     EngineDescriptor, EngineDriver, EngineProbe, InstanceEnv, ModelCatalog, ProbeDir, RunKind,
     RunSpec,
@@ -21,39 +20,8 @@ pub(crate) use crate::agents::deepseek::compaction;
 pub(in crate::agents::driver::host) use catalog::refused;
 use catalog::*;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum EnginePath {
-    #[default]
-    Sdk,
-    Cli,
-}
-impl EnginePath {
-    /// The `claude_engine_path` setting's value.
-    pub fn from_preference(value: &Value) -> Result<Self> {
-        match value.as_str() {
-            Some("sdk") => Ok(Self::Sdk),
-            Some("cli") => Ok(Self::Cli),
-            _ => Err(CoreError::Invalid(
-                "claude_engine_path is sdk or cli.".into(),
-            )),
-        }
-    }
-}
-/// Read at the start of every run, so a change applies to the next run with no restart. An error
-/// fails the run: an unreadable choice never becomes the other path.
-pub type PathSetting = Arc<dyn Fn() -> Result<EnginePath> + Send + Sync>;
-
-/// The SDK path always: families whose person has no choice.
-pub(super) fn always_sdk() -> PathSetting {
-    Arc::new(|| Ok(EnginePath::Sdk))
-}
-
 /// Non-secret check for whether a credential is saved in the OS keychain.
 pub type SavedKeyCheck = Arc<dyn Fn() -> bool + Send + Sync>;
-
-/// Lookup for a Claude instance's router auth token (`ANTHROPIC_AUTH_TOKEN`) at spawn time.
-pub type RouterTokenLookup =
-    Arc<dyn Fn(&str, Option<&str>) -> Option<crate::credentials::SpawnSecret> + Send + Sync>;
 
 pub struct HostDriver {
     pub(super) inner: Arc<dyn EngineDriver>,
@@ -64,30 +32,16 @@ pub struct HostDriver {
     pub(super) args: Vec<String>,
     /// The ACP agent this driver starts; `None` for every other family.
     pub(super) acp: Option<HostAcpAgent>,
-    pub(super) path: PathSetting,
     pub(super) has_saved_key: Option<SavedKeyCheck>,
     pub(super) cursor_auth_dir: Option<PathBuf>,
-    /// Person's opt-in to Claude's modern task tools (`ORBYN_CLAUDE_TASK_TOOLS=1`).
-    pub(super) claude_task_tools: bool,
     /// Last OpenCode `open` reply's compaction facts; read-only, declared by the handshake.
     opencode_handshake: Arc<std::sync::Mutex<Option<OpenCodeHandshake>>>,
 
-    /// Optional token threshold before Claude auto-compacts.
-    pub(super) auto_compact_window: Option<u32>,
     /// Named instance id, when this driver serves a `ProviderInstance`.
     pub(super) instance_id: Option<String>,
-    /// Optional explicit `CLAUDE_CONFIG_DIR` for a Claude instance.
-    pub(super) claude_config_dir: Option<String>,
-    /// Optional explicit `ANTHROPIC_BASE_URL` for a Claude instance.
-    pub(super) claude_base_url: Option<String>,
-    /// Optional keychain lookup for `ANTHROPIC_AUTH_TOKEN` when `claude_base_url` is set.
-    pub(super) claude_router_token: Option<RouterTokenLookup>,
     /// The named connection's non-secret environment and bound keychain secrets (split so
-    /// confined runs withhold secrets): Claude `sdk.env`, OpenCode `serverPassword`.
+    /// confined runs withhold secrets): OpenCode `serverPassword`.
     pub(super) instance_env: InstanceEnv,
-    /// Tests read the Claude history from a fixture root instead of the person's folder.
-    #[cfg(test)]
-    pub(super) history_root: Option<PathBuf>,
 }
 impl HostDriver {
     fn has_cursor_browser_auth(&self) -> bool {
@@ -233,11 +187,7 @@ impl HostDriver {
             descriptor.capabilities.permission_modes =
                 vec![orbyn_contracts::PermissionMode::NoApprovals];
         }
-        // When configured for the CLI path, the wrapped Rust driver runs and owns its capabilities.
-        let cli_path = (self.path)().is_ok_and(|path| path == EnginePath::Cli);
-        if !cli_path {
-            apply_host_family_capabilities(&self.pool.family, &mut descriptor.capabilities);
-        }
+        apply_host_family_capabilities(&self.pool.family, &mut descriptor.capabilities);
         // Pi reaches Orbyn's MCP tools (skill tools included) through Orbyn's own extension (`pi_extension`).
         descriptor
     }
@@ -267,14 +217,9 @@ impl HostDriver {
                     .and_then(|guard| guard.clone());
                 host_route("opencode", handshake.as_ref())
             }
-            "pi" | "cursor" | "muse" | "claude" | "codex" => host_route(&self.pool.family, None),
+            "pi" | "cursor" | "muse" | "codex" => host_route(&self.pool.family, None),
             _ => self.inner.compaction_route(),
         }
-    }
-
-    /// True for the Claude family while the person's setting is the CLI path: the wrapped Rust driver runs, so it may warm.
-    pub(super) fn warms(&self) -> bool {
-        self.pool.family == "claude" && (self.path)().is_ok_and(|path| path == EnginePath::Cli)
     }
 
     pub fn new(inner: Arc<dyn EngineDriver>, pool: Arc<Pool>, program: String) -> Self {
@@ -298,19 +243,11 @@ impl HostDriver {
             program,
             args: Vec::new(),
             acp,
-            path: always_sdk(),
             has_saved_key: None,
             cursor_auth_dir: None,
-            claude_task_tools: false,
             opencode_handshake: Arc::new(std::sync::Mutex::new(None)),
-            auto_compact_window: None,
             instance_id: None,
-            claude_config_dir: None,
-            claude_base_url: None,
-            claude_router_token: None,
             instance_env: InstanceEnv::default(),
-            #[cfg(test)]
-            history_root: None,
         }
     }
 
@@ -322,19 +259,11 @@ impl HostDriver {
             program: String::new(),
             args: Vec::new(),
             acp: Some(agent),
-            path: always_sdk(),
             has_saved_key: None,
             cursor_auth_dir: None,
-            claude_task_tools: false,
             opencode_handshake: Arc::new(std::sync::Mutex::new(None)),
-            auto_compact_window: None,
             instance_id: None,
-            claude_config_dir: None,
-            claude_base_url: None,
-            claude_router_token: None,
             instance_env: InstanceEnv::default(),
-            #[cfg(test)]
-            history_root: None,
         }
     }
 
@@ -356,27 +285,6 @@ impl HostDriver {
     #[must_use]
     pub fn with_args(mut self, args: Vec<String>) -> Self {
         self.args = args;
-        self
-    }
-
-    /// Lets the person's setting pick the path for each run.
-    #[must_use]
-    pub fn with_path(mut self, path: PathSetting) -> Self {
-        self.path = path;
-        self
-    }
-
-    /// Sets the person's opt-in to Claude's modern task tools for SDK runs.
-    #[must_use]
-    pub fn with_claude_task_tools(mut self, enabled: bool) -> Self {
-        self.claude_task_tools = enabled;
-        self
-    }
-
-    /// Sets the optional auto-compact token window for Claude SDK runs.
-    #[must_use]
-    pub fn with_auto_compact_window(mut self, window: Option<u32>) -> Self {
-        self.auto_compact_window = window;
         self
     }
 
@@ -419,7 +327,6 @@ impl HostDriver {
             None => Arc::new(crate::agents::driver::acp::AcpDriver::new(custom)),
         };
         let mut driver = HostDriver::new(inner, self.pool.clone(), program)
-            .with_path(self.path.clone())
             .with_instance_id(Some(instance.id.clone()))
             .with_instance_env(env);
         if let Some(has_saved_key) = &self.has_saved_key {
@@ -475,46 +382,15 @@ impl HostDriver {
         Arc::new(
             HostDriver::new(inner, self.pool.clone(), program)
                 .with_args(args)
-                .with_path(self.path.clone())
                 .with_instance_id(Some(instance.id.clone()))
                 .with_instance_env(env),
         )
     }
 
-    /// Sets per-instance Claude account and router configuration for SDK runs.
-    #[must_use]
-    pub fn with_claude_instance(
-        mut self,
-        instance_id: Option<String>,
-        config_dir: Option<String>,
-        base_url: Option<String>,
-    ) -> Self {
-        self.instance_id = instance_id;
-        self.claude_config_dir = config_dir;
-        self.claude_base_url = base_url;
-        self
-    }
-
-    /// Sets the keychain lookup used for `ANTHROPIC_AUTH_TOKEN` on unconfined router runs.
-    #[must_use]
-    pub fn with_claude_router_token(mut self, lookup: RouterTokenLookup) -> Self {
-        self.claude_router_token = Some(lookup);
-        self
-    }
-
-    /// Sets the named connection's environment and bound keychain secrets for its Claude
-    /// SDK child process.
+    /// Sets the named connection's environment and bound keychain secrets.
     #[must_use]
     pub fn with_instance_env(mut self, env: InstanceEnv) -> Self {
         self.instance_env = env;
-        self
-    }
-
-    /// Reads Claude history from `root` instead of the person's folder, for a test fixture.
-    #[cfg(test)]
-    #[must_use]
-    pub fn with_history_root(mut self, root: PathBuf) -> Self {
-        self.history_root = Some(root);
         self
     }
 
@@ -524,14 +400,6 @@ impl HostDriver {
 
     pub async fn host_status(&self) -> HostStatus {
         self.pool.status().await
-    }
-
-    /// The path of the person's engine, for families that drive one.
-    pub(super) fn engine_path(&self) -> Result<Option<PathBuf>> {
-        if self.pool.family == "claude" {
-            return Ok(Some(resolve_engine(&self.program)?.program));
-        }
-        Ok(None)
     }
 
     /// Probes the engine, checking bundled `@cursor/sdk` and passive Cursor login state when `family == "cursor"`.
