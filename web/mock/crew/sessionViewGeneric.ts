@@ -545,7 +545,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
 
   // Round-16 sample: W5's Chief monitoring delivery/clear record is exposed on the session view
   // for the Chief thread t-done in crew/crew-goals (matching the mock crew.monitoring event).
-  const monitoringOn = thread.id === "t-done" && (ctx.scenario === "crew" || ctx.scenario === "crew-goals");
+  const monitoringOn = thread.id === "t-done" && (ctx.scenario === "crew" || ctx.scenario === "crew-goals" || ctx.scenario === "crew-wake-suppression");
   const { delivered: monitoringDelivered, cleared: monitoringCleared } = monitoringOn
     ? monitoringSampleEntries(MONITORING_SAMPLE_AT)
     : { delivered: [], cleared: [] };
@@ -579,6 +579,10 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
     notices: noticeList,
     ...(threadStats ? { stats: threadStats } : {}),
     ...(skillInventoryOn ? { skill_inventory: SKILL_INVENTORY_SAMPLE } : {}),
+    ...(thread.id === "t-done" && ctx.scenario === "crew-wake-suppression" ? {
+      wake_suppressed: [{ at: new Date(2026, 11, 16, 10, 41, 0).toISOString(), edge: "ci_recheck", reason: "redundant_unchanged",
+        recheck: 1, next_check_secs: 60, useful_work: true, authority_recheck: true }],
+    } : {}),
     ...(monitoringOn ? {
       monitoring: [{
         at: MONITORING_SAMPLE_AT,

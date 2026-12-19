@@ -504,6 +504,23 @@ export function timelineOf(
           tone: "neutral",
         });
       }
+    } else if (name === "crew.wake_suppressed" && body.schema === 1) {
+      const edge = asText(body.edge);
+      const reason = asText(body.reason);
+      const recheck = asNumber(body.recheck);
+      const next = asNumber(body.next_check_secs);
+      if (edge === "ci_recheck" && reason === "redundant_unchanged"
+        && (recheck === 1 || recheck === 2) && (next === 60 || next === 120)
+        && body.useful_work === true && body.authority_recheck === true) {
+        rows.push({
+          key: "ev:" + wire.seq,
+          seq: wire.seq,
+          clock: shortClock(asText(body.at) ?? wire.ts),
+          label: "CI recheck wake skipped",
+          detail: "Recheck " + recheck + " · redundant state · next check in " + next + " s · useful work active · authority rechecked",
+          tone: "neutral",
+        });
+      }
     }
   }
   for (const item of items) {

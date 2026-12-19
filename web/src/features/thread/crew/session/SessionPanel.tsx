@@ -22,7 +22,7 @@ import { ContextEvidenceView } from "../explain/ContextEvidenceView";
 import { contextEvidenceFromSession } from "../explain/contextEvidence";
 import { SkillInventoryRow, sessionSkillInventoryOf } from "../explain/planE/skillInventory";
 import { JobSection } from "./JobSection";
-import { MonitoringRecordSection, NoticeSection, RecoverySection } from "./NoticeSection";
+import { MonitoringRecordSection, NoticeSection, RecoverySection, WakeSuppressedSection } from "./NoticeSection";
 import {
   JOBS_ACTIVE,
   TASKS_ACTIVE,
@@ -42,7 +42,7 @@ import {
   environmentRows,
 } from "./sessionRows";
 import type { SectionKey } from "./sessionTypes";
-import { sessionMonitoringOf } from "./sessionTypes";
+import { sessionMonitoringOf, sessionWakeSuppressedOf } from "./sessionTypes";
 import { TaskSection } from "./TaskSection";
 import { todoStateOf } from "../todos/ToDoDock";
 import { sessionStatsOf } from "./progress/sessionProgress";
@@ -149,6 +149,7 @@ export function SessionPanel({
   const { view, status, error, lastUpdatedAt, refreshing, refresh } = useThreadSessionView(thread.id, refreshToken);
   // W5's optional Chief monitoring delivery/clear record; absent on older payloads / worker threads.
   const monitoringRecords = sessionMonitoringOf(view?.monitoring);
+  const wakeSuppressed = sessionWakeSuppressedOf(view?.wake_suppressed);
   const openPanelTab = useUi((state) => state.openPanelTab);
   const threadTasks = useThreadLogs((state) => state.logs[thread.id]?.backgroundTasks ?? EMPTY_TASKS);
   const skillInventory = sessionSkillInventoryOf(view?.skill_inventory);
@@ -478,6 +479,12 @@ export function SessionPanel({
             {monitoringRecords.length > 0 ? (
               <SpSection label="Monitoring record" count={String(monitoringRecords.length)}>
                 <MonitoringRecordSection records={monitoringRecords} />
+              </SpSection>
+            ) : null}
+
+            {wakeSuppressed.length > 0 ? (
+              <SpSection label="Wake suppression record" count={String(wakeSuppressed.length)}>
+                <WakeSuppressedSection records={wakeSuppressed} />
               </SpSection>
             ) : null}
 

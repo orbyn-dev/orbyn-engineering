@@ -52,6 +52,7 @@ export interface BotSessionTranscriptState {
 
 /** Custom events that explain execution (context assembly and compaction checkpoints). */
 const EVIDENCE_EVENTS: ReadonlySet<string> = new Set([
+  "crew.wake_suppressed",
   "context.injection",
   "context.compacting",
   "context.compacted",
@@ -64,7 +65,7 @@ const EVIDENCE_EVENTS: ReadonlySet<string> = new Set([
 ]);
 const MAX_EVIDENCE_EVENTS = 240;
 
-function isEvidenceEvent(wire: WireThreadEvent): boolean {
+export function isEvidenceEvent(wire: WireThreadEvent): boolean {
   const type = wire.event.type;
   if (type === "RUN_STARTED" || type === "RUN_FINISHED" || type === "RUN_ERROR") return true;
   return type === "CUSTOM" && EVIDENCE_EVENTS.has(wire.event.name);
