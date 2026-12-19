@@ -650,28 +650,26 @@ fn leftover_texts(events: &[EngineEvent]) -> String {
 #[test]
 fn delta_mapper_acp_suppresses_result_usage_after_live_usage_update() {
     use crate::agents::driver::host::delta::DeltaMapper;
-
     let mut live = DeltaMapper::for_family("acp").expect("acp mapper");
-    let mapped = live.map(&json!({
-        "sessionUpdate": "usage_update",
-        "used": 1500,
-        "size": 100_000
-    }));
-    assert!(matches!(
-        mapped.as_slice(),
-        [EngineEvent::Usage(u)]
-            if u.total_tokens == Some(1500) && u.context_window == Some(100_000)
-    ));
+    let mapped =
+        live.map(&json!({ "sessionUpdate": "usage_update", "used": 1500, "size": 100_000 }));
+    assert!(
+        matches!(mapped.as_slice(), [EngineEvent::Usage(u)] if u.total_tokens == Some(1500) && u.context_window == Some(100_000))
+    );
     live.note_result_usage(Some(&json!({ "inputTokens": 9999, "outputTokens": 111 })));
-    assert!(live.finish().is_empty());
-
+    assert!(
+        matches!(live.finish().as_slice(), [EngineEvent::Usage(u)] if u.total_tokens == Some(10_110))
+    );
+    let mut billable = DeltaMapper::for_family("acp").expect("acp mapper");
+    let _ = billable
+        .map(&json!({ "sessionUpdate": "usage_update", "inputTokens": 1500, "outputTokens": 100 }));
+    billable.note_result_usage(Some(&json!({ "inputTokens": 9999, "outputTokens": 111 })));
+    assert!(billable.finish().is_empty());
     let mut fallback = DeltaMapper::for_family("acp").expect("acp mapper");
     fallback.note_result_usage(Some(&json!({ "inputTokens": 20, "outputTokens": 5 })));
-    let finished = fallback.finish();
-    assert!(matches!(
-        finished.as_slice(),
-        [EngineEvent::Usage(u)] if u.total_tokens == Some(25)
-    ));
+    assert!(
+        matches!(fallback.finish().as_slice(), [EngineEvent::Usage(u)] if u.total_tokens == Some(25))
+    );
 }
 
 async fn run_send_failure(

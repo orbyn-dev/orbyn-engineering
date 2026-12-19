@@ -8,7 +8,7 @@ import {
   withoutToolAndExtensionArgs,
 } from "./launch.mjs";
 import {
-  delay, isObject, kindOf, num, piError, recordContextWindow, recordFramer, resolveModelSlug, retryFor, str, summarize, unsupportedThinkingLevelMessage, usageOf,
+  accumulateUsage, delay, isObject, kindOf, num, piError, recordContextWindow, recordFramer, resolveModelSlug, retryFor, str, summarize, unsupportedThinkingLevelMessage, usageOf,
 } from "./protocol.mjs";
 import { createPiUiBridge } from "./ui.mjs";
 import { beginCompactionProbe, clearCompactionProbe, compactedUpdate, rememberEntries } from "./compaction.mjs";
@@ -276,14 +276,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
       ui.trackAsyncSubagentTool(session, run, event);
     }
     if (type === "message_end" && str(event.message, "role") === "assistant") {
-      const u = event.message.usage;
-      if (isObject(u)) {
-        const sum = (run.usage ??= { input: 0, output: 0, cacheRead: 0, reasoning: 0 });
-        sum.input += num(u, "input") ?? 0;
-        sum.output += num(u, "output") ?? 0;
-        sum.cacheRead += num(u, "cacheRead") ?? 0;
-        sum.reasoning += num(u, "reasoning") ?? 0;
-      }
+      run.usage = accumulateUsage(run.usage, event.message.usage);
       if (str(event.message, "stopReason") === "error") run.failure = str(event.message, "errorMessage") ?? "Pi reported a model error.";
     }
     // Pi retries a failed provider request itself; a retry that succeeds supersedes the failure.

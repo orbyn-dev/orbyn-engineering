@@ -177,8 +177,10 @@ pub(super) fn price_row(
     row: &StoredUsageRequest,
 ) -> (pricing::RequestPrice, Option<String>) {
     let tokens = canonical_tokens(row);
-    let resolved_model =
-        non_empty(row.model.as_deref()).map(|model| resolve_model(settings, model));
+    let resolved_model = non_empty(row.model.as_deref()).map(|model| {
+        let canonical = pricing::normalize_deepseek_tuple_model(model);
+        resolve_model(settings, canonical.as_deref().unwrap_or(model))
+    });
     let price = pricing::price_request(
         settings,
         &row.harness,

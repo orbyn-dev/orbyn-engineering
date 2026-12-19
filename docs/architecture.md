@@ -1282,7 +1282,11 @@ billable evidence. Provider adapters normalize OpenAI-compatible Chat Completion
 Anthropic (the cache-write duration breakdown does not add a second write), DeepSeek (hit and miss
 split the prompt; an absent hit counter stays unknown), Codex `ThreadTokenUsage` totals and last
 readings, and generic ACP/Pi/Muse/Cursor counters; usage supplied by an interrupted or failed call
-is kept, otherwise it stays unknown. The report keeps engine rows grouped by driver family with
+is kept, otherwise it stays unknown. For bundled and hosted DeepSeek runs, when ACP emits no
+billable usage (only context-occupancy or no usage), the turn watcher falls back to the DSH durable
+session log (`DSH_HOME/sessions`), emitting each new turn row (`seq > baseline`, skipped when the
+initial baseline read failed) tagged `inputAccounting: "disjoint"` with stable row identity
+`dsh:<session_id>:<seq>` so equal-counter calls stay distinct while replays deduplicate. The report keeps engine rows grouped by driver family with
 separate `accounts` rows, marks attribution-only requests (workers included in a parent, requests
 also counted by history, requests also counted by account billing) as contributions, and adds
 coverage notes for overlaps, unreconciled parent/worker relations, unknown attribution and

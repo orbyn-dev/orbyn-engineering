@@ -180,17 +180,28 @@ fn parsed(
     semantics: &'static str,
     operation: &'static str,
 ) -> ParsedUsage {
-    let reported_cost = raw
+    let non_usd_cost = raw
         .pointer("/cost/total")
         .and_then(Value::as_f64)
         .or_else(|| raw.get("cost").and_then(Value::as_f64))
-        .or_else(|| raw.get("reported_cost").and_then(Value::as_f64))
-        .filter(|cost| cost.is_finite() && *cost >= 0.0);
+        .or_else(|| raw.get("reported_cost").and_then(Value::as_f64));
+    let usd_cost = raw
+        .get("costUsd")
+        .or_else(|| raw.get("cost_usd"))
+        .or_else(|| raw.get("total_cost_usd"))
+        .and_then(Value::as_f64);
+    let (reported_cost, usd_implied) = match (non_usd_cost, usd_cost) {
+        (Some(cost), _) => (Some(cost), false),
+        (None, Some(cost)) => (Some(cost), true),
+        (None, None) => (None, false),
+    };
+    let reported_cost = reported_cost.filter(|cost| cost.is_finite() && *cost >= 0.0);
     let reported_currency = raw
         .pointer("/cost/currency")
         .and_then(Value::as_str)
         .or_else(|| raw.get("currency").and_then(Value::as_str))
-        .map(str::to_owned);
+        .map(str::to_owned)
+        .or_else(|| (reported_cost.is_some() && usd_implied).then(|| "USD".to_owned()));
     ParsedUsage {
         tokens,
         semantics,
@@ -229,6 +240,9 @@ fn openai_tokens(raw: &Value) -> Option<CanonicalTokens> {
 }
 
 fn deepseek_tokens(raw: &Value) -> Option<CanonicalTokens> {
+    if raw.get("prompt_tokens").is_none() {
+        return generic_tokens(raw, InputAccounting::InclusiveUnlessDisjointTotal);
+    }
     let prompt = count(raw, &["prompt_tokens"])?;
     let completion = count(raw, &["completion_tokens"]);
     let hit = count(raw, &["prompt_cache_hit_tokens"]);
@@ -308,14 +322,12 @@ fn codex_token_usage(obj: &Value) -> Option<CanonicalTokens> {
     );
     let cache_write = count(obj, &["cacheWriteTokens", "cache_write_tokens"]);
     if let Some(input_raw) = input_raw {
-        let prompt = Some(input_raw);
-        let input = cached.map(|cached| input_raw.saturating_sub(cached));
         return Some(CanonicalTokens {
-            input,
+            input: cached.map(|cached| input_raw.saturating_sub(cached)),
             output: output.or(Some(0)),
             cache_read: cached,
             cache_write: cache_write.or(Some(0)),
-            prompt,
+            prompt: Some(input_raw),
             reasoning,
             reasoning_in_output: true,
             total_only: None,
@@ -337,7 +349,24 @@ fn codex_tokens(raw: &Value) -> Option<(CanonicalTokens, &'static str)> {
     None
 }
 
-fn generic_tokens(raw: &Value) -> Option<CanonicalTokens> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum InputAccounting {
+    Disjoint,
+    InclusiveUnlessDisjointTotal,
+    AlwaysInclusive,
+}
+
+pub(super) fn accounting_for(provider: Provider) -> InputAccounting {
+    match provider {
+        Provider::Cursor => InputAccounting::AlwaysInclusive,
+        Provider::Acp | Provider::Muse | Provider::DeepSeek => {
+            InputAccounting::InclusiveUnlessDisjointTotal
+        }
+        _ => InputAccounting::Disjoint,
+    }
+}
+
+fn generic_tokens(raw: &Value, accounting: InputAccounting) -> Option<CanonicalTokens> {
     let input = count(raw, &["inputTokens", "input_tokens", "input"]);
     let output = count(raw, &["outputTokens", "output_tokens", "output"]);
     let cache_read = count(
@@ -346,6 +375,7 @@ fn generic_tokens(raw: &Value) -> Option<CanonicalTokens> {
             "cacheReadTokens",
             "cacheRead",
             "cachedInputTokens",
+            "cachedReadTokens",
             "cached_input_tokens",
             "cache_read_input_tokens",
         ],
@@ -355,6 +385,8 @@ fn generic_tokens(raw: &Value) -> Option<CanonicalTokens> {
         &[
             "cacheWriteTokens",
             "cacheWrite",
+            "cacheCreationTokens",
+            "cachedWriteTokens",
             "cache_creation_input_tokens",
         ],
     );
@@ -364,10 +396,10 @@ fn generic_tokens(raw: &Value) -> Option<CanonicalTokens> {
             "reasoningTokens",
             "reasoning_tokens",
             "reasoningOutputTokens",
+            "thoughtTokens",
         ],
     );
-    let explicit_input = input;
-    if explicit_input.is_none() && output.is_none() {
+    if input.is_none() && output.is_none() {
         return count(raw, &["tokens", "totalTokens", "total_tokens"]).map(|total| {
             CanonicalTokens {
                 total_only: Some(total),
@@ -375,26 +407,63 @@ fn generic_tokens(raw: &Value) -> Option<CanonicalTokens> {
             }
         });
     }
-    let prompt = explicit_input.map(|input| {
-        input
-            .saturating_add(cache_read.unwrap_or(0))
-            .saturating_add(cache_write.unwrap_or(0))
-    });
+    let cache_total = cache_read
+        .unwrap_or(0)
+        .saturating_add(cache_write.unwrap_or(0));
+    let explicit_disjoint = raw
+        .get("inputAccounting")
+        .or_else(|| raw.get("input_accounting"))
+        .and_then(Value::as_str)
+        == Some("disjoint");
+    let anthropic_disjoint = raw.get("cache_read_input_tokens").is_some()
+        || raw.get("cache_creation_input_tokens").is_some();
+    let total_field = count(raw, &["tokens", "totalTokens", "total_tokens"]);
+    let out = output.unwrap_or(0);
+    let thought = reasoning.unwrap_or(0);
+    let inclusive = !explicit_disjoint
+        && !anthropic_disjoint
+        && match accounting {
+            InputAccounting::Disjoint => false,
+            InputAccounting::AlwaysInclusive => input.is_some_and(|i| cache_total <= i),
+            InputAccounting::InclusiveUnlessDisjointTotal => input.is_some_and(|i| {
+                cache_total <= i
+                    && total_field.is_none_or(|t| {
+                        let disjoint_no_thought = i.saturating_add(cache_total).saturating_add(out);
+                        let disjoint_with_thought = disjoint_no_thought.saturating_add(thought);
+                        let inclusive_no_thought = i.saturating_add(out);
+                        let inclusive_with_thought = inclusive_no_thought.saturating_add(thought);
+                        let is_disjoint =
+                            t == disjoint_no_thought || (thought > 0 && t == disjoint_with_thought);
+                        let is_inclusive = t == inclusive_no_thought
+                            || (thought > 0 && t == inclusive_with_thought);
+                        cache_total == 0 || !is_disjoint || is_inclusive
+                    })
+            }),
+        };
+    let (uncached_input, prompt) = if inclusive {
+        (input.map(|i| i.saturating_sub(cache_total)), input)
+    } else {
+        (input, input.map(|i| i.saturating_add(cache_total)))
+    };
+    let reasoning_in_output = !(thought > 0
+        && total_field.is_some_and(|t| {
+            prompt.is_some_and(|p| t == p.saturating_add(out).saturating_add(thought))
+        }));
     Some(CanonicalTokens {
-        input: explicit_input,
+        input: uncached_input,
         output: output.or(Some(0)),
         cache_read,
         cache_write,
         prompt,
         reasoning,
-        reasoning_in_output: true,
+        reasoning_in_output,
         total_only: None,
     })
 }
 
-/// True when the payload is a context-occupancy reading, not billable usage.
-pub fn is_context_reading(raw: &Value) -> bool {
-    let has_billable = count(
+/// True when the payload carries billable token counters (not context-occupancy or empty).
+pub fn has_billable_tokens(raw: &Value) -> bool {
+    count(
         raw,
         &[
             "inputTokens",
@@ -409,8 +478,12 @@ pub fn is_context_reading(raw: &Value) -> bool {
     .is_some()
         || raw.get("total").is_some()
         || raw.get("last").is_some()
-        || (raw.get("prompt_tokens").is_some() && raw.get("completion_tokens").is_some());
-    !has_billable
+        || (raw.get("prompt_tokens").is_some() && raw.get("completion_tokens").is_some())
+}
+
+/// True when the payload is a context-occupancy reading, not billable usage.
+pub fn is_context_reading(raw: &Value) -> bool {
+    !has_billable_tokens(raw)
         && (raw.get("used").is_some()
             || raw.get("size").is_some()
             || raw.get("contextWindow").is_some())
@@ -441,13 +514,9 @@ pub fn parse_usage(provider: Provider, raw: &Value) -> Option<ParsedUsage> {
             if raw.get("total").is_some() || raw.get("last").is_some() {
                 codex_tokens(raw)?
             } else if raw.get("prompt_tokens").is_some() {
-                if provider == Provider::DeepSeek {
-                    (deepseek_tokens(raw)?, "increment")
-                } else {
-                    (openai_tokens(raw)?, "increment")
-                }
+                (openai_tokens(raw)?, "increment")
             } else {
-                (generic_tokens(raw)?, "increment")
+                (generic_tokens(raw, accounting_for(provider))?, "increment")
             }
         }
     };
@@ -475,127 +544,8 @@ fn merge_anthropic(base: CanonicalTokens, delta: CanonicalTokens) -> CanonicalTo
     }
 }
 
-/// Stream usage assembly. Each frame is observed once; the latest cumulative usage wins, so
-/// a repeated final frame or a repeated `message_delta` never increases totals. Usage from
-/// an interrupted stream is preserved when the provider supplied it before the stream ended.
-pub struct UsageStream {
-    provider: Provider,
-    start: Option<CanonicalTokens>,
-    usage: Option<CanonicalTokens>,
-    raw: Option<Value>,
-    first_usage: Option<Value>,
-}
+mod stream;
+pub use stream::UsageStream;
 
-impl UsageStream {
-    pub fn new(provider: Provider) -> Self {
-        Self {
-            provider,
-            start: None,
-            usage: None,
-            raw: None,
-            first_usage: None,
-        }
-    }
-
-    /// Observes one decoded frame. Returns true when it carried usage.
-    pub fn observe(&mut self, frame: &Value) -> bool {
-        let kind = frame.get("type").and_then(Value::as_str);
-        match self.provider {
-            Provider::Anthropic => self.observe_anthropic(kind, frame),
-            _ => self.observe_openai(kind, frame),
-        }
-    }
-
-    fn observe_anthropic(&mut self, kind: Option<&str>, frame: &Value) -> bool {
-        let usage = match kind {
-            Some("message_start") => frame.pointer("/message/usage"),
-            Some("message_delta") | Some("message") => frame.get("usage"),
-            Some("error") => frame.get("usage"),
-            _ => None,
-        };
-        let Some(usage) = usage.filter(|value| value.is_object()) else {
-            return false;
-        };
-        let Some(tokens) = anthropic_tokens(usage) else {
-            return false;
-        };
-        if self.first_usage.is_none() {
-            self.first_usage = Some(usage.clone());
-        }
-        match kind {
-            Some("message_start") => {
-                self.start = Some(tokens);
-                if self.usage.is_none() {
-                    self.usage = Some(tokens);
-                }
-            }
-            _ => {
-                let base = self.start.unwrap_or_default();
-                self.usage = Some(merge_anthropic(base, tokens));
-            }
-        }
-        // Keep the whole usage evidence: message_start carries the prompt and cache counters,
-        // message_delta carries the final output count.
-        let mut combined = match self.raw.take() {
-            Some(Value::Object(map)) => map,
-            _ => serde_json::Map::new(),
-        };
-        let label = match kind {
-            Some("message_start") => "message_start",
-            Some("error") => "error",
-            _ => "message_delta",
-        };
-        combined.insert(label.to_owned(), usage.clone());
-        self.raw = Some(Value::Object(combined));
-        true
-    }
-
-    fn observe_openai(&mut self, kind: Option<&str>, frame: &Value) -> bool {
-        // Chat Completions chunks carry `usage` on the final chunk; Responses events carry
-        // it on `response.completed` (and failed/incomplete responses may still supply it).
-        let usage = frame
-            .get("usage")
-            .filter(|value| value.is_object())
-            .or_else(|| {
-                frame
-                    .pointer("/response/usage")
-                    .filter(|value| value.is_object())
-            });
-        let _ = kind;
-        let Some(usage) = usage else {
-            return false;
-        };
-        let tokens = match self.provider {
-            Provider::DeepSeek => deepseek_tokens(usage),
-            Provider::Codex => codex_tokens(usage)
-                .map(|(tokens, _)| tokens)
-                .or_else(|| openai_tokens(usage)),
-            Provider::Acp
-            | Provider::Pi
-            | Provider::Muse
-            | Provider::Cursor
-            | Provider::Generic => generic_tokens(usage).or_else(|| openai_tokens(usage)),
-            _ => openai_tokens(usage),
-        };
-        let Some(tokens) = tokens else {
-            return false;
-        };
-        self.usage = Some(tokens);
-        if self.first_usage.is_none() {
-            self.first_usage = Some(usage.clone());
-        }
-        self.raw = Some(usage.clone());
-        true
-    }
-
-    /// The stream's single usage event. `None` when the provider supplied no usage at all.
-    pub fn finish(self) -> Option<ParsedUsage> {
-        let tokens = self.usage?;
-        let raw = self.raw.clone().unwrap_or(Value::Null);
-        let evidence = self.first_usage.unwrap_or(raw);
-        let provider = self.provider;
-        let mut usage = parsed(provider, &evidence, tokens, "increment", "billable");
-        usage.raw_usage = self.raw.map(|value| value.to_string());
-        Some(usage)
-    }
-}
+#[cfg(test)]
+mod tests;

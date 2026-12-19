@@ -70,6 +70,7 @@ impl RunManager {
             is_compact,
             usage_sequence: 0,
             last_usage_fingerprint: None,
+            saw_context_usage: false,
             recovery: Default::default(),
             recovery_generation: crate::agents::context_recovery::current_generation(
                 &self.store,

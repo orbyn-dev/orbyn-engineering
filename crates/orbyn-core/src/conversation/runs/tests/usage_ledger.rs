@@ -354,3 +354,210 @@ async fn failed_run_keeps_supplied_usage_and_records_nothing_without_any() {
     assert_eq!(rows[0].total_tokens, Some(500));
     assert!(f.core.store.run_usage_totals(None).unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn context_usage_update_stays_on_thread_while_billable_result_records_in_run_and_ledger() {
+    let script: Script = Arc::new(move |_spec, events, _| {
+        tokio::spawn(async move {
+            let _ = events
+                .send(EngineEvent::Usage(ThreadUsage {
+                    total_tokens: Some(1500),
+                    context_window: Some(100_000),
+                    raw: json!({
+                        "sessionUpdate": "usage_update",
+                        "used": 1500,
+                        "size": 100_000
+                    }),
+                }))
+                .await;
+            let _ = events.send(text("done")).await;
+            let _ = events
+                .send(EngineEvent::Usage(ThreadUsage {
+                    total_tokens: Some(10_110),
+                    context_window: None,
+                    raw: json!({
+                        "inputTokens": 9999,
+                        "outputTokens": 111
+                    }),
+                }))
+                .await;
+            let _ = events
+                .send(EngineEvent::Finished(EngineOutcome::Completed))
+                .await;
+        })
+    });
+    let f = fixture_family("acp-script", "acp", script).await;
+    f.core.usage.set_skip_local_files(true);
+    let thread_id = thread_with_model(&f, "acp-model").await;
+    let run = f.core.runs.admit(&thread_id, "hi", "t").unwrap();
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
+
+    // `threads.usage` keeps the live context-occupancy reading for the composer gauge.
+    let thread_usage = f
+        .core
+        .store
+        .usage(&thread_id)
+        .unwrap()
+        .expect("thread context usage");
+    assert_eq!(thread_usage.total_tokens, Some(1500));
+    assert_eq!(thread_usage.context_window, Some(100_000));
+
+    // `runs.usage` records the billable turn total (read back via thread_cumulative_tokens).
+    let cumulative = f.core.store.thread_cumulative_tokens(&thread_id).unwrap();
+    assert_eq!(cumulative.tokens_in, Some(9999));
+    assert_eq!(cumulative.tokens_out, Some(111));
+    assert_eq!(cumulative.tokens_total, Some(10_110));
+
+    // `usage_requests` records the billable request row, not the context reading.
+    let rows = f.core.store.effective_usage_requests(None).unwrap();
+    assert_eq!(rows.len(), 1, "expected 1 billable request row: {rows:?}");
+    assert_eq!(rows[0].input_tokens, Some(9999));
+    assert_eq!(rows[0].output_tokens, Some(111));
+    assert_eq!(rows[0].total_tokens, Some(10_110));
+}
+
+#[tokio::test]
+async fn multi_message_deepseek_turn_keeps_per_message_ledger_rows_and_sums_run_usage() {
+    let script: Script = Arc::new(move |_spec, events, _| {
+        tokio::spawn(async move {
+            let _ = events
+                .send(EngineEvent::Usage(ThreadUsage {
+                    total_tokens: Some(1200),
+                    context_window: None,
+                    raw: json!({
+                        "inputTokens": 1000,
+                        "outputTokens": 200,
+                        "cacheReadTokens": 750,
+                        "totalTokens": 1200
+                    }),
+                }))
+                .await;
+            let _ = events
+                .send(EngineEvent::Usage(ThreadUsage {
+                    total_tokens: Some(1800),
+                    context_window: None,
+                    raw: json!({
+                        "inputTokens": 1500,
+                        "outputTokens": 300,
+                        "cacheReadTokens": 1000,
+                        "totalTokens": 1800
+                    }),
+                }))
+                .await;
+            let _ = events
+                .send(EngineEvent::Usage(ThreadUsage {
+                    total_tokens: Some(3000),
+                    context_window: None,
+                    raw: json!({
+                        "inputTokens": 2500,
+                        "outputTokens": 500,
+                        "cacheReadTokens": 1750,
+                        "totalTokens": 3000,
+                        "runSummaryOnly": true
+                    }),
+                }))
+                .await;
+            let _ = events.send(text("done")).await;
+            let _ = events
+                .send(EngineEvent::Finished(EngineOutcome::Completed))
+                .await;
+        })
+    });
+    let f = fixture_family("deepseek-script", "deepseek", script).await;
+    f.core.usage.set_skip_local_files(true);
+    let thread_id = thread_with_model(&f, "deepseek-v4-flash").await;
+    let run = f.core.runs.admit(&thread_id, "hi", "t").unwrap();
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
+
+    // `usage_requests` keeps both per-message rows (not the runSummaryOnly frame).
+    let rows = f.core.store.effective_usage_requests(None).unwrap();
+    assert_eq!(rows.len(), 2, "expected 2 per-message rows: {rows:?}");
+    let total_ledger: u64 = rows.iter().filter_map(|r| r.total_tokens).sum();
+    assert_eq!(total_ledger, 3000);
+
+    // `runs.usage` holds the sum of both messages in the turn.
+    let cumulative = f.core.store.thread_cumulative_tokens(&thread_id).unwrap();
+    assert_eq!(cumulative.tokens_in, Some(2500));
+    assert_eq!(cumulative.tokens_out, Some(500));
+    assert_eq!(cumulative.tokens_cached, Some(1750));
+    assert_eq!(cumulative.tokens_total, Some(3000));
+}
+
+#[tokio::test]
+async fn equal_counter_deepseek_rows_with_distinct_request_ids_both_record_and_replays_dedupe() {
+    let script: Script = Arc::new(move |_spec, events, _| {
+        tokio::spawn(async move {
+            let row = |seq: u64| {
+                EngineEvent::Usage(ThreadUsage {
+                    total_tokens: Some(1850),
+                    context_window: None,
+                    raw: json!({
+                        "inputTokens": 1000,
+                        "outputTokens": 200,
+                        "cacheReadTokens": 600,
+                        "cacheWriteTokens": 50,
+                        "totalTokens": 1850,
+                        "inputAccounting": "disjoint",
+                        "requestId": format!("dsh:sess-eq:{seq}")
+                    }),
+                })
+            };
+            // First call (seq 10) + immediate replay of seq 10 (must dedupe).
+            let _ = events.send(row(10)).await;
+            let _ = events.send(row(10)).await;
+            // Second distinct call (seq 14) with identical counters (must record).
+            let _ = events.send(row(14)).await;
+            // Non-consecutive replay of seq 10 (must still dedupe via request_key).
+            let _ = events.send(row(10)).await;
+            // Turn summary for runs.usage (skipped by usage_requests).
+            let _ = events
+                .send(EngineEvent::Usage(ThreadUsage {
+                    total_tokens: Some(3700),
+                    context_window: None,
+                    raw: json!({
+                        "inputTokens": 2000,
+                        "outputTokens": 400,
+                        "cacheReadTokens": 1200,
+                        "cacheWriteTokens": 100,
+                        "totalTokens": 3700,
+                        "inputAccounting": "disjoint",
+                        "runSummaryOnly": true
+                    }),
+                }))
+                .await;
+            let _ = events.send(text("done")).await;
+            let _ = events
+                .send(EngineEvent::Finished(EngineOutcome::Completed))
+                .await;
+        })
+    });
+    let f = fixture_family("deepseek-eq", "deepseek", script).await;
+    f.core.usage.set_skip_local_files(true);
+    let thread_id = thread_with_model(&f, "deepseek-v4-flash").await;
+    let run = f.core.runs.admit(&thread_id, "hi", "t").unwrap();
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
+
+    // Both distinct seqs (10 and 14) are recorded despite equal counters; replays of seq 10 are deduplicated.
+    let rows = f.core.store.effective_usage_requests(None).unwrap();
+    assert_eq!(rows.len(), 2, "expected 2 distinct request rows: {rows:?}");
+    let mut ids: Vec<_> = rows
+        .iter()
+        .filter_map(|r| r.request_id.as_deref())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec!["dsh:sess-eq:10", "dsh:sess-eq:14"]);
+    for row in &rows {
+        assert_eq!(row.input_tokens, Some(1000));
+        assert_eq!(row.cache_read_tokens, Some(600));
+        assert_eq!(row.cache_write_tokens, Some(50));
+        assert_eq!(row.output_tokens, Some(200));
+        assert_eq!(row.total_tokens, Some(1850));
+    }
+
+    // `runs.usage` keeps tokens_in (3300 = 2000 + 1300) + tokens_out (400) == tokens_total (3700).
+    let cumulative = f.core.store.thread_cumulative_tokens(&thread_id).unwrap();
+    assert_eq!(cumulative.tokens_in, Some(3300));
+    assert_eq!(cumulative.tokens_out, Some(400));
+    assert_eq!(cumulative.tokens_cached, Some(1300));
+    assert_eq!(cumulative.tokens_total, Some(3700));
+}
