@@ -240,6 +240,7 @@ impl orbyn_core::crew::counterexamples::ScenarioRunner for HttpVariantRunner {
             actions: act,
             loading,
             completed,
+            mutation_boundary: false,
         };
         let initial = || {
             sample(
