@@ -437,7 +437,7 @@ describe("surface tabs", () => {
     expect(screen.queryByRole("menuitem", { name: "Reset tab order" })).not.toBeInTheDocument();
   });
 
-  it("renders the streamlined 8-tab launcher without any of the 6 removed tabs", async () => {
+  it("renders the streamlined launcher with Session and Crew without any of the 6 removed tabs", async () => {
     mock.reset("crew");
     const user = userEvent.setup();
     panel();
@@ -451,7 +451,7 @@ describe("surface tabs", () => {
       "Browser",
       "Review",
       "Activity",
-      "Tools",
+      "Tools", "Session",
       "Devices",
       "Crew",
     ]);
