@@ -5185,8 +5185,10 @@ Reads are local and writes require a person. Migration 120 retains up to
 regardless of the old project switch. For older clients, the service
 reports `enabled: true` and accepts enabling as a no-op. Disabling is
 unsupported. Cancel an individual pending or running experiment to stop it.
-A person can delete a stopped record. Restart marks interrupted runs
-inconclusive.
+A person can delete a stopped record. Deleting an experiment removes decisions
+whose current version derives from it; `crew.futures.delete` and
+`crew.decisions.delete` audit rows are written in the same transaction before
+any mutation. Restart marks interrupted runs inconclusive.
 
 Each preview freezes a synthetic setting, operation, optional thread and
 declarative settings model, revision, budget and guidance inventory. A Git
