@@ -4,7 +4,8 @@
 //! Opt-in only: requires four prepared clean variant worktrees with built UIs and the
 //! `--variants` map (see `web/e2e/counterexamples/runner/README.md`), a project checkout at the
 //! base commit with branches `reality/candidate-a`/`reality/candidate-b`, Node, Playwright's
-//! headless shell, and the gate tools on the host. Run with `--ignored` on the box:
+//! headless shell, and the gate tools on the host (override with ORBYN_COUNTEREXAMPLES_NODE/GIT/PYTHON).
+//! Run with `--ignored` on the box:
 //! `ORBYN_COUNTEREXAMPLES_REAL_E2E=1 ORBYN_COUNTEREXAMPLES_VARIANTS=... \
 //!  ORBYN_COUNTEREXAMPLES_REAL_PROJECT=... cargo test -p orbyn-core --lib \
 //!  crew::counterexamples::comparison::tests::reality_e2e -- --ignored --nocapture`.
@@ -24,6 +25,13 @@ fn env_path(name: &str) -> Result<PathBuf, String> {
     std::env::var(name)
         .map(PathBuf::from)
         .map_err(|_| format!("{name} is required for the real Counterexamples Reality spec"))
+}
+
+fn tool(name: &str, fallback: &str) -> String {
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| fallback.to_owned())
 }
 
 fn variant_commit(variants: &serde_json::Value, slot: &str, field: &str) -> Result<String, String> {
@@ -48,6 +56,9 @@ async fn real_four_tree_comparison_imports_through_the_trusted_source() {
     let project_path = env_path("ORBYN_COUNTEREXAMPLES_REAL_PROJECT").unwrap();
     let variants: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&variants_path).unwrap()).unwrap();
+    let node = tool("ORBYN_COUNTEREXAMPLES_NODE", "node");
+    let git_tool = tool("ORBYN_COUNTEREXAMPLES_GIT", "git");
+    let python = tool("ORBYN_COUNTEREXAMPLES_PYTHON", "python3");
     let base_commit = variant_commit(&variants, "base", "commit").unwrap();
     let a_commit = variant_commit(&variants, "a", "commit").unwrap();
     let b_commit = variant_commit(&variants, "b", "commit").unwrap();
@@ -97,7 +108,7 @@ async fn real_four_tree_comparison_imports_through_the_trusted_source() {
     config.crew_preview = true;
     config.crew_confine_workers = false;
     config.counterexamples_runner = Some(CounterexampleRunnerConfig {
-        program: "/usr/bin/node".into(),
+        program: node.clone(),
         args: vec![
             runner.to_string_lossy().into_owned(),
             "--variants".into(),
@@ -299,7 +310,7 @@ async fn real_four_tree_comparison_imports_through_the_trusted_source() {
     let profile = GateProfile {
         unmetered: true,
         tests: gate_command(
-            "/usr/bin/node",
+            &node,
             &[
                 "node_modules/vitest/vitest.mjs",
                 "run",
@@ -309,7 +320,7 @@ async fn real_four_tree_comparison_imports_through_the_trusted_source() {
             180,
         ),
         migration: gate_command(
-            "/usr/bin/git",
+            &git_tool,
             &[
                 "diff",
                 "--exit-code",
@@ -323,7 +334,7 @@ async fn real_four_tree_comparison_imports_through_the_trusted_source() {
             60,
         ),
         security: gate_command(
-            "/usr/bin/python3",
+            &python,
             &[&security_script.to_string_lossy(), "{base}", "{commit}"],
             None,
             60,

@@ -67,8 +67,20 @@ ORBYN_BIN=/abs/orbynd ORBYN_COUNTEREXAMPLES_VARIANTS=/abs/variants.json ORBYN_E2
   npx playwright test e2e/real/counterexamples/counterexamples-variants.spec.ts --reporter=line
 ```
 
-The spec is skipped unless `ORBYN_COUNTEREXAMPLES_VARIANTS` is set; default CI runs the
-single-tree discovery, fixture and clean-runner specs. Each variant observation returns
+The reproducible four-tree fixture is `scripts/counterexamples/build_variants.py`: from a clean
+checkout with `web/node_modules` and a built `orbynd` it creates `<out>/project` (main at the
+base commit, `reality/candidate-a`/`-b`, an A-then-B merge), four clean detached worktrees,
+builds and stamps each UI and writes `<out>/variants.json`. Base is heading-only loading, A blank
+loading, B labelled loading with body and combined B resolved over A:
+```sh
+python3 scripts/counterexamples/build_variants.py --source . --out /tmp/counterexamples-variants \
+  --orbynd target/debug/orbynd --node "$(command -v node)"
+```
+`.github/workflows/counterexamples-variants.yml` runs the builder, the variant spec and
+`reality_e2e` on a schedule and manual dispatch, failing on a missing evidence file or
+`REAL_REALITY_E2E_OK` marker. The spec still skips locally without `ORBYN_COUNTEREXAMPLES_VARIANTS`;
+default CI runs the single-tree discovery, fixture and clean-runner specs.
+Each variant observation returns
 `observedTree { commit, tree, treeDigest, clean, workspace, binaryDigest, uiDigest }`: `tree` is
 the git tree object id (`git rev-parse <commit>^{tree}`), `treeDigest` is the custom SHA-256 over
 the tree id and porcelain status, and `workspace` is the canonical real checkout path (the
