@@ -3,7 +3,9 @@ name: Release
 # Maintainer-triggered only. This workflow runs no pull-request code and does
 # not publish: it uploads bundles for a person to review and promote. macOS
 # bundles are signed with the Apple secrets only when they exist; otherwise they
-# are ad-hoc signed (no identity, not notarized). Windows bundles are not signed.
+# are ad-hoc signed (no identity, not notarized). Windows bundles are Authenticode
+# signed with Azure Artifact Signing when those values exist; otherwise they are
+# unsigned. Both platforms require the verified offline voice models.
 # What is signed and what is not built: docs/releasing.md.
 on:
   workflow_dispatch:
@@ -39,6 +41,8 @@ jobs:
       SOURCE_DATE_EPOCH: "315532800"
       ORBYN_UPDATE_PUBKEY: ${{ vars.ORBYN_UPDATE_PUBKEY }}
       ORBYN_UPDATE_ENDPOINT: ${{ vars.ORBYN_UPDATE_ENDPOINT }}
+      # Release installers must carry the downloaded voice weights, never the placeholder.
+      ORBYN_REQUIRE_VOICE_MODELS: "1"
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -299,12 +303,55 @@ jobs:
       RUSTFLAGS: "-C link-arg=/Brepro -C target-feature=+crt-static"
       ORBYN_UPDATE_PUBKEY: ${{ vars.ORBYN_UPDATE_PUBKEY }}
       ORBYN_UPDATE_ENDPOINT: ${{ vars.ORBYN_UPDATE_ENDPOINT }}
+      # Release installers must carry the downloaded voice weights, never the placeholder.
+      ORBYN_REQUIRE_VOICE_MODELS: "1"
+      # Windows Authenticode signing (Azure Artifact Signing). All six set = signed build;
+      # none set = unsigned build; some set = fail fast before building. docs/releasing.md.
+      AZURE_CODESIGN_ENDPOINT: ${{ vars.AZURE_CODESIGN_ENDPOINT }}
+      AZURE_CODESIGN_ACCOUNT: ${{ vars.AZURE_CODESIGN_ACCOUNT }}
+      AZURE_CODESIGN_PROFILE: ${{ vars.AZURE_CODESIGN_PROFILE }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Fail fast before building if Azure Artifact Signing values are partially configured.
+      # When all six are absent, the run builds an unsigned installer and warns about it.
+      - name: Verify Windows signing configuration
+        shell: bash
+        run: |
+          present=0
+          missing=()
+          for name in AZURE_CODESIGN_ENDPOINT AZURE_CODESIGN_ACCOUNT AZURE_CODESIGN_PROFILE AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET; do
+            if [ -n "${!name:-}" ]; then
+              present=$((present + 1))
+            else
+              missing+=("$name")
+            fi
+          done
+          if [ "$present" -gt 0 ] && [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Windows Authenticode signing is partially configured ($present/6 set); missing: ${missing[*]}. Set all six Azure Artifact Signing values or unset all of them for an unsigned build."
+            exit 1
+          fi
+          if [ "$present" -eq 0 ]; then
+            echo "::warning::Windows Authenticode signing credentials are absent. The Windows installer is NOT signed."
+          else
+            if ! [[ "$AZURE_CODESIGN_ENDPOINT" =~ ^https://[A-Za-z0-9./:_-]+$ ]]; then
+              echo "::error::AZURE_CODESIGN_ENDPOINT must be an HTTPS URL without whitespace or credentials."
+              exit 1
+            fi
+            for name in AZURE_CODESIGN_ACCOUNT AZURE_CODESIGN_PROFILE; do
+              if ! [[ "${!name}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+                echo "::error::$name must contain only letters, digits, dot, underscore or dash."
+                exit 1
+              fi
+            done
+            echo "Azure Artifact Signing is configured: Windows binaries and the NSIS installer will be signed."
+          fi
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           targets: ${{ matrix.target }}
@@ -322,33 +369,56 @@ jobs:
         working-directory: desktop
         shell: bash
         run: npm run prepare-bundle
+      - name: Install the Windows signing tool
+        if: env.AZURE_CODESIGN_ENDPOINT != ''
+        shell: bash
+        run: cargo install --locked artifact-signing-cli --version 0.12.0
+      - name: Locate signtool for Azure Artifact Signing
+        if: env.AZURE_CODESIGN_ENDPOINT != ''
+        shell: pwsh
+        run: |
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe from the Windows SDK was not found." }
+          Write-Host "Using $($signtool.FullName)"
+          $signtool.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Build the Windows bundles
         working-directory: desktop
         shell: bash
         run: |
-          # Updater files need both the update public key and the signing private key.
-          upd=false
-          plugins=''
+          bundle_config="$(node -e '
+            const { ORBYN_UPDATE_PUBKEY, TAURI_SIGNING_PRIVATE_KEY, AZURE_CODESIGN_ENDPOINT, AZURE_CODESIGN_ACCOUNT, AZURE_CODESIGN_PROFILE } = process.env;
+            const updater = Boolean(ORBYN_UPDATE_PUBKEY && TAURI_SIGNING_PRIVATE_KEY);
+            const bundle = { createUpdaterArtifacts: updater };
+            if (AZURE_CODESIGN_ENDPOINT) {
+              const command = ["artifact-signing-cli", "-e", AZURE_CODESIGN_ENDPOINT, "-a", AZURE_CODESIGN_ACCOUNT, "-c", AZURE_CODESIGN_PROFILE, "-d", "Orbyn Engineering", "%1"].join(" ");
+              bundle.windows = { signCommand: command };
+            }
+            const config = { bundle };
+            if (updater) config.plugins = { updater: { pubkey: ORBYN_UPDATE_PUBKEY } };
+            process.stdout.write(JSON.stringify(config));
+          ')"
+          if [ -n "${AZURE_CODESIGN_ENDPOINT:-}" ]; then
+            echo "Signing the Windows binaries and NSIS installer with Azure Artifact Signing."
+          else
+            echo "No Windows signing credentials: building an unsigned installer."
+          fi
           if [ -n "${ORBYN_UPDATE_PUBKEY:-}" ] && [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            upd=true
-            plugins=',"plugins":{"updater":{"pubkey":"'"$ORBYN_UPDATE_PUBKEY"'"}}'
+            echo "Updater files are enabled."
           else
             echo "No updater key pair: building without updater files."
           fi
-          npx tauri build --target ${{ matrix.target }} --bundles nsis \
-            --config '{"bundle":{"createUpdaterArtifacts":'"$upd"'}'"$plugins"'}'
-      - name: Report Windows signing state
-        shell: bash
-        # This step signs nothing. There is no Authenticode signing step yet, so the
-        # NSIS installer is unsigned whether or not the Azure variables are set.
-        env:
-          AZURE_CODESIGN_ENDPOINT: ${{ vars.AZURE_CODESIGN_ENDPOINT }}
+          npx tauri build --target ${{ matrix.target }} --bundles nsis --config "$bundle_config"
+      - name: Verify Windows signatures
+        if: env.AZURE_CODESIGN_ENDPOINT != ''
+        shell: pwsh
         run: |
-          if [ -n "$AZURE_CODESIGN_ENDPOINT" ]; then
-            echo "::warning::Azure variables are set, but no signing step exists yet. The Windows installer is NOT signed."
-          else
-            echo "::warning::Azure signing variables are absent. The Windows installer is NOT signed."
-          fi
+          $installers = Get-ChildItem "desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe"
+          if (-not $installers) { throw "No NSIS installer was found to verify." }
+          foreach ($installer in $installers) {
+            & signtool verify /pa /all $installer.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed for $($installer.FullName)." }
+          }
       - name: Pack the command for install.sh and install.ps1
         shell: bash
         run: node scripts/pack-cli.mjs ${{ matrix.target }} "desktop/src-tauri/target/${{ matrix.target }}/release/bundle"

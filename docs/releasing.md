@@ -5,7 +5,7 @@ How a release is built today. Nothing here publishes: a person reviews and promo
 ## Jobs
 
 - `.github/workflows/release.yml`, run by hand (`workflow_dispatch`), `release` environment.
-- Separate platform jobs: `package-macos` for macOS aarch64 and x86_64 (`.app` built via Tauri, then per-binary signing, notarization, DMG via `scripts/pack-macos-dmg.sh`, and updater `.tar.gz` + `.sig` from the signed `.app`) and `package-windows` for Windows x86_64 and aarch64 (`nsis`). Both jobs run `scripts/voice/prepare-voice-models.sh` before `scripts/prepare-bundle.mjs` so release installers ship SHA-256 verified offline voice weights.
+- Separate platform jobs: `package-macos` for macOS aarch64 and x86_64 (`.app` built via Tauri, then per-binary signing, notarization, DMG via `scripts/pack-macos-dmg.sh`, and updater `.tar.gz` + `.sig` from the signed `.app`) and `package-windows` for Windows x86_64 and aarch64 (`nsis`). Both jobs run `scripts/voice/prepare-voice-models.sh` before `scripts/prepare-bundle.mjs` so release installers ship SHA-256 verified offline voice weights. Both jobs set `ORBYN_REQUIRE_VOICE_MODELS=1`, so `scripts/voice/stage-voice-models.mjs` fails the build if the models are missing instead of writing the placeholder; PR CI and local builds leave it unset.
 - Each job builds the bundle (including updater files when both `ORBYN_UPDATE_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY` secrets are present; see [Updates](#updates)), checks the bundle, packs the CLI, writes checksums and an inventory (`scripts/release-evidence.mjs`), and uploads a 14-day artifact.
 - Installer contents are not covered by that lockfile inventory. `node scripts/installer-scan.mjs <out-dir> <installer>...` writes `installer-scan.json` with one entry per file: `scanned` (a scanner listed components, and its full BOM is kept beside the report), `incomplete` (the scanner failed or listed nothing), or `skipped` (no scanner was found, so the contents were not inspected). A skipped or incomplete installer makes the summary say `INCOMPLETE` and must not be read as clean. The release job installs syft v1.57.2 (the `anchore/sbom-action` download step, pinned by commit) and scans each updater `.tar.gz` and `-setup.exe`; syft lists nothing inside a `.dmg`, so the macOS app is covered through its `.tar.gz` and a `.dmg` is never scanned directly. Whether syft lists anything inside the NSIS installer is UNVERIFIED until a Windows run; an empty result is recorded as `incomplete`. Locally, set `ORBYN_SBOM_SCANNER` to a syft-compatible program or put `syft` on PATH.
 - `ci.yml` is manual (`workflow_dispatch`). When run it also builds desktop bundles on macOS and Windows
@@ -22,7 +22,7 @@ How a release is built today. Nothing here publishes: a person reviews and promo
 | --- | --- |
 | macOS, all 6 Apple secrets set (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`) | Signed per binary with `scripts/sign-macos-release.sh` (engine host with `engine-host/entitlements.plist`, all other binaries with hardened runtime and no entitlements), notarized & stapled, then packaged into `.dmg` via `scripts/pack-macos-dmg.sh` and updater `.app.tar.gz` + version-bound `.sig` (#2418). Partial Apple secrets fail fast before building. UNVERIFIED on a live Developer ID run until an Apple Developer account is configured. |
 | macOS, no secrets (today) | Ad-hoc signed (`-`), `.app` built alone and packaged into `.dmg` via `scripts/pack-macos-dmg.sh`. Not notarized. |
-| Windows | Not signed. The Azure step only reports that. No Authenticode signing exists yet. |
+| Windows | Authenticode signed through Azure Artifact Signing when all six signing values are configured; otherwise unsigned with a warning. Credentials are not provisioned yet; see [Windows Authenticode signing](#windows-authenticode-signing-tracked). |
 
 A local build is ad-hoc signed the same way by `scripts/sign-adhoc-macos.sh` (run it after `npm run build` in `desktop/`; it signs the whole `.app` with `-`, no hardened runtime, and verifies it). Without it a local bundle fails `codesign --verify --deep --strict` ("code has no resources but signature indicates they must be present"), because Tauri does not sign a bundle when it has no identity.
 
@@ -31,6 +31,21 @@ A local build is ad-hoc signed the same way by `scripts/sign-adhoc-macos.sh` (ru
 Do not wire the signer between Tauri builds. With the pinned Tauri CLI (`@tauri-apps/cli` in `desktop/package.json`), `tauri build --bundles app,dmg` and a later `tauri bundle --bundles dmg` each recreate and re-sign the `.app`, with no entitlements. `scripts/macos-signing-config.test.mjs` fails if `release.yml` has that shape. The Developer ID path is UNVERIFIED on a real Apple account until credentials are provisioned.
 
 In both macOS cases `codesign --verify --deep --strict` runs on the `.app` and the dmg's `.app`, and a failure fails the job.
+
+## Windows Authenticode signing (tracked)
+
+The `package-windows` job signs the Windows binaries and NSIS installer with Azure Artifact Signing through Tauri's `bundle.windows.signCommand` (`artifact-signing-cli -e <endpoint> -a <account> -c <profile> -d "Orbyn Engineering" %1`, pinned to `artifact-signing-cli` 0.12.0). The step runs only when the signing configuration is complete:
+
+| Name | Kind | Value |
+| --- | --- | --- |
+| `AZURE_CODESIGN_ENDPOINT` | repository variable | Azure Artifact Signing account endpoint (`https://...`) |
+| `AZURE_CODESIGN_ACCOUNT` | repository variable | Azure Artifact Signing account name |
+| `AZURE_CODESIGN_PROFILE` | repository variable | Certificate profile name |
+| `AZURE_TENANT_ID` | secret | Entra ID tenant ID |
+| `AZURE_CLIENT_ID` | secret | App registration client ID |
+| `AZURE_CLIENT_SECRET` | secret | App registration client secret value |
+
+When none of the six is set, the job warns and builds the unsigned installer as before. When only some are set, it fails before building. When all six are set, it installs the pinned signing CLI, locates `signtool.exe` from the Windows SDK, passes the `signCommand` to the Tauri build, and verifies the installer with `signtool verify /pa /all`. **The credentials are not provisioned yet: this is explicitly tracked by issue #3810 and by [docs/handoff.md](handoff.md#what-the-owner-must-supply). The signed Windows path is UNVERIFIED until a release run has those values.**
 
 There is no Apple Developer account, so no Developer ID and no notarization. Expect a Gatekeeper block on a downloaded Mac build and SmartScreen on the Windows installer. Tester steps: [first run on an unsigned build](setup.md#first-run-on-an-unsigned-build).
 
@@ -45,7 +60,7 @@ Binary `.onnx` weights are never committed to Git. Packaging is split between re
 ## Not built
 
 - A live Developer ID release run exercising the hardened-runtime, `get-task-allow` and `disable-library-validation` release check (`scripts/sign-macos-release.sh` -> `scripts/check-macos-entitlements.sh --release`): `package-macos` wires the split pipeline (#2418), but without an Apple Developer account only ad-hoc runs and unit tests on stand-in bundles have executed so far. Partial Apple secrets fail fast before building.
-- Windows signing, notarization, an MSI or MSIX.
+- A live Windows Authenticode signing run (the gated step is wired above, but its six signing values are not provisioned), notarization, an MSI or MSIX.
 
 ## Updates
 

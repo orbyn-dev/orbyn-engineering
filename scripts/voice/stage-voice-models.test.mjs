@@ -3,7 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { PLACEHOLDER_TEXT, stageVoiceModels, VOICE_MODELS_ENV_VAR } from "./stage-voice-models.mjs";
+import {
+  PLACEHOLDER_TEXT,
+  REQUIRE_VOICE_MODELS_ENV_VAR,
+  stageVoiceModels,
+  VOICE_MODELS_ENV_VAR,
+} from "./stage-voice-models.mjs";
 
 function makeTempRoot() {
   return mkdtempSync(join(tmpdir(), "orbyn-stage-voice-models-"));
@@ -33,6 +38,73 @@ test("stages placeholder when resources directory exists but has only dotfiles",
     const result = stageVoiceModels({ root, env: {} });
     assert.equal(result.staged, false);
     assert.equal(result.source, "placeholder");
+    assert.equal(existsSync(join(root, "build", "models", "README.txt")), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("refuses the placeholder when ORBYN_REQUIRE_VOICE_MODELS=1", () => {
+  const root = makeTempRoot();
+  try {
+    assert.throws(
+      () => stageVoiceModels({ root, env: { [REQUIRE_VOICE_MODELS_ENV_VAR]: "1" } }),
+      /ORBYN_REQUIRE_VOICE_MODELS=1/,
+    );
+    assert.equal(existsSync(join(root, "build", "models", "README.txt")), false);
+    assert.equal(existsSync(join(root, "build", "models", "voice")), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("refuses when required and only a missing ORBYN_VOICE_MODELS_DIR is set", () => {
+  const root = makeTempRoot();
+  try {
+    assert.throws(
+      () =>
+        stageVoiceModels({
+          root,
+          env: {
+            [REQUIRE_VOICE_MODELS_ENV_VAR]: "1",
+            [VOICE_MODELS_ENV_VAR]: join(root, "does-not-exist"),
+          },
+        }),
+      /prepare-voice-models\.sh/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("stages real models when required", () => {
+  const root = makeTempRoot();
+  try {
+    const defaultDir = join(root, "desktop", "src-tauri", "resources", "models", "voice");
+    mkdirSync(defaultDir, { recursive: true });
+    writeFileSync(join(defaultDir, "silero_vad.onnx"), "verified-vad");
+    const result = stageVoiceModels({
+      root,
+      env: { [REQUIRE_VOICE_MODELS_ENV_VAR]: "1" },
+    });
+    assert.equal(result.staged, true);
+    assert.equal(
+      readFileSync(join(root, "build", "models", "voice", "silero_vad.onnx"), "utf8"),
+      "verified-vad",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a value other than 1 keeps the placeholder fallback", () => {
+  const root = makeTempRoot();
+  try {
+    const result = stageVoiceModels({
+      root,
+      env: { [REQUIRE_VOICE_MODELS_ENV_VAR]: "0" },
+    });
+    assert.equal(result.staged, false);
     assert.equal(existsSync(join(root, "build", "models", "README.txt")), true);
   } finally {
     rmSync(root, { recursive: true, force: true });

@@ -109,7 +109,7 @@ jobs:
       # The desktop build's macOS leg proves it against real ad hoc codesign, but that job is skipped on a
       # light pull request, so this guard runs here too, wherever scripts/ changes.
       - if: env.RUST == 'true'
-        run: node --test scripts/macos-signing-config.test.mjs
+        run: node --test scripts/macos-signing-config.test.mjs scripts/release-config.test.mjs
       # Shared deterministic archive and license helpers used by release packing and evidence: pure node, no network.
       - if: env.RUST == 'true'
         run: node --test scripts/release/archive.test.mjs scripts/release/sbom.test.mjs
