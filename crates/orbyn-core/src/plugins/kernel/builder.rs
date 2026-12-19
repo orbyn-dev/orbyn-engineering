@@ -5,7 +5,7 @@
 //! plugin factory runs here: activation is lazy, on the first request.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, RwLock};
 
 #[cfg(test)]
@@ -18,6 +18,9 @@ use super::registry::{Factory, Lifecycle, PluginRecord, Registry};
 const MAX_ID_CHARS: usize = 96;
 const MAX_VERSION_CHARS: usize = 32;
 const MAX_REQUIRES: usize = 16;
+/// Longest allowed dependency chain, counting the dependent and every plugin below it. Bounds
+/// recursive activation, disposal and availability walks to a predictable stack budget.
+pub(super) const MAX_DEPENDENCY_DEPTH: usize = 64;
 
 struct PendingPlugin {
     descriptor: KernelPluginDescriptor,
@@ -298,48 +301,64 @@ fn topological_order(
     names: &[&'static str],
     dependencies: &[Vec<usize>],
 ) -> BuildResult<Vec<usize>> {
-    let mut state = vec![0u8; names.len()];
-    let mut stack = Vec::new();
-    let mut order = Vec::with_capacity(names.len());
-    for index in 0..names.len() {
-        visit(
-            index,
-            names,
-            dependencies,
-            &mut state,
-            &mut stack,
-            &mut order,
-        )?;
+    let count = names.len();
+    let mut dependents = vec![Vec::new(); count];
+    let mut indegree = vec![0usize; count];
+    let mut depths = vec![1usize; count];
+    for (node, deps) in dependencies.iter().enumerate() {
+        indegree[node] = deps.len();
+        for &dep in deps {
+            dependents[dep].push(node);
+        }
+    }
+    let mut ready: VecDeque<usize> = (0..count).filter(|&node| indegree[node] == 0).collect();
+    let mut order = Vec::with_capacity(count);
+    while let Some(node) = ready.pop_front() {
+        if depths[node] > MAX_DEPENDENCY_DEPTH {
+            return Err(format!(
+                "plugin `{}` has a dependency chain depth of {}; the maximum is {MAX_DEPENDENCY_DEPTH}",
+                names[node], depths[node]
+            ));
+        }
+        order.push(node);
+        for &dependent in &dependents[node] {
+            depths[dependent] = depths[dependent].max(depths[node] + 1);
+            indegree[dependent] -= 1;
+            if indegree[dependent] == 0 {
+                ready.push_back(dependent);
+            }
+        }
+    }
+    if order.len() != count {
+        // Every node left by Kahn's algorithm has at least one dependency left with it, so
+        // following remaining dependencies finds a cycle without recursing on graph depth.
+        let mut remaining = vec![true; count];
+        for &node in &order {
+            remaining[node] = false;
+        }
+        let start = (0..count)
+            .find(|&node| remaining[node])
+            .expect("an unprocessed node remains when the order is short");
+        let mut positions = vec![None; count];
+        positions[start] = Some(0);
+        let mut path = vec![start];
+        let mut current = start;
+        loop {
+            let next = dependencies[current]
+                .iter()
+                .copied()
+                .find(|&dep| remaining[dep])
+                .expect("a node left by a cycle has a dependency left by it");
+            if let Some(index) = positions[next] {
+                let mut cycle: Vec<&'static str> =
+                    path[index..].iter().map(|&node| names[node]).collect();
+                cycle.push(names[next]);
+                return Err(format!("dependency cycle: {}", cycle.join(" -> ")));
+            }
+            positions[next] = Some(path.len());
+            path.push(next);
+            current = next;
+        }
     }
     Ok(order)
-}
-
-fn visit(
-    index: usize,
-    names: &[&'static str],
-    dependencies: &[Vec<usize>],
-    state: &mut [u8],
-    stack: &mut Vec<usize>,
-    order: &mut Vec<usize>,
-) -> BuildResult<()> {
-    match state[index] {
-        2 => return Ok(()),
-        1 => {
-            let start = stack.iter().position(|&node| node == index).unwrap_or(0);
-            let mut path: Vec<&'static str> =
-                stack[start..].iter().map(|&node| names[node]).collect();
-            path.push(names[index]);
-            return Err(format!("dependency cycle: {}", path.join(" -> ")));
-        }
-        _ => {}
-    }
-    state[index] = 1;
-    stack.push(index);
-    for &dep in &dependencies[index] {
-        visit(dep, names, dependencies, state, stack, order)?;
-    }
-    stack.pop();
-    state[index] = 2;
-    order.push(index);
-    Ok(())
 }
