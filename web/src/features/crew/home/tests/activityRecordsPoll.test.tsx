@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Thread } from "../../../../api/types";
 import { useConnection } from "../../../../product/state/connection";
@@ -43,6 +43,9 @@ describe("Activity records across polling", () => {
     const initial = await screen.findByRole("region", { name: "Crew records" });
     const rows = initial.querySelectorAll("details").length;
     expect(rows).toBe(5);
+    // Zero telemetry walls by default: every record card is a closed disclosure until opened.
+    expect(within(initial).queryByText("Continuous Feature Maintenance")).toBeNull();
+    for (const row of initial.querySelectorAll("details")) expect(row.open).toBe(false);
     expect(screen.getAllByRole("region", { name: "Crew records" })).toHaveLength(1);
 
     // Each workspace refresh re-renders Activity; those repeated polls must not duplicate the record list.
