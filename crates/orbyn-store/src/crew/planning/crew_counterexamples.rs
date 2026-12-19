@@ -6,13 +6,13 @@ use orbyn_contracts::{
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
 
+use super::crew_counterexample_retention::{
+    MAX_FINDINGS, MAX_RUNS, MAX_SCENARIO_ROWS, make_room_for_finding, make_room_for_run,
+    make_room_for_scenario,
+};
 use super::{AuditRecord, Store, ensure_live, insert_audit, project_row};
 use crate::error::{CoreError, Result};
 use crate::util::now;
-
-const MAX_SCENARIO_ROWS: i64 = 200;
-const MAX_RUNS: i64 = 200;
-const MAX_FINDINGS: i64 = 100;
 
 pub(super) fn check(tx: &Transaction<'_>, project: &str) -> Result<()> {
     let owner = tx
@@ -189,16 +189,7 @@ impl Store {
                     )?;
                 }
             }
-            let count: i64 = tx.query_row(
-                "SELECT count(*) FROM crew_counterexample_scenarios WHERE project_id=?1",
-                [project],
-                |row| row.get(0),
-            )?;
-            if count >= MAX_SCENARIO_ROWS {
-                return Err(CoreError::Invalid(
-                    "Remove older scenario versions before adding another.".into(),
-                ));
-            }
+            make_room_for_scenario(tx, project)?;
             tx.execute(
                 "INSERT INTO crew_counterexample_scenarios(id, project_id, version, record, digest, status, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -302,16 +293,7 @@ impl Store {
         self.commit(|tx, _| {
             let project = &run.project_id;
             check(tx, project)?;
-            let count: i64 = tx.query_row(
-                "SELECT count(*) FROM crew_counterexample_runs WHERE project_id=?1",
-                [project],
-                |row| row.get(0),
-            )?;
-            if count >= MAX_RUNS {
-                return Err(CoreError::Invalid(
-                    "Delete an older Counterexample run before adding another.".into(),
-                ));
-            }
+            make_room_for_run(tx, project)?;
             // At most one live experiment per project; a finished, stale or cancelled row does not block.
             let live: i64 = tx.query_row(
                 "SELECT count(*) FROM crew_counterexample_runs
@@ -463,16 +445,7 @@ impl Store {
         self.commit(|tx, _| {
             let project = &finding.project_id;
             check(tx, project)?;
-            let count: i64 = tx.query_row(
-                "SELECT count(*) FROM crew_counterexample_findings WHERE project_id=?1",
-                [project],
-                |row| row.get(0),
-            )?;
-            if count >= MAX_FINDINGS {
-                return Err(CoreError::Invalid(
-                    "Dismiss older findings before adding another.".into(),
-                ));
-            }
+            make_room_for_finding(tx, project)?;
             tx.execute(
                 "INSERT INTO crew_counterexample_findings(id, project_id, run_id, record, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
