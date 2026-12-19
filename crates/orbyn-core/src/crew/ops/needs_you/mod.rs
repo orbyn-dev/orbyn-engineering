@@ -38,9 +38,7 @@ use crate::crew::settle::UNDECIDED_CHECKS;
 use crate::crew::{valid_id, wire_name};
 mod items_other;
 mod items_tasks;
-pub(crate) mod kernel;
-#[cfg(test)]
-mod kernel_tests;
+mod reader;
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -231,7 +229,7 @@ impl Core {
     }
 }
 
-impl kernel::NeedsYouReader<'_> {
+impl reader::NeedsYouReader<'_> {
     /// The title of an item whose task is known: the brief's outcome line, scrubbed with the crew's scrub like every other text
     /// here, on one line. Never the task's id: a task with no brief, or an outcome the scan emptied, has no title and the item
     /// sends none, so a window words it itself instead of drawing an id.
@@ -293,7 +291,7 @@ impl kernel::NeedsYouReader<'_> {
         cancel: Option<crate::plugins::kernel::CallCancel<'_>>,
     ) -> Result<Vec<wire::NeedsYouItem>> {
         let mut items = self.needs_you_items(scope, cancel)?;
-        kernel::check_cancelled(cancel)?;
+        reader::check_cancelled(cancel)?;
         let mut dismissed: BTreeMap<(String, String), String> = BTreeMap::new();
         for row in self.store.crew_needs_you_dismissals()? {
             dismissed.insert((row.kind, row.id), row.since);
@@ -316,10 +314,10 @@ impl kernel::NeedsYouReader<'_> {
 }
 
 impl Core {
-    pub(super) fn needs_you_reader(&self) -> Result<kernel::NeedsYouReader<'_>> {
+    pub(super) fn needs_you_reader(&self) -> Result<reader::NeedsYouReader<'_>> {
         let now = crate::util::unix_now();
         let root = self.workspace.root().ok().map(|p| p.display().to_string());
-        Ok(kernel::NeedsYouReader::for_device(
+        Ok(reader::NeedsYouReader::for_device(
             &self.store,
             self.display_redactor()?,
             self.held_waiting(now),
@@ -345,15 +343,7 @@ impl Core {
 
     /// Everything that waits for the person, across every crew: newest first, ties by id, at most 200.
     pub fn crew_needs_you(&self) -> Result<wire::NeedsYouList> {
-        if !self.kernel_read_selected(kernel::QUERY_KEY) {
-            return self.crew_needs_you_original();
-        }
-        self.crew_preview_only()?;
-        let reader = self.needs_you_reader()?;
-        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
-        self.invoke_or_original::<kernel::NeedsYouReadQuery>(reader, (), &FALLBACK_WARNED, || {
-            self.crew_needs_you_original()
-        })
+        self.crew_needs_you_original()
     }
 
     /// Original end-to-end needs-you read, kept intact as the independent fallback.

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use orbyn_contracts as wire;
 
-use super::kernel::{NeedsYouReader, check_cancelled};
+use super::reader::{NeedsYouReader, check_cancelled};
 use super::{
     CAP, QUESTION_MAX, REASON_MAX, Scope, WORKER_STOPPED_TWICE, dismissible, fixed_reason, line,
     self_stop, stop_words,
