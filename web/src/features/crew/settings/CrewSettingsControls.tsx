@@ -159,7 +159,7 @@ export function CrewExecutionPolicyCard({
         ? "Existing projects without a saved policy stay Finite. Nothing is raised or rewritten silently."
         : `Execution policy and wake ceiling are saved for ${projectName}. Other projects keep their own; global defaults don’t set them.`;
   return (
-    <section className="crew-policy-card" aria-labelledby={headingId}>
+    <section className="crew-policy-card" id="crew-execution-policy" tabIndex={-1} aria-labelledby={headingId}>
       <div className="crew-policy-head">
         <h2 id={headingId} className="crew-policy-heading">Execution policy &amp; wake limit</h2>
         <StatusPill tone={badge.tone} label={badge.label} />
@@ -234,7 +234,7 @@ export function CrewExecutionPolicyCard({
 export function CrewGlobalPolicyNote() {
   const headingId = useId();
   return (
-    <section className="crew-policy-card" aria-labelledby={headingId}>
+    <section className="crew-policy-card" id="crew-execution-policy" tabIndex={-1} aria-labelledby={headingId}>
       <div className="crew-policy-head">
         <h2 id={headingId} className="crew-policy-heading">Execution policy &amp; wake limit</h2>
         <StatusPill tone="idle" label="Set per project" />

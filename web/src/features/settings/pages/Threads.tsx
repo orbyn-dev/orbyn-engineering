@@ -126,6 +126,8 @@ export function ThreadsSection() {
           description: "Agents can open pages and click in the Browser panel" },
         { key: "continue_threads_after_update", title: settingsLabel("threads-continue-after-update"),
           description: "Resume threads the update interrupted" },
+        { key: "context_recovery_host_trigger", title: settingsLabel("threads-recover-context"),
+          description: "Compact a finished thread automatically when the host finds its context nearly full" },
         { key: "project_title_instructions", title: settingsLabel("threads-title-instructions"),
           description: "How a thread’s name is written", multiline: true },
       ] }]} />

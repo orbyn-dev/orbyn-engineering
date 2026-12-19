@@ -72,4 +72,14 @@ describe("Settings › Threads › Text generators", () => {
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Preset name" })).toBeEnabled());
     expect(screen.queryByText(/Switch to All projects to edit snooze presets/)).toBeNull();
   });
+
+  it("exposes context recovery on the project-scoped Threads page", async () => {
+    const user = userEvent.setup();
+    render(page());
+    const recovery = await screen.findByRole("switch", { name: "Recover context automatically" });
+    expect(recovery).not.toBeChecked();
+    await user.click(recovery);
+    await waitFor(() => expect(preferenceWrites()).toHaveLength(1));
+    expect(preferenceWrites()[0]?.edits).toEqual({ context_recovery_host_trigger: { op: "set", value: true } });
+  });
 });

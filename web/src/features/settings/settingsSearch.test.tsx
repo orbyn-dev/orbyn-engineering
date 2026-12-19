@@ -20,7 +20,7 @@ it("s-search: finds a specific label regardless of word order and excludes deskt
   expect(searchSettings("browser profiles", false).map((item) => item.section)).toEqual(["browser"]);
   expect(searchSettings("Accessibility", true, new Set(["cli"]))).toEqual([]);
   expect(searchSettings("Accessibility", true, new Set(["accessibility"]))).toHaveLength(1);
-  expect(searchSettings("App updates", true, new Set())).toEqual([]);
+  expect(searchSettings("App updates", true, new Set()).map((item) => item.id)).toEqual(["about-app-update-mode"]);
   expect(searchSettings("Worktree location", true)).toEqual([]);
   expect(searchSettings("free disk space", false).map(item => item.id)).toEqual(["maintenance-crew-free-disk-space"]);
   expect(new Set(SETTINGS.map((item) => item.id)).size).toBe(SETTINGS.length);
@@ -193,6 +193,31 @@ it("hides Crew settings search results in SettingsPage while Crew Preview is off
   render(<Harness />);
   await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Max parallel bots");
   expect(screen.getByRole("status")).toHaveTextContent("No settings found");
+});
+
+it("indexes the missing settings keywords and drops the removed idle-compaction row", () => {
+  const expected: readonly [string, string][] = [
+    ["execution policy", "crew-execution-policy"],
+    ["wake ceiling", "crew-chief-wake-ceiling"],
+    ["default model", "projects-default-model"],
+    ["fallback model", "projects-fallback-model"],
+    ["effort", "projects-effort-and-options"],
+    ["snap shot", "general-snap-shot"],
+    ["poll pull requests", "general-poll-pull-requests"],
+    ["saved login", "general-prefer-saved-login"],
+    ["warm next turn", "chat-warm-next-turn"],
+    ["app updates", "about-app-update-mode"],
+    ["preview zoom", "browser-preview-zoom"],
+    ["preview appearance", "browser-preview-appearance"],
+    ["recover context", "threads-recover-context"],
+    ["device notifications", "crew-device-notifications"],
+    ["voice", "tools-streaming-voice"],
+    ["computer use", "tools-computer-use"],
+  ];
+  for (const [query, id] of expected) {
+    expect(searchSettings(query, false).map((item) => item.id), query).toContain(id);
+  }
+  expect(searchSettings("Compact idle threads", false)).toEqual([]);
 });
 
 it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an Advanced Crew setting", async () => {

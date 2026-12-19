@@ -457,11 +457,13 @@ only: they grant nothing, never filter or reorder `models`, change no default an
 provider file. The durable store is the service-owned `provider_model_favorites` preference
 map (connection id -> ordered IDs) in Orbyn's existing preferences; there is no migration and
 the older global `favorite_models`, `hidden_models` and `model_order` entries stay separate.
+Providers › Models hides models through `hidden_models` and reorders them through
+`model_order`, both environment preferences that apply to every catalog read.
 IDs are trimmed, deduped in order, capped at 100 per account and 200 characters each with no
 control characters. Custom and not-currently-listed (stale) IDs are accepted and kept as
 given rather than checked against a live catalog, so a stale favourite is never dropped; a
-malformed stored map is reported unreadable rather than guessed at. The browser-local picker
-show/hide choice remains separate from this account favourite.
+malformed stored map is reported unreadable rather than guessed at. Hiding and ordering are
+the environment `hidden_models` and `model_order` preferences, never this account favourite.
 
 A selection is a model, an effort and `options` by `ModelOption` id: `service_tier`
 (`default` is Standard), `fast_mode` (`on`, `off`), `mode` and `config:<id>` for ACP.
@@ -984,7 +986,7 @@ bounded fields on a record. Human stop still wins, and no private history is aut
 
 **Bounded host-triggered compaction, retry-once and compaction-call usage (Order 3 Slice 3).**
 Automatic host-triggered compaction is **off by default** and requires the local/project boolean
-setting `context_recovery_host_trigger` to be `true`; without it nothing in this paragraph runs.
+setting `context_recovery_host_trigger` to be `true` (Settings › Threads); without it nothing in this paragraph runs.
 It applies only to a route whose effective owner is `host_triggered` with a manual compaction
 path (Kiro's extension, or OpenCode after the host advertises `compact` under the host-owned
 handshake); NativeAuto and Unsupported routes never host-trigger. At a safe boundary — after a
@@ -1241,7 +1243,7 @@ with no prompt.
 
 ## Warm next turn
 
-With `warm_next_turn` on (off by default, with no control of its own), a completed
+With `warm_next_turn` on (off by default; Settings › Chat › More chat & links has the switch), a completed
 Claude turn starts the process the thread's next turn would launch, with the same
 arguments, folder, MCP URL, settings and mode, and leaves it idle on its input. No
 prompt is sent, but the CLI still does its launch work at once: Claude Code 2.1.318
@@ -2627,7 +2629,8 @@ preferences, each with a default and a shape: an unknown key or a wrong shape is
 then environment, then the actual project file where supported, then default, and only those marked `project_scoped` can be set per
 project. The catalog holds no secret: provider environments and tokens stay out under
 rule 1. `disabled_engines` is enforced when a thread is created, and custom, hidden
-and reordered models apply in `/api/engines/:id/models`.
+and reordered models apply in `/api/engines/:id/models`. Providers › Models edits
+`hidden_models` and `model_order`, app-wide.
 
 The project settings Model control writes `default_engine`, `default_model`,
 `default_effort` and `default_model_options` together as one tuple, fencing all four
@@ -6031,7 +6034,7 @@ watch ends; the outcome stays the stored rows and ledger. A durable repository/c
 work across restart. Daily digest, overdue and break messages commit to the lead's visible chat together with their dedupe receipt,
 without starting a provider turn. The digest is due at most once per local day, at or after the person's stored send time
 (`{time, utc_offset_minutes}`, a Person write), with that local day in the receipt; it sends nothing until a person has stored
-the offset, because a guessed local time could send early. An optional cancellation-owned watch future defaults off, accepts intervals from 60 seconds to
+the offset, because a guessed local time could send early. Settings › Crew › Device notifications edits that time beside the Daily digest switch. An optional cancellation-owned watch future defaults off, accepts intervals from 60 seconds to
 24 hours, observes at most 32 confirmed forge targets. Corrective tasks use the same guarded forge lane; no separate writer schedules effects. With Preview enabled, startup
 first reconciles up to 128 unfinished effects/confirmed receipts, re-verifies at most 128 pending corrections locally and watches the resulting merges even when periodic work is off;
 only `ORBYN_CREW_WATCH_INTERVAL_SECS` enables subsequent ticks. `ORBYN_CREW_REQUIRED_CHECKS` is a validated local
