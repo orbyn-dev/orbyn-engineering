@@ -111,12 +111,8 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
    show manual instructions. Never update during an active run. When no compatible CLI is
    on `PATH`, an optional SHA-512 verified managed runtime fallback may be used; it is
    verified by checksum and handshake before use and never replaces a person's own binary.
-   The one built-in exception is DeepSeek: Orbyn ships its DeepSeek Harness runtime inside
-   its own package, resolves it only from that package's `deepseek/` folder, verifies every
-   file against the pinned sha256 manifest before use, and never searches `PATH`, runs an
-   npm installer, honours a path override or falls back to a global CLI. A missing, altered
-   or incompatible runtime is reported for **Repair Orbyn**; external installations and
-   their data are left untouched.
+   DeepSeek Harness is an external CLI like every other product engine: its install
+   guidance comes from the engine catalog and the person's own `dsh` is what runs.
 10. A read that costs a process, a forge call or an engine answers from its last known
     value once it has one, and refreshes in the background ([Instant reads](#instant-reads)).
     A request never waits on a slow source it has already heard from.
@@ -559,11 +555,9 @@ One readiness record is shared by Crew setup and every chat picker for an execut
 profile, account and host. It orders five stages: runtime installed, runtime reachable,
 authenticated, model available and session startable. The first stage that is not ready is
 the first failing step, with the recovery actions that apply there. Locate executable is
-offered only for external runtimes; a bundled runtime offers Repair. Repair for a bundled
-runtime is the app's own update or reinstall path: the signed Orbyn package carries the
-runtime and replaces it, so Repair never runs an engine installer, looks on PATH or opens
-a vendor page. The failing stage's detail keeps the backend's plain-language repair text
-(missing, damaged or incompatible runtime). Session startable
+offered for every external runtime, and a missing program offers its install command and
+vendor page; there is no bundled engine runtime to repair. The failing stage's detail keeps
+the backend's plain-language text (not found, missing, or incompatible executable). Session startable
 stays Unknown until a real session probe ran: installation, a saved provider name or a
 model list never claims it. Readiness reads the existing status and model list and sends
 no prompt, so discovery spends no paid model traffic. A ledger keeps one probe in flight
@@ -709,8 +703,7 @@ other fields and comments. Orbyn-only defaults live in Orbyn's own preferences
 (`provider_account_defaults`) and are never written into the deliberately edited profile
 file; the config view shows both layers. Unsupported providers are reported as not
 editable: an external provider with its own native configuration reports `reopen_native`
-with a hint so the UI offers to reopen it, and DeepSeek reports `reopen_native: false`
-because its profile is Orbyn-owned by the bundled runtime. Writes and reset are Person,
+with a hint so the UI offers to reopen it. Writes and reset are Person,
 local-only routes; reads and preview are Local.
 
 ### Restoring the previous profile version
@@ -1129,9 +1122,8 @@ engine's override until it saves its own; clearing a connection override falls b
 base, and clearing the base clears both. A relative or empty path is `422 invalid_executable`;
 a changed `expected_current` is `409 executable_conflict`. A missing or non-executable file
 is saved and reported with its validation and explanation, and the provider list's `problem`
-names the chosen path, so a broken override explains itself instead of being ignored. DeepSeek
-runs Orbyn's bundled runtime and is refused with `409 bundled_runtime`; an old instance
-`program` field for DeepSeek continues to be ignored. The override applies to the engine
+names the chosen path, so a broken override explains itself instead of being ignored.
+DeepSeek uses the same external executable override as every other engine. The override applies to the engine
 probe, model listing, readiness and runs: Claude and Codex native drivers, known ACP engines,
 custom engines and named connections all resolve the chosen program (a connection's own
 override wins over its instance `program`, then its base engine's override, then the product
@@ -1318,7 +1310,7 @@ billable evidence. Provider adapters normalize OpenAI-compatible Chat Completion
 Anthropic (the cache-write duration breakdown does not add a second write), DeepSeek (hit and miss
 split the prompt; an absent hit counter stays unknown), Codex `ThreadTokenUsage` totals and last
 readings, and generic ACP/Pi/Muse/Cursor counters; usage supplied by an interrupted or failed call
-is kept, otherwise it stays unknown. For bundled and hosted DeepSeek runs, when ACP emits no
+is kept, otherwise it stays unknown. For external DeepSeek runs (Rust ACP or engine host), when ACP emits no
 billable usage (only context-occupancy or no usage), the turn watcher falls back to the DSH durable
 session log (`DSH_HOME/sessions`), emitting each new turn row (`seq > baseline`, skipped when the
 initial baseline read failed) tagged `inputAccounting: "disjoint"` with stable row identity
@@ -4079,12 +4071,11 @@ and its `EngineDriver` impl and keeps the public paths: `claude/` (`args`, `sett
 `terminal`, `diagnostics`) stay beside them.
 
 `engines/known.rs` lists known engine CLIs with what each needs to start (ACP CLIs plus host-run Muse and Pi):
-Antigravity, Cline, Command Code, GitHub Copilot, Cursor, DeepSeek, Devin, Factory Droid, fx, Gemini, GLM,
-Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Muse, Oh My Pi, OpenCode and Pi. One is listed only when its program is found (except DeepSeek, which Orbyn ships itself and never looks for on `PATH`), and
-a custom engine of the same id wins (never for a bundled engine: a stored custom row or an instance's program override cannot replace DeepSeek's runtime). A program that resolves into a package known to put a
+Antigravity, Cline, Command Code, GitHub Copilot, Cursor, DeepSeek Harness, Devin, Factory Droid, fx, Gemini, GLM,
+Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Muse, Oh My Pi, OpenCode and Pi. One is listed only when its program is found. A custom engine of the same id wins for non-built-in known engines, never for the built-in ids (`claude`, `codex`, `deepseek`), which a stored custom row cannot replace. A program that resolves into a package known to put a
 different CLI under the same name is not that engine: `@vibe-kit/grok-cli` installs a `grok`
 with no ACP mode. Grok is started with `--permission-mode default`,
-OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (the bundled runtime with `--profile acp` and Orbyn's privacy overlay) with
+OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (external `dsh --profile acp`) with
 `DSH_PERMISSION_MODE=workspace-write` (and per-run `mode_env`), and fx with per-run `mode_args`
 (`--ask` for Supervised), since each can otherwise act without asking.
 Kiro's arguments are T3 Code's. The commands for Droid (`droid exec --output-format acp`), GLM (`glm-acp-agent`), Mistral Vibe (`vibe-acp`) and Oh My Pi (`omp acp`) come from the vendors' and Zed's guides, are unverified, and a program that rejects them is a failed start. Droid, GLM, Kiro (which starts in autopilot), Mistral Vibe and Oh My Pi are unobserved, so they are labelled unmanaged under rule 8 until a run shows they ask. The
@@ -4092,49 +4083,34 @@ Kiro's arguments are T3 Code's. The commands for Droid (`droid exec --output-for
 own login, and only the launch has been tested, with the fake agent under those names, except
 OpenCode 2.2.5, which ran real turns through `orbynd` on macOS.
 
-**Bundled DeepSeek runtime.** DeepSeek is the one engine Orbyn ships inside its own
-package. `agents/deepseek` resolves the package's `deepseek/` folder, verifies
-`runtime.json` and every file against `runtime.files.sha256` and the compiled pin (kept in
-agreement with `scripts/deepseek-pin.json`), and launches the staged
-`app/node_modules/@deepseek-ai/dsh/lib/bin.js` through the staged Node executable with
-`--profile acp --patch <data-dir>/deepseek/privacy.patch.yml` in the project folder.
-Orbyn writes that privacy overlay on every resolve and launch (atomically, read back,
-and rewritten if missing or altered) and refuses to launch without it. The overlay
-disables upstream's default-on `session-log-deepseek` upload (`enabled: false`) and
-the `session-telemetry-otel` feedback export (`disabled: true`), so Orbyn's DeepSeek
-runs do not send upstream's incremental session log or OpenTelemetry feedback while
-the shipped ACP profile stays otherwise intact; `DSH_TELEMETRY_DISABLED` is not relied
-on because it covers OTel only. DSH writes its compaction facts only to that local
-session log (`compaction/summary` and `compaction/prune` under
-`$DSH_HOME/sessions/<project>/<session>/session.v4.jsonl.zstd`); its ACP bridge
-forwards no compaction events. For each DeepSeek run Orbyn reads the run session's
-current log generation read-only, counts and provenance only (never the summary or
-raw output), and emits the existing `context.compacted` event for Explain:
-`coveredItems` is the exact `shadowedSeqs.length`, `coveredTokens` is DSH's
-heuristic `shadowedTokenCount` marked estimated, with `trigger`/`compactionId`/
-`prune` and source fields; a missing, malformed or unmapped log emits nothing and no
-checkpoint is fabricated. `DSH_HOME` is `<data-dir>/deepseek/dsh-home` and
-`DSH_AGENTS_HOME` is its `agents` folder, so the person's own `~/.dsh` and `~/.agents` are
-not read or written. The launch never consults `PATH`, an installer, a path override or a
-global CLI; a missing or altered runtime reports installed=false with the first failing
-repair step, and `/api/engines/deepseek/installs` offers no install command or vendor page.
-Normal startup never passes `--from-default-profile`: the runtime initializes or migrates
-its shipped `acp` profile itself, preserving user overlays and disabled plugins. When the
-runtime revision changes, Orbyn snapshots the profile's `package.json`,
-`cordis.patch.yml` and `pnpm-workspace.yaml`, runs the new runtime's version check and a
-`--dump-config` preflight with the same `--patch` overlay before recording it active, and
-on an Orbyn rollback restores the pre-upgrade profile files (after backing up the newer
-ones) without touching sessions. The privacy overlay lives beside `dsh-home`, outside the
-profile files snapshotted for rollback, so profile rollback and cleanup neither restore nor
-remove it; the next resolve writes it back.
-The pin, build and verification scripts, notices and source manifest live in
-`scripts/deepseek-pin.json`, `scripts/deepseek/`, `UPSTREAM.md` and the stage's
-`LICENSE`, `THIRD_PARTY_NOTICES.md`, `node/LICENSE`, `NOTICE.md` and
-`SOURCE_MANIFEST.json`. The external dependency graph of the packed runtime is pinned by
-committed per-OS consumer lockfiles under `scripts/deepseek/locks/`; the build installs them
-with `pnpm --frozen-lockfile` and refuses a lock whose decompressed hash differs from
-`scripts/deepseek-pin.json`. The staged `SOURCE_MANIFEST.json` and `runtime-packages.json`
-record that consumer lock hash.
+**External DeepSeek Harness CLI.** DeepSeek runs as an external ACP CLI
+(`dsh --profile acp`) discovered on `PATH` or through the executable override, like every
+other known engine. Orbyn ships no DeepSeek runtime, Node executable, pin, profile or
+privacy overlay. `install.rs` offers `npm install -g --ignore-scripts @deepseek-ai/dsh`
+and `vendor_pages.rs` links the upstream page when `dsh` is missing. Launches pass
+`DSH_TELEMETRY_DISABLED=1` and authoritative `DSH_PERMISSION_MODE` per run
+(`workspace-write` for Supervised/AutoEdits/Auto, `danger-full-access` for FullAccess);
+a connection's own environment cannot override those managed variables. A connection's
+plain environment, `DSH_HOME` and bound keychain secrets reach the process; the built-in
+`DEEPSEEK_API_KEY` keychain key is injected for the base `deepseek` engine only (named
+`deepseek:<slug>` instances keep their own bound secrets), and secrets are withheld from
+confined runs. DeepSeek auth is probed passively without starting `dsh`:
+`DEEPSEEK_API_KEY` in launch secrets/environment, a non-empty
+`$DSH_HOME/.credentials.yaml` or `.env`, or ambient `DEEPSEEK_API_KEY`; `DSH_HOME`
+resolves from launching env -> ambient `DSH_HOME` -> `~/.dsh`. DSH writes its compaction
+facts only to that local session log (`compaction/summary` and `compaction/prune` under
+`$DSH_HOME/sessions/<project>/<session>/session.v4.jsonl.zstd`); its ACP bridge forwards no
+compaction events. For each DeepSeek run Orbyn reads the run session's current log
+generation read-only, counts and provenance only (never the summary or raw output), and
+emits `context.compacted`: `coveredItems` is the exact `shadowedSeqs.length`,
+`coveredTokens` is DSH's heuristic `shadowedTokenCount` marked estimated, with
+`trigger`/`compactionId`/`prune` and source fields; a missing, malformed or unmapped log
+emits nothing and no checkpoint is fabricated. Existing DeepSeek threads keep their stored
+history; a stored session id that the external `dsh` cannot resume maps to `SessionLost`
+and retries once with a bounded handoff. Config ownership reports generic external
+unsupported with a native reopen hint; `/api/engines/deepseek/installs` offers the npm
+install command and vendor page when missing. DeepSeek usage keeps
+`Provider::DeepSeek` accounting and `reasoning_effort` mapping.
 
 `GET /api/providers` is the Providers list: every registered engine (a missing program stays listed, so an
 instance can still be edited or removed), an installed app such as Antigravity that holds no ACP server, a
@@ -4838,7 +4814,7 @@ retry nothing; the separate bounded goal-attempt stall intervention below may pa
 identity and reports a current run once as the Chief-facing `repeat_calls` notice, escalating at 3,
 5 and 8 consecutive identical calls (gentle, repeated, loop warning) with the count and tool named
 in its detail; Orbyn has no engine prompt injection, so this is a notice rather than an injected
-reminder and it mirrors the pinned DeepSeek `repeat-tool-reminder` thresholds `[3, 5, 8]`. A
+reminder and it mirrors DeepSeek Harness's `repeat-tool-reminder` thresholds `[3, 5, 8]`. A
 different tool or arguments resets the run. A successful Orbyn polling call — `orbyn_thread_wait`,
 `orbyn_preview_wait_for`, `orbyn_task_status`, `orbyn_preview_status`,
 `orbyn_pending_requests` or `orbyn_queue_list`, bare or behind an MCP server prefix such as
