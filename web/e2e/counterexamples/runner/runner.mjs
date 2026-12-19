@@ -32,6 +32,9 @@ const ALL_FIXTURES = [
   { fixture: "issuesSwitchIdentity", version: "1", digest: "20afcb4564fb99d156a386dab89973fa74000ad32beef061637f70b715a110f6" },
   // Code-owned calibration fixture: the hand-authored broken Reviews page (not a production app).
   { fixture: "reviewsSwitchIdentityFixture", version: "1", digest: "e09a5af287802e6207365cbae5e22db918de42a7ae9006ec3ae83d05dcae79ea" },
+  // Code-owned P6 fixture pages: Inbox -> Chat draft preservation and Chief model/effort inheritance.
+  { fixture: "inboxDraftPreservation", version: "1", digest: "b29c7d656f7e27cbe055133205f203a2d69c4fb05ecc50802ca5b4444ec9695c" },
+  { fixture: "chiefModelInheritance", version: "1", digest: "2309e72f689d350b316316f832a3a3c78198a4a19da433028f15ac8a0acc3b87" },
 ];
 const DIGEST_FILES = [
   "runner.mjs",
@@ -45,6 +48,8 @@ const DIGEST_FILES = [
   // runner identity; the code-owned fixture name/format digest stays as declared in FIXTURES.
   "../../real/counterexamples/fixtures/reviews.html",
   "../../real/counterexamples/fixtures/issues.html",
+  "../../real/counterexamples/fixtures/inbox-draft.html",
+  "../../real/counterexamples/fixtures/chief-inherit.html",
   "../../real/counterexamples/fixtures/empty.html",
   "../../real/service.ts",
 ];
@@ -155,9 +160,10 @@ function loadVariants() {
 const variants = loadVariants();
 // A variant-aware runner cannot attest the single static calibration page as four trees, so it
 // does not advertise that fixture; a comparison on it is refused by the core before any run.
+const STATIC_FIXTURES = new Set(["reviewsSwitchIdentityFixture", "inboxDraftPreservation", "chiefModelInheritance"]);
 const FIXTURES =
   variants.targets !== null
-    ? ALL_FIXTURES.filter((one) => one.fixture !== "reviewsSwitchIdentityFixture")
+    ? ALL_FIXTURES.filter((one) => !STATIC_FIXTURES.has(one.fixture))
     : ALL_FIXTURES;
 
 function runnerDigest() {

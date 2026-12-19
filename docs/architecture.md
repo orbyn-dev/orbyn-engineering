@@ -5327,8 +5327,8 @@ binaries; each observed tree records the SHA-256 of its own configured binary. A
 pin in the person-configured runner JSON (`digest`) or config is checked against the capability
 probe's digest, and a mismatch reports the runner unavailable instead of trusting it. A missing,
 dirty, duplicate, mismatched, shifting or unadvertised variant is inconclusive; the static
-calibration fixture is not advertised or accepted for variant requests, and the opt-in real-build
-spec exercises four real variant trees (frontend variants over one backend in the shipped demo,
+calibration and P6 hand-authored fixtures are not advertised or accepted for variant requests,
+and the opt-in real-build spec exercises four real variant trees (frontend variants over one backend in the shipped demo,
 distinct backend binaries when configured). Relevance
 selection keeps at most four overlapping pairs and replays the highest-ranked one; classification
 and question detection reuse the pure engine. Only a clean four-version result with two valid

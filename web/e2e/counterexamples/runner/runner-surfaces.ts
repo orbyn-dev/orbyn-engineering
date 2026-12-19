@@ -1,10 +1,13 @@
 import type { Page, Route } from "@playwright/test";
 import { startProject } from "../../real/service";
 import { installFrameObserver, resetFrameObserver, stopFrameObserver, type ObserverConfig } from "../../real/counterexamples/observer";
+import { serveP6Fixture, INBOX_DRAFT_FIXTURE_DIGEST, CHIEF_INHERIT_FIXTURE_DIGEST } from "../../real/counterexamples/fixtures";
 import type { RunnerPayload, RunnerResponse, RunnerSample } from "./runner-entry";
 
 const ISSUES_FIXTURE = "issuesSwitchIdentity";
 const ISSUES_FIXTURE_DIGEST = "20afcb4564fb99d156a386dab89973fa74000ad32beef061637f70b715a110f6";
+const INBOX_FIXTURE = "inboxDraftPreservation";
+const CHIEF_FIXTURE = "chiefModelInheritance";
 
 const frame = (page: Page) => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
@@ -199,4 +202,112 @@ export async function runIssuesSchedule(page: Page, payload: RunnerPayload): Pro
     await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
     await started.service.stop().catch(() => undefined);
   }
+}
+
+/**
+ * Runs one schedule against a code-owned hand-authored P6 fixture page (Inbox draft or Chief
+ * inheritance). The page always holds two fixed synthetic items mapped by index; the observer
+ * maps the fixture's raw tokens to the scenario keys. No service, forge or network reply starts.
+ */
+async function runP6Schedule(
+  page: Page,
+  payload: RunnerPayload,
+  kind: "inbox" | "chief",
+): Promise<RunnerResponse> {
+  const startedAt = Date.now();
+  const { request, runner } = payload;
+  const fixture = kind === "inbox" ? INBOX_FIXTURE : CHIEF_FIXTURE;
+  const digest = kind === "inbox" ? INBOX_DRAFT_FIXTURE_DIGEST : CHIEF_INHERIT_FIXTURE_DIGEST;
+  const fail = (error: string, durationMs = 0): RunnerResponse => ({
+    ok: false,
+    runner,
+    fixture: request.fixture,
+    fixtureDigest: digest,
+    error: error.replace(/\s+/g, " ").trim().slice(0, 600),
+    completed: false,
+    samples: [],
+    durationMs,
+  });
+  if (request.fixture !== fixture) return fail("This runner observes another fixture here.");
+  if (request.items.length !== 2) return fail("The hand-authored fixture shows exactly two synthetic items.");
+  if (request.schedule.steps[0]?.kind !== "open") return fail("The schedule must open the surface first.");
+  const timeoutMs = Number.isFinite(request.timeoutMs) && request.timeoutMs > 0 ? request.timeoutMs : 20_000;
+  const deadline = startedAt + timeoutMs - 900;
+  const remaining = (cap = 10_000) => Math.max(400, Math.min(cap, deadline - Date.now()));
+  const keys = request.items.map((item) => item.key);
+  const numbers = ["41", "42"];
+  const tokens: Record<string, string[]> =
+    kind === "inbox"
+      ? {
+          "41": ["41", "#41", "First draft", "DRAFT-41"],
+          "42": ["42", "#42", "Second draft", "DRAFT-42"],
+        }
+      : {
+          "41": ["41", "#41", "Sonnet 4.6", "Medium"],
+          "42": ["42", "#42", "Opus 4.6", "High"],
+        };
+  const keyMap: Record<string, string> = {};
+  numbers.forEach((number, index) => {
+    const key = keys[index];
+    if (!key) return;
+    for (const token of tokens[number] ?? []) keyMap[token] = key;
+  });
+  try {
+    const observerConfig: ObserverConfig = {
+      keyMap,
+      scenario: `${fixture}.v1 / ${request.schedule.label}`,
+      surface: kind,
+    };
+    await page.addInitScript(installFrameObserver, observerConfig);
+    await page.goto(await serveP6Fixture(page, kind, { mode: "ok" }));
+    const optionSelector = kind === "inbox" ? "#inbox [data-ce-option]" : ".choices [data-ce-option]";
+    await page.locator(optionSelector).first().waitFor({ state: "visible", timeout: remaining() });
+    await resetFrameObserver(page);
+    for (const step of request.schedule.steps) {
+      if (step.kind === "open") continue;
+      const index = step.item ? keys.indexOf(step.item) : -1;
+      if (index < 0) return fail(`The schedule names unknown item '${step.item ?? ""}'.`, Date.now() - startedAt);
+      const number = numbers[index] ?? "41";
+      if (step.kind === "select") {
+        await page.locator(`${optionSelector.replace(" [data-ce-option]", "")} [data-ce-option='${number}']`).first().click({ timeout: remaining(8_000) });
+      } else if (step.kind === "waitFor") {
+        await page
+          .waitForFunction<boolean, { wanted: string; kind: string }>(
+            (args) => {
+              const fixtureState = (window as unknown as { __fixture?: { state(): { selected: string | null; finalised: boolean; draftVisible?: boolean } } }).__fixture;
+              if (!fixtureState) return false;
+              const state = fixtureState.state();
+              if (state.selected !== args.wanted || !state.finalised) return false;
+              return args.kind === "chief" || state.draftVisible !== false;
+            },
+            { wanted: number, kind },
+            { timeout: remaining(8_000) },
+          )
+          .catch(() => undefined);
+        await frame(page);
+      }
+    }
+    await frame(page);
+    const observed = await stopFrameObserver(page);
+    const samples = observed.samples as RunnerSample[];
+    return {
+      ok: true,
+      runner,
+      fixture: request.fixture,
+      fixtureDigest: digest,
+      completed: samples.some((sample) => sample.completed),
+      samples,
+      durationMs: Date.now() - startedAt,
+    };
+  } catch (error) {
+    return fail(`The browser runner failed: ${String((error as Error)?.message ?? error)}`, Date.now() - startedAt);
+  }
+}
+
+export async function runInboxDraftSchedule(page: Page, payload: RunnerPayload): Promise<RunnerResponse> {
+  return runP6Schedule(page, payload, "inbox");
+}
+
+export async function runChiefInheritanceSchedule(page: Page, payload: RunnerPayload): Promise<RunnerResponse> {
+  return runP6Schedule(page, payload, "chief");
 }

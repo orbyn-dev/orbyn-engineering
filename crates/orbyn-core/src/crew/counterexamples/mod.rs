@@ -17,6 +17,9 @@ mod finding;
 #[cfg(test)]
 mod hardening_tests;
 pub(crate) mod kernel;
+#[cfg(test)]
+#[path = "automation/p6_budget_tests.rs"]
+mod p6_budget_tests;
 pub mod reality;
 #[cfg(test)]
 mod repair_tests;

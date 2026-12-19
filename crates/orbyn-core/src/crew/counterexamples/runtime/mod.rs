@@ -168,12 +168,19 @@ impl Core {
                 "No Counterexamples runner is available on this device.".into(),
             ));
         };
-        let budget = EngineBudget {
+        let mut budget = EngineBudget {
             max_schedules: capabilities.max_schedules.clamp(1, MAX_SCHEDULES),
             repeats: REPEATS,
             budget_ms: capabilities.budget_ms.clamp(10_000, REPLAY_BUDGET_MS),
         };
-        let spec = engine_spec(&scenario, budget);
+        let mut spec = engine_spec(&scenario, budget);
+        // Each fixture has a cost ceiling: the P6 hand-authored fixtures run at most two schedules
+        // within a 30-second replay budget regardless of the runner's advertised allowance.
+        let ceiling = spec.fixture.cost_ceiling();
+        budget.max_schedules = budget.max_schedules.min(ceiling.max_schedules);
+        budget.repeats = budget.repeats.min(ceiling.repeats);
+        budget.budget_ms = budget.budget_ms.min(ceiling.budget_ms);
+        spec.budget = budget;
         let plans = generate_schedules(&spec, &budget);
         if plans.is_empty() {
             return Err(CoreError::Invalid(

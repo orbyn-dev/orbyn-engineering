@@ -113,7 +113,11 @@ runner tears down its nested Playwright group and removes its own temp folder on
   stand-in forge + Playwright harness as the real specs, with synthetic accounts and no production
   credentials. It advertises `reviews.switch-identity.v1` (the real Reviews page),
   `issues.switch-identity.v1` (the real Issues page with synthetic issue fixtures and a connected
-  stand-in GitHub tracker) and `reviews.switch-identity-fixture.v1` (the calibration page).
+  stand-in GitHub tracker), `inbox.draft-preservation.v1` and `chief.model-inheritance.v1` (the two
+  code-owned P6 hand-authored pages) and `reviews.switch-identity-fixture.v1` (the calibration
+  page). The P6 pages always hold two fixed synthetic items mapped by index, like the calibration
+  page; they are test scaffolding, not production app defects. Each P6 fixture has a cost ceiling
+  of two schedules and a 30-second replay budget regardless of the runner's advertised allowance.
 - For the real Reviews fixture, the runner starts a disposable real service with its own data
   directory, a stand-in forge and synthetic pull requests built from the scenario's items (titles
   are display text only); the calibration fixture serves the hand-authored page without a service
@@ -455,10 +459,12 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   `source_ref_id`, its setting key and its rationale, and the evidence check binds the compared
   revision and comparison digest.
 - The browser runner observes the Reviews and Issues identity fixtures against a real local
-  service and a stand-in forge. The calibration fixture
-  (`reviews.switch-identity-fixture.v1`) instead serves the hand-authored broken Reviews page
-  through the browser runner to demonstrate discovery and presentation end to end; it is
-  code-owned test scaffolding, not the production app. No generic screen recording is used.
+  service and a stand-in forge, and serves the code-owned hand-authored P6 pages
+  (`inbox.draft-preservation.v1`, `chief.model-inheritance.v1`) and calibration page
+  (`reviews.switch-identity-fixture.v1`) without a service. Those pages are test scaffolding, not
+  production app defects; each P6 rule has a negative-control page mode exercised by the fixture
+  specs, and both P6 fixtures are bounded to two schedules and 30 seconds. No generic screen
+  recording is used.
 - The local environment cannot certify macOS WebView rendering; browser results certify the
   Chromium harness under its stated viewport and synthetic data only.
 - Counterexamples never authorizes a merge, never expands permissions, never executes scenario or

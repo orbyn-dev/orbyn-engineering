@@ -2,7 +2,7 @@ import type { Page, Route } from "@playwright/test";
 import { startProject } from "../../real/service";
 import { installFrameObserver, resetFrameObserver, stopFrameObserver } from "../../real/counterexamples/observer";
 import { REVIEWS_CALIBRATION_FIXTURE_DIGEST, REVIEWS_FIXTURE_DIGEST, serveReviewsFixture } from "../../real/counterexamples/fixtures";
-import { runIssuesSchedule } from "./runner-surfaces";
+import { runChiefInheritanceSchedule, runInboxDraftSchedule, runIssuesSchedule } from "./runner-surfaces";
 
 export interface RunnerIdentity {
   name: string;
@@ -145,8 +145,12 @@ export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Pr
   // A variant request must name a variant build and a fixture that can be observed per variant.
   // The calibration page is a single static hand-authored page; it can never attest four trees.
   if (payload.request.variant) {
-    if (payload.request.fixture === REVIEWS_CALIBRATION_FIXTURE) {
-      return failure(payload, "This runner cannot observe variants for the calibration fixture.");
+    if (
+      payload.request.fixture === REVIEWS_CALIBRATION_FIXTURE ||
+      payload.request.fixture === "inboxDraftPreservation" ||
+      payload.request.fixture === "chiefModelInheritance"
+    ) {
+      return failure(payload, "This runner cannot observe variants for a static hand-authored fixture.");
     }
     if (!payload.variantTarget) {
       return failure(payload, "The runner was not given a variant build for this observation.");
@@ -160,6 +164,12 @@ export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Pr
   const fixtureDigest = fixtureDigestFor(request.fixture);
   if (request.fixture === "issuesSwitchIdentity") {
     return runIssuesSchedule(page, payload);
+  }
+  if (request.fixture === "inboxDraftPreservation") {
+    return runInboxDraftSchedule(page, payload);
+  }
+  if (request.fixture === "chiefModelInheritance") {
+    return runChiefInheritanceSchedule(page, payload);
   }
   if (request.fixture !== REVIEWS_FIXTURE) {
     return failure(payload, "This runner observes only the allowlisted fixtures.");
