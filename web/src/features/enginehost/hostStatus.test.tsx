@@ -232,17 +232,17 @@ it("reads the try, limit and wait the service sends for a restarting host", () =
 it("maps the host hello, its wrapped driver and a missing SDK", () => {
   const local = (hours: number, minutes: number) => new Date(2026, 10, 21, hours, minutes).toISOString();
   const row = toHostRow(status({
-    family: "claude", state: "running", since: local(9, 12), pooled: true,
-    sdk: { name: "@anthropic-ai/claude-agent-sdk", version: "0.3.321" },
+    family: "cursor", state: "running", since: local(9, 12), pooled: true,
+    sdk: { name: "@cursor/sdk", version: "1.5.5" },
     capabilities: ["steer", "fork"], has_driver: true,
   }))!;
   expect(row).toMatchObject({
     since: local(9, 12), pooled: true, has_driver: true,
-    sdk: { name: "@anthropic-ai/claude-agent-sdk", version: "0.3.321" },
+    sdk: { name: "@cursor/sdk", version: "1.5.5" },
     capabilities: ["steer", "fork"],
   });
   expect(stateLine(row, new Date(local(10, 0)))).toBe("Since 09:12 today");
-  expect(processLine(row, Date.parse(local(9, 22)))).toBe("Running 10 min · shared by every Claude Code thread");
+  expect(processLine(row, Date.parse(local(9, 22)))).toBe("Running 10 min · shared by every Cursor thread");
   expect(toHostRow(status({ family: "cursor", state: "cant_start", sdk_missing: true, stops_in_window: 5 }))).toMatchObject({
     sdk_missing: true, stops_in_window: 5,
   });

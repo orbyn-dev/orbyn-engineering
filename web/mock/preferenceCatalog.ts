@@ -77,7 +77,6 @@ export const preferenceCatalog: Record<string, JsonValue> = {
   crew_turn_budget: 0,
   crew_min_free_gb: 5,
   crew_backtest_settings: {},
-  claude_engine_path: "sdk",
 };
 
 export const projectPreferenceKeys: ReadonlySet<string> = new Set([

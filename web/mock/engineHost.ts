@@ -12,10 +12,8 @@ const at = (hours: number, minutes: number) => { const when = new Date(); when.s
 /** One row per state, as the list frame shows them. */
 export function hostFixtures(): HostRow[] {
   return [
-    { id: "claude", name: "Claude Code · Personal", state: "running", since: at(9, 12), host_version: "0.1.0", protocol: 1,
-      sdk: { name: "@anthropic-ai/claude-agent-sdk", version: "0.3.321" }, capabilities: ["steer", "fork", "background", "rollback", "models", "usage"], can_retry: false },
-    { id: "claude:work", name: "Claude Code · Work", state: "stopped", stopped_at: new Date(Date.now() - 20 * 60_000).toISOString(), can_retry: false },
-    { id: "cursor", name: "Cursor", state: "running", pooled: true, since: at(9, 30), host_version: "0.1.0", protocol: 1, can_retry: false },
+    { id: "cursor", name: "Cursor", state: "running", pooled: true, since: at(9, 30), host_version: "0.1.0", protocol: 1,
+      sdk: { name: "@cursor/sdk", version: "1.5.5" }, capabilities: ["steer", "fork", "background", "rollback", "models", "usage"], can_retry: false },
     { id: "opencode", name: "OpenCode", state: "starting", can_retry: false },
     { id: "muse", name: "Muse", state: "not_started", can_retry: false },
     { id: "codex", name: "Codex", state: "restarting", stopped_at: at(9, 41), failed_threads: 2,
