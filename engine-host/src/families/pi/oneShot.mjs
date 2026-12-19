@@ -1,4 +1,4 @@
-import { resolveWindowsLaunch as piLaunch } from "../shared.mjs";
+import { mergeOptionEnv, resolveWindowsLaunch as piLaunch } from "../shared.mjs";
 import {
   ONE_SHOT_TIMEOUT_MS,
   THINKING_LEVELS,
@@ -46,6 +46,7 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
   for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) {
     if (typeof value === "string") env[name] = value;
   }
+  mergeOptionEnv(env, request.options?.env ?? request.env, { makeError: hostError });
   const binary = request.piPath ?? "pi";
   const launch = prefix === undefined ? piLaunch(binary, env) : { command: binary, args: [] };
   const [command, ...head] = prefix === undefined ? [launch.command, ...launch.args] : [...prefix, binary];

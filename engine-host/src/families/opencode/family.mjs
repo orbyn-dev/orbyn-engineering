@@ -166,12 +166,14 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
         if (options.serverUrl !== undefined && confinement?.argvPrefix !== undefined) {
           throw hostError("UnsupportedServer", "Attaching to a running OpenCode server cannot carry a confinement prefix.", "unsupported");
         }
-        const envDigest = options.serverUrl === undefined ? optionEnvDigest(options.env, { skipKeys: skipPasswordKeys, makeError: hostError }) : undefined;
+        // Validate options.env on every path before a pooled or external server can be reused;
+        // an external server has no child environment to merge it into.
+        const envDigest = optionEnvDigest(options.env, { skipKeys: skipPasswordKeys, makeError: hostError });
         const key = serverKeyFor(confinement, options);
         let promise = servers.get(key);
         if (!promise) {
           promise = options.serverUrl !== undefined ? attachExternalServer(key, options) : startServer(key, confinement, options, cwd);
-          promise.envIsolated = envDigest !== undefined;
+          promise.envIsolated = options.serverUrl === undefined && envDigest !== undefined;
           servers.set(key, promise);
           promise.catch(() => servers.delete(key));
         }

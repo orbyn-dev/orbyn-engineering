@@ -18,7 +18,13 @@ pub(super) fn filtered_instance_env(
     spec: &RunSpec,
     instance_env: &InstanceEnv,
 ) -> std::collections::BTreeMap<String, String> {
-    let confined = spec.confine.is_some();
+    filtered_instance_env_for(instance_env, spec.confine.is_some())
+}
+
+fn filtered_instance_env_for(
+    instance_env: &InstanceEnv,
+    confined: bool,
+) -> std::collections::BTreeMap<String, String> {
     let mut env = std::collections::BTreeMap::new();
     for (name, value) in &instance_env.plain {
         if is_endpoint_env_key(name)
@@ -37,6 +43,69 @@ pub(super) fn filtered_instance_env(
         }
     }
     env
+}
+
+/// The same endpoint-safe environment for a hosted request that carries no run (`models`,
+/// `limits`, one-shot): there is no confinement to withhold secrets for.
+pub(super) fn filtered_host_instance_env(
+    instance_env: &InstanceEnv,
+) -> std::collections::BTreeMap<String, String> {
+    filtered_instance_env_for(instance_env, false)
+}
+
+/// The filtered environment for a local OpenCode request: server password variables stay
+/// host-generated and never travel through `options.env`.
+pub(super) fn filtered_opencode_host_env(
+    instance_env: &InstanceEnv,
+) -> std::collections::BTreeMap<String, String> {
+    let mut env = filtered_host_instance_env(instance_env);
+    strip_opencode_passwords(&mut env);
+    env
+}
+
+pub(super) fn strip_opencode_passwords(env: &mut std::collections::BTreeMap<String, String>) {
+    env.retain(|key, _| {
+        !key.eq_ignore_ascii_case("OPENCODE_SERVER_PASSWORD")
+            && !key.eq_ignore_ascii_case("OPENCODE_PASSWORD")
+    });
+}
+
+/// Adds a filtered environment to a hosted request as `options.env` when non-empty.
+pub(super) fn insert_env_options(
+    fields: &mut Map<String, Value>,
+    env: std::collections::BTreeMap<String, String>,
+) {
+    if !env.is_empty() {
+        fields.insert("options".into(), json!({ "env": env }));
+    }
+}
+
+pub(super) fn with_env_options(
+    mut fields: Map<String, Value>,
+    env: std::collections::BTreeMap<String, String>,
+) -> Map<String, Value> {
+    insert_env_options(&mut fields, env);
+    fields
+}
+
+/// Adds the connection's filtered environment to a hosted request with no run.
+pub(super) fn insert_host_env(fields: &mut Map<String, Value>, instance_env: &InstanceEnv) {
+    insert_env_options(fields, filtered_host_instance_env(instance_env));
+}
+
+/// The connection's endpoint-safe plain environment and bound secrets for the inner ACP
+/// driver's probe and native-session paths; `AcpDriver` withholds the secrets when confined.
+type EnvPairs = Vec<(String, String)>;
+
+pub(super) fn filtered_launch(instance_env: &InstanceEnv) -> (EnvPairs, EnvPairs) {
+    let clean = |pairs: &[(String, String)]| -> EnvPairs {
+        pairs
+            .iter()
+            .filter(|(key, _)| !is_endpoint_env_key(key))
+            .cloned()
+            .collect()
+    };
+    (clean(&instance_env.plain), clean(&instance_env.secrets))
 }
 /// Cursor: delegates to `cursor::open_options` (`mode`, `runtimeMode`, `autoReview`,
 /// Windows-safe sandbox, workspace MCP expansion, and per-instance auth state).
@@ -114,10 +183,7 @@ pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
         // plain env and (when unconfined) bound provider secrets; server passwords stay
         // host-generated so they are never forwarded via `options.env`.
         let mut filtered = filtered_instance_env(spec, env);
-        filtered.retain(|k, _| {
-            !k.eq_ignore_ascii_case("OPENCODE_SERVER_PASSWORD")
-                && !k.eq_ignore_ascii_case("OPENCODE_PASSWORD")
-        });
+        strip_opencode_passwords(&mut filtered);
         if !filtered.is_empty() {
             options.insert("env".into(), json!(filtered));
         }

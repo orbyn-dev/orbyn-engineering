@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::agents::context_recovery::{CompactionRoute, OpenCodeHandshake, host_route};
 use crate::agents::driver::host::acp::{self, HostAcpAgent};
@@ -66,6 +66,12 @@ impl HostDriver {
         })
     }
 
+    /// The connection's endpoint-safe environment for a hosted request with no run (`models`,
+    /// `limits`, one-shot, probe): the same filtering as a run open, without confinement.
+    pub(super) fn host_instance_env(&self) -> std::collections::BTreeMap<String, String> {
+        crate::agents::driver::host::options::filtered_host_instance_env(&self.instance_env)
+    }
+
     pub(super) fn cursor_open_options(&self, spec: &RunSpec) -> Value {
         if let Some(instance_id) = self.instance_id.as_deref() {
             let state_dir = self.cursor_instance_state_dir();
@@ -105,6 +111,7 @@ impl HostDriver {
         cwd: Option<&Path>,
     ) -> Result<String> {
         let state_dir = self.cursor_instance_state_dir();
+        let env = self.host_instance_env();
         crate::agents::driver::host::cursor::one_shot(
             &self.pool,
             prompt,
@@ -112,6 +119,7 @@ impl HostDriver {
             cwd,
             self.instance_id.as_deref(),
             state_dir.as_deref(),
+            &env,
         )
         .await
     }
@@ -120,6 +128,14 @@ impl HostDriver {
         has_cursor_login_env()
             || self.has_saved_key.as_ref().is_some_and(|check| check())
             || self.has_cursor_browser_auth()
+            || self
+                .instance_env
+                .plain
+                .iter()
+                .chain(&self.instance_env.secrets)
+                .any(|(key, value)| {
+                    key.eq_ignore_ascii_case("CURSOR_API_KEY") && !value.trim().is_empty()
+                })
     }
 
     /// Cursor's `models` RPC through the engine host: requires a saved or env API key and
@@ -136,7 +152,18 @@ impl HostDriver {
             .acquire()
             .await
             .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
-        match connection.request("models", json!({})).await {
+        let mut fields = Map::new();
+        if let Some(id) = self.instance_id.as_deref() {
+            fields.insert("instanceId".into(), json!(id));
+        }
+        if let Some(dir) = self.cursor_instance_state_dir() {
+            fields.insert("stateDir".into(), json!(dir));
+        }
+        crate::agents::driver::host::options::insert_env_options(
+            &mut fields,
+            self.host_instance_env(),
+        );
+        match connection.request("models", Value::Object(fields)).await {
             Ok(reply) => Ok(Some(cursor_catalog(&reply))),
             Err(RequestError::Unsupported(_)) => Ok(None),
             Err(error) => {
@@ -171,6 +198,9 @@ impl HostDriver {
         let mut fields = json!({ "cwd": probe.path(), "piPath": self.program });
         if !self.args.is_empty() {
             fields["args"] = json!(self.args);
+        }
+        if let Some(object) = fields.as_object_mut() {
+            crate::agents::driver::host::options::insert_host_env(object, &self.instance_env);
         }
         match connection.request("models", fields).await {
             Ok(reply) => Ok(Some(acp::catalog(&reply))),
@@ -346,6 +376,8 @@ impl HostDriver {
         instance: &orbyn_contracts::ProviderInstance,
         env: InstanceEnv,
     ) -> Arc<dyn EngineDriver> {
+        let (launch_env, launch_secrets) =
+            crate::agents::driver::host::options::filtered_launch(&env);
         let program = instance
             .program
             .clone()
@@ -377,7 +409,10 @@ impl HostDriver {
                     Some(known) => crate::agents::driver::acp::AcpDriver::known(custom, known),
                     None => crate::agents::driver::acp::AcpDriver::new(custom),
                 };
-                Arc::new(acp.with_launch_env(env.plain.clone()))
+                Arc::new(
+                    acp.with_launch_env(launch_env)
+                        .with_launch_secrets(launch_secrets),
+                )
             });
         Arc::new(
             HostDriver::new(inner, self.pool.clone(), program)

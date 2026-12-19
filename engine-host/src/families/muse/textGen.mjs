@@ -47,12 +47,20 @@ export async function runMuseOneShot({
   const model = request.model ?? options.model;
   const effort = request.effort ?? options.effort;
   const musePath = request.musePath ?? options.musePath;
+  const env = options.env ?? request.env;
   const timeoutMs = typeof request.timeoutMs === "number" && request.timeoutMs > 0 ? request.timeoutMs : oneShotTimeoutMs;
 
   let rejectCompletion = () => {};
   const host = await startMuseProcess({
     sdkModule,
-    request: { cwd, options: { ...(musePath !== undefined ? { musePath } : {}) }, confinement: request.confinement },
+    request: {
+      cwd,
+      options: {
+        ...(musePath !== undefined ? { musePath } : {}),
+        ...(env !== undefined ? { env } : {}),
+      },
+      confinement: request.confinement,
+    },
     ctx,
     readOnly: true,
     sessionLogging: true,

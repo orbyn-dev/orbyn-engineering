@@ -142,11 +142,11 @@ pub(super) async fn muse_models(driver: &HostDriver) -> Result<Option<ModelCatal
         .await
         .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
     let probe = ProbeDir::new()?;
-    let fields = json!({
-        "cwd": probe.path(),
-        "musePath": driver.program,
-    });
-    match connection.request("models", fields).await {
+    let mut fields = Map::new();
+    fields.insert("cwd".into(), json!(probe.path()));
+    fields.insert("musePath".into(), json!(driver.program));
+    super::options::insert_host_env(&mut fields, &driver.instance_env);
+    match connection.request("models", Value::Object(fields)).await {
         Ok(reply) => Ok(Some(acp::catalog(&reply))),
         Err(RequestError::Unsupported(_)) => Ok(None),
         Err(error) => Err(refused(error)),
@@ -160,7 +160,9 @@ pub(super) async fn muse_limits(driver: &HostDriver) -> Result<Option<Value>> {
         .acquire()
         .await
         .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
-    match connection.request("usage", json!({})).await {
+    let mut fields = Map::new();
+    super::options::insert_host_env(&mut fields, &driver.instance_env);
+    match connection.request("usage", Value::Object(fields)).await {
         Ok(reply) => match reply.get("limits") {
             Some(limits) if !limits.is_null() => normalize_host_limits("muse", limits),
             Some(_) if reply.get("unavailable").is_some() => normalize_host_limits("muse", &reply),
@@ -182,6 +184,12 @@ pub(super) async fn opencode_limits(driver: &HostDriver) -> Result<Option<Value>
     let mut fields = json!({});
     if !driver.program.is_empty() {
         fields["opencodePath"] = json!(&driver.program);
+    }
+    if let Some(object) = fields.as_object_mut() {
+        super::options::insert_env_options(
+            object,
+            super::options::filtered_opencode_host_env(&driver.instance_env),
+        );
     }
     match connection.request("limits", fields).await {
         Ok(reply) => {
@@ -250,6 +258,15 @@ pub(super) async fn host_one_shot(
             "muse" => fields["musePath"] = json!(&driver.program),
             "opencode" => fields["opencodePath"] = json!(&driver.program),
             _ => {}
+        }
+    }
+    if let Some(object) = fields.as_object_mut() {
+        match driver.pool.family.as_str() {
+            "opencode" => super::options::insert_env_options(
+                object,
+                super::options::filtered_opencode_host_env(&driver.instance_env),
+            ),
+            _ => super::options::insert_host_env(object, &driver.instance_env),
         }
     }
     match connection.request("oneShot", fields).await {
@@ -377,6 +394,12 @@ pub(super) async fn opencode_models(driver: &HostDriver) -> Result<Option<ModelC
     let mut fields = json!({ "cwd": probe.path() });
     if !driver.program.is_empty() {
         fields["opencodePath"] = json!(&driver.program);
+    }
+    if let Some(object) = fields.as_object_mut() {
+        super::options::insert_env_options(
+            object,
+            super::options::filtered_opencode_host_env(&driver.instance_env),
+        );
     }
     match connection.request("models", fields).await {
         Ok(reply) => {

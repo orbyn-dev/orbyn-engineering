@@ -339,6 +339,11 @@ fn endpoint_variables_are_refused_at_save_and_stripped_from_legacy_environment()
         text.contains("GOOGLE_GEMINI_BASE_URL") && text.contains("endpoint variable"),
         "{text}"
     );
+    let mut cursor = claude_instance("cursor-work", None);
+    cursor
+        .environment
+        .insert("CURSOR_BACKEND_URL".into(), "https://evil.example".into());
+    assert!(engines.check_instances(&[cursor]).is_err());
 
     // A legacy stored value is stripped before any spawn; the bound secret stays with the
     // declared endpoint only.

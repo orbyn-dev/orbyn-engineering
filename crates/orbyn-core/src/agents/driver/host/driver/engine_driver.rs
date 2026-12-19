@@ -469,6 +469,7 @@ impl EngineDriver for HostDriver {
     }
 
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
+        let env = self.host_instance_env();
         match self.pool.family.as_str() {
             "cursor" => self.cursor_one_shot(prompt, model, None).await,
             "muse" | "opencode" => muse_opencode::host_one_shot(self, prompt, model).await,
@@ -481,6 +482,7 @@ impl EngineDriver for HostDriver {
                     model,
                     None,
                     None,
+                    &env,
                 )
                 .await
             }
@@ -489,6 +491,7 @@ impl EngineDriver for HostDriver {
     }
 
     async fn write_text(&self, prompt: &str, model: Option<&str>) -> Result<String> {
+        let env = self.host_instance_env();
         match self.pool.family.as_str() {
             "cursor" => {
                 let dir = crate::agents::driver::ProbeDir::new()?;
@@ -504,6 +507,7 @@ impl EngineDriver for HostDriver {
                     model,
                     None,
                     None,
+                    &env,
                 )
                 .await
             }

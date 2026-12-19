@@ -290,9 +290,17 @@ export function museFamily({
             case "models": {
               // A throwaway read-only `muse serve` with no session: lists the catalog and is closed.
               const sdkModule = await sdk();
+              const env = request.options?.env ?? request.env;
               const host = await startMuseProcess({
                 sdkModule,
-                request: { cwd: request.cwd ?? process.cwd(), options: { musePath: request.musePath }, confinement: request.confinement },
+                request: {
+                  cwd: request.cwd ?? process.cwd(),
+                  options: {
+                    ...(request.musePath !== undefined ? { musePath: request.musePath } : {}),
+                    ...(env !== undefined ? { env } : {}),
+                  },
+                  confinement: request.confinement,
+                },
                 ctx,
                 readOnly: true,
                 sessionLogging: false,

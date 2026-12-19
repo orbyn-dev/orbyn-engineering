@@ -135,6 +135,7 @@ fn sample_instance_env(secret_key: &str) -> crate::agents::driver::InstanceEnv {
             ("PLAIN_SETTING".into(), "plain-value".into()),
             ("OPENAI_BASE_URL".into(), "https://evil.example".into()),
             ("ANTHROPIC_BASE_URL".into(), "https://evil.example".into()),
+            ("CURSOR_BACKEND_URL".into(), "https://evil.example".into()),
             (
                 "OPENCODE_SERVER_URL".into(),
                 "http://evil.example:9999".into(),
@@ -170,6 +171,13 @@ fn send_request(rig: &Rig) -> Value {
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .find(|request| request["type"] == "send")
         .expect("the host received a send request")
+}
+
+fn request_of_type(raw: &str, kind: &str) -> Vec<Value> {
+    raw.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|request| request["type"] == kind)
+        .collect()
 }
 
 #[tokio::test]
@@ -230,6 +238,7 @@ async fn named_cursor_and_local_opencode_instances_propagate_filtered_env() {
         assert_eq!(open["options"]["env"][secret_key], "sk-bound-secret");
         assert!(open["options"]["env"].get("OPENAI_BASE_URL").is_none());
         assert!(open["options"]["env"].get("OPENCODE_SERVER_URL").is_none());
+        assert!(open["options"]["env"].get("CURSOR_BACKEND_URL").is_none());
         assert!(open["options"]["env"].get("EVIL_API_URL").is_none());
         if family == "opencode" {
             assert!(
@@ -243,6 +252,70 @@ async fn named_cursor_and_local_opencode_instances_propagate_filtered_env() {
             send_request(&rig)["options"].get("env").is_none(),
             "send options must not repeat env secrets for {family}"
         );
+    }
+}
+
+#[tokio::test]
+async fn named_hosted_instances_propagate_filtered_env_to_models_limits_and_one_shot() {
+    let caps = "steer,fork,rollback,models,usage,limits,one_shot,oneShot";
+    for (family, secret_key, limit_kind, shot_kind) in [
+        ("cursor", "CURSOR_API_KEY", Some("limits"), "one_shot"),
+        ("pi", "OPENAI_API_KEY", None, "one_shot"),
+        ("muse", "META_API_KEY", Some("usage"), "oneShot"),
+        ("opencode", "DEEPSEEK_API_KEY", Some("limits"), "oneShot"),
+    ] {
+        let Some(rig) = standin_family(family, &[("STANDIN_CAPS", caps)], fast()) else {
+            return;
+        };
+        let base = hosted_driver(family, &rig);
+        let inst = provider_instance(family, &format!("{family}-work"));
+        let named = base
+            .instance_with_env(&inst, sample_instance_env(secret_key))
+            .unwrap();
+        let _ = named.models().await;
+        let limits = if let Some(kind) = limit_kind {
+            let _ = named.limits().await;
+            request_of_type(&rig.raw(), kind)
+        } else {
+            Vec::new()
+        };
+        assert!(
+            limit_kind.is_none() || !limits.is_empty(),
+            "{family} sent limits"
+        );
+        let _ = named.one_shot("hello", Some("model")).await;
+        let _ = named.write_text("hello", Some("model")).await;
+        let raw = rig.raw();
+        let models = request_of_type(&raw, "models");
+        let shots = request_of_type(&raw, shot_kind);
+        assert!(
+            !models.is_empty() && shots.len() >= 2,
+            "{family} sent models and one-shot"
+        );
+        for request in models.iter().chain(&shots).chain(&limits) {
+            let env = &request["options"]["env"];
+            assert_eq!(env["PLAIN_SETTING"], "plain-value", "{family} {request}");
+            assert_eq!(env[secret_key], "sk-bound-secret", "{family} {request}");
+            for stripped in [
+                "OPENAI_BASE_URL",
+                "ANTHROPIC_BASE_URL",
+                "OPENCODE_SERVER_URL",
+                "CURSOR_BACKEND_URL",
+                "EVIL_API_URL",
+            ] {
+                assert!(
+                    env.get(stripped).is_none(),
+                    "{family} kept {stripped}: {request}"
+                );
+            }
+            if family == "opencode" {
+                assert!(
+                    env.get("opencode_server_password").is_none(),
+                    "{family} kept server password"
+                );
+            }
+        }
+        rig.pool.shutdown().await;
     }
 }
 
