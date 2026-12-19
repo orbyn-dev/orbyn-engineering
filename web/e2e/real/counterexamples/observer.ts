@@ -100,11 +100,15 @@ export interface FrameObserverApi {
   result(): FrameObserverResult;
 }
 
+export type ObserverSurface = "reviews" | "issues";
+
 export interface ObserverConfig {
   /** Maps a raw identifier read from the DOM (e.g. "41", "#41", "First review") to an item key. */
   keyMap?: Record<string, string>;
   /** Optional evidence label echoed in `meta.scenario`. */
   scenario?: string;
+  /** Which allowlisted product surface to read; defaults to the Reviews page. */
+  surface?: ObserverSurface;
 }
 
 declare global {
@@ -118,6 +122,7 @@ export function installFrameObserver(config?: ObserverConfig): void {
   const CONTRACT = "orbyn.counterexamples.frame-observer.v1" as const;
   const MAX_SAMPLES = 20_000;
   const keyMap: Record<string, string> = config && config.keyMap ? config.keyMap : {};
+  const surface: ObserverSurface = config && config.surface === "issues" ? "issues" : "reviews";
   let samples: CounterexampleSample[] = [];
   let violations: FrameViolation[] = [];
   let marks: ObserverMark[] = [];
@@ -154,7 +159,7 @@ export function installFrameObserver(config?: ObserverConfig): void {
     return match && match[1] ? match[1] : null;
   };
   const hashtagId = (text: string): string | null => firstGroup(text, /#\s*(\d{1,9})\b/);
-  const markerId = (text: string): string | null => firstGroup(text, /\bPR-(\d{1,9})\b/);
+  const markerId = (text: string): string | null => firstGroup(text, /\b(?:PR|ISSUE)-(\d{1,9})\b/);
 
   /** Maps visible text to an item key: an exact keyMap entry, a `PR-N` marker, or a `#N` label. */
   const keyFromText = (text: string): string | null => {
@@ -253,6 +258,8 @@ export function installFrameObserver(config?: ObserverConfig): void {
       if (target === null && href !== null) {
         const pull = firstGroup(href, /\/pull(?:s|request)?\/(\d{1,9})(?:[/?#]|$)/);
         if (pull !== null) target = resolveKey(pull);
+        const issue = surface === "issues" ? firstGroup(href, /\/issues\/(\d{1,9})(?:[/?#]|$)/) : null;
+        if (issue !== null) target = resolveKey(issue);
       }
       if (target === null) {
         const owner = control.closest("[data-pr-owner]");
@@ -265,6 +272,57 @@ export function installFrameObserver(config?: ObserverConfig): void {
       if (target !== null) targets.add(target);
     }
     return [...targets].sort();
+  };
+
+  const readIssueSelected = (): string | null => {
+    const rows = Array.from(document.querySelectorAll("ul.iss-rows > li")).filter(isVisible);
+    const chosen = rows.find((row) => row.getAttribute("data-selected") === "true" || row.querySelector(".iss-open[aria-current='true']") !== null);
+    if (!chosen) return null;
+    const fromTitle = keyFromText(chosen.querySelector(".iss-open")?.textContent ?? "");
+    if (fromTitle !== null) return fromTitle;
+    const sub = chosen.querySelector(".iss-sub");
+    if (sub !== null && isVisible(sub)) {
+      const fromSub = keyFromText(sub.textContent ?? "");
+      if (fromSub !== null) return fromSub;
+    }
+    return keyFromText(chosen.textContent ?? "");
+  };
+  const readIssueDetailRoot = (): Element | null => {
+    const regions = Array.from(document.querySelectorAll(".iss-workspace-detail, .iss-detail")).filter(isVisible);
+    return regions.find((region) => region.classList.contains("iss-workspace-detail")) ?? regions[regions.length - 1] ?? null;
+  };
+  const issueSkeletonPresent = (root: Element | null): boolean => root !== null && root.querySelector(".iss-detail-skel") !== null;
+  const readIssueDetail = (root: Element | null): string | null => {
+    if (root === null || issueSkeletonPresent(root)) return null;
+    const title = root.querySelector("h1[data-page-title]");
+    if (title !== null && isVisible(title)) {
+      const fromTitle = keyFromText(title.textContent ?? "");
+      if (fromTitle !== null) return fromTitle;
+    }
+    const sub = root.querySelector(".iss-sub-meta");
+    if (sub !== null && isVisible(sub)) {
+      const fromMeta = keyFromText(sub.textContent ?? "");
+      if (fromMeta !== null) return fromMeta;
+    }
+    return null;
+  };
+  const readIssueBody = (root: Element | null): string | null => {
+    if (root === null) return null;
+    for (const body of Array.from(root.querySelectorAll(".iss-body")).filter(isVisible)) {
+      const fromText = keyFromText(body.textContent ?? ""); if (fromText !== null) return fromText;
+    }
+    return null;
+  };
+  const readIssueLoading = (root: Element | null): boolean => {
+    if (issueSkeletonPresent(root)) return true;
+    for (const status of Array.from(root?.querySelectorAll("[role='status']") ?? [])) {
+      if (isVisible(status) && /^(Checking for updates|Loading\b)/i.test((status.textContent ?? "").trim())) return true;
+    }
+    for (const empty of Array.from(document.querySelectorAll(".iss-rail-empty, .iss-skel"))) {
+      if (!isVisible(empty)) continue;
+      if (empty.classList.contains("iss-skel") || /^Loading\b/i.test((empty.textContent ?? "").trim())) return true;
+    }
+    return false;
   };
 
   const readLoading = (root: Element | null): boolean => {
@@ -324,12 +382,12 @@ export function installFrameObserver(config?: ObserverConfig): void {
 
   type Boundary = "raf" | "mutation" | "settle";
   const record = (boundary: Boundary): CounterexampleSample => {
-    const root = readDetailRoot();
-    const selected = readSelected();
-    const detail = readDetail(root);
-    const body = readBody(root);
+    const root = surface === "issues" ? readIssueDetailRoot() : readDetailRoot();
+    const selected = surface === "issues" ? readIssueSelected() : readSelected();
+    const detail = surface === "issues" ? readIssueDetail(root) : readDetail(root);
+    const body = surface === "issues" ? readIssueBody(root) : readBody(root);
     const actions = readActions(root, detail);
-    const loading = readLoading(root);
+    const loading = surface === "issues" ? readIssueLoading(root) : readLoading(root);
     const completed = !loading && selected !== null && detail === selected && body === selected && actions.every((target) => target === selected);
     const core: Omit<CounterexampleSample, "seq" | "tMs" | "phase"> = {
       ...(selected !== null ? { selected } : {}),

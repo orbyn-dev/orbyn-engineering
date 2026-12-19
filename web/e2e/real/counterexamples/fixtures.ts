@@ -127,7 +127,22 @@ declare global {
   }
 }
 
-const fixtureHtml = (name: "reviews.html" | "empty.html"): string => readFileSync(new URL("./fixtures/" + name, import.meta.url), "utf8");
+const fixtureHtml = (name: "reviews.html" | "issues.html" | "empty.html"): string => readFileSync(new URL("./fixtures/" + name, import.meta.url), "utf8");
+
+/** Serves the hand-authored Issues fixture on `FIXTURE_ORIGIN` and returns the URL to open. */
+export async function serveIssuesFixture(page: Page, options: FixtureOptions): Promise<string> {
+  const body = options.mode === "empty" ? fixtureHtml("empty.html") : fixtureHtml("issues.html");
+  await page.route((url) => url.origin === FIXTURE_ORIGIN, async (route) => {
+    await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body });
+  });
+  if (options.mode === "empty") return FIXTURE_ORIGIN + "/empty";
+  const query = new URLSearchParams({
+    mode: options.mode,
+    ms: String(options.transientMs ?? 500),
+    hold: options.hold === true ? "1" : "0",
+  });
+  return FIXTURE_ORIGIN + "/issues?" + query.toString();
+}
 
 /** Serves the hand-authored fixture on `FIXTURE_ORIGIN` and returns the URL to open. */
 export async function serveReviewsFixture(page: Page, options: FixtureOptions): Promise<string> {
