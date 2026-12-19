@@ -486,7 +486,7 @@ async fn reality_http_bind_and_import_progresses_run_beyond_proposed() {
         if view.comparison.state != ComparisonState::Running {
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::task::yield_now().await;
         view = served
             .core
             .crew_counterexample_comparison(&project.id, &started.comparison.id)
