@@ -42,7 +42,7 @@ impl Core {
             .map(|tab| tab.id)
             .collect();
         if let Some(tab) = extra_tab
-            && !tabs.iter().any(|id| id.as_str() == tab)
+            && !tabs.iter().any(|id| id == tab)
         {
             tabs.push(tab.to_owned());
         }

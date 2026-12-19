@@ -201,11 +201,14 @@ impl Store {
             .optional()?
             .transpose()?;
 
-        if let Some(current) = &existing
-            && (current.status == AlwaysOnObservationStatus::Dismissed
-                || ts_gt(&current.last_seen_at, input.observed_at))
-        {
-            return Ok((current.clone(), false));
+        if let Some(current) = &existing {
+            let dismissed_same_revision = current.status == AlwaysOnObservationStatus::Dismissed
+                && current.revision == input.revision;
+            // Dismissal suppresses the same revision and any delayed older observation;
+            // only a newer revision with a newer timestamp may reopen the row.
+            if dismissed_same_revision || ts_gt(&current.last_seen_at, input.observed_at) {
+                return Ok((current.clone(), false));
+            }
         }
 
         let changed = existing.as_ref().is_none_or(|old| {

@@ -20,6 +20,11 @@ use super::step_watch_kernel::{
 };
 use super::watch::MAX_WATCH_FAILURES;
 
+/// Single-owner runner lease for the Step Watch polling pass.
+const STEP_WATCH_RUNNER_JOB: &str = "step-watch";
+const STEP_WATCH_LEASE_TTL_SECS: u64 = 120;
+const STEP_WATCH_STUCK_TIMEOUT_SECS: u64 = 900;
+
 async fn repository(cwd: &Path) -> Result<CrewRepository> {
     let remote = git_hardened(cwd, &["remote", "get-url", "origin"]).await?;
     CrewRepository::for_checkout(cwd, &text(&remote)).await
@@ -391,14 +396,17 @@ impl Core {
         } else {
             None
         };
+        let changed_paths = crew
+            .as_ref()
+            .map(|crew| crew.changed_paths.clone())
+            .unwrap_or_default();
+        let affected = crew.as_ref().map(|crew| crew.decision_ids.as_slice());
         if !self.step_polling() {
             return Err(changed());
         }
-        let (card, event) = self
-            .store
-            .record_step_and_observation(row, crew.as_deref())?;
+        let (card, event) = self.store.record_step_and_observation(row, affected)?;
         if let Some(event) = event {
-            self.route_observation(&event, &[])?;
+            self.route_observation(&event, &changed_paths)?;
         }
         Ok(card)
     }
@@ -411,9 +419,59 @@ impl Core {
             tracing::warn!("could not read pending step watches");
             return;
         };
+        let mut by_project: BTreeMap<String, Vec<Observation>> = BTreeMap::new();
         for row in rows {
-            if self.observe_step(row).await.is_err() {
-                tracing::debug!("step observation was interrupted or superseded");
+            by_project
+                .entry(row.card.project_id.clone())
+                .or_default()
+                .push(row);
+        }
+        for (project, rows) in by_project {
+            let lease = if self.config.crew_preview {
+                match self.acquire_runner_lease(
+                    &project,
+                    orbyn_contracts::AcquireRunnerLeaseRequest {
+                        job_key: STEP_WATCH_RUNNER_JOB.into(),
+                        owner_host: local_device_name(),
+                        ttl_secs: STEP_WATCH_LEASE_TTL_SECS,
+                        stuck_timeout_secs: STEP_WATCH_STUCK_TIMEOUT_SECS,
+                    },
+                    None,
+                ) {
+                    Ok(Some(lease)) => Some(lease),
+                    Ok(None) => continue,
+                    Err(error) => {
+                        tracing::warn!(%error, project = %project, "step watch runner lease unavailable; skipping project");
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            for row in rows {
+                if let Some(lease) = &lease
+                    && self
+                        .renew_runner_lease(
+                            &project,
+                            STEP_WATCH_RUNNER_JOB,
+                            &lease.lease_token,
+                            STEP_WATCH_LEASE_TTL_SECS,
+                            None,
+                        )
+                        .ok()
+                        .flatten()
+                        .is_none()
+                {
+                    tracing::warn!(project = %project, "step watch runner lease lost or expired; stopping polling");
+                    break;
+                }
+                if self.observe_step(row).await.is_err() {
+                    tracing::debug!("step observation was interrupted or superseded");
+                }
+            }
+            if let Some(lease) = lease {
+                let _ =
+                    self.release_runner_lease(&project, STEP_WATCH_RUNNER_JOB, &lease.lease_token);
             }
         }
     }

@@ -409,3 +409,192 @@ async fn crew_projection_is_head_scoped_and_fenced_by_stop() {
     assert!(f.core.store.record_step_with_crew(late, Some(&[])).is_err());
     assert_eq!(observations().len(), 2);
 }
+
+async fn fixture_with_commit() -> (Fixture, String) {
+    use crate::testing::run_git;
+    let dir = TempDir::new();
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let core = Core::open(config).unwrap();
+    let path = dir.path().join("work");
+    std::fs::create_dir(&path).unwrap();
+    run_git(&path, &["init", "-q", "-b", "main"]);
+    run_git(
+        &path,
+        &["remote", "add", "origin", "https://github.com/org/repo.git"],
+    );
+    std::fs::create_dir_all(path.join("src")).unwrap();
+    std::fs::write(path.join("src/feature.rs"), "pub fn feature() {}\n").unwrap();
+    run_git(&path, &["add", "."]);
+    run_git(
+        &path,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "change",
+        ],
+    );
+    let head = String::from_utf8(crate::testing::git(&path, &["rev-parse", "HEAD"]).stdout)
+        .unwrap()
+        .trim()
+        .to_owned();
+    let cwd = path.to_string_lossy().into_owned();
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: &cwd,
+            name: "Project",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap()
+        .id;
+    core.store.trust_project(&project, "person").unwrap();
+    let thread = core
+        .store
+        .create_thread(NewThread {
+            project_id: project.clone(),
+            title: "Watch".into(),
+            engine: "fake".into(),
+            model: None,
+            cwd,
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap()
+        .id;
+    let pull=serde_json::from_value(json!({"number":7,"state":"open","title":"Export","url":"https://github.com/org/repo/pull/7",
+        "head":head,"base":"main","author":null})).unwrap();
+    core.store.link_pull(&thread, &project, &pull).unwrap();
+    core.start_step_watch(&thread, 7, StartStepWatch { step: None })
+        .await
+        .unwrap();
+    (
+        Fixture {
+            _dir: dir,
+            core,
+            thread,
+            project,
+        },
+        head,
+    )
+}
+#[tokio::test]
+async fn step_watch_skips_project_when_runner_lease_errors() {
+    let (f, _head) = fixture_with_commit().await;
+    f.core.store.untrust_project_for_test(&f.project);
+    let mock = Arc::new(
+        |_forge: Forge, _cwd: &Path, _args: &[&str]| -> Result<String> {
+            panic!("lease failure must skip polling")
+        },
+    );
+    with_crew_fixture(mock, async { f.core.observe_steps().await }).await;
+}
+
+#[tokio::test]
+async fn step_watch_forwards_changed_paths_and_respects_runner_lease_ownership() {
+    use crate::store::crew_maintenance::RegisterFeatureParams;
+    use orbyn_contracts::{AcquireRunnerLeaseRequest, FeatureHealthState};
+    let (f, head) = fixture_with_commit().await;
+    let bound_paths = vec!["src/feature.rs".to_owned()];
+    let now_ts = crate::util::now();
+    let feature = f
+        .core
+        .store
+        .upsert_crew_feature_health(RegisterFeatureParams {
+            id: "feat-settings",
+            project_id: &f.project,
+            feature_key: "settings",
+            title: "Settings",
+            health_state: FeatureHealthState::Verified,
+            bound_decision_ids: &[],
+            bound_check_ids: &[],
+            bound_paths: &bound_paths,
+            bound_design_frames: &[],
+            verified_revision: Some(&head),
+            watcher_enabled: true,
+            evidence_uri: Some("artifact://rev"),
+            now_ts: &now_ts,
+        })
+        .unwrap();
+    let mock_head = head.clone();
+    let calls = Arc::new(Mutex::new(0usize));
+    let calls_for_mock = calls.clone();
+    let mock = Arc::new(move |forge: Forge, cwd: &Path, args: &[&str]| {
+        assert_eq!(forge, Forge::GitHub);
+        assert!(cwd.ends_with("work"));
+        *calls_for_mock.lock().unwrap() += 1;
+        let sha = mock_head.clone();
+        let value = match args {
+            ["api", "repos/org/repo/pulls/7", "--hostname", "github.com"] => {
+                json!({"number":7,"state":"open","head":{"sha":sha},"base":{"repo":{"full_name":"org/repo"}},
+                    "comments":[],"reviews":[]})
+            }
+            ["api", path, "--hostname", "github.com", "--paginate"]
+                if *path == format!("repos/org/repo/commits/{sha}/check-runs?per_page=100") =>
+            {
+                json!({"check_runs":[{"name":"unit","status":"completed","conclusion":"failure","head_sha":sha}]})
+            }
+            ["api", path, "--hostname", "github.com"]
+                if *path == format!("repos/org/repo/commits/{sha}/status?per_page=100") =>
+            {
+                json!({"sha":sha,"statuses":[],"total_count":0})
+            }
+            _ => panic!("unapproved read {args:?}"),
+        };
+        Ok(value.to_string())
+    });
+    with_crew_fixture(mock, async {
+        let competing = f
+            .core
+            .acquire_runner_lease(
+                &f.project,
+                AcquireRunnerLeaseRequest {
+                    job_key: "step-watch".into(),
+                    owner_host: "remote-runner".into(),
+                    ttl_secs: 120,
+                    stuck_timeout_secs: 900,
+                },
+                None,
+            )
+            .unwrap()
+            .expect("competing runner holds the lease");
+        f.core.observe_steps().await;
+        assert_eq!(*calls.lock().unwrap(), 0, "a held lease skips polling");
+        assert_eq!(
+            f.core.crew_maintenance_state(&f.project).unwrap().features[0].health_state,
+            FeatureHealthState::Verified
+        );
+        assert!(
+            f.core
+                .release_runner_lease(&f.project, "step-watch", &competing.lease_token)
+                .unwrap()
+        );
+        f.core.observe_steps().await;
+        assert!(*calls.lock().unwrap() > 0);
+        let state = f.core.crew_maintenance_state(&f.project).unwrap();
+        let marked = state
+            .features
+            .iter()
+            .find(|item| item.id == feature.id)
+            .unwrap();
+        assert_eq!(marked.health_state, FeatureHealthState::AtRisk);
+        let observations = f
+            .core
+            .crew_always_on_state(&f.project)
+            .unwrap()
+            .observations;
+        assert_eq!(observations.len(), 1);
+        assert_eq!(observations[0].revision, head);
+    })
+    .await;
+}
