@@ -169,3 +169,167 @@
 @media (max-width: 560px) {
   .crew-todo-list li { grid-template-columns: minmax(0, 1fr); gap: 1px; }
 }
+
+/* Unified composer-tucked To-do pill (todo-pill-* frames), scoped to the new modifier. */
+.crew-chief-plan-actions {
+  width: min(calc(100% - 88px), calc(var(--reading-w, 760px) - 32px));
+  margin: 0 auto;
+}
+.crew-todo-host,
+.crew-run-status-host {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  container-type: inline-size;
+}
+.crew-todo-pill {
+  box-sizing: border-box;
+  flex: none;
+  overflow: hidden;
+  width: min(calc(100% - 88px), calc(var(--reading-w, 760px) - 32px));
+  min-width: 0;
+  margin: 0 auto 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-composer);
+}
+.crew-todo-pill .crew-todo-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 12px;
+}
+.crew-todo-pill .crew-todo-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  min-height: 24px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+.crew-todo-pill .crew-todo-head:focus-visible {
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+.crew-todo-pill .crew-todo-lead {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--color-muted);
+}
+.crew-todo-pill .crew-todo-title {
+  flex: none;
+  font-size: 13px;
+  line-height: 24px;
+  font-weight: 550;
+  color: var(--color-text);
+}
+.crew-todo-pill .crew-todo-progress {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--color-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crew-todo-pill .crew-todo-chev {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--color-muted);
+}
+.crew-todo-pill .crew-todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0 0 2px;
+  list-style: none;
+  max-height: 180px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.crew-todo-pill .crew-todo-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-text);
+}
+.crew-todo-pill .crew-todo-item[data-status="done"] .crew-todo-content {
+  color: var(--color-muted);
+}
+.crew-todo-pill .crew-todo-glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+.crew-todo-pill .crew-todo-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: block;
+}
+.crew-todo-pill .crew-todo-dot.done {
+  background: var(--color-green);
+}
+.crew-todo-pill .crew-todo-dot.ongoing {
+  background: var(--color-blue);
+  box-shadow: 0 0 0 3px var(--color-hover);
+}
+.crew-todo-pill .crew-todo-dot.idle {
+  background: transparent;
+  border: 1.5px solid var(--color-muted);
+}
+.crew-todo-pill .crew-todo-dot.failed {
+  background: var(--color-danger);
+}
+.crew-todo-pill .crew-todo-content {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crew-run-status {
+  box-sizing: border-box;
+  overflow: hidden;
+  width: min(calc(100% - 88px), calc(var(--reading-w, 760px) - 32px));
+  min-width: 0;
+  margin: 0 auto 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+.crew-run-status .cng-todo-run {
+  padding: 8px 12px;
+}
+
+@container (max-width: 520px) {
+  .crew-todo-pill,
+  .crew-chief-plan-actions,
+  .crew-run-status {
+    width: calc(100% - 40px);
+  }
+}
