@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { installMockFetch } from "../../../test-support";
 import { preferenceWrites } from "../rows/preferenceWrites.test-support";
+import { ScopeSentence } from "../rows/ScopeSentence";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
 import { ThreadsSection } from "./Threads";
 
@@ -54,5 +55,21 @@ describe("Settings › Threads › Text generators", () => {
       scope: { selection: { kind: "checkout", group_key: PROJECT_GROUP, project_id: PROJECT } },
       edits: { text_generation_models: { op: "set", value: {} } },
     });
+  });
+
+  it("explains Snooze presets in project scope and lets the user switch to All projects", async () => {
+    window.location.hash = PROJECT_HASH;
+    const user = userEvent.setup();
+    render(
+      <SettingsScopeProvider section="threads">
+        <ScopeSentence />
+        <ThreadsSection />
+      </SettingsScopeProvider>,
+    );
+    expect(await screen.findByText(/Applies to this device\. Switch to All projects to edit snooze presets\./)).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Preset name" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Switch to All projects" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Preset name" })).toBeEnabled());
+    expect(screen.queryByText(/Switch to All projects to edit snooze presets/)).toBeNull();
   });
 });
