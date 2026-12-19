@@ -18,11 +18,11 @@ import { startService, type Service } from "./service";
  * #2742 (`flow-artifact-pruned`): closed-task artifact pruning end to end against the real
  * `orbynd` service, fake Claude worker, and Playwright UI.
  *
- * Crew workers run only on macOS, so this spec skips on every other platform.
+ * Crew workers run on macOS and Linux (Windows and other platforms refuse them), so this spec skips there.
  */
 
 test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "A crew worker runs on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const WINDOW = { width: 1500, height: 1000 };
 const PAGE_READY = 30_000;

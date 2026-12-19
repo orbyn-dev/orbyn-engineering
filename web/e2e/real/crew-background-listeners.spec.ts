@@ -19,7 +19,7 @@ import { startProject, type Service } from "./service";
  * Real GitHub feed shapes were read once, by hand, from the one private scratch repository kinqsradio/orbyn-m27-listener-test (its
  * issue `labeled` events, and its open Dependabot alerts, whose real answer is listed in the note below); this spec never calls it.
  *
- * What is not observed, and is said so: a run that really starts (that needs a macOS worker); a real tracker. The feed shapes
+ * What is not observed, and is said so: a run that really starts (that needs a confined macOS or Linux worker); a real tracker. The feed shapes
  * below are copied from the private scratch repository kinqsradio/orbyn-m27-listener-test (read with the real `gh`, never by
  * this spec: the box has no `gh`). The stand-in's alerts route answers as real GitHub does: cursor pages with a `Link: rel="next"`
  * header (read with `gh api -i`) and HTTP 400 for the `page` parameter, which the service no longer sends (#2687).
