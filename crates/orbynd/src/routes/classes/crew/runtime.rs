@@ -163,6 +163,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "Crew Routines: person key, local only, Preview, register a conditional routine chain with static cycle rejection",
     ),
     (
+        "POST",
+        "/api/crew/projects/{id}/routines/{routine_id}/approve",
+        "Crew Routines: person key, local only, Preview, approve and execute a paused conditional routine receipt",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/routines/{routine_id}/link",
+        "Crew Routines: person key, local only, Preview, link a conditional routine to its next step with cycle rejection",
+    ),
+    (
         "DELETE",
         "/api/crew/projects/{id}/routines/{routine_id}",
         "Crew Routines: person key, local only, Preview, delete a conditional routine chain",

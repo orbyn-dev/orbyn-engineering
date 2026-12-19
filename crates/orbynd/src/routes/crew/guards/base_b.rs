@@ -349,6 +349,16 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "core create_crew_routine_chain: Preview, person transport, trusted project, static DAG cycle rejection, quiet hours validation, fail-closed approval, audited before mutation; local only",
     ),
     (
+        "POST",
+        "/api/crew/projects/{id}/routines/{routine_id}/approve",
+        "core approve_crew_routine_chain: Preview, person transport, trusted project, approves PausedForApproval receipt, executes deterministic action, continues linked chain without bypassing downstream approval, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/routines/{routine_id}/link",
+        "core link_crew_routine_chain: Preview, person transport, trusted project, links next routine step with static cycle rejection, audited before mutation; local only",
+    ),
+    (
         "DELETE",
         "/api/crew/projects/{id}/routines/{routine_id}",
         "core delete_crew_routine_chain: Preview, person transport, trusted project, audited before deletion; local only",
