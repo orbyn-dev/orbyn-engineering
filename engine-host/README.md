@@ -1,10 +1,10 @@
 # orbyn-engine-host
 
-The Node host that runs engine SDKs (Claude, Cursor, OpenCode, Muse, ACP, Codex and Pi) for the
+The Node host that runs engine SDKs (Cursor, OpenCode, Muse, ACP, Codex and Pi) for the
 Rust core over newline-JSON on stdio. The wire contract is [docs/engine-host-protocol.md](../docs/engine-host-protocol.md);
 change that document in the same PR as any frame change.
 
-Status: active sidecar with 7 engine families — `claude`, `cursor`, `pi`, `opencode`, `muse`, `codex` and `acp` (with per-agent entries for `droid`, `omp`, `kimi`, `kiro`, `mistral-vibe` and `glm`) all enabled by default when the host runs (`claude`, `cursor` and `pi` opt out via `ORBYN_ENGINE_HOST_{CLAUDE,CURSOR,PI}=0` or `false`); plus `fake` for `HostDriver` tests. Covered by protocol/replay tests in `test/` and CI E2E (`web/e2e/real/engine-host.spec.ts` in `ci.yml`). Not part of the Rust workspace or the web lint scope; it has its own `package.json`.
+Status: active sidecar with 6 engine families — `cursor`, `pi`, `opencode`, `muse`, `codex` and `acp` (with per-agent entries for `droid`, `omp`, `kimi`, `kiro`, `mistral-vibe` and `glm`) all enabled by default when the host runs (`cursor` and `pi` opt out via `ORBYN_ENGINE_HOST_{CURSOR,PI}=0` or `false`); plus `fake` for `HostDriver` tests. Covered by protocol/replay tests in `test/` and CI E2E (`web/e2e/real/engine-host.spec.ts` in `ci.yml`). Not part of the Rust workspace or the web lint scope; it has its own `package.json`.
 
 ```bash
 cd engine-host && npm test
@@ -19,7 +19,7 @@ Layout: `src/main.mjs` (CLI entrypoint and family registration), `src/host.mjs` 
 ## Adding a family
 
 A family is one file in `src/families/` that exports `{ name, sdk: {name, version}, capabilities, create(ctx) }`
-(see `fake.mjs` for the smallest, `opencode.mjs` and `muse.mjs` for a served process, `claude.mjs` for an in-process SDK).
+(see `fake.mjs` for the smallest, `opencode.mjs` and `muse.mjs` for a served process, `cursor.mjs` for an in-process SDK).
 
 1. `create(ctx)` gets `ctx.send(frame)` (write any host frame) and `ctx.log(event)` (a `log` frame, never put prompt text or
    tokens in it). It returns `{ handle(request), close() }`; `handle` returns the response `result` or throws.
@@ -34,11 +34,11 @@ A family is one file in `src/families/` that exports `{ name, sdk: {name, versio
 5. Apply `open.confinement` (argv prefix, env allowlist) to every process the family starts; a family that cannot must
    fail `open` with `kind: "unsupported"`. Log env keys you add before the engine starts.
 6. Register the family in `src/main.mjs` (behind an env flag if a licence or terms gate applies; never bundle an SDK
-   that is not MIT or approved: mark it `external` in `scripts/build-sea.mjs`). The Claude and Cursor SDK gates were lifted
-   on 2026-11-22 for Orbyn Engineering under its public source-available [PolyForm Strict License 1.0.0](../LICENSE) (personal, non-commercial use); both are used as dependencies only
-   and ship with the notices their licences ask for. Both are exact-pinned dependencies in `package.json` (`@anthropic-ai/claude-agent-sdk` 0.3.321, `@cursor/sdk` 1.4.2) with their licence texts in `THIRD_PARTY_NOTICES.md`; neither is bundled into the single executable: both ship as a `node_modules` folder beside it (see Single executable below).
+   that is not MIT or approved: mark it `external` in `scripts/build-sea.mjs`). The Cursor SDK gate was lifted
+   on 2026-11-22 for Orbyn Engineering under its public source-available [PolyForm Strict License 1.0.0](../LICENSE) (personal, non-commercial use); it is used as a dependency only
+   and ships with the notices its licence asks for. It is an exact-pinned dependency in `package.json` (`@cursor/sdk` 1.5.5) with its licence text in `THIRD_PARTY_NOTICES.md`; it is not bundled into the single executable: it ships as a `node_modules` folder beside it (see Single executable below).
 7. Test by replaying recorded transcripts: copy them unmodified into `test/fixtures/<family>/` with their licence notice in
-   `test/fixtures/NOTICE`, drive the family through `runHost` with in-process streams (see `claude.test.mjs`, `replay.mjs`),
+   `test/fixtures/NOTICE`, drive the family through `runHost` with in-process streams (see `cursorParity.test.mjs`, `replayCursor.mjs`),
    and write each test so it fails before the code. State in the PR what has not run against the real engine.
 
 ## Single executable (SEA)
@@ -56,53 +56,27 @@ Checked: `scripts/prepare-bundle.mjs` stages the SEA on macOS arm64 (and Windows
 
 ### SDK folder
 
-The two SDKs cannot live in the single file (native files, webpack chunks), so `npm run prepare:sdks`
-(`scripts/prepare-sdks.mjs`) builds `dist/sdk/`: a production `node_modules` with only `@anthropic-ai/claude-agent-sdk`,
-`@cursor/sdk` and what they need at run time, at the versions `package-lock.json` records (a trimmed lockfile, `npm ci --omit=dev
---ignore-scripts`, so no install script runs), plus `THIRD_PARTY_NOTICES.md`. Anthropic's `@anthropic-ai/claude-agent-sdk-<platform>`
-packages (the `claude` binary) are left out, because the host runs the person's own `claude`; the Cursor SDK's package for the build
+The Cursor SDK cannot live in the single file (native files, webpack chunks), so `npm run prepare:sdks`
+(`scripts/prepare-sdks.mjs`) builds `dist/sdk/`: a production `node_modules` with only `@cursor/sdk` and what it
+needs at run time, at the versions `package-lock.json` records (a trimmed lockfile, `npm ci --omit=dev
+--ignore-scripts`, so no install script runs), plus `THIRD_PARTY_NOTICES.md`. The Cursor SDK's package for the build
 platform is in. `scripts/prepare-bundle.mjs` copies it to `build/sdk`, which `tauri.conf.json` ships as `Contents/Resources/sdk`
 on macOS arm64 and beside the app exe on Windows x64, as `scripts/host-plan.mjs` decides; other targets get an empty folder.
 
-`src/sdkLocation.mjs` picks where the host imports an SDK from: `ORBYN_CLAUDE_SDK_MODULE` / `ORBYN_CURSOR_SDK_MODULE` first, then
+`src/sdkLocation.mjs` picks where the host imports the SDK from: `ORBYN_CURSOR_SDK_MODULE` first, then
 `<dir of the executable>/sdk/node_modules/<pkg>`, then `<dir>/../Resources/sdk/node_modules/<pkg>`, else the bare package name
 (development; note that a built executable also resolves it from the `node_modules` it was built next to). The entry is read from the
 package's `exports`/`main` and imported by file URL. `scripts/sign-adhoc-macos.sh` signs the Mach-O files in `Resources/sdk` with no
-entitlements and `scripts/check-macos-entitlements.sh` walks them. Checked: the SEA built on macOS arm64 loads the Cursor SDK and the
-Claude SDK from a `sdk/` folder beside it and from `../Resources/sdk` in a `Contents/MacOS` layout, and reports the plain message with
+entitlements and `scripts/check-macos-entitlements.sh` walks them. Checked: the SEA built on macOS arm64 loads the Cursor SDK from a
+`sdk/` folder beside it and from `../Resources/sdk` in a `Contents/MacOS` layout, and reports the plain message with
 neither. Not checked: a real `tauri build` bundle, a real SDK turn, a Developer ID signed bundle (Tauri does not sign `Resources` files
 itself, so a `--release` check would flag them), other platforms.
 
-## Claude family
+## Claude
 
-`src/families/claude.mjs` runs `query()` from `@anthropic-ai/claude-agent-sdk` over the person's own
-`claude` (`options.claudePath`). The host enables the family by default; set `ORBYN_ENGINE_HOST_CLAUDE=0` or `false` to opt out (`1` and empty stay enabled).
-The person's `claude_engine_path` setting (`sdk`, the default, or `cli`) is read at the start of each run; `cli` runs through the Rust CLI driver and
-the host is not touched. Nothing falls back on its own. Both paths resume the same transcript files.
-The SDK is **not bundled into the executable** (esbuild `external`); it is an exact-pinned dependency. In development it loads from
-`node_modules`; in the app it loads from the `sdk` folder beside the host or `../Resources/sdk` in the macOS app bundle (see SDK folder above); with neither, the family fails with a plain message.
-
-Done and tested against replayed transcripts (T3 Code, MIT, `test/fixtures/NOTICE`): multi-turn session on
-one query, permission frames with once-only allow and deny, cancel through `interrupt()`, session and turn
-ids, background task frames, a run held open by a background agent or workflow, confinement through
-`spawnClaudeCodeProcess` (argv prefix and env allowlist).
-
-Not done, so Planned: the leftover-turn echo rule on a real run, `AskUserQuestion` against the real SDK, and `rollback`, `readHistory` and `readSubagent` against the real SDK or a real `claude` (only a basic turn-end check ran against real `claude` below).
-
-`AskUserQuestion` is a `question` frame answered with `answers`.
-
-Also done, from the SDK's own types (0.3.321), tested against a fake query: `models` (a throwaway query),
-`usage` (`getContextUsage`), `stopTask`, `background` (`backgroundTasks`).
-
-Also done, fake SDK only: `rollback` (closes the live query and resumes at the last top-level assistant message of
-the target turn), `readHistory` (`getSessionMessages`) and `readSubagent` (`getSubagentMessages`), the last two capped
-at the same 6 MiB as OpenCode's history. None of these three has run against the real SDK or a real `claude`.
-
-Run-end rules: the prompt goes in with a `uuid` (the core's `messageId` from `send`, or one the host makes; the accepted answer returns it so the core can tell the prompt's own turn from a leftover one in `command_lifecycle` frames); a `result` that arrives after a `command_lifecycle` `queued` for it but
-before `started` belongs to a leftover turn and is ignored (logged as `leftoverResult`); the first result while a
-background agent or workflow runs is held, and the follow-up turn's result ends the run. Checked against a T3
-transcript, and a real run (SDK 0.3.321, `claude` 2.1.327, haiku) showed `command_lifecycle` `queued` then `started`
-for the prompt's uuid before the result. A leftover turn has not been seen on a real run.
+Claude is not an engine host family. It runs exclusively through the Rust CLI driver
+(`crates/orbyn-core/src/agents/driver/claude`), which talks to the person's own `claude` in stream-json mode and
+keeps its own login. The host has no Claude family and ships no Claude SDK dependency.
 
 ## Cursor family
 

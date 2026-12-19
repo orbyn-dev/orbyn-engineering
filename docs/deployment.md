@@ -165,7 +165,7 @@ Desktop bundles are built manually via [`.github/workflows/release.yml`](../.git
   - Linux runs `orbynd`, `orbyn`, and Landlock/`bwrap` worker confinement, with no desktop installer in `release.yml`.
 - **Sidecars & resources (`desktop/src-tauri/tauri.conf.json`, `scripts/prepare-bundle.mjs`):**
   - `externalBin`: `binaries/orbynd`, `binaries/orbyn`, `binaries/orbyn-engine-host`
-  - `orbyn-engine-host` (Node 22 SEA) and `build/sdk` (`@anthropic-ai/claude-agent-sdk`, `@cursor/sdk`) are built only on native `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` hosts (`scripts/host-plan.mjs`); other targets stage empty placeholders and use Rust drivers.
+  - `orbyn-engine-host` (Node 22 SEA) and `build/sdk` (`@cursor/sdk`) are built only on native `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` hosts (`scripts/host-plan.mjs`); other targets stage empty placeholders and use Rust drivers.
   - Bundled `resources`: `build/ui` -> `ui`, `build/library` (pinned by `scripts/library.lock`) -> `library`, `build/sdk` -> `sdk`.
   - Release artifacts include CLI tarballs (`scripts/pack-cli.mjs`), checksums/inventory (`scripts/release-evidence.mjs`), and Syft `v1.57.2` BOM scans (`scripts/installer-scan.mjs`).
 - **Signing & updater:**

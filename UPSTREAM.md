@@ -19,7 +19,7 @@ Each keeps its own login and license.
 
 | Program | Used for |
 | --- | --- |
-| [Claude Code](https://github.com/anthropics/claude-code) CLI | The Claude driver (`stream-json`) and `engine-host` Claude family (via `@anthropic-ai/claude-agent-sdk`). |
+| [Claude Code](https://github.com/anthropics/claude-code) CLI | The Claude CLI driver (`stream-json`) only; Claude is not an engine host family. |
 | [Codex](https://github.com/openai/codex) CLI | The Codex driver and `engine-host` Codex family, through `codex app-server`. |
 | OpenCode, Muse, Pi and `kiro-cli` | Run as external CLIs through `engine-host` families (`opencode`, `muse`, `pi`, and `acp` for `kiro-cli` when enabled). |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`@google/gemini-cli`), Apache-2.0 | First-class ACP CLI (`gemini --acp`) through the ACP driver and `engine-host` ACP family (`gemini`), keeping its own Google login with no Orbyn credential storage or `GEMINI_HOME` override. |
@@ -37,7 +37,7 @@ Each keeps its own login and license.
 | [orbyn-fullstack-skills](https://github.com/orbyn-dev/orbyn-fullstack-skills) snapshot | MIT, with its `LICENSE` inside and beside the bundle | [scripts/library.lock](scripts/library.lock) |
 | Rust crates | Their own licenses | `Cargo.lock`, `desktop/src-tauri/Cargo.lock` |
 | npm packages (`web`, `desktop`) | Their own licenses; see [web/NOTICE](web/NOTICE) | `web/package-lock.json`, `desktop/package-lock.json` |
-| `engine-host` npm packages (including `@anthropic-ai/claude-agent-sdk`, `@cursor/sdk`) | Their own licenses; see [engine-host/THIRD_PARTY_NOTICES.md](engine-host/THIRD_PARTY_NOTICES.md) | `engine-host/package.json`, `engine-host/package-lock.json` |
+| `engine-host` npm packages (including `@cursor/sdk`) | Their own licenses; see [engine-host/THIRD_PARTY_NOTICES.md](engine-host/THIRD_PARTY_NOTICES.md) | `engine-host/package.json`, `engine-host/package-lock.json` |
 | [Ataraxy-Labs/sem](https://github.com/Ataraxy-Labs/sem) (`v0.30.1`, commit `036dde8e9cbeb2e9a835a87558f9ec306415a9bf`; bundled local-only semantic VCS helper binary strictly excluding `sem-cloud-client`, invoked 100% offline with `SEM_NO_NETWORK=1`, `SEM_NO_TELEMETRY=1`, `DO_NOT_TRACK=1`) | MIT OR Apache-2.0 | `UPSTREAM.md`, [web/scripts/third-party-notices.mjs](web/scripts/third-party-notices.mjs) |
 | [rokartur/rscode](https://github.com/rokartur/rscode) (pinned reference commit `1a82b327c26ce46cacb1a2ed9abfacde41ff2999`; opt-in GPUI desktop host shell beside `desktop/src-tauri`, derived from VS Code 1.150.0 and `gpui-fast`, zero GPL) | Apache-2.0 (RSCode, `gpui-fast`) and MIT (VS Code 1.150.0); see [desktop/src-gpui/NOTICE.txt](desktop/src-gpui/NOTICE.txt) | `UPSTREAM.md`, [desktop/src-gpui/NOTICE.txt](desktop/src-gpui/NOTICE.txt) |
 
