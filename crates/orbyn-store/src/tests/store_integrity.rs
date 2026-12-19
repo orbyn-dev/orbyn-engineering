@@ -160,6 +160,83 @@ fn restart_recovery_rolls_back_as_one_transaction_and_completes() {
 }
 
 #[test]
+fn restart_recovery_is_idempotent_and_leaves_settled_rows_alone() {
+    let dir = TempDir::new();
+    let path = dir.path().join("idempotent.sqlite3");
+    create_schema(&path);
+    seed_running_rows(&path);
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO crew_counterexample_runs (id, project_id, scenario_id, scenario_version, record, created_at)
+                   VALUES ('r-done', 'p1', 's1', 1, '{"status":"passed","updatedAt":"before"}', 'now');
+               INSERT INTO crew_counterexample_comparisons (id, project_id, record, created_at)
+                   VALUES ('c-done', 'p1', '{"state":"awaitingDecision","updatedAt":"before"}', 'now');"#,
+        )
+        .unwrap();
+    }
+    let first = Store::open(&path, "first").unwrap();
+    let (run, settled_run, comparison, settled_comparison) = {
+        let conn = first.reader();
+        (
+            record_json(
+                &conn,
+                "SELECT record FROM crew_counterexample_runs WHERE id = 'r1'",
+            ),
+            record_json(
+                &conn,
+                "SELECT record FROM crew_counterexample_runs WHERE id = 'r-done'",
+            ),
+            record_json(
+                &conn,
+                "SELECT record FROM crew_counterexample_comparisons WHERE id = 'c1'",
+            ),
+            record_json(
+                &conn,
+                "SELECT record FROM crew_counterexample_comparisons WHERE id = 'c-done'",
+            ),
+        )
+    };
+    drop(first);
+    let second = Store::open(&path, "second").unwrap();
+    let conn = second.reader();
+    assert_eq!(
+        record_json(
+            &conn,
+            "SELECT record FROM crew_counterexample_runs WHERE id = 'r1'"
+        ),
+        run,
+        "a second store open does not rewrite a recovered run"
+    );
+    assert_eq!(
+        record_json(
+            &conn,
+            "SELECT record FROM crew_counterexample_comparisons WHERE id = 'c1'"
+        ),
+        comparison,
+        "a second store open does not rewrite a recovered comparison"
+    );
+    assert_eq!(
+        record_json(
+            &conn,
+            "SELECT record FROM crew_counterexample_runs WHERE id = 'r-done'"
+        ),
+        settled_run,
+        "a terminal run is left alone"
+    );
+    assert_eq!(settled_run["status"], "passed");
+    assert_eq!(
+        record_json(
+            &conn,
+            "SELECT record FROM crew_counterexample_comparisons WHERE id = 'c-done'"
+        ),
+        settled_comparison,
+        "an open comparison question is left alone"
+    );
+    assert_eq!(settled_comparison["state"], "awaitingDecision");
+}
+
+#[test]
 fn startup_recovery_and_checkpoint_listing_use_their_indexes() {
     let dir = TempDir::new();
     let path = dir.path().join("plans.sqlite3");
