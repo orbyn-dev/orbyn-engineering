@@ -192,7 +192,7 @@ it("renders canonical 16px ProviderLogo marks in the Providers table for every b
     ["ollama", "Ollama", "ollama"],
     ["aider", "Aider", "aider"],
     ["kimi", "Kimi", "kimi"],
-    ["deepseek", "DeepSeek", "deepseek"],
+    ["deepseek", "DeepSeek Harness", "deepseek"],
     ["mystery-acp", "Mystery ACP", "custom"],
   ];
   render(
@@ -213,24 +213,24 @@ it("renders canonical 16px ProviderLogo marks in the Providers table for every b
     expect(logo).toHaveAttribute("width", "16");
     expect(logo).toHaveAttribute("height", "16");
   }
-  const deepseekRow = within(table).getByText("DeepSeek", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+  const deepseekRow = within(table).getByText("DeepSeek Harness", { selector: ".name" }).closest("[role=row]") as HTMLElement;
   expect(within(deepseekRow).getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
 });
 
 afterEach(() => { setEngineHostApi(null); });
 
-it("shows DeepSeek Preview pill, install hint when uninstalled, and KeyStorageRow for DEEPSEEK_API_KEY", async () => {
+it("shows DeepSeek Harness Preview pill, install hint when uninstalled, and KeyStorageRow for DEEPSEEK_API_KEY", async () => {
   setEngineHostApi(createEngineHostMock({
-    storage: [{ engine_id: "deepseek", name: "DeepSeek", choice: "not_asked" }],
+    storage: [{ engine_id: "deepseek", name: "DeepSeek Harness", choice: "not_asked" }],
   }));
   const uninstalledDeepSeek: EngineStatus = {
-    ...stubEngine("deepseek", "DeepSeek"),
+    ...stubEngine("deepseek", "DeepSeek Harness"),
     tier: "acp",
     installed: false,
     path: null,
     version: null,
     auth: "logged_out",
-    install_command: "npm i -g @deepseek-ai/dsh",
+    install_command: "npm install -g --ignore-scripts @deepseek-ai/dsh",
   };
   const emptyStore = { raw: [], instances: [], disabled: false, error: null, conflict: false, reload: () => undefined, save: async () => null };
   const { unmount } = render(
@@ -242,9 +242,9 @@ it("shows DeepSeek Preview pill, install hint when uninstalled, and KeyStorageRo
     />,
   );
   const table = await screen.findByRole("table", { name: "Providers" });
-  const row = within(table).getByText("DeepSeek", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+  const row = within(table).getByText("DeepSeek Harness", { selector: ".name" }).closest("[role=row]") as HTMLElement;
   expect(within(row).getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
-  expect(within(row).getByText("npm i -g @deepseek-ai/dsh")).toBeVisible();
+  expect(within(row).getByText("npm install -g --ignore-scripts @deepseek-ai/dsh")).toBeVisible();
   unmount();
 
   render(
@@ -255,11 +255,11 @@ it("shows DeepSeek Preview pill, install hint when uninstalled, and KeyStorageRo
       onEdit={() => undefined}
     />,
   );
-  expect(screen.getByRole("heading", { name: "DeepSeek" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "DeepSeek Harness" })).toBeVisible();
   expect(screen.getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
   expect(screen.queryByText(/zero keys stored in Orbyn/i)).toBeNull();
   expect(screen.getByText("Not connected · API key required")).toBeVisible();
-  expect(screen.getByText("npm i -g @deepseek-ai/dsh")).toBeVisible();
+  expect(screen.getByText("npm install -g --ignore-scripts @deepseek-ai/dsh")).toBeVisible();
   expect(screen.getByRole("button", { name: "Copy install command" })).toBeVisible();
   expect(await screen.findByText("API key", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("DEEPSEEK_API_KEY")).toBeVisible();
@@ -287,7 +287,7 @@ it("does not show @deepseek-ai/dsh install hint or zero-key DSH_PERMISSION_MODE 
   );
   const table = await screen.findByRole("table", { name: "Providers" });
   const row = within(table).getByText("DeepSeek via Ollama", { selector: ".name" }).closest("[role=row]") as HTMLElement;
-  expect(within(row).queryByText("npm i -g @deepseek-ai/dsh")).toBeNull();
+  expect(within(row).queryByText("npm install -g --ignore-scripts @deepseek-ai/dsh")).toBeNull();
   unmount();
 
   render(
@@ -299,5 +299,5 @@ it("does not show @deepseek-ai/dsh install hint or zero-key DSH_PERMISSION_MODE 
     />,
   );
   expect(screen.queryByText("DSH_PERMISSION_MODE")).toBeNull();
-  expect(screen.queryByText("npm i -g @deepseek-ai/dsh")).toBeNull();
+  expect(screen.queryByText("npm install -g --ignore-scripts @deepseek-ai/dsh")).toBeNull();
 });

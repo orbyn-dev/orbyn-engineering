@@ -18,7 +18,7 @@ import { isClaudeEngine, useClaudeEnginePath } from "../../product/engines/claud
  * The host row for an engine, or null while the service reports none.
  *
  * Host rows are keyed by host family (`claude`, `codex`, `cursor`, `opencode`, `muse`, `acp`, `pi`).
- * Individual ACP engines (including bundled `deepseek`) intentionally stay `null` here rather than
+ * Individual ACP engines (including `deepseek`) intentionally stay `null` here rather than
  * aliasing onto the shared `"acp"` pool row, because `HostRow.last_error_kind` is pool-wide and
  * mapping it onto one engine would misattribute another ACP engine's auth/run failure.
  */

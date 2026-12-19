@@ -238,4 +238,5 @@ export const INSTALLABLE_PROVIDERS: Record<string, { name: string; tier: EngineS
   fx: { name: "FX", tier: "acp", command: "curl -fsSL https://fx.sh/setup.sh | bash" },
   cursor: { name: "Cursor", tier: "acp", command: "curl -fsSL https://cursor.com/install | bash" },
   gemini: { name: "Gemini CLI", tier: "acp", command: "npm install -g --ignore-scripts @google/gemini-cli" },
+  deepseek: { name: "DeepSeek Harness", tier: "acp", command: "npm install -g --ignore-scripts @deepseek-ai/dsh" },
 };
