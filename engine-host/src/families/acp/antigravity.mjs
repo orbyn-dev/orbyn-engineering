@@ -449,7 +449,7 @@ export async function waitForProfileMcpServers(profileDirectory, logFile, { fetc
     } catch { return; }
     const remaining = deadline - Date.now();
     if (remaining <= 0) return;
-    await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalMs, remaining)).unref?.());
+    await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalMs, remaining)));
   }
 }
 
