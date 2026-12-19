@@ -1,9 +1,13 @@
 //! The engine host's state as the wire contract the UI reads (`GET /api/engine-host`).
 
+use std::time::Duration;
+
+use futures_util::{Stream, stream};
 use orbyn_contracts::{
     EngineHostCrash, EngineHostErrorKind, EngineHostNotUsed, EngineHostRestart, EngineHostRunError,
     EngineHostSdk, EngineHostState, EngineHostStatus, EngineHostThread, EngineHostThreadState,
 };
+use tokio::sync::watch;
 
 use super::EngineManager;
 use crate::agents::driver::host::{
@@ -132,6 +136,40 @@ impl EngineManager {
         }
     }
 
+    /// Each family's host status now, then a fresh list whenever one differs from the last sent. While a
+    /// host waits to restart the list is read again each second so `restart.next_try_seconds` stays current;
+    /// no other timer runs. The stream never ends.
+    pub fn host_status_stream(&self) -> impl Stream<Item = Vec<EngineHostStatus>> + use<> {
+        let host = self.host.clone();
+        let changes = host
+            .as_ref()
+            .map(|hub| hub.status_changes())
+            .unwrap_or_default();
+        stream::unfold(
+            (host, changes, true, None::<Vec<EngineHostStatus>>),
+            |(host, mut changes, first, last)| async move {
+                loop {
+                    let statuses: Vec<EngineHostStatus> = match &host {
+                        Some(hub) => hub.statuses().await.iter().map(contract).collect(),
+                        None => Vec::new(),
+                    };
+                    if first || last.as_ref() != Some(&statuses) {
+                        let next = statuses.clone();
+                        return Some((statuses, (host, changes, false, Some(next))));
+                    }
+                    let ticking = statuses.iter().any(|entry| {
+                        entry.state == EngineHostState::Restarting
+                            && entry
+                                .restart
+                                .as_ref()
+                                .is_some_and(|restart| restart.next_try_seconds.is_some())
+                    });
+                    wait_status_change(&mut changes, ticking).await;
+                }
+            },
+        )
+    }
+
     /// Hands the host the core that owns the person's keys, so a spawn asks it for the engine's key.
     pub fn bind_host_core(&self, core: &std::sync::Arc<crate::app::Core>) {
         if let Some(hub) = &self.host {
@@ -204,6 +242,32 @@ impl EngineManager {
             Some(hub) => hub.stop_background_task(thread_id, task_id).await,
             None => false,
         }
+    }
+}
+
+/// Waits for any pool's status watch to move, or for the next second while a restart countdown runs.
+async fn wait_status_change(changes: &mut [watch::Receiver<HostState>], ticking: bool) {
+    let changed = async {
+        if changes.is_empty() {
+            std::future::pending::<()>().await;
+        } else {
+            let waits: Vec<_> = changes
+                .iter_mut()
+                .map(|rx| Box::pin(rx.changed()))
+                .collect();
+            let _ = futures_util::future::select_all(waits).await;
+            for rx in changes.iter_mut() {
+                let _ = rx.borrow_and_update();
+            }
+        }
+    };
+    if ticking {
+        tokio::select! {
+            () = changed => {}
+            () = tokio::time::sleep(Duration::from_secs(1)) => {}
+        }
+    } else {
+        changed.await;
     }
 }
 

@@ -451,6 +451,17 @@ impl HostHub {
         statuses
     }
 
+    /// One receiver per family pool that wakes whenever that pool's status may have changed.
+    pub fn status_changes(&self) -> Vec<tokio::sync::watch::Receiver<HostState>> {
+        self.slots
+            .iter()
+            .filter_map(|slot| match slot {
+                Slot::Pool(pool) => Some(pool.subscribe()),
+                Slot::NotUsed(..) => None,
+            })
+            .collect()
+    }
+
     /// The person asked again after a family gave up.
     pub async fn retry(&self, family: &str) {
         for slot in &self.slots {

@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use super::engines::redacted;
 use super::explorer::{explorer_lease, watch_pairs};
 use super::stream::{engine_update_stream, environment_stream, follower, shell_stream};
 use super::usage::scan_progress_stream;
@@ -54,6 +55,7 @@ enum Topic {
     ShellAuxiliary,
     EngineUpdates,
     UsageScan,
+    EngineHost,
     Thread(String),
     CrewChannel(String),
     Explorer(String),
@@ -74,6 +76,7 @@ impl Topic {
             "shell-auxiliary" => Ok(Self::ShellAuxiliary),
             "engine-updates" => Ok(Self::EngineUpdates),
             "usage-scan" => Ok(Self::UsageScan),
+            "engine-host" => Ok(Self::EngineHost),
             _ => match raw.split_once(':') {
                 Some(("thread", id)) if !id.is_empty() && id.len() <= 128 => {
                     Ok(Self::Thread(id.to_owned()))
@@ -382,6 +385,25 @@ async fn start(
                 }
             }
         }),
+        Topic::EngineHost => {
+            let core = Arc::clone(&core);
+            tokio::spawn(async move {
+                let fresh = core.engines.host_status_stream();
+                let mut statuses = Box::pin(fresh.map(move |list| {
+                    list.into_iter()
+                        .map(|status| redacted(&core, status))
+                        .collect::<Vec<_>>()
+                }));
+                while let Some(next) = statuses.next().await {
+                    let Some(out) = event(&key, None, &next) else {
+                        continue;
+                    };
+                    if !put(&hub, &id, &tx, out).await {
+                        return;
+                    }
+                }
+            })
+        }
         Topic::Explorer(pairs) => {
             let (ready, watches) = explorer_lease(&core, &pairs).await?;
             tokio::spawn(async move {

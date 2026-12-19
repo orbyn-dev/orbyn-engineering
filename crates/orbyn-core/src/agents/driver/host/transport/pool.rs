@@ -1,8 +1,5 @@
-//! One pool per family (per instance where an SDK needs it): the host process every run of
-//! that family shares, its state, and the restart policy. The pool starts the host on the
-//! first run, restarts it after a crash with backoff, and gives up after repeated failures
-//! until the person asks again. The idle timeout lives in the connection; the pool only
-//! notices that it ended.
+//! One pool per family: the host every run shares, its state and restart policy. It starts on the
+//! first run, restarts with backoff after a crash, and gives up after repeated failures until asked.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -18,9 +15,8 @@ use super::process::{ConnectError, HostSpec, Transport, handshake};
 use super::state::{CrashInfo, HostState, Ledger, Restart, Timings};
 use crate::credentials::SpawnSecret;
 
-/// Hands out the engine's key for one spawn, when the person opted in. It is called for
-/// every start, because a restart needs it again; the value goes into the child's
-/// environment and nowhere else.
+/// Hands out the engine's key for one spawn, when the person opted in; it goes into the
+/// child's environment and nowhere else.
 pub type SecretSource = Arc<dyn Fn() -> Option<SpawnSecret> + Send + Sync>;
 
 /// No host can serve the run, with a sentence for the person.
@@ -255,16 +251,19 @@ impl Pool {
     /// A Rust driver now wraps this pool, so a run has a fallback that is not the host.
     pub fn mark_wrapped(&self) {
         self.wraps_driver.store(true, Ordering::Relaxed);
+        self.state.send_modify(|_| {}); // wake the status stream
     }
 
     /// The host answered that this build carries no SDK for the family.
     pub fn note_sdk_missing(&self) {
         self.sdk_missing.store(true, Ordering::Relaxed);
+        self.state.send_modify(|_| {}); // wake the status stream
     }
 
     /// A run got past the host's SDK load, so this build does carry the SDK.
     pub fn note_sdk_present(&self) {
         self.sdk_missing.store(false, Ordering::Relaxed);
+        self.state.send_modify(|_| {}); // wake the status stream
     }
 
     pub(in crate::agents::driver::host) fn is_sdk_missing(&self) -> bool {
@@ -278,6 +277,7 @@ impl Pool {
             .last_error
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = error;
+        self.state.send_modify(|_| {}); // wake the status stream
     }
 
     /// Records the session a run opened, so a catalog read can name it.

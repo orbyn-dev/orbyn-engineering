@@ -14,9 +14,9 @@ use orbyn_contracts::{
     CustomEngine, EngineFeedbackRequest, EngineHostControl, EngineHostStatus, InstallAcpAgent,
     ModelFavoritesRequest,
 };
-use orbyn_core::CoreError;
 use orbyn_core::agents::driver::host::{ControlError, Refusal};
 use orbyn_core::agents::engines::host_status::HostControlFailure;
+use orbyn_core::{Core, CoreError};
 use serde::{Deserialize, Serialize};
 
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState, LOCAL_USER, to_the_end};
@@ -400,16 +400,15 @@ async fn engine_host(State(state): State<AppState>) -> impl IntoResponse {
     Json(
         statuses
             .into_iter()
-            .map(|status| redacted(&state, status))
+            .map(|status| redacted(&state.core, status))
             .collect::<Vec<_>>(),
     )
 }
 
 /// Every host-derived string of a status, through the same redaction the engine key routes use, so a key
 /// the host printed into its last words or a message never leaves.
-pub(super) fn redacted(state: &AppState, mut status: EngineHostStatus) -> EngineHostStatus {
+pub(super) fn redacted(core: &Core, mut status: EngineHostStatus) -> EngineHostStatus {
     use super::engine_credentials::redact_message;
-    let core = &state.core;
     status.detail = status.detail.map(|text| redact_message(core, &text));
     if let Some(crash) = status.last_crash.as_mut() {
         crash.message = redact_message(core, &crash.message);
@@ -475,7 +474,7 @@ async fn stop_engine_host(
         .host_control(&family, false, control.stop_background, LOCAL_USER)
         .await
         .map_err(host_refusal)?;
-    Ok(Json(redacted(&state, status)))
+    Ok(Json(redacted(&state.core, status)))
 }
 
 /// The person restarts a family's engine host: the same stop, then a fresh start, with every crash and
@@ -491,7 +490,7 @@ async fn restart_engine_host(
         .host_control(&family, true, control.stop_background, LOCAL_USER)
         .await
         .map_err(host_refusal)?;
-    Ok(Json(redacted(&state, status)))
+    Ok(Json(redacted(&state.core, status)))
 }
 
 /// The grouped Providers list, with the labels the crew router's filters give the same engines.

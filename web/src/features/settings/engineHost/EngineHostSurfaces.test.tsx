@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { withoutSharedStream } from "../../../api/streamHub";
 import { createEngineHostMock, hostFixtures } from "../../../../mock/engineHost";
 import { CauseChain } from "./HostParts";
 import { EngineHostBanner, EngineHostCard } from "./HostCard";
@@ -8,6 +9,7 @@ import { EngineHostGroup } from "./HostGroup";
 import { setEngineHostApi, type HostRow } from "../../enginehost";
 
 afterEach(() => { setEngineHostApi(null); vi.unstubAllGlobals(); });
+beforeEach(() => { withoutSharedStream(); });
 const rowOf = (name: string) => screen.getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
 
 it("draws nothing, and no error, while the service answers 404 for the engine host", async () => {

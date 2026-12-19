@@ -150,6 +150,11 @@ export interface EngineHostApi {
   /** False when the service has no stop or restart route: the screens then draw no button for them. Absent means true (the real client and the mock). */
   writable?: boolean;
   hosts(signal?: AbortSignal): Promise<HostRow[] | null>;
+  /**
+   * Follow the service's pushed host list (`engine-host` topic): the same rows as `hosts`, first now and on each change.
+   * `onStatus` says whether the topic is live; absent when the service or a mock has no push, so callers keep polling.
+   */
+  followHosts?(onRows: (rows: HostRow[]) => void, onStatus: (live: boolean) => void): () => void;
   crashes(signal?: AbortSignal): Promise<HostCrash[]>;
   /** The engines that may keep an API key in the keychain, or `null` when the service has none to offer. */
   storage(signal?: AbortSignal): Promise<KeyStorage[] | null>;

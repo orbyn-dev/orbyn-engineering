@@ -472,6 +472,7 @@ bookkeeping and its own checks. No entry carries an environment, arguments, a ke
   untrue today, and a build with no host has no entry to attach `not_installed` to.
 
 The web client reads this route with the generated types (`web/src/features/enginehost/hostStatus.ts`; a 404 means nothing is reported) and turns each entry into the `HostRow` the Settings screens draw (`contract.ts`). Slice 3's fields are mapped from the service. `running_threads` and `failed_threads` are still mock-only guesses; the screens draw a field only when the service sends it.
+The `engine-host` topic of `GET /api/stream` pushes the same redacted list: the current list first, then each time the list differs from the last frame on a host state change, a pool's SDK flags or its last run error (`seq` is null); an opened or ended run's thread list rides the next such frame. While a host waits to restart the list is read again each second so `restart.next_try_seconds` counts down in the pushed frames; an unchanged value sends no frame and no timer runs in any other state. `useEngineHosts` follows it and keeps polling `GET /api/engine-host` every 1.5 s only while the topic is not live (an older service, a refused topic, a dropped stream, or a mock) and a host is starting, crashed or restarting, with the same visibility pause.
 
 ## Crash and recovery
 

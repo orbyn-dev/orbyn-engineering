@@ -3969,7 +3969,7 @@ and subscribes topics with plain POSTs. The old routes stay.
   explorer pairs, and the same for `vcs-branch:`, which also answers 400 for a folder outside Git); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
   `GET /api/stream/connections` returns `{"open": n}`, so a test can assert one connection per window.
 - Topics: `environment`, `shell`, `shell-auxiliary`, `engine-updates`, `thread:{id}`, `crew-channel:{thread_id}`,
-  `usage-scan`, `explorer:{json [[project, worktree], ...]}` (the worktree filter belongs to that subscription) and
+  `usage-scan`, `engine-host`, `explorer:{json [[project, worktree], ...]}` (the worktree filter belongs to that subscription) and
   `vcs-branch:{json [[project, worktree], ...]}` (the branch status stream, below). `crew-channel:` sends, first and on each
   change, `{kind: "snapshot"|"update", event}` with the same `ThreadChannelEvent` the separate
   `GET /api/crew/threads/{id}/channel/stream` sends; a lagging broadcast receiver re-reads the snapshot instead of dropping the
@@ -3992,6 +3992,7 @@ and subscribes topics with plain POSTs. The old routes stay.
 - `usage-scan` sends `UsageScanProgress` (the `GET /api/usage/scan` answer) first and again whenever `running` or any
   engine's `files_done`/`files_total` differs from the last frame; `seq` is null. Core bumps a watch when a scan starts or
   ends and on each counted file, so no timer polls for it and a settled scan is sent once.
+- `engine-host` sends the `GET /api/engine-host` answer (the redacted `EngineHostStatus` list, one per family, empty when the service uses no host) first and again whenever the list differs from the last frame on a host state change, an SDK flag or a last run error; `seq` is null. While a host waits to restart the list is read again once a second so `restart.next_try_seconds` stays current, and a value equal to the last frame sends nothing; no timer runs in any other state (an opened or ended run's thread list rides the next such frame). The web follows the topic and polls `GET /api/engine-host` every 1.5 s only while the topic is not live (an older service, a refused topic, a dropped stream, or a mock) and a host is starting, crashed or restarting, pausing while the page is hidden.
 - A stream belongs to the credential that opened it; another credential, or an id that ended or never was, is 410 `gone` (so a client can tell it from an unknown thread, 404 `not_found`).
   Limits: 64 topics per stream (400), 16 open streams per credential (429 `rate_limited`), a queue of 1,024 frames. A client
   that takes no frame for 30 seconds with the queue full has its whole stream closed, which ends every topic task and releases
