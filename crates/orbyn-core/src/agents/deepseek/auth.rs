@@ -3,8 +3,6 @@
 //! Used by `AcpDriver::probe()` for external `dsh` runs, and shared with
 //! `compaction` for resolving external `DSH_HOME` session logs.
 
-#![allow(dead_code)]
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 

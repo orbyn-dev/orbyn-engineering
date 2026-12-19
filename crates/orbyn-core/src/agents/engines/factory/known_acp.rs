@@ -5,10 +5,9 @@ use std::{collections::HashSet, sync::Arc};
 use orbyn_contracts::{CustomEngine, ProviderInstance};
 
 use super::custom::build_driver;
-use super::{DriverFactory, DriverFactoryBuilder, DriverFactoryContext, EngineConfig};
-use crate::agents::deepseek::runtime::{self as ds, Bundled};
+use super::{DriverFactory, DriverFactoryBuilder, DriverFactoryContext};
 use crate::agents::driver::{EngineDriver, InstanceEnv, acp::AcpDriver};
-use crate::agents::engines::known::{KNOWN_ENGINES, KnownEngine, is_bundled};
+use crate::agents::engines::known::{KNOWN_ENGINES, KnownEngine};
 use crate::agents::providers::instance_store::declared_endpoint;
 use crate::error::{CoreError, Result};
 
@@ -26,12 +25,6 @@ const KNOWN_IDS: [&str; 20] = [
 pub struct KnownAcpDriverFactory {
     id: &'static str,
     known: &'static KnownEngine,
-}
-
-pub(super) fn deepseek_bundled(cfg: &EngineConfig) -> Bundled {
-    let data = cfg.cache_dir.as_deref().and_then(std::path::Path::parent);
-    let problem = "This Orbyn build does not include the DeepSeek runtime. Install a release build of Orbyn to use DeepSeek.".into();
-    ds::resolve(cfg.deepseek_runtime.as_deref(), data).unwrap_or(Bundled::Unavailable { problem })
 }
 
 fn is_available(ctx: &DriverFactoryContext<'_>, known: &KnownEngine) -> bool {
@@ -64,8 +57,8 @@ impl DriverFactory for KnownAcpDriverFactory {
         let kid = self.known.id;
         let ids = ctx.config.known_engine_ids.as_ref();
         let ok = ids.is_none_or(|l| l.iter().any(|id| id == kid)) && is_available(ctx, self.known);
-        let unshadowed = is_bundled(kid) || !custom_ids.contains(kid);
-        ok && unshadowed && (is_installed(self.known) || (kid != "deepseek" && overridden))
+        let unshadowed = !custom_ids.contains(kid);
+        ok && unshadowed && (is_installed(self.known) || overridden)
     }
     fn build_base(
         &self,
@@ -75,8 +68,7 @@ impl DriverFactory for KnownAcpDriverFactory {
         if !is_available(ctx, self.known) {
             return Ok(None);
         }
-        let p = prog.filter(|_| self.known.id != "deepseek");
-        let eng = p.map_or_else(|| self.known.as_custom(), |p| self.known.as_custom_for(p));
+        let eng = prog.map_or_else(|| self.known.as_custom(), |p| self.known.as_custom_for(p));
         build_driver(ctx, eng, self.known.id, prog, InstanceEnv::default()).map(Some)
     }
     fn build_instance(
@@ -88,12 +80,6 @@ impl DriverFactory for KnownAcpDriverFactory {
     ) -> Result<Option<Arc<dyn EngineDriver>>> {
         if !is_available(ctx, self.known) {
             return Ok(None);
-        }
-        if self.known.id == "deepseek" {
-            let mut e = inst_engine(self.known, inst, None);
-            e.args.clear();
-            e.name = inst.name.clone().unwrap_or_else(|| inst.id.clone());
-            return build_driver(ctx, e, "deepseek", None, InstanceEnv::default()).map(Some);
         }
         if self.known.id == "opencode" && declared_endpoint(inst).is_some() {
             let Some(hub) = ctx.host.filter(|h| h.runs_on_host("opencode")) else {
@@ -120,4 +106,123 @@ pub(super) fn register(builder: &mut DriverFactoryBuilder) -> Result<()> {
         builder.register(Arc::new(KnownAcpDriverFactory { id, known }))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use orbyn_contracts::AuthState;
+
+    use super::*;
+    use crate::agents::engines::EngineConfig;
+    use crate::agents::engines::known::known_engine;
+    use crate::credentials::{Credentials, DEV_SERVICE, MemoryBackend};
+    use crate::host::terminal::TerminalManager;
+    use crate::store::Store;
+    use crate::testing::TempDir;
+
+    #[tokio::test]
+    async fn known_acp_deepseek_instance_passes_env_and_bound_secrets() {
+        let dir = TempDir::new();
+        let capture = dir.path().join("env.capture");
+        let program = dir
+            .path()
+            .join(if cfg!(windows) { "dsh.exe" } else { "dsh" });
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(
+                &program,
+                format!(
+                    "#!/bin/sh\nprintf '%s|%s|%s|%s' \"$DEEPSEEK_API_KEY\" \"$PLAIN_SETTING\" \"$DSH_TELEMETRY_DISABLED\" \"$DSH_PERMISSION_MODE\" > '{}'\nexit 0\n",
+                    capture.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        #[cfg(not(unix))]
+        {
+            // Windows test builds do not spawn the shell script; probe still checks credentials.
+            std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        }
+        let store = Arc::new(Store::open(&dir.path().join("s.sqlite3"), "test").unwrap());
+        let cfg = EngineConfig {
+            cache_dir: Some(dir.path().join("data").join("model-cache")),
+            ..Default::default()
+        };
+        let terms = Arc::new(TerminalManager::default());
+        let http = reqwest::Client::new();
+        let ctx = DriverFactoryContext {
+            config: &cfg,
+            host: None,
+            terminals: &terms,
+            http: &http,
+            store: &store,
+            credentials: Credentials::new(Arc::new(MemoryBackend::default()), DEV_SERVICE),
+        };
+        let factory = KnownAcpDriverFactory {
+            id: "orbyn.engine.deepseek",
+            known: known_engine("deepseek").unwrap(),
+        };
+        let inst = ProviderInstance {
+            id: "deepseek:work".into(),
+            name: Some("DeepSeek Work".into()),
+            driver: "deepseek".into(),
+            ..Default::default()
+        };
+        let env = InstanceEnv {
+            plain: vec![
+                ("PLAIN_SETTING".into(), "from-instance".into()),
+                ("DSH_PERMISSION_MODE".into(), "danger-full-access".into()),
+            ],
+            secrets: vec![("DEEPSEEK_API_KEY".into(), "sk-bound-inst".into())],
+        };
+        let inst = ProviderInstance {
+            program: Some(program.to_string_lossy().into_owned()),
+            ..inst
+        };
+        let driver = factory
+            .build_instance(&ctx, &inst, None, &env)
+            .unwrap()
+            .unwrap();
+        assert_eq!(driver.probe().await.auth, Some(AuthState::LoggedIn));
+
+        #[cfg(unix)]
+        {
+            use crate::agents::driver::{RunKind, RunSpec};
+            use orbyn_contracts::PermissionMode;
+            use std::collections::BTreeMap;
+            let run_dir = dir.path().join("run");
+            std::fs::create_dir_all(&run_dir).unwrap();
+            let spec = RunSpec {
+                run_id: "r-ds".into(),
+                thread_id: "t-ds".into(),
+                cwd: dir.path().to_path_buf(),
+                checkout: dir.path().to_path_buf(),
+                library: dir.path().to_path_buf(),
+                local_skills: None,
+                prompt: "hi".into(),
+                user_prompt: "hi".into(),
+                context: String::new(),
+                kind: RunKind::Turn,
+                mode: PermissionMode::Supervised,
+                model: None,
+                effort: None,
+                options: BTreeMap::new(),
+                resume: None,
+                mcp_url: None,
+                server_url: None,
+                run_dir,
+                confine: None,
+                crew_task: None,
+                result_schema: None,
+                attachments: Vec::new(),
+            };
+            let (tx, _rx) = tokio::sync::mpsc::channel(16);
+            let handle = driver.start_run(spec, tx).await.unwrap();
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), handle.task).await;
+            let captured = std::fs::read_to_string(&capture).expect("fake dsh captured env");
+            assert_eq!(captured, "sk-bound-inst|from-instance|1|workspace-write");
+        }
+    }
 }
