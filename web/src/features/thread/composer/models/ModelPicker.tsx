@@ -4,7 +4,6 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import type { EngineStatus } from "../../../../api/types";
 import { useCommand } from "../../../../product/shell/shortcuts";
-import { useUi } from "../../../../product/state/ui";
 import { isOllamaProxyModel, isPreviewProvider, ProviderLogo, resolveProviderBrand } from "../../../../product/ui/ProviderLogo";
 import {
   ClaudeHostActions, claudeHostDown, claudeHostSentence, claudeHostWaiting, engineGap, pickerGap, PickerGapRow, useEngineHosts,
@@ -19,7 +18,6 @@ import { useClaudeEnginePath, type ClaudeEnginePath } from "../../../../product/
 import { closingProps, Presence } from "../../../../ui/Presence";
 import { usePopover } from "../../../../ui/usePopover";
 import {
-  arrangeModels,
   modelKey,
   resolveModel,
   shortModelName,
@@ -199,8 +197,6 @@ function ModelPopover({
   onPick(selection: Selection): void;
   onClose(): void;
 }) {
-  const hidden = useUi((state) => state.modelHidden);
-  const order = useUi((state) => state.modelOrder);
   const byEngine = useModelStore((state) => state.byEngine);
   const load = useModelStore((state) => state.load);
   const { path } = useClaudeEnginePath();
@@ -247,12 +243,12 @@ function ModelPopover({
   const allRows = useMemo<SectionRow[]>(
     () =>
       sections.flatMap((section) =>
-        arrangeModels(section.engine.id, byEngine[section.engine.id]?.models ?? [], hidden, order).map((model) => ({
+        (byEngine[section.engine.id]?.models ?? []).map((model) => ({
           row: { engine: section.engine.id, model },
           section,
         })),
       ),
-    [sections, byEngine, hidden, order],
+    [sections, byEngine],
   );
   const rows = useMemo<SectionRow[]>(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);

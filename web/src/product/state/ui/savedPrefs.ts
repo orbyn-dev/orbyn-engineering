@@ -17,6 +17,52 @@ import { PREFS_KEY, defaults } from "./defaults";
 
 const MIGRATED_KEY = "orbyn.prefs.migrated";
 const OLD_SIDEBAR_WIDTH = 208;
+/** Hidden and ordered models moved from browser-local UI state to the service's hidden_models and model_order preferences. */
+export const LEGACY_MODEL_PREFS_KEY = "orbyn.prefs.legacyModelVisibility";
+
+export interface LegacyModelPrefs {
+  hidden: string[];
+  order: string[];
+}
+
+const modelKeys = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? [...new Set(value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0))]
+    : [];
+
+export function pendingLegacyModelPrefs(): LegacyModelPrefs | null {
+  const stored = readJson<unknown>(LEGACY_MODEL_PREFS_KEY);
+  if (!isPlainObject(stored)) return null;
+  const hidden = modelKeys(stored.hidden);
+  const order = modelKeys(stored.order);
+  return hidden.length > 0 || order.length > 0 ? { hidden, order } : null;
+}
+
+export function clearLegacyModelPrefs(): void {
+  try {
+    localStorage.removeItem(LEGACY_MODEL_PREFS_KEY);
+  } catch {
+    // Storage may be unavailable; the next load simply repeats the migration.
+  }
+}
+
+function retainLegacyModelPrefs(raw: Partial<Prefs>): Partial<Prefs> {
+  const record = raw as Partial<Prefs> & { modelHidden?: unknown; modelOrder?: unknown };
+  if (!("modelHidden" in record) && !("modelOrder" in record)) return raw;
+  const hidden = modelKeys(record.modelHidden);
+  const order = modelKeys(record.modelOrder);
+  if (hidden.length > 0 || order.length > 0) {
+    const earlier = pendingLegacyModelPrefs();
+    writeJson(LEGACY_MODEL_PREFS_KEY, {
+      hidden: [...new Set([...(earlier?.hidden ?? []), ...hidden])],
+      order: earlier && earlier.order.length > 0 ? earlier.order : order,
+    });
+  }
+  delete record.modelHidden;
+  delete record.modelOrder;
+  writeJson(PREFS_KEY, record);
+  return record;
+}
 
 /** Set when this load's migration turned project folders on; the notice offers to undo it. */
 export let foldersMigrated = false;
@@ -48,8 +94,6 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   multilineRows: state.multilineRows,
   threadSort: state.threadSort,
   projectSort: state.projectSort,
-  modelHidden: state.modelHidden,
-  modelOrder: state.modelOrder,
   effortDisplay: state.effortDisplay,
   preferredEditor: state.preferredEditor,
   mathRendering: state.mathRendering,
@@ -249,7 +293,7 @@ export function savedPrefs(): Partial<Prefs> {
       writeJson(PREFS_KEY, raw);
     }
   }
-  const saved = migratePrefs(raw);
+  const saved = retainLegacyModelPrefs(migratePrefs(raw));
   // The favourites list was removed; an old save still carries it.
   delete (saved as Record<string, unknown>).modelFavorites;
   delete (saved as Record<string, unknown>).detailsOpen;
