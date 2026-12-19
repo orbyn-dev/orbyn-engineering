@@ -503,10 +503,10 @@ mod tests {
         assert!(text.contains("Synthetic Notifications model only. 13 histories"));
         assert!(text.contains("Separate override = yes. Source flag = no."));
         assert!(text.contains("Two fresh trials returned the same stale value"));
-        assert!(text.contains("architect — Compare both candidates"));
-        assert!(text.contains("Check whether older records retain intent"));
-        assert!(text.contains("Check restoration after removing a lock"));
-        assert_eq!(text.matches("Identify the policy decision").count(), 1);
+        assert!(text.contains("architect — Define ownership, state transitions"));
+        let migration_check = "Verify upgrade, existing-record compatibility";
+        assert!(text.contains(migration_check));
+        assert_eq!(text.matches(migration_check).count(), 1);
         assert!(!text.contains("orbyn-data-migration"));
         assert!(!text.contains("unrelated-skill"));
         assert!(!text.contains("Delivery:"));
@@ -543,9 +543,8 @@ mod tests {
         .unwrap();
         assert!(text.contains("Synthetic Permissions model only"));
         assert!(text.contains("language-best-practices — Check changed contracts"));
-        assert!(text.contains("orbyn-ui-design — Check the visible result"));
-        assert!(text.contains("orbyn-ui-design — Compare the two visible outcomes"));
-        assert!(text.contains("language-best-practices — Check the serialized setting"));
+        assert!(text.contains("orbyn-ui-design — Check visible states"));
+        assert!(text.contains("Check changed contracts, error paths"));
         assert!(!text.contains("web/view.tsx"));
         assert!(!text.contains("Offline restart"));
     }

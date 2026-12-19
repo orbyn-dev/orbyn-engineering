@@ -5253,6 +5253,9 @@ must cover all recorded obligations of a single skill revision before gates tran
 `satisfied_state` (`Unknown -> Verified | Failed | Waived`) via
 `Core::record_skill_obligation_verdict`, and both `read` and `satisfiedState` are
 projected in the guidance inventory (`dna.rs`) and `Core::run_skill_reads`.
+`dna.rs` derives its operation and changed-path checks from the same reviewed
+50-skill manifest (`manifest_obligations`) rather than a separate Futures-only
+skill map.
 Live profile discovery with reviewed obligation metadata for 50 skills (`crew/skills`) lets a newly enabled skill be requested by exact name without a rebuild. Routing combines manifest-based
 stack auto-detection (`RepoStackProfile::detect`, zero LLM calls, cached), dynamic
 diff/owned-path expansion, tiered token-cost gating (`Simple <= 400`, `Standard <= 1,500`,
