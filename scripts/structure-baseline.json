@@ -131,7 +131,6 @@
     "crates/orbyn-core/src/devices/agent_requests.rs": 944,
     "crates/orbyn-core/src/library/tests/keychain_and_render.rs": 930,
     "crates/orbyn-core/src/library/tests/runs_and_files.rs": 830,
-    "crates/orbyn-core/src/operations/maintenance.rs": 737,
     "crates/orbyn-core/src/operations/updates.rs": 1008,
     "crates/orbyn-core/src/operations/updates/tests.rs": 884,
     "crates/orbyn-core/src/profiles/tests.rs": 1071,
