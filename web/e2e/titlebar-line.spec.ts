@@ -88,15 +88,15 @@ for (const layout of ["console", "ledger"] as const) {
   });
 }
 
-test("Settings places Back below the title bar and search below Back", async ({ page }) => {
+test("Settings places Return to workspace below the title bar and search below it", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/settings/general");
   const search = page.getByRole("searchbox", { name: "Search settings" });
   await expect(search).toBeVisible();
   const field = await page.locator(".settings-search").boundingBox();
-  const back = await page.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Back", exact: true }).boundingBox();
-  expect(back?.y).toBeCloseTo(56, 0);
+  const back = await page.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Return to workspace", exact: true }).boundingBox();
+  expect(back?.y).toBeCloseTo(46, 0);
   expect(field?.y).toBeCloseTo(back!.y + back!.height + 6, 0);
 });
 

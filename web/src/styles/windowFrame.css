@@ -33,6 +33,15 @@
     var(--color-background) calc(var(--sidebar-w) + 1px)
   );
 }
+/* The Settings sidebar draws its divider inside its column, so the bar's split meets that line. */
+:root[data-window-frame="windows"] .shell[data-settings="true"][data-nav="shown"]:is([data-layout="wide"], [data-layout="xwide"]) > .titlebar {
+  background: linear-gradient(
+    to right,
+    var(--color-sidebar) 0 calc(var(--sidebar-w) - 1px),
+    var(--color-border) calc(var(--sidebar-w) - 1px) var(--sidebar-w),
+    var(--color-background) var(--sidebar-w)
+  );
+}
 :root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) .sidebar,
 :root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) .settings-side {
   padding-top: 4px;

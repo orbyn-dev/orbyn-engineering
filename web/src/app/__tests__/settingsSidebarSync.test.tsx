@@ -3,10 +3,10 @@ import { join } from "node:path";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { installMockFetch, setViewportWidth } from "../test-support";
-import { useUi } from "../product/state/ui";
-import "./routeScreens.test-support";
-import { App } from "./App";
+import { installMockFetch, setViewportWidth } from "../../test-support";
+import { useUi } from "../../product/state/ui";
+import "../routeScreens.test-support";
+import { App } from "../App";
 
 const readCss = (path: string) => readFileSync(join(process.cwd(), "src", path), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
@@ -110,6 +110,9 @@ describe("Settings sidebar styles", () => {
     expect(rule(pages, ".settings-side")).toMatch(/border-right:\s*1px solid var\(--color-border\);/);
     expect(rule(pages, ".settings-side")).toMatch(/background:\s*var\(--color-sidebar\);/);
     expect(rule(pages, ".settings-side")).toMatch(/overflow:\s*hidden;/);
+    // The search menu is absolutely positioned from the page; the clipped sidebar must not become its containing block.
+    expect(rule(pages, ".settings-side")).not.toMatch(/position:\s*relative/);
+    expect(pages).toMatch(/\.settings-page\s*\{\s*position:\s*relative;\s*\}/);
     expect(rule(pages, ".settings-nav a")).toMatch(/height:\s*32px;/);
     expect(rule(pages, ".settings-nav a")).toMatch(/min-height:\s*32px;/);
     expect(rule(pages, ".settings-nav a")).toMatch(/border-radius:\s*var\(--radius-7\);/);
@@ -138,6 +141,7 @@ describe("Settings sidebar styles", () => {
   it("splits the Windows wide title bar and scales the Settings sidebar rows like Chat", () => {
     expect(windowFrame).toContain(".sidebar,\n:root[data-window-frame=\"windows\"]");
     expect(windowFrame).toMatch(/:is\(\[data-layout="wide"\], \[data-layout="xwide"\]\) \.sidebar,\s*\n:root\[data-window-frame="windows"\][^}]*\.settings-side \{\s*padding-top: 4px;/);
+    expect(windowFrame).toMatch(/\.shell\[data-settings="true"\]\[data-nav="shown"\][^{]*> \.titlebar \{[^}]*calc\(var\(--sidebar-w\) - 1px\)/);
     expect(shellCss).toMatch(/\.shell\[data-settings\]:not\(\[data-layout="phone"\]\) \.main \{[^}]*grid-column: 1 \/ -1;/);
     expect(windowsSize).toMatch(/:is\(\.sidebar, \.settings-side, \.iss-toolbar, \.iss-table\)/);
     expect(windowsSize).toMatch(/\.settings-side \.settings-nav a \{\s*height: 36px;/);

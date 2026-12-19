@@ -8,7 +8,6 @@
   color: var(--color-text);
 }
 .settings-side {
-  position: relative;
   display: flex;
   flex-direction: column;
   width: var(--sidebar-w, 260px);
