@@ -179,24 +179,7 @@ impl HostHub {
 
     pub fn new_with_cursor_auth_dir(config: &HostConfig, cursor_auth_dir: Option<&Path>) -> Self {
         let core = CoreCell::default();
-        let claude = if !platform_supported() {
-            Slot::NotUsed("claude", NotUsed::UnsupportedPlatform)
-        } else if !config.claude {
-            Slot::NotUsed("claude", NotUsed::FlagOff)
-        } else {
-            Slot::Pool(Pool::new(
-                "claude",
-                HostSpec {
-                    program: config.program.clone(),
-                    args: vec!["claude".into()],
-                    env: vec![("ORBYN_ENGINE_HOST_CLAUDE".into(), "1".into())],
-                    instance: "claude-default".into(),
-                },
-                config.timings.clone(),
-                Some(secrets_from(core.clone(), "claude")),
-            ))
-        };
-        // Off still gets a slot, as Claude does: the status route reports the family as
+        // Off still gets a slot: the status route reports the family as
         // not used instead of hiding it. The host starts only when the flag is on.
         let acp = if !platform_supported() {
             Slot::NotUsed("acp", NotUsed::UnsupportedPlatform)
@@ -296,7 +279,7 @@ impl HostHub {
                 None,
             ))
         };
-        let slots = vec![claude, acp, cursor, pi, muse, opencode];
+        let slots = vec![acp, cursor, pi, muse, opencode];
         Self {
             slots,
             core,

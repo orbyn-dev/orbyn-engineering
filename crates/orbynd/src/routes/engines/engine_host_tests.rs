@@ -84,7 +84,7 @@ fn a_missing_node_skips_when_it_is_not_required() {
     assert_eq!(node_or_skip(None, false), None);
 }
 
-/// A service whose Claude host is the stand-in, started through a launcher that ignores the
+/// A service whose Cursor host is the stand-in, started through a launcher that ignores the
 /// family argument the core passes.
 async fn serve(name: &str, flag_on: bool) -> Option<Served> {
     let node = node()?;
@@ -99,12 +99,12 @@ async fn serve(name: &str, flag_on: bool) -> Option<Served> {
     let launcher = dir.join(if cfg!(windows) { "host.cmd" } else { "host.sh" });
     let text = if cfg!(windows) {
         format!(
-            "@echo off\r\nset \"STANDIN_FAMILY=claude\"\r\n\"{node}\" \"{}\"\r\n",
+            "@echo off\r\nset \"STANDIN_FAMILY=cursor\"\r\n\"{node}\" \"{}\"\r\n",
             standin.display()
         )
     } else {
         format!(
-            "#!/bin/sh\nSTANDIN_FAMILY=claude exec \"{node}\" \"{}\"\n",
+            "#!/bin/sh\nSTANDIN_FAMILY=cursor exec \"{node}\" \"{}\"\n",
             standin.display()
         )
     };
@@ -117,8 +117,8 @@ async fn serve(name: &str, flag_on: bool) -> Option<Served> {
     let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
     config.engines.engine_host = Some(HostConfig {
         program: launcher,
-        claude: flag_on,
-        cursor: false,
+        claude: false,
+        cursor: flag_on,
         acp: false,
         pi: false,
         timings: Timings::default(),
@@ -152,16 +152,16 @@ impl Served {
             .await
     }
 
-    async fn state_of_claude(&self) -> Value {
+    async fn state_of_cursor(&self) -> Value {
         let (_, list) = self
             .call("GET", "/api/engine-host", json!(null), false)
             .await;
         list.as_array()
             .unwrap()
             .iter()
-            .find(|entry| entry["family"] == "claude")
+            .find(|entry| entry["family"] == "cursor")
             .cloned()
-            .expect("claude is in the list")
+            .expect("cursor is in the list")
     }
 }
 
@@ -171,7 +171,7 @@ async fn stop_and_restart_are_person_routes() {
         return;
     };
     for action in ["stop", "restart"] {
-        let path = format!("/api/engine-host/claude/{action}");
+        let path = format!("/api/engine-host/cursor/{action}");
         let (status, reply) = app.call("POST", &path, json!({}), false).await;
         assert_eq!(
             (status, &reply["code"]),
@@ -180,7 +180,7 @@ async fn stop_and_restart_are_person_routes() {
         );
     }
     // Nothing happened.
-    assert_eq!(app.state_of_claude().await["state"], "not_started");
+    assert_eq!(app.state_of_cursor().await["state"], "not_started");
     assert!(app.core.store.list_audit(None, 50).unwrap().is_empty());
 }
 
@@ -190,24 +190,24 @@ async fn a_restart_starts_the_host_a_stop_ends_it_and_each_leaves_one_audit_row(
         return;
     };
     let (status, started) = app
-        .call("POST", "/api/engine-host/claude/restart", json!({}), true)
+        .call("POST", "/api/engine-host/cursor/restart", json!({}), true)
         .await;
     assert_eq!(status, 200, "{started}");
     assert_eq!(started["state"], "running");
     assert_eq!(started["host_version"], "9.9.9");
-    assert_eq!(app.state_of_claude().await["state"], "running");
+    assert_eq!(app.state_of_cursor().await["state"], "running");
 
     let (status, stopped) = app
         .call(
             "POST",
-            "/api/engine-host/claude/stop",
+            "/api/engine-host/cursor/stop",
             json!({ "stop_background": false }),
             true,
         )
         .await;
     assert_eq!(status, 200, "{stopped}");
     assert_eq!(stopped["state"], "stopped");
-    assert_eq!(app.state_of_claude().await["state"], "stopped");
+    assert_eq!(app.state_of_cursor().await["state"], "stopped");
 
     let rows = app.core.store.list_audit(None, 50).unwrap();
     let mut actions: Vec<_> = rows.iter().map(|row| row.action.as_str()).collect();
@@ -216,7 +216,7 @@ async fn a_restart_starts_the_host_a_stop_ends_it_and_each_leaves_one_audit_row(
     for row in &rows {
         assert_eq!(
             (row.target.as_str(), row.source.as_str()),
-            ("claude", "user")
+            ("cursor", "user")
         );
         assert_eq!(row.detail, json!({ "stop_background": false }));
     }
@@ -232,7 +232,7 @@ async fn an_unknown_family_and_a_family_off_the_host_are_refused_in_fixed_words(
         .await;
     assert_eq!((status, &reply["code"]), (404, &json!("not_found")));
     let (status, reply) = app
-        .call("POST", "/api/engine-host/claude/restart", json!({}), true)
+        .call("POST", "/api/engine-host/cursor/restart", json!({}), true)
         .await;
     assert_eq!((status, &reply["code"]), (409, &json!("not_used")));
     // The attempt is audited before it is tried, so a refusal leaves its row too.
@@ -289,7 +289,7 @@ async fn nothing_the_host_said_leaves_a_key_in_a_stop_or_restart_answer() {
         return;
     };
     let leaky = EngineHostStatus {
-        family: "claude".into(),
+        family: "cursor".into(),
         state: EngineHostState::CantStart,
         host_version: None,
         restart_count: 5,

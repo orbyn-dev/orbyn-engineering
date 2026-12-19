@@ -11,7 +11,7 @@ use crate::agents::driver::host::{
 
 fn status(state: HostState) -> HostStatus {
     HostStatus {
-        family: "claude".into(),
+        family: "cursor".into(),
         state,
         host_version: Some("0.1.0".into()),
         restart_count: 2,
@@ -165,7 +165,7 @@ fn the_threads_working_and_the_last_error_kind_are_on_the_wire_and_absent_when_t
         ),
         (
             "t-1",
-            "claude",
+            "cursor",
             orbyn_contracts::EngineHostThreadState::Running
         )
     );
@@ -180,7 +180,7 @@ fn a_running_host_reports_when_it_started_its_sdk_and_what_it_can_do() {
     let mut running = status(HostState::Ready);
     running.since = Some(1_700_000_000);
     running.sdk = Some(HostSdk {
-        name: "@anthropic-ai/claude-agent-sdk".into(),
+        name: "@cursor/sdk".into(),
         version: "0.3.321".into(),
     });
     running.capabilities = Some(vec!["steer".into(), "fork".into()]);
@@ -189,12 +189,12 @@ fn a_running_host_reports_when_it_started_its_sdk_and_what_it_can_do() {
     let sdk = wire.sdk.as_ref().unwrap();
     assert_eq!(
         (sdk.name.as_str(), sdk.version.as_str()),
-        ("@anthropic-ai/claude-agent-sdk", "0.3.321")
+        ("@cursor/sdk", "1.5.5")
     );
     assert_eq!(wire.capabilities, Some(vec!["steer".into(), "fork".into()]));
     let json = serde_json::to_value(&wire).unwrap();
     assert_eq!(json["since"], "2023-11-14T22:13:20Z");
-    assert_eq!(json["sdk"]["name"], "@anthropic-ai/claude-agent-sdk");
+    assert_eq!(json["sdk"]["name"], "@cursor/sdk");
     assert_eq!(json["capabilities"][1], "fork");
 }
 
@@ -202,8 +202,8 @@ fn a_running_host_reports_when_it_started_its_sdk_and_what_it_can_do() {
 async fn a_wrapped_rust_driver_is_reported_and_a_bare_pool_is_not() {
     let config = HostConfig {
         program: "/nonexistent/orbyn-engine-host".into(),
-        claude: true,
-        cursor: false,
+        claude: false,
+        cursor: true,
         acp: false,
         pi: false,
         timings: Timings::default(),
@@ -211,13 +211,13 @@ async fn a_wrapped_rust_driver_is_reported_and_a_bare_pool_is_not() {
     let hub = HostHub::new(&config);
     let inner: Arc<dyn EngineDriver> =
         Arc::new(ClaudeDriver::new("claude".into(), Duration::from_secs(1)));
-    let _hosted = hub.wrap("claude", inner, "claude".into());
+    let _hosted = hub.wrap("cursor", inner, "cursor-agent".into());
     let statuses = hub.statuses().await;
-    let claude = statuses
+    let wrapped = statuses
         .into_iter()
-        .find(|status| status.family == "claude")
-        .expect("claude is in the hub");
-    assert!(contract(&claude).has_driver);
+        .find(|status| status.family == "cursor")
+        .expect("cursor is in the hub");
+    assert!(contract(&wrapped).has_driver);
 
     let spec = HostSpec {
         program: "/nonexistent/orbyn-engine-host".into(),
@@ -225,7 +225,7 @@ async fn a_wrapped_rust_driver_is_reported_and_a_bare_pool_is_not() {
         env: Vec::new(),
         instance: "test".into(),
     };
-    let bare = Pool::new("claude", spec, Timings::default(), None);
+    let bare = Pool::new("cursor", spec, Timings::default(), None);
     assert!(!contract(&bare.status().await).has_driver);
 }
 
