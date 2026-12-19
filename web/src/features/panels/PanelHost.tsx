@@ -1,10 +1,10 @@
-import { Check, CloudOff, FolderOpen, Maximize2, Minimize2, MoreHorizontal, RefreshCw, X } from "lucide-react";
+import { Check, CloudOff, FolderOpen, ListChecks, Maximize2, Minimize2, MoreHorizontal, RefreshCw, X } from "lucide-react";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { captureFocusReturn } from "../../ui/focusReturn";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
-import { isBotTab, isDynamicTab, isFileTab, isSessionTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
+import { SESSION_TAB, isBotTab, isDynamicTab, isFileTab, isSessionTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
 import { Button, IconButton } from "../../ui/controls";
 import type { ActivitySections } from "./activity/ActivityPanel";
 import { PanelBody } from "./PanelBody";
@@ -269,7 +269,7 @@ export function PanelHost({
     };
   }), [hidden, tabMeta, toggle, focusTab]);
   const launcher = useMemo<MenuItem[]>(() => {
-    const markOpen = (id: BuiltinTab, item: MenuItem): MenuItem => {
+    const markOpen = (id: RightTab, item: MenuItem): MenuItem => {
       if (!rowIds.includes(id)) return item;
       const current = id === tab;
       return {
@@ -314,6 +314,11 @@ export function PanelHost({
     ].filter((item): item is MenuItem => item !== null);
     const secondaryItems = [
       ...SECONDARY_ORDER.map(launcherItem).filter((item): item is MenuItem => item !== null),
+      ...(crewPreview ? [markOpen(SESSION_TAB, {
+        label: "Session",
+        icon: <ListChecks size={14} aria-hidden />,
+        onSelect: () => reopenTab(SESSION_TAB),
+      })] : []),
       ...devicesItem,
       ...(crewPreview ? [launcherItem("crew")].filter((item): item is MenuItem => item !== null) : []),
     ].map((item, at) => (at === 0 ? { ...item, separatorBefore: true } : item));

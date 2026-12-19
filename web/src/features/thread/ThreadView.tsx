@@ -257,9 +257,9 @@ export function ThreadView({ id }: { id: string }) {
     }
     return document.querySelector<HTMLElement>("[data-panel-toggle]");
   };
-  // Close the overlay or thread-scoped session panel on Escape, returning focus to whichever trigger opened it.
+  // Close the open panel on Escape (docked, overlay or sheet), returning focus to whichever trigger opened it.
   useEscapeClose(
-    effectivePanelOpen && !maximized && (panelTab === SESSION_TAB || overlays),
+    effectivePanelOpen && !maximized,
     () => setPanelOpen(false),
     panelReturnTarget,
   );
@@ -339,7 +339,7 @@ export function ThreadView({ id }: { id: string }) {
           thread={thread}
           project={project}
           detailsShown={panelOpen && panelTab === "activity"}
-          panelShown={panelOpen && !phone}
+          panelShown={panelOpen && !phone && panelTab !== SESSION_TAB}
           ideIntegrated={ideIntegrated}
           onToggleDetails={() => { if (focused) useFocusView.getState().leave(); panelTriggerRef.current = "panel"; openActivityDetails(thread.id); }}
           onTogglePanel={() => {
@@ -349,7 +349,7 @@ export function ThreadView({ id }: { id: string }) {
           }}
           onToggleSession={() => {
             if (focused) useFocusView.getState().leave();
-            if (panelOpen && panelTab === SESSION_TAB && !maximized) {
+            if (panelOpen && panelTab === SESSION_TAB) {
               setPanelOpen(false);
             } else {
               panelTriggerRef.current = "session";

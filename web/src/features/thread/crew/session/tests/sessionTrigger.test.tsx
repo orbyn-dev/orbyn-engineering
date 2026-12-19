@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineStatus, Project, Thread } from "../../../../../api/types";
@@ -206,6 +206,49 @@ describe("ThreadView session panel trigger", () => {
     await user.click(panelToggle);
     await user.click(await screen.findByRole("button", { name: "Close side panel" }));
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
+    expect(document.activeElement).toBe(panelToggle);
+  });
+
+  it("shows only one pressed panel trigger: Session or Show side panel, never both", async () => {
+    render(<ThreadView id={thread.id} />);
+    const user = userEvent.setup();
+    const session = await screen.findByRole("button", { name: "Session" });
+    const side = screen.getByRole("button", { name: "Show side panel" });
+    expect(session).toHaveAttribute("aria-pressed", "false");
+    expect(side).toHaveAttribute("aria-pressed", "false");
+    await user.click(session);
+    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
+    expect(session).toHaveAttribute("aria-pressed", "true");
+    expect(side).toHaveAttribute("aria-pressed", "false");
+    await user.click(session);
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Terminal" }));
+    expect(await screen.findByRole("complementary", { name: "Thread context" })).toBeInTheDocument();
+    expect(side).toHaveAttribute("aria-pressed", "true");
+    expect(session).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("closes a maximized Session from its trigger and exits maximize", async () => {
+    useUi.setState({ panelOpen: true, panelTab: "session-panel", panelMaximized: true, panelAnimationMs: 0 });
+    render(<ThreadView id={thread.id} />);
+    const trigger = document.querySelector<HTMLElement>("[data-crew-session-trigger]");
+    expect(trigger).not.toBeNull();
+    fireEvent.click(trigger!);
+    await waitFor(() => expect(useUi.getState().panelOpen).toBe(false));
+    expect(useUi.getState().panelMaximized).toBe(false);
+  });
+
+  it("closes a docked right pane of any tab on Escape and returns focus to its trigger", async () => {
+    setViewportWidth(1400);
+    render(<ThreadView id={thread.id} />);
+    const user = userEvent.setup();
+    const panelToggle = await screen.findByRole("button", { name: "Show side panel" });
+    await user.click(panelToggle);
+    expect(await screen.findByRole("complementary", { name: "Thread context" })).toBeInTheDocument();
+    panelToggle.blur();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Thread context" })).toBeNull());
     expect(document.activeElement).toBe(panelToggle);
   });
 });
