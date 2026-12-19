@@ -146,6 +146,8 @@ export function handleSettingsRoutes(
         const webhook = edit.schedule.kind === "webhook";
         Object.assign(task, {
           name: edit.name, prompt: edit.prompt, engine: edit.engine, project_id: edit.project_id,
+          ...(edit.model !== undefined ? { model: edit.model } : {}),
+          ...(edit.permission_mode !== undefined ? { permission_mode: edit.permission_mode } : {}),
           thread_id: edit.thread_id ?? null, schedule: edit.schedule,
           signature: webhook ? edit.signature ?? null : null,
           has_secret: webhook && (task.has_secret || Boolean(data.secret)),

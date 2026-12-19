@@ -68,9 +68,10 @@ it("sets the diff view from settings and follows the diff panel's stored layout"
   expect(within(group).getByRole("radio", { name: "Unified" })).toBeChecked();
 });
 
-it("omits the permanently-disabled idle-compaction segmented control", async () => {
+it("drops the no-op Compact idle threads row and accepts no idle-compaction override", async () => {
   render(<ChatSection />);
-  expect(await screen.findByRole("switch", { name: "Compact idle threads" })).not.toBeChecked();
+  expect(await screen.findByRole("switch", { name: "Snooze until limits reset" })).toBeInTheDocument();
+  expect(screen.queryByRole("switch", { name: "Compact idle threads" })).toBeNull();
   expect(screen.queryByRole("radiogroup", { name: "Idle compaction" })).toBeNull();
   expect(screen.queryByText(/idle compaction uses unrequested model tokens/)).toBeNull();
 });
@@ -92,7 +93,7 @@ it("s-x-chat-links: draws the search engine, where links open, links from other 
   expect(screen.getByRole("switch", { name: "Open links from other apps here" })).toBeInTheDocument();
   expect(screen.getByText("macOS links open in the Browser panel")).toBeVisible();
   expect(screen.getByText("Idle threads and limits")).toBeVisible();
-  expect(screen.getByRole("switch", { name: "Compact idle threads" })).not.toBeChecked();
+  expect(screen.queryByRole("switch", { name: "Compact idle threads" })).toBeNull();
   expect(screen.queryByRole("radiogroup", { name: "Idle compaction" })).toBeNull();
   expect(screen.getByRole("switch", { name: "Snooze until limits reset" })).toBeInTheDocument();
   expect(screen.getByRole("switch", { name: "Resume after usage limits" })).toBeInTheDocument();

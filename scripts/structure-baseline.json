@@ -42,7 +42,7 @@
     "crates/orbyn-core/src/agents/usage_multi_pc_tests.rs": 672,
     "crates/orbyn-core/src/browser/preview/recording.rs": 1084,
     "crates/orbyn-core/src/browser/remote_images.rs": 612,
-    "crates/orbyn-core/src/conversation/automations.rs": 931,
+    "crates/orbyn-core/src/conversation/automations.rs": 906,
     "crates/orbyn-core/src/conversation/photo_conversion.rs": 639,
     "crates/orbyn-core/src/conversation/renders.rs": 822,
     "crates/orbyn-core/src/conversation/runs/checkpoints.rs": 751,

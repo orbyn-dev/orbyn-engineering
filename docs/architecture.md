@@ -3308,7 +3308,8 @@ optionally only when it completed. The clock is checked each minute, so a follow
 within one, and answers each run once, never one from before the task existed. A task
 cannot run on the thread it follows, which would set itself off for ever. Each firing queues the
 prompt on the task's thread, or on a new thread, in that project's normal permission
-mode, and needs a trusted project at that moment. A failed firing records why and
+mode unless the task saved its own `permission_mode`, and on the task's saved `model`
+when set (otherwise the project default selection), and needs a trusted project at that moment. A failed firing records why and
 tries again at the next time. Changing a task by id replaces what it does and keeps
 what it earned: its history, pause, token and, unless replaced, signing secret. It
 stays in its project, and its thread must be in that project too.

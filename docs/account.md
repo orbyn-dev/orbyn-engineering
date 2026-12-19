@@ -299,7 +299,7 @@ The other 29 keys are not synced in v1, so 11 + 31 + 29 = 71 (matching the 60 no
 | `project_title_instructions`, `review_guide_instructions`, `source_control_writing_style` | Free-text prompts; wait for the prompts record |
 | `claude_engine_path` | Which path Claude runs take (SDK or CLI) depends on this computer's installed `claude` and host |
 | `enable_provider_update_checks`, `continue_threads_after_update`, `warm_next_turn`, `preview_profiles` | Per-computer behaviour or local browser data |
-| `compact_idle_threads`, `idle_compaction`, `snooze_limited_threads`, `auto_resume_limited_threads`, `task_skip_near_limit`, `poll_pull_requests` | Thread and polling behaviour; not requested for v1 |
+| `idle_compaction`, `snooze_limited_threads`, `auto_resume_limited_threads`, `task_skip_near_limit`, `poll_pull_requests` | Thread and polling behaviour; not requested for v1 |
 | `crew_digest` | The daily digest's send time; a notification schedule stays on this device |
 | `crew_turn_budget` | A crew's spending limit; held back with the personal Crew defaults (D4) |
 | `crew_backtest_settings`, `crew_min_free_gb` | Crew backtest configuration and per-volume free-space threshold; held back as device/Crew config |

@@ -11,6 +11,8 @@ fn follow_up(project: &str, target: &str, on_success: bool) -> orbyn_contracts::
         name: "After".into(),
         prompt: "next step".into(),
         engine: "script".into(),
+        model: None,
+        permission_mode: None,
         schedule: orbyn_contracts::TaskSchedule {
             kind: "after_thread".into(),
             every_minutes: None,

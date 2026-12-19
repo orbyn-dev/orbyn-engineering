@@ -133,7 +133,6 @@ export function ChatSection() {
           {
             title: "",
             rows: [
-              { key: "compact_idle_threads", title: settingsLabel("chat-compact-idle-threads") },
               { key: "snooze_limited_threads", title: settingsLabel("chat-snooze-until-limits-reset") },
               { key: "auto_resume_limited_threads", title: settingsLabel("chat-resume-after-usage-limits") },
             ],
