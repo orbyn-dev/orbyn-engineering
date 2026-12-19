@@ -8,8 +8,6 @@
 
 use serde_json::Value;
 
-pub use crate::agents::providers::adapter::{normalize_usage as normalize, provider_for_harness};
-
 /// Which provider vocabulary a payload speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {

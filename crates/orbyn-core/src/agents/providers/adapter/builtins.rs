@@ -2,14 +2,10 @@
 
 use std::sync::Arc;
 
-use orbyn_contracts::{BillingMode, EngineStatus, RuntimeSource};
+use orbyn_contracts::{EngineStatus, RuntimeSource};
 
-use super::{
-    ProviderAdapter, ProviderAdapterBuilder, ProviderControlDeclaration, UsageOrigin,
-    usage_origin_from_parsed,
-};
+use super::{ProviderAdapter, ProviderAdapterBuilder, ProviderControlDeclaration};
 use crate::agents::providers::capabilities;
-use crate::agents::usage::provider_usage::{ParsedUsage, Provider};
 use crate::error::Result;
 
 #[derive(Clone, Copy)]
@@ -17,29 +13,21 @@ struct StaticProviderAdapter {
     id: &'static str,
     family: &'static str,
     runtime_source: RuntimeSource,
-    vocabulary: Provider,
-    billing: BillingMode,
     on_demand_variant_probe: bool,
     defer_effort_preflight: bool,
     history_fallback_limits: bool,
 }
 
 impl StaticProviderAdapter {
-    const fn external(id: &'static str, family: &'static str, vocabulary: Provider) -> Self {
+    const fn external(id: &'static str, family: &'static str) -> Self {
         Self {
             id,
             family,
             runtime_source: RuntimeSource::External,
-            vocabulary,
-            billing: BillingMode::Unknown,
             on_demand_variant_probe: false,
             defer_effort_preflight: false,
             history_fallback_limits: false,
         }
-    }
-    const fn billing(mut self, billing: BillingMode) -> Self {
-        self.billing = billing;
-        self
     }
     const fn opencode_flags(mut self) -> Self {
         self.on_demand_variant_probe = true;
@@ -75,29 +63,19 @@ impl ProviderAdapter for StaticProviderAdapter {
     fn readiness_runtime_source(&self, _status: &EngineStatus) -> RuntimeSource {
         self.runtime_source
     }
-    fn usage_vocabulary(&self) -> Provider {
-        self.vocabulary
-    }
-    fn usage_origin_for(&self, parsed: &ParsedUsage) -> UsageOrigin {
-        usage_origin_from_parsed(Some(parsed), self.billing)
-    }
     fn uses_history_fallback_limits(&self) -> bool {
         self.history_fallback_limits
     }
 }
 
 const FIRST_CLASS: &[StaticProviderAdapter] = &[
-    StaticProviderAdapter::external("orbyn.provider.opencode", "opencode", Provider::Acp)
-        .opencode_flags(),
-    StaticProviderAdapter::external("orbyn.provider.deepseek", "deepseek", Provider::DeepSeek),
-    StaticProviderAdapter::external("orbyn.provider.antigravity", "antigravity", Provider::Acp)
-        .billing(BillingMode::Subscription)
-        .history_fallback(),
-    StaticProviderAdapter::external("orbyn.provider.cursor", "cursor", Provider::Cursor),
-    StaticProviderAdapter::external("orbyn.provider.pi", "pi", Provider::Pi),
-    StaticProviderAdapter::external("orbyn.provider.muse", "muse", Provider::Muse)
-        .billing(BillingMode::Subscription),
-    StaticProviderAdapter::external("orbyn.provider.kiro", "kiro", Provider::Acp),
+    StaticProviderAdapter::external("orbyn.provider.opencode", "opencode").opencode_flags(),
+    StaticProviderAdapter::external("orbyn.provider.deepseek", "deepseek"),
+    StaticProviderAdapter::external("orbyn.provider.antigravity", "antigravity").history_fallback(),
+    StaticProviderAdapter::external("orbyn.provider.cursor", "cursor"),
+    StaticProviderAdapter::external("orbyn.provider.pi", "pi"),
+    StaticProviderAdapter::external("orbyn.provider.muse", "muse"),
+    StaticProviderAdapter::external("orbyn.provider.kiro", "kiro"),
 ];
 
 const GENERIC_FAMILIES: &[(&str, &str)] = &[
@@ -124,11 +102,7 @@ pub fn register(builder: &mut ProviderAdapterBuilder) -> Result<()> {
         builder.register(Arc::new(*adapter))?;
     }
     for (id, family) in GENERIC_FAMILIES {
-        builder.register(Arc::new(StaticProviderAdapter::external(
-            id,
-            family,
-            Provider::Generic,
-        )))?;
+        builder.register(Arc::new(StaticProviderAdapter::external(id, family)))?;
     }
     Ok(())
 }
