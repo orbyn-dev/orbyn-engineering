@@ -69,13 +69,6 @@ describe("routes", () => {
     { name: "settings", section: "crew", crewPage: "escape-dashboard", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "escape-settings" },
     { name: "settings", section: "crew", crewPage: "escape", id: "esc/1" },
-    { name: "settings", section: "crew", crewPage: "oracle" },
-    { name: "settings", section: "crew", crewPage: "oracle", repo: "p/app" },
-    { name: "settings", section: "crew", crewPage: "oracle-report", repo: "p/app" },
-    { name: "settings", section: "crew", crewPage: "oracle-report", repo: "p/app", id: "t-1" },
-    { name: "settings", section: "crew", crewPage: "backtest" },
-    { name: "settings", section: "crew", crewPage: "estimate" },
-    { name: "settings", section: "crew", crewPage: "report", id: "run-4n" },
     { name: "settings", section: "crew", crewPage: "lessons", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "lesson", repo: "p/app", id: "les/1" },
     { name: "settings", section: "crew", crewPage: "lesson-add", repo: "p/app" },
@@ -96,12 +89,21 @@ describe("routes", () => {
     expect(routeHref({ name: "settings", section: "crew", crewPage: "escapes" })).toBe("#/settings/crew/escapes");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "coverage" })).toBe("#/settings/crew/capacity/coverage");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "escape", id: "a b" })).toBe("#/settings/crew/escapes/detail?id=a+b");
-    expect(routeHref({ name: "settings", section: "crew", crewPage: "backtest" })).toBe("#/settings/crew/backtest");
     expect(parseRoute("#/settings/crew/areas/xyz")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true, crewPage: "areas" });
     expect(parseRoute("#/settings/crew/capacity/xyz")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true, crewPage: "capacity" });
     expect(parseRoute("#/settings/crew/nope")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true });
     // An id belongs only to the pages that name one.
     expect(parseRoute("#/settings/crew/escapes?id=x")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
+  });
+
+  it("retires dead Crew Settings pages to the parent Crew page with the unavailable note", () => {
+    for (const path of ["oracle", "oracle/report", "backtest", "backtest/estimate", "backtest/report"]) {
+      expect(parseRoute(`#/settings/crew/${path}?repo=p-app&id=run-4n`)).toEqual({
+        name: "settings",
+        section: "crew",
+        unknownCrewPage: true,
+      });
+    }
   });
 
   it("defaults #/crew to team, keeps #/crew/setup?project= round-tripping, and canonicalizes activity params", () => {

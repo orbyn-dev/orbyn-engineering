@@ -6,11 +6,10 @@ import { expect, test, type Page } from "@playwright/test";
  * Settings › Crew pages at a 640 px window, where the Settings list leaves the page about 324 px,
  * and at 1280 px, then measure the boxes the rules draw:
  *
- * - the 840 px padding query drops a sheet page's nested padding from 28 px to 12 px;
  * - the tile grids (`.cx-t15map`, and `.cx-t10g` with its own narrow layout) keep the 150 px floor
  *   and one column on a narrow page, and their drawn columns again on a wide one;
- * - a header row (`.cx-t10hd`) and the report's two-column body (`.cx-t14two`) take their own rows
- *   instead of overflowing a narrow page, and one row again when there is width for it.
+ * - a header row (`.cx-t10hd`) takes its own row instead of overflowing a narrow page, and one row
+ *   again when there is width for it.
  *
  * Every page here uses the mock scenarios the Crew E2E cases already run, so it holds the same
  * sample reads as its Preview frame.
@@ -30,7 +29,6 @@ const ONE_ROW = 40;
 const PAGES = [
   { name: "the review coverage page", route: "#/settings/crew/capacity/coverage?repo=p-app", scenario: "crew-capacity", wideColumns: 3, wraps: true, oneRowWide: true },
   { name: "the escape log", route: "#/settings/crew/escapes?repo=p-app", scenario: "crew-escapes", wideColumns: 4, wraps: false, oneRowWide: true },
-  { name: "the reviewer backtest report", route: "#/settings/crew/backtest/report?id=run-4n", scenario: "crew-backtest-report", wideColumns: 3, wraps: true, oneRowWide: false },
 ] as const;
 
 async function openCrew(page: Page, route: string, scenario: string) {
@@ -146,42 +144,6 @@ test(`legacy #/crew/review/dashboard opens Activity filtered to Reviewer without
     await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
     const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(sideways, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(0);
-  }
-});
-
-test(`a Crew sheet page drops its nested padding at ${NARROW}px and keeps it at ${WIDE}px`, async ({ page }) => {  await page.setViewportSize({ width: NARROW, height: 900 });
-  await openCrew(page, "#/settings/crew/backtest", "crew-backtest");
-  await expect(page.locator(".cx-frame.cx-sheetpage")).toBeVisible();
-  const narrow = await boxes(page);
-  expect(narrow.sheet, "the backtest page is a sheet page").toBe(true);
-  expect(narrow.padding.left, "narrow sheet padding").toBe(12);
-  expect(narrow.padding.right, "narrow sheet padding").toBe(12);
-
-  await page.setViewportSize({ width: WIDE, height: 900 });
-  await expect(page.locator(".cx-frame.cx-sheetpage")).toBeVisible();
-  const wide = await boxes(page);
-  expect(wide.padding.left, "wide sheet padding").toBe(28);
-  expect(wide.padding.right, "wide sheet padding").toBe(28);
-});
-
-test(`the report's two columns stack at ${NARROW}px and sit side by side at ${WIDE}px`, async ({ page }) => {
-  await page.setViewportSize({ width: NARROW, height: 900 });
-  await openCrew(page, "#/settings/crew/backtest/report?id=run-4n", "crew-backtest-report");
-  await expect(page.locator(".cx-t14two")).toBeVisible();
-  const narrow = await boxes(page);
-  expect(narrow.two.length, "two-column bodies").toBeGreaterThan(0);
-  for (const body of narrow.two) {
-    expect(body.children.length, "columns in a body").toBe(2);
-    expect(new Set(body.children.map((child) => Math.round(child.left))).size, "one column at a narrow page").toBe(1);
-    expect(body.children[1]!.top, "the second column sits under the first").toBeGreaterThanOrEqual(body.children[0]!.bottom - 1);
-  }
-
-  await page.setViewportSize({ width: WIDE, height: 900 });
-  await expect(page.locator(".cx-t14two")).toBeVisible();
-  const wide = await boxes(page);
-  for (const body of wide.two) {
-    expect(new Set(body.children.map((child) => Math.round(child.top))).size, "one row at a wide page").toBe(1);
-    expect(body.children[1]!.left, "the second column sits beside the first").toBeGreaterThan(body.children[0]!.right - 1);
   }
 });
 

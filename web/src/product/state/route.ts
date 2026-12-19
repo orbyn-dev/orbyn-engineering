@@ -54,6 +54,9 @@ export type CrewReviewView = (typeof CREW_REVIEW_VIEWS)[number];
 export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-dashboard", "escape-settings", "escape", "oracle", "oracle-report", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
 export type CrewSettingsPage = (typeof CREW_SETTINGS_PAGES)[number];
 
+/** Dead Crew Settings pages retired under #3801: their old addresses land on Settings › Crew with the unavailable note. */
+export const RETIRED_CREW_SETTINGS_PAGES: readonly CrewSettingsPage[] = ["oracle", "oracle-report", "backtest", "estimate", "report"];
+
 /** Where the coverage map was opened from. It comes from the address the link carried, never from history: no origin, no way back drawn. */
 export const CREW_ORIGINS = ["capacity", "escapes"] as const;
 export type CrewOrigin = (typeof CREW_ORIGINS)[number];
@@ -300,6 +303,7 @@ function crewPageOf(second: string | undefined, third: string | undefined, param
   // A longer address wins; an unknown sub-page is its parent (`areas/xyz` is Autopilot by area).
   const page = CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === both) ?? CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === second);
   if (!page) return both ? { unknownCrewPage: true } : {};
+  if (RETIRED_CREW_SETTINGS_PAGES.includes(page)) return { unknownCrewPage: true };
   const origin = CREW_ORIGINS.find((entry) => entry === params.get("from"));
   const rawArea = params.get("area");
   const area = rawArea !== null && rawArea !== "" ? rawArea : undefined;

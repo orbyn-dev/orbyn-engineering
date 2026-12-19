@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
@@ -17,17 +17,6 @@ beforeEach(() => {
 afterEach(() => {
   window.location.hash = "";
 });
-
-/** Answers one route itself and leaves every other one to the mock, keeping the calls watchable on the new fetch. */
-function answer(match: RegExp, reply: () => Response | Promise<Response>) {
-  const base = fetch;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string, init?: RequestInit) => (match.test(String(input)) ? reply() : base(input, init))),
-  );
-}
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
-const estimate = (over: Record<string, unknown> = {}) => ({ project: "p-app", history_days: 180, outcome_days: 30, eligible_prs: 64, lanes: [], outcomes_measured: true, running: null, ...over });
 
 /** Every non-GET the page sent to Crew; the Settings shell has its own reads. */
 const writes = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => (init?.method ?? "GET") !== "GET" && String(url).includes("/api/crew")).map(([url]) => String(url));
@@ -210,106 +199,18 @@ describe("Settings › Crew › Review capacity › Coverage (entry-crew-coverag
   });
 });
 
-describe("Settings › Crew › Reviewer backtest (entry-crew-backtest-page and its states)", () => {
-  it("shows the configured banner, then the rows from the estimate and saved opt-in lanes and budgets", async () => {
-    mock.reset("crew-backtest");
-    open("#/settings/crew/backtest");
-    expect(await screen.findByText("Crew › Reviewer backtest")).toBeVisible();
-    expect(await screen.findByText(/64 pull requests/)).toBeVisible();
-    expect(screen.getByText("Measured")).toBeVisible();
-    expect(await screen.findByText("correctness · claude · sonnet-5-5")).toBeVisible();
-    expect(screen.getByText("1.5M tokens")).toBeVisible();
-    for (const title of ["Which lanes", "Run budget", "Last backtest"]) {
-      const row = screen.getByText(title).closest(".cx-setrow") as HTMLElement;
-      expect(within(row).queryByText("Planned")).toBeNull();
-      expect(within(row).queryByText("Not shown")).toBeNull();
-    }
-    expect(within(screen.getByText("Last backtest").closest(".cx-setrow") as HTMLElement).getByText("Finished")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Run a backtest" })).toBeVisible();
-    expect(screen.getByText("What this tells you, and what it doesn’t")).toBeVisible();
-  });
-
-  it("shows the unset banner when no run budget is saved, and opening sends only the two reads", async () => {
-    mock.reset("crew-backtest-none");
-    open("#/settings/crew/backtest");
-    expect(await screen.findByText("No run budget is set, so a backtest can’t start.")).toBeVisible();
-    expect(screen.getAllByRole("button", { name: "Set a run budget" }).length).toBeGreaterThan(0);
-    expect(writes()).toEqual([]);
-    expect(reads("/api/crew/backtest").map(([url]) => String(url)).sort()).toEqual([
-      "/api/crew/backtest/estimate?project=p-app",
-      "/api/crew/backtest/start-view?project=p-app",
-    ]);
-  });
-
-  it("Open the estimate goes to the estimate in the app, and the estimate's Settings button returns here", async () => {
-    mock.reset("crew-backtest");
-    const user = userEvent.setup();
-    open("#/settings/crew/backtest");
-    await user.click(await screen.findByRole("link", { name: "Open the estimate" }));
-    expect(window.location.hash).toBe("#/settings/crew/backtest/estimate");
-    await user.click(await settingsLink("#/settings/crew/backtest"));
-    expect(window.location.hash).toBe("#/settings/crew/backtest");
-  });
-
-  it("says Not measured when the escape log cannot say (-not-measured)", async () => {
-    mock.reset("crew-backtest");
-    answer(/\/api\/crew\/backtest\/estimate/, () => json(200, estimate({ outcomes_measured: false })));
-    open("#/settings/crew/backtest");
-    expect(await screen.findByText("Not measured")).toBeVisible();
-    expect(screen.getByText(/the report shows finding counts only, never a zero/)).toBeVisible();
-  });
-
-  it("with no pull request old enough, says none yet and disables Open the estimate with its reason (-no-history)", async () => {
-    mock.reset("crew-backtest");
-    answer(/\/api\/crew\/backtest\/estimate/, () => json(200, estimate({ eligible_prs: 0 })));
-    open("#/settings/crew/backtest");
-    expect(await screen.findByText("None yet")).toBeVisible();
-    expect(screen.getByText(/No merged pull requests are 30 days old or more yet\./)).toBeVisible();
-    const button = screen.getByRole("button", { name: "Open the estimate" });
-    expect(button).toBeDisabled();
-    expect(button).toHaveAttribute("title", "No merged pull request is old enough to replay yet");
-  });
-
-  it("a run in progress replaces the banner with a running banner that opens its report (-running)", async () => {
-    mock.reset("crew-backtest");
-    answer(/\/api\/crew\/backtest\/estimate/, () => json(200, estimate({ running: "run-live" })));
-    open("#/settings/crew/backtest");
-    expect(await screen.findByText("A backtest is running.")).toBeVisible();
-    expect(screen.getByText(/Only one runs at a time: it finishes by itself\./)).toBeVisible();
-    expect(screen.queryByText("No run budget is set, so a backtest can’t start.")).toBeNull();
-    expect(screen.queryByText(/stops it on its report/i)).toBeNull();
-    expect(screen.getByRole("link", { name: "Open the running backtest" })).toHaveAttribute("href", "#/settings/crew/backtest/report?id=run-live");
-  });
-
-  it("draws the title and intro while the estimate is read, with the status read out (-loading)", async () => {
-    mock.reset("crew-backtest");
-    answer(/\/api\/crew\/backtest\/estimate/, () => new Promise<Response>(() => undefined));
-    open("#/settings/crew/backtest");
-    expect(await screen.findByText("Crew › Reviewer backtest")).toBeVisible();
-    expect(await screen.findByText("Reading the backtest estimate")).toBeInTheDocument();
-    expect(screen.queryByText("What it replays")).toBeNull();
-  });
-
-  it("fails closed when the estimate can't be read: one red banner, no rows, and Try again reads again (-error)", async () => {
-    mock.reset("crew-backtest");
-    const user = userEvent.setup();
-    answer(/\/api\/crew\/backtest\/estimate/, () => json(500, { code: "unreadable", message: "the backtest estimate can’t be read on this device" }));
-    open("#/settings/crew/backtest");
-    const banner = await screen.findByRole("alert");
-    expect(banner).toHaveTextContent("Can’t read the estimate");
-    expect(banner).toHaveTextContent("no backtest was started");
-    expect(screen.getByText("unreadable: the backtest estimate can’t be read on this device")).toBeVisible();
-    expect(screen.queryByText("What it replays")).toBeNull();
-    const before = reads("/api/crew/backtest/estimate").length;
-    await user.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(reads("/api/crew/backtest/estimate").length).toBe(before + 1));
-    expect(writes()).toEqual([]);
-  });
-
-  it("the report opens by its address in the app", async () => {
-    mock.reset("crew-backtest-report");
-    open("#/settings/crew/backtest/report?id=run-4n");
-    await waitFor(() => expect(reads("/api/crew/backtest/run-4n/report")).toHaveLength(1));
-    expect(await screen.findByText("Finished")).toBeVisible();
-  });
+describe("Settings › Crew: retired dead sub-pages", () => {
+  it.each(["oracle", "oracle/report", "backtest", "backtest/estimate", "backtest/report?id=run-4n"])(
+    "lands %s on Settings › Crew with the unavailable note and reads nothing",
+    async (path) => {
+      mock.reset("crew");
+      const view = open(`#/settings/crew/${path}`);
+      expect(await screen.findByText(/This Crew page is unavailable/)).toBeVisible();
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Crew");
+      expect(reads("/api/crew/oracle")).toHaveLength(0);
+      expect(reads("/api/crew/backtest")).toHaveLength(0);
+      expect(writes()).toEqual([]);
+      view.unmount();
+    },
+  );
 });
