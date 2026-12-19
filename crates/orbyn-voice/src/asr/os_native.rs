@@ -100,18 +100,12 @@ impl VoiceEngine for OsNativeBackend {
     }
 
     fn is_available(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            Self::probe_macos_speech_framework()
-        }
-        #[cfg(windows)]
-        {
-            true
-        }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            false
-        }
+        // Availability must track whether a live stream can actually start; a present OS
+        // speech framework or platform alone does not mean the bridge is wired.
+        let Some(locale) = self.platform_locales().first().copied() else {
+            return false;
+        };
+        self.start_stream("availability-probe", locale).is_ok()
     }
 
     fn start_stream(&self, _session_id: &str, locale: &str) -> VoiceResult<Box<dyn AsrStream>> {
@@ -178,6 +172,17 @@ mod tests {
         assert!(caps.streaming_partials);
         assert!(caps.offline);
         assert!(!caps.requires_model_files);
+    }
+
+    #[test]
+    fn availability_reflects_start_stream_capability() {
+        let backend = OsNativeBackend::new();
+        let can_start = backend.start_stream("availability-probe", "en-US").is_ok();
+        assert_eq!(backend.is_available(), can_start);
+        assert!(
+            !backend.is_available(),
+            "OS-native streaming bridge is still stubbed"
+        );
     }
 
     #[test]
