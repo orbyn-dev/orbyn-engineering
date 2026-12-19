@@ -450,7 +450,9 @@ export function handleWorkspaceRoutes(
           const missing = ctx.engines.find((e) => e.id === id)?.installed === false;
           const vendorPage = id === "gemini"
             ? { url: "https://geminicli.com/docs/", domain: "geminicli.com" }
-            : { url: `https://${id}.example/install`, domain: `${id}.example` };
+            : id === "deepseek"
+              ? { url: "https://github.com/deepseek-ai/deepseek-harness", domain: "github.com" }
+              : { url: `https://${id}.example/install`, domain: `${id}.example` };
           const plan = INSTALLABLE_PROVIDERS[id];
           return {
             status: 200,
