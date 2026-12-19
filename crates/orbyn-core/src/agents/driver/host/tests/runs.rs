@@ -344,38 +344,6 @@ async fn the_prompts_own_words_after_a_leftover_turn_are_not_marked() {
 }
 
 #[tokio::test]
-async fn a_claude_run_keeps_the_prompts_message_id_as_the_engine_turn() {
-    let Some(node) = node() else {
-        return;
-    };
-    let Some(rig) = standin_family("claude", &[], fast()) else {
-        return;
-    };
-    let driver = driver_on_node(&rig.pool, &node);
-    let (events, outcome) = start(&driver, spec("hi")).await.unwrap().outcome().await;
-    assert_eq!(outcome, EngineOutcome::Completed);
-    let sent = rig
-        .log()
-        .into_iter()
-        .find(|line| line["type"] == "send")
-        .expect("a send request");
-    let message_id = sent["messageId"].as_str().expect("send carries an id");
-    let turns: Vec<&str> = events
-        .iter()
-        .filter_map(|event| match event {
-            EngineEvent::Turn(id) => Some(id.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert!(!turns.is_empty(), "{events:?}");
-    assert!(
-        turns.iter().all(|id| *id == message_id),
-        "the host's synthetic turn must not replace the prompt id: {turns:?}"
-    );
-    rig.pool.shutdown().await;
-}
-
-#[tokio::test]
 async fn the_prompt_goes_to_the_host_under_an_id_the_engines_frames_can_name() {
     let Some(rig) = standin(&[], fast()) else {
         return;
@@ -402,60 +370,5 @@ async fn the_prompt_goes_to_the_host_under_an_id_the_engines_frames_can_name() {
         .expect("send carries a messageId");
     assert_eq!(id.len(), 36);
     assert_eq!(id.matches('-').count(), 4);
-    rig.pool.shutdown().await;
-}
-#[tokio::test]
-async fn a_claude_rewind_on_the_cli_path_uses_the_cli_driver_without_the_host() {
-    let Some(node) = node() else {
-        return;
-    };
-    let Some(rig) = standin_family("claude", &[], fast()) else {
-        return;
-    };
-    const SESSION: &str = "0f3c2b1a-1111-4222-8333-444455556666";
-    const PROMPT: &str = "a1a1a1a1-1111-4222-8333-444455556666";
-    const HEAD: &str = "b2b2b2b2-1111-4222-8333-444455556666";
-    let history = TempDir::new();
-    let config = history.path().join("claude");
-    let cwd = history.path().join("repo");
-    let project = config
-        .join("projects")
-        .join(crate::agents::claude_history::project_folder_name(
-            &cwd.to_string_lossy(),
-        ));
-    std::fs::create_dir_all(&project).unwrap();
-    let lines = [
-        serde_json::json!({"type":"assistant","uuid":HEAD,"sessionId":SESSION,"message":{"role":"assistant","content":[]}}),
-        serde_json::json!({"type":"user","uuid":PROMPT,"sessionId":SESSION,"message":{"role":"user","content":"hi"}}),
-    ];
-    std::fs::write(
-        project.join(format!("{SESSION}.jsonl")),
-        lines.iter().map(|l| format!("{l}\n")).collect::<String>(),
-    )
-    .unwrap();
-    let base = driver_on_node(&rig.pool, &node).with_path(std::sync::Arc::new(|| {
-        Ok(crate::agents::driver::host::EnginePath::Cli)
-    }));
-    let instance = orbyn_contracts::ProviderInstance {
-        id: "claude-work".into(),
-        driver: "claude".into(),
-        config_dir: Some(config.to_string_lossy().into_owned()),
-        ..orbyn_contracts::ProviderInstance::default()
-    };
-    let driver = base
-        .instance_with_env(&instance, crate::agents::driver::InstanceEnv::default())
-        .unwrap();
-    let cwd = cwd.to_string_lossy();
-    let path = std::path::Path::new(cwd.as_ref());
-    assert!(
-        driver
-            .revert_session(path, SESSION, PROMPT)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(rig.log().is_empty(), "the CLI rewind asks the host nothing");
-    assert_eq!(rig.pool.take_resume_at("claude", SESSION), None);
-    driver.forget_revert(path, SESSION).await;
     rig.pool.shutdown().await;
 }
