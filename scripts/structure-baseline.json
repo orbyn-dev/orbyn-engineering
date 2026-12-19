@@ -29,7 +29,7 @@
     "crates/orbyn-core/src/agents/driver/host/tests/pi.rs": 959,
     "crates/orbyn-core/src/agents/driver/host/tests/standin.mjs": 795,
     "crates/orbyn-core/src/agents/driver/host/transport/connection.rs": 1061,
-    "crates/orbyn-core/src/agents/driver/host/transport/pool.rs": 747,
+    "crates/orbyn-core/src/agents/driver/host/transport/pool.rs": 654,
     "crates/orbyn-core/src/agents/driver/mod.rs": 886,
     "crates/orbyn-core/src/agents/engines/catalog/known.rs": 775,
     "crates/orbyn-core/src/agents/history/claude_history.rs": 738,
