@@ -50,7 +50,7 @@ export function PreferenceInheritance({ row, view, global, members, overrides, m
   const id = useId();
   const trigger = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const popover = usePopover({ kind: "fields", root: panel, active: open, trigger: () => trigger.current, onClose: () => setOpen(false) });
+  const popover = usePopover({ kind: "fields", root: panel, active: open, trigger: () => trigger.current, onClose: () => setOpen(false), resize: "keep" });
   const summary = preferenceSource(view, mixed, members);
   useLayoutEffect(() => {
     if (!open || !panel.current) return;

@@ -167,7 +167,12 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
   // Keep the ranked list while the project roster is unavailable. An unknown name is not an unassigned decision.
   const grouped = names.size > 0 || owned.length + autonomy.length === 0;
   if (state.status === "loading") return <Loading label="Checking for requests…" rows={4} />;
-  if (state.status === "error") return <ErrorState title="Can’t read what needs you" failure={state.failure} onRetry={state.retry} />;
+  if (state.status === "error") return (
+    <>
+      <ErrorState title="Can’t read what needs you" failure={state.failure} onRetry={state.retry} />
+      {state.checkedAt ? <p className="ny-note">Last checked {new Date(state.checkedAt).toLocaleTimeString()}</p> : null}
+    </>
+  );
 
   const handlers: NeedsActions = {
     act(item: NeedsItem, action: NeedsAction, anchor: HTMLElement, event?: MouseEvent<HTMLButtonElement>) {

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -79,4 +79,23 @@ it("rechecks a cached empty Inbox before showing it and keeps one subscriber", a
   release();
   expect(await screen.findByRole("list", { name: "Needs you" })).toBeVisible();
   expect(sharedReads()).toBe(before + 1);
+});
+
+it("remembers the selected Inbox project scope on the sidebar link after leaving", async () => {
+  mock.reset("crew-empty");
+  window.location.hash = "#/crew/inbox?project=p-two";
+  const view = render(
+    <NeedsYouShared>
+      <CrewNavRow route={{ name: "home" }} />
+      <NeedsYouInbox />
+    </NeedsYouShared>,
+  );
+  const link = await screen.findByRole("link", { name: /^Inbox/ });
+  await waitFor(() => expect(link).toHaveAttribute("href", "#/crew/inbox?project=p-two"));
+  act(() => {
+    window.location.hash = "#/threads/t-1";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() => expect(link).toHaveAttribute("href", "#/crew/inbox?project=p-two"));
+  view.unmount();
 });

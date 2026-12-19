@@ -33,12 +33,16 @@ function Live({ children }: { children: ReactNode }) {
   // Crew and Activity use the work context even when Inbox itself is global.
   const project = repo === "loading" || repo === null ? null : repo.id;
   const entry = route.name === "crew" && route.tab === "inbox" ? route.repo ?? null : undefined;
-  const inboxProject = entry ?? null;
-  const state = useNeedsYou(inboxProject);
+  // Keep the scope the person last chose in the Inbox so the sidebar's Inbox row returns there.
+  const [last, setLast] = useState<string | null>(null);
+  const inboxProject = entry === undefined ? last : entry;
+  // Only an Inbox address scopes the shared read; elsewhere every project's rows stay available.
+  const state = useNeedsYou(entry ?? null);
   const previous = useRef(entry);
   // The provider survives route changes. Recheck before the cached empty state can paint.
   useLayoutEffect(() => {
     if (entry !== undefined) {
+      setLast(entry);
       if (previous.current !== entry && state.status !== "loading" && !(state.status === "ready" && state.checking)) state.retry();
     }
     previous.current = entry;
