@@ -307,3 +307,147 @@ fn every_protocol_error_kind_has_a_name_on_the_wire() {
     unknown.last_error = Some(K::Unknown);
     assert_eq!(contract(&unknown).last_error_kind, None);
 }
+
+#[tokio::test]
+async fn core_stop_background_task_routes_through_claude_cli_or_returns_not_found() {
+    let dir = crate::testing::TempDir::new();
+    let project_dir = dir.path().join("project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let mut config = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.engine_host = None;
+    let core = crate::Core::open(config).unwrap();
+    let project = core
+        .store
+        .add_project(crate::store::NewProject {
+            path: project_dir.to_str().unwrap(),
+            name: "P",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let add_thread = |title: &str| {
+        core.store
+            .create_thread(crate::store::NewThread {
+                project_id: project.id.clone(),
+                title: title.into(),
+                engine: "claude".into(),
+                model: None,
+                cwd: project_dir.to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap()
+    };
+    let thread = add_thread("Thread");
+    assert_eq!(
+        core.stop_background_task("missing", "bg-1")
+            .await
+            .unwrap_err()
+            .code(),
+        "not_found"
+    );
+    assert_eq!(
+        core.stop_background_task(&thread.id, "bg-1")
+            .await
+            .unwrap_err()
+            .code(),
+        "not_found"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let run_dir = dir.path().join("run");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let (stdin_log, script) = (dir.path().join("stdin.log"), dir.path().join("fake-claude"));
+        std::fs::write(&script, format!(
+            "#!/bin/sh\nread -r p\nprintf '%s\\n' \"$p\" >> '{log}'\n\
+             echo '{{\"type\":\"system\",\"subtype\":\"task_started\",\"task_id\":\"bg-cli-1\",\"task_type\":\"local_bash\",\"description\":\"w\"}}'\n\
+             while read -r line; do\n  printf '%s\\n' \"$line\" >> '{log}'\n  case \"$line\" in *\"stop_task\"*) \
+             echo '{{\"type\":\"system\",\"subtype\":\"task_notification\",\"task_id\":\"bg-cli-1\",\"status\":\"stopped\"}}'; \
+             echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}}'; exit 0;; esac\ndone\n",
+            log = stdin_log.display()
+        )).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let driver = ClaudeDriver::new(
+            script.to_string_lossy().into_owned(),
+            Duration::from_secs(5),
+        );
+        let (events_tx, mut events_rx) = tokio::sync::mpsc::channel(64);
+        let spec = crate::agents::driver::RunSpec {
+            run_id: "r".into(),
+            thread_id: thread.id.clone(),
+            cwd: project_dir.clone(),
+            checkout: project_dir.clone(),
+            library: dir.path().to_path_buf(),
+            local_skills: None,
+            prompt: "bg".into(),
+            user_prompt: "bg".into(),
+            context: String::new(),
+            kind: crate::agents::driver::RunKind::Turn,
+            mode: orbyn_contracts::PermissionMode::Supervised,
+            model: None,
+            effort: None,
+            options: Default::default(),
+            resume: None,
+            mcp_url: None,
+            server_url: None,
+            run_dir,
+            confine: None,
+            crew_task: None,
+            result_schema: None,
+            attachments: vec![],
+        };
+        let handle = driver.start_run(spec, events_tx).await.unwrap();
+        crate::testing::poll_until(Duration::from_secs(5), || {
+            crate::agents::driver::claude::protocol_has_live_task_for_test(&thread.id, "bg-cli-1")
+                .then_some(())
+        })
+        .await
+        .unwrap();
+
+        let other = add_thread("Other");
+        assert_eq!(
+            core.stop_background_task(&other.id, "bg-cli-1")
+                .await
+                .unwrap_err()
+                .code(),
+            "not_found"
+        );
+        core.stop_background_task(&thread.id, "bg-cli-1")
+            .await
+            .unwrap();
+        while let Some(ev) = tokio::time::timeout(Duration::from_secs(5), events_rx.recv())
+            .await
+            .unwrap()
+        {
+            if matches!(
+                ev,
+                crate::agents::driver::EngineEvent::Finished(
+                    crate::agents::driver::EngineOutcome::Completed
+                )
+            ) {
+                break;
+            }
+        }
+        let _ = handle.task.await;
+        let logged = std::fs::read_to_string(&stdin_log).unwrap();
+        assert!(
+            logged.contains("\"subtype\":\"stop_task\"")
+                && logged.contains("\"task_id\":\"bg-cli-1\"")
+        );
+        assert_eq!(
+            core.stop_background_task(&thread.id, "bg-cli-1")
+                .await
+                .unwrap_err()
+                .code(),
+            "not_found"
+        );
+    }
+}

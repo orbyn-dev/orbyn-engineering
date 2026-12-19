@@ -235,11 +235,11 @@ pub fn workflow_item_id(tool_call_id: &str) -> String {
     format!("{tool_call_id}:workflow")
 }
 
-/// A request to a running engine that is not a message.
+/// A non-message control sent to a running engine: stop a workflow call or background task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunControl {
-    /// Stop the engine's own workflow task that this tool call launched.
     StopWorkflow { tool_call_id: String },
+    StopTask { task_id: String },
 }
 
 #[async_trait]
