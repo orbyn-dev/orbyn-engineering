@@ -217,3 +217,75 @@ async fn channel_background_daily_budget_debits_turn_and_refuses_after_cap() {
     assert_start_refused(&s, &second, "daily budget spent: alpha");
     s.core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn turn_window_hit_still_finishes_a_completed_goal_proof_handoff() {
+    let gate = Arc::new(Notify::new());
+    let held = gate.clone();
+    let plan: Arc<dyn Fn(&str) -> ReplayPlan + Send + Sync> = Arc::new(move |prompt| {
+        if prompt.contains("REPLAY-BOUNDARY") {
+            ReplayPlan::HoldText {
+                gate: held.clone(),
+                text: "Boundary work done.\nRESULT: DONE".into(),
+            }
+        } else {
+            ReplayPlan::Text("ok".into())
+        }
+    });
+    let s = setup(plan, true, true, 20, 300, 900).await;
+    let steps = json!([
+        { "id": "work-1", "title": "Do the work", "kind": "work", "depends_on": [] },
+        { "id": "check-1", "title": "Check it", "kind": "check", "depends_on": ["work-1"] },
+        { "id": "review-1", "title": "Review it", "kind": "review", "depends_on": ["work-1"] }
+    ]);
+    let (goal_id, lead_run) = start_goal(&s, steps).await;
+    let binding = lead_binding(&s, &lead_run);
+    let reply = s
+        .core
+        .crew_delegate_tool(
+            &binding,
+            &json!({
+                "bot": "backend",
+                "prompt": "REPLAY-BOUNDARY work on the change",
+                "goal_id": goal_id,
+                "step_id": "work-1",
+                "reason": "Backend owns the change."
+            }),
+        )
+        .await
+        .unwrap();
+    let task_id = reply["task_id"].as_str().unwrap().to_owned();
+    s.core.drain_project_queues(&s.project_id).await;
+    let worker = wait_until(2400, Duration::from_millis(10), || {
+        worker_thread(&s, "backend")
+    })
+    .await
+    .expect("goal worker executing");
+    {
+        let mut reg = s.core.crew.channel_runs.lock().unwrap();
+        reg.active_by_child
+            .get_mut(&worker)
+            .unwrap()
+            .turn_budget_hit = true;
+    }
+    gate.notify_one();
+    wait_until(2400, Duration::from_millis(10), || {
+        let goal = s.core.store.crew_goal(&s.lead_id).unwrap()?;
+        goal.attempts
+            .iter()
+            .find(|a| a.task_id == task_id && a.state == "succeeded")
+            .map(|_| ())
+    })
+    .await
+    .expect("boundary goal proof handoff still finishes");
+    let goal = s.core.store.crew_goal(&s.lead_id).unwrap().unwrap();
+    let attempt = goal.attempts.iter().find(|a| a.task_id == task_id).unwrap();
+    assert_eq!(attempt.state, "succeeded");
+    assert!(
+        attempt
+            .evidence
+            .as_deref()
+            .is_some_and(|evidence| evidence.contains("RESULT: DONE"))
+    );
+    s.core.runs.shutdown().await;
+}
