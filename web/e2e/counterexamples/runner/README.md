@@ -14,10 +14,15 @@ judges every frame; the runner never decides a pass, finding or policy.
 - `--variants <file>` opts into four-version comparisons. With a valid map the runner reports
   `supportsVariants: true`, advertises only `reviewsSwitchIdentity` (the static calibration fixture
   cannot attest four trees), and refuses any variant request without a matching variant target.
+- A runner digest pin is set in the runner configuration JSON passed to the service, for example
+  `{"program":"/opt/node/bin/node","args":[".../runner.mjs"],"cwd":"/path/to/web","digest":"<sha256>"}`;
+  `--capabilities` reports the digest and a pin mismatch makes the core report the runner
+  unavailable instead of running it.
 
 ## Variant map (`--variants`)
 
-The person-configured map names four clean checkouts, their built UIs and the service binary:
+The person-configured map names four clean checkouts, their built UIs and the service binary
+(`orbynd` may differ per slot; `variants.mjs map` accepts `--<slot>-orbynd <binary>`):
 
 ```json
 {
@@ -30,7 +35,7 @@ The person-configured map names four clean checkouts, their built UIs and the se
 
 Rules enforced before a comparison starts: every checkout is clean; base, A, B and combined are
 four distinct commits, four distinct trees and four distinct canonical physical workspaces;
-`commit`, when present, equals the checkout HEAD; the binary exists; each UI has `index.html` and
+`commit`, when present, equals the checkout HEAD; the configured per-slot binary exists; each UI has `index.html` and
 `.counterexample-build.json`; and the stamp's `treeDigest` equals the checkout's current tree
 digest. The build stamp formula is:
 
@@ -49,6 +54,7 @@ node web/e2e/counterexamples/runner/variants.mjs map --orbynd /abs/orbynd --out 
   --a-root /abs/checkout-a --a-ui /abs/ui-a \
   --b-root /abs/checkout-b --b-ui /abs/ui-b \
   --combined-root /abs/checkout-combined --combined-ui /abs/ui-combined
+# backend-changing candidates: add --a-orbynd /abs/orbynd-a (repeat for base/b/combined)
 ```
 
 Run the opt-in real-build spec with the map and binary:

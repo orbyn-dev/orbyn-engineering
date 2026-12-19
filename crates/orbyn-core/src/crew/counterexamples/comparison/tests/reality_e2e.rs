@@ -104,6 +104,7 @@ async fn real_four_tree_comparison_imports_through_the_trusted_source() {
             variants_path.to_string_lossy().into_owned(),
         ],
         cwd: Some(web.clone()),
+        digest: None,
     });
     let core = Arc::new(Core::open(config).unwrap());
     let project = fixtures::project(&core, &project_path.to_string_lossy(), "Reality E2E", true);

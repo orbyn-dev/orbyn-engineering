@@ -96,8 +96,10 @@ runner tears down its nested Playwright group and removes its own temp folder on
   verbatim, and the thread fallback for an inconclusive comparison is a fixed public sentence.
 - Trust anchor: the runner and fixture digests bind the runner identity and fixture format, not the
   fixture's source code. The person-configured executable path is the trust boundary (there is no
-  default runner), and the browser runner's digest covers its wrapper, observer and harness files;
-  pinning a runner digest in configuration is not implemented yet.
+  default runner), and the browser runner's digest covers its wrapper, observer and harness files.
+  The runner configuration (or `ORBYN_COUNTEREXAMPLES_RUNNER` JSON) may pin that digest with
+  `digest`; a capability probe that reports another digest marks the runner unavailable instead of
+  trusting it.
 - The runner is configured by the person or a test, never by scenario content. The repository's
   browser runner lives under `web/e2e/counterexamples/runner/` and uses the same real service +
   stand-in forge + Playwright harness as the real specs, with synthetic accounts and no production
@@ -230,7 +232,11 @@ pair is relevant, no comparison is created.
   comparison starts; there is no fallback to comparing the current tree. The repository browser
   runner advertises variants when a person-configured `--variants` map resolves four clean
   checkouts with four distinct commits and trees; each variant is served from its own built UI
-  and service binary in a disposable data directory. `web/e2e/counterexamples/runner/README.md`
+  and service binary in a disposable data directory. The map may name a distinct `orbynd` binary
+  per slot (`--<slot>-orbynd`), so backend-changing candidate variants run distinct service
+  binaries; each observed tree records the SHA-256 of its own configured binary. Runner digest
+  pinning (`digest` in the runner config JSON) is checked at the capability probe and a mismatch
+  reports the runner unavailable. `web/e2e/counterexamples/runner/README.md`
   documents the map and the `.counterexample-build.json` stamp (sha256 of `tree:<git-tree>` and
   `status:<porcelain>`); `variants.mjs` writes and checks both. Each variant observation returns
   its observed tree identity (commit, git tree object id, custom tree digest, clean flag,
@@ -243,8 +249,8 @@ pair is relevant, no comparison is created.
   variant request for it, and a comparison on it is refused before execution. Without a valid
   variant map the runner reports `supportsVariants: false` and refuses comparisons; unit tests
   exercise the same contract with a controlled variant double. The real four-tree spec is opt-in
-  (`ORBYN_COUNTEREXAMPLES_VARIANTS`) and demonstrates frontend variants over one shared backend;
-  backend-changing candidates with distinct service binaries remain a follow-up.
+  (`ORBYN_COUNTEREXAMPLES_VARIANTS`) and demonstrates frontend variants over one shared backend
+  in the shipped demo, or distinct backend binaries when the map names them per slot.
 - **Schedules and evidence.** The compared schedule is the scenario's `reversed replies`
   schedule by default (the known mismatch schedule) or an explicit `scheduleId`; a runner that
   offers only one generated schedule falls back to that schedule (recorded on the comparison). Every variant
@@ -418,13 +424,15 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   composer dialog's scenario/comparison/run/finding states, and the paired comparison card (`cx-pair`,
   `cx-decided`, `cx-outcomes`: synchronized two-fix replay, text explanation, choose fix 1 or
   fix 2, accept both, decide later, dismiss, and stale eligibility).
-- **Real four-version runner (frontend demo).** The repository browser runner serves four real
-  built frontend trees from a person-configured `--variants` map, checks their clean commits and
-  build stamps, records each observed tree and drives the real Reviews page for base, A, B and A +
-  B. The verified demo builds four frontend variants over one shared backend binary; a
-  backend-changing candidate pair with distinct service binaries, and making the opt-in real spec
-  part of default CI, remain follow-ups tracked in issue #3502. The runner is trusted
-  person-configured code; scenario or repository prose is never executed.
+- **Real four-version runner.** The repository browser runner serves four real
+  built variant trees from a person-configured `--variants` map, checks their clean commits and
+  build stamps, records each observed tree (including the SHA-256 of its own service binary) and
+  drives the real Reviews page for base, A, B and A + B. Each slot may name its own `orbynd`
+  binary (`--<slot>-orbynd`), supporting backend-changing candidate variants; the shipped demo
+  exercises four frontend variants and the opt-in spec asserts each version's configured binary
+  digest. Making the opt-in real spec part of default CI and the remaining items in issue #3502
+  are follow-ups. The runner is trusted person-configured code; scenario or repository prose is
+  never executed.
 - **One known schedule per comparison.** The comparison replays the selected schedule (the
   known/reduced check) for all four versions and repeats it for confidence; it does not shrink
   each version separately. The question's frames are the recorded visible states of A and B on

@@ -42,10 +42,14 @@ pub struct CounterexampleRunnerConfig {
     pub args: Vec<String>,
     #[serde(default)]
     pub cwd: Option<PathBuf>,
+    /// Optional SHA-256 digest pin: the runner's reported capability digest must equal it, or the
+    /// runner is reported unavailable and no run can execute.
+    #[serde(default)]
+    pub digest: Option<String>,
 }
 
 impl CounterexampleRunnerConfig {
-    /// Reads `ORBYN_COUNTEREXAMPLES_RUNNER`: JSON `{program, args, cwd}` or a bare program path.
+    /// Reads `ORBYN_COUNTEREXAMPLES_RUNNER`: JSON `{program, args, cwd, digest}` or a bare program path.
     pub fn from_env_value(value: &str) -> Option<Self> {
         let value = value.trim();
         if value.is_empty() {
@@ -58,8 +62,17 @@ impl CounterexampleRunnerConfig {
                 program: value.to_owned(),
                 args: Vec::new(),
                 cwd: None,
+                digest: None,
             })
         }
+    }
+
+    /// The configured runner digest pin, trimmed and lower-cased when present and non-empty.
+    pub fn pinned_digest(&self) -> Option<String> {
+        self.digest
+            .as_deref()
+            .map(|digest| digest.trim().to_ascii_lowercase())
+            .filter(|digest| !digest.is_empty())
     }
 }
 

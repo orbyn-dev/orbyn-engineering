@@ -7,6 +7,8 @@
 //   node variants.mjs map --orbynd <binary> --out <variants.json> \
 //     --base-root <r> --base-ui <ui> --a-root <r> --a-ui <ui> \
 //     --b-root <r> --b-ui <ui> --combined-root <r> --combined-ui <ui>
+//   Pass --<slot>-orbynd <binary> for a backend-changing candidate so each slot runs its own
+//   service binary (the shared --orbynd stays the default for slots without one).
 //
 // See README.md for the map schema and the build-stamp formula.
 import { createHash } from "node:crypto";
@@ -61,9 +63,7 @@ if (command === "stamp") {
 } else if (command === "map") {
   const orbynd = arg("--orbynd");
   const out = arg("--out");
-  if (!orbynd || !out) fail("usage: variants.mjs map --orbynd <binary> --out <variants.json> [--base-root ... --base-ui ...]");
-  const binary = resolve(orbynd);
-  if (!existsSync(binary)) fail(`missing binary: ${binary}`);
+  if (!out) fail("usage: variants.mjs map --orbynd <binary> --out <variants.json> [--<slot>-orbynd <binary>] [--base-root ... --base-ui ...]");
   const map = {};
   const commits = new Set();
   const trees = new Set();
@@ -74,6 +74,11 @@ if (command === "stamp") {
     const root = arg(rootFlag);
     const ui = arg(uiFlag);
     if (!root || !ui) fail(`missing ${rootFlag} or ${uiFlag}`);
+    const binaryFlag = `--${slot}-orbynd`;
+    const slotOrbynd = arg(binaryFlag) ?? orbynd;
+    if (!slotOrbynd) fail(`missing --orbynd or ${binaryFlag} for ${slot}`);
+    const binary = resolve(slotOrbynd);
+    if (!existsSync(binary)) fail(`missing binary for ${slot}: ${binary}`);
     const resolvedRoot = resolve(root);
     const resolvedUi = resolve(ui);
     const state = treeState(resolvedRoot);

@@ -21,6 +21,8 @@ pub mod reality;
 #[cfg(test)]
 mod repair_tests;
 pub mod runner;
+#[cfg(test)]
+mod runner_pin_tests;
 mod runtime;
 #[cfg(test)]
 mod runtime_tests;
@@ -56,6 +58,7 @@ const CAPABILITIES_TTL: Duration = Duration::from_secs(30);
 #[derive(Default)]
 pub(crate) struct CounterexamplesRuntime {
     runner: Mutex<Option<Arc<dyn ScenarioRunner>>>,
+    pinned_digest: Mutex<Option<String>>,
     cancels: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
     capabilities: tokio::sync::Mutex<Option<(Instant, Result<RunnerCapabilities, String>)>>,
     /// Serialises one repair dispatch per core so two calls cannot both pass the unlinked check.
@@ -78,12 +81,19 @@ impl std::fmt::Debug for CounterexamplesRuntime {
 impl CounterexamplesRuntime {
     /// Installs the person-configured runner. `None` leaves execution unavailable.
     pub(crate) fn configure(&self, config: Option<CounterexampleRunnerConfig>) {
+        let pinned = config
+            .as_ref()
+            .and_then(CounterexampleRunnerConfig::pinned_digest);
         let runner =
             config.map(|config| Arc::new(ProcessRunner::new(config)) as Arc<dyn ScenarioRunner>);
         *self
             .runner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = runner;
+        *self
+            .pinned_digest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = pinned;
         if let Ok(mut cache) = self.capabilities.try_lock() {
             *cache = None;
         }
@@ -100,6 +110,13 @@ impl CounterexamplesRuntime {
 
     pub(crate) fn runner(&self) -> Option<Arc<dyn ScenarioRunner>> {
         self.runner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn pinned_digest(&self) -> Option<String> {
+        self.pinned_digest
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
@@ -182,7 +199,12 @@ impl Core {
             }
         }
         let result = match runner.capabilities().await {
-            Ok(capabilities) => Ok(capabilities),
+            Ok(capabilities) => match self.crew.counterexamples.pinned_digest() {
+                Some(pinned) if !pinned.eq_ignore_ascii_case(&capabilities.digest) => Err(
+                    "The Counterexamples runner does not match the pinned runner digest.".into(),
+                ),
+                _ => Ok(capabilities),
+            },
             Err(failure) => Err(failure.reason),
         };
         {
