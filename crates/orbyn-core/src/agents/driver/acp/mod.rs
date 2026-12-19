@@ -5,6 +5,8 @@
 mod antigravity;
 mod bundled;
 mod compact;
+#[path = "deepseek/deepseek_probe.rs"]
+mod deepseek_probe;
 mod efforts;
 mod events;
 mod handshake;
@@ -411,6 +413,9 @@ impl EngineDriver for AcpDriver {
     async fn probe(&self) -> EngineProbe {
         if let Some(probe) = self.bundled_probe() {
             return probe;
+        }
+        if self.family() == "deepseek" {
+            return self.deepseek_probe();
         }
         EngineProbe {
             path: crate::host::process::resolve(&self.engine.target).map(|command| command.path),

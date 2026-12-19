@@ -141,10 +141,10 @@ pub fn is_limit_failure(text: &str) -> bool {
     .any(|phrase| lower.contains(phrase))
 }
 
-/// Auth failure message for bundled DeepSeek, pointing to connection settings rather than a CLI.
+/// Auth failure message for built-in DeepSeek API key storage, pointing to connection settings rather than a CLI.
 pub const BUNDLED_DEEPSEEK_AUTH_MESSAGE: &str = "DeepSeek isn't connected. Open connection settings to sign in or check your API key, then try again.";
 
-/// True for engines bundled into Orbyn (DeepSeek and its profiles).
+/// True for DeepSeek and its profiles, which use Orbyn's built-in API key storage.
 pub fn is_bundled_engine(engine_id: &str) -> bool {
     engine_id == "deepseek" || engine_id.starts_with("deepseek:")
 }
@@ -298,7 +298,7 @@ pub fn failure_message(text: &str, sign_in: Option<&str>) -> String {
     failure_message_for(text, sign_in, None)
 }
 
-/// Engine-aware variant of [`failure_message`]: bundled DeepSeek points to connection
+/// Engine-aware variant of [`failure_message`]: DeepSeek points to connection
 /// settings instead of generic CLI sign-in advice.
 pub fn failure_message_for(text: &str, sign_in: Option<&str>, engine_id: Option<&str>) -> String {
     let cleaned = outward(text);
