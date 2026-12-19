@@ -61,4 +61,13 @@ export const crewSelectionFrames = {
       { do: "wait", ms: 600 },
     ],
   },
+  "crew-routine-approved": {
+    route: "#/crew/activity?project=p-app",
+    scenario: "crew",
+    steps: [
+      ...openSummary("While you were away"),
+      { do: "click", role: "button", name: "Approve next step" },
+      { do: "wait", ms: 600 },
+    ],
+  },
 };
