@@ -1,5 +1,7 @@
 //! Per-turn advice for a ready Team lead or its active worker. Only fixed checks
 //! and bounded model observations enter engine context. Nothing here approves work.
+mod sem;
+
 use std::collections::{BTreeSet, HashSet};
 
 use orbyn_contracts::{ChangeStatus, CrewBotRole, FuturesFixture, FuturesOperation, Thread};
@@ -28,58 +30,6 @@ impl Core {
             expected_cwd,
             profile.as_deref(),
         )
-    }
-
-    /// Async turn-context builder that enriches deterministic decision resolution with
-    /// `sem_impact` affected symbols when `sem` is available on the checkout (0 LLM calls,
-    /// graceful fallback when `sem` is unavailable).
-    pub(crate) async fn crew_turn_context_with_sem(
-        &self,
-        thread: &Thread,
-        prompt: &str,
-        selected: &[String],
-    ) -> Option<String> {
-        let is_team_or_worker = self.chief_of_staff_context(thread).is_some()
-            || self
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .active_by_child
-                .contains_key(&thread.id);
-        let impacted_symbols = if is_team_or_worker
-            && self.crew_enabled()
-            && !prompt.trim_start().starts_with("<crew-")
-            && self
-                .store
-                .project(&thread.project_id)
-                .is_ok_and(|p| p.trusted)
-        {
-            match self
-                .sem_impact(
-                    &thread.project_id,
-                    Some(&thread.id),
-                    None,
-                    None,
-                    None,
-                    false,
-                )
-                .await
-            {
-                Ok(resp) if resp.available => resp
-                    .affected_entities
-                    .into_iter()
-                    .map(|e| e.name)
-                    .filter(|n| !n.trim().is_empty())
-                    .take(64)
-                    .collect::<Vec<_>>(),
-                _ => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
-        let stack = super::planning_context::detect_stack(&thread.cwd).await;
-        self.crew_turn_context_inner(thread, prompt, selected, &impacted_symbols, stack.as_ref())
     }
 
     #[cfg(test)]
