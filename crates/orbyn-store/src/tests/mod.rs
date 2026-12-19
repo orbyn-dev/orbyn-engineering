@@ -18,6 +18,7 @@ mod store_cascades;
 mod store_integrity;
 mod thread_tool_events;
 mod usage_and_recovery;
+mod usage_query;
 mod usage_retention;
 
 pub(super) struct Fixture {
