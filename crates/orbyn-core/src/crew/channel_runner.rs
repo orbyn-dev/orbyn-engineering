@@ -175,6 +175,11 @@ impl ChannelRunRegistry {
         self.last_launch_turns.remove(task);
     }
 
+    /// Drops a goal attempt's verification proof when a stall pause settles it without run end.
+    pub(crate) fn clear_goal_proof(&mut self, task: &str) {
+        self.goal_proofs.remove(task);
+    }
+
     pub(crate) fn load(store: &Store) -> Self {
         Self {
             wake: load_wake_coordinator(store),

@@ -509,20 +509,19 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
                 // run_ended reads the pause record, applies the closed label/summary, and for a
                 // goal attempt records the cancelled attempt; no goal is touched for non-goal work.
                 true
-            } else if goal_target {
-                // No live run to end through run_ended: record the closed cancelled outcome now.
-                if let Err(error) =
-                    core.store
-                        .mark_crew_goal_attempt(&parent, &task, "cancelled", Some(&summary))
-                {
-                    tracing::warn!(%error, %worker, "could not record the stalled goal attempt");
-                }
-                core.crew.channels.notify_goal(&parent);
-                true
             } else {
-                // Non-goal fallback: no live run to cancel. Pause the channel task through the
-                // existing bot pause path so the state is visible in crew_thread_bots, then drop
-                // the active entry; no goal is created or updated.
+                // No live run to end through run_ended: settle goal/channel/drain and clear state.
+                if goal_target {
+                    if let Err(error) = core.store.mark_crew_goal_attempt(
+                        &parent,
+                        &task,
+                        "cancelled",
+                        Some(&summary),
+                    ) {
+                        tracing::warn!(%error, %worker, "could not record the stalled goal attempt");
+                    }
+                    core.crew.channels.notify_goal(&parent);
+                }
                 let _ = core.crew.channels.pause_bot_task(
                     &parent,
                     &bot_id,
@@ -538,7 +537,12 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     reg.active_by_child.remove(worker);
+                    reg.stall_episodes.remove(&task);
+                    if goal_target {
+                        reg.clear_goal_proof(&task);
+                    }
                 }
+                core.kick_channel_drain(project);
                 true
             }
         }
@@ -562,24 +566,17 @@ fn schedule_timer(core: &Arc<Core>, worker: &str, task: &str, parent: &str, dead
         state.timer_token
     };
     let delay = deadline.saturating_sub(unix_now()).max(0) as u64;
-    let core = Arc::clone(core);
+    let weak = Arc::downgrade(core);
+    let epoch = core.store.epoch().to_owned();
     let worker = worker.to_owned();
     let task = task.to_owned();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(delay)).await;
-        {
-            let reg = core
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let current = reg
-                .stall_episodes
-                .get(&task)
-                .is_some_and(|state| state.timer_token == token && state.pause.is_none());
-            if !current {
-                return;
-            }
+        let Some(core) = weak.upgrade() else {
+            return;
+        };
+        if core.store.epoch() != epoch {
+            return;
         }
         {
             let mut reg = core
@@ -587,11 +584,14 @@ fn schedule_timer(core: &Arc<Core>, worker: &str, task: &str, parent: &str, dead
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(state) = reg.stall_episodes.get_mut(&task)
-                && state.timer_token == token
-            {
-                state.timer_deadline = None;
-            }
+            let Some(state) = reg
+                .stall_episodes
+                .get_mut(&task)
+                .filter(|state| state.timer_token == token && state.pause.is_none())
+            else {
+                return;
+            };
+            state.timer_deadline = None;
         }
         let now = deadline.max(unix_now());
         let _ = evaluate(&core, &worker, now).await;
