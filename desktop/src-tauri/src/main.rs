@@ -1,5 +1,4 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 mod activity;
 mod app_update;
 mod browser;
@@ -29,7 +28,6 @@ mod testing;
 mod voice;
 mod window_actions;
 mod window_frame;
-
 use core_process::{CoreProcess, ServiceMessage};
 use links::ServicePort;
 use menu::Zoom;
@@ -40,7 +38,6 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindow, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
-
 struct Core(Mutex<Option<CoreProcess>>);
 /// Fences window requests queued by an earlier service process.
 #[derive(Default)]
@@ -49,11 +46,9 @@ struct ServiceGeneration(AtomicU64);
 #[derive(Default)]
 struct Restarts(Mutex<restart_policy::RestartPolicy>);
 struct WaitingLinks(Mutex<Vec<String>>);
-
 pub(crate) fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
 }
-
 pub(crate) fn core_app_url(app: &AppHandle) -> Option<url::Url> {
     app.state::<Core>()
         .0
@@ -62,7 +57,6 @@ pub(crate) fn core_app_url(app: &AppHandle) -> Option<url::Url> {
         .as_ref()
         .map(CoreProcess::app_url)
 }
-
 pub(crate) fn reveal(app: &AppHandle) {
     if let Some(window) = main_window(app) {
         let _ = window.show();
@@ -70,7 +64,6 @@ pub(crate) fn reveal(app: &AppHandle) {
         let _ = window.set_focus();
     }
 }
-
 /// Clear the native maximize overlay before replacing a document without React cleanup.
 fn navigate(window: &WebviewWindow, url: url::Url) -> tauri::Result<()> {
     snap_overlay::clear(window);
@@ -193,6 +186,13 @@ fn launch_core(app: &AppHandle) {
                 }
             }
             ServiceMessage::Activity(now) => activity::apply(&messages, now),
+            ServiceMessage::ComputerOverlayDispatch {
+                request_id,
+                command,
+            } => computer_overlay::answer_dispatch(&messages, request_id, command),
+            ServiceMessage::ComputerOverlaySetMode { request_id, mode } => {
+                computer_overlay::answer_set_mode(&messages, request_id, mode)
+            }
             ServiceMessage::PageCheck {
                 request_id,
                 url,

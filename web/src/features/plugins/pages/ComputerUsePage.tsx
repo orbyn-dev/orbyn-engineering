@@ -24,7 +24,7 @@ const DEFAULT_COMPUTER_USE: ComputerUseConfig = {
 
 const MODE_OPTIONS: { value: ComputerMode; label: string }[] = [
   { value: "off", label: "Off" },
-  { value: "guide_only", label: "Guide only (read-only)" },
+  { value: "guide_only", label: "Guide only (Annotate)" },
   { value: "controlled", label: "Controlled" },
 ];
 
@@ -155,7 +155,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       title={descriptor?.name ?? "Computer Use"}
       description={
         descriptor?.description ??
-        "Screen observation and consented desktop actions; on-screen guidance overlays are not available yet."
+        "Screen observation, click-through guidance overlays, and consented desktop actions."
       }
       badge="Beta"
       beta
@@ -200,9 +200,8 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
           />
         </div>
         <p className="plugins-subtitle">
-          Guide only lets Chief of Staff inspect windows and browser content without clicking;
-          on-screen annotation is unavailable until overlay tools ship. Controlled requires
-          explicit per-app consent and yields immediately on pointer movement or Double-Esc.
+          Mode stays Off until chosen; Guide only annotates, Controlled dispatches consented
+          actions; changing mode never turns voice capture on or off.
         </p>
       </section>
 

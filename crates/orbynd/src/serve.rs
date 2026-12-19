@@ -295,6 +295,14 @@ pub(crate) async fn serve(args: ServeArgs) -> Result<(), String> {
     }
     println!("{start}");
 
+    // The shell may still hold the overlay's default mode when this service starts with a
+    // saved Computer Use mode; tell it once the ready line is out.
+    if args.parent_stdin
+        && let Ok(config) = core.computer_use_config()
+    {
+        core.shell.set_overlay_mode(config.mode);
+    }
+
     if let Some(mut lines) = shell_lines {
         // Every line after the first ready line is for the shell.
         tokio::spawn(async move {

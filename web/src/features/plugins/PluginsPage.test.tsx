@@ -154,9 +154,10 @@ describe("PluginsPage Hub", () => {
 
     render(<PluginsPage plugin="computer_use" />);
     expect(await screen.findByRole("heading", { name: "Computer Use" })).toBeVisible();
-    expect(screen.getByRole("radio", { name: "Guide only (read-only)" })).toBeVisible();
-    expect(screen.queryByRole("radio", { name: /Annotate/ })).toBeNull();
-    expect(screen.getByText(/on-screen annotation is unavailable until overlay tools ship/i)).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Guide only (Annotate)" })).toBeVisible();
+    expect(
+      screen.getByText(/Guide only annotates, Controlled dispatches consented actions/i),
+    ).toBeVisible();
     expect(screen.getByText("Auto-pause on pointer movement")).toBeVisible();
     expect(screen.getByText(/pointer movement always pauses automation/i)).toBeVisible();
     expect(screen.queryByRole("switch", { name: "Auto-pause on pointer movement" })).toBeNull();

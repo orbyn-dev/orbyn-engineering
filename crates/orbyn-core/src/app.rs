@@ -136,17 +136,29 @@ pub struct Core {
 impl Core {
     /// Opens the data directory, takes its owner lock and fences dead owners.
     pub fn open(config: CoreConfig) -> Result<Self> {
-        let backend: Arc<dyn ComputerBackend> = Arc::new(LocalBackend::new(ComputerConfig {
-            desktop_program: config.desktop_program.clone(),
-            browser_path: config.browser_path.clone(),
-            profile_dir: config.data_dir.join("browser-profile"),
-            headless: config.browser_headless,
-            in_process_gpu: config.browser_in_process_gpu,
-        }));
-        Self::open_with(config, backend)
+        let shell = Arc::new(ShellBridge::default());
+        let backend: Arc<dyn ComputerBackend> = Arc::new(
+            LocalBackend::new(ComputerConfig {
+                desktop_program: config.desktop_program.clone(),
+                browser_path: config.browser_path.clone(),
+                profile_dir: config.data_dir.join("browser-profile"),
+                headless: config.browser_headless,
+                in_process_gpu: config.browser_in_process_gpu,
+            })
+            .with_shell(shell.clone()),
+        );
+        Self::open_with_parts(config, backend, shell)
     }
 
     pub fn open_with(config: CoreConfig, backend: Arc<dyn ComputerBackend>) -> Result<Self> {
+        Self::open_with_parts(config, backend, Arc::new(ShellBridge::default()))
+    }
+
+    fn open_with_parts(
+        config: CoreConfig,
+        backend: Arc<dyn ComputerBackend>,
+        shell: Arc<ShellBridge>,
+    ) -> Result<Self> {
         std::fs::create_dir_all(&config.data_dir)?;
         restrict_data_dir(&config.data_dir);
         let lock = take_owner_lock(&config.data_dir)?;
@@ -300,7 +312,7 @@ impl Core {
             code_terminals: Arc::default(),
             setups,
             updates,
-            shell: Arc::new(ShellBridge::default()),
+            shell,
             ide: IdeState::from_env(),
             attention: Arc::default(),
             presence: crate::host::presence::PresenceBook::default(),
