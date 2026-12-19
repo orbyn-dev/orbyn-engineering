@@ -14,32 +14,48 @@ use super::types::{
 };
 use super::validate::{expected_digest_ok, valid_revision, validate_published};
 
+fn valid_root_name(name: &str) -> bool {
+    let (revision, suffix) = name
+        .split_once('@')
+        .map_or((name, None), |(revision, suffix)| (revision, Some(suffix)));
+    valid_revision(revision)
+        && suffix.is_none_or(|suffix| {
+            !suffix.is_empty()
+                && suffix
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
+}
+
+fn root_revision(name: &str) -> &str {
+    name.split_once('@').map_or(name, |(revision, _)| revision)
+}
+
 /// Revisions that pruning must never remove: the current one, the validated recent set,
 /// every active pin's captured revision and anything still mapped to generation 0's
 /// retained root (which lives outside `revisions/` and is never a pruning candidate).
 pub(super) fn keep_revisions(state: &State) -> BTreeSet<String> {
     let mut keep = BTreeSet::new();
-    if let Some(current) = &state.current {
-        keep.insert(current.revision.clone());
+    let dir_name = |path: &Path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    };
+    if let Some(current) = &state.current
+        && let Some(dir) = dir_name(&current.root)
+    {
+        keep.insert(dir);
     }
     keep.extend(state.recent.iter().cloned());
     for (generation, pin) in &state.pinned {
-        let revision = pin
-            .revision
-            .clone()
-            .or_else(|| state.previous_revisions.get(generation).cloned())
-            .or_else(|| {
-                (*generation == state.generation)
-                    .then(|| {
-                        state
-                            .current
-                            .as_ref()
-                            .map(|current| current.revision.clone())
-                    })
-                    .flatten()
-            });
-        if let Some(revision) = revision {
-            keep.insert(revision);
+        let root = if *generation == state.generation {
+            state.current.as_ref().map(|current| current.root.as_path())
+        } else {
+            state.previous_roots.get(generation).map(PathBuf::as_path)
+        };
+        if let Some(dir) = root.and_then(dir_name) {
+            keep.insert(dir);
+        } else if let Some(revision) = &pin.revision {
+            keep.insert(revision.clone());
         }
     }
     keep
@@ -60,17 +76,17 @@ pub(super) fn prune_unkept(cache_dir: &Path, state: &mut State) {
             }
         }
     }
-    let previous = state.previous_revisions.clone();
-    state.previous_roots.retain(|generation, _| {
+    state.previous_roots.retain(|generation, root| {
         *generation == 0
-            || previous
-                .get(generation)
-                .is_some_and(|rev| keep.contains(rev))
+            || root
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|dir| keep.contains(dir))
     });
     state
         .previous_revisions
-        .retain(|generation, revision| *generation == 0 || keep.contains(revision));
-    state.recent.retain(|revision| keep.contains(revision));
+        .retain(|generation, _| *generation == 0 || state.previous_roots.contains_key(generation));
+    state.recent.retain(|dir| keep.contains(dir));
 }
 
 /// Removes stale stage folders however their owner ended.
@@ -133,6 +149,7 @@ pub(super) fn write_current(
     revision: &str,
     tree_digest: &str,
     recent: &[String],
+    root: Option<&str>,
 ) -> Result<()> {
     std::fs::create_dir_all(cache_dir).map_err(|_| {
         CoreError::Invalid("The skill library cache folder could not be created.".into())
@@ -140,6 +157,7 @@ pub(super) fn write_current(
     let current = PersistedCurrent {
         revision: revision.to_owned(),
         tree_digest: tree_digest.to_owned(),
+        root: root.map(str::to_owned),
         recent: recent.to_vec(),
     };
     let text = serde_json::to_vec_pretty(&current).map_err(|_| {
@@ -190,10 +208,15 @@ pub(super) fn recover(cache_dir: &Path, state: &mut State) -> Result<()> {
         return Ok(());
     };
     let revisions = cache_dir.join(REVISIONS_DIR);
+    let root_name = current
+        .root
+        .clone()
+        .unwrap_or_else(|| current.revision.clone());
     let mut active = if valid_revision(&current.revision)
+        && valid_root_name(&root_name)
         && expected_digest_ok(&current.tree_digest)
     {
-        let root = revisions.join(&current.revision);
+        let root = revisions.join(&root_name);
         match validate_published(&root, &current.revision, Some(&current.tree_digest)) {
             Ok(_) => Some(SkillLibraryCurrent {
                 revision: current.revision.clone(),
@@ -210,27 +233,28 @@ pub(super) fn recover(cache_dir: &Path, state: &mut State) -> Result<()> {
         None
     };
     let mut recent = Vec::new();
-    for revision in current.recent {
+    for dir in current.recent {
+        let revision = root_revision(&dir).to_owned();
         if revision == current.revision
-            || active.as_ref().map(|c| c.revision.as_str()) == Some(revision.as_str())
-            || recent.contains(&revision)
+            || active.as_ref().map(|current| current.revision.as_str()) == Some(revision.as_str())
+            || recent.contains(&dir)
             || (active.is_some() && recent.len() >= RECENT_REVISIONS)
-            || !valid_revision(&revision)
+            || !valid_root_name(&dir)
         {
             continue;
         }
-        let root = revisions.join(&revision);
+        let root = revisions.join(&dir);
         match validate_published(&root, &revision, None) {
-            Ok((validated, _)) => {
+            Ok((validated, manifest)) => {
                 if active.is_none() {
-                    tracing::warn!(damaged = %current.revision, promoted = %revision, "promoted recent skill library revision");
+                    tracing::warn!(damaged = %current.revision, promoted = %manifest.revision, "promoted recent skill library revision");
                     active = Some(SkillLibraryCurrent {
-                        revision,
+                        revision: manifest.revision,
                         tree_digest: validated.tree_digest,
                         root,
                     });
                 } else {
-                    recent.push(revision);
+                    recent.push(dir);
                 }
             }
             Err(error) => {
@@ -242,7 +266,15 @@ pub(super) fn recover(cache_dir: &Path, state: &mut State) -> Result<()> {
     let Some(active) = active else {
         return Ok(());
     };
-    if let Err(error) = write_current(cache_dir, &active.revision, &active.tree_digest, &recent) {
+    let root = active.root.file_name().and_then(|name| name.to_str());
+    let root = root.filter(|name| *name != active.revision);
+    if let Err(error) = write_current(
+        cache_dir,
+        &active.revision,
+        &active.tree_digest,
+        &recent,
+        root,
+    ) {
         tracing::warn!(%error, "could not rewrite the skill library current pointer after recovery");
     }
     state.generation = 1;
@@ -266,6 +298,26 @@ pub(super) async fn copy_retained_generation(cache_dir: &Path, root: &Path) -> R
         return Err(err);
     }
     Ok(retained)
+}
+
+pub(super) fn publish_rebuilt(
+    staging: &mut Staging<'_>,
+    state: &mut State,
+    revisions: &Path,
+    revision: &str,
+) -> Result<PathBuf> {
+    tracing::warn!(
+        revision,
+        "publishing rebuilt skill library revision at a fresh path"
+    );
+    let fresh = revisions.join(format!("{revision}@{}", crate::util::new_id()));
+    std::fs::rename(&staging.path, &fresh).map_err(|error| {
+        CoreError::Invalid(format!(
+            "The validated skill library revision could not be published: {error}."
+        ))
+    })?;
+    staging.disarm_locked(state);
+    Ok(fresh)
 }
 
 impl SkillLibraryStore {
@@ -310,7 +362,13 @@ impl SkillLibraryStore {
         revision: &str,
         expected_digest: Option<&str>,
     ) -> Result<Option<SkillLibraryRefreshOutcome>> {
-        let target = self.cache_dir.join(REVISIONS_DIR).join(revision);
+        let target = self
+            .current()
+            .filter(|current| current.revision == revision)
+            .map_or_else(
+                || self.cache_dir.join(REVISIONS_DIR).join(revision),
+                |current| current.root,
+            );
         if !target.exists() {
             return Ok(None);
         }
@@ -319,9 +377,8 @@ impl SkillLibraryStore {
                 if let Some(expected) = expected_digest
                     && validated.tree_digest != expected
                 {
-                    return Err(CoreError::Invalid(format!(
-                        "The published skill library revision {revision} does not match the pinned digest (hash mismatch)."
-                    )));
+                    tracing::warn!(revision, cached = %validated.tree_digest, expected, "cached skill library digest mismatch; rebuilding");
+                    return Ok(None);
                 }
                 let outcome = self.record_current(revision, &validated, &target, false)?;
                 self.prune_published();
@@ -344,6 +401,26 @@ impl SkillLibraryStore {
         self.files
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Pin the current generation in the same state lock that reads it, so a rebuild
+    /// cannot advance the generation between the read and the pin.
+    pub(crate) fn pin_current_generation(&self) -> u64 {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let generation = state.generation;
+        let revision = state
+            .current
+            .as_ref()
+            .map(|current| current.revision.clone());
+        let entry = state.pinned.entry(generation).or_default();
+        entry.count += 1;
+        if entry.revision.is_none() {
+            entry.revision = revision;
+        }
+        generation
     }
 
     pub(crate) fn current_root(&self) -> Option<PathBuf> {
@@ -374,12 +451,17 @@ impl SkillLibraryStore {
     /// longer belongs to the restored state. Pins and active stages are untouched.
     pub(crate) fn restore_overlay(&self, checkpoint: OverlayCheckpoint) -> Result<()> {
         match &checkpoint.current {
-            Some(current) => write_current(
-                &self.cache_dir,
-                &current.revision,
-                &current.tree_digest,
-                &checkpoint.recent,
-            )?,
+            Some(current) => {
+                let root = current.root.file_name().and_then(|name| name.to_str());
+                let root = root.filter(|name| *name != current.revision);
+                write_current(
+                    &self.cache_dir,
+                    &current.revision,
+                    &current.tree_digest,
+                    &checkpoint.recent,
+                    root,
+                )?
+            }
             None => remove_path_no_follow(&self.cache_dir.join(CURRENT_FILE))?,
         }
         {

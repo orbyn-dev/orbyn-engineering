@@ -330,3 +330,64 @@ async fn retain_workspace_generation_copies_only_kept_library_paths_and_skips_ca
     #[cfg(unix)]
     let _ = std::fs::remove_dir_all(&old);
 }
+
+#[tokio::test]
+async fn a_rebuilt_fresh_root_survives_later_publication_and_reopen() {
+    let dir = TempDir::new();
+    let data = dir.path().join("data");
+    let store = SkillLibraryStore::open(&data);
+    let source = source_library(&dir, "source");
+    publish(&store, &source, "rev-rebuild").await;
+    let rebuilt_source = source_library(&dir, "rebuilt");
+    std::fs::write(
+        rebuilt_source.join("skills/how/SKILL.md"),
+        "---\nname: how\ndescription: \"Trace behavior\"\n---\n\n# how\n\nUpdated.\n",
+    )
+    .unwrap();
+    let updated = skill_library_digest(&rebuilt_source).unwrap();
+    store
+        .refresh(
+            SkillLibraryRefresh::directory(&rebuilt_source, "rev-rebuild")
+                .with_expected_digest(&updated),
+        )
+        .await
+        .unwrap();
+    let fresh = store.current().unwrap().root;
+    let fresh_dir = fresh.file_name().unwrap().to_string_lossy().into_owned();
+    assert_ne!(fresh, cache(&dir).join(REVISIONS_DIR).join("rev-rebuild"));
+    let next = source_library(&dir, "next");
+    publish(&store, &next, "rev-two").await;
+    assert!(
+        fresh.join("skills/how/SKILL.md").is_file(),
+        "a checkpoint root must survive pruning"
+    );
+    let raw = std::fs::read(cache(&dir).join(CURRENT_FILE)).unwrap();
+    let pointer: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(pointer["recent"], serde_json::json!([fresh_dir.clone()]));
+    drop(store);
+    let reopened = SkillLibraryStore::open(&data);
+    assert_eq!(reopened.current().unwrap().revision, "rev-two");
+    assert!(fresh.join("skills/how/SKILL.md").is_file());
+    assert!(revisions(&dir).contains(&fresh_dir));
+}
+
+#[tokio::test]
+async fn an_unsafe_persisted_root_falls_back_to_a_recent_revision() {
+    let dir = TempDir::new();
+    let data = dir.path().join("data");
+    let store = SkillLibraryStore::open(&data);
+    let first = source_library(&dir, "first");
+    publish(&store, &first, "rev-one").await;
+    let second = source_library(&dir, "second");
+    publish(&store, &second, "rev-two").await;
+    drop(store);
+    let path = cache(&dir).join(CURRENT_FILE);
+    let mut pointer: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    pointer["root"] = serde_json::json!("../rev-two");
+    std::fs::write(&path, serde_json::to_vec_pretty(&pointer).unwrap()).unwrap();
+    let reopened = SkillLibraryStore::open(&data);
+    let current = reopened.current().unwrap();
+    assert_eq!(current.revision, "rev-one");
+    assert!(current.root.join("skills/how/SKILL.md").is_file());
+}
