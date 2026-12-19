@@ -1,5 +1,6 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { resetStreamHub, withoutSharedStream } from "../../api/streamHub";
 import type { EngineStatus } from "../../api/types";
 import type { EngineHostState } from "../../generated/EngineHostState";
 import type { EngineHostStatus } from "../../generated/EngineHostStatus";
@@ -14,8 +15,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const status = (patch: Partial<EngineHostStatus> & { family: string; state: EngineHostState }): EngineHostStatus => ({ restart_count: 0, ...patch });
 const answer = (rows: unknown) => vi.fn(async (_url: string, _init?: RequestInit) => json(rows));
 
-beforeEach(() => { setEngineHostApi(null); });
-afterEach(() => { setEngineHostApi(null); vi.unstubAllGlobals(); vi.useRealTimers(); });
+beforeEach(() => { setEngineHostApi(null); withoutSharedStream(); });
+afterEach(() => { setEngineHostApi(null); resetStreamHub(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const STATES: EngineHostState[] = ["not_started", "starting", "running", "stopped", "crashed", "restarting", "cant_start", "version_mismatch", "not_used"];
 const CHIP: Record<EngineHostState, string> = { not_started: "Not started", starting: "Starting", running: "Running", stopped: "Stopped", crashed: "Crashed",
@@ -246,4 +247,98 @@ it("maps the host hello, its wrapped driver and a missing SDK", () => {
   expect(toHostRow(status({ family: "cursor", state: "cant_start", sdk_missing: true, stops_in_window: 5 }))).toMatchObject({
     sdk_missing: true, stops_in_window: 5,
   });
+});
+
+const encoder = new TextEncoder();
+
+/** A stand-in service: GET /api/engine-host answers `initial`; /api/stream sends hello and accepts pushed engine-host frames. */
+function streamService(initial: EngineHostStatus[], options: { subscribe?: number } = {}) {
+  const topics: string[] = [];
+  const reads: string[] = [];
+  let failed = false;
+  let push: (event: unknown) => void = () => undefined;
+  let end: () => void = () => undefined;
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (method === "POST") {
+      if (input.endsWith("/subscribe")) {
+        const body = JSON.parse(String(init?.body)) as { topic: string };
+        topics.push(body.topic);
+        if (options.subscribe) {
+          return json({ code: "invalid_input", message: "That topic is not valid." }, options.subscribe);
+        }
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (input === "/api/engine-host") {
+      reads.push(input);
+      return json(initial);
+    }
+    if (input === "/api/stream") {
+      if (failed) return new Response(null, { status: 503 });
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          let closed = false;
+          const send = (event: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+          push = (event) => send({ topic: "engine-host", seq: null, event });
+          end = () => { closed = true; controller.close(); };
+          init?.signal?.addEventListener("abort", () => { if (!closed) controller.error(new DOMException("Aborted", "AbortError")); });
+          send({ stream_id: "st1", version: 1 });
+        },
+      });
+      return new Response(body, { status: 200 });
+    }
+    throw new Error(`unexpected ${method} ${input}`);
+  });
+  return { topics, reads, push: (event: unknown) => push(event), end: () => end(), fail: () => { failed = true; } };
+}
+
+it("follows the engine-host topic and stops polling while the window stream is live", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  resetStreamHub();
+  const service = streamService([status({ family: "claude", state: "starting" })]);
+  render(<Poller />);
+  await waitFor(() => expect(service.topics).toContain("engine-host"));
+  await act(async () => { service.push([status({ family: "claude", state: "starting" })]); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(await screen.findByText("starting")).toBeVisible();
+  expect(service.reads).toHaveLength(1);
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(service.reads).toHaveLength(1);
+
+  const next = [status({ family: "claude", state: "restarting", restart: { attempt: 2, limit: 5, next_try_seconds: 4 } })];
+  await act(async () => { service.push(next); });
+  await waitFor(() => expect(screen.getByText("restarting")).toBeVisible());
+  await act(async () => { service.push(next); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(service.reads).toHaveLength(1);
+});
+
+it("falls back to polling while the service refuses the engine-host topic", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  resetStreamHub();
+  const service = streamService([status({ family: "claude", state: "starting" })], { subscribe: 400 });
+  render(<Poller />);
+  await waitFor(() => expect(service.topics).toContain("engine-host"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(await screen.findByText("starting")).toBeVisible();
+  expect(service.reads).toHaveLength(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(service.reads).toHaveLength(2);
+});
+
+it("resumes polling when the window stream drops while a host is still moving", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  resetStreamHub();
+  const service = streamService([status({ family: "claude", state: "starting" })]);
+  render(<Poller />);
+  await waitFor(() => expect(service.topics).toContain("engine-host"));
+  await act(async () => { service.push([status({ family: "claude", state: "starting" })]); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  expect(service.reads).toHaveLength(1);
+  service.fail();
+  await act(async () => { service.end(); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+  expect(service.reads.length).toBeGreaterThan(1);
 });

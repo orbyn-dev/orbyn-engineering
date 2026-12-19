@@ -96,7 +96,13 @@ export async function readEngineHost(signal?: AbortSignal): Promise<EngineHostSt
 
 export async function hostRows(signal?: AbortSignal): Promise<HostRow[] | null> {
   const statuses = await readEngineHost(signal);
-  return statuses === null ? null : statuses.flatMap((status) => toHostRow(status) ?? []);
+  return statuses === null ? null : rowsOfStatuses(statuses);
+}
+
+/** The `engine-host` topic sends the `GET /api/engine-host` array; anything else is not a status list. */
+export function rowsOfStatuses(value: unknown): HostRow[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.flatMap((status) => toHostRow(status as EngineHostStatus) ?? []);
 }
 
 export async function hostCrashes(signal?: AbortSignal): Promise<HostCrash[]> {
