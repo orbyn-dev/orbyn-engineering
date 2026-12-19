@@ -1,9 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { EngineModels, EngineStatus } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
@@ -84,6 +85,25 @@ it("loads models from the project's default engine rather than the first install
   const user = userEvent.setup();
   render(<SettingsScopeProvider section="projects"><FallbackModel /></SettingsScopeProvider>);
   await user.click(await screen.findByRole("button", { name: "Fallback model" }));
+  expect(await screen.findByRole("option", { name: "GPT 6" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "Opus 5.5" })).toBeNull();
+});
+
+it("refreshes fallback options when the preferences revision changes the default engine", async () => {
+  const codex = { ...claude, id: "codex", name: "Codex" } as EngineStatus;
+  mock.setEngines([claude, codex]);
+  const codexCatalog: EngineModels = { ...catalog, engine: "codex", models: [
+    { id: "gpt-6", label: "GPT 6", description: null, is_default: true, custom: false, options: [] },
+  ] };
+  mock.setEngineModels("codex", codexCatalog);
+  useModelStore.setState({ byEngine: { claude: catalog, codex: codexCatalog }, loading: {}, errors: {} });
+  await useWorkspace.getState().refreshEngines();
+  const user = userEvent.setup();
+  render(<SettingsScopeProvider section="projects"><FallbackModel /></SettingsScopeProvider>);
+  await user.click(await screen.findByRole("button", { name: "Fallback model" }));
+  expect(await screen.findByRole("option", { name: "Opus 5.5" })).toBeInTheDocument();
+  mock.handle("PUT", "/api/preferences", { values: { default_engine: "codex" } });
+  act(() => useUi.getState().bumpPreferencesRevision());
   expect(await screen.findByRole("option", { name: "GPT 6" })).toBeInTheDocument();
   expect(screen.queryByRole("option", { name: "Opus 5.5" })).toBeNull();
 });

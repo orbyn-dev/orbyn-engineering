@@ -14,7 +14,7 @@ let mock: MockApi;
 beforeEach(async () => {
   mock = installMockFetch();
   useConnection.setState({ offline: false });
-  useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
+  useModelStore.setState({ byEngine: {}, labels: {}, loading: {}, errors: {} });
 });
 afterEach(() => {
   useConnection.setState({ offline: false });
@@ -108,6 +108,34 @@ describe("model favourites", () => {
     await waitFor(() => expect(preferencePuts().some((body) => body.edits.hidden_models?.op === "set"
       && JSON.stringify(body.edits.hidden_models.value) === JSON.stringify([]))).toBe(true));
     expect(await screen.findByRole("switch", { name: "Show gpt-6-astra" })).toBeVisible();
+  });
+
+  it("keeps a hidden model's label after the reloaded list drops it", async () => {
+    const user = await show("providers", "Claude Code", ["claude"]);
+    const table = await screen.findByRole("table", { name: "Models for Claude Code" });
+    const hide = within(table).getByRole("switch", { name: "Show Sonnet 4.6" });
+    await waitFor(() => expect(hide).toBeEnabled());
+    await user.click(hide);
+    await waitFor(() => expect(useModelStore.getState().byEngine.claude?.models.some((model) => model.id === "sonnet-4.6")).toBe(false));
+    const hidden = await screen.findByRole("table", { name: "Hidden models for Claude Code" });
+    const row = within(hidden).getByText("Sonnet 4.6", { selector: "b" }).closest("tr") as HTMLElement;
+    expect(within(row).getByText("sonnet-4.6")).toBeVisible();
+    expect(within(row).getByRole("button", { name: "Show Sonnet 4.6" })).toBeEnabled();
+  });
+
+  it("names a pre-hidden model when the list is read without ever seeing it", async () => {
+    mock.reset("providers");
+    mock.handle("PUT", "/api/preferences", { values: { hidden_models: ["claude:sonnet-4.6"] } });
+    await useWorkspace.getState().refreshEngines();
+    await useModelStore.getState().reload("claude");
+    expect(useModelStore.getState().byEngine.claude?.models.some((model) => model.id === "sonnet-4.6")).toBe(false);
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Claude Code");
+    await user.click(await screen.findByRole("tab", { name: "Models" }));
+    const hidden = await screen.findByRole("table", { name: "Hidden models for Claude Code" });
+    const row = await within(hidden).findByText("Sonnet 4.6", { selector: "b" });
+    expect(within(row.closest("tr") as HTMLElement).getByText("sonnet-4.6")).toBeVisible();
   });
 
   it("empty state reads None yet and removing the last favourite leaves None yet without inventing a default", async () => {

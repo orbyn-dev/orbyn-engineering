@@ -476,6 +476,7 @@ export function handleWorkspaceRoutes(
             .flatMap((entry) => entry && typeof entry === "object" && !Array.isArray(entry) && entry.engine === seg[2] && typeof entry.id === "string"
               ? [{ id: entry.id, label: typeof entry.label === "string" ? entry.label : entry.id, description: null, is_default: false, custom: true, options: [] }] : []);
           const id = seg[2] ?? "";
+          const includeHidden = query.get("include_hidden") === "true";
           const hidden = Array.isArray(ctx.preferenceValues.hidden_models) ? ctx.preferenceValues.hidden_models : [];
           const order = Array.isArray(ctx.preferenceValues.model_order) ? ctx.preferenceValues.model_order : [];
           const rank = (model: ModelInfo) => {
@@ -483,7 +484,7 @@ export function handleWorkspaceRoutes(
             return at < 0 ? Number.MAX_SAFE_INTEGER : at;
           };
           const models = [...listed, ...custom]
-            .filter((model) => !hidden.includes(`${id}:${model.id}`))
+            .filter((model) => includeHidden || !hidden.includes(`${id}:${model.id}`))
             .map((model, index) => ({ model, index }))
             .sort((a, b) => rank(a.model) - rank(b.model) || a.index - b.index)
             .map((entry) => entry.model);

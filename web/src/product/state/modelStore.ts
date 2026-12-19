@@ -10,6 +10,8 @@ import { clearLegacyModelPrefs, pendingLegacyModelPrefs } from "./ui/savedPrefs"
 
 interface ModelState {
   byEngine: Record<string, EngineModels>;
+  /** Model labels last seen in a list, so a hidden model keeps its name after a reload drops it. */
+  labels: Record<string, string>;
   loading: Record<string, boolean>;
   errors: Record<string, string | null>;
   load(engine: string, refresh?: boolean): Promise<void>;
@@ -29,6 +31,7 @@ const generations = new Map<string, number>();
 /** Engine model lists. The service keeps a good answer for five minutes. */
 export const useModelStore = create<ModelState>((set, get) => ({
   byEngine: {},
+  labels: {},
   loading: {},
   errors: {},
   async reload(engine) {
@@ -44,7 +47,10 @@ export const useModelStore = create<ModelState>((set, get) => ({
       const nextFavorites = read.favorites ?? known ?? [...favorites];
       const nextModels = read.models ?? current.models;
       // `favorites` is always present on W10's EngineModels; the cast keeps this module compiling before the generated type lands.
-      return { byEngine: { ...state.byEngine, [engine]: { ...current, models: nextModels, favorites: nextFavorites } as EngineModels } };
+      return {
+        byEngine: { ...state.byEngine, [engine]: { ...current, models: nextModels, favorites: nextFavorites } as EngineModels },
+        labels: rememberModelLabels(state.labels, engine, nextModels),
+      };
     });
   },
   async revalidate(engine) {
@@ -60,7 +66,11 @@ export const useModelStore = create<ModelState>((set, get) => ({
           const models = await asBackground(() => api.models(id));
           // A load that began meanwhile has the newer answer, and a newer revalidation supersedes this one.
           if (generations.get(id) !== loadedAt || revisions.get(id) !== mine || models.error) return;
-          set((state) => ({ byEngine: { ...state.byEngine, [id]: models }, errors: { ...state.errors, [id]: null } }));
+          set((state) => ({
+            byEngine: { ...state.byEngine, [id]: models },
+            errors: { ...state.errors, [id]: null },
+            labels: rememberModelLabels(state.labels, id, models.models),
+          }));
         } catch {
           // The list on screen stays; the next open reads again.
         }
@@ -76,7 +86,11 @@ export const useModelStore = create<ModelState>((set, get) => ({
     try {
       const models = await api.models(engine, undefined, refresh);
       if (generations.get(engine) !== generation) return;
-      set((state) => ({ byEngine: { ...state.byEngine, [engine]: models }, errors: { ...state.errors, [engine]: models.error } }));
+      set((state) => ({
+        byEngine: { ...state.byEngine, [engine]: models },
+        errors: { ...state.errors, [engine]: models.error },
+        labels: rememberModelLabels(state.labels, engine, models.models),
+      }));
       if (models.error) started.delete(engine);
     } catch (failure) {
       if (generations.get(engine) !== generation) return;
@@ -97,6 +111,17 @@ export function useEngineModels(engine: string | null): EngineModels | null {
     if (engine) void load(engine);
   }, [engine, load]);
   return models;
+}
+
+function rememberModelLabels(current: Record<string, string>, engine: string, models: readonly ModelInfo[]): Record<string, string> {
+  let next: Record<string, string> | null = null;
+  for (const model of models) {
+    const key = `${engine}:${model.id}`;
+    if (current[key] === model.label) continue;
+    next ??= { ...current };
+    next[key] = model.label;
+  }
+  return next ?? current;
 }
 
 /** The trigger's short name, without the vendor's prefix. */

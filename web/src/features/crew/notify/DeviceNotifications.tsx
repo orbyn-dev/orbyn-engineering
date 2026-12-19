@@ -44,6 +44,7 @@ export function DeviceNotifications() {
   const [savingDigest, setSavingDigest] = useState(false);
   const [digestReload, setDigestReload] = useState(0);
   const savedTime = useRef("17:00");
+  const requestedTime = useRef("17:00");
   const saveSequence = useRef(0);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
@@ -58,6 +59,7 @@ export function DeviceNotifications() {
     void crewApi.digestSchedule(abort.signal).then((schedule) => {
       if (abort.signal.aborted) return;
       savedTime.current = schedule.time;
+      requestedTime.current = schedule.time;
       setDigestTime(schedule.time);
       setDigestLoaded(true);
       setDigestLoading(false);
@@ -72,6 +74,7 @@ export function DeviceNotifications() {
   }, [digestReload]);
   const saveDigestTime = (next: string) => {
     const version = ++saveSequence.current;
+    requestedTime.current = next;
     setDigestSaveError(null);
     setSavingDigest(true);
     saveQueue.current = saveQueue.current.then(async () => {
@@ -79,10 +82,12 @@ export function DeviceNotifications() {
         const saved = await crewApi.setDigestSchedule({ time: next, utc_offset_minutes: -new Date().getTimezoneOffset() });
         savedTime.current = saved.time;
         if (version === saveSequence.current) {
+          requestedTime.current = saved.time;
           setDigestTime((current) => (current === next ? saved.time : current));
         }
       } catch (failure) {
         if (version === saveSequence.current) {
+          requestedTime.current = savedTime.current;
           setDigestSaveError(toFailure(failure).message);
           setDigestTime(savedTime.current);
         }
@@ -98,7 +103,7 @@ export function DeviceNotifications() {
       setDigestTime(savedTime.current);
       return;
     }
-    if (next === savedTime.current) {
+    if (next === savedTime.current && next === requestedTime.current) {
       setDigestSaveError(null);
       return;
     }

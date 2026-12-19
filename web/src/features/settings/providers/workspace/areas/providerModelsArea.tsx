@@ -11,6 +11,7 @@ import { Callout, Facts, SummaryStrip } from "../providerReadinessUi";
 import { familyOf, formatProbeTime, relativeFrom } from "../providerWorkspaceData";
 import { useCustomModels, useModelListPreferences } from "../../ProviderParts";
 import type { MatrixEntry } from "../providerWorkspaceData";
+import { listEngineModelsIncludingHidden } from "../../../api";
 
 export interface ModelsAreaProps {
   engine: EngineStatus;
@@ -64,6 +65,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
   const account = accounts.find((entry) => entry.id === selectedId) ?? accounts[0] ?? engine;
   const accountName = instances.find((entry) => entry.id === account.id)?.name ?? account.name;
   const models = useEngineModels(account.id);
+  const labels = useModelStore((state) => state.labels);
   const refreshing = useModelStore((state) => state.loading[account.id] ?? false);
   const storeError = useModelStore((state) => state.errors[account.id] ?? null);
   const reload = useModelStore((state) => state.reload);
@@ -124,6 +126,16 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
     void visibility.setOrder(next).then((saved) => { if (saved) void reload(account.id); });
   };
   const hiddenModels = hidden.filter((entry) => entry.startsWith(`${account.id}:`));
+  const hiddenKey = hiddenModels.join("\n");
+  const [hiddenLabels, setHiddenLabels] = useState<readonly ModelInfo[]>([]);
+  useEffect(() => {
+    if (hiddenKey === "") { setHiddenLabels([]); return; }
+    const abort = new AbortController();
+    void listEngineModelsIncludingHidden(account.id, abort.signal).then((listing) => {
+      if (!abort.signal.aborted) setHiddenLabels(listing.models);
+    }, () => undefined);
+    return () => abort.abort();
+  }, [account.id, hiddenKey]);
   const favouriteButton = (id: string, label: string, favorited: boolean) => (
     <button
       type="button"
@@ -331,10 +343,11 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                 {hiddenModels.map((key) => {
                   const id = key.slice(account.id.length + 1);
                   const known = listed.find((model) => model.id === id);
-                  const label = known?.label ?? id;
+                  const label = known?.label ?? hiddenLabels.find((model) => model.id === id)?.label
+                    ?? custom.mine.find((model) => model.id === id)?.label ?? labels[modelKey(account.id, id)] ?? id;
                   return (
                     <tr key={key} data-hidden-model={id}>
-                      <th scope="row"><b>{label}</b>{known && label !== id ? <small>{id}</small> : null}</th>
+                      <th scope="row"><b>{label}</b>{label !== id ? <small>{id}</small> : null}</th>
                       <td>
                         <button type="button" className="pw-link-button" disabled={visibility.disabled} aria-label={`Show ${label}`} onClick={() => showHidden(key)}>Show</button>
                       </td>

@@ -232,7 +232,8 @@ export function FallbackControl({ value, save, disabled, engine: engineId }: { v
 export function FallbackModel({ disabled = false }: { disabled?: boolean }) {
   const scope = useSettingsScope();
   const query = scope?.active ? scope.query : {};
-  const defaults = useAsync(`fallback-default-engine:${JSON.stringify(query)}`,
+  const preferencesRevision = useUi((state) => state.preferencesRevision);
+  const defaults = useAsync(`fallback-default-engine:${preferencesRevision}:${JSON.stringify(query)}`,
     (signal) => queryPreferences({ scope: query, keys: ["default_engine"] }, signal), { keep: true });
   const engineRow = defaults.data?.rows.find((row) => row.key === "default_engine");
   const defaultEngine = typeof engineRow?.value === "string" ? engineRow.value : null;

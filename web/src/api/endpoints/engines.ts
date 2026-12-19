@@ -160,8 +160,10 @@ export const engineEndpoints = {
 
   engines: (signal?: AbortSignal) =>
     request<EngineStatus[]>("GET", "/api/engines", undefined, signal),
-  models: (engine: string, signal?: AbortSignal, refresh = false) =>
-    request<EngineModels>("GET", `/api/engines/${q(engine)}/models${refresh ? "?refresh=true" : ""}`, undefined, signal),
+  models: (engine: string, signal?: AbortSignal, refresh = false, includeHidden = false) => {
+    const query = [refresh ? "refresh=true" : "", includeHidden ? "include_hidden=true" : ""].filter(Boolean).join("&");
+    return request<EngineModels>("GET", `/api/engines/${q(engine)}/models${query ? `?${query}` : ""}`, undefined, signal);
+  },
   /** Replaces one account's ordered favourite model IDs (empty clears) and returns the saved readback. */
   setModelFavorites: (engine: string, favorites: string[]) =>
     request<{ engine: string; favorites: string[]; models?: ModelInfo[] }>("PUT", `/api/engines/${q(engine)}/models/favorites`, { favorites }),

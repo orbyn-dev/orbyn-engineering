@@ -2692,7 +2692,8 @@ preferences, each with a default and a shape: an unknown key or a wrong shape is
 then environment, then the actual project file where supported, then default, and only those marked `project_scoped` can be set per
 project. The catalog holds no secret: provider environments and tokens stay out under
 rule 1. `disabled_engines` is enforced when a thread is created, and custom, hidden
-and reordered models apply in `/api/engines/:id/models`. Providers › Models edits
+and reordered models apply in `/api/engines/:id/models`, while `include_hidden=true` keeps
+hidden models so Settings can name them. Providers › Models edits
 `hidden_models` and `model_order`, app-wide.
 
 The project settings Model control writes `default_engine`, `default_model`,

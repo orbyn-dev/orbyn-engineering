@@ -115,3 +115,19 @@ it("keeps the digest input editable while saving and serializes the latest time"
   expect(digestPosts().map((call) => digestBody(call).time)).toEqual(["09:30", "10:00"]);
   await waitFor(() => expect(time).toHaveValue("10:00"));
 });
+
+it("saves the old digest time again when changing back while a save is in flight", async () => {
+  const held = holdFetch("POST", "/api/crew/autopilot/digest/schedule/set");
+  render(<DeviceNotifications />);
+  const time = await screen.findByLabelText("Daily digest time");
+  await waitFor(() => expect(time).toBeEnabled());
+  fireEvent.change(time, { target: { value: "09:30" } });
+  fireEvent.blur(time);
+  await waitFor(() => expect(digestPosts()).toHaveLength(1));
+  fireEvent.change(time, { target: { value: "17:00" } });
+  fireEvent.blur(time);
+  await act(async () => { held.release(); });
+  await waitFor(() => expect(digestPosts()).toHaveLength(2));
+  expect(digestPosts().map((call) => digestBody(call).time)).toEqual(["09:30", "17:00"]);
+  await waitFor(() => expect(time).toHaveValue("17:00"));
+});
