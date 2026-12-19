@@ -255,3 +255,57 @@ pub(super) fn recover(cache_dir: &Path, state: &mut State) -> Result<()> {
     state.current = Some(active);
     Ok(())
 }
+
+pub(super) async fn copy_retained_generation(cache_dir: &Path, root: &Path) -> Result<PathBuf> {
+    let source = root.to_path_buf();
+    let retained = cache_dir
+        .join(RETAINED_DIR)
+        .join(format!("generation-0-{}", crate::util::new_id()));
+    let dest = retained.clone();
+    let copy =
+        tokio::task::spawn_blocking(move || super::fetch::copy_retained_library(&source, &dest))
+            .await
+            .map_err(|e| CoreError::Invalid(format!("Retain failed: {e}.")))?;
+    if let Err(err) = copy {
+        let _ = remove_path_no_follow(&retained);
+        return Err(err);
+    }
+    Ok(retained)
+}
+
+impl SkillLibraryStore {
+    /// Keep a private copy of the workspace library for generation 0 pins before the
+    /// workspace root moves. A no-op once generation 0 already has its own root, and
+    /// when the workspace root is not present (there is nothing to preserve).
+    pub(crate) async fn retain_workspace_generation(
+        &self,
+        root: &Path,
+        rev: Option<&str>,
+    ) -> Result<()> {
+        if self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .previous_roots
+            .contains_key(&0)
+            || !root.is_dir()
+        {
+            return Ok(());
+        }
+        let retained = copy_retained_generation(&self.cache_dir, root).await?;
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.previous_roots.contains_key(&0) {
+            drop(state);
+            let _ = remove_path_no_follow(&retained);
+            return Ok(());
+        }
+        state.previous_roots.insert(0, retained);
+        if let Some(rev) = rev {
+            state.previous_revisions.insert(0, rev.to_owned());
+        }
+        Ok(())
+    }
+}

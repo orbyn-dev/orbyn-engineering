@@ -81,6 +81,7 @@ async fn pruning_keeps_current_recent_retained_and_pinned_revisions() {
     let store = SkillLibraryStore::open(&data);
     store
         .retain_workspace_generation(&old, Some("old-revision"))
+        .await
         .unwrap();
     let retained = store.root_for_generation(0).unwrap();
     assert!(retained.join("skills/how/SKILL.md").is_file());
@@ -281,4 +282,51 @@ async fn corrupt_current_promotes_first_valid_recent_revision_on_open() {
     let fallback = SkillLibraryStore::open(&data);
     assert!(fallback.current().is_none() && fallback.generation() == 0);
     assert!(revisions(&dir).is_empty());
+}
+
+#[tokio::test]
+async fn retain_workspace_generation_copies_only_kept_library_paths_and_skips_caches() {
+    let dir = TempDir::new();
+    #[cfg(unix)]
+    let old = {
+        let root = PathBuf::from(format!("/tmp/orbyn-retain-{}", crate::util::new_id()));
+        let _ = std::fs::remove_dir_all(&root);
+        library(&root)
+    };
+    #[cfg(not(unix))]
+    let old = source_library(&dir, "old");
+    std::fs::create_dir_all(old.join("cache")).unwrap();
+    std::fs::write(old.join("cache/huge.bin"), b"ignored").unwrap();
+    #[cfg(unix)]
+    let _sock = {
+        use std::os::unix::fs::symlink;
+        use std::os::unix::net::UnixListener;
+        symlink("/etc/passwd", old.join("bad-link")).unwrap();
+        symlink("../../../outside", old.join(".claude/skills/escape")).unwrap();
+        symlink("../../skills/missing", old.join(".claude/skills/missing")).unwrap();
+        UnixListener::bind(old.join("dev.sock")).unwrap()
+    };
+    let store = SkillLibraryStore::open(&dir.path().join("data"));
+    store
+        .retain_workspace_generation(&old, Some("old-rev"))
+        .await
+        .unwrap();
+    let retained = store.root_for_generation(0).unwrap();
+    assert!(retained.join("AGENTS.md").is_file() && retained.join("skills/how/SKILL.md").is_file());
+    for gone in [
+        "cache",
+        "dev.sock",
+        "bad-link",
+        ".claude/skills/escape",
+        ".claude/skills/missing",
+    ] {
+        assert!(!retained.join(gone).exists(), "{gone}");
+    }
+    #[cfg(unix)]
+    assert!(
+        std::fs::symlink_metadata(retained.join(".claude/skills/how"))
+            .is_ok_and(|m| m.file_type().is_symlink())
+    );
+    #[cfg(unix)]
+    let _ = std::fs::remove_dir_all(&old);
 }
