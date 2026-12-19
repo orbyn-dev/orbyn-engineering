@@ -103,9 +103,9 @@ runner tears down its nested Playwright group and removes its own temp folder on
 - The runner is configured by the person or a test, never by scenario content. The repository's
   browser runner lives under `web/e2e/counterexamples/runner/` and uses the same real service +
   stand-in forge + Playwright harness as the real specs, with synthetic accounts and no production
-  credentials. It advertises `reviews.switch-identity.v1` (the real Reviews page) and
-  `reviews.switch-identity-fixture.v1` (the calibration page); an Issues scenario is refused
-  instead of passing.
+  credentials. It advertises `reviews.switch-identity.v1` (the real Reviews page),
+  `issues.switch-identity.v1` (the real Issues page with synthetic issue fixtures and a connected
+  stand-in GitHub tracker) and `reviews.switch-identity-fixture.v1` (the calibration page).
 - For the real Reviews fixture, the runner starts a disposable real service with its own data
   directory, a stand-in forge and synthetic pull requests built from the scenario's items (titles
   are display text only); the calibration fixture serves the hand-authored page without a service
@@ -446,8 +446,8 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   evidence check kinds for a chosen comparison rule; the comparison is still named through
   `source_ref_id`, its setting key and its rationale, and the evidence check binds the compared
   revision and comparison digest.
-- The browser runner observes the Reviews identity fixture against a real local service and a
-  stand-in forge; Issues identity is a contract-level fixture only. The calibration fixture
+- The browser runner observes the Reviews and Issues identity fixtures against a real local
+  service and a stand-in forge. The calibration fixture
   (`reviews.switch-identity-fixture.v1`) instead serves the hand-authored broken Reviews page
   through the browser runner to demonstrate discovery and presentation end to end; it is
   code-owned test scaffolding, not the production app. No generic screen recording is used.

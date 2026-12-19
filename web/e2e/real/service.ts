@@ -157,15 +157,14 @@ function standInGhProgram(bin: string): void {
   }
   writeFileSync(join(bin, "gh.cmd"), '@echo off\r\nnode "%~dp0\\gh.mjs" %*\r\n');
 }
-
 /** A GitHub-only fixture: `gh` keeps state, and discovery of other forges fails locally. */
-function standInGh(dir: string, pulls: PullFixture[], starred = false): { bin: string; state: string; log: string } {
+function standInGh(dir: string, pulls: PullFixture[], starred = false, issues: IssueFixture[] = STAND_IN_ISSUES): { bin: string; state: string; log: string } {
   const bin = join(dir, "bin");
   mkdirSync(bin);
   const state = join(dir, "gh-state.json");
   const log = join(dir, "gh-calls.log");
   writeFileSync(log, "");
-  writeFileSync(state, JSON.stringify({ starred, pulls: pulls.map(pullRow), repos: [], next: 100, people: ["ada", "grace"], labels: [{ name: "bug", color: "d73a4a", description: "About bug" }, { name: "docs", color: "0075ca", description: "About docs" }], template: pullRow({ number: 0, title: "" }), issues: STAND_IN_ISSUES }));
+  writeFileSync(state, JSON.stringify({ starred, pulls: pulls.map(pullRow), repos: [], next: 100, people: ["ada", "grace"], labels: [{ name: "bug", color: "d73a4a", description: "About bug" }, { name: "docs", color: "0075ca", description: "About docs" }], template: pullRow({ number: 0, title: "" }), issues }));
   standInGhProgram(bin);
   // /api/forges probes every forge. Never let this GitHub fixture reach an installed non-GitHub CLI.
   for (const program of ["glab", "az", "tea"]) {
@@ -273,6 +272,7 @@ export interface ServiceOptions {
   scenes?: boolean;
   /** Selects the GitHub-only stand-in, with these pull requests on the forge. */
   forge?: boolean | PullFixture[];
+  forgeIssues?: IssueFixture[]; // Issues the stand-in `gh` holds instead of the seeded ones.
   registry?: string;
   /** A folder holding the protocol double's saved ACP sessions (`sessions.json`). */
   nativeSessions?: string;
@@ -381,7 +381,7 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
   if (options.nativeSessions) Object.assign(engines, { ORBYN_FAKE_ACP_NATIVE: options.nativeSessions });
   if (options.fakeOneShotFile) Object.assign(engines, { ORBYN_FAKE_ONE_SHOT_FILE: options.fakeOneShotFile });
   const forge = options.forge
-    ? standInGh(dir, options.forge === true ? [{ number: 42, title: "Fix the login" }, { number: 77, title: "Tidy the docs" }] : options.forge, options.starred)
+    ? standInGh(dir, options.forge === true ? [{ number: 42, title: "Fix the login" }, { number: 77, title: "Tidy the docs" }] : options.forge, options.starred, options.forgeIssues)
     : null;
   const inherited: NodeJS.ProcessEnv = {};
   // ORBYN_BIN and the headless-shell override are the harness's own binary choices: a nested

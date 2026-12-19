@@ -29,6 +29,7 @@ const VERSION = "0.2.0";
 const SLOTS = ["base", "a", "b", "combined"];
 const ALL_FIXTURES = [
   { fixture: "reviewsSwitchIdentity", version: "1", digest: "18374e65d693c93ddc12b80305a3aeaaa7b76b80e1fb0949a0cb9a169f201bb6" },
+  { fixture: "issuesSwitchIdentity", version: "1", digest: "20afcb4564fb99d156a386dab89973fa74000ad32beef061637f70b715a110f6" },
   // Code-owned calibration fixture: the hand-authored broken Reviews page (not a production app).
   { fixture: "reviewsSwitchIdentityFixture", version: "1", digest: "e09a5af287802e6207365cbae5e22db918de42a7ae9006ec3ae83d05dcae79ea" },
 ];
@@ -36,12 +37,14 @@ const DIGEST_FILES = [
   "runner.mjs",
   "runner.counterexamples.ts",
   "runner-entry.ts",
+  "runner-surfaces.ts",
   "runner.config.ts",
   "../../real/counterexamples/observer.ts",
   "../../real/counterexamples/fixtures.ts",
   // The hand-authored fixture pages are part of the observed page, so editing them changes the
   // runner identity; the code-owned fixture name/format digest stays as declared in FIXTURES.
   "../../real/counterexamples/fixtures/reviews.html",
+  "../../real/counterexamples/fixtures/issues.html",
   "../../real/counterexamples/fixtures/empty.html",
   "../../real/service.ts",
 ];

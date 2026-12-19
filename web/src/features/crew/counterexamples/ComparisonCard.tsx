@@ -20,8 +20,10 @@ import {
   recordedFailure,
   repeatsOf,
   shortRevision,
+  surfaceFor,
   versionSummary,
   type Labels,
+  type SurfaceCopy,
 } from "./comparisonText";
 import "./counterexamples.css";
 
@@ -41,7 +43,7 @@ function useReducedMotion(): boolean {
 }
 
 /** One recorded visible state of a fix: selected row, detail heading, body and enabled actions. */
-function VisibleFrameView({ frame, labels }: { frame: ComparisonFrame; labels: Labels }) {
+function VisibleFrameView({ frame, labels, surface }: { frame: ComparisonFrame; labels: Labels; surface: SurfaceCopy }) {
   const selected = labelOf(frame.selected, labels);
   const detail = labelOf(frame.detail, labels);
   const body = labelOf(frame.body, labels);
@@ -55,7 +57,7 @@ function VisibleFrameView({ frame, labels }: { frame: ComparisonFrame; labels: L
       <div className="ce-frame-detail">
         <div className="ce-frame-head">{detail ?? (frame.loading ? "Loading…" : "Nothing shown")}</div>
         {body ? (
-          <p className={`ce-frame-body${mismatchedBody ? " is-mismatch" : ""}`}>{`Synthetic review body ${body}`}</p>
+          <p className={`ce-frame-body${mismatchedBody ? " is-mismatch" : ""}`}>{`${surface.body} ${body}`}</p>
         ) : frame.loading ? (
           <span className="ce-skel" aria-hidden="true" />
         ) : null}
@@ -86,6 +88,7 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
   const view = read.data;
   const comparison = view?.comparison ?? null;
   const labels = useMemo(() => labelsFor(comparison?.items), [comparison]);
+  const surface = useMemo(() => surfaceFor(comparison?.fixture), [comparison?.fixture]);
   const question = comparison?.decision?.question ?? null;
   const hasQuestion = !!comparison && !!comparison.question && !!question && comparison.decision?.outcome === "needed";
   const steps = question ? Math.max(question.first.frames.length, question.second.frames.length) : 0;
@@ -186,7 +189,7 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
                     </div>
                     {frame ? (
                       <div role="img" aria-label={describeVisible(frame, labels)}>
-                        <VisibleFrameView frame={frame} labels={labels} />
+                        <VisibleFrameView frame={frame} labels={labels} surface={surface} />
                       </div>
                     ) : (
                       <p className="ce-note">The recorded states end here.</p>

@@ -172,7 +172,33 @@ export function fixtureName(fixture: string): string {
   if (fixture === "reviewsSwitchIdentity") return "reviews.switch-identity.v1";
   if (fixture === "reviewsSwitchIdentityFixture") return "reviews.switch-identity-fixture.v1";
   if (fixture === "issuesSwitchIdentity") return "issues.switch-identity.v1";
+  if (fixture === "inboxDraftPreservation") return "inbox.draft-preservation.v1";
+  if (fixture === "chiefModelInheritance") return "chief.model-inheritance.v1";
   return fixture;
+}
+
+/** Fixture-aware surface words shared by the finding and comparison cards. */
+export interface SurfaceCopy {
+  open: string;
+  body: string;
+  empty: string;
+  name: string;
+}
+
+export function surfaceFor(fixture: string | null | undefined): SurfaceCopy {
+  if (fixture === "issuesSwitchIdentity") {
+    return { open: "Open Issues", body: "Synthetic issue body", empty: "No issue shown", name: "Issues" };
+  }
+  if (fixture === "inboxDraftPreservation") {
+    return { open: "Open Inbox", body: "Synthetic draft", empty: "No draft shown", name: "Inbox" };
+  }
+  if (fixture === "chiefModelInheritance") {
+    return { open: "Open chat", body: "Visible selection", empty: "No selection shown", name: "Chief selection" };
+  }
+  if (fixture === "reviewsSwitchIdentity" || fixture === "reviewsSwitchIdentityFixture" || fixture == null) {
+    return { open: "Open Reviews", body: "Synthetic review body", empty: "No review shown", name: "Reviews" };
+  }
+  return { open: "Open surface", body: "Synthetic body", empty: "Nothing shown", name: fixture };
 }
 
 export function shortRevision(value: string | null | undefined): string {

@@ -55,8 +55,12 @@ With no runner configured, the core reports the runner unavailable and never rec
   transient, so selecting `#42` briefly shows its heading over `#41`'s body and enabled actions,
   then settles correctly. Reply holds and cache are ignored. It is test scaffolding, not a
   production app; the clean real page above is the positive control.
-- `issues.switch-identity.v1` — reserved, not yet observed by this runner; the capability list does
-  not advertise it, so an Issues scenario is refused instead of passing.
+- `issues.switch-identity.v1` — observed against the real Issues page. Two to four synthetic items
+  become open issues on the stand-in GitHub tracker; the schedule selects rows, detail holds delay
+  each item's read, and the observer reads the selected issue row, detail heading, body marker,
+  enabled actions and loading state with the same frame contract. `issues-fixtures.spec.ts` holds
+  the negative controls (broken/labeled/empty hand-authored Issues page);
+  `counterexamples-issues.spec.ts` is the positive control.
 
 ## End-to-end proof
 

@@ -452,8 +452,21 @@ describe("fixtureName", () => {
   it("names the closed fixtures, including the calibration fixture, and leaves unknown values alone", () => {
     expect(fixtureName("reviewsSwitchIdentity")).toBe("reviews.switch-identity.v1");
     expect(fixtureName("issuesSwitchIdentity")).toBe("issues.switch-identity.v1");
+    expect(fixtureName("inboxDraftPreservation")).toBe("inbox.draft-preservation.v1");
+    expect(fixtureName("chiefModelInheritance")).toBe("chief.model-inheritance.v1");
     expect(fixtureName("reviewsSwitchIdentityFixture")).toBe("reviews.switch-identity-fixture.v1");
     expect(fixtureName("unknownFixture")).toBe("unknownFixture");
+  });
+});
+
+describe("fixture-aware card copy", () => {
+  it("uses the Issues surface words in the paired replay instead of the Reviews words", async () => {
+    api.comparison.mockResolvedValue(makeView({ fixture: "issuesSwitchIdentity" }));
+    await open();
+    const card = screen.getByRole("article", { name: /Counterexample comparison/ });
+    await within(card).findByRole("region", { name: "Paired replay" });
+    expect(card.textContent).toContain("Synthetic issue body #41");
+    expect(card.textContent).not.toContain("Synthetic review body");
   });
 });
 
