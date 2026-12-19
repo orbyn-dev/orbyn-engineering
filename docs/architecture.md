@@ -6403,7 +6403,11 @@ sandbox remain separate and receive no remote-fetch permission from this route.
 
 SQLite in WAL mode in the OS app-data directory. Migrations are ordered and
 forward-only, applied in a transaction at startup, and recorded in
-`schema_migrations`. A database from a newer version is refused, not opened. A start
+`schema_migrations`. Every migration recorded after checksum tracking stores the SHA-256
+of its SQL (LF-normalized) beside its version; legacy rows keep a NULL checksum and are
+not verified. A recorded checksum that no longer matches this build's SQL, or names an
+unknown migration, refuses the open before any migration runs. A database from a newer
+version is refused, not opened. A start
 that moves an existing database forward reports `database_upgrade: {from, to}` in
 `/api/info`, and the web shows one toast per upgrade; a database this start created
 reports nothing. Orbyn has no older thread database to import (A54), so this forward
