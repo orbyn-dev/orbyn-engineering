@@ -33,12 +33,16 @@ function isComputerOverlayRoute(hash: string): boolean {
   return hash.startsWith("#/computer-overlay");
 }
 
-/** Dev-only preview screens: dynamically loaded only when `__ORBYN_PREVIEWS__` is true and the hash targets a preview route. */
+/**
+ * Dev-only preview screens: dynamically loaded only when `__ORBYN_PREVIEWS__` is true and the hash targets a preview route.
+ * A Crew preview skips the boot, so it sets the connection's Crew flag itself for its live frames.
+ */
 function DevPreviewHost({ hash, fallback }: { hash: string; fallback: React.ReactNode }) {
   const [matched, setMatched] = useState<{ hash: string; node: React.ReactNode | null } | null>(null);
 
   useEffect(() => {
     let active = true;
+    let previousCrewPreview: boolean | null = null;
     void (async () => {
       let node: React.ReactNode | null = null;
       if (/^#\/preview\/(?:connections|settings)\//.test(hash)) {
@@ -51,7 +55,12 @@ function DevPreviewHost({ hash, fallback }: { hash: string; fallback: React.Reac
       } else if (hash.startsWith("#/preview/crew/")) {
         const { crewPreviewRoute, CrewPreview } = await import("../features/crew");
         const name = crewPreviewRoute(hash);
-        if (name && CrewPreview) node = <CrewPreview name={name} />;
+        if (name && CrewPreview) {
+          if (!active) return;
+          previousCrewPreview = useConnection.getState().crewPreview;
+          useConnection.setState({ crewPreview: true });
+          node = <CrewPreview name={name} />;
+        }
       } else if (hash.startsWith("#/preview/devices")) {
         const { devicesPreviewRoute, DevicesPreview } = await import("../features/devices");
         if (devicesPreviewRoute(hash) && DevicesPreview) node = <DevicesPreview />;
@@ -72,6 +81,7 @@ function DevPreviewHost({ hash, fallback }: { hash: string; fallback: React.Reac
     })();
     return () => {
       active = false;
+      if (previousCrewPreview !== null) useConnection.setState({ crewPreview: previousCrewPreview });
     };
   }, [hash]);
 
