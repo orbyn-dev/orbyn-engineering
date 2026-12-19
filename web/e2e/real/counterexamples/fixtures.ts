@@ -34,6 +34,32 @@ export const ISSUES_FIXTURE_NAME = "issues.switch-identity";
 export const ISSUES_FIXTURE_VERSION = "1";
 export const ISSUES_FIXTURE_ID = ISSUES_FIXTURE_NAME + ".v" + ISSUES_FIXTURE_VERSION;
 export const ISSUES_FIXTURE_DIGEST = "20afcb4564fb99d156a386dab89973fa74000ad32beef061637f70b715a110f6";
+export const INBOX_DRAFT_FIXTURE_NAME = "inbox.draft-preservation";
+export const INBOX_DRAFT_FIXTURE_DIGEST = "b29c7d656f7e27cbe055133205f203a2d69c4fb05ecc50802ca5b4444ec9695c";
+export const CHIEF_INHERIT_FIXTURE_NAME = "chief.model-inheritance";
+export const CHIEF_INHERIT_FIXTURE_DIGEST = "2309e72f689d350b316316f832a3a3c78198a4a19da433028f15ac8a0acc3b87";
+export type P6Fixture = "inbox" | "chief";
+
+/** Serves one hand-authored P6 fixture page on `FIXTURE_ORIGIN`. */
+export interface P6FixtureOptions {
+  mode?: "ok" | "broken" | "empty" | "labeled" | "blank" | "labeled-actions";
+  transientMs?: number;
+  hold?: boolean;
+}
+
+export async function serveP6Fixture(page: Page, fixture: P6Fixture, options: P6FixtureOptions = {}): Promise<string> {
+  const file = fixture === "inbox" ? "inbox-draft.html" : "chief-inherit.html";
+  const body = readFileSync(new URL("./fixtures/" + file, import.meta.url), "utf8");
+  await page.route((url) => url.origin === FIXTURE_ORIGIN, async (route) => {
+    await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body });
+  });
+  const query = new URLSearchParams({
+    mode: options.mode === "empty" || options.mode === "broken" ? options.mode : "ok",
+    ms: String(options.transientMs ?? 500),
+    hold: options.hold === true ? "1" : "0",
+  });
+  return FIXTURE_ORIGIN + "/" + fixture + "?" + query.toString();
+}
 
 /** The digest `orbyn-core` expects: sha256("orbyn-counterexample-fixture:v<version>:<name>"). */
 export function fixtureDigest(fixtureName: string, version = "1"): string {
@@ -116,6 +142,8 @@ export interface HandAuthoredFixtureState {
   transientMs: number;
   transient: boolean;
   finalised: boolean;
+  phase?: string;
+  draftVisible?: boolean;
 }
 
 declare global {

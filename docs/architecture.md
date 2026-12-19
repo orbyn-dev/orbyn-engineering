@@ -5291,12 +5291,14 @@ never stored verbatim and the thread fallback for an inconclusive comparison is 
 that ends without the requested
 completion is inconclusive (`notCompleted`), never a pass or a finding, matching the Phase 1
 reference judge; there is no local build fallback and no simulated Futures replay
-substitutes for a browser observation. The repository browser runner serves the real Reviews and
-Issues pages and, for the calibration fixture `reviews.switch-identity-fixture.v1`, the code-owned
-hand-authored broken Reviews page; that calibration is test scaffolding, not the production app,
-and the clean real pages remain the positive controls. The Issues fixture has positive and
-negative controls (the real page passes; the hand-authored broken/labeled/empty Issues pages
-exercise the same observer and rule). The runner executes in an owned process tree
+substitutes for a browser observation. The repository browser runner serves the real Reviews
+and Issues pages, the code-owned P6 hand-authored pages (`inbox.draft-preservation.v1` and
+`chief.model-inheritance.v1`), and, for the calibration fixture
+`reviews.switch-identity-fixture.v1`, the code-owned hand-authored broken Reviews page; that
+calibration is test scaffolding, not the production app, and the clean real pages remain the
+positive controls. The Issues fixture has positive and negative controls (the real page passes;
+the hand-authored broken/labeled/empty Issues pages exercise the same observer and rule), and
+the P6 pages carry their own negative controls. The runner executes in an owned process tree
 (`ManagedChild`; process group on Unix, job object on Windows), so timeout or cancellation stops
 nested browser processes as well as the wrapper; the core owns and removes the runner temp root
 on every exit path, and the repository browser runner tears down its nested Playwright group and
