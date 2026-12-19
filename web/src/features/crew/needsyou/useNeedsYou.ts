@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AWAKE, useRefreshOn } from "../../../lib/dataRefresh";
 import { threadDecisions } from "./decisions/threadDecisions";
 import { ApiFailure } from "../../../api/client";
@@ -71,7 +71,7 @@ function writeDismissed(key: string, ids: ReadonlySet<string>): void {
 
 export type NeedsState =
   | { status: "loading" }
-  | { status: "error"; failure: ApiFailure; retry(): void }
+  | { status: "error"; failure: ApiFailure; checkedAt?: number; retry(): void }
   | { status: "ready"; globalCount?: number; checkedAt?: number; checking?: boolean; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; dismissFailure: ApiFailure | null; answering: Record<string, { busy: boolean; error: string | null }>; answer(questionId: string, reply: string): Promise<boolean>; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
 
 /**
@@ -122,6 +122,18 @@ export function useNeedsYou(project: string | null): NeedsState {
   const reloadRefused = refused.reload;
   const reloadAreas = areas.reload;
   const reloadHeld = held.reload;
+  const inFlight = useRef({ watched: false, held: false, stops: false, review: false, background: false, shared: false, refused: false, notices: false, areas: false });
+  inFlight.current = {
+    watched: watched.status === "loading" || watched.refreshing,
+    held: held.refreshing,
+    stops: stops.status === "loading" || stops.refreshing,
+    review: review.status === "loading" || review.refreshing,
+    background: background.status === "loading" || background.refreshing,
+    shared: shared.status === "loading" || shared.refreshing,
+    refused: refused.status === "loading" || refused.refreshing,
+    notices: notices.status === "loading" || notices.refreshing,
+    areas: areas.status === "loading" || areas.refreshing,
+  };
 
   useEffect(() => {
     const refreshNow = () => {
@@ -156,15 +168,17 @@ export function useNeedsYou(project: string | null): NeedsState {
     invalidateHeldCache();
     invalidateNeedsYouSnapshot();
     if (useWorkspace.getState().approvals.error) void useWorkspace.getState().refreshApprovals();
-    void reloadWatched();
-    void reloadHeld();
-    void reloadStops();
-    void reloadReview();
-    void reloadBackground();
-    void reloadShared();
-    void reloadNotices();
-    void reloadRefused();
-    void reloadAreas();
+    // A source already reading is left alone: its own answer covers this retry instead of aborting it and starting another.
+    const busy = inFlight.current;
+    if (!busy.watched) void reloadWatched();
+    if (!busy.held) void reloadHeld();
+    if (!busy.stops) void reloadStops();
+    if (!busy.review) void reloadReview();
+    if (!busy.background) void reloadBackground();
+    if (!busy.shared) void reloadShared();
+    if (!busy.notices) void reloadNotices();
+    if (!busy.refused) void reloadRefused();
+    if (!busy.areas) void reloadAreas();
   }, [reloadWatched, reloadHeld, reloadStops, reloadReview, reloadBackground, reloadShared, reloadNotices, reloadRefused, reloadAreas]);
 
   useRefreshOn((what) => what === AWAKE || what === "crew" || what.startsWith("crew:") || what === "approvals", retry);
@@ -321,11 +335,10 @@ export function useNeedsYou(project: string | null): NeedsState {
   const failed = reads.filter((one) => one.failed);
   const checking = held.refreshing || [watched, stops, review, background, shared, refused, notices, areas]
     .some((read) => read.status === "loading" || read.refreshing);
-  const complete = !checking && !failed.length;
   useEffect(() => {
-    if (complete) setChecked({ at: Date.now(), project });
-  }, [complete, project]);
+    if (!checking) setChecked({ at: Date.now(), project });
+  }, [checking, project]);
   if (checking && !items.length && !failed.length) return { status: "loading" };
-  if (failed.length === reads.length && !items.length) return { status: "error", failure: failed[0]!.error as ApiFailure, retry };
+  if (failed.length === reads.length && !items.length) return { status: "error", failure: failed[0]!.error as ApiFailure, checkedAt, retry };
   return { status: "ready", checkedAt, checking, items, globalCount, hold, partial: failed.map((one) => one.name), noticeFailure: notices.failure, dismissFailure, answering, answer, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? [] };
 }

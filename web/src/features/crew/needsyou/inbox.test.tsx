@@ -11,7 +11,8 @@ import { BackgroundTab } from "../autopilot/approvals/Background";
 import { inApp, randomNonce, trustedClick } from "../autopilot/approvals/test-support";
 import { renderPreviewFrame } from "../shared/test-support";
 import { NeedsYouInbox, resetInboxContinuity } from "./NeedsYouInbox";
-import { NEEDS_REFRESH_MS } from "./useNeedsYou";
+import { NeedsYouShared, useSharedNeeds } from "./NeedsYouShared";
+import { NEEDS_REFRESH_MS, useNeedsYou } from "./useNeedsYou";
 
 let mock: MockApi;
 const invoke = vi.fn<(command: string, args?: Record<string, unknown>) => unknown>();
@@ -293,6 +294,65 @@ describe("the Needs you inbox on live data", () => {
     expect(await screen.findByText("Can’t read what needs you")).toBeVisible();
     await user.click(screen.getByRole("button", { name: /retry/i }));
     expect(await list()).toBeVisible();
+  });
+
+  it("keeps the last-checked time in the total error state", async () => {
+    mock.reset("crew-empty");
+    useConnection.setState({ crewPreview: true });
+    window.location.hash = "#/crew/inbox";
+    let shared: ReturnType<typeof useSharedNeeds> = null;
+    function Peek() {
+      shared = useSharedNeeds();
+      return null;
+    }
+    render(
+      <NeedsYouShared>
+        <Peek />
+        <NeedsYouInbox />
+      </NeedsYouShared>,
+    );
+    await screen.findByText("Nothing needs you");
+    await waitFor(() => expect(shared?.state.status).toBe("ready"));
+    const retry = shared!.state.status === "ready" ? shared!.state.retry : () => undefined;
+    for (const path of ["/api/step-watches/needs-you", "/api/crew/stops", "/api/crew/autopilot/review", "/api/crew/background", "/api/crew/approvals/held", "/api/crew/approvals/second-engine", "/api/crew/flow/crews", "/api/crew/needs-you"]) mock.fail(path, 1, 503, "unavailable");
+    await act(async () => { retry(); });
+    expect(await screen.findByText("Can’t read what needs you")).toBeVisible();
+    expect(await screen.findByText(/^Last checked /)).toBeVisible();
+    useConnection.setState({ crewPreview: false });
+  });
+
+  it("coalesces a retry while a source read is still in flight", async () => {
+    mock.reset("crew-empty");
+    let latest: ReturnType<typeof useNeedsYou> | undefined;
+    function Probe() {
+      latest = useNeedsYou(null);
+      return null;
+    }
+    render(<Probe />);
+    await waitFor(() => expect(latest?.status).toBe("ready"));
+    const retry = latest!.status === "ready" ? latest!.retry : () => undefined;
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    let stopsCalls = 0;
+    let stopsSignal: AbortSignal | undefined;
+    let releaseStops: (() => void) | undefined;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes("/api/crew/stops")) {
+        stopsCalls += 1;
+        stopsSignal = init?.signal ?? undefined;
+        return new Promise<Response>((resolve) => {
+          void real(input, init).then((response) => { releaseStops = () => resolve(response); });
+        });
+      }
+      return real(input, init);
+    });
+    act(() => { retry(); });
+    await waitFor(() => expect(stopsCalls).toBe(1));
+    await waitFor(() => expect(releaseStops).toBeDefined());
+    const firstSignal = stopsSignal!;
+    act(() => { retry(); });
+    expect(stopsCalls).toBe(1);
+    expect(firstSignal.aborted).toBe(false);
+    await act(async () => { releaseStops?.(); await Promise.resolve(); });
   });
 });
 
