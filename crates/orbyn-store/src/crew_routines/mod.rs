@@ -48,6 +48,16 @@ pub struct CreateRoutineChainParams<'a> {
 }
 
 /// Parameters for atomically evaluating and recording a conditional routine trigger.
+/// Deterministic action details recorded with one dispatch receipt audit.
+pub struct RoutineExecutionAudit<'a> {
+    pub project_id: &'a str,
+    pub routine_id: &'a str,
+    pub source_revision: &'a str,
+    pub action_kind: RoutineActionKind,
+    pub hop_count: u32,
+    pub detail: serde_json::Value,
+}
+
 pub struct EvaluateRoutineTriggerParams<'a> {
     pub project_id: &'a str,
     pub routine_id: &'a str,
@@ -407,6 +417,91 @@ impl Store {
         Ok(out)
     }
 
+    pub fn get_crew_routine_receipt(
+        &self,
+        project_id: &str,
+        routine_id: &str,
+        source_revision: &str,
+    ) -> Result<Option<CrewRoutineReceipt>> {
+        let conn = self.reader();
+        check_trusted_conn(&conn, project_id)?;
+        fetch_receipt_in_conn(&conn, project_id, routine_id, source_revision)
+    }
+
+    /// Moves a dispatched receipt to its terminal status after the action executes.
+    pub fn complete_crew_routine_receipt(
+        &self,
+        project_id: &str,
+        routine_id: &str,
+        source_revision: &str,
+        status: RoutineReceiptStatus,
+        actor: &str,
+        now_ts: &str,
+    ) -> Result<CrewRoutineReceipt> {
+        if !matches!(
+            status,
+            RoutineReceiptStatus::Completed | RoutineReceiptStatus::Failed
+        ) {
+            return Err(CoreError::Invalid(
+                "routine completion status must be completed or failed.".into(),
+            ));
+        }
+        self.commit(|tx, _| {
+            check_trusted(tx, project_id)?;
+            let existing = fetch_receipt_in_conn(tx, project_id, routine_id, source_revision)?
+                .ok_or_else(|| CoreError::NotFound("routine_receipt".into()))?;
+            audit(
+                tx,
+                project_id,
+                "complete",
+                actor,
+                json!({
+                    "routineId": routine_id,
+                    "sourceRevision": source_revision,
+                    "previousStatus": existing.status.as_str(),
+                    "status": status.as_str(),
+                }),
+            )?;
+            tx.execute(
+                "UPDATE crew_routine_receipts SET status = ?1, recorded_at = ?2
+                 WHERE project_id = ?3 AND routine_id = ?4 AND source_revision = ?5",
+                params![
+                    status.as_str(),
+                    now_ts,
+                    project_id,
+                    routine_id,
+                    source_revision
+                ],
+            )?;
+            fetch_receipt_in_conn(tx, project_id, routine_id, source_revision)?
+                .ok_or_else(|| CoreError::NotFound("routine_receipt".into()))
+        })
+    }
+
+    /// Records the deterministic action details that executed for a dispatch receipt.
+    pub fn record_crew_routine_execution_audit(
+        &self,
+        p: RoutineExecutionAudit<'_>,
+        actor: &str,
+    ) -> Result<()> {
+        self.commit(|tx, _| {
+            check_trusted(tx, p.project_id)?;
+            audit(
+                tx,
+                p.project_id,
+                "action_executed",
+                actor,
+                json!({
+                    "routineId": p.routine_id,
+                    "sourceRevision": p.source_revision,
+                    "actionKind": p.action_kind.as_str(),
+                    "hopCount": p.hop_count,
+                    "detail": p.detail,
+                }),
+            )
+        })
+    }
+
     /// Atomically evaluates hop limit, 7-day receipt deduplication, quiet hours, and
     /// human approval gating inside one IMMEDIATE SQLite transaction (zero TOCTOU).
     pub fn evaluate_and_record_routine_trigger(
@@ -452,14 +547,15 @@ impl Store {
                     if existing.status == RoutineReceiptStatus::PausedForApproval && p.has_approval
                     {
                         resuming_approved_pause = true;
-                    } else {
+                    } else if existing.status != RoutineReceiptStatus::SkippedQuietHours {
                         return Ok(RoutineTriggerOutcome::AlreadyProcessed);
                     }
                 }
             }
 
-            // Never overwrite a PausedForApproval receipt with SkippedQuietHours when the
-            // human owner explicitly approves and resumes it.
+            // Never overwrite a PausedForApproval receipt when the human owner explicitly
+            // approves and resumes it. A quiet-hours skip is an audit event, not a 7-day
+            // dedup receipt, so the same revision can dispatch once quiet hours end.
             if !resuming_approved_pause
                 && is_in_quiet_hours(
                     p.current_hour_utc,
@@ -467,7 +563,18 @@ impl Store {
                     chain.quiet_hours_end,
                 )
             {
-                upsert_receipt(tx, p, RoutineReceiptStatus::SkippedQuietHours, "crew")?;
+                audit(
+                    tx,
+                    p.project_id,
+                    "skipped_quiet_hours",
+                    "crew",
+                    json!({
+                        "routineId": p.routine_id,
+                        "sourceRevision": p.source_revision,
+                        "hopCount": p.hop_count,
+                        "hourUtc": p.current_hour_utc,
+                    }),
+                )?;
                 return Ok(RoutineTriggerOutcome::SkippedQuietHours);
             }
 
