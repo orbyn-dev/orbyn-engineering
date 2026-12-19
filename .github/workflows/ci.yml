@@ -103,7 +103,7 @@ jobs:
       - if: env.RUST == 'true'
         run: python3 -m unittest discover -s scripts/counterexamples -p 'test_*.py'
       - if: env.RUST == 'true' || env.WEB == 'true' || env.ENGINE_HOST == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -173,7 +173,7 @@ jobs:
       # The scripted-engine regressions launch the browser suite's Node fixtures, and the
       # browser tests need the headless shell `npm run test:e2e:install` puts in
       # web/node_modules, so this job installs the web dependencies for that command.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -224,7 +224,7 @@ jobs:
             echo "ORBYN_BROWSER_HEADLESS=1"
             echo "ORBYN_REQUIRE_BROWSER=1"
           } >> "$GITHUB_ENV"
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       - run: cargo nextest run --workspace --no-fail-fast --partition count:${{ matrix.shard }}/2
@@ -272,7 +272,7 @@ jobs:
           shared-key: rust-linux-clippy
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The scripted-engine regressions launch the browser suite's Node fixtures.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -320,11 +320,11 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # The scripted-engine regressions launch the browser suite's Node fixtures.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       # nextest runs the 61 test binaries in parallel; cargo test ran them one at
@@ -388,10 +388,10 @@ jobs:
           shared-key: rust-windows-test
           save-if: ${{ matrix.shard == 1 }}
       # The scripted-engine regressions launch the browser suite's Node fixtures.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       - run: cargo nextest run --workspace --no-fail-fast --partition count:${{ matrix.shard }}/3
@@ -456,7 +456,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -501,7 +501,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -562,7 +562,7 @@ jobs:
       # The host-actions spec runs a real `orbyn-engine-host` (web/e2e/real/engine-host.spec.ts), so the
       # one-file host is built here too. Node 22 is the runtime scripts/build-sea.mjs targets (its own
       # postject and esbuild devDependencies, its own lockfile for the npm cache).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -619,7 +619,7 @@ jobs:
           path: engine-host/dist
       # The artifacts do not keep the executable bit; the specs find the binaries here.
       - run: chmod +x target/debug/orbynd target/debug/orbyn-fake-engine engine-host/dist/orbyn-engine-host
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -737,7 +737,7 @@ jobs:
           workspaces: |
             .
             desktop/src-tauri
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: npm ci
@@ -926,7 +926,7 @@ jobs:
           workspaces: |
             .
             desktop/src-tauri
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: npm ci
@@ -968,7 +968,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
