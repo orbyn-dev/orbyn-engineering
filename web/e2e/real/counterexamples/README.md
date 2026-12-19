@@ -11,9 +11,13 @@ Phase 1 real-service spec.
 | `fixtures.ts` | Real-service fixture data, synthetic item map, fixture digests, hand-authored fixture serving |
 | `fixtures/reviews.html` | Hand-authored Reviews-style page: `broken`, `blank`, `labeled`, `labeled-actions` modes |
 | `fixtures/issues.html` | Hand-authored Issues-style page (`broken`, `blank`, `labeled`, `empty`) for the Issues negative controls |
+| `fixtures/inbox-draft.html` | Hand-authored P6 Inbox -> Chat draft preservation page (`ok`, `broken`, `empty`) |
+| `fixtures/chief-inherit.html` | Hand-authored P6 Chief model/effort inheritance page (`ok`, `broken`, `empty`) |
 | `fixtures/empty.html` | Empty-page negative control |
 | `issues-fixtures.spec.ts` | Hand-authored Issues fixture negative controls |
 | `counterexamples-issues.spec.ts` | Real Issues page + browser runner positive control |
+| `p6-fixtures.spec.ts` | Hand-authored P6 negative controls and positive page controls |
+| `counterexamples-p6.spec.ts` | Real service + browser runner positive controls within the bounded P6 budgets |
 | `reviews-identity.spec.ts` | Real Reviews + hand-authored fixture Playwright tests and evidence output |
 | `reviews-fixtures.spec.ts` | Hand-authored fixture controls (transient, legitimate loading, empty page) |
 | `counterexamples-runner.spec.ts` | Real service + browser runner over the clean Reviews page (positive control) |
@@ -32,7 +36,7 @@ variant-aware runner does not advertise it and refuses a variant request for it.
 
 Inject before the app's scripts, with a key map from raw DOM identifiers to the scenario's
 synthetic item keys and an optional `surface` (`reviews` by default, `issues` for the Issues
-list/detail DOM):
+list/detail DOM, `inbox` or `chief` for the P6 `data-ce-key` pages):
 
 ```ts
 await page.addInitScript(installFrameObserver, {
@@ -87,6 +91,10 @@ The observer reads the orbyn Reviews DOM contract (mirrored by the hand-authored
   (`/pull/41`, `/pulls/41`, `/pullrequest/41`), nearest `[data-pr-owner]`, else the detail key;
 - loading: a skeleton, a visible `[role=status]` starting `Checking for updates`/`Loading`, or a
   `.pulls-rail-empty` starting `Loading`.
+
+The Issues adapter reads the selected issue row, detail heading, `.iss-body` marker, enabled actions
+and loading state; the P6 adapter reads `[data-ce-option][aria-selected='true']`,
+`[data-ce-detail]`, `[data-ce-body]` and enabled actions inside `[data-ce-surface]`.
 
 `result()` also returns evidence-only fields: `contract`, `rule`, `violations`, `marks`,
 `meta.mutationBoundaries` (seqs sampled at a DOM-mutation boundary; every other seq is a frame

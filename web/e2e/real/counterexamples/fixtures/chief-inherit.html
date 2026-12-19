@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang='en'>
+  <head>
+    <meta charset='utf-8' />
+    <title>Counterexamples - hand-authored Chief model / effort inheritance fixture</title>
+    <style>
+      :root { color-scheme: light; font-family: system-ui, sans-serif; }
+      body { margin: 0; background: #f6f7f9; color: #1c2024; }
+      .ce-page { padding: 24px; max-width: 900px; }
+      .choices { display: flex; gap: 8px; margin-bottom: 12px; }
+      .choices button { border: 1px solid #d9dde3; border-radius: 8px; padding: 8px 12px; background: #fff; font: inherit; cursor: pointer; }
+      .choices button[aria-selected='true'] { border-color: #2563eb; background: #eef4ff; }
+      .chat { background: #fff; border: 1px solid #d9dde3; border-radius: 10px; padding: 16px; max-width: 640px; }
+      .composer { border: 1px solid #d9dde3; border-radius: 8px; padding: 12px; }
+      .composer div { display: flex; justify-content: space-between; padding: 4px 0; }
+      [data-ce-loading] { margin-top: 10px; color: #5b6470; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div class='ce-page' data-ce-surface>
+      <div class='choices' role='group' aria-label='New chat selection'>
+        <button type='button' data-ce-option='41' data-ce-key='41' data-ce-action='none' aria-selected='false'>Sonnet 4.6 · Medium</button>
+        <button type='button' data-ce-option='42' data-ce-key='42' data-ce-action='none' aria-selected='false'>Opus 4.6 · High</button>
+      </div>
+      <section class='chat' id='chat' aria-label='New chat' hidden>
+        <div class='composer'>
+          <div><span>Model</span><b data-ce-detail data-ce-key='41' id='model'>Sonnet 4.6</b></div>
+          <div><span>Effort</span><b data-ce-body data-ce-key='41' id='effort'>Medium</b></div>
+        </div>
+        <div data-ce-loading id='loading' hidden>Loading chat…</div>
+        <div id='status' role='status' hidden></div>
+      </section>
+    </div>
+    <script>
+      (() => {
+        const params = new URLSearchParams(location.search);
+        const rawMode = params.get('mode');
+        const mode = rawMode === 'broken' || rawMode === 'empty' ? rawMode : 'ok';
+        const hold = params.get('hold') === '1';
+        const transientMs = Number(params.get('ms') || 400);
+        const chat = document.getElementById('chat');
+        const model = document.getElementById('model');
+        const effort = document.getElementById('effort');
+        const loading = document.getElementById('loading');
+        const status = document.getElementById('status');
+        const choices = Array.from(document.querySelectorAll('[data-ce-option]'));
+        const values = {
+          '41': { model: 'Sonnet 4.6', effort: 'Medium' },
+          '42': { model: 'Opus 4.6', effort: 'High' },
+        };
+        let selected = null;
+        let transient = false;
+        let finalised = true;
+        let pendingRelease = null;
+        const finish = (id) => {
+          const shown = values[id];
+          model.setAttribute('data-ce-key', id);
+          model.textContent = shown.model;
+          effort.setAttribute('data-ce-key', mode === 'broken' ? (id === '41' ? '42' : '41') : id);
+          effort.textContent = values[mode === 'broken' ? (id === '41' ? '42' : '41') : id].effort;
+          chat.hidden = false;
+          loading.hidden = true;
+          status.hidden = true;
+          transient = false;
+          finalised = true;
+        };
+        const after = (id) => {
+          if (hold) {
+            pendingRelease = () => finish(id);
+            return;
+          }
+          setTimeout(() => finish(id), transientMs);
+        };
+        const choose = (id) => {
+          selected = id;
+          finalised = false;
+          transient = true;
+          for (const button of choices) button.setAttribute('aria-selected', button.getAttribute('data-ce-option') === id ? 'true' : 'false');
+          chat.hidden = false;
+          loading.hidden = false;
+          status.hidden = false;
+          status.textContent = 'Loading chat…';
+          after(id);
+        };
+        if (mode === 'empty') {
+          for (const button of choices) button.hidden = true;
+          chat.hidden = true;
+        } else {
+          for (const button of choices) button.addEventListener('click', () => choose(button.getAttribute('data-ce-option')));
+        }
+        window.__fixture = {
+          release() {
+            if (pendingRelease) {
+              const done = pendingRelease;
+              pendingRelease = null;
+              done();
+            }
+          },
+          state() {
+            return { selected, mode, hold, transientMs, transient, finalised };
+          },
+        };
+      })();
+    </script>
+  </body>
+</html>

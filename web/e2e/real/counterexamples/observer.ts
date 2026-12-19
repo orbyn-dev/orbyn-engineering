@@ -100,7 +100,7 @@ export interface FrameObserverApi {
   result(): FrameObserverResult;
 }
 
-export type ObserverSurface = "reviews" | "issues";
+export type ObserverSurface = "reviews" | "issues" | "inbox" | "chief";
 
 export interface ObserverConfig {
   /** Maps a raw identifier read from the DOM (e.g. "41", "#41", "First review") to an item key. */
@@ -122,7 +122,8 @@ export function installFrameObserver(config?: ObserverConfig): void {
   const CONTRACT = "orbyn.counterexamples.frame-observer.v1" as const;
   const MAX_SAMPLES = 20_000;
   const keyMap: Record<string, string> = config && config.keyMap ? config.keyMap : {};
-  const surface: ObserverSurface = config && config.surface === "issues" ? "issues" : "reviews";
+  const rawSurface = config && config.surface ? config.surface : "reviews";
+  const surface: ObserverSurface = rawSurface === "issues" || rawSurface === "inbox" || rawSurface === "chief" ? rawSurface : "reviews";
   let samples: CounterexampleSample[] = [];
   let violations: FrameViolation[] = [];
   let marks: ObserverMark[] = [];
@@ -325,6 +326,47 @@ export function installFrameObserver(config?: ObserverConfig): void {
     return false;
   };
 
+  // Preservation / inheritance fixtures: a closed data-attribute surface shared by the two
+  // hand-authored P6 pages. Keys resolve through data-ce-key (a raw fixture id) or the keyMap.
+  const ceKey = (element: Element): string | null => {
+    const explicit = element.getAttribute("data-ce-key");
+    if (explicit !== null && explicit.trim() !== "") return resolveKey(explicit);
+    return keyFromText(element.textContent ?? "");
+  };
+  const readCeSelected = (): string | null => {
+    const chosen = Array.from(document.querySelectorAll("[data-ce-option][aria-selected='true']")).filter(isVisible);
+    return chosen.length > 0 ? ceKey(chosen[0] as Element) : null;
+  };
+  const readCeField = (selector: string): string | null => {
+    const found = Array.from(document.querySelectorAll(selector)).filter(isVisible);
+    return found.length > 0 ? ceKey(found[0] as Element) : null;
+  };
+  const readCeActions = (detail: string | null): string[] => {
+    const surfaceRoot = Array.from(document.querySelectorAll("[data-ce-surface]")).filter(isVisible)[0] ?? null;
+    if (surfaceRoot === null) return [];
+    const targets = new Set<string>();
+    for (const control of Array.from(surfaceRoot.querySelectorAll("button, [role='button'], a[href]"))) {
+      if (!isVisible(control)) continue;
+      if (control.hasAttribute("disabled") || control.getAttribute("aria-disabled") === "true") continue;
+      if (control.getAttribute("data-ce-action") === "none") continue;
+      const explicit = control.getAttribute("data-ce-target");
+      let target = explicit !== null && explicit.trim() !== "" ? resolveKey(explicit) : null;
+      if (target === null) {
+        const key = keyFromText(control.textContent ?? "");
+        if (key !== null && keyMap[control.textContent?.trim() ?? ""] !== undefined) target = key;
+      }
+      if (target === null) target = detail;
+      if (target !== null) targets.add(target);
+    }
+    return [...targets].sort();
+  };
+  const readCeLoading = (): boolean => {
+    if (Array.from(document.querySelectorAll("[data-ce-loading]")).some(isVisible)) return true;
+    return Array.from(document.querySelectorAll("[role='status']")).some(
+      (status) => isVisible(status) && /^(Checking for updates|Loading\b)/i.test((status.textContent ?? "").trim()),
+    );
+  };
+
   const readLoading = (root: Element | null): boolean => {
     if (root !== null) {
       if (skeletonPresent(root)) return true;
@@ -383,11 +425,11 @@ export function installFrameObserver(config?: ObserverConfig): void {
   type Boundary = "raf" | "mutation" | "settle";
   const record = (boundary: Boundary): CounterexampleSample => {
     const root = surface === "issues" ? readIssueDetailRoot() : readDetailRoot();
-    const selected = surface === "issues" ? readIssueSelected() : readSelected();
-    const detail = surface === "issues" ? readIssueDetail(root) : readDetail(root);
-    const body = surface === "issues" ? readIssueBody(root) : readBody(root);
-    const actions = readActions(root, detail);
-    const loading = surface === "issues" ? readIssueLoading(root) : readLoading(root);
+    const selected = surface === "issues" ? readIssueSelected() : surface === "reviews" ? readSelected() : readCeSelected();
+    const detail = surface === "issues" ? readIssueDetail(root) : surface === "reviews" ? readDetail(root) : readCeField("[data-ce-detail]");
+    const body = surface === "issues" ? readIssueBody(root) : surface === "reviews" ? readBody(root) : readCeField("[data-ce-body]");
+    const actions = surface === "issues" || surface === "reviews" ? readActions(root, detail) : readCeActions(detail);
+    const loading = surface === "issues" ? readIssueLoading(root) : surface === "reviews" ? readLoading(root) : readCeLoading();
     const completed = !loading && selected !== null && detail === selected && body === selected && actions.every((target) => target === selected);
     const core: Omit<CounterexampleSample, "seq" | "tMs" | "phase"> = {
       ...(selected !== null ? { selected } : {}),
