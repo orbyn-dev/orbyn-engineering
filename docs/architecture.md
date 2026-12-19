@@ -793,7 +793,7 @@ an invalid endpoint is `422 invalid_endpoint`.
 The binding (`endpoint`, `host`, `credential_aliases`, `bound_at`) is persisted in the OS
 keychain under its own service (`app.orbyn.engineering.connection-binding`, `.dev` in an
 unsigned build), beside the credentials. It is enforced where a credential is released to a
-spawn: the Claude router token (`ANTHROPIC_AUTH_TOKEN`) on both the plain and SDK-host paths,
+spawn: the Claude router token (`ANTHROPIC_AUTH_TOKEN`) on the CLI spawn,
 and per-instance keychain secret environment variables. A credential is released only while
 the stored binding matches the connection's current endpoint and names that credential. A
 credential saved before bindings existed has no binding: it is released at the provider's
@@ -803,7 +803,7 @@ saved key to the new endpoint; the old binding stays and the credential is withh
 rebind. Removing the last saved credential clears the binding; saving a credential binds all
 saved aliases to the current endpoint. A named connection's non-secret `environment` and
 bound keychain secret variables are passed to its engine process, for ACP connections and for
-native Claude and Codex: the Claude CLI launch environment and SDK `sdk.env` (for example
+native Claude and Codex: the Claude CLI launch environment (for example
 `ANTHROPIC_API_KEY` and any other saved key) and the Codex CLI spawn environment (for example
 `OPENAI_API_KEY`) receive them, added after the account's own settings. Only the selected
 connection's driver receives them; a stale or missing binding withholds them at a custom
@@ -818,7 +818,7 @@ endpoint. Codex connections that declare `server_url` receive it as Codex's own
 `-c openai_base_url=...` launch configuration on app-server runs, short read sessions and
 one-shot title runs; Codex ignores `OPENAI_BASE_URL` in the environment, so that variable is
 never the endpoint override. Claude keeps its `base_url`. Confined runs (Crew workers) keep a connection's plain environment but
-withhold every bound keychain secret, on the native CLI/SDK paths, the Rust ACP driver, custom
+withhold every bound keychain secret, on the native CLI paths, the Rust ACP driver, custom
 and known ACP connections (`AcpDriver.launch_secrets`) and the host ACP agent (a separate
 `secret_env` omitted from `open` for a confined run), by the same rule that withholds the
 router token; a legacy secret-like plain value (for example `ANTHROPIC_AUTH_TOKEN`) is also
