@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeRuntimeArchive } from "./deepseek/archive.mjs";
+import { writeRuntimeArchive } from "./release/archive.mjs";
 
 export async function packCli({ target, binaries, build, out }) {
   const suffix = target.includes("windows") ? ".exe" : "";
