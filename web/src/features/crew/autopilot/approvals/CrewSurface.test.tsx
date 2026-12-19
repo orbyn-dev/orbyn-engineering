@@ -109,4 +109,13 @@ describe("CrewSurface", () => {
       await waitFor(() => expect(window.location.hash).toBe(entry.expectedHash));
     }
   });
+
+  it("opens the merge queue view in Crew Activity when the route keeps it", async () => {
+    on("crew-review-queue");
+    useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project], loading: false, error: null } });
+    window.location.hash = "#/crew/activity?filter=reviewer&view=merge-queue";
+    render(<CrewSurface tab="activity" />);
+    expect(await screen.findByText("task-keys")).toBeVisible();
+    expect(screen.getByRole("region", { name: "Merge queue" })).toBeVisible();
+  });
 });

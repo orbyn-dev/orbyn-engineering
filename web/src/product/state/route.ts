@@ -164,6 +164,7 @@ export function canonicalCrewRoute(
         name: "crew",
         tab: "activity",
         filter: "reviewer",
+        ...(route.view ? { view: route.view } : {}),
         ...(route.repo ? { repo: route.repo } : {}),
       };
     case "flow":
@@ -181,6 +182,7 @@ export function canonicalCrewRoute(
         name: "crew",
         tab: "activity",
         ...(route.filter === "reviewer" ? { filter: "reviewer" } : {}),
+        ...(route.view ? { view: route.view } : {}),
         ...(route.goal ? { goal: route.goal } : {}),
         ...(validTask !== undefined ? { task: validTask } : {}),
         ...(route.repo ? { repo: route.repo } : {}),
@@ -248,6 +250,7 @@ export function routeHref(route: Route): string {
         case "activity": {
           const params = new URLSearchParams();
           if (canonical.filter === "reviewer") params.set("filter", "reviewer");
+          if (canonical.view !== undefined) params.set("view", canonical.view);
           if (canonical.task !== undefined) params.set("task", canonical.task);
           if (canonical.repo) params.set("project", canonical.repo);
           if (canonical.goal) params.set("goal", canonical.goal);
@@ -396,6 +399,8 @@ export function parseRoute(hash: string): Route {
       }
       if (tab === "activity") {
         const filterParam = params.get("filter") ?? params.get("role");
+        const viewParam = params.get("view");
+        const view = CREW_REVIEW_VIEWS.find((entry) => entry === viewParam);
         const goal = params.get("goal")?.trim();
         const rawTask = params.get("task");
         const task = rawTask !== null && isCrewTaskId(rawTask) ? rawTask : undefined;
@@ -404,15 +409,18 @@ export function parseRoute(hash: string): Route {
           name: "crew",
           tab: "activity",
           ...(filterParam === "reviewer" ? { filter: "reviewer" } : {}),
+          ...(view ? { view } : {}),
           ...(goal ? { goal } : {}),
           ...(task !== undefined ? { task } : {}),
           ...(repo ? { repo } : {}),
         };
       }
       const repo = params.get("project")?.trim() || params.get("repo")?.trim() || "";
+      const view = tab === "review" ? CREW_REVIEW_VIEWS.find((entry) => entry === second) : undefined;
       return canonicalCrewRoute({
         name: "crew",
         tab,
+        ...(view ? { view } : {}),
         ...((tab === "review" || tab === "team" || tab === "inbox") && repo ? { repo } : {}),
       });
     }

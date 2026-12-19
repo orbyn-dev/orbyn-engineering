@@ -137,7 +137,7 @@ for (const { name, route, scenario, wideColumns, wraps, oneRowWide } of PAGES) {
 test(`legacy #/crew/review/dashboard opens Activity filtered to Reviewer without sideways scroll at ${NARROW}px, 480px, and ${WIDE}px`, async ({ page }) => {
   await page.setViewportSize({ width: NARROW, height: 900 });
   await openCrew(page, "#/crew/review/dashboard?repo=p-app", "crew");
-  await expect(page).toHaveURL(/#\/crew\/activity\?filter=reviewer&project=p-app$/);
+  await expect(page).toHaveURL(/#\/crew\/activity\?filter=reviewer&view=dashboard&project=p-app$/);
   await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Reviewer", exact: true })).toHaveAttribute("aria-pressed", "true");
 

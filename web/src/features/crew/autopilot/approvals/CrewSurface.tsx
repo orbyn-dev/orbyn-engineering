@@ -34,6 +34,7 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
     ...(route.name === "crew"
       ? {
           ...(route.filter !== undefined ? { filter: route.filter } : {}),
+          ...(route.view !== undefined ? { view: route.view } : {}),
           ...(route.repo !== undefined ? { repo: route.repo } : {}),
         }
       : {}),
@@ -72,6 +73,7 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
     <CrewHome
       initialTab={homeTab}
       initialFilter={canonical.filter}
+      initialView={canonical.view}
       initialTaskId={canonical.task}
       initialProjectId={canonical.repo}
     />
