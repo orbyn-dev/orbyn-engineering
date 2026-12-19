@@ -305,14 +305,6 @@ jobs:
       ORBYN_UPDATE_ENDPOINT: ${{ vars.ORBYN_UPDATE_ENDPOINT }}
       # Release installers must carry the downloaded voice weights, never the placeholder.
       ORBYN_REQUIRE_VOICE_MODELS: "1"
-      # Windows Authenticode signing (Azure Artifact Signing). All six set = signed build;
-      # none set = unsigned build; some set = fail fast before building. docs/releasing.md.
-      AZURE_CODESIGN_ENDPOINT: ${{ vars.AZURE_CODESIGN_ENDPOINT }}
-      AZURE_CODESIGN_ACCOUNT: ${{ vars.AZURE_CODESIGN_ACCOUNT }}
-      AZURE_CODESIGN_PROFILE: ${{ vars.AZURE_CODESIGN_PROFILE }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
@@ -321,8 +313,16 @@ jobs:
           persist-credentials: false
       # Fail fast before building if Azure Artifact Signing values are partially configured.
       # When all six are absent, the run builds an unsigned installer and warns about it.
+      # Step-scoped so the Azure secrets are not exposed to every package-windows step.
       - name: Verify Windows signing configuration
         shell: bash
+        env:
+          AZURE_CODESIGN_ENDPOINT: ${{ vars.AZURE_CODESIGN_ENDPOINT }}
+          AZURE_CODESIGN_ACCOUNT: ${{ vars.AZURE_CODESIGN_ACCOUNT }}
+          AZURE_CODESIGN_PROFILE: ${{ vars.AZURE_CODESIGN_PROFILE }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
         run: |
           present=0
           missing=()
@@ -370,21 +370,52 @@ jobs:
         shell: bash
         run: npm run prepare-bundle
       - name: Install the Windows signing tool
-        if: env.AZURE_CODESIGN_ENDPOINT != ''
+        if: vars.AZURE_CODESIGN_ENDPOINT != ''
         shell: bash
         run: cargo install --locked artifact-signing-cli --version 0.12.0
-      - name: Locate signtool for Azure Artifact Signing
-        if: env.AZURE_CODESIGN_ENDPOINT != ''
+      - name: Locate signtool and Azure CLI for Azure Artifact Signing
+        if: vars.AZURE_CODESIGN_ENDPOINT != ''
         shell: pwsh
         run: |
-          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
-            Sort-Object FullName -Descending | Select-Object -First 1
+          $roots = @(
+            "${env:ProgramFiles(x86)}\Windows Kits\10\bin",
+            "$env:ProgramFiles\Windows Kits\10\bin"
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+          $archs = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { @("arm64", "x64", "x86") } else { @("x64", "x86", "arm64") }
+          $signtool = $null
+          foreach ($arch in $archs) {
+            if ($signtool) { break }
+            foreach ($root in $roots) {
+              $signtool = Get-ChildItem -Path (Join-Path $root "*\$arch\signtool.exe") -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending | Select-Object -First 1
+              if ($signtool) { break }
+            }
+          }
           if (-not $signtool) { throw "signtool.exe from the Windows SDK was not found." }
-          Write-Host "Using $($signtool.FullName)"
+          $azureCli = Get-Command az.cmd -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path
+          if (-not $azureCli) {
+            $azureCli = @(
+              Get-Item "${env:ProgramFiles(x86)}\Microsoft SDKs\Azure\CLI2\wbin\az.cmd" -ErrorAction SilentlyContinue
+              Get-Item "$env:ProgramFiles\Microsoft SDKs\Azure\CLI2\wbin\az.cmd" -ErrorAction SilentlyContinue
+            ) | Where-Object { $_ } | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $azureCli -or -not (Test-Path -LiteralPath $azureCli)) {
+            throw "Azure CLI (az.cmd) was not found."
+          }
+          Write-Host "Using $($signtool.FullName) for signtool and $azureCli for Azure CLI."
+          "SIGNTOOL_PATH=$($signtool.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "AZURE_CLI_PATH=$azureCli" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $signtool.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Build the Windows bundles
         working-directory: desktop
         shell: bash
+        env:
+          AZURE_CODESIGN_ENDPOINT: ${{ vars.AZURE_CODESIGN_ENDPOINT }}
+          AZURE_CODESIGN_ACCOUNT: ${{ vars.AZURE_CODESIGN_ACCOUNT }}
+          AZURE_CODESIGN_PROFILE: ${{ vars.AZURE_CODESIGN_PROFILE }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
         run: |
           bundle_config="$(node -e '
             const { ORBYN_UPDATE_PUBKEY, TAURI_SIGNING_PRIVATE_KEY, AZURE_CODESIGN_ENDPOINT, AZURE_CODESIGN_ACCOUNT, AZURE_CODESIGN_PROFILE } = process.env;
@@ -410,13 +441,13 @@ jobs:
           fi
           npx tauri build --target ${{ matrix.target }} --bundles nsis --config "$bundle_config"
       - name: Verify Windows signatures
-        if: env.AZURE_CODESIGN_ENDPOINT != ''
+        if: vars.AZURE_CODESIGN_ENDPOINT != ''
         shell: pwsh
         run: |
           $installers = Get-ChildItem "desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe"
           if (-not $installers) { throw "No NSIS installer was found to verify." }
           foreach ($installer in $installers) {
-            & signtool verify /pa /all $installer.FullName
+            & $env:SIGNTOOL_PATH verify /pa /all $installer.FullName
             if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed for $($installer.FullName)." }
           }
       - name: Pack the command for install.sh and install.ps1

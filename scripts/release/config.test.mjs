@@ -23,7 +23,29 @@ function jobBlock(workflow, name) {
   return body.join("\n");
 }
 
+/** The lines of one step in a job block, from its name to the next step. */
+function stepBlock(job, name) {
+  const lines = job.split("\n");
+  const head = lines.findIndex((line) => line === `      - name: ${name}`);
+  assert.ok(head >= 0, `package-windows has no ${name} step`);
+  const body = [];
+  for (const line of lines.slice(head)) {
+    if (body.length > 0 && line.startsWith("      - ")) break;
+    body.push(line);
+  }
+  return body.join("\n");
+}
+
 const workflow = read(".github", "workflows", "release.yml");
+
+const AZURE_VALUES = {
+  AZURE_CODESIGN_ENDPOINT: "vars",
+  AZURE_CODESIGN_ACCOUNT: "vars",
+  AZURE_CODESIGN_PROFILE: "vars",
+  AZURE_TENANT_ID: "secrets",
+  AZURE_CLIENT_ID: "secrets",
+  AZURE_CLIENT_SECRET: "secrets",
+};
 
 test("both release bundle jobs require verified voice models", () => {
   for (const job of ["package-macos", "package-windows"]) {
@@ -36,14 +58,7 @@ test("both release bundle jobs require verified voice models", () => {
 test("Windows signing is a real gated step, not a report-only warning", () => {
   const windows = jobBlock(workflow, "package-windows");
   assert.ok(!workflow.includes("no signing step exists yet"), "the old report-only step must be gone");
-  for (const name of [
-    "AZURE_CODESIGN_ENDPOINT",
-    "AZURE_CODESIGN_ACCOUNT",
-    "AZURE_CODESIGN_PROFILE",
-    "AZURE_TENANT_ID",
-    "AZURE_CLIENT_ID",
-    "AZURE_CLIENT_SECRET",
-  ]) {
+  for (const name of Object.keys(AZURE_VALUES)) {
     assert.ok(
       windows.includes(`\${{ vars.${name} }}`) || windows.includes(`\${{ secrets.${name} }}`),
       `package-windows must read ${name}`,
@@ -57,26 +72,51 @@ test("Windows signing is a real gated step, not a report-only warning", () => {
   assert.match(windows, /signCommand/);
   assert.match(windows, /%1/);
   assert.match(windows, /Verify Windows signatures/);
-  assert.match(windows, /signtool verify \/pa \/all/);
+  assert.match(windows, /\$env:SIGNTOOL_PATH verify \/pa \/all/);
 });
 
 test("Windows signing stays gated on complete configuration and on the Windows job", () => {
   const windows = jobBlock(workflow, "package-windows");
   const mac = jobBlock(workflow, "package-macos");
   assert.ok(!mac.includes("artifact-signing-cli"), "macOS packaging never invokes the Windows signer");
-  assert.match(windows, /if: env\.AZURE_CODESIGN_ENDPOINT != ''/);
+  assert.match(windows, /if: vars\.AZURE_CODESIGN_ENDPOINT != ''/);
   assert.match(windows, /if \[ "\$present" -eq 0 \]; then/);
+  for (const name of [
+    "Install the Windows signing tool",
+    "Locate signtool and Azure CLI for Azure Artifact Signing",
+    "Verify Windows signatures",
+  ]) {
+    assert.match(stepBlock(windows, name), /if: vars\.AZURE_CODESIGN_ENDPOINT != ''/, `${name} must run only when signing is configured`);
+    assert.ok(!stepBlock(windows, name).includes("secrets.AZURE"), `${name} must not receive Azure secrets`);
+  }
+});
+
+test("Azure signing values are step-scoped and the signer gets the located tool paths", () => {
+  const windows = jobBlock(workflow, "package-windows");
+  const [jobEnv] = windows.split("    steps:");
+  assert.ok(!jobEnv.includes("AZURE_"), "none of the Azure values may be job-level environment");
+  for (const [name, kind] of Object.entries(AZURE_VALUES)) {
+    const reference = `\${{ ${kind}.${name} }}`;
+    for (const step of ["Verify Windows signing configuration", "Build the Windows bundles"]) {
+      assert.ok(stepBlock(windows, step).includes(reference), `${step} must receive ${name}`);
+    }
+  }
+  const locate = stepBlock(windows, "Locate signtool and Azure CLI for Azure Artifact Signing");
+  assert.match(locate, /SIGNTOOL_PATH=\$\(\$signtool\.FullName\)/);
+  assert.match(locate, /AZURE_CLI_PATH=\$azureCli/);
+  assert.match(locate, /GITHUB_ENV/);
+  assert.match(locate, /az\.cmd/);
+  assert.match(locate, /arm64/);
+  const build = stepBlock(windows, "Build the Windows bundles");
+  assert.match(build, /artifact-signing-cli/);
 });
 
 test("the docs name the provisioning values and track the missing credentials", () => {
   const docs = read("docs", "releasing.md");
   for (const name of [
-    "AZURE_CODESIGN_ENDPOINT",
-    "AZURE_CODESIGN_ACCOUNT",
-    "AZURE_CODESIGN_PROFILE",
-    "AZURE_TENANT_ID",
-    "AZURE_CLIENT_ID",
-    "AZURE_CLIENT_SECRET",
+    ...Object.keys(AZURE_VALUES),
+    "SIGNTOOL_PATH",
+    "AZURE_CLI_PATH",
     "#3810",
     "ORBYN_REQUIRE_VOICE_MODELS=1",
   ]) {

@@ -34,7 +34,7 @@ In both macOS cases `codesign --verify --deep --strict` runs on the `.app` and t
 
 ## Windows Authenticode signing (tracked)
 
-The `package-windows` job signs the Windows binaries and NSIS installer with Azure Artifact Signing (formerly Azure Trusted Signing) through Tauri's `bundle.windows.signCommand` (`artifact-signing-cli -e <endpoint> -a <account> -c <profile> -d "Orbyn Engineering" %1`, pinned to `artifact-signing-cli` 0.12.0). The step runs only when the signing configuration is complete:
+The `package-windows` job signs the Windows binaries and NSIS installer with Azure Artifact Signing (formerly Azure Trusted Signing) through Tauri's `bundle.windows.signCommand` (`artifact-signing-cli -e <endpoint> -a <account> -c <profile> -d "Orbyn Engineering" %1`, pinned to `artifact-signing-cli` 0.12.0). The signing CLI does not search `PATH` for these tools: on an arm64 runner it may not find the default x64 SDK path either, so the job locates the Windows SDK's `signtool.exe` (preferring the host architecture) and Azure CLI's `az.cmd`, exports `SIGNTOOL_PATH` and `AZURE_CLI_PATH` for subsequent steps, and scopes the Azure secret values to the configuration-check and Windows build steps. The signing path runs only when the signing configuration is complete:
 
 | Name | Kind | Value |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ The `package-windows` job signs the Windows binaries and NSIS installer with Azu
 | `AZURE_CLIENT_ID` | secret | App registration client ID |
 | `AZURE_CLIENT_SECRET` | secret | App registration client secret value |
 
-When none of the six is set, the job warns and builds the unsigned installer as before. When only some are set, it fails before building. When all six are set, it installs the pinned signing CLI, locates `signtool.exe` from the Windows SDK, passes the `signCommand` to the Tauri build, and verifies the installer with `signtool verify /pa /all`. **The credentials are not provisioned yet: this is explicitly tracked by issue #3810 and by [docs/handoff.md](handoff.md#what-the-owner-must-supply). The signed Windows path is UNVERIFIED until a release run has those values.**
+When none of the six is set, the job warns and builds the unsigned installer as before. When only some are set, it fails before building. When all six are set, it installs the pinned signing CLI, locates `signtool.exe` from the Windows SDK and `az.cmd` from Azure CLI, exports `SIGNTOOL_PATH` and `AZURE_CLI_PATH` for the signing CLI, passes the `signCommand` to the Tauri build, and verifies the installer with `$env:SIGNTOOL_PATH verify /pa /all`. The Azure values are scoped to the configuration-check and Windows build steps, not the whole job. **The credentials are not provisioned yet: this is explicitly tracked by issue #3810 and by [docs/handoff.md](handoff.md#what-the-owner-must-supply). The signed Windows path is UNVERIFIED until a release run has those values.**
 
 There is no Apple Developer account, so no Developer ID and no notarization. Expect a Gatekeeper block on a downloaded Mac build and SmartScreen on the Windows installer. Tester steps: [first run on an unsigned build](setup.md#first-run-on-an-unsigned-build).
 
