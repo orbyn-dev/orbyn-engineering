@@ -7,6 +7,7 @@ mod code_mode_runs;
 mod code_mode_switch;
 mod command_blocks;
 mod drivers;
+mod engine_deepseek_modes;
 mod engine_fx_modes;
 mod engine_named_acp;
 mod engines;
