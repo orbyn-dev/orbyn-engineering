@@ -205,7 +205,9 @@ describe("ConnectionsSection hides Compare toggle on live Settings", () => {
   it("does not expose the dev Compare toggle or MacBook Pro sample rows on live Settings, while preview renders conn-compare cleanly", async () => {
     const { container, unmount } = render(<SettingsPage section="connections" onClose={() => undefined} />);
 
-    expect(await screen.findByText("Read-only local connection status. Credentials stay hidden. Manage integrations in Tools and connectors.")).toBeVisible();
+    const lead = await screen.findByText(/Read-only local connection status. Credentials stay hidden./);
+    expect(lead).toHaveTextContent("Read-only local connection status. Credentials stay hidden. Manage MCP & Connectors in Plugins.");
+    expect(within(lead).getByRole("link", { name: "MCP & Connectors in Plugins" })).toHaveAttribute("href", "#/plugins/mcp");
     expect(screen.queryByRole("radio", { name: "Definitions" })).toBeNull();
     expect(screen.queryByRole("radio", { name: "Compare" })).toBeNull();
     expect(screen.queryByText("MacBook Pro is offline")).toBeNull();

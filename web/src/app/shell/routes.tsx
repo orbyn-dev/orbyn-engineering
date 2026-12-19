@@ -8,7 +8,7 @@ import { DraftPreviewScope, previewFiles, type PreviewScope } from "../../produc
 import { isFileTab, parseFileTab, useUi } from "../../product/state/ui";
 import { Empty, Loading, NarrowBack } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
-import { redirect, routeHref, type Route } from "../../product/state/route";
+import { redirect, routeHref, useRoute, type Route } from "../../product/state/route";
 import { ScreenBoundary } from "./ScreenBoundary";
 
 export type PageRoute = Exclude<Route, { name: "settings" }>;
@@ -191,18 +191,26 @@ export function RouteView({
   );
 }
 
+function ArchiveRoute() {
+  const route = useRoute();
+  useEffect(() => {
+    if (/^#\/settings\/archive(?:\/|\?|$)/.test(window.location.hash)) redirect({ name: "archive" });
+  }, [route]);
+  return (
+    <section className="archive-history">
+      <header className="archive-history-head">
+        <NarrowBack />
+        <h1 data-page-title tabIndex={-1}>Archived chats</h1>
+      </header>
+      <ArchiveSection />
+    </section>
+  );
+}
+
 function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name: "thread" }>; needsProject: boolean }) {
   switch (route.name) {
     case "archive":
-      return (
-        <section className="archive-history">
-          <header className="archive-history-head">
-            <NarrowBack />
-            <h1 data-page-title tabIndex={-1}>Archived chats</h1>
-          </header>
-          <ArchiveSection />
-        </section>
-      );
+      return <ArchiveRoute />;
     case "home":
       return <Home needsProject={needsProject} />;
     case "pulls":

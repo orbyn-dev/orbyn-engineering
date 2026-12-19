@@ -51,6 +51,14 @@ describe("the wide settings panel", () => {
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent("Appearance");
   });
+
+  it("marks only the section link current when a destination shares its name", async () => {
+    render(<SettingsPage section="tasks" onClose={() => undefined} />);
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).getByRole("link", { name: "Schedule defaults" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: "Scheduled tasks" })).not.toHaveAttribute("aria-current");
+    expect(within(nav).getAllByRole("link", { current: "page" })).toHaveLength(1);
+  });
 });
 
 describe("the phone settings chip row (pb-k55-chips)", () => {

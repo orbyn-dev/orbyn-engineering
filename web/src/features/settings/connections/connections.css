@@ -20,6 +20,12 @@
   line-height: 1.45;
 }
 
+.conn-lead-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .conn-def-pill {
   display: inline-flex;
   align-items: center;
