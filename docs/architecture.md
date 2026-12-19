@@ -1188,8 +1188,9 @@ engine's answer has a place for files: Codex takes a list of strings per questio
 id, Claude's `AskUserQuestion` takes one string per question, and an ACP agent asks
 no questions, only permissions answered with an option. So the typed answer reaches
 the engine and the files stay in the record.
-Claude's CLI control channel answers every MCP elicitation explicitly with `decline` so the
-server never waits. Claude's own tools and `AskUserQuestion` still use the MCP gate above.
+Claude's CLI control channel maps MCP elicitations as the engine host did: schema forms to typed
+questions (dismissed or invalid declined), URL or unsupported forms to permissions (accept or
+decline), and pending ones to `cancel`; Claude's tools and `AskUserQuestion` stay on the MCP gate.
 
 Question Markdown uses a question-only remote-image link policy: a remote media
 URL becomes an ordinary link without mounting an image or video. General message

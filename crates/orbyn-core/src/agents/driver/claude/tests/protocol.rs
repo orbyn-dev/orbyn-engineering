@@ -14,6 +14,9 @@ use super::super::protocol::{End, read_frames};
 use super::*;
 use crate::agents::driver::RunControl;
 use crate::agents::driver::SteerMessage;
+use crate::agents::driver::{PermissionRequest, QuestionAsk};
+use crate::conversation::questions::Answers;
+use crate::governance::approvals::Verdict;
 
 struct Harness {
     frame_tx: mpsc::UnboundedSender<Option<Value>>,
@@ -155,28 +158,114 @@ async fn stop_task_control_writes_stop_task_without_workflow_stop_failed() {
     assert!(!std::iter::from_fn(|| h.event_rx.try_recv().ok()).any(|ev| matches!(ev, EngineEvent::Agui(AgUiEvent::Custom { ref name, .. }) if name == "workflow.stop_failed")));
 }
 
+async fn next_ask(rx: &mut mpsc::Receiver<EngineEvent>) -> EngineEvent {
+    rx.recv().await.unwrap()
+}
+
+async fn question(rx: &mut mpsc::Receiver<EngineEvent>) -> QuestionAsk {
+    match next_ask(rx).await {
+        EngineEvent::Question(ask) => ask,
+        _ => unreachable!(),
+    }
+}
+
+async fn permission(rx: &mut mpsc::Receiver<EngineEvent>) -> PermissionRequest {
+    match next_ask(rx).await {
+        EngineEvent::Permission(ask) => ask,
+        _ => unreachable!(),
+    }
+}
+
+async fn assert_action(reader: &mut tokio::io::BufReader<tokio::io::DuplexStream>, action: &str) {
+    let got = read_json_line(reader).await["response"]["response"]["action"].clone();
+    assert_eq!(got, action);
+}
+
+fn send(h: &mut Harness, frame: Value) {
+    h.frame_tx.send(Some(frame)).unwrap();
+}
+
+fn form(id: &str, message: &str, schema: Value) -> Value {
+    json!({ "type": "control_request", "request_id": id, "request": { "subtype": "elicitation", "mcp_server_name": "docs", "message": message, "mode": "form", "requested_schema": schema } })
+}
+
+fn url(id: &str) -> Value {
+    json!({ "type": "control_request", "request_id": id, "request": { "subtype": "elicitation", "mcp_server_name": "linear", "message": "Open browser to authorize", "mode": "url", "url": "https://linear.app/oauth", "display_name": "Linear", "title": "Authorize Linear" } })
+}
+
 #[tokio::test]
-async fn mcp_elicitation_control_request_is_declined_explicitly() {
+async fn mcp_elicitation_forms_ask_and_return_typed_content_or_decline() {
     let mut h = spawn_harness(false);
-    h.frame_tx
-        .send(Some(json!({
-            "type": "control_request",
-            "request_id": "req-1",
-            "request": {
-                "subtype": "elicitation",
-                "mcp_server_name": "demo",
-                "message": "Allow?",
-                "mode": "form",
-                "requested_schema": { "type": "object", "properties": {} },
-            },
-        })))
-        .unwrap();
+    let schema = json!({ "type": "object", "required": ["slug"], "properties": { "slug": { "type": "string", "title": "Slug", "description": "Project slug" }, "env": { "type": "string", "title": "Env", "enum": ["prod", "staging"] }, "token": { "type": "string", "format": "password" }, "key": { "type": "string", "writeOnly": true } } });
+    send(&mut h, form("req-1", "Enter project details", schema));
+    let ask = question(&mut h.event_rx).await;
+    let field = |id: &str| ask.questions.iter().find(|q| q.id == id).unwrap();
+    assert_eq!(field("slug").header, "Slug");
+    assert_eq!(field("slug").question, "Project slug");
+    assert_eq!(field("env").header, "Env");
+    assert_eq!(field("env").question, "Enter project details");
+    assert_eq!(field("env").options[0].label, "prod");
+    assert_eq!(field("env").options[1].description, "staging");
+    assert!(field("token").secret && field("key").secret);
+    let mut answers = Answers::new();
+    answers.insert("slug".into(), vec!["orbyn".into()]);
+    answers.insert("env".into(), vec!["prod".into()]);
+    ask.reply.send(Some(answers)).unwrap();
     let sent = read_json_line(&mut h.reader).await;
-    assert_eq!(sent["type"], "control_response");
-    assert_eq!(sent["response"]["request_id"], "req-1");
-    assert_eq!(sent["response"]["response"]["action"], "decline");
-    h.frame_tx.send(Some(done())).unwrap();
+    assert_eq!(sent["response"]["response"]["content"]["slug"], "orbyn");
+    assert_eq!(sent["response"]["response"]["content"]["env"], "prod");
+    let token = json!({ "type": "object", "properties": { "token": { "type": "string" } } });
+    send(&mut h, form("req-2", "Enter token", token));
+    let ask = question(&mut h.event_rx).await;
+    ask.reply.send(None).unwrap();
+    assert_action(&mut h.reader, "decline").await;
+    let pick = json!({ "type": "object", "required": ["env"], "properties": { "env": { "type": "string", "enum": ["prod"] } } });
+    send(&mut h, form("req-bad", "Pick one", pick));
+    let ask = question(&mut h.event_rx).await;
+    let bad = Answers::from([("env".into(), vec!["bad".into()])]);
+    ask.reply.send(Some(bad)).unwrap();
+    assert_action(&mut h.reader, "decline").await;
+    send(&mut h, done());
     assert_eq!(h.handle.await.unwrap().0, End::Finished);
+}
+
+#[tokio::test]
+async fn mcp_elicitation_urls_ask_permission_and_settle_pending_on_abort() {
+    let mut h = spawn_harness(false);
+    send(&mut h, url("req-3"));
+    let ask = permission(&mut h.event_rx).await;
+    assert_eq!(ask.detail["input"]["url"], "https://linear.app/oauth");
+    ask.reply.send(Verdict::Allow).unwrap();
+    assert_action(&mut h.reader, "accept").await;
+    send(&mut h, url("req-4"));
+    let ask = permission(&mut h.event_rx).await;
+    ask.reply.send(Verdict::Deny("no".into())).unwrap();
+    assert_action(&mut h.reader, "decline").await;
+    let shape = json!({ "type": "object", "properties": { "payload": { "type": "object" } } });
+    send(&mut h, form("req-fallback", "Fill this", shape));
+    let ask = permission(&mut h.event_rx).await;
+    ask.reply.send(Verdict::Deny("no".into())).unwrap();
+    assert_action(&mut h.reader, "decline").await;
+    send(&mut h, url("req-abort"));
+    let _ask = permission(&mut h.event_rx).await;
+    h.cancel.cancel();
+    assert_action(&mut h.reader, "cancel").await;
+    let interrupt = read_json_line(&mut h.reader).await;
+    assert_eq!(interrupt["request"]["subtype"], "interrupt");
+    send(&mut h, done());
+    assert_eq!(h.handle.await.unwrap().0, End::Cancelled);
+}
+
+#[tokio::test]
+async fn mcp_elicitation_withdrawal_drops_pending_without_answering() {
+    let mut h = spawn_harness(false);
+    send(&mut h, url("req-w"));
+    let _ask = permission(&mut h.event_rx).await;
+    let cancel = json!({ "type": "control_cancel_request", "request_id": "req-w" });
+    send(&mut h, cancel);
+    send(&mut h, done());
+    assert_eq!(h.handle.await.unwrap().0, End::Finished);
+    assert_eq!(h.reader.read_line(&mut String::new()).await.unwrap(), 0);
 }
 
 #[test]
