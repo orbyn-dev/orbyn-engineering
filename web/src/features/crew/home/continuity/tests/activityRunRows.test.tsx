@@ -83,6 +83,44 @@ describe("Order 5 S2 PR C run rows model", () => {
     expect(stale.meta).not.toContain("Stopped by you");
   });
 
+  it("keeps paused and stopped sibling workers visible on multi-worker threads", () => {
+    const rows = buildActivityRunRows("p-app", [input({
+      workers: [
+        worker({ bot_id: "build", bot_name: "Builder", group: "running", status_label: "Working" }),
+        worker({ bot_id: "qa", bot_name: "Tester", group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20 }),
+        worker({ bot_id: "review", bot_name: "Reviewer", group: "settled", status_label: "Stopped", stop_code: "stopped" }),
+        worker({ bot_id: "chief", bot_name: "Chief of Staff", group: "running", status_label: "Working" }),
+      ],
+    })]);
+    expect(rows.map((row) => row.kind)).toEqual(["turn-budget", "stopped"]);
+    expect(rows.find((row) => row.kind === "turn-budget")).toMatchObject({ title: "Tester paused at the turn limit", pill: "Paused" });
+    expect(rows.find((row) => row.kind === "stopped")).toMatchObject({ title: "Reviewer stopped", pill: "Stopped" });
+    expect(new Set(rows.map((row) => row.id)).size).toBe(rows.length);
+    expect(rows.some((row) => row.title.includes("Chief"))).toBe(false);
+  });
+
+  it("emits one row per paused or stopped sibling and keeps fallback tied to a running worker", () => {
+    const fallbackPolicy = fallback(3);
+    const rows = buildActivityRunRows("p-app", [input({
+      policy: fallbackPolicy,
+      workers: [
+        worker({ bot_id: "build", bot_name: "Builder", group: "running", status_label: "Working", policy: fallbackPolicy }),
+        worker({ bot_id: "qa", bot_name: "Tester", group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20, policy: fallbackPolicy }),
+        worker({ bot_id: "design", bot_name: "Designer", group: "settled", status_label: "Stopped", stop_code: "stopped" }),
+      ],
+      liveBotIds: ["design"],
+    })]);
+    expect(rows.map((row) => row.kind)).toEqual(["turn-budget", "fallback", "stopped"]);
+    expect(rows[0]!.meta).toContain("Finite fallback · 20 turns");
+    expect(rows[1]).toMatchObject({ title: "Builder running as Finite fallback" });
+    expect(rows[2]!.meta).toContain("Stopped · Stopped by you");
+    const pausedOnly = buildActivityRunRows("p-app", [input({
+      policy: fallbackPolicy,
+      workers: [worker({ bot_id: "qa", bot_name: "Tester", group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20, policy: fallbackPolicy })],
+    })]);
+    expect(pausedOnly.map((row) => row.kind)).toEqual(["turn-budget"]);
+  });
+
   it("shares one live-stop store between PR A thread marks and Activity item mapping", () => {
     clearLiveHumanStopsForTest();
     markLiveHumanStop("t-1", "build");

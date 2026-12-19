@@ -38,7 +38,7 @@ import type { ProofRow } from "./proof/proofRowsModel";
 import { ActivityRunRows } from "./continuity/ActivityRunRows";
 import { liveBotIdsFromItems, type ActivityRunRow } from "./continuity/activityRunRowsModel";
 import { useActivityRunRows } from "./continuity/useActivityRunRows";
-import { liveHumanStopOf } from "../shared/liveStop";
+import { liveHumanStopOf, useLiveHumanStopsRevision } from "../shared/liveStop";
 import { useProjectProofRows } from "./proof/useProjectProofRows";
 
 export {
@@ -294,7 +294,9 @@ function CrewActivityContent({
     }
     return next;
   }, [items]);
-  const runLiveBotIds = useMemo(() => liveBotIdsFromItems(items, liveHumanStopOf), [items]);
+  // Subscribe so a live human stop re-renders Activity and rebuilds its run rows.
+  useLiveHumanStopsRevision();
+  const runLiveBotIds = liveBotIdsFromItems(items, liveHumanStopOf);
   const fetchedRunRows = useActivityRunRows(
     project?.id ?? null,
     runThreadIds,

@@ -44,9 +44,8 @@ function workerBotRole(worker: SessionWorker | null): BotRole {
   return inferCanonicalBotRole(worker.bot_name || worker.bot_id, "custom");
 }
 
-function currentWorker(workers: readonly SessionWorker[]): SessionWorker | null {
-  const live = workers.filter((worker) => worker.bot_id !== "chief");
-  return live.find((worker) => worker.group === "running") ?? live[0] ?? null;
+function isRunningWorker(worker: SessionWorker): boolean {
+  return worker.group === "running" || /^(Running|Working)/i.test(worker.status_label ?? "");
 }
 
 function withThread(meta: string, threadTitle: string | null | undefined): string {
@@ -69,70 +68,72 @@ export function buildActivityRunRows(projectId: string, inputs: readonly Activit
     seen.add(input.threadId);
     const policy = input.policy;
     const pv = policyView(policy);
-    const workers = input.workers;
-    const worker = currentWorker(workers);
+    // Keep every worker on a multi-worker thread visible: one worker's running state must not
+    // hide a paused-at-budget or stopped sibling.
+    const workers = input.workers.filter((worker) => worker.bot_id !== "chief");
     const goalStatus: CrewGoalStatusRead | null = input.goalStatus ?? null;
     const goal = input.goal;
-    const name = worker?.bot_name?.trim() || "Builder";
     const threadHref = routeHref({ name: "thread", id: input.threadId });
     const liveIds = new Set(input.liveBotIds ?? []);
-    const running = worker?.group === "running" || /^(Running|Working)/i.test(worker?.status_label ?? "");
-    const pausedAtBudget = Boolean(worker && !running && worker.stop_code === "turn_budget");
     const goalActive = goalStatus?.state === "active" || goal?.state === "active";
-    const botRole = workerBotRole(worker);
+    const fallbackWorker = pv.fallback ? (workers.find(isRunningWorker) ?? null) : null;
 
-    if (pausedAtBudget && worker) {
-      const budget = budgetOf(worker, policy);
-      const policyChip = !pv.known
-        ? "Policy: Unknown"
-        : pv.fallback
-          ? `Finite fallback · ${budget === null ? "Unknown turns" : `${budget} turns`}`
-          : pv.effective === "continuous"
-            ? "Continuous · no turn limit"
-            : `Finite · ${budget === null ? "Unknown turns" : `${budget} turns`}`;
-      rows.push({
-        id: `run:${input.threadId}:turn-budget`,
-        kind: "turn-budget",
-        botRole,
-        title: `${name} paused at the turn limit`,
-        meta: withThread(["Paused", "Stopped · turn budget", policyChip, goalActive ? "Goal stays Active" : null, "No automatic re-run"].filter(Boolean).join(" · "), input.threadTitle),
-        href: threadHref,
-        tone: "warn",
-        pill: "Paused",
-      });
-    }
-    // Design's fallback row is for a running fallback; a paused-at-budget fallback is covered by the
-    // paused row's `Finite fallback · N turns` chip and must not also claim it is running.
-    if (pv.fallback && running && !pausedAtBudget) {
-      rows.push({
-        id: `run:${input.threadId}:fallback`,
-        kind: "fallback",
-        botRole,
-        title: `${name} running as Finite fallback`,
-        meta: withThread(`Saved policy version ${pv.savedVersion ?? "?"} not supported · Saved policy kept`, input.threadTitle),
-        href: threadHref,
-        tone: "warn",
-        pill: "Finite fallback",
-      });
-    }
-    if (worker) {
-      const observed = worker.stop_code != null || /^(Stopped|Failed)/.test(worker.status_label ?? "");
-      const human = worker.stop_code === "stopped_by_you" || (liveIds.has(worker.bot_id) && !running);
-      if (observed && !running && !pausedAtBudget) {
-        const stop = stopLabelOf(worker.stop_code, { statusLabel: worker.status_label, liveHumanStop: human });
+    for (const worker of workers) {
+      const running = isRunningWorker(worker);
+      const pausedAtBudget = !running && worker.stop_code === "turn_budget";
+      const name = worker.bot_name?.trim() || "Builder";
+      const botRole = workerBotRole(worker);
+      if (pausedAtBudget) {
+        const budget = budgetOf(worker, policy);
+        const policyChip = !pv.known
+          ? "Policy: Unknown"
+          : pv.fallback
+            ? `Finite fallback · ${budget === null ? "Unknown turns" : `${budget} turns`}`
+            : pv.effective === "continuous"
+              ? "Continuous · no turn limit"
+              : `Finite · ${budget === null ? "Unknown turns" : `${budget} turns`}`;
         rows.push({
-          id: `run:${input.threadId}:stopped`,
-          kind: "stopped",
+          id: `run:${input.threadId}:turn-budget:${worker.bot_id}`,
+          kind: "turn-budget",
           botRole,
-          title: `${name} stopped`,
-          meta: withThread(human
-            ? `Stopped · Stopped by you · Stop ended the active run · recorded changes, checks and receipts kept`
-            : [stop.label, "recorded changes, checks and receipts kept"].join(" · "), input.threadTitle),
+          title: `${name} paused at the turn limit`,
+          meta: withThread(["Paused", "Stopped · turn budget", policyChip, goalActive ? "Goal stays Active" : null, "No automatic re-run"].filter(Boolean).join(" · "), input.threadTitle),
           href: threadHref,
-          tone: stop.tone === "danger" ? "danger" : "warn",
-          pill: stop.label,
+          tone: "warn",
+          pill: "Paused",
         });
       }
+      // Design's fallback row is for a running fallback; a paused-at-budget fallback is covered by the
+      // paused row's `Finite fallback · N turns` chip and must not also claim it is running.
+      if (fallbackWorker === worker) {
+        rows.push({
+          id: `run:${input.threadId}:fallback:${worker.bot_id}`,
+          kind: "fallback",
+          botRole,
+          title: `${name} running as Finite fallback`,
+          meta: withThread(`Saved policy version ${pv.savedVersion ?? "?"} not supported · Saved policy kept`, input.threadTitle),
+          href: threadHref,
+          tone: "warn",
+          pill: "Finite fallback",
+        });
+      }
+      if (running || pausedAtBudget) continue;
+      const observed = worker.stop_code != null || /^(Stopped|Failed)/.test(worker.status_label ?? "");
+      const human = worker.stop_code === "stopped_by_you" || liveIds.has(worker.bot_id);
+      if (!observed) continue;
+      const stop = stopLabelOf(worker.stop_code, { statusLabel: worker.status_label, liveHumanStop: human });
+      rows.push({
+        id: `run:${input.threadId}:stopped:${worker.bot_id}`,
+        kind: "stopped",
+        botRole,
+        title: `${name} stopped`,
+        meta: withThread(human
+          ? `Stopped · Stopped by you · Stop ended the active run · recorded changes, checks and receipts kept`
+          : [stop.label, "recorded changes, checks and receipts kept"].join(" · "), input.threadTitle),
+        href: threadHref,
+        tone: stop.tone === "danger" ? "danger" : "warn",
+        pill: stop.label,
+      });
     }
     const goalView = goalPauseView(goal, goalStatus);
     if (goalView.state === "paused" || goalView.state === "stopped") {
@@ -169,4 +170,3 @@ export function liveBotIdsFromItems(
   }
   return next;
 }
-

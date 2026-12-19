@@ -316,7 +316,7 @@ export interface RunLimitView {
 }
 
 /** `crew-run-limit-paused` / `crew-run-policy-finite-fallback` copy from the same P0 policy + worker readings. */
-export function runLimitView(input: { targetName?: string | null; turnBudget?: number | null; turnsUsed?: number | null; fallback?: boolean; savedVersion?: number | null }): RunLimitView {
+export function runLimitView(input: { targetName?: string | null; turnBudget?: number | null; turnsUsed?: number | null; fallback?: boolean; savedVersion?: number | null; goalActive?: boolean }): RunLimitView {
   const budget = finite(input.turnBudget) && input.turnBudget >= 1 ? Math.round(input.turnBudget) : null;
   const target = clean(input.targetName, 40) || "Builder";
   const fallback = input.fallback === true;
@@ -331,10 +331,12 @@ export function runLimitView(input: { targetName?: string | null; turnBudget?: n
     : budget === null
       ? `${target} reached the turn budget for this task.`
       : `${target} reached the ${budget}-turn budget for this task.`;
-  const cont = continueCopy(target, budget, { savedVersion: input.savedVersion });
+  const goalActive = input.goalActive !== false;
+  const goalSentence = goalActive ? ` ${GOAL_STAYS_ACTIVE}` : "";
+  const cont = continueCopy(target, budget, { savedVersion: input.savedVersion, goalActive });
   const noSilent = fallback
     ? `Stop and Continue stay usable. ${cont.fallback}`
-    : `${NO_SILENT_RERUN} ${GOAL_STAYS_ACTIVE} ${cont.savedLimit ?? ""} ${cont.runLimit}`.replace(/\s+/g, " " ).trim();
+    : `${NO_SILENT_RERUN}${goalSentence} ${cont.savedLimit ?? ""} ${cont.runLimit}`.replace(/\s+/g, " " ).trim();
   return {
     pauseChip: "Paused",
     stopChip,

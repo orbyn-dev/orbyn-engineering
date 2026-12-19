@@ -72,7 +72,7 @@ export function RunStateCard({
 }: {
   policy?: CrewPolicyRead | null;
   workers?: readonly WorkerRunRead[];
-  /** Thread/goal state; only an active (or unknown) goal gets the turn-budget card's goal-active copy. */
+  /** Thread/goal state; only an active goal gets the goal-stays-Active copy, and a closed goal owns the thread. */
   goalState?: string | null;
   onContinue?: (worker: WorkerRunRead) => void;
   onStop?: (worker: WorkerRunRead) => void;
@@ -88,9 +88,12 @@ export function RunStateCard({
     const stillRunning = worker.group === "running" || /^Running/i.test(worker.status_label ?? "");
     return stop.label === "Stopped · turn budget" && !stillRunning;
   });
-  // Only an explicitly active goal gets the goal-stays-Active copy; no goal / unreadable state does not.
+  // Only an explicitly active goal gets the goal-stays-Active copy; non-goal Team threads still show
+  // their worker's paused-at-budget or running-Continuous state without that claim.
   const goalActive = goalState === "active";
-  const paused = pausedWorker && goalActive ? pausedWorker : null;
+  const goalClosed = goalState === "paused" || goalState === "stopped";
+  const showRunState = !goalClosed;
+  const paused = pausedWorker && showRunState ? pausedWorker : null;
   const budget = paused?.policy?.turn_budget ?? pv.turnBudget;
   const fallback = pv.fallback;
   const limit = paused && budget !== null ? runLimitView({
@@ -99,6 +102,7 @@ export function RunStateCard({
     turnsUsed: paused.turns_used ?? null,
     fallback,
     savedVersion: pv.savedVersion,
+    goalActive,
   }) : null;
   const runningWorker = workers.find((worker) => worker.group === "running" || /^(Running|Working)/i.test(worker.status_label ?? "")) ?? null;
   const runningBudget = runningWorker ? (runningWorker.policy?.turn_budget ?? pv.turnBudget) : null;
@@ -106,7 +110,7 @@ export function RunStateCard({
   // The Running · Continuous copy says the run is past the finite window: require known effective turns
   // beyond the known window (24 > 20), and at least one live bot; turns 3 or unknown must not claim it.
   const pastWindow = typeof runningTurns === "number" && runningBudget !== null && runningTurns > runningBudget;
-  const running = live && !pv.fallback && pv.tone === "continuous" && goalActive && !paused && runningWorker !== null && pastWindow;
+  const running = live && !pv.fallback && pv.tone === "continuous" && showRunState && !paused && runningWorker !== null && pastWindow;
   // Nothing to show (no policy fallback, no known-budget pause, no running Continuous card): omit cleanly.
   if (!pv.fallback && !limit && !running) return null;
   const workerPolicy = paused?.policy ?? policy;

@@ -260,14 +260,35 @@ export function CrewGlobalPolicyNote() {
 export function CrewContinuousConfirm({
   turnLimit,
   wakeCeiling,
+  reset = false,
   onClose,
   onConfirm,
 }: {
   turnLimit: number;
   wakeCeiling: number;
+  /** Reset-to-global-defaults copy: the DELETE drops the profile and returns continuous defaults. */
+  reset?: boolean;
   onClose(): void;
   onConfirm(): Promise<void>;
 }) {
+  if (reset) {
+    return (
+      <ConfirmDialog
+        title="Reset project to global defaults?"
+        confirmLabel="Reset and turn on Continuous"
+        cancelLabel="Keep project settings"
+        cancelTone="primary"
+        tone="secondary"
+        cancelFocus
+        className="crew-execution-dialog"
+        onClose={onClose}
+        onConfirm={onConfirm}
+      >
+        <p>Resetting removes this project’s saved Crew profile. Its roster and turn limit return to the global defaults; execution resets to Continuous with the default wake ceiling: bots can keep working past the turn limit while steps make progress.</p>
+        <p>Continuous work can incur charges until you stop it or a provider or budget limit stops it. Stop always ends the active run; recorded changes, checks and receipts are kept.</p>
+      </ConfirmDialog>
+    );
+  }
   return (
     <ConfirmDialog
       title="Turn on continuous execution?"

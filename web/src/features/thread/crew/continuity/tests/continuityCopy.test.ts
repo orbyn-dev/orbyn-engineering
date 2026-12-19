@@ -232,6 +232,14 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     expect(fallbackV3.noSilent).toContain("the saved policy stays version 3.");
     expect(fallbackV3.noSilent).not.toContain("version 2");
     expect(fallback.continueCopy).toBe(continueCopy("Builder", 20, { savedVersion: 2 }).fallback);
+    // A non-goal Team thread keeps the limit copy without claiming a goal stays Active.
+    const noGoal = runLimitView({ targetName: "Builder", turnBudget: 20, turnsUsed: 20, goalActive: false });
+    expect(noGoal.noSilent).toContain("No silent re-run.");
+    expect(noGoal.noSilent).toContain("The saved turn limit (20 turns) is preserved.");
+    expect(noGoal.noSilent).not.toContain("goal stays Active");
+    const noGoalFallback = runLimitView({ targetName: "Builder", turnBudget: 20, turnsUsed: 20, fallback: true, savedVersion: 2, goalActive: false });
+    expect(noGoalFallback.noSilent).toContain("Stop and Continue stay usable.");
+    expect(noGoalFallback.noSilent).not.toContain("goal stays Active");
   });
   it("keeps the goal summary authoritative and only emits a code chip when P0 supplies one", () => {
     const goal: Pick<CrewGoal, "state" | "summary"> = {

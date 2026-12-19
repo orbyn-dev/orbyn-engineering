@@ -70,6 +70,12 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     const restoreScenario = next.startsWith("crew-restore-context");
     const planEScenario = next === "crew-plan-e" || restoreScenario;
     ctx.crewChannelMock.reset(next === "crew-goals" || next === "crew-crash-loop" || planEScenario, next === "crew-needs-choice", next === "crew-goals" || planEScenario);
+    if (next === "crew-continuity") {
+      const current = ctx.crewChannelMock.handle("GET", "/api/crew/projects/p-app/profile")!.body as Record<string, unknown>;
+      ctx.crewChannelMock.handle("PUT", "/api/crew/projects/p-app/profile", {
+        ...current, state: "ready", execution_policy: { version: 1, mode: "finite" }, turn_budget: 20, chief_wake_ceiling: 20,
+      });
+    }
     ctx.codeModeMock.reset();
     ctx.capacityMock.reset(next);
     ctx.oracleMock.reset(next);
