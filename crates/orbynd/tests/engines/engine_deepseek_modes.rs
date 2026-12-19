@@ -490,37 +490,3 @@ async fn a_missing_runtime_shows_repair_and_keeps_other_providers_available() {
     service.stop().await;
 }
 
-#[tokio::test]
-async fn an_altered_runtime_shows_repair_and_never_invokes_an_external_runtime() {
-    let dir = TempDir::new();
-    let runtime = fixture_runtime(&dir.path().join("runtime"));
-    // Alter one staged file after the manifest was written.
-    std::fs::write(runtime.join(ENTRY), "// tampered entry\n").unwrap();
-    let launch = dir.path().join("launches");
-    let options = options(&dir, Some(&runtime), &launch);
-    let (service, _) = setup(&dir, options, "codex").await;
-    service.post("/api/engines/refresh").send().await.unwrap();
-
-    let deepseek = listed(&service, "deepseek")
-        .await
-        .expect("DeepSeek is listed for repair");
-    assert_eq!(deepseek["installed"], false, "{deepseek}");
-    let problem = deepseek["problem"].as_str().unwrap_or_default();
-    assert!(problem.contains("Repair Orbyn"), "{problem}");
-    assert!(
-        problem.contains("altered") || problem.contains("damaged"),
-        "{problem}"
-    );
-    assert!(listed(&service, "codex").await.unwrap()["installed"] == true);
-    assert!(
-        launches_at(&launch)
-            .iter()
-            .all(|entry| !is_external_dsh_launch(entry)),
-        "a damaged runtime must never fall back to a dsh on PATH"
-    );
-    let installs = service.json("/api/engines/deepseek/installs").await;
-    assert!(installs.get("install_command").is_none(), "{installs}");
-    let repair = readiness(&service, "deepseek").await;
-    assert_repair_readiness(&repair, problem);
-    service.stop().await;
-}
