@@ -7,6 +7,7 @@ import { fileTabId, useUi } from "../../product/state/ui";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import { WithFilePanel } from "./FilePanel";
 import { PanelHost, PanelResizer } from "./PanelHost";
+import { useEditorSessions } from "./editor/editorSessions";
 
 beforeEach(() => {
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1400 });
@@ -213,6 +214,19 @@ describe("overlay scrim, reading drawer width, and Escape close", () => {
       <PanelHost thread={thread} mode="docked" closing={false} moves={false} maximized={false} onToggleMaximize={() => {}} onReturn={onReturn} />,
     );
     expect(view.container.querySelector(".context-scrim")).toBeNull();
+  });
+
+  it("hides the duplicate file title and Read-only pill while a preview tab is locked", async () => {
+    const user = userEvent.setup();
+    useEditorSessions.setState({ sessions: {}, locked: {} });
+    useEditorSessions.getState().lock("thread-1", FILE, true);
+    render(
+      <PanelHost thread={thread} mode="docked" closing={false} moves={false} maximized={false} onToggleMaximize={() => {}} onReturn={() => {}} />,
+    );
+    await user.click(screen.getByRole("tab", { name: "notes.md" }));
+    expect(document.querySelector(".ctx-title b")).toBeNull();
+    expect(screen.queryByText("Read-only")).toBeNull();
+    useEditorSessions.getState().lock("thread-1", FILE, false);
   });
 
   it("omits inline width and PanelResizer on reading-mode docked drawers in both PanelHost and WithFilePanel", () => {

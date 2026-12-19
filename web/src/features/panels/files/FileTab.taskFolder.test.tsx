@@ -5,7 +5,14 @@ import { useComposerChips } from "../../../product/state/composerChipStore";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useEditorSessions } from "../editor/editorSessions";
+import { useExplorer } from "../../workspace";
 import { FileTab } from "./FileTab";
+
+const openLocation = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../../../product/state/navigation/codeNavigation", async (original) => ({
+  ...(await original<typeof import("../../../product/state/navigation/codeNavigation")>()),
+  openCodeLocation: openLocation,
+}));
 
 // #1581: a task-folder reference names a repository by its first segment, and the answer's repo_id is that
 // repository, so the file opens as that repository's tab, whose read carries its repo_id.
@@ -87,4 +94,36 @@ it("names the primary repository on a file chip as Changes names it, so one file
   render(<FileTab id={tab} threadId="t" repoName={"orbyn\u0007-app"} />);
   await userEvent.click(await screen.findByRole("button", { name: "Add file to message" }));
   expect(useComposerChips.getState().chips.t![0]).toMatchObject({ kind: "file", path: "README.md", repoName: "orbyn -app" });
+});
+
+it("dedupes a read-only preview and exposes Open in Code inside an active thread", async () => {
+  useWorkspace.setState({ threads: { t: { id: "t", project_id: "p", cwd: "/task", worktree: null } as never } });
+  useExplorer.setState({
+    worktrees: {
+      p: {
+        data: {
+          project_id: "p", git: true,
+          worktrees: [{ id: "w-other", path: "/other", name: "other", branch: "main", detached: false, head: "abc", is_main: false, is_subfolder: false, read_only: false, read_only_reason: null, dirty: null, threads: [] }],
+        },
+        loading: false, error: null,
+      },
+    },
+  } as never);
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = String(input);
+    if (url.includes("/file?")) return new Response(JSON.stringify({ worktree_id: "w-other", path: "src/a.ts", kind: "text", content: "const a = 1;\n", size: 13, read_only: false }));
+    return new Response("{}");
+  }));
+  openLocation.mockClear();
+  const tab = fileTabId({ kind: "explorer", projectId: "p", worktreeId: "w-other", path: "src/a.ts" });
+  render(<FileTab id={tab} threadId="t" />);
+  const open = await screen.findByRole("button", { name: "Open in Code" });
+  expect(screen.getAllByText(/Read-only/)).toHaveLength(1);
+  expect(screen.queryByText("Read-only", { selector: ".ed-end" })).toBeNull();
+  expect(screen.queryByText("a.ts")).toBeNull();
+  expect(await screen.findByRole("textbox", { name: "Read src/a.ts" })).toBeInTheDocument();
+  await userEvent.click(open);
+  expect(openLocation).toHaveBeenCalledWith(expect.objectContaining({
+    project_id: "p", worktreeId: "w-other", path: "src/a.ts", switch_to_ide: true,
+  }));
 });
