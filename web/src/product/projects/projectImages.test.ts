@@ -83,6 +83,24 @@ describe("shared local project images", () => {
     expect(cache.readProjectImage(entry.key)).toBeNull(); expect(mock.remove).toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(60_000); expect(mock.request).toHaveBeenCalledTimes(3);
   });
+  it("pauses its timers while the document is hidden and catches up on visible", async () => {
+    mock.request.mockResolvedValue(payload());
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    try {
+      subscribe(); await flush();
+      expect(mock.request).toHaveBeenCalledTimes(1);
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(mock.request).toHaveBeenCalledTimes(1);
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flush();
+      expect(mock.request).toHaveBeenCalledTimes(2);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
   it("bounds 128 observations and cannot form arbitrary image URL types or unbounded resources", async () => {
     mock.request.mockImplementation(async (_method: string, url: string) => {
       const id = url.split("/")[3]!; return payload(id, `/root/${id}`);

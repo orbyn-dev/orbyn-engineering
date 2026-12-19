@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useWorkspace } from "../state/workspace";
 import type { Project } from "../../api/types";
 import { projectImageKey, readProjectImage, rejectProjectImage, subscribeProjectImage } from "../projects/projectImages";
@@ -6,6 +6,8 @@ import { ProjectIconVisual } from "./ProjectIconVisual";
 import { deriveProjectIdentity } from "../projects/projectIdentity";
 
 /** Keep the last decoded image visible while a replacement loads. */
+export const ProjectImageActivity = createContext(true);
+
 function ProjectImageDisplay({ url, cacheKey, fallback }: { url: string; cacheKey: string; fallback: ReactNode }) {
   const [displayed, setDisplayed] = useState<string | null>(null);
   const current = useRef(url);
@@ -35,8 +37,9 @@ export function ProjectBadge({ name, project }: { name: string; project?: Projec
   const path = eligible?.path;
   const faviconPath = eligible?.favicon_path ?? null;
   const key = eligible ? projectImageKey(eligible) : null;
-  const subscribe = useCallback((listener: () => void) => key && id && path
-    ? subscribeProjectImage(key, { id, path, favicon_path: faviconPath }, listener) : () => {}, [key, id, path, faviconPath]);
+  const active = useContext(ProjectImageActivity);
+  const subscribe = useCallback((listener: () => void) => active && key && id && path
+    ? subscribeProjectImage(key, { id, path, favicon_path: faviconPath }, listener) : () => {}, [active, key, id, path, faviconPath]);
   const snapshot = useCallback(() => key ? readProjectImage(key) : null, [key]);
   const image = useSyncExternalStore(subscribe, snapshot, () => null);
   const identity = useMemo(() => deriveProjectIdentity(name), [name]);

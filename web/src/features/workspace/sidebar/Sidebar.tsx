@@ -11,6 +11,7 @@ import { useNow } from "../../../lib/useNow";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { ErrorState, Loading } from "../../../product/ui/states";
+import { ProjectImageActivity } from "../../../product/ui/badges";
 import {
   arrangeThreads,
   dropVerb,
@@ -67,7 +68,9 @@ interface SidebarProps {
 export const Sidebar = memo(function Sidebar({ route, returnTo = { name: "home" }, inert = false }: SidebarProps) {
   return (
     <>
-      <ChatSidebar route={route} returnTo={returnTo} inert={inert} />
+      <ProjectImageActivity.Provider value={!inert}>
+        <ChatSidebar route={route} returnTo={returnTo} inert={inert} />
+      </ProjectImageActivity.Provider>
       {inert ? <SlimSidebar route={route} /> : null}
     </>
   );
