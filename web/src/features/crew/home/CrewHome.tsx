@@ -2,7 +2,7 @@ import { readProjects } from "../../../lib/async/readProjects";
 import { useEffect, useId, useMemo, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
-import { navigate, redirect } from "../../../product/state/route";
+import { navigate, redirect, type CrewReviewView } from "../../../product/state/route";
 import { NarrowBack } from "../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, NativeSelect, type NativeSelectOption } from "../../../ui/native";
@@ -11,6 +11,7 @@ import { useBotSessionFocus } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { NeedsYouInbox } from "../needsyou/NeedsYouInbox";
 import { NeedsYouShared, useSharedNeeds } from "../needsyou/NeedsYouShared";
+import { MergeQueueView } from "../autopilot/review/MergeQueueView";
 import {
   BackgroundActivityReader,
   CrewActivityTab,
@@ -30,6 +31,7 @@ export type CrewHomeTab = "team" | "activity" | "inbox";
 export interface CrewHomeProps {
   initialTab?: CrewHomeTab;
   initialFilter?: ActivityFilter;
+  initialView?: CrewReviewView;
   initialTaskId?: string;
   initialProjectId?: string;
 }
@@ -50,6 +52,7 @@ export function CrewHome(props: CrewHomeProps): JSX.Element {
 function CrewHomeContent({
   initialTab = "team",
   initialFilter,
+  initialView,
   initialTaskId,
   initialProjectId,
 }: CrewHomeProps): JSX.Element {
@@ -196,6 +199,7 @@ function CrewHomeContent({
     redirect({
       name: "crew", tab, ...(repo ? { repo } : {}),
       ...(tab === "activity" && filter === "reviewer" ? { filter } : {}),
+      ...(tab === "activity" && initialView !== undefined ? { view: initialView } : {}),
     });
   };
 
@@ -281,12 +285,18 @@ function CrewHomeContent({
             onSetupProject={handleSetup}
           />
         ) : tab === "activity" ? (
-          <CrewActivityPanel
-            key={selectedProjectId ?? "none"}
-            project={selectedProject}
-            initialFilter={initialFilter}
-            initialTaskId={initialTaskId}
-          />
+          initialView === "merge-queue" ? (
+            <div className="ch-body">
+              <MergeQueueView />
+            </div>
+          ) : (
+            <CrewActivityPanel
+              key={selectedProjectId ?? "none"}
+              project={selectedProject}
+              initialFilter={initialFilter}
+              initialTaskId={initialTaskId}
+            />
+          )
         ) : (
           <NeedsYouInbox requestId={requestId} />
         )}

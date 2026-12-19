@@ -338,7 +338,7 @@ describe("the live Dashboard frames", () => {
     expect(tile("Revert rate")).toHaveTextContent("5%");
     expect(tile("Revert rate")).toHaveTextContent("2 of 38 merges reverted");
     expect(tile("Revert rate")).toHaveTextContent("1 reverted automatically, 1 by you · 38 merges");
-    expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&project=p-app");
+    expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&view=dashboard&project=p-app");
     expect(container.querySelector(".cx-t10bars")).toBeNull();
     expect(screen.queryAllByRole("img", { name: /Merges per week/ })).toHaveLength(0);
     expect(container.querySelector(".cx-aptb")).toBeNull();

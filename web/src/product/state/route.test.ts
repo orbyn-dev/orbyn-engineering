@@ -140,7 +140,9 @@ describe("routes", () => {
     expect(routeHref({ name: "crew", tab: "approvals" })).toBe("#/crew/inbox");
     expect(routeHref({ name: "crew", tab: "approvals", task: "task-1" })).toBe("#/crew/inbox");
     expect(routeHref({ name: "crew", tab: "review" })).toBe("#/crew/activity?filter=reviewer");
-    expect(routeHref({ name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 30 })).toBe("#/crew/activity?filter=reviewer&project=p%2Fapp");
+    expect(routeHref({ name: "crew", tab: "review", view: "merge-queue" })).toBe("#/crew/activity?filter=reviewer&view=merge-queue");
+    expect(canonicalCrewRoute({ name: "crew", tab: "review", view: "merge-queue" })).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "merge-queue" });
+    expect(routeHref({ name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 30 })).toBe("#/crew/activity?filter=reviewer&view=dashboard&project=p%2Fapp");
     expect(routeHref({ name: "crew", tab: "flow", task: "task-1" })).toBe("#/crew/activity?task=task-1");
 
     expect(parseRoute("#/crew/trust")).toEqual({ name: "crew", tab: "team" });
@@ -154,11 +156,12 @@ describe("routes", () => {
     expect(parseRoute("#/crew/lanes")).toEqual({ name: "crew", tab: "activity" });
     expect(parseRoute("#/crew/background")).toEqual({ name: "crew", tab: "activity" });
     expect(parseRoute("#/crew/review")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
-    expect(parseRoute("#/crew/review/merge-queue")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
-    expect(parseRoute("#/crew/review/digest")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
-    expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp&days=30")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
-    expect(parseRoute("#/crew/review/dashboard?project=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
-    expect(parseRoute("#/crew/review/dashboard?repo=")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/review/merge-queue")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "merge-queue" });
+    expect(parseRoute("#/crew/review/digest")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "digest" });
+    expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp&days=30")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "dashboard", repo: "p/app" });
+    expect(parseRoute("#/crew/review/dashboard?project=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "dashboard", repo: "p/app" });
+    expect(parseRoute("#/crew/review/dashboard?repo=")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "dashboard" });
+    expect(parseRoute("#/crew/activity?filter=reviewer&view=merge-queue")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "merge-queue" });
 
     // The old Settings Dashboard addresses redirect to Crew Activity filtered to Reviewer.
     expect(parseRoute("#/settings/crew/dashboard?repo=p%2Fapp&days=90")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
