@@ -19,7 +19,9 @@ use serde_json::json;
 use crate::app::Core;
 use crate::crew::guard::find_secret;
 use crate::error::{CoreError, Result};
-use crate::store::crew_maintenance::{RegisterFeatureParams, RevalidateFeatureParams};
+use crate::store::crew_maintenance::{
+    FeatureRepairProposal, NewFeatureRepairProposal, RegisterFeatureParams, RevalidateFeatureParams,
+};
 use crate::util::now;
 
 pub(crate) mod kernel;
@@ -334,6 +336,7 @@ impl Core {
                 max_attempts: MAX_REPAIR_ATTEMPTS_PER_REV,
                 requires_independent_review: true,
                 reason: "feature watcher is disabled.".into(),
+                proposal_id: None,
             });
         }
         if !matches!(
@@ -346,20 +349,33 @@ impl Core {
                 max_attempts: MAX_REPAIR_ATTEMPTS_PER_REV,
                 requires_independent_review: true,
                 reason: "feature is already verified or restored.".into(),
+                proposal_id: None,
             });
         }
 
         let ts = now();
-        let (allowed, attempts) = self.store.increment_crew_feature_repair_attempts(
+        let proposal_id = crate::util::new_id();
+        let reason =
+            "bounded repair proposal authorized; independent review required before restoration.";
+        let (allowed, attempts, created) = self.store.propose_crew_feature_repair(
             project_id,
             feature_id,
             &rev,
             MAX_REPAIR_ATTEMPTS_PER_REV,
             &ts,
+            &NewFeatureRepairProposal {
+                id: &proposal_id,
+                project_id,
+                feature_id,
+                feature_key: &feature.feature_key,
+                title: &feature.title,
+                revision: &rev,
+                reason,
+                now_ts: &ts,
+            },
         )?;
         let reason = if allowed {
-            "bounded repair proposal authorized; independent review required before restoration."
-                .into()
+            reason.to_owned()
         } else {
             format!(
                 "repair attempt limit ({MAX_REPAIR_ATTEMPTS_PER_REV}) reached for revision {rev}; escalate to human owner."
@@ -371,7 +387,38 @@ impl Core {
             max_attempts: MAX_REPAIR_ATTEMPTS_PER_REV,
             requires_independent_review: true,
             reason,
+            proposal_id: created,
         })
+    }
+
+    /// Person route helper: asks for a bounded repair using the supplied revision or the
+    /// feature's last verified revision.
+    pub fn request_bounded_repair_for_feature(
+        &self,
+        project_id: &str,
+        feature_id: &str,
+        revision: Option<&str>,
+    ) -> Result<RepairProposalDecision> {
+        let feature = self.store.get_crew_feature_health(project_id, feature_id)?;
+        let fallback = feature
+            .verified_revision
+            .clone()
+            .unwrap_or_else(|| "unverified".to_owned());
+        let revision = revision
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(&fallback);
+        self.request_bounded_repair(project_id, feature_id, revision)
+    }
+
+    /// Open bounded repair proposals for the project; the Needs you Inbox reads the same rows.
+    pub fn list_feature_repair_proposals(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<FeatureRepairProposal>> {
+        self.maintenance_access(project_id)?;
+        self.store
+            .open_crew_feature_repair_proposals(Some(project_id))
     }
 
     /// Toggles a feature's watcher on/off. Disabling the watcher preserves all health state

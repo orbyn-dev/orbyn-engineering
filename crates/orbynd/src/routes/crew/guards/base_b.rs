@@ -370,6 +370,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/maintenance/features/{feature_id}/repair",
+        "core request_bounded_repair_for_feature: Preview, person transport, trusted project, caps attempts per revision and records a bounded repair proposal and Inbox item, audited before mutation; local only",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/maintenance/watcher",
         "core set_all_feature_watchers_enabled: Preview, person transport, trusted project, batch pauses or resumes all feature watchers atomically while preserving evidence, audited before mutation; local only",
     ),

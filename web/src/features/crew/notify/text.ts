@@ -111,6 +111,11 @@ export function noticeOf(item: NeedsYouItem): Notice {
       const reason = cut120(item.reason ?? "");
       return { title: "Could not stop", lines: [name, reason].filter((line) => line !== ""), target: NEEDS_YOU_INBOX };
     }
+    case "repair_proposal": {
+      const name = cut120(item.name ?? "");
+      const reason = cut120(item.reason ?? "");
+      return { title: "Feature repair proposal", lines: [name, reason].filter((line) => line !== ""), target: NEEDS_YOU_INBOX };
+    }
     case "manual_check":
       return { title: "Needs a manual check", lines: reasonLines(item), target: NEEDS_YOU_INBOX };
     default:
@@ -133,6 +138,7 @@ const NOUNS: Record<NeedsYouKind, Noun> = {
   tripwire_stop: ["stop", "stops"],
   worker_stopped_twice: ["stop", "stops"],
   could_not_stop: ["stop", "stops"],
+  repair_proposal: ["repair proposal", "repair proposals"],
 };
 
 /** The one order a group's counts are written in: the kinds as the service lists them, manual checks and unknowns last. */
@@ -148,6 +154,7 @@ const KIND_ORDER: readonly NeedsYouKind[] = [
   "tripwire_stop",
   "worker_stopped_twice",
   "could_not_stop",
+  "repair_proposal",
   "manual_check",
 ];
 

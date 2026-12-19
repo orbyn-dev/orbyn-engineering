@@ -175,6 +175,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (149, sql!("core/claude_engine_path_cleanup.sql")),
     (150, sql!("crew_planning/direct/provenance.sql")),
     (151, sql!("crew_reality_optional_gates.sql")),
+    (152, sql!("crew_maintenance_repair_proposals.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -296,7 +297,6 @@ CREATE TABLE pull_guides (
     PRIMARY KEY (project_id, number)
 ) WITHOUT ROWID;
 "#;
-
 // A custom answer may carry files. They are kept beside the answer it belongs
 // to and are never sent to an engine that has no attachment field for them.
 const QUESTION_ATTACHMENTS: &str = "ALTER TABLE question_requests ADD COLUMN attachments TEXT;";

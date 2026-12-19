@@ -184,6 +184,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/maintenance/features/{feature_id}/repair",
+        "Crew Maintenance: person key, local only, Preview, request a bounded repair proposal for a watched feature",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/maintenance/watcher",
         "Crew Maintenance: person key, local only, Preview, pause or resume every feature watcher atomically",
     ),

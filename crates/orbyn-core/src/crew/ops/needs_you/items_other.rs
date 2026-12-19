@@ -438,6 +438,39 @@ impl NeedsYouReader<'_> {
             }
         }
 
+        // Open bounded maintenance repair proposals are durable Inbox waits. They are
+        // project-scoped (no crew), so a crew-scoped board read skips them.
+        check_cancelled(cancel)?;
+        if !matches!(scope, Scope::Crew(_)) {
+            let project = scope.project();
+            for proposal in self.store.open_crew_feature_repair_proposals(project)? {
+                if !seen.insert(proposal.id.clone()) {
+                    continue;
+                }
+                items.push(wire::NeedsYouItem {
+                    id: proposal.id,
+                    kind: wire::NeedsYouKind::RepairProposal,
+                    project_id: Some(proposal.project_id),
+                    crew_id: None,
+                    since: proposal.created_at,
+                    dismissible: false,
+                    reason: fixed_reason(wire::NeedsYouKind::RepairProposal).map(str::to_owned),
+                    name: line(person.labelled(proposal.title.trim())),
+                    engine: None,
+                    model: None,
+                    task_kind: None,
+                    question: None,
+                    question_hidden: false,
+                    checks_undecided: None,
+                    thread_id: None,
+                    question_id: None,
+                    worker_role: None,
+                    code: None,
+                    free_bytes: None,
+                    floor_gb: None,
+                });
+            }
+        }
         Ok(())
     }
 }

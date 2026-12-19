@@ -362,3 +362,88 @@ fn batch_watcher_toggle_preserves_health_state_and_evidence() {
         FeatureHealthState::Verified
     );
 }
+
+#[test]
+fn bounded_repair_creates_a_proposal_and_inbox_item_until_restored() {
+    use orbyn_contracts::NeedsYouKind;
+    let (core, dir) = open_core();
+    let project_id = trusted_project(&core, &dir);
+    let feat = core
+        .register_feature_health(
+            &project_id,
+            RegisterFeatureHealthRequest {
+                feature_key: "search-index".into(),
+                title: "Search Index".into(),
+                bound_decision_ids: vec![],
+                bound_check_ids: vec![],
+                bound_paths: vec!["src/search".into()],
+                bound_design_frames: vec![],
+                verified_revision: Some("rev-10".into()),
+                watcher_enabled: Some(true),
+                evidence_uri: Some("artifact://search-rev10".into()),
+            },
+        )
+        .unwrap();
+    core.record_feature_revalidation(
+        &project_id,
+        &feat.id,
+        "rev-11",
+        false,
+        Some("artifact://fail"),
+    )
+    .unwrap();
+    let decision = core
+        .request_bounded_repair(&project_id, &feat.id, "rev-11")
+        .unwrap();
+    assert!(decision.allowed);
+    let proposal_id = decision.proposal_id.expect("proposal id");
+    let proposals = core.list_feature_repair_proposals(&project_id).unwrap();
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].id, proposal_id);
+    assert_eq!(proposals[0].attempt, 1);
+
+    // Pausing the watcher preserves the proposal and its Inbox item; only passing
+    // revalidation closes it.
+    core.set_feature_watcher_enabled(&project_id, &feat.id, false)
+        .unwrap();
+    assert_eq!(
+        core.list_feature_repair_proposals(&project_id)
+            .unwrap()
+            .iter()
+            .map(|proposal| proposal.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![proposal_id.as_str()]
+    );
+    let inbox = core.crew_needs_you().unwrap();
+    let item = inbox
+        .items
+        .iter()
+        .find(|item| item.kind == NeedsYouKind::RepairProposal)
+        .expect("repair proposal inbox item");
+    assert_eq!(item.id, proposal_id);
+    assert_eq!(item.project_id.as_deref(), Some(project_id.as_str()));
+    assert_eq!(item.name.as_deref(), Some("Search Index"));
+    core.set_feature_watcher_enabled(&project_id, &feat.id, true)
+        .unwrap();
+
+    core.record_feature_revalidation(
+        &project_id,
+        &feat.id,
+        "rev-12",
+        true,
+        Some("artifact://pass"),
+    )
+    .unwrap();
+    assert!(
+        core.list_feature_repair_proposals(&project_id)
+            .unwrap()
+            .is_empty()
+    );
+    let inbox = core.crew_needs_you().unwrap();
+    assert!(
+        inbox
+            .items
+            .iter()
+            .all(|item| item.kind != NeedsYouKind::RepairProposal)
+    );
+}

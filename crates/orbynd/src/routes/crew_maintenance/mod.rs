@@ -30,6 +30,10 @@ pub fn writes() -> Router<AppState> {
             "/api/crew/projects/{id}/maintenance/watcher",
             post(set_all_watchers),
         )
+        .route(
+            "/api/crew/projects/{id}/maintenance/features/{feature_id}/repair",
+            post(request_repair),
+        )
 }
 
 async fn state(
@@ -70,4 +74,16 @@ async fn set_all_watchers(
             .core
             .set_all_feature_watchers_enabled(&project, req.enabled)?,
     ))
+}
+
+async fn request_repair(
+    State(state): State<AppState>,
+    Path((project, feature_id)): Path<(String, String)>,
+    ApiJson(req): ApiJson<wire::RepairFeatureRequest>,
+) -> ApiResult<Json<wire::RepairProposalDecision>> {
+    Ok(Json(state.core.request_bounded_repair_for_feature(
+        &project,
+        &feature_id,
+        req.revision.as_deref(),
+    )?))
 }

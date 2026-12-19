@@ -20,6 +20,7 @@ export function isNeedsYouTriggerEnabled(kind: NeedsYouKind, triggers: CrewNotif
     case "tripwire_stop":
     case "worker_stopped_twice":
     case "could_not_stop":
+    case "repair_proposal":
       return true;
     default: {
       const _exhaustive: never = kind;

@@ -121,6 +121,9 @@ pub(super) fn fixed_reason(kind: wire::NeedsYouKind) -> Option<&'static str> {
         wire::NeedsYouKind::TripwireStop => Some("A trip wire stopped the task."),
         wire::NeedsYouKind::WorkerStoppedTwice => Some("The worker stopped twice."),
         wire::NeedsYouKind::CouldNotStop => Some("The worker could not be stopped. Stop it again."),
+        wire::NeedsYouKind::RepairProposal => {
+            Some("A watched feature has a bounded repair proposal waiting.")
+        }
     }
 }
 
