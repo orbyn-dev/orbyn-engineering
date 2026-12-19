@@ -5,7 +5,7 @@ use orbyn_contracts::ThreadUsage;
 use super::super::*;
 use super::helpers::{compaction_failure_message, is_post_compaction_context_snapshot};
 use super::stall::stall_failure_message;
-use super::trackers::{HumanWaitTracker, InFlightTools, LastStepTracker};
+use super::trackers::{HumanWaitTracker, InFlightTools, LastStepTracker, NativeReads};
 use crate::agents::context_recovery::{self, CompactionRoute, RecoveryCode, RecoveryTracker};
 use crate::agents::usage::is_history_engine;
 use crate::agents::usage::provider_usage::{Provider, parse_usage};
@@ -77,6 +77,7 @@ pub(super) struct PumpState {
     pub(super) wait_tracker: HumanWaitTracker,
     pub(super) in_flight_tools: InFlightTools,
     pub(super) last_step: LastStepTracker,
+    pub(super) native_reads: NativeReads,
     pub(super) is_compact: bool,
     pub(super) usage_sequence: u32,
     pub(super) last_usage_fingerprint: Option<String>,
