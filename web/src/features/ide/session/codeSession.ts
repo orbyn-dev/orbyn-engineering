@@ -217,12 +217,13 @@ function createSession(root: CodeRoot) {
     const first = previous.active && unread.has(previous.active) ? previous.active : savedOrder[0];
     set({ tool: previous.tool, terminal: previous.terminal, width: previous.width });
     if (first) await reopen(first);
-    if (previous.second && previous.second !== first) {
-      await reopen(previous.second);
+    const second = previous.second && previous.second !== first ? previous.second : null;
+    const secondTask = second ? Promise.resolve(reopen(second)).then(() => {
       const current = get();
-      if (current.active === first && !current.second && find(previous.second)) set({ second: previous.second });
-    }
-    for (const path of savedOrder) if (unread.has(path)) await reopen(path);
+      if (current.active === first && !current.second && find(second)) set({ second });
+    }) : undefined;
+    const rest = savedOrder.filter(path => path !== first && path !== second && unread.has(path)).map(path => reopen(path));
+    await Promise.all([secondTask, ...rest]);
     savedOrder = [];
   }
   store.subscribe((now, before) => {
