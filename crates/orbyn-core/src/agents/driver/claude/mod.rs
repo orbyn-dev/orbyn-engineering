@@ -432,6 +432,18 @@ impl EngineDriver for ClaudeDriver {
         self.mcp_app_info(cwd, server, tool).await
     }
 
+    async fn mcp_oauth_start(&self, server: &str) -> Result<Value> {
+        self.oauth_start(server).await
+    }
+
+    async fn mcp_oauth_callback(&self, server: &str, callback_url: &str) -> Result<Value> {
+        self.oauth_callback(server, callback_url).await
+    }
+
+    async fn mcp_oauth_reconnect(&self, server: &str) -> Result<Value> {
+        self.oauth_reconnect(server).await
+    }
+
     async fn revert_session(
         &self,
         cwd: &Path,

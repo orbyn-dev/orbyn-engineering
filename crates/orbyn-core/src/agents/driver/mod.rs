@@ -5,6 +5,7 @@ pub mod acp;
 pub mod agui;
 pub mod claude;
 pub mod codex;
+mod control;
 pub mod diagnostics;
 mod effort;
 pub mod failure;
@@ -30,12 +31,11 @@ use orbyn_contracts::{
 use serde_json::Value;
 pub use spec::{ApprovalSpec, InstanceEnv, RunSpec};
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
-use tokio_util::sync::CancellationToken;
 
 use crate::conversation::questions::Answers;
 use crate::error::Result;
 use crate::governance::approvals::Verdict;
+pub use control::{RunControl, RunHandle, SteerMessage, workflow_item_id};
 /// The per-run MCP server's name in every engine. It is distinct from `orbyn`
 /// because a user's own engine config can already define a server by that name,
 /// and an engine merges same-named entries.
@@ -142,14 +142,6 @@ pub enum EngineOutcome {
     SessionLost,
 }
 
-/// A steer handed to a running engine. Its id travels with the text so a refusal
-/// can be recorded against the message the steer logged.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SteerMessage {
-    pub message_id: String,
-    pub prompt: String,
-}
-
 #[derive(Debug)]
 pub enum EngineEvent {
     Agui(AgUiEvent),
@@ -216,30 +208,6 @@ impl From<AgUiEvent> for EngineEvent {
     fn from(event: AgUiEvent) -> Self {
         Self::Agui(event)
     }
-}
-
-/// A started engine. Cancelling asks the driver to stop; the task owns the
-/// process, so ending it or dropping it cleans up the process tree.
-pub struct RunHandle {
-    pub cancel: CancellationToken,
-    pub task: JoinHandle<()>,
-    /// Takes steering messages while the run works, for engines that accept them.
-    pub input: Option<mpsc::UnboundedSender<SteerMessage>>,
-    /// Takes run controls other than text, for engines that accept them.
-    pub control: Option<mpsc::UnboundedSender<RunControl>>,
-}
-
-/// The item that keeps an engine workflow's handles next to the tool call that
-/// launched it.
-pub fn workflow_item_id(tool_call_id: &str) -> String {
-    format!("{tool_call_id}:workflow")
-}
-
-/// A non-message control sent to a running engine: stop a workflow call or background task.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RunControl {
-    StopWorkflow { tool_call_id: String },
-    StopTask { task_id: String },
 }
 
 #[async_trait]
@@ -444,6 +412,29 @@ pub trait EngineDriver: Send + Sync {
     ) -> Result<Option<Value>> {
         Err(crate::error::CoreError::Unsupported(
             "This engine cannot read an MCP App's tools.".into(),
+        ))
+    }
+
+    /// Starts MCP server OAuth authentication for `server`. The default says this
+    /// engine has no MCP OAuth control channel.
+    async fn mcp_oauth_start(&self, _server: &str) -> Result<Value> {
+        Err(crate::error::CoreError::Unsupported(
+            "This engine cannot authenticate MCP servers.".into(),
+        ))
+    }
+
+    /// Submits an MCP OAuth callback URL and reconnects the server. The default
+    /// says this engine has no MCP OAuth control channel.
+    async fn mcp_oauth_callback(&self, _server: &str, _callback_url: &str) -> Result<Value> {
+        Err(crate::error::CoreError::Unsupported(
+            "This engine cannot complete MCP server OAuth.".into(),
+        ))
+    }
+
+    /// Reconnects an MCP server. The default says this engine has no MCP reconnect.
+    async fn mcp_oauth_reconnect(&self, _server: &str) -> Result<Value> {
+        Err(crate::error::CoreError::Unsupported(
+            "This engine cannot reconnect MCP servers.".into(),
         ))
     }
 

@@ -1,16 +1,20 @@
-//! Claude CLI control sessions for MCP App calls.
+//! Claude CLI control sessions for MCP App calls and MCP OAuth/reconnect.
 //!
 //! These requests use the CLI's own `-p --input-format stream-json --output-format stream-json`
-//! control channel, never the SDK host pool. Each operation spawns one process.
+//! control channel, never the SDK host pool. Short operations spawn one process; an OAuth
+//! start keeps its CLI process alive until the callback or reconnect settles the flow.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::process::ChildStdin;
+use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::codec::{FramedRead, LinesCodec};
 
 use super::ClaudeDriver;
@@ -23,6 +27,7 @@ use crate::util::write_private;
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_CONTROL_LINE_BYTES: usize = 4 * 1024 * 1024;
 const CONTROL_PREFIX: &str = "orbyn-mcp-";
+const AUTH_TTL: Duration = Duration::from_secs(10 * 60);
 
 struct CliControl {
     child: ManagedChild,
@@ -229,6 +234,42 @@ fn app_tool_name(server: &str, tool: &str) -> Result<String> {
     Ok(format!("mcp__{server}__{local}"))
 }
 
+struct AuthClient {
+    client: CliControl,
+    created: Instant,
+}
+
+static AUTH_CLIENTS: LazyLock<AsyncMutex<HashMap<String, AuthClient>>> =
+    LazyLock::new(|| AsyncMutex::new(HashMap::new()));
+
+async fn take_auth(driver: &ClaudeDriver) -> Option<CliControl> {
+    let key = driver.control_key();
+    let mut clients = AUTH_CLIENTS.lock().await;
+    if clients
+        .get(&key)
+        .is_some_and(|entry| entry.created.elapsed() >= AUTH_TTL)
+    {
+        clients.remove(&key);
+    }
+    clients.remove(&key).map(|entry| entry.client)
+}
+
+async fn store_auth(driver: &ClaudeDriver, client: CliControl) {
+    let key = driver.control_key();
+    let mut clients = AUTH_CLIENTS.lock().await;
+    let old = clients.insert(
+        key,
+        AuthClient {
+            client,
+            created: Instant::now(),
+        },
+    );
+    drop(clients);
+    if let Some(old) = old {
+        old.client.shutdown().await;
+    }
+}
+
 fn parse_mcp_tool_info(reply: &Value, server: &str, tool: &str) -> Result<Option<Value>> {
     let unavailable = |message: &str| CoreError::EngineUnavailable(message.to_owned());
     let servers = reply
@@ -270,6 +311,16 @@ fn parse_mcp_tool_info(reply: &Value, server: &str, tool: &str) -> Result<Option
 }
 
 impl ClaudeDriver {
+    pub(super) fn control_key(&self) -> String {
+        format!(
+            "{}|{}|{}|{}",
+            self.instance_id(),
+            self.program,
+            self.config_dir.as_deref().unwrap_or(""),
+            self.base_url.as_deref().unwrap_or("")
+        )
+    }
+
     pub(super) async fn mcp_app_call(
         &self,
         cwd: &Path,
@@ -306,5 +357,93 @@ impl ClaudeDriver {
         )
         .await?;
         parse_mcp_tool_info(&reply, server, tool)
+    }
+
+    pub(super) async fn oauth_start(&self, server: &str) -> Result<Value> {
+        if let Some(existing) = take_auth(self).await {
+            existing.shutdown().await;
+        }
+        let mut client = CliControl::start(self, None).await?;
+        let reply = match client
+            .request(
+                json!({ "subtype": "mcp_authenticate", "serverName": server }),
+                CONTROL_TIMEOUT,
+            )
+            .await
+        {
+            Ok(reply) => reply,
+            Err(error) => {
+                client.shutdown().await;
+                return Err(error);
+            }
+        };
+        let auth_url = reply
+            .get("authUrl")
+            .or_else(|| reply.get("auth_url"))
+            .and_then(Value::as_str)
+            .is_some_and(|url| !url.trim().is_empty());
+        let requires_user_action = reply
+            .get("requiresUserAction")
+            .or_else(|| reply.get("requires_user_action"))
+            .and_then(Value::as_bool)
+            .unwrap_or(auth_url);
+        if requires_user_action || auth_url {
+            store_auth(self, client).await;
+        } else {
+            client.shutdown().await;
+        }
+        Ok(reply)
+    }
+
+    pub(super) async fn oauth_callback(&self, server: &str, callback_url: &str) -> Result<Value> {
+        let mut client = match take_auth(self).await {
+            Some(client) => client,
+            None => CliControl::start(self, None).await?,
+        };
+        let result = async {
+            client
+                .request(
+                    json!({
+                        "subtype": "mcp_oauth_callback_url",
+                        "serverName": server,
+                        "callbackUrl": callback_url,
+                    }),
+                    CONTROL_TIMEOUT,
+                )
+                .await?;
+            client
+                .request(
+                    json!({ "subtype": "mcp_reconnect", "serverName": server }),
+                    CONTROL_TIMEOUT,
+                )
+                .await?;
+            Ok::<_, CoreError>(json!({ "connected": true }))
+        }
+        .await;
+        match result {
+            Ok(reply) => {
+                client.shutdown().await;
+                Ok(reply)
+            }
+            Err(error) => {
+                store_auth(self, client).await;
+                Err(error)
+            }
+        }
+    }
+
+    pub(super) async fn oauth_reconnect(&self, server: &str) -> Result<Value> {
+        let mut client = match take_auth(self).await {
+            Some(client) => client,
+            None => CliControl::start(self, None).await?,
+        };
+        let result = client
+            .request(
+                json!({ "subtype": "mcp_reconnect", "serverName": server }),
+                CONTROL_TIMEOUT,
+            )
+            .await;
+        client.shutdown().await;
+        result.map(|_| json!({ "reconnected": true }))
     }
 }
