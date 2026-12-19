@@ -12,6 +12,7 @@ mod checkout;
 pub(crate) mod checkpoint;
 pub(crate) mod context_restore;
 mod delegate;
+pub(crate) use delegate::CrewDelegateOptions;
 mod drain;
 mod goals;
 mod observe;

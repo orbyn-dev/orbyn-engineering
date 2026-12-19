@@ -194,6 +194,11 @@ seeded into a user's app.
   requires a passing run of the same scenario version, finished after the assignment and not the
   failing run itself. Assignment is accepted only for an open finding or after escalation; an
   active owner is not replaced.
+- A repeatable finding in a Ready project automatically selects one repair owner (a Builder writer
+  first, otherwise an enabled specialist) and a different independent verifier (a Reviewer first,
+  otherwise another enabled specialist), then dispatches the owner through the ordinary Crew
+  delegation path and records the task on the assignment. If no Ready roster with two distinct
+  enabled specialists or a Chief thread exists, the finding stays open for a Person to assign.
 - A failed verification increments attempts; at the configured limit the finding escalates to the
   person instead of looping. A passed verification marks it verified.
 - Not wired yet: an explicit unseen-variation verification run, an acting-verifier identity on the

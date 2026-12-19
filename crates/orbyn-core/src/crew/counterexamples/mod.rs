@@ -7,6 +7,10 @@
 //! simulation as a passing browser test, and never lets a stale, cancelled or interrupted run
 //! become a pass. Futures stays synthetic and separate.
 
+mod automation;
+#[cfg(test)]
+#[path = "automation/tests.rs"]
+mod automation_tests;
 mod comparison;
 mod context;
 #[cfg(test)]
