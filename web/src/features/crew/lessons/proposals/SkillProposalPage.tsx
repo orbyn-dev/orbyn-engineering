@@ -7,7 +7,7 @@ import { navigate, routeHref } from "../../../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useUi } from "../../../../product/state/ui";
-import { useCrewPreview } from "../../autopilot/approvals/useCrew";
+import { useCrewFlag } from "../../flow/live/useCrewFlag";
 import { Frame } from "../../shared/Frame";
 import { Ic } from "../../shared/parts";
 import { EvidenceId } from "../LessonParts";
@@ -54,7 +54,7 @@ const isNarrow = (layout: LayoutWidth): boolean => layout === "phone" || layout 
  * the read has no such row to describe.
  */
 export function SkillProposalPage({ id, repo }: { id?: string; repo?: string }) {
-  const on = useCrewPreview();
+  const on = useCrewFlag();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);
