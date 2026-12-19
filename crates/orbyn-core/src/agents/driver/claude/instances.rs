@@ -49,13 +49,59 @@ impl ClaudeDriver {
         }
     }
 
-    /// The connection's spawn environment for a run: plain settings always, bound keychain
-    /// secrets only while unconfined. Never logged.
+    /// The connection's spawn environment for a run: plain settings always (excluding
+    /// secret-like legacy keys on confined runs), bound keychain secrets only while
+    /// unconfined. Never logged.
     pub(super) fn instance_spawn_env(&self, confined: bool) -> Vec<(String, String)> {
-        let mut env = self.launch_env.clone();
+        let mut env: Vec<(String, String)> = if confined {
+            self.launch_env
+                .iter()
+                .filter(|(key, _)| !crate::agents::engines::instances::is_secret_like_env_key(key))
+                .cloned()
+                .collect()
+        } else {
+            self.launch_env.clone()
+        };
         if !confined {
             env.extend(self.launch_secrets.iter().cloned());
         }
         env
+    }
+
+    /// Builds the spawn environment pairs for a run, injecting `CLAUDE_CODE_ENABLE_CFC=1`
+    /// when unconfined and Chrome integration is enabled.
+    pub(super) fn build_launch_env(
+        &self,
+        spec: &RunSpec,
+        chrome_enabled: bool,
+    ) -> Vec<(String, String)> {
+        let confined = spec.confine.is_some();
+        let env = run_env(
+            self.task_tools,
+            confined,
+            std::env::var_os("CLAUDE_CODE_ENABLE_TODO_TOOLS").as_deref(),
+        );
+        let identity = spec.crew_task.as_deref().map_or_else(Vec::new, |task| {
+            worker_env(task, "claude", spec.model.as_deref())
+        });
+        let agent = crate::agents::agent_access::env(spec);
+        let extra = self.instance_env(confined);
+        let mut out: Vec<(String, String)> = with_identity(&env, &identity)
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        if !confined && chrome_enabled {
+            out.push(("CLAUDE_CODE_ENABLE_CFC".into(), "1".into()));
+        }
+        out.extend(agent);
+        out.extend(
+            extra
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.as_str().to_owned())),
+        );
+        // The connection's own environment (for example an explicit instance ANTHROPIC_API_KEY)
+        // comes last; confined workers keep plain settings and withhold every bound secret.
+        out.extend(self.instance_spawn_env(confined));
+        out
     }
 }

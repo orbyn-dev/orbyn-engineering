@@ -1,0 +1,109 @@
+use std::pin::Pin;
+
+use futures_util::stream::Stream;
+use tokio::io::AsyncBufReadExt;
+use tokio::sync::mpsc;
+use tokio_util::codec::LinesCodecError;
+use tokio_util::sync::CancellationToken;
+
+use super::super::INTERRUPT_GRACE;
+use super::super::events::StreamMapper;
+use super::super::protocol::{End, read_frames};
+use super::*;
+
+struct Harness {
+    frame_tx: mpsc::UnboundedSender<Option<Value>>,
+    event_rx: mpsc::Receiver<EngineEvent>,
+    reader: tokio::io::BufReader<tokio::io::DuplexStream>,
+    cancel: CancellationToken,
+    handle: tokio::task::JoinHandle<(End, Duration)>,
+}
+
+fn spawn_harness(drop_reader: bool) -> Harness {
+    let (frame_tx, frame_rx) = mpsc::unbounded_channel::<Option<Value>>();
+    let (events, event_rx) = mpsc::channel(64);
+    let (_steer_tx, mut steering) = mpsc::unbounded_channel();
+    let (_control_tx, mut controls) = mpsc::unbounded_channel();
+    let cancel = CancellationToken::new();
+    let (mut stdin_writer, stdin_reader) = tokio::io::duplex(4096);
+    let (_, dummy_rx) = tokio::io::duplex(16);
+    let reader = tokio::io::BufReader::new(if drop_reader {
+        drop(stdin_reader);
+        dummy_rx
+    } else {
+        stdin_reader
+    });
+    let mut mapper = StreamMapper::default();
+    let began = tokio::time::Instant::now();
+    let task_cancel = cancel.clone();
+    let stream: Pin<Box<dyn Stream<Item = Result<String, LinesCodecError>> + Send>> = Box::pin(
+        futures_util::stream::unfold(frame_rx, |mut rx| async move {
+            let frame = rx.recv().await??;
+            Some((Ok(frame.to_string()), rx))
+        }),
+    );
+    let handle = tokio::spawn(async move {
+        let end = read_frames(
+            stream,
+            &mut stdin_writer,
+            &mut mapper,
+            &events,
+            &mut steering,
+            &mut controls,
+            &task_cancel,
+        )
+        .await;
+        (end, began.elapsed())
+    });
+    Harness {
+        frame_tx,
+        event_rx,
+        reader,
+        cancel,
+        handle,
+    }
+}
+
+async fn read_json_line(reader: &mut tokio::io::BufReader<tokio::io::DuplexStream>) -> Value {
+    let mut line = String::new();
+    reader.read_line(&mut line).await.unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_sends_interrupt_flushes_result_and_times_out_when_hung() {
+    let mut h = spawn_harness(false);
+    h.frame_tx.send(Some(said("partial"))).unwrap();
+    h.cancel.cancel();
+    let sent = read_json_line(&mut h.reader).await;
+    assert_eq!(
+        (sent["type"].as_str(), sent["request"]["subtype"].as_str()),
+        (Some("control_request"), Some("interrupt"))
+    );
+    h.frame_tx
+        .send(Some(json!({ "type": "result", "subtype": "success", "is_error": false, "usage": { "input_tokens": 12, "output_tokens": 5 } })))
+        .unwrap();
+    let (end, elapsed) = h.handle.await.unwrap();
+    assert_eq!(end, End::Cancelled);
+    assert!(elapsed < INTERRUPT_GRACE, "{elapsed:?}");
+    assert!(
+        std::iter::from_fn(|| h.event_rx.try_recv().ok())
+            .any(|ev| matches!(ev, EngineEvent::Usage(u) if u.total_tokens == Some(17)))
+    );
+
+    let mut hung = spawn_harness(false);
+    hung.cancel.cancel();
+    assert_eq!(
+        read_json_line(&mut hung.reader).await["request"]["subtype"],
+        "interrupt"
+    );
+    let (end, elapsed) = hung.handle.await.unwrap();
+    assert_eq!(end, End::Cancelled);
+    assert!(elapsed >= INTERRUPT_GRACE && elapsed < INTERRUPT_GRACE + Duration::from_secs(1));
+
+    let broken = spawn_harness(true);
+    broken.cancel.cancel();
+    let (end, elapsed) = broken.handle.await.unwrap();
+    assert_eq!(end, End::Cancelled);
+    assert!(elapsed < INTERRUPT_GRACE);
+}

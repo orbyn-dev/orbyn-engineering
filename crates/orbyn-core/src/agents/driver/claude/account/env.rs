@@ -163,15 +163,21 @@ fn system_router_token_for_spawn(
     }
 }
 
-/// Probes `claude auth status`, using per-instance `CLAUDE_CONFIG_DIR` and router env vars
-/// when either is configured.
+/// Probes `claude auth status`, using per-instance `CLAUDE_CONFIG_DIR`, router env vars,
+/// and the connection's own environment and bound secrets when configured.
 pub(crate) async fn probe_claude_login(
     program: &str,
     instance_id: &str,
     config_dir: Option<&str>,
     base_url: Option<&str>,
+    launch_env: &[(String, String)],
+    launch_secrets: &[(String, String)],
 ) -> (AuthState, Option<String>) {
-    if config_dir.is_none() && base_url.is_none() {
+    if config_dir.is_none()
+        && base_url.is_none()
+        && launch_env.is_empty()
+        && launch_secrets.is_empty()
+    {
         return crate::agents::engines::probe::read_login(
             program,
             &["auth", "status"],
@@ -187,6 +193,8 @@ pub(crate) async fn probe_claude_login(
         config_dir,
         base_url,
         None,
+        launch_env,
+        launch_secrets,
         parse_auth_status,
         parse_auth_account,
     )
@@ -213,7 +221,8 @@ pub(crate) fn parse_auth_account(stdout: &str) -> Option<String> {
         .then(|| email.to_owned())
 }
 
-/// Runs `claude auth status` with per-instance `CLAUDE_CONFIG_DIR` and router env vars.
+/// Runs `claude auth status` with per-instance `CLAUDE_CONFIG_DIR`, router env vars, and
+/// connection launch environment / bound secrets.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn read_login_with_instance_env(
     program: &str,
@@ -222,6 +231,8 @@ pub(crate) async fn read_login_with_instance_env(
     config_dir: Option<&str>,
     base_url: Option<&str>,
     credentials: Option<&crate::credentials::Credentials>,
+    launch_env: &[(String, String)],
+    launch_secrets: &[(String, String)],
     parse: fn(i32, &str) -> AuthState,
     account: fn(&str) -> Option<String>,
 ) -> (AuthState, Option<String>) {
@@ -241,6 +252,12 @@ pub(crate) async fn read_login_with_instance_env(
     crate::host::child_env::for_engine(builder.as_std_mut());
     for (k, v) in &extra {
         builder.env(k, v.as_str());
+    }
+    for (k, v) in launch_env {
+        builder.env(k, v);
+    }
+    for (k, v) in launch_secrets {
+        builder.env(k, v);
     }
     let Ok(mut child) = builder.spawn() else {
         return (AuthState::Unknown, None);
