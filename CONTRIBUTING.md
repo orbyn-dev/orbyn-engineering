@@ -265,13 +265,14 @@ On pull requests the automatic workflows include
 [Arch guardrails](.github/workflows/arch-guardrails.yml),
 [Real-spec smoke](.github/workflows/real-smoke.yml) (informational), and
 [Contributor licence agreement](.github/workflows/cla.yml). On pushes to `main`, `ci.yml`
-runs the full multi-OS suite and [Main red](.github/workflows/main-red.yml) tracks failures.
+runs the full multi-OS suite while [Main red](.github/workflows/main-red.yml) tracks
+failures and [CI retry](.github/workflows/ci-retry.yml) reruns macOS desktop flakes once.
 
 `real-smoke.yml` skips test-only paths (`!**/*_tests.rs`, `!**/tests/**`, `!**/*.test.ts`,
 `!**/*.test.tsx`), links with `lld`, uses a dedicated `real-smoke` `rust-cache` warmed on
-`main`, and caches Playwright's Chromium headless shell. Seven
+`main`, and caches Playwright's Chromium headless shell. Six
 optional workflows remain disabled on GitHub: `ui-preview.yml`, `labeler.yml`,
-`account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`, `opengrep.yml`, and
+`account-e2e.yml`, `ci-timing.yml`, `opengrep.yml`, and
 `ui-preview-cleanup.yml`. If a merge turns main red, the person who merged it fixes or
 reverts it in the same working session. Never weaken a check or merge red.
 
@@ -316,8 +317,9 @@ result. A green run covers only the checks that ran.
 The full multi-OS suite runs `Cheap checks`,
 `Rust (linux)`, `Rust (macos-15)`, `Rust (windows-2022)`, `Web`, `Engine host`, `E2E`,
 `Unsigned desktop build (macos-15)`, `Unsigned desktop build (windows-2022)`, and the
-packaged smoke app, using the `release` Cargo profile (`ORBYN_CARGO_PROFILE` empty or
-`release`). `scripts/check_ci_required_names.py` keeps each aggregate check name owned by
+packaged smoke app; `pull_request` full runs use the `ci-release` Cargo profile, while
+`push` to `main` and `workflow_dispatch` use `release` (`ORBYN_CARGO_PROFILE`).
+`scripts/check_ci_required_names.py` keeps each aggregate check name owned by
 one non-matrix job with `if: always()`.
 The Windows desktop build caches the NSIS download (`%LOCALAPPDATA%\tauri`), keyed on the Tauri CLI version.
 
@@ -359,10 +361,10 @@ included. Force pushes and deleting the branch are blocked.
 - The UI screenshots check skips nonvisual work. On pull requests, `ci.yml` (light/affected
   scope, or full with the `full-ci` label), `pr-title.yml`, `pr-commit-trailers.yml`,
   `pr-ai-usage.yml`, `arch-guardrails.yml`, `real-smoke.yml` (informational), and `cla.yml`
-  run automatically. On pushes to `main`, `ci.yml` runs the full suite and `main-red.yml`
-  tracks failures, while the seven optional workflows (`ui-preview.yml`, `labeler.yml`,
-  `account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`, `opengrep.yml`,
-  `ui-preview-cleanup.yml`) remain disabled on GitHub.
+  run automatically. On pushes to `main`, `ci.yml` runs the full suite while `main-red.yml`
+  tracks failures and `ci-retry.yml` retries macOS desktop flakes once. Six optional
+  workflows (`ui-preview.yml`, `labeler.yml`, `account-e2e.yml`, `ci-timing.yml`,
+  `opengrep.yml`, `ui-preview-cleanup.yml`) remain disabled on GitHub.
 - One approval from a code owner is required, and a new push dismisses it. Open
   review conversations must be resolved.
 - Only merge commits are allowed.

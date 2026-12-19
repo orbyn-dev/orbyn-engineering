@@ -152,7 +152,7 @@ def select(mode, ref, head, event_name="workflow_dispatch", pr_base_sha="", full
 def main():
     head = git("rev-parse", "HEAD").decode().strip()
     if head != os.environ["GITHUB_SHA"]:
-        raise SystemExit("Checkout does not match the dispatched revision")
+        raise SystemExit("Checkout does not match the requested revision")
     event_name = os.environ.get("GITHUB_EVENT_NAME") or "workflow_dispatch"
     mode = os.environ.get("MODE", "")
     if mode not in ("affected", "diagnose-web"):

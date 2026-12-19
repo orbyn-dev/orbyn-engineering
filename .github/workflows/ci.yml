@@ -4,8 +4,8 @@ run-name: CI • ${{ github.event_name == 'workflow_dispatch' && format('{0} req
 # Automated code-checking CI:
 # - `pull_request`: runs light/affected scope via `scripts/ci/ci_scope.py` (`Cheap checks`,
 #   `Rust (linux)`, `Web`, `Engine host`, `Desktop lint` for `desktop/src-tauri/`, and `E2E`
-#   when `web/e2e` or CSS/web E2E surfaces change). Add the `full-ci` label for the full
-#   multi-OS suite.
+#   when `web/e2e` or CSS/web E2E surfaces change). PRs carrying the `full-ci` label run the
+#   full multi-OS suite on open/synchronize/reopen.
 # - `push` to `main`: runs the full multi-OS suite (Rust on Linux/macOS/Windows, Web, Engine
 #   host, E2E, desktop builds, and packaged smoke) so `.github/workflows/main-red.yml`
 #   tracks regressions on `main`.
@@ -27,7 +27,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
     inputs:
       mode:
@@ -42,10 +42,9 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older run; labeling other than full-ci stays separate.
-# Runs on main and manual dispatches never cancel.
+# A new push to a pull request cancels its older run; runs on main and manual dispatches never cancel.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}{1}', github.event.pull_request.number, (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && format('-label-{0}', github.run_id) || '') || (github.event_name == 'workflow_dispatch' && format('{0}-{1}', github.sha, inputs.mode || 'full') || github.sha) }}
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' && format('{0}-{1}', github.sha, inputs.mode || 'full') || github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
