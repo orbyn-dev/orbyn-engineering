@@ -619,7 +619,7 @@ fn main() {
                     || window.label() == quick_launcher::LAUNCHER_WINDOW =>
             {
                 api.prevent_close();
-                let _ = window.hide();
+                quick_launcher::hide_window(window.app_handle(), window.label());
             }
             WindowEvent::Focused(false)
                 if window.label() == quick_launcher::MENUBAR_WINDOW
@@ -631,7 +631,7 @@ fn main() {
                         .state::<quick_launcher::QuickLauncher>()
                         .note_menubar_blur();
                 }
-                let _ = window.hide();
+                quick_launcher::hide_window(window.app_handle(), window.label());
             }
             WindowEvent::Destroyed => {
                 window.app_handle().state::<Zoom>().1.lock().expect("viewer zoom").forget(window.label());

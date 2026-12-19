@@ -1,6 +1,9 @@
 //! Desktop quick launcher and menu-bar popover: global shortcut registration, floating
 //! window lifecycle, and routing actions back to the main application window.
 
+mod overlays;
+pub(crate) use overlays::{hide_overlays, hide_window};
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Mutex;
@@ -107,6 +110,7 @@ pub struct QuickLauncher {
     settings: Mutex<QuickLauncherSettings>,
     registration: Mutex<Registration>,
     last_menubar_blur: Mutex<Option<Instant>>,
+    idle: overlays::OverlayIdle,
 }
 
 impl Default for QuickLauncher {
@@ -115,6 +119,7 @@ impl Default for QuickLauncher {
             settings: Mutex::new(QuickLauncherSettings::default()),
             registration: Mutex::new(Registration::default()),
             last_menubar_blur: Mutex::new(None),
+            idle: overlays::OverlayIdle::default(),
         }
     }
 }
@@ -308,17 +313,6 @@ fn valid_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
-fn hide_window(app: &AppHandle, label: &str) {
-    if let Some(window) = app.get_webview_window(label) {
-        let _ = window.hide();
-    }
-}
-
-fn hide_overlays(app: &AppHandle) {
-    hide_window(app, MENUBAR_WINDOW);
-    hide_window(app, LAUNCHER_WINDOW);
-}
-
 /// Destroys overlay windows on service restart so the next open reloads from the fresh service URL/token.
 pub fn destroy_overlay_windows(app: &AppHandle) -> Result<(), String> {
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
@@ -329,6 +323,7 @@ pub fn destroy_overlay_windows(app: &AppHandle) -> Result<(), String> {
             .filter_map(|label| windows.get_webview_window(label))
             .try_for_each(|window| window.destroy())
             .map_err(|error| format!("Cannot close an old overlay window: {error}."));
+        windows.state::<QuickLauncher>().idle.forget_all();
         let _ = sender.send(result);
     })
     .map_err(|error| format!("Cannot close old overlay windows: {error}."))?;
@@ -432,7 +427,7 @@ pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
     hide_window(app, LAUNCHER_WINDOW);
     if let Some(window) = app.get_webview_window(MENUBAR_WINDOW) {
         if window.is_visible().unwrap_or(false) {
-            let _ = window.hide();
+            hide_window(app, MENUBAR_WINDOW);
             return;
         }
         if app
@@ -443,6 +438,7 @@ pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
         }
         position_menubar_window(app, &window, rect);
         let _ = window.show();
+        overlays::note_active(app, MENUBAR_WINDOW);
         let _ = window.set_focus();
         let _ = app.emit_to(MENUBAR_WINDOW, "menubar://opened", json!({}));
         return;
@@ -462,6 +458,7 @@ pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
     ) {
         position_menubar_window(app, &window, rect);
         let _ = window.show();
+        overlays::note_active(app, MENUBAR_WINDOW);
         let _ = window.set_focus();
         let _ = app.emit_to(MENUBAR_WINDOW, "menubar://opened", json!({}));
     }
@@ -514,6 +511,7 @@ pub fn open_quick_launcher(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LAUNCHER_WINDOW) {
         position_launcher_window(app, &window);
         let _ = window.show();
+        overlays::note_active(app, LAUNCHER_WINDOW);
         let _ = window.set_focus();
         let _ = app.emit_to(LAUNCHER_WINDOW, "quick_launcher://opened", json!({}));
         return;
@@ -533,6 +531,7 @@ pub fn open_quick_launcher(app: &AppHandle) {
     ) {
         position_launcher_window(app, &window);
         let _ = window.show();
+        overlays::note_active(app, LAUNCHER_WINDOW);
         let _ = window.set_focus();
     }
 }
@@ -542,7 +541,7 @@ pub fn toggle_quick_launcher(app: &AppHandle) {
         && window.is_visible().unwrap_or(false)
         && window.is_focused().unwrap_or(false)
     {
-        let _ = window.hide();
+        hide_window(app, LAUNCHER_WINDOW);
         return;
     }
     open_quick_launcher(app);
