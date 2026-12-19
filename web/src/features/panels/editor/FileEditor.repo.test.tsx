@@ -13,12 +13,6 @@ import { EditorTitleExtras } from "./EditorTitleExtras";
 import { fileKey, saveSession, useEditorSessions } from "./editorSessions";
 import { useFileTabMenu } from "./useFileTabMenu";
 
-const openLocation = vi.hoisted(() => vi.fn(async () => undefined));
-vi.mock("../../../product/state/navigation/codeNavigation", async (original) => ({
-  ...(await original<typeof import("../../../product/state/navigation/codeNavigation")>()),
-  openCodeLocation: openLocation,
-}));
-
 // F70 (#1055): a file or editor tab can name a repository of a multi-repository thread; every read and write of it carries that repo_id.
 const TEXT = "# planner\n";
 const REPO = "planner";
@@ -28,7 +22,6 @@ interface Served {
   content: Record<string, string>;
   read?: { status: number; body: unknown };
   put?: { status: number; body: unknown };
-  readOnly?: boolean;
   editors?: unknown[];
   opens: { path: string; editor: string; repo_id?: string }[];
   gets: string[];
@@ -54,7 +47,7 @@ function serve(options: Partial<Served> = {}) {
       state.gets.push(url);
       if (state.read) return new Response(JSON.stringify(state.read.body), { status: state.read.status });
       const repo = new URL(url, "http://x").searchParams.get("repo_id") ?? "primary";
-      return new Response(JSON.stringify({ path: "notes.txt", revision: `r-${repo}`, content: state.content[repo] ?? "", size: 10, binary: false, truncated: false, read_only: state.readOnly === true }));
+      return new Response(JSON.stringify({ path: "notes.txt", revision: `r-${repo}`, content: state.content[repo] ?? "", size: 10, binary: false, truncated: false }));
     }
     return new Response("{}", { status: 404 });
   }));
@@ -76,25 +69,6 @@ beforeEach(() => {
 afterEach(() => { setReposApi(null); vi.restoreAllMocks(); });
 
 const planner = () => screen.findByRole("textbox", { name: "Edit notes.txt" });
-
-it("shows a Read-only label for a permission read-only file of the thread", async () => {
-  serve({ readOnly: true });
-  render(<Viewer threadId="t" tabId="main" path="notes.txt" line={null} />);
-  expect(await screen.findByRole("textbox", { name: "Read notes.txt" })).toBeInTheDocument();
-  expect(screen.getByText("Read-only. This file cannot be written here.")).toBeVisible();
-});
-
-it("opens a foreign repository's read-only preview in Code with its repo id and checkout path", async () => {
-  serve({ readOnly: true });
-  openLocation.mockClear();
-  render(<Viewer threadId="t" tabId="planner" path="notes.txt" repoId={REPO} repoName="orbyn-planner" line={null} />);
-  expect(await screen.findByRole("textbox", { name: "Read notes.txt" })).toBeInTheDocument();
-  expect(screen.getByText("Read-only. This file cannot be written here.")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Open in Code" }));
-  expect(openLocation).toHaveBeenCalledWith(expect.objectContaining({
-    project_id: "p", path: "notes.txt", repoId: REPO, worktreePath: "/repo/orbyn-planner", switch_to_ide: true,
-  }));
-});
 
 it("reads, saves and takes its revision from the repository named, and a primary tab sends no repo_id at all", async () => {
   const served = serve();

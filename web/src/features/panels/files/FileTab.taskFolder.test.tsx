@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
@@ -6,7 +8,12 @@ import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useEditorSessions } from "../editor/editorSessions";
 import { useExplorer } from "../../workspace";
+import { SidebarNav } from "../../workspace/sidebar/SidebarChrome";
+import { api } from "../../../api/client";
+import { installMockFetch } from "../../../test-support";
+import { PanelHost } from "../PanelHost";
 import { FileTab } from "./FileTab";
+import { Viewer } from "./FileViewer";
 
 const openLocation = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../../../product/state/navigation/codeNavigation", async (original) => ({
@@ -21,6 +28,7 @@ const REPO = "planner";
 beforeEach(() => {
   window.location.hash = "#/threads/t";
   useEditorSessions.setState({ sessions: {}, locked: {} });
+  useExplorer.setState({ worktrees: {}, levels: {} } as never);
   useUi.setState({ fileReveal: null });
   useWorkspace.setState({ threads: { t: { id: "t", project_id: "p", cwd: "/task" } as never } });
 });
@@ -126,4 +134,84 @@ it("dedupes a read-only preview and exposes Open in Code inside an active thread
   expect(openLocation).toHaveBeenCalledWith(expect.objectContaining({
     project_id: "p", worktreeId: "w-other", path: "src/a.ts", switch_to_ide: true,
   }));
+});
+
+it("shows a Read-only banner for a permission read-only file", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = String(input);
+    if (url.includes("/files/content")) return new Response(JSON.stringify({ path: "notes.ts", revision: "r1", content: "one\n", size: 4, binary: false, truncated: false, read_only: true }));
+    return new Response("{}");
+  }));
+  render(<Viewer threadId="t" tabId="tab" path="notes.ts" line={null} />);
+  expect(await screen.findByRole("textbox", { name: "Read notes.ts" })).toBeInTheDocument();
+  expect(screen.getByText("Read-only. This file cannot be written here.")).toBeVisible();
+});
+
+it("opens a foreign repository's read-only preview in Code", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = String(input);
+    if (url.includes("/files/content")) return new Response(JSON.stringify({ path: "notes.ts", revision: "r1", content: "one\n", size: 4, binary: false, truncated: false, read_only: true }));
+    return new Response("{}");
+  }));
+  openLocation.mockClear();
+  render(<Viewer threadId="t" tabId="planner" path="notes.ts" repoId={REPO} repoName="orbyn-planner" line={null} />);
+  expect(await screen.findByRole("textbox", { name: "Read notes.ts" })).toBeInTheDocument();
+  expect(screen.getByText("Read-only. This file cannot be written here.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Open in Code" }));
+  expect(openLocation).toHaveBeenCalledWith(expect.objectContaining({
+    project_id: "p", path: "notes.ts", repoId: REPO, worktreePath: "/task/orbyn-planner", switch_to_ide: true,
+  }));
+});
+
+it("keeps the cited standalone controls at the 24px hit target minimum", () => {
+  const checks: [string, RegExp][] = [
+    ["ui/native/native.css", /\.native-toggle-track \{[^}]*height:\s*24px;/s],
+    ["features/thread/styles/thread-core.css", /\.text-action \{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/s],
+    ["features/settings/ProviderInstances.css", /\.inst-chip-remove \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
+    ["styles/thread-panels.css", /\.surface-tab \.icon-btn \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
+    ["features/pulls/pulls.css", /\.pull-slot \{[^}]*height:\s*24px;/s],
+    ["features/pulls/pulls.css", /\.pull-skel-circles i \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
+    ["features/pulls/pulls.css", /\.pull-mine\[data-tone="act"\] \{[^}]*height:\s*24px;/s],
+    ["features/pulls/pulls.css", /\.pull-av \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
+    ["features/pulls/pullsToolbar.css", /\.pulls-x \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
+    ["features/pulls/pullsToolbar.css", /\.pulls-clear \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
+  ];
+  for (const [path, pattern] of checks) expect(readFileSync(join(process.cwd(), "src", path), "utf8"), path).toMatch(pattern);
+});
+
+it("hides the duplicate file title and Read-only pill while a preview tab is locked", async () => {
+  installMockFetch();
+  vi.spyOn(api, "diff").mockResolvedValue([]);
+  vi.spyOn(api, "keybindings").mockResolvedValue({ rules: [], issues: [] } as never);
+  const thread = { id: "thread-1", project_id: "p", cwd: "/task", engine: "claude" };
+  useWorkspace.setState({
+    threads: { "thread-1": thread as never },
+    projects: { data: [{ id: "p", name: "app", is_git: true, trusted: true } as never], loading: false, error: null },
+  });
+  useExplorer.setState({
+    worktrees: {
+      p: {
+        data: {
+          project_id: "p", git: true,
+          worktrees: [{ id: "w", path: "/task", name: "main", branch: "main", detached: false, head: "abc", is_main: true, is_subfolder: false, read_only: false, read_only_reason: null, dirty: null, threads: [] }],
+        },
+        loading: false, error: null,
+      },
+    },
+    levels: {},
+  } as never);
+  const FILE = fileTabId({ kind: "explorer", projectId: "p", worktreeId: "w", path: "notes.md" });
+  useUi.setState({ panelOpen: true, panelTab: "diff", panelTabOrder: ["diff", FILE], panelTabsClosed: [] });
+  useEditorSessions.setState({ sessions: {}, locked: {} });
+  useEditorSessions.getState().lock("thread-1", FILE, true);
+  render(<PanelHost thread={thread as never} mode="docked" closing={false} moves={false} maximized={false} onToggleMaximize={() => undefined} onReturn={() => undefined} />);
+  await userEvent.click(screen.getByRole("tab", { name: "notes.md" }));
+  expect(document.querySelector(".ctx-title b")).toBeNull();
+  expect(screen.queryByText("Read-only")).toBeNull();
+  useEditorSessions.getState().lock("thread-1", FILE, false);
+});
+
+it("labels the sidebar return link for a project view", () => {
+  render(<SidebarNav route={{ name: "pulls" }} returnTo={{ name: "project", projectId: "p-app" }} />);
+  expect(screen.getByRole("link", { name: "Back to project" })).toHaveAttribute("href", "#/projects/p-app");
 });

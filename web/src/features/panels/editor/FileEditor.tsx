@@ -104,19 +104,20 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
         standing="read-only"
         {...(canOpenInCode ? { onOpenInCode: openInCode } : {})}
         banner={
-          locked ? (
-            <div className="x2banner" role="status">
-              <Lock size={14} aria-hidden />
-              <span>This worktree is locked. Files open read-only.</span>
-            </div>
-          ) : file.read_only === true ? (
-            <div className="x2banner" role="status">
-              <Lock size={14} aria-hidden />
-              <span>Read-only. This file cannot be written here.</span>
-            </div>
-          ) : (
-            slow
-          )
+          <>
+            {locked ? (
+              <div className="x2banner" role="status">
+                <Lock size={14} aria-hidden />
+                <span>This worktree is locked. Files open read-only.</span>
+              </div>
+            ) : file.read_only === true ? (
+              <div className="x2banner" role="status">
+                <Lock size={14} aria-hidden />
+                <span>Read-only. This file cannot be written here.</span>
+              </div>
+            ) : null}
+            {slow}
+          </>
         }
       />
     );

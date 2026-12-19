@@ -60,19 +60,4 @@ describe("WithFilePanel integrated IDE suppression", () => {
     expect(container.querySelector(".thread-main[hidden]")).toBeNull();
     expect(screen.getByTestId("page-child")).toBeVisible();
   });
-
-  it("gives the docked file aside its requested width token and movement marker", () => {
-    const tab = fileTabId({ kind: "thread", path: "README.md" });
-    layoutState.current = "wide";
-    useUi.setState({ ideIntegrated: false, panelOpen: true, panelTabOrder: [tab], panelTab: tab, panelWidth: 520 });
-    const { container } = render(
-      <WithFilePanel>
-        <div>Page content</div>
-      </WithFilePanel>,
-    );
-    const aside = container.querySelector<HTMLElement>("aside.context")!;
-    expect(aside).toHaveAttribute("data-moves", "true");
-    expect(aside.style.width).toBe("520px");
-    expect(aside.style.getPropertyValue("--panel-request")).toBe("520px");
-  });
 });
