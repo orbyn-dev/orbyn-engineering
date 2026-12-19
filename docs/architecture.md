@@ -5291,7 +5291,9 @@ revision and comparison digest, with repo-path scopes for the selected pair); ac
 decide later and dismiss record no policy. A changed scenario or checkout revision marks the
 comparison stale: choosing is refused, while decide later and dismiss remain available and still
 record no rule; the answer transaction rechecks the scenario version, digest, status and checkout
-revision inside the transaction. A question
+revision inside the transaction. A Person can cancel a live comparison through `POST
+.../comparisons/{comparison}/cancel`; it becomes inconclusive and a late result cannot overwrite
+it. A question
 is a persisted `crew.counterexample_comparison` timeline event rendered as a paired card
 hydrated from the Local comparison read; routes are `POST
 /api/crew/projects/{id}/counterexamples/comparisons`, `GET
@@ -5351,10 +5353,12 @@ In a trusted project the Chief/Crew planning context (`crew_turn_context`) also 
 findings, deterministically ordered, de-duplicated and escaped so stored text cannot close the
 section; drafts, superseded and retired scenarios never enter a prompt and an untrusted project
 gets none. The Chief can call `crew_counterexample_draft` to store a provisional draft scenario
-from an explicit person correction in its thread (allowlisted spec only; never accepted, run or
-policy) and `crew_counterexample_dispatch` to route the Person-assigned repair owner through
+from an explicit person correction in its thread (allowlisted spec only, calibration refused;
+never accepted, run or policy) and `crew_counterexample_dispatch` to route the Person-assigned
+repair owner through
 `crew_delegate` as exactly one task, recording the task id on the finding assignment. Assign,
-verify, dismiss and accept stay Person routes; the dispatch tool never assigns or decides. A second
+verify, dismiss and accept stay Person routes; the dispatch tool never assigns or decides and
+refuses a calibration-scenario finding. A second
 failed verification escalates the finding, moves a linked Crew repair task to `needs_person` so
 the needs-you inbox lists it, and otherwise wakes the finding's Chief thread; nothing is
 re-dispatched automatically. A linked repair-task stop commits in the same transaction as the

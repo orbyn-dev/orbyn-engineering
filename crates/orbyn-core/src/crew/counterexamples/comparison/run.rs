@@ -153,10 +153,10 @@ impl Core {
         &self,
         record: CounterexampleComparison,
         plan: ComparisonPlan,
+        cancel: watch::Receiver<bool>,
     ) -> Result<()> {
         let started = Instant::now();
         let deadline = started + Duration::from_millis(plan.budget_ms);
-        let (_cancel_tx, cancel) = watch::channel(false);
         let labels = support::version_labels(&plan.a, &plan.b);
         let slots = [
             (
@@ -197,6 +197,10 @@ impl Core {
             // One initial observation plus three fresh repeats. `Stability` counts all four
             // observations; Reality maps them to 4 attempts with 3 fresh repeats.
             for repeat in 0..=super::REPEATS {
+                if *cancel.borrow() {
+                    failure = Some("The comparison was cancelled.".into());
+                    break;
+                }
                 let now = Instant::now();
                 if now >= deadline {
                     failure = Some("The comparison exceeded its time limit.".into());
@@ -223,6 +227,10 @@ impl Core {
                         break;
                     }
                     Ok(Err(error)) => {
+                        if *cancel.borrow() {
+                            failure = Some("The comparison was cancelled.".into());
+                            break;
+                        }
                         failure = Some(self.counterexample_runner_reason(&error.reason, 240));
                         break;
                     }
@@ -293,6 +301,7 @@ impl Core {
                 observed_tree: observed.tree.clone(),
             });
         }
+        self.crew.counterexamples.finish_cancel(&record.id);
 
         let scenario_current = self
             .store
