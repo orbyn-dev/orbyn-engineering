@@ -18,9 +18,9 @@ import { expectNoRawId, expectTitled } from "./needs-you-title";
 import { libraryReady, startService, type Service } from "./service";
 
 /**
- * KC3 (M23), the parts that need a Crew worker, against the real service and a real browser. A worker runs only on macOS
- * (anywhere else the core refuses one before it starts), so this spec runs on a Mac and skips everywhere else; the sibling
- * `crew-needs-you.spec.ts` covers the one wait a Linux box can raise.
+ * KC3 (M23), the parts that need a Crew worker, against the real service and a real browser. Crew workers run on macOS and
+ * Linux (Windows and other platforms refuse one before it starts), so this spec runs where confinement exists; the sibling
+ * `crew-needs-you.spec.ts` covers the wait that needs no worker.
  *
  * THE WORKER IS THE FAKE CLAUDE, THE REST IS THE SERVICE. A lead thread (the fake Codex) calls `crew_start`; the fake Claude is
  * the worker: it writes and commits one file in the project and reports it with `crew_report` (`[crew-worker:<file>:<summary>]`
@@ -71,7 +71,7 @@ let projectId: string;
 const originalTmpdir = process.env.TMPDIR;
 
 test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "Crew workers run on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

@@ -20,7 +20,7 @@ import { libraryReady, startService, type Service } from "./service";
  * M23, a crew WORKER's own question, against the real service and a real browser. The worker is the fake Claude, which asks the
  * person through `AskUserQuestion` the way a real engine does (`[crew-ask:<text>]` in the brief's outcome, see
  * `crates/orbynd/src/bin/orbyn_fake_engine/crew_worker.rs`) and then writes, commits and reports one file once it is answered.
- * A worker runs only on macOS, so this spec skips everywhere else. Nothing is written to the store from here.
+ * Crew workers run on macOS and Linux, so this spec skips on Windows and other platforms. Nothing is written to the store from here.
  *
  * The question is one item of the one needs-you field (`task_needs_person`, the worker's words), read from the live pending
  * question; the Inbox draws the existing "Asked you a question" row, Crew Activity, the Review queue read, the dashboard read
@@ -50,7 +50,7 @@ let projectId: string;
 const originalTmpdir = process.env.TMPDIR;
 
 test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "Crew workers run on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

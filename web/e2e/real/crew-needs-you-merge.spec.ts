@@ -25,7 +25,7 @@ import { libraryReady, startService, type Service } from "./service";
 
 /**
  * KC3 (M23), the two waits `crew-needs-you-mac.spec.ts` leaves out, against the real service and a real browser. Crew workers
- * run only on macOS, so this spec runs on a Mac and skips everywhere else.
+ * run on macOS and Linux, so this spec runs where confinement exists and skips on Windows and other platforms.
  *
  * THE WORKER IS THE FAKE CLAUDE, THE FORGE IS A STAND-IN, THE REST IS THE SERVICE. A lead thread (the fake Codex) calls
  * `crew_start`; the fake Claude is the worker (`[crew-worker:<file>:<summary>]` in the brief's outcome). The forge is
@@ -73,7 +73,7 @@ let leadThread: string;
 const originalTmpdir = process.env.TMPDIR;
 
 test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "Crew workers run on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
