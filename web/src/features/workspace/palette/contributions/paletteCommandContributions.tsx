@@ -1,6 +1,6 @@
 import { Activity, BarChart3, BookOpen, Brain, CircleDot, Clock, FileSearch, GitPullRequest, Inbox, Puzzle, ShieldAlert, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import type { ReactNode } from "react";
-import { orderContributions, resolveContributionSurfaceMode, validateContributionEntries, type ContributionEntry } from "../../../../product/contributions/registry";
+import { orderContributions, validateContributionEntries, type ContributionEntry } from "../../../../product/contributions/registry";
 import type { Route } from "../../../../product/state/route";
 
 export interface PaletteCommandEntry {
@@ -50,9 +50,7 @@ export function resolvePaletteCommandContributions(
   context: PaletteCommandContext,
   entries: readonly PaletteCommandContribution[] = PALETTE_COMMAND_CONTRIBUTIONS,
 ): { commands: PaletteCommandEntry[]; crew: PaletteCommandEntry[] } {
-  const source = resolveContributionSurfaceMode() === "fallback"
-    ? PALETTE_COMMAND_CONTRIBUTIONS
-    : entries === PALETTE_COMMAND_CONTRIBUTIONS ? entries : orderContributions(validateContributionEntries(entries));
+  const source = entries === PALETTE_COMMAND_CONTRIBUTIONS ? entries : orderContributions(validateContributionEntries(entries));
   const commands: PaletteCommandEntry[] = [];
   const crew: PaletteCommandEntry[] = [];
   for (const contribution of source) {

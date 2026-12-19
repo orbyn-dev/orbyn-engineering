@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../../api/client";
 import type { EngineModels, EngineStatus, Thread } from "../../../../api/types";
-import { setContributionSurfaceModeForTest, type ContributionEntry } from "../../../../product/contributions/registry";
+import type { ContributionEntry } from "../../../../product/contributions/registry";
 import { useConnection } from "../../../../product/state/connection";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
@@ -61,7 +61,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  setContributionSurfaceModeForTest(null);
   useVoiceStore.getState().reset();
   useConnection.setState({ crewPreview: false, remote: false });
   vi.restoreAllMocks();
@@ -69,20 +68,6 @@ afterEach(() => {
 });
 
 describe("composer bar action contributions", () => {
-  it("renders identical ComposerBar DOM in contributions and fallback modes", async () => {
-    const contrib = render(<Composer thread={makeThread()} engine={makeEngine()} showContext />);
-    await flushEffects();
-    expect(screen.getByRole("button", { name: "Talk to Chief of Staff" })).toBeVisible();
-    expect(screen.getByRole("img", { name: "Chief of Staff" })).toBeVisible();
-    const contribHtml = contrib.container.querySelector(".composer-bar")!.innerHTML;
-    contrib.unmount();
-
-    setContributionSurfaceModeForTest("fallback");
-    const fallback = render(<Composer thread={makeThread()} engine={makeEngine()} showContext />);
-    await flushEffects();
-    expect(fallback.container.querySelector(".composer-bar")!.innerHTML).toBe(contribHtml);
-  });
-
   it("isolates a throwing voice contribution while keeping sibling actions, draft text, and textarea focus intact, then resets on thread change", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const user = userEvent.setup();
