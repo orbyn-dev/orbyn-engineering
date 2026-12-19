@@ -25,10 +25,10 @@ it("lists one row per host with its chip and its line, as the frame does", async
   setEngineHostApi(createEngineHostMock());
   render(<EngineHostGroup />);
   const table = await screen.findByRole("table", { name: "Engine host" });
-  expect(within(table).getAllByRole("row").filter((row) => row.querySelector(".name"))).toHaveLength(8);
+  expect(within(table).getAllByRole("row").filter((row) => row.querySelector(".name"))).toHaveLength(6);
   expect(screen.getByText("Runs each engine family; starts on demand and restarts on crash.")).toBeVisible();
-  expect(within(rowOf("Claude Code · Personal")).getByText("Running")).toBeVisible();
-  expect(within(rowOf("Claude Code · Personal")).getByText("Host 0.1.0 · protocol 1 · since 09:12")).toBeVisible();
+  expect(within(rowOf("Cursor")).getByText("Running")).toBeVisible();
+  expect(within(rowOf("Cursor")).getByText("One host for every Cursor thread · since 09:30")).toBeVisible();
   expect(within(rowOf("Codex")).getByText("Restart 3 of 5 · next try in 4 s")).toBeVisible();
   expect(within(rowOf("Codex")).getByText("Restarting")).toBeVisible();
   expect(within(rowOf("Pi")).getByText("Version mismatch")).toBeVisible();
@@ -63,12 +63,12 @@ it("says why a Try again failed on the row and keeps the button", async () => {
 
 it("shows the running card: version, protocol, SDK and what the host can do", async () => {
   setEngineHostApi(createEngineHostMock());
-  render(<EngineHostCard engineId="claude" />);
+  render(<EngineHostCard engineId="cursor" />);
   const card = await screen.findByRole("group", { name: "Engine host" });
   expect(within(card).getByText("Running")).toBeVisible();
   expect(within(card).getByText("orbyn-engine-host 0.1.0")).toBeVisible();
   expect(within(card).getByText(/protocol 1/)).toBeVisible();
-  expect(within(card).getByText("@anthropic-ai/claude-agent-sdk")).toBeVisible();
+  expect(within(card).getByText("@cursor/sdk")).toBeVisible();
   expect(within(card).getByText("Steer a run, fork, background work, roll back, list models, report usage")).toBeVisible();
 });
 
@@ -100,10 +100,10 @@ it("shows a mismatch with both protocol numbers and no button to fix it", async 
 });
 
 it("shows Not used with its own sentence", async () => {
-  const rows: HostRow[] = [{ id: "claude", name: "Claude Code", state: "not_used", can_retry: false }];
+  const rows: HostRow[] = [{ id: "cursor", name: "Cursor", state: "not_used", can_retry: false }];
   setEngineHostApi(createEngineHostMock({ hosts: rows }));
-  render(<EngineHostCard engineId="claude" />);
-  expect(await screen.findByText("Not used. Claude Code keeps running through its own program.")).toBeVisible();
+  render(<EngineHostCard engineId="cursor" />);
+  expect(await screen.findByText("Not used. Cursor keeps running through its own program.")).toBeVisible();
 });
 
 it("numbers every cause outermost first and ends on the loop marker in plain words", () => {

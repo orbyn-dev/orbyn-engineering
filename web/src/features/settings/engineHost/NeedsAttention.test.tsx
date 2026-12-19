@@ -12,7 +12,7 @@ const host = (id: string, patch: Partial<HostRow>): HostRow => ({ id, name: id, 
 const engines = [
   engine("claude", "Claude Code"), engine("cursor", "Cursor"), engine("codex", "Codex"), engine("opencode", "OpenCode", { installed: false }),
 ];
-const hosts = [host("claude", { sdk_missing: true, has_driver: true }), host("cursor", { sdk_missing: true }), host("codex", { last_error_kind: "auth" })];
+const hosts = [host("cursor", { sdk_missing: true }), host("codex", { last_error_kind: "auth" })];
 
 it("draws nothing while the service answers 404 for the engine host", async () => {
   const fetching = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ code: "not_found", message: "No such route." }), { status: 404, headers: { "content-type": "application/json" } }));
@@ -31,17 +31,15 @@ it("lists SDK missing and Expired with the one action each offers, and leaves No
   const table = await screen.findByRole("table", { name: "Needs attention" });
   expect(screen.getByText("Engines that can’t run yet and why.")).toBeVisible();
   const rowOf = (name: string) => within(within(table).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement);
-  expect(rowOf("Claude Code").getByText("This build does not include the Claude Code SDK, so a run on Claude Code fails with that message. Choose Claude (CLI) in Claude path to run it.")).toBeVisible();
-  expect(rowOf("Claude Code").getByText("SDK missing")).toBeVisible();
+  expect(within(table).queryByText("Claude Code", { selector: ".name" })).toBeNull();
   expect(rowOf("Cursor").getByText("This build does not include the Cursor SDK, so a run on Cursor fails with that message.")).toBeVisible();
   expect(rowOf("Cursor").getByText("SDK missing")).toBeVisible();
   expect(rowOf("Cursor").queryByText("Unavailable")).toBeNull();
   expect(rowOf("Cursor").queryByRole("button")).toBeNull();
   expect(rowOf("Codex").getByText("Your sign-in expired. Sign in with codex.")).toBeVisible();
   expect(within(table).queryByText("OpenCode", { selector: ".name" })).toBeNull();
-  await user.click(rowOf("Claude Code").getByRole("button", { name: "Open" }));
   await user.click(rowOf("Codex").getByRole("button", { name: "Sign in again" }));
-  expect(onOpen.mock.calls).toEqual([["claude"], ["codex"]]);
+  expect(onOpen.mock.calls).toEqual([["codex"]]);
 });
 
 it("keeps the row but offers no action that would open a page for an engine without a detail view", async () => {
@@ -60,13 +58,13 @@ it("keeps the row but offers no action that would open a page for an engine with
 it("draws the card for each gap on a detail page", async () => {
   setEngineHostApi(createEngineHostMock({ hosts }));
   const { rerender } = render(<EngineGapCard engine={engines[0]!} />);
-  expect(await screen.findByText("Claude Code SDK missing in this build")).toBeVisible();
-  expect(screen.getByText("What happens")).toBeVisible();
-  expect(screen.getByText("A run fails with “This build does not include the engine's SDK.” Claude (CLI) in Claude path still runs it.")).toBeVisible();
-  expect(screen.queryByText("What runs")).toBeNull();
+  expect(screen.queryByRole("group", { name: "Needs attention" })).toBeNull();
   rerender(<EngineGapCard engine={engines[1]!} />);
-  expect(await screen.findByText("A run fails with “This build does not include the engine's SDK.”")).toBeVisible();
-  expect(screen.queryByText(/Claude \(CLI\) in Claude path still runs it/)).toBeNull();
+  expect(await screen.findByText("Cursor SDK missing in this build")).toBeVisible();
+  expect(screen.getByText("What happens")).toBeVisible();
+  expect(screen.getByText("A run fails with “This build does not include the engine's SDK.”")).toBeVisible();
+  expect(screen.queryByText("What runs")).toBeNull();
+  expect(screen.queryByText(/Claude \(CLI\)/)).toBeNull();
   expect(screen.queryByText(/Off for Cursor threads/)).toBeNull();
   rerender(<EngineGapCard engine={engines[2]!} />);
   expect(await screen.findByText("Your sign-in expired. Sign in with codex.")).toBeVisible();

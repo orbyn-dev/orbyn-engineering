@@ -10,7 +10,7 @@ import { cantStartLead, plain, restartLine, type Chip } from "./hostText";
 export type GapKind =
   | "starting" | "restarting" | "cant_start" | "mismatch" | "sdk_missing" | "expired" | "not_found";
 
-export type GapAction = "try_again" | "update" | "sign_in_again" | "check_again" | "open";
+export type GapAction = "try_again" | "update" | "sign_in_again" | "check_again";
 
 export interface Gap {
   kind: GapKind;
@@ -36,13 +36,12 @@ export function engineGap(engine: EngineStatus, host: HostRow | null): Gap | nul
     return { kind: "not_found", title: "Not installed", sentence: `${program} isn’t installed on this computer.`, chip: { label: "Not found", tone: "plain" }, action: "check_again" };
   }
   if (host?.sdk_missing) {
-    const claude = engine.id === "claude";
     return {
       kind: "sdk_missing",
       title: "SDK missing in this build",
-      sentence: `This build does not include the ${name} SDK, so a run on ${name} fails with that message.${claude ? " Choose Claude (CLI) in Claude path to run it." : ""}`,
-      chip: { label: "SDK missing", tone: claude ? "plain" : "err" },
-      action: claude ? "open" : null,
+      sentence: `This build does not include the ${name} SDK, so a run on ${name} fails with that message.`,
+      chip: { label: "SDK missing", tone: "err" },
+      action: null,
     };
   }
   if (host?.last_error_kind === "auth") {

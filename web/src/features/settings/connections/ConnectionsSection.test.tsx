@@ -181,8 +181,7 @@ describe("ConnectionsSection live status mapping", () => {
 
     const hostsTable = await screen.findByRole("table", { name: "Engine hosts" });
     const hostRow = (name: string) => within(hostsTable).getByText(name, { selector: ".conn-row-title" }).closest("[role=row]") as HTMLElement;
-    expect(within(hostRow("Claude Code · Personal")).getByText("Connected")).toBeVisible();
-    expect(within(hostRow("Claude Code · Work")).getByText("Disconnected")).toBeVisible();
+    expect(within(hostRow("Cursor")).getByText("Connected")).toBeVisible();
     expect(within(hostRow("Muse")).getByText("Disconnected")).toBeVisible();
     expect(within(hostRow("Codex")).getByText("Unavailable")).toBeVisible();
     expect(within(hostRow("ACP agents")).getByText("Unavailable")).toBeVisible();
