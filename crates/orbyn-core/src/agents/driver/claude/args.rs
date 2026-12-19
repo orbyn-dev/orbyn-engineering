@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::parity::auto_mode::is_auto_mode_disabled;
 use super::settings::{base_settings, library_agents, run_settings_path};
 use crate::agents::console::ConsoleSpec;
-use crate::agents::driver::{CLAUDE_APPROVE_TOOL, RunKind, RunSpec};
+use crate::agents::driver::{CLAUDE_APPROVE_TOOL, RunSpec};
 
 /// Prompt-only modifiers change how a prompt reads; they are not native effort
 /// settings and are never injected by Orbyn. `ultrathink` is documented as prompt
@@ -97,6 +97,10 @@ pub(crate) fn run_args_with_resume_at(
     .map(OsString::from)
     .collect();
     args.push(mcp_config.into());
+    // Claude records the first request's system prompt and reuses it on later requests
+    // and resumes by default; keep the per-turn appended context fresh instead.
+    args.push("--system-prompt-snapshot".into());
+    args.push("off".into());
     // Every settings source still loads, so the checkout's CLAUDE.md, skills and `.mcp.json` work: a real 2.1.318
     // run with `--setting-sources user` lost CLAUDE.md, the project's skills and the library's skills alike. What a
     // checkout's `.claude/settings.json` could do to Orbyn's write scope is shut off in the run's own `--settings`
@@ -133,10 +137,9 @@ pub(crate) fn run_args_with_resume_at(
     }
     args.push("--settings".into());
     args.push(run_settings_path(spec).into());
-    // `/goal` reaches Claude bare over stdin so the CLI recognizes it as a slash command;
-    // attach `spec.context` (including `<chief_of_staff_coordinator>`) via `--append-system-prompt`
-    // so CLI goal turns retain the same workspace and coordinator context as SDK turns.
-    if matches!(spec.kind, RunKind::Goal(_)) && !spec.context.trim().is_empty() {
+    // Context goes on Claude's own system-prompt channel, as on the SDK path, so
+    // every slash command (`/goal`, `/compact`) still reaches the CLI bare on stdin.
+    if !spec.context.trim().is_empty() {
         args.push("--append-system-prompt".into());
         args.push(spec.context.clone().into());
     }
