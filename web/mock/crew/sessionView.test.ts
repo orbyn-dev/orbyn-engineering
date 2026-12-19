@@ -161,5 +161,7 @@ describe("job log mock", () => {
     expect(approval.workers[0]).toMatchObject({ group: "running", turns_used: 24 });
     const profile = api.handle("GET", "/api/crew/projects/p-app/profile").body as { execution_policy?: unknown };
     expect(profile.execution_policy).toEqual({ version: 1, mode: "finite" });
+    const bots = api.handle("GET", "/api/crew/threads/t-tools-live/bots").body as { bots: { bot_id: string; last_summary?: string }[] };
+    expect(bots.bots.find((bot) => bot.bot_id === "build")?.last_summary).toBe("Stopped");
   });
 });
