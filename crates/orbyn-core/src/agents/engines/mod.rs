@@ -168,28 +168,6 @@ impl EngineManager {
             ClaudeDriver::new(config.claude_program.clone(), config.approval_timeout)
                 .with_task_tools(config.claude_task_tools),
         );
-        let claude = match &host {
-            Some(hub) => {
-                let settings = store.clone();
-                // Decided per run, with no restart; a read that fails fails the run rather than picking a path.
-                let path: crate::agents::driver::host::PathSetting = Arc::new(move || {
-                    crate::agents::driver::host::EnginePath::from_preference(
-                        &crate::settings::preferences::stored_preference(
-                            &settings,
-                            crate::settings::preferences::CLAUDE_ENGINE_PATH,
-                            None,
-                        )?,
-                    )
-                });
-                hub.wrap_claude(
-                    claude,
-                    config.claude_program.clone(),
-                    path,
-                    config.claude_task_tools,
-                )
-            }
-            None => claude,
-        };
         let data_dir = config
             .cache_dir
             .as_deref()

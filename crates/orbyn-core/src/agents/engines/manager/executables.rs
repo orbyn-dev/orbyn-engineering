@@ -42,40 +42,17 @@ impl EngineManager {
     }
 
     /// A fresh native Claude or Codex driver with `program`, built the way the manager's
-    /// original drivers are (host-wrapped for Claude when the engine host is on).
+    /// original drivers are.
     pub(in crate::agents::engines) fn native_driver_with_program(
         &self,
         id: &str,
         program: &str,
     ) -> Option<Arc<dyn EngineDriver>> {
         match id {
-            "claude" => {
-                let claude: Arc<dyn EngineDriver> = Arc::new(
-                    ClaudeDriver::new(program.to_owned(), self.config.approval_timeout)
-                        .with_task_tools(self.config.claude_task_tools),
-                );
-                Some(match &self.host {
-                    Some(hub) => {
-                        let settings = self.store.clone();
-                        let path: crate::agents::driver::host::PathSetting = Arc::new(move || {
-                            crate::agents::driver::host::EnginePath::from_preference(
-                                &stored_preference(
-                                    &settings,
-                                    crate::settings::preferences::CLAUDE_ENGINE_PATH,
-                                    None,
-                                )?,
-                            )
-                        });
-                        hub.wrap_claude(
-                            claude,
-                            program.to_owned(),
-                            path,
-                            self.config.claude_task_tools,
-                        )
-                    }
-                    None => claude,
-                })
-            }
+            "claude" => Some(Arc::new(
+                ClaudeDriver::new(program.to_owned(), self.config.approval_timeout)
+                    .with_task_tools(self.config.claude_task_tools),
+            )),
             "codex" => {
                 let data_dir = self
                     .config

@@ -16,7 +16,7 @@ use crate::agents::driver::host::{HostConfig, Timings};
 use crate::agents::driver::{EngineEvent, EngineOutcome};
 use crate::agents::engines::factory::{DriverFactory, claude, cursor, parse_kernel_drivers};
 use crate::credentials::{Credentials, DEV_SERVICE, InstanceSecrets, MemoryBackend};
-use crate::settings::preferences::{CLAUDE_ENGINE_PATH, EXECUTABLE_OVERRIDES};
+use crate::settings::preferences::EXECUTABLE_OVERRIDES;
 use crate::testing::TempDir;
 
 fn mgr(dir: &TempDir, sel: &str, prog: &str, hosted: bool, sec: InstanceSecrets) -> EngineManager {
@@ -152,7 +152,6 @@ async fn claude_factory_env_path_usage_cancel_and_pinned_rollback() {
         ..ProviderInstance::default()
     };
     let m = mgr(&dir, "claude", &prog, true, sec);
-    save_pref(&m, CLAUDE_ENGINE_PATH, "\"cli\"".into());
     let json = serde_json::to_string(&[inst]).unwrap();
     save_pref(&m, "provider_instances", json);
     let (tx, mut rx) = tokio::sync::mpsc::channel(32);

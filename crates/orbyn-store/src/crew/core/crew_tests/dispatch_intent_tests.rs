@@ -41,6 +41,15 @@ fn fresh_database_records_latest_migration_and_creates_the_index() {
         })
         .unwrap();
     assert_eq!(version, crate::migrations::MIGRATIONS.last().unwrap().0);
+    let recorded: i64 = store
+        .reader()
+        .query_row(
+            "SELECT COUNT(*) FROM schema_migrations WHERE version = 143",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(recorded, 1);
     let has_table: bool = store
         .reader()
         .query_row(
