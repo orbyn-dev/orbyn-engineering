@@ -1,0 +1,89 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import * as fixtures from "../../../../mock/fixtures";
+import { useModelStore } from "../../../product/state/modelStore";
+import { useWorkspace } from "../../../product/state/workspace";
+import { installMockFetch } from "../../../test-support";
+import { ScheduledTasksSection } from "./ScheduledTasks";
+import { TaskView } from "./TaskView";
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+function ready() {
+  useWorkspace.setState({
+    projects: { data: fixtures.projects, error: null, loading: false },
+    engines: { data: fixtures.engines, error: null, loading: false },
+  });
+}
+
+async function openNewTask() {
+  window.location.hash = "#/settings/tasks";
+  const user = userEvent.setup();
+  render(<ScheduledTasksSection />);
+  await waitFor(() => expect(screen.queryByText("Loading tasks")).toBeNull());
+  await user.click(await screen.findByRole("button", { name: "New task" }));
+  const dialog = await screen.findByRole("dialog", { name: "New scheduled task" });
+  await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Nightly triage");
+  await user.type(within(dialog).getByRole("textbox", { name: "What should the agent do?" }), "Triage new issues.");
+  return { user, dialog };
+}
+
+const taskPosts = () => vi.mocked(fetch).mock.calls.filter(([url, init]) =>
+  String(url) === "/api/tasks" && init?.method === "POST");
+const pick = async (user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement, field: string, choice: string) => {
+  await user.click(within(dialog).getByRole("button", { name: field }));
+  await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: choice }));
+};
+
+it("resets the model and an unsupported permission mode when the engine changes", async () => {
+  ready();
+  installMockFetch();
+  const { user, dialog } = await openNewTask();
+  await waitFor(() => expect(useModelStore.getState().byEngine.claude?.models.length).toBeGreaterThan(1));
+  const chosen = useModelStore.getState().byEngine.claude!.models[1]!;
+  await pick(user, dialog, "Model", chosen.label);
+  await pick(user, dialog, "Permission mode", "Auto");
+  expect(within(dialog).getByRole("button", { name: "Model" })).toHaveTextContent(chosen.label);
+  await pick(user, dialog, "Engine", "DeepSeek");
+  expect(within(dialog).getByRole("button", { name: "Model" })).toHaveTextContent("Project default");
+  expect(within(dialog).getByRole("button", { name: "Permission mode" })).toHaveTextContent("Project default");
+  await user.click(within(dialog).getByRole("button", { name: "Permission mode" }));
+  expect(within(screen.getByRole("listbox")).queryByRole("option", { name: "Auto" })).toBeNull();
+  await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Project default" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save task" }));
+  await waitFor(() => {
+    const call = taskPosts()[0];
+    expect(call).toBeDefined();
+    const body = JSON.parse(String(call?.[1]?.body)) as Record<string, unknown>;
+    expect(body.engine).toBe("deepseek");
+    expect("model" in body).toBe(false);
+    expect("permission_mode" in body).toBe(false);
+  });
+});
+
+it("clears a chosen model and permission mode back to project defaults", async () => {
+  ready();
+  installMockFetch();
+  const { user, dialog } = await openNewTask();
+  await waitFor(() => expect(useModelStore.getState().byEngine.claude?.models.length).toBeGreaterThan(1));
+  const chosen = useModelStore.getState().byEngine.claude!.models[1]!;
+  await pick(user, dialog, "Model", chosen.label);
+  await pick(user, dialog, "Permission mode", "Auto");
+  await pick(user, dialog, "Model", "Project default");
+  await pick(user, dialog, "Permission mode", "Project default");
+  await user.click(within(dialog).getByRole("button", { name: "Save task" }));
+  await waitFor(() => {
+    const body = JSON.parse(String(taskPosts()[0]?.[1]?.body)) as Record<string, unknown>;
+    expect("model" in body).toBe(false);
+    expect("permission_mode" in body).toBe(false);
+  });
+});
+
+it("labels a task's no_approvals permission mode in its facts", () => {
+  ready();
+  installMockFetch();
+  const task = { ...fixtures.scheduledTasks()[0]!, permission_mode: "no_approvals" as const };
+  render(<TaskView task={task} onBack={() => undefined} onChanged={() => undefined} onEdit={() => undefined} />);
+  expect(screen.getByText("No approvals")).toBeVisible();
+});
