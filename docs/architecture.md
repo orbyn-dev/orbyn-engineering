@@ -4522,16 +4522,18 @@ each task before enqueuing it in `BotDrainScheduler`, buffers settled outcomes
 (`Done`, `Failed`, `Stopped`, using the finished run's assistant reply from
 `Store::run_assistant_reply` rather than whole-thread `recovery_handoff`) by
 `(parent_thread_id, batch_run_id)`, and persists active pending batches and
-`consecutive_wakes` counters in SQLite (`settings["crew_channel_wake_state"]`) across
+separate `consecutive_wakes` (settled-batch) and `goal_wakes` (CI-recheck and idle-goal
+follow-up) counters in SQLite (`settings["crew_channel_wake_state"]`) across
 restarts. Once the parent turn completes `Completed` and every bot in that batch
-settles (unless all were manually `Stopped`, the parent was cancelled/failed, or the
-project's consecutive auto-wake ceiling `chief_wake_ceiling` is reached — new profiles pin
-20, and legacy stored profiles keep their old effective `turn_budget` cap once migrated), the
-core enqueues one consolidated `crew_note` wake turn wrapped in
+settles — including a batch whose outcomes are all `Stopped` — and the project's
+consecutive auto-wake ceiling `chief_wake_ceiling` has room (new profiles pin 20, and
+legacy stored profiles keep their old effective `turn_budget` cap once migrated), the core
+enqueues one consolidated `crew_note` wake turn wrapped in
 `<crew-bot-results batch_run_id="…" count="…" trust="data">…</crew-bot-results>`
-(redacted, closing-tag escaped, bounded to 24,000 chars). Team-mode channel parent
+(redacted, closing-tag escaped, bounded to 24,000 chars). A capped batch stays pending
+instead of being removed, so a later reset or flush can deliver it. Team-mode channel parent
 `crew_note` runs are `judged_by_work`, while human turns on the same thread still owe
-a reply and reset `consecutive_wakes` on `admit`, `enqueue`, and `steer`. When a
+a reply and reset both wake counters on `admit`, `enqueue`, and `steer`. When a
 `depth = 0` Task Lead channel bot delegates a bounded `depth = 1` helper
 (`DelegationOrigin::Bot`), the helper's outcome and consolidated `crew_note` wake are
 routed back to that calling Task Lead bot's child thread rather than Chief of Staff.
@@ -4546,9 +4548,11 @@ Clients without this optional field keep their existing behavior.
 
 An active interactive goal can wake the lead earlier when a successful step
 unlocks an unclaimed work step while another bot is still running. The parent
-turn must have completed. The wake consumes the same consecutive wake ceiling and includes
+turn must have completed. The wake consumes the batch wake ceiling and includes
 the settled results once. Outstanding tasks stay registered for their later results.
-Ordinary Team turns still wait for the entire batch.
+Ordinary Team turns still wait for the entire batch. CI-recheck and idle-goal wake
+reminders use the separate goal follow-up counter, so they neither consume nor refund the
+settled-batch allowance; both reset on a human turn.
 
 Human `@mention` and drawer replies (`DelegationOrigin::Human`) never auto-wake the
 parent, and parent `cancel`, `force_stop`, and `ThreadChannelService::stop_all` clear
@@ -4578,9 +4582,9 @@ ledger). Protected human resume and person-retry edges are never compared and cl
 baseline; human messages, steers and resume bump the guidance epoch; clearing wakes
 (`clear_crew_channel_wakes`), stop-all, archive retirement and `close_lead` invalidate the
 parent and helper baselines. A single-bot stop takes effect at settlement (a stop-only batch
-is dropped without a candidate); the channel `on_stop_all` callback clears and persists wake
-state without invalidating, and its current callers invalidate first, so that is a latent
-gap only. The baseline advances only after a successful automatic enqueue; failed enqueues,
+settles and wakes/records like any other batch); the channel `on_stop_all` callback clears
+and persists wake state without invalidating, and its current callers invalidate first, so
+that is a latent gap only. The baseline advances only after a successful automatic enqueue; failed enqueues,
 unreadable or oversized state and protected edges fail open, and after restart the first
 candidate is `baseline_unknown`. Observation does not write wake state, goals, queues, audit,
 thread events or settings, does not start a model call, and does not alter prompts, caps,
@@ -4620,14 +4624,14 @@ read error, race, eviction/restart (`baseline_missing`), missing trigger (`trigg
 protected edge wakes. These checks match the pre-existing guards, except that the gate adds
 live queue/lead/authority revalidation and explicit lease expiry.
 
-The check and skip/next schedule are serialized with the existing `channel_runs` lock: inside
-that lock the gate re-validates the recheck count and task, the wake ceiling and useful work
-(active entries/pending batches) before skipping, and only then releases the lock and advances
-the existing cadence by exactly one count through the same bounded `schedule_goal_ci_recheck`
-timer helper. On a skip: no `reserve_goal_wake`, no `consecutive_wakes` change (no increment,
-reset or refund), no batch pop, the Slice A baseline is **not** advanced (it stays on the last
-actual wake so repeated checks compare the same state), and the existing 3-recheck/120 s/4th-pause
-bound and messages are unchanged. A skipped recheck is recorded as `suppressed` with reason
+The check, skip decision and next schedule are one critical section under the existing
+`channel_runs` lock: inside that single lock the gate re-validates the recheck count and task,
+the wake ceiling and useful work (active entries/pending batches), and on a skip advances the
+existing cadence by exactly one count before releasing the lock and spawning the same bounded
+CI-recheck timer. On a skip: no `reserve_goal_wake`, no `consecutive_wakes` or `goal_wakes`
+change (no increment, reset or refund), no batch pop, the Slice A baseline is **not** advanced
+(it stays on the last actual wake so repeated checks compare the same state), and the existing
+3-recheck/120 s/4th-pause bound and messages are unchanged. A skipped recheck is recorded as `suppressed` with reason
 `redundant_unchanged` in the in-memory observation record and counters
 (`automatic_candidates` increments, `redundant_candidates` increments,
 `suppressed_candidates`/`suppressed_ci_rechecks` increment, per-reason
@@ -4641,24 +4645,30 @@ event unchanged.
 
 When a skip actually happens the service writes one bounded closed-code event
 `crew.wake_suppressed` on the lead thread through the existing thread-event path
-(`note_thread_event`, service-attested in the turn pump; no new table, migration, contract,
-TS or UI): schema 1, edge `ci_recheck`, reason `redundant_unchanged`, the skipped recheck
-count (1 or 2), the next check delay in seconds (60 or 120), `useful_work=true`,
-`authority_recheck=true` and `at`; no IDs, prompts, paths or errors. It is written only after
-the cadence advance succeeds; an audit-write failure is logged and does not undo the scheduled
-liveness path. The event is not yet projected into the session/Activity read model (G/Pass 641;
-no contract change in F1); per-skip inspection is available from the durable thread event and
-the in-memory counters/tracing. Unknown, unreadable, cap, restart, terminal and rollback states
-never write it. Rollback is turning the env/config flag off or reverting F1: no stored policy,
-queue, batch, lease or migration state is involved.
+(`note_thread_event`, service-attested in the turn pump): schema 1, edge `ci_recheck`,
+reason `redundant_unchanged`, the skipped recheck count (1 or 2), the next check delay in
+seconds (60 or 120), `useful_work=true`, `authority_recheck=true` and `at`; no IDs, prompts,
+paths or errors. It is written only after the cadence advance succeeds; an audit-write failure
+is logged and does not undo the scheduled liveness path. The event is projected read-only as
+`ThreadSessionView.wake_suppressed` (bounded to 20, oldest first, closed fields validated), as
+a `Wake suppression record` section in the Session panel details, and as a Timeline row in the
+Explain panel; malformed or open-valued events are ignored, and the projection adds no new table,
+route or counter persistence. Unknown, unreadable, cap,
+restart, terminal and rollback states never write it. Rollback is turning the env/config flag
+off or reverting F1: no stored policy, queue, batch, lease or migration state is involved.
+**F1 stays default OFF.** The recorded live observation audit found no qualifying count-1/2
+CI-recheck encounter and no real skip (the window's promotion bar was not met), so flipping the
+default remains a separate change that needs a future measured observation run, audit review and
+explicit owner approval; the flag-off path and MIGRATION-free rollback stay as before.
 
 **Execution policy.** Channel bot tasks run under the project profile's versioned
 `execution_policy` (`CrewExecutionPolicy`, `EXECUTION_POLICY_VERSION = 1`): new profiles
 created by this build pin explicit `continuous` version 1 (a person may still save explicit
 `finite`), while `CrewExecutionPolicy::default()`, `CrewExecutionMode::default()` and serde
 defaults stay `finite`. `finite` pauses a task at its saved `turn_budget` step window
-(`Stopped · turn budget`; `"continue"` grants a fresh window); `continuous` keeps running past
-the saved window. A missing policy on a legacy stored record reads as finite version 1,
+(`Stopped · turn budget`; choosing Continue in the bot's own conversation grants a fresh
+window, while the main composer always speaks to the parent and never resumes a specialist);
+`continuous` keeps running past the saved window. A missing policy on a legacy stored record reads as finite version 1,
 including an ambiguous saved 20-turn window. A stored policy this build does not understand — an unknown version, a
 future/unknown mode (for example `{"version":2,"mode":"adaptive"}`), or a non-string mode
 (a missing mode defaults to finite) — decodes without error, is kept as stored (the stored
@@ -4673,13 +4683,20 @@ clients therefore never turn existing finite work continuous or silently drop a 
 `ActiveChannelBotRun`, so editing the profile mid-run does not change the active run; the
 next launch uses the current policy. Continuous launches skip the admission window pause and
 the per-step `turn_budget_hit` cancel, but still count `step_count` and mirror context
-usage. `turn_budget` keeps its saved value (0 is still rejected; there is no zero or
+usage. A run that completed at the turn-window boundary still finishes its goal proof and
+writer handoff; the hit flag alone no longer skips goal proof finish or the local handoff.
+`turn_budget` keeps its saved value (0 is still rejected; there is no zero or
 unlimited sentinel), so switching back to finite restores the saved window. Human
 stop/stop-all, verification and goal proof, leases, approvals, goal attempts, the consecutive
 Chief wake ceiling, provider availability and monitoring remain authoritative under
-continuous. Two independent limits that do not gate channel bot launches today are unchanged
-and are not replaced by this policy: the device-local crew-wide `crew_turn_budget` (it sums
-formal `crew_tasks`/`crew_runs` only) and the background crews' per-engine daily budget.
+continuous. The device-local crew-wide `crew_turn_budget` and the background crews' per-engine
+daily budget also gate a new channel bot task's first launch (fail-closed on unreadable budget
+or spend; an existing task's continue/retry keeps its own turns): every channel launch records
+a channel `crew_runs` row (no `crew_tasks` row; `attempts` counts launches) so the same crew
+spend tally includes channel tasks, and a background-run lead thread also checks its daily
+budget for the resolved engine before any worktree is created. The channel task window counter
+(`TrackedTask.turns_used`) and the bounded last-launch turn snapshot persist across daemon
+restarts, so a restarted task keeps its window and paused rows keep their launch policy/turns.
 Rollback: an older build that predates `execution_policy` ignores it and runs finite, and a
 profile write from that build drops the field, so after re-upgrade the record reads finite
 again; keep a build that understands the stored policy if a saved continuous choice must
@@ -4884,9 +4901,10 @@ a queued,
 acquiring or lease-rollback transition clears any in-memory episode and invalidates its pending
 timer so pre-rollback failure evidence cannot pause after work resumes. Background progress/heartbeat
 keeps the worker alive but is not progress; a quiet/stall episode re-arms only on new progress or a
-new failure. The scan reads the newest 5,000 worker events; a pathological very long quiet run with
-more than 5,000 non-progress events can push old evidence out of the tail, which fails open (no
-pause) rather than falsely pausing. Goal attempts pause the goal first (so idle/wake paths cannot
+new failure. The scan reads the newest 5,000 worker events, and open tool calls are
+additionally read from events after the latest run start (falling back to whole-thread history only when no run start exists) so an unmatched start older than
+the tail still exempts a long Continuous run; other older evidence beyond the tail stays
+fail-open (no false pause). Goal attempts pause the goal first (so idle/wake paths cannot
 enqueue a retry) and cancel the one active child run; non-goal channel workers use the existing
 `pause_bot_task`/cancel path, never create or update a goal, and show the paused bot in
 `crew_thread_bots` (without a live run they pause through `pause_bot_task` directly). `run_ended`
