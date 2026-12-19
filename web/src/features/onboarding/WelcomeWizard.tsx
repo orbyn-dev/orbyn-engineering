@@ -10,13 +10,51 @@ import { dropFailedImport, hasHistoryImportTask } from "./historyImport";
 import { AddProjectPalette } from "../workspace";
 import { ACCESS, offeredModes, shownAccess } from "../../product/composer/access";
 import { navigate, routeHref } from "../../product/state/route";
+import { useConnection } from "../../product/state/connection";
 import { NoProjects } from "./NoProjects";
 import { WELCOME_STEPS } from "../../product/state/welcomeSteps";
 import { useUi } from "../../product/state/ui";
-import { useWorkspace } from "../../product/state/workspace";
+import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { ProviderLogo } from "../../product/ui/ProviderLogo";
 import { NativeButton, StatusPill } from "../../ui/native";
 import "./onboarding.css";
+import "./styles/onboardingCard.css";
+import { BotFace, DEFAULT_BOT_FACE_STYLE } from "../crew";
+
+/**
+ * Calm single-card onboarding (#3811, frame ux-onboarding-card): one Chief of Staff identity,
+ * one line of purpose, and two ways forward. Simple mode first; custom setup stays behind Create my own.
+ */
+export function ChiefStartCard({
+  projectName,
+  onStart,
+  onCreate,
+}: {
+  projectName: string | null;
+  onStart(): void;
+  onCreate(): void;
+}) {
+  return (
+    <div className="onboard-wrap">
+      <section className="onboard-card" aria-labelledby="onboard-title">
+        <BotFace
+          role="chief_of_staff"
+          faceStyle={DEFAULT_BOT_FACE_STYLE}
+          size={48}
+          halo
+          state="idle"
+          label="Chief of Staff"
+        />
+        <h1 id="onboard-title" tabIndex={-1} data-page-title>Chief of Staff</h1>
+        <p>{projectName ? `Coordinates tasks, code changes, and checks for ${projectName}.` : "Coordinates tasks, code changes, and checks for your projects."}</p>
+        <div className="controls">
+          <NativeButton variant="primary" size="sm" onClick={onStart}>Start chat</NativeButton>
+          <NativeButton variant="secondary" size="sm" onClick={onCreate}>Create my own</NativeButton>
+        </div>
+      </section>
+    </div>
+  );
+}
 
 /**
  * What a person needs to do before an engine can run, in the order they'd do it. `next`
@@ -438,6 +476,27 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
  */
 export function WelcomeHost({ needsProject }: { needsProject: boolean }) {
   const step = useUi((state) => state.welcomeStep);
+  const projects = useVisibleProjects();
+  const crewPreview = useConnection((state) => state.crewPreview);
+  const startChat = () => {
+    useUi.getState().setPrefs({ welcomeDone: true });
+    useUi.getState().setWelcomeStep(null);
+    const project = projects?.[0];
+    navigate({ name: "new", projectId: project?.id ?? null });
+  };
+  const createOwn = () => {
+    const project = projects?.[0];
+    if (crewPreview && project) {
+      useUi.getState().setPrefs({ welcomeDone: true });
+      useUi.getState().setWelcomeStep(null);
+      navigate({ name: "crew", tab: "setup", repo: project.id });
+      return;
+    }
+    useUi.getState().setWelcomeStep(1);
+  };
+  if (step === 0) {
+    return <ChiefStartCard projectName={projects?.[0]?.name ?? null} onStart={startChat} onCreate={createOwn} />;
+  }
   if (step !== null) return <WelcomeWizard onClose={() => undefined} />;
   return needsProject ? <NoProjects /> : null;
 }
