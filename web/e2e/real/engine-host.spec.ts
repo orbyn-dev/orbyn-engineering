@@ -31,7 +31,7 @@ const needHost = () => {
 
 type Host = { family: string; state: string; host_version?: string; last_crash?: { error_kind: string } | null };
 
-const hostOf = async (service: Service, family = "claude"): Promise<Host | undefined> =>
+const hostOf = async (service: Service, family = "cursor"): Promise<Host | undefined> =>
   (await service.api<Host[]>("GET", "/api/engine-host")).find((row) => row.family === family);
 
 const postTo = (page: Page, path: string) =>
@@ -43,7 +43,7 @@ test("stops and restarts a running engine host against the live service", async 
   const { service } = await startProject({ fakeEngines: true, engineHost: { program: HOST } });
   try {
     // A host starts on a run or on Restart; no screen offers another way to start an idle one.
-    const started = await service.api<Host>("POST", "/api/engine-host/claude/restart", { stop_background: false });
+    const started = await service.api<Host>("POST", "/api/engine-host/cursor/restart", { stop_background: false });
     expect(started.state).toBe("running");
     // The host names its own version; a release bump must not need a test edit.
     expect(started.host_version).toMatch(/^\d+\.\d+\.\d+/);
@@ -52,32 +52,32 @@ test("stops and restarts a running engine host against the live service", async 
     await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
     const providers = page.getByRole("table", { name: "Engine host" });
     await expect(providers).toBeVisible();
-    const claude = providers.getByRole("row").filter({ hasText: "Claude Code" });
+    const claude = providers.getByRole("row").filter({ hasText: "Cursor" });
     await expect(claude.getByText("Running", { exact: true })).toBeVisible();
-    await expect(claude).toContainText("One host for every Claude Code thread");
+    await expect(claude).toContainText("One host for every Cursor thread");
     await expect(claude.getByRole("button", { name: "Try again" })).toHaveCount(0);
 
     // Maintenance › Processes draws the live host, with its two person actions.
     await page.goto(`${service.page}#/settings/maintenance`);
     const processes = page.getByRole("list", { name: "Processes" });
-    const row = processes.getByRole("listitem").filter({ hasText: "Claude Code engine host" });
+    const row = processes.getByRole("listitem").filter({ hasText: "Cursor engine host" });
     await expect(row).toBeVisible({ timeout: 20_000 });
-    await expect(row).toContainText("shared by every Claude Code thread");
+    await expect(row).toContainText("shared by every Cursor thread");
 
     // Restart: one POST, answered with a host it started again.
-    const restarted = postTo(page, "/api/engine-host/claude/restart");
-    await row.getByRole("button", { name: "Restart Claude Code engine host" }).click();
+    const restarted = postTo(page, "/api/engine-host/cursor/restart");
+    await row.getByRole("button", { name: "Restart Cursor engine host" }).click();
     const restartedAnswer = await restarted;
     expect(restartedAnswer.status()).toBe(200);
-    expect(await restartedAnswer.json()).toMatchObject({ family: "claude", state: "running" });
+    expect(await restartedAnswer.json()).toMatchObject({ family: "cursor", state: "running" });
     await expect.poll(async () => (await hostOf(service))?.state).toBe("running");
 
     // Stop asks in the confirm frame first; the answer ends the live process and the row goes.
-    await row.getByRole("button", { name: "Stop Claude Code engine host" }).click();
-    const question = page.getByRole("dialog", { name: "Stop the Claude Code engine host?" });
+    await row.getByRole("button", { name: "Stop Cursor engine host" }).click();
+    const question = page.getByRole("dialog", { name: "Stop the Cursor engine host?" });
     await expect(question).toBeVisible();
     await expect(question).toContainText("It stops now.");
-    const stopped = postTo(page, "/api/engine-host/claude/stop");
+    const stopped = postTo(page, "/api/engine-host/cursor/stop");
     await question.getByRole("button", { name: "Stop", exact: true }).click();
     const stoppedAnswer = await stopped;
     expect(stoppedAnswer.status()).toBe(200);
@@ -88,7 +88,7 @@ test("stops and restarts a running engine host against the live service", async 
     // The Providers group reads the same status: the host is stopped, and not a process.
     await page.goto(`${service.page}#/settings/providers`);
     await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
-    const stoppedRow = page.getByRole("table", { name: "Engine host" }).getByRole("row").filter({ hasText: "Claude Code" });
+    const stoppedRow = page.getByRole("table", { name: "Engine host" }).getByRole("row").filter({ hasText: "Cursor" });
     await expect(stoppedRow.getByText("Stopped", { exact: true })).toBeVisible();
   } finally {
     await service.stop();
@@ -104,7 +104,7 @@ test("tries a host again after it gave up, and a fixed fault starts it", async (
     const { service } = await startProject({ fakeEngines: true, engineHost: { program } });
     try {
       // There is no program, so each start fails; the service tries five times with backoff, then gives up.
-      const first = await service.api<Host>("POST", "/api/engine-host/claude/restart", { stop_background: false });
+      const first = await service.api<Host>("POST", "/api/engine-host/cursor/restart", { stop_background: false });
       expect(first).toMatchObject({ state: "restarting", last_crash: { error_kind: "start_failed" } });
       await expect.poll(async () => (await hostOf(service))?.state, { timeout: 120_000, intervals: [1000] }).toBe("cant_start");
       expect((await hostOf(service))?.last_crash?.error_kind).toBe("start_failed");
@@ -113,15 +113,15 @@ test("tries a host again after it gave up, and a fixed fault starts it", async (
       copyFileSync(HOST, program);
       await page.goto(`${service.page}#/settings/providers`);
       await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
-      const claude = page.getByRole("table", { name: "Engine host" }).getByRole("row").filter({ hasText: "Claude Code" });
+      const claude = page.getByRole("table", { name: "Engine host" }).getByRole("row").filter({ hasText: "Cursor" });
       await expect(claude.getByText("Can’t start", { exact: true })).toBeVisible();
       await expect(claude).toContainText("The engine host is unavailable after repeated failures");
-      const retried = postTo(page, "/api/engine-host/claude/restart");
+      const retried = postTo(page, "/api/engine-host/cursor/restart");
       await claude.getByRole("button", { name: "Try again" }).click();
       const answer = await retried;
       expect(answer.status()).toBe(200);
       const restarted = (await answer.json()) as Host;
-      expect(restarted).toMatchObject({ family: "claude", state: "running" });
+      expect(restarted).toMatchObject({ family: "cursor", state: "running" });
       expect(restarted.host_version).toMatch(/^\d+\.\d+\.\d+/);
       await expect.poll(async () => (await hostOf(service))?.state).toBe("running");
       await expect(claude.getByText("Running", { exact: true })).toBeVisible();
