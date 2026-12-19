@@ -5419,7 +5419,7 @@ were renumbered in order to 134 (`usage_requests`), 135 (`crew_direct_messages`)
 (`crew_checkpoint_requests`). An incompatible
 database created by an unmerged feature build with the old ledger must stay untouched
 until it has a supported migration path. Version 133 requires both the Reality schema
-at 130 and the Counterexamples schema at 132. Migrations 149 (`crew_reality_optional_gates.sql`)
+at 130 and the Counterexamples schema at 132. Migrations 150 (`crew_reality_optional_gates.sql`)
 and 151 (`crew_maintenance_repair_proposals.sql`) add optional gate measurement flags and durable
 bounded repair proposals.
 
