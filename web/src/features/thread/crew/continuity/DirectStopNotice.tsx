@@ -1,7 +1,7 @@
 import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import type { CrewStopCode } from "../../../../generated/CrewStopCode";
 import { formatCount, shortClock } from "../session/sessionFormat";
-import { G4_STOP_COPY, policyView, stopLabelOf } from "../../../crew";
+import { G4_STOP_COPY, STOP_RELOAD_CAVEAT, STOP_RELOAD_LIVE_CAVEAT, policyView, stopLabelOf } from "../../../crew";
 import { useLiveHumanStop } from "./liveStop";
 import type { WorkerRunRead } from "./RunStateCard";
 
@@ -43,9 +43,9 @@ export function DirectStopNotice({
   const caveat = closedHuman
     ? null
     : label.liveHumanStop
-      ? "shown while live; after reload a bare Stopped is not distinguishable without a closed cause"
+      ? STOP_RELOAD_LIVE_CAVEAT
       : label.label === "Stopped"
-        ? "after reload a bare Stopped is not distinguishable without a closed cause"
+        ? STOP_RELOAD_CAVEAT
         : null;
   const humanCopy = label.liveHumanStop || label.label === "Stopped";
   const stopBody = humanCopy

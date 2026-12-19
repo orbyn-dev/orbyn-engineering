@@ -297,6 +297,9 @@ describe("rendered UI jargon regression (#3794)", () => {
       "task_turns_used",
       "not joined in this slice",
       "disjoint; zero counts",
+      "live copy",
+      "closed cause",
+      "bare Stopped",
     ];
     const sw: SessionWorker = {
       bot_id: "build",

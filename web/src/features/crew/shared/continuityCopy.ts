@@ -10,7 +10,9 @@ import type { CrewStopCode } from "../../../generated/CrewStopCode";
 import { routeHref } from "../../../product/state/route";
 
 export const STOP_RELOAD_CAVEAT =
-  "Stopped · Stopped by you is live copy; after reload a bare Stopped is not distinguishable without a closed cause.";
+  "after reload, a generic Stopped label is shown unless a specific stop cause was saved";
+export const STOP_RELOAD_LIVE_CAVEAT =
+  "shown during the live session; after reload, a generic Stopped label is shown unless a specific stop cause was saved";
 export const G4_STOP_COPY =
   "Stop ended the active run; recorded changes, checks and receipts are kept.";
 export const NO_SILENT_RERUN = "No silent re-run.";
@@ -161,7 +163,7 @@ export interface StopLabelView {
   label: string;
   tone: StopTone;
   liveHumanStop: boolean;
-  /** Non-null when the human-stop copy is live-only or a closed cause is missing. */
+  /** Non-null when the human-stop label needs the reload caveat. */
   caveat: string | null;
   code: CrewStopCode | null;
   legacy: boolean;
@@ -193,7 +195,7 @@ const LEGACY_LABELS: ReadonlyMap<string, CrewStopCode> = new Map(
 /**
  * Closed stop_code -> reviewed label. When the code is absent, only an exact legacy label or a reliable
  * in-session human-stop observation is used; free text is never parsed for a human stop. `liveHumanStop`
- * is true only for `stopped_by_you` or a live observation; after reload it carries the caveat.
+ * is true only for `stopped_by_you` or a live observation; the caveat explains the reload fallback.
  */
 export function stopLabelOf(
   code: CrewStopCode | null | undefined,
@@ -207,7 +209,7 @@ export function stopLabelOf(
         label: STOP_CODE_LABELS.stopped_by_you.label,
         tone: "warn",
         liveHumanStop: true,
-        caveat: STOP_RELOAD_CAVEAT,
+        caveat: STOP_RELOAD_LIVE_CAVEAT,
         code,
         legacy: false,
       };
@@ -222,7 +224,7 @@ export function stopLabelOf(
       label: STOP_CODE_LABELS.stopped_by_you.label,
       tone: "warn",
       liveHumanStop: true,
-      caveat: STOP_RELOAD_CAVEAT,
+      caveat: STOP_RELOAD_LIVE_CAVEAT,
       code: null,
       legacy: false,
     };
@@ -400,10 +402,12 @@ export const ACTIVITY_RUN_LEGEND_INTRO =
 export const ACTIVITY_RUN_LEGEND_GOAL =
   "Goal pause reasons show the recorded pause summary when present. A recognized cause also shows its label (Wake ceiling reached, No progress after corrective turn, Invalid plan, Attempt budget exhausted, Stale wait, or Missing wake condition), and a stall pause shows its matching stop label. Other pause reasons show only the recorded summary; no label is invented.";
 export const ACTIVITY_RUN_LEGEND_ENTRIES: readonly { label: string; note: string }[] = [
-  { label: "Stopped · turn budget", note: "Worker paused at the turn limit; goal stays Active; Continue resets the turn counter for an explicit new turn window; no silent re-run." },
-  { label: "Stopped · repeated failure", note: "Worker stopped after repeated failures; goal stays Active unless paused separately; existing changes are kept." },
+  { label: "Stopped · turn budget", note: "Worker paused at the turn limit; the goal stays Active unless paused or stopped separately; Continue resets the turn counter for an explicit new turn window; no silent re-run." },
+  { label: "Stopped · repeated failure", note: "Worker stopped after repeated failures; the goal stays Active unless paused or stopped separately; existing changes are kept." },
   { label: "Stopped · unacknowledged stall", note: "Worker stopped after an unacknowledged stall; no automatic retry or replacement." },
   { label: "Stopped · write outcome unknown", note: "Worker stopped with an unknown write outcome; verify the checkout before retrying; nothing is marked verified." },
   { label: "Stopped · stalled", note: "Worker stopped due to a stall when no more specific cause was recorded." },
+  { label: "Restart interrupted", note: "Worker was interrupted by an app restart and automatic resume is paused; a person must resume it." },
+  { label: "Failed", note: "Worker failed; recorded changes, checks and receipts are kept; no automatic retry or replacement." },
   { label: "Goal paused", note: "Shows the recorded summary when available. Resume goal clears the pause summary and wakes the lead without resetting a task’s turn counter; Stop goal is final." },
 ];
