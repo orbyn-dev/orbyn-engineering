@@ -412,6 +412,148 @@ async fn a_partial_stage_is_never_published_and_stale_stages_are_recovered() {
 }
 
 #[tokio::test]
+async fn a_cached_revision_with_a_stale_digest_is_rebuilt_for_the_pinned_digest() {
+    let dir = TempDir::new();
+    let store = SkillLibraryStore::open(&data(&dir));
+    let root = source(&dir, "source");
+    let first = store
+        .refresh(SkillLibraryRefresh::directory(&root, "rev-rebuild"))
+        .await
+        .unwrap();
+    assert!(first.published);
+    let old = first.tree_digest;
+    std::fs::write(
+        root.join("skills/how/SKILL.md"),
+        "---\nname: how\ndescription: \"Trace behavior\"\n---\n\n# how\n\nUpdated.\n",
+    )
+    .unwrap();
+    let updated = skill_library_digest(&root).unwrap();
+    assert_ne!(old, updated);
+
+    let rebuilt = store
+        .refresh(
+            SkillLibraryRefresh::directory(&root, "rev-rebuild").with_expected_digest(&updated),
+        )
+        .await
+        .unwrap();
+    assert!(rebuilt.published && !rebuilt.reused);
+    assert_eq!(rebuilt.tree_digest, updated);
+    let current = store.current().unwrap();
+    assert_eq!(current.tree_digest, updated);
+    assert_ne!(
+        current.root,
+        cache(&dir).join(REVISIONS_DIR).join("rev-rebuild")
+    );
+    assert!(
+        std::fs::read_to_string(current.root.join("skills/how/SKILL.md"))
+            .unwrap()
+            .contains("Updated.")
+    );
+
+    let reused = store
+        .refresh(
+            SkillLibraryRefresh::directory(&root, "rev-rebuild").with_expected_digest(&updated),
+        )
+        .await
+        .unwrap();
+    assert!(reused.reused && !reused.published);
+    assert_eq!(reused.tree_digest, updated);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_concurrent_pin_waits_for_a_rebuilt_revision() {
+    let dir = TempDir::new();
+    let root = source(&dir, "source");
+    let store = Arc::new(SkillLibraryStore::open(&data(&dir)));
+    let first = store
+        .refresh(SkillLibraryRefresh::directory(&root, "rev-rebuild"))
+        .await
+        .unwrap();
+    let old = first.tree_digest;
+    std::fs::write(
+        root.join("skills/how/SKILL.md"),
+        "---\nname: how\ndescription: \"Trace behavior\"\n---\n\n# how\n\nUpdated.\n",
+    )
+    .unwrap();
+    let updated = skill_library_digest(&root).unwrap();
+    assert_ne!(old, updated);
+
+    let started = Arc::new(std::sync::Barrier::new(2));
+    let release = Arc::new(std::sync::Barrier::new(2));
+    store.hold_replace_for_test(started.clone(), release.clone());
+    let rebuild_store = store.clone();
+    let rebuild_root = root.clone();
+    let refreshed = updated.clone();
+    let refresh = tokio::spawn(async move {
+        rebuild_store
+            .refresh(
+                SkillLibraryRefresh::directory(&rebuild_root, "rev-rebuild")
+                    .with_expected_digest(&refreshed),
+            )
+            .await
+    });
+    tokio::task::spawn_blocking(move || started.wait())
+        .await
+        .unwrap();
+    let pin_store = store.clone();
+    let mut pin = tokio::task::spawn_blocking(move || pin_store.pin_current_generation());
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), &mut pin)
+            .await
+            .is_err(),
+        "pinning waits while the revision is replaced"
+    );
+    tokio::task::spawn_blocking(move || release.wait())
+        .await
+        .unwrap();
+    let generation = pin.await.unwrap();
+    let outcome = refresh.await.unwrap().unwrap();
+    assert_eq!(outcome.tree_digest, updated);
+    assert_eq!(store.current().unwrap().tree_digest, updated);
+    assert_eq!(generation, store.generation());
+    let pinned_root = store.root_for_generation(generation).unwrap();
+    assert!(
+        std::fs::read_to_string(pinned_root.join("skills/how/SKILL.md"))
+            .unwrap()
+            .contains("Updated.")
+    );
+
+    // A generation pinned before the next rebuild keeps its old content at its old
+    // path; the rebuilt revision is published at a fresh path.
+    let next = source(&dir, "source-next");
+    std::fs::write(
+        next.join("skills/how/SKILL.md"),
+        "---\nname: how\ndescription: \"Trace behavior\"\n---\n\n# how\n\nAgain.\n",
+    )
+    .unwrap();
+    let next_digest = skill_library_digest(&next).unwrap();
+    let rebuilt = store
+        .refresh(
+            SkillLibraryRefresh::directory(&next, "rev-rebuild").with_expected_digest(&next_digest),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rebuilt.tree_digest, next_digest);
+    assert_eq!(
+        store.root_for_generation(generation),
+        Some(pinned_root.clone())
+    );
+    assert!(
+        std::fs::read_to_string(pinned_root.join("skills/how/SKILL.md"))
+            .unwrap()
+            .contains("Updated.")
+    );
+    let current = store.current().unwrap();
+    assert_eq!(current.tree_digest, next_digest);
+    assert_ne!(current.root, pinned_root);
+    assert!(
+        std::fs::read_to_string(current.root.join("skills/how/SKILL.md"))
+            .unwrap()
+            .contains("Again.")
+    );
+}
+
+#[tokio::test]
 async fn a_git_revision_is_fetched_by_pinned_commit_and_a_short_revision_is_refused() {
     let dir = TempDir::new();
     let root = source(&dir, "git-source");

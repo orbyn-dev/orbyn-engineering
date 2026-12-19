@@ -12,7 +12,7 @@ use crate::project::workspace::remove_path_no_follow;
 use crate::util::new_id;
 
 use super::fetch::{SkillLibraryFetcher, fetcher_for};
-use super::store_cache::{Staging, prune_unkept, recover, write_current};
+use super::store_cache::{Staging, prune_unkept, publish_rebuilt, recover, write_current};
 use super::types::{
     CURRENT_FILE, CURRENT_TMP_PREFIX, LIBRARY_CACHE_DIR, RECENT_REVISIONS, RETAINED_DIR,
     REVISIONS_DIR, STAGING_PREFIX, SkillLibraryCurrent, SkillLibraryRefresh,
@@ -58,6 +58,8 @@ pub struct SkillLibraryStore {
     publish: tokio::sync::Mutex<()>,
     #[cfg(test)]
     fail_next_refresh: Mutex<Option<String>>,
+    #[cfg(test)]
+    replace_gate: Mutex<Option<(Arc<std::sync::Barrier>, Arc<std::sync::Barrier>)>>,
 }
 
 impl SkillLibraryStore {
@@ -77,6 +79,8 @@ impl SkillLibraryStore {
             publish: tokio::sync::Mutex::new(()),
             #[cfg(test)]
             fail_next_refresh: Mutex::new(None),
+            #[cfg(test)]
+            replace_gate: Mutex::new(None),
         };
         store.prune_published();
         store
@@ -125,24 +129,22 @@ impl SkillLibraryStore {
         state.previous_revisions.get(&generation).cloned()
     }
 
-    fn revision_locked(state: &State, generation: u64) -> Option<String> {
-        if generation == state.generation {
-            return state
-                .current
-                .as_ref()
-                .map(|current| current.revision.clone());
-        }
-        state.previous_revisions.get(&generation).cloned()
-    }
-
     /// Count one active attempt pinned to `generation`, remembering the revision it
     /// resolved so pruning never removes a directory an active pin still reads.
+    #[cfg(test)]
     pub(crate) fn pin_generation(&self, generation: u64) {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let revision = Self::revision_locked(&state, generation);
+        let revision = if generation == state.generation {
+            state
+                .current
+                .as_ref()
+                .map(|current| current.revision.clone())
+        } else {
+            state.previous_revisions.get(&generation).cloned()
+        };
         let entry = state.pinned.entry(generation).or_default();
         entry.count += 1;
         if entry.revision.is_none() {
@@ -186,6 +188,30 @@ impl SkillLibraryStore {
             .fail_next_refresh
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(message.to_owned());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_replace_for_test(
+        &self,
+        started: Arc<std::sync::Barrier>,
+        release: Arc<std::sync::Barrier>,
+    ) {
+        *self
+            .replace_gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((started, release));
+    }
+    #[cfg(test)]
+    pub(super) fn wait_for_replace_test(&self) {
+        let gate = self
+            .replace_gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some((started, release)) = gate {
+            started.wait();
+            release.wait();
+        }
     }
 
     /// Forget the overlay and fall back to the workspace library. Used when a different
@@ -359,13 +385,16 @@ impl SkillLibraryStore {
         } else {
             None
         };
-        if let Some(existing) = existing {
-            if existing.tree_digest != validated.tree_digest {
-                return Err(CoreError::Invalid(format!(
-                    "The skill library revision {revision} is already published with different content."
-                )));
-            }
-        } else {
+        let mut target = target;
+        let rebuilt = existing
+            .as_ref()
+            .is_some_and(|existing| existing.tree_digest != validated.tree_digest);
+        if rebuilt {
+            #[cfg(test)]
+            self.wait_for_replace_test();
+            target = publish_rebuilt(&mut staging, &mut state, &revisions, revision)?;
+            published_now = true;
+        } else if existing.is_none() {
             match std::fs::rename(&staging.path, &target) {
                 Ok(()) => {
                     staging.disarm_locked(&mut state);
@@ -377,9 +406,9 @@ impl SkillLibraryStore {
                     if target.exists() {
                         let (existing, _) = validate_published(&target, revision, None)?;
                         if existing.tree_digest != validated.tree_digest {
-                            return Err(CoreError::Invalid(format!(
-                                "The skill library revision {revision} was published with different content."
-                            )));
+                            target =
+                                publish_rebuilt(&mut staging, &mut state, &revisions, revision)?;
+                            published_now = true;
                         }
                     } else {
                         return Err(CoreError::Invalid(format!(
@@ -422,6 +451,7 @@ impl SkillLibraryStore {
         if let Some(current) = &state.current
             && current.revision == revision
             && current.root == target
+            && current.tree_digest == validated.tree_digest
         {
             return Ok(outcome(
                 revision,
@@ -431,16 +461,30 @@ impl SkillLibraryStore {
                 !published,
             ));
         }
+        let dir = |path: &Path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        };
         let mut recent = state.recent.clone();
-        if let Some(old) = state.current.as_ref() {
-            recent.retain(|entry| entry != &old.revision);
+        if let Some(old) = state.current.as_ref()
+            && let Some(old_dir) = dir(&old.root)
+        {
+            recent.retain(|entry| entry != &old_dir);
             if old.revision != revision {
-                recent.insert(0, old.revision.clone());
+                recent.insert(0, old_dir);
             }
         }
-        recent.retain(|entry| entry != revision);
+        let target_dir = dir(target).unwrap_or_else(|| revision.to_owned());
+        recent.retain(|entry| entry != &target_dir);
         recent.truncate(RECENT_REVISIONS);
-        write_current(&self.cache_dir, revision, &validated.tree_digest, &recent)?;
+        let root = (target_dir != revision).then_some(target_dir.as_str());
+        write_current(
+            &self.cache_dir,
+            revision,
+            &validated.tree_digest,
+            &recent,
+            root,
+        )?;
         let old_generation = state.generation;
         if let Some(old) = state.current.take() {
             state.previous_roots.insert(old_generation, old.root);

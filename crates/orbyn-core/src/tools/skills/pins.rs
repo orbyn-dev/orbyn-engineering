@@ -56,10 +56,10 @@ impl SkillService {
         if let Some(pin) = self.pins.get(run_id) {
             return Ok(pin);
         }
-        let generation = self.revisions.generation();
-        // Reserve the generation before the inventory read, so a concurrent refresh and
-        // prune cannot drop the revision this pin is about to resolve.
-        self.revisions.pin_generation(generation);
+        // Hold readers and pin the current generation atomically before reading the
+        // inventory, so a rebuild cannot swap content between the read and the pin.
+        let _files = self.revisions.read_files();
+        let generation = self.revisions.pin_current_generation();
         let library_root = self
             .library_root_for_generation(generation)
             .inspect_err(|_| self.revisions.unpin_generation(generation))?;
