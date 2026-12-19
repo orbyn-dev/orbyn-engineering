@@ -25,9 +25,6 @@ mod cells;
 pub(super) mod facts;
 mod gates;
 pub(in crate::crew) use orbyn_crew::flow::helpers;
-pub(crate) mod kernel;
-#[cfg(test)]
-mod kernel_tests;
 pub(super) mod map;
 mod messages;
 mod review_controls;

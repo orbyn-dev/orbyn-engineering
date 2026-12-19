@@ -65,7 +65,7 @@
     "crates/orbyn-core/src/crew/escapes/check_proof.rs": 715,
     "crates/orbyn-core/src/crew/escapes/scan.rs": 831,
     "crates/orbyn-core/src/crew/flow/artifacts.rs": 694,
-    "crates/orbyn-core/src/crew/flow/mod.rs": 719,
+    "crates/orbyn-core/src/crew/flow/mod.rs": 716,
     "crates/orbyn-core/src/crew/futures/runtime.rs": 606,
     "crates/orbyn-core/src/crew/review/lanes.rs": 790,
     "crates/orbyn-core/src/crew/session_view/notices.rs": 681,
