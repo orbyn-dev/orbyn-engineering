@@ -509,7 +509,9 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   assign/verify/draft/dispatch (the Person routes and Chief tools exist, the cards show the
   assignment and evidence); and a standalone decision route from a finding (a rule is saved only
   by choosing a fix in an accepted comparison; accept-both records no rule). The trusted Reality
-  producer is Core-only (no Person route for binding, gates or import yet); it currently supports
+  producer exposes Person routes for binding a settled comparison to a run and importing its
+  measured comparison (with an optional person-configured gate profile); gate receipts stay
+  Core-owned and no route can supply a score. It currently supports
   Reality runs with exactly two measured candidates, uses person-configured clean variant
   worktrees rather than Reality-managed workspace leases, and the real four-tree spec is opt-in.
   Making the real four-tree spec part of default CI and the remaining items in issue #3502 are

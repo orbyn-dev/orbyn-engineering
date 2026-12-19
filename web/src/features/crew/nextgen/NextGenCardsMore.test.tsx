@@ -118,6 +118,21 @@ const sampleMaintenance: CrewMaintenanceState = {
       "/api/crew/projects/proj-1/maintenance/watcher",
       { enabled: true },
     );
+    await api.bindRealityComparison("real-1", {
+      comparisonId: "cmp-1",
+      candidateMap: [{ comparisonCandidateId: "a", realityCandidateId: "cand-a" }],
+    });
+    expect(spy).toHaveBeenCalledWith(
+      "POST",
+      "/api/crew/projects/proj-1/reality/real-1/bind",
+      { comparisonId: "cmp-1", candidateMap: [{ comparisonCandidateId: "a", realityCandidateId: "cand-a" }] },
+    );
+    await api.importRealityMeasurements("real-1", { comparisonId: "cmp-1" });
+    expect(spy).toHaveBeenCalledWith(
+      "POST",
+      "/api/crew/projects/proj-1/reality/real-1/import",
+      { comparisonId: "cmp-1" },
+    );
     await api.heartbeatWorkspaceControl("ws-1", { leaseId: "lease-1" });
     expect(spy).toHaveBeenCalledWith(
       "POST",
