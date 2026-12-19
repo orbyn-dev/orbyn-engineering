@@ -9,6 +9,7 @@ mod catalog;
 mod control;
 mod events;
 mod instances;
+mod launch_args;
 mod mcp;
 pub(crate) mod parity;
 mod plan;
@@ -535,6 +536,7 @@ impl ClaudeDriver {
         }
         let config_dir = resolve_config_dir(self.config_dir.as_deref());
         let args = args::run_args_with_resume_at(spec, &mcp_path, config_dir.as_deref(), resume_at);
+        let args = launch_args::prepare(&command, args, spec, cfg!(windows))?;
         let env = self.build_launch_env(
             spec,
             spec.confine.is_none() && parity::chrome::is_chrome_enabled(config_dir.as_deref()),
