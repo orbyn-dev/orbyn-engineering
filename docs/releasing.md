@@ -7,7 +7,6 @@ How a release is built today. Nothing here publishes: a person reviews and promo
 - `.github/workflows/release.yml`, run by hand (`workflow_dispatch`), `release` environment.
 - Separate platform jobs: `package-macos` for macOS aarch64 and x86_64 (`.app` built via Tauri, then per-binary signing, notarization, DMG via `scripts/pack-macos-dmg.sh`, and updater `.tar.gz` + `.sig` from the signed `.app`) and `package-windows` for Windows x86_64 and aarch64 (`nsis`). Both jobs run `scripts/voice/prepare-voice-models.sh` before `scripts/prepare-bundle.mjs` so release installers ship SHA-256 verified offline voice weights.
 - Each job builds the bundle (including updater files when both `ORBYN_UPDATE_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY` secrets are present; see [Updates](#updates)), checks the bundle, packs the CLI, writes checksums and an inventory (`scripts/release-evidence.mjs`), and uploads a 14-day artifact.
-- Each package job first builds the bundled DeepSeek Harness runtime from the pinned upstream source and stages it into the app bundle; the details are under [Bundled DeepSeek runtime](#bundled-deepseek-runtime).
 - Installer contents are not covered by that lockfile inventory. `node scripts/installer-scan.mjs <out-dir> <installer>...` writes `installer-scan.json` with one entry per file: `scanned` (a scanner listed components, and its full BOM is kept beside the report), `incomplete` (the scanner failed or listed nothing), or `skipped` (no scanner was found, so the contents were not inspected). A skipped or incomplete installer makes the summary say `INCOMPLETE` and must not be read as clean. The release job installs syft v1.57.2 (the `anchore/sbom-action` download step, pinned by commit) and scans each updater `.tar.gz` and `-setup.exe`; syft lists nothing inside a `.dmg`, so the macOS app is covered through its `.tar.gz` and a `.dmg` is never scanned directly. Whether syft lists anything inside the NSIS installer is UNVERIFIED until a Windows run; an empty result is recorded as `incomplete`. Locally, set `ORBYN_SBOM_SCANNER` to a syft-compatible program or put `syft` on PATH.
 - `ci.yml` is manual (`workflow_dispatch`). When run it also builds desktop bundles on macOS and Windows
   (`Desktop build`, aggregated as `Unsigned desktop build`; on macOS the app is ad-hoc signed with the
@@ -16,69 +15,6 @@ How a release is built today. Nothing here publishes: a person reviews and promo
   separate lightweight workflows and do not build a desktop bundle.
 - `release.yml` also has `Updater end to end (windows-2022)`, run by hand with the rest of that workflow: it runs `scripts/updater-e2e-windows.mjs`, takes no secret, publishes nothing and is not required. The
   macOS harness has no CI job and stays local. Neither job is part of `ci.yml`, so no pull request waits for one.
-
-## Bundled DeepSeek runtime
-
-The release workflow builds DeepSeek Harness from the pinned upstream source for each
-matrix target and stages it into the app; pull-request CI never builds it, and only runs
-the pin, smoke, SBOM and workflow-guard tests (`scripts/deepseek/*.test.mjs`).
-
-- Runner per target, so the closure carries the target's native packages: `macos-15` for
-  `aarch64-apple-darwin`, `macos-15-intel` for `x86_64-apple-darwin`, `windows-2022` for
-  `x86_64-pc-windows-msvc`, and `windows-11-arm` for `aarch64-pc-windows-msvc`. The Intel
-  macOS and ARM Windows runner labels are GitHub-hosted public previews; those legs and
-  the Windows x64 leg have not run yet with the bundled runtime. Linux has no release job; use
-  `scripts/deepseek/build-runtime.mjs` on a Linux x64 host when one is added.
-- Each package job checks out `deepseek-harness` at the active pin's tag, downloads the
-  pinned Node license, runs `scripts/deepseek/build-runtime.mjs` with Node 26.13.1 and
-  pnpm 11.28.5 (the app build keeps Node 22 for the engine host's single-executable
-  fuse), and runs `scripts/deepseek/release-checks.mjs --label local-verified` on the
-  staged runtime. It then stages the runtime with `prepare-bundle` and
-  `ORBYN_REQUIRE_DEEPSEEK=1`, packs the CLI, and writes release evidence with the same
-  requirement, so a package cannot ship without its runtime or its package list.
-  The external npm graph is pinned by committed per-OS consumer lockfiles
-  (`scripts/deepseek/locks/`, expected hashes in `scripts/deepseek-pin.json` `consumerLocks`);
-  the job installs with pnpm `--frozen-lockfile` and fails fast if a lock is missing or
-  differs from the pin. A pin bump refreshes the macOS and Windows locks with
-  `--update-consumer-lock` in the same reviewed change (see
-  `scripts/deepseek/locks/README.md`); two same-head runs should then produce identical
-  runtime bytes.
-- `runtime-packages.json` in the runtime stage lists every installed package with its
-  license and whether it is part of the pinned local closure. `release-evidence.mjs` turns
-  it into `deepseek-runtime.cdx.json` and merges the same components plus the bundled
-  Node into `sbom.cdx.json`; it also copies the package list, `SOURCE_MANIFEST.json`, the
-  release-checks report and the runtime archive digest beside them. `release-checks.mjs`
-  verifies the list against the pin, the stage manifest and a generated CycloneDX
-  inventory (`runtime-sbom`).
-- Updating the pin updates the Node/pnpm versions in this workflow too: a guard test
-  (`scripts/deepseek/release-workflow.test.mjs`) checks the workflow against
-  `scripts/deepseek-pin.json`, so a drift fails pull-request CI. The shipped pin is still
-  a candidate (`pins.production` is `null`); release checks run without
-  `--require-production` until a production pin is qualified and recorded. Qualification
-  is a separate reviewed change that records `pins.production` (`productionQualified`,
-  `qualifiedAt`), switches `active` to `production` and updates the pin tests and docs;
-  `check-upstream --require-production` and `release-checks --require-production` then
-  enforce it. The remaining release-acceptance items (live authenticated turn, Windows
-  x64/arm64, macOS x64, signed/notarized bundle, clean-machine packaged-app
-  install/update + Repair/update UI, production qualification) are tracked on #3534.
-- **Release-acceptance rehearsal (remote-verified, Linux x64, rc.4):** on a remote Linux
-  x64 host against the real rc.4 stage and the rc.4-pin `orbynd` from this upgrade: offline runtime
-  init and ACP session create/list/resume passed with a stripped `PATH` (no `dsh`,
-  `node`, `npm`, `pnpm` or `git` available to the runtime; the bundled runtime and ACP
-  invoked no external tool, and the service's optional git-backed workspace/library
-  provisioning failed harmlessly when git was absent); a conflicting `dsh` on `PATH` and
-  a stored `program` override for a DeepSeek instance were ignored while
-  `PUT /api/engines/{id}/executable` was refused `409 bundled_runtime`; and an altered
-  (`NOTICE.md`) or missing (`node/LICENSE`) runtime file reported `runtime_installed`
-  failed with `repair`/`recheck`, other providers stayed listed and responsive,
-  `installs` was empty and `POST install` answered `422 update_unavailable`, with no
-  external runtime or installer invoked. A swap-and-rollback run on the same host upgraded
-  one data folder from rc.3 to rc.4: rc.4 readiness/state (`active: rc.4`, `previous: rc.3`,
-  profile backup), pre-existing session files unchanged, both sessions listed/resumed
-  under rc.4, post-upgrade overlay preserved, and rollback restored rc.3, the overlay and
-  both sessions. Still unverified: a live authenticated turn,
-  Windows, macOS x64, a signed/notarized bundle, clean-machine packaged-app
-  install/update, and production-pin qualification.
 
 ## What is signed
 
