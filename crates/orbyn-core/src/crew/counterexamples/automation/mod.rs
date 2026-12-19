@@ -357,4 +357,204 @@ impl Core {
         }
         Ok(())
     }
+
+    /// Dispatches the next bounded repair cycle to the same owner after a failed check, before
+    /// the attempt limit escalates the finding.
+    pub(super) async fn counterexample_redispatch_owner(
+        self: &Arc<Self>,
+        project: &str,
+        finding_id: &str,
+        previous_task_id: Option<String>,
+        previous_verifier_task_id: Option<String>,
+    ) -> Result<()> {
+        self.counterexample_access(project)?;
+        let _guard = self.crew.counterexamples.lock_repair_dispatch().await;
+        let current = self.store.counterexample_finding(project, finding_id)?;
+        if current.state != FindingState::Assigned {
+            return Ok(());
+        }
+        let Some(assignment) = current.assignment.as_ref() else {
+            return Ok(());
+        };
+        if assignment.task_id.is_some() || assignment.verification_started {
+            return Ok(());
+        }
+        let Some(verifier_id) = assignment.verifier_bot_id.clone() else {
+            self.counterexample_escalate_unlinked_redispatch(
+                project,
+                finding_id,
+                None,
+                previous_task_id,
+                previous_verifier_task_id,
+            )
+            .await?;
+            return Ok(());
+        };
+        let owner_id = assignment.owner_bot_id.clone();
+        let Some(thread_id) = current.thread_id.clone() else {
+            self.counterexample_escalate_unlinked_redispatch(
+                project,
+                finding_id,
+                None,
+                previous_task_id,
+                previous_verifier_task_id,
+            )
+            .await?;
+            return Ok(());
+        };
+        let thread = self.store.thread(&thread_id)?;
+        if thread.project_id != project {
+            self.counterexample_escalate_unlinked_redispatch(
+                project,
+                finding_id,
+                None,
+                previous_task_id,
+                previous_verifier_task_id,
+            )
+            .await?;
+            return Ok(());
+        }
+        let (owner, verifier) = match self
+            .counterexample_repair_bots(project, &owner_id, &verifier_id)
+            .await
+        {
+            Ok(pair) => pair,
+            Err(error) => {
+                self.counterexample_escalate_unlinked_redispatch(
+                    project,
+                    finding_id,
+                    None,
+                    previous_task_id,
+                    previous_verifier_task_id,
+                )
+                .await?;
+                return Err(CoreError::Invalid(error.message));
+            }
+        };
+        let task_id = format!("task-{}", new_id());
+        let linked = match self.store.counterexample_transition_finding(
+            project,
+            finding_id,
+            "auto-redispatch",
+            |row| {
+                if row.state != FindingState::Assigned {
+                    return Ok(());
+                }
+                let Some(assignment) = row.assignment.as_mut() else {
+                    return Ok(());
+                };
+                if assignment.task_id.is_some() || assignment.verification_started {
+                    return Ok(());
+                }
+                assignment.task_id = Some(task_id.clone());
+                assignment.verifier_task_id = None;
+                assignment.verification_started = false;
+                Ok(())
+            },
+        ) {
+            Ok(linked) => linked,
+            Err(error) => {
+                self.counterexample_escalate_unlinked_redispatch(
+                    project,
+                    finding_id,
+                    Some(&task_id),
+                    previous_task_id,
+                    previous_verifier_task_id,
+                )
+                .await?;
+                return Err(error);
+            }
+        };
+        if linked.state != FindingState::Assigned
+            || linked
+                .assignment
+                .as_ref()
+                .and_then(|assignment| assignment.task_id.as_deref())
+                != Some(task_id.as_str())
+        {
+            return Ok(());
+        }
+        let prompt = repair_prompt(&current, &owner, &verifier.id);
+        let binding = auto_binding(&thread, format!("counterexample-repair-{}", new_id()));
+        let dispatched = self
+            .crew_delegate_tool_with_options(
+                &binding,
+                &json!({ "bot": owner.id.clone(), "prompt": prompt }),
+                CrewDelegateOptions {
+                    task_id: Some(task_id.clone()),
+                    background: true,
+                },
+            )
+            .await;
+        let dispatched = match dispatched {
+            Ok(dispatched) => dispatched,
+            Err(error) => {
+                self.counterexample_escalate_unlinked_redispatch(
+                    project,
+                    finding_id,
+                    Some(&task_id),
+                    previous_task_id,
+                    previous_verifier_task_id,
+                )
+                .await?;
+                return Err(CoreError::Invalid(error.message));
+            }
+        };
+        if task_id_of(&dispatched)? != task_id {
+            self.counterexample_escalate_unlinked_redispatch(
+                project,
+                finding_id,
+                Some(&task_id),
+                previous_task_id,
+                previous_verifier_task_id,
+            )
+            .await?;
+            return Err(CoreError::Internal(
+                "the queued repair task id did not match the recorded task".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn counterexample_escalate_unlinked_redispatch(
+        self: &Arc<Self>,
+        project: &str,
+        finding_id: &str,
+        attempted_task_id: Option<&str>,
+        previous_task_id: Option<String>,
+        previous_verifier_task_id: Option<String>,
+    ) -> Result<()> {
+        let updated = self.store.counterexample_transition_finding(
+            project,
+            finding_id,
+            "auto-redispatch-failed",
+            |row| {
+                if row.state != FindingState::Assigned {
+                    return Ok(());
+                }
+                let Some(assignment) = row.assignment.as_mut() else {
+                    return Ok(());
+                };
+                if attempted_task_id.is_some_and(|attempted| {
+                    assignment
+                        .task_id
+                        .as_deref()
+                        .is_some_and(|linked| linked != attempted)
+                }) {
+                    return Ok(());
+                }
+                assignment.task_id = previous_task_id
+                    .clone()
+                    .or_else(|| attempted_task_id.map(str::to_owned));
+                assignment.verifier_task_id = previous_verifier_task_id.clone();
+                assignment.verification_started = false;
+                row.state = FindingState::Escalated;
+                Ok(())
+            },
+        )?;
+        if updated.state == FindingState::Escalated {
+            self.escalate_counterexample_finding(&updated);
+        }
+        Ok(())
+    }
 }

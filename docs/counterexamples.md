@@ -197,8 +197,12 @@ seeded into a user's app.
 - A repeatable finding in a Ready project automatically selects one repair owner (a Builder writer
   first, otherwise an enabled specialist) and a different independent verifier (a Reviewer first,
   otherwise another enabled specialist), then dispatches the owner through the ordinary Crew
-  delegation path and records the task on the assignment. If no Ready roster with two distinct
-  enabled specialists or a Chief thread exists, the finding stays open for a Person to assign.
+  delegation path and records the task on the assignment. Calibration and P6 hand-authored
+  test-scaffolding findings never enter the automatic loop; they stay open for a Person. A queue
+  failure rolls a recorded link back to Open. If a redispatch after a failed check cannot be
+  queued, the finding escalates with its previous task link and a Needs-you row rather than
+  staying assigned without a task. If no Ready roster with two distinct enabled specialists or a
+  Chief thread exists, the finding stays open for a Person to assign.
 - When the owner task settles, the core dispatches the verifier bot as its own task. When that
   verifier task settles, the core replays the unchanged scenario version and one deterministic
   unseen timing variation (the same steps with the opposite cache state and fresh reply holds, not
@@ -212,10 +216,16 @@ seeded into a user's app.
   or mismatched runner or a verification error spends no attempt and invents no verdict; the
   verifier task and claim are cleared and the finding escalates with its Needs-you row so a person
   decides instead of leaving it stuck in Verifying.
-- A failed verification increments attempts; at the limit the finding escalates to the person
-  instead of looping. A passed verification marks it verified. The Person `verify` route accepts
-  an optional `variationRunId` and validates it as a second passing run of the same scenario
-  version finished after the assignment.
+- A failed verification increments attempts; below `MAX_FAILED_REPAIRS` (2) the same owner gets one
+  new bounded repair task automatically, and at the limit the finding escalates to the person with
+  no further automatic dispatch. A passed verification marks it verified. The Person `verify`
+  route accepts an optional `variationRunId` and validates it as a second passing run of the same
+  scenario version finished after the assignment.
+- An escalated finding whose repair was a channel-delegated task (not a formal Crew task row)
+  appears in the Needs you inbox as a non-dismissible `task_needs_person` decision row carrying the
+  finding's title, reason, project and Chief thread; re-assigning or dismissing the finding clears
+  it. A linked Crew task still moves to `needs_person` by its own rule. The Chief-thread escalation
+  note is still written.
 - Only a person can dismiss a finding or retire a scenario. Dismissal creates no policy.
 - Evidence is redacted by default; raw captures are not retained unless explicitly kept.
   Invalidating findings when a linked decision or source is deleted (and marking them
@@ -274,13 +284,14 @@ pair is relevant, no comparison is created.
   core requires a frozen non-reserved revision for each candidate, matches the observed commit
   against the base or candidate revision, requires all four observed commits and tree digests to
   be distinct, requires the tree unchanged across repeats and records it per version. A
-  duplicate, missing, dirty, mismatched or shifting tree is inconclusive. The single-tree
-  calibration fixture cannot attest four trees: a variant runner does not advertise it, refuses a
-  variant request for it, and a comparison on it is refused before execution. Without a valid
-  variant map the runner reports `supportsVariants: false` and refuses comparisons; unit tests
-  exercise the same contract with a controlled variant double. The real four-tree spec is opt-in
-  (`ORBYN_COUNTEREXAMPLES_VARIANTS`) and demonstrates frontend variants over one shared backend
-  in the shipped demo, or distinct backend binaries when the map names them per slot.
+  duplicate, missing, dirty, mismatched or shifting tree is inconclusive. The static calibration
+  and P6 hand-authored fixtures cannot attest four trees: a variant runner does not advertise
+  them, refuses a variant request for them, and a comparison on them is refused before execution.
+  Without a valid variant map the runner reports `supportsVariants: false` and refuses
+  comparisons; unit tests exercise the same contract with a controlled variant double. The real
+  four-tree spec is opt-in (`ORBYN_COUNTEREXAMPLES_VARIANTS`) and demonstrates frontend variants
+  over one shared backend in the shipped demo, or distinct backend binaries when the map names
+  them per slot.
 - **Schedules and evidence.** The compared schedule is the scenario's `reversed replies`
   schedule by default (the known mismatch schedule) or an explicit `scheduleId`; a runner that
   offers only one generated schedule falls back to that schedule (recorded on the comparison). Every variant
@@ -433,15 +444,18 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   routes remain authoritative. A second owner cannot be assigned while a dispatched task is
   linked. A calibration-scenario finding is refused by `crew_counterexample_dispatch`.
 - **Escalation.** After two failed verifications the finding becomes `escalated` and stops
-  dispatching; a third verification is refused. If `assignment.taskId` names a Crew task row,
-  the core calls `crew_needs_person` on it, so the existing Needs you inbox lists the repair as
-  `task_needs_person` (not dismissible; re-assigning or dismissing the finding stops the linked
-  task, while a comparison decision does not touch it). A
-  channel-delegated bot task is not a Crew task row: for it, or when no task is linked, the core
-  wakes the finding's Chief thread with a bounded `<crew-counterexample-escalated trust="data">`
-  note and relies on the escalated card. Nothing is re-dispatched automatically; a person
-  re-assigns (which resets attempts, clears the old task link and stops the linked task) or
-  dismisses.
+  dispatching; a third verification is refused. Automatic repair dispatch, independent
+  verifier-bot dispatch and unseen-variation verification are built into Core (see Findings and
+  repair); the Chief dispatch tool still works for a Person-assigned owner. If `assignment.taskId`
+  names a Crew task row, the core calls `crew_needs_person` on it, so the existing Needs you inbox
+  lists the repair as `task_needs_person` (not dismissible; re-assigning or dismissing the finding
+  stops the linked task, while a comparison decision does not touch it). A channel-delegated bot
+  task is not a Crew task row: the escalated finding appears in the Needs you inbox as a
+  non-dismissible `task_needs_person` decision row with the finding's title, reason, project and
+  Chief thread, and the core also wakes the finding's Chief thread with a bounded
+  `<crew-counterexample-escalated trust="data">` note. At the limit nothing is re-dispatched
+  automatically; a person re-assigns (which resets attempts, clears the old task link and stops
+  the linked task) or dismisses.
 
 ## Scope and limits
 
@@ -488,20 +502,17 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
 - Counterexamples never authorizes a merge, never expands permissions, never executes scenario or
   repository prose and never promotes an inferred preference into binding policy.
 - An unavailable runner reports blocked; it is never replaced by a local build or a simulated pass.
-- **Not wired yet.** Post-decision re-evaluation of the losing fix; a tool that dispatches the independent verifier
-  bot, runs the unseen variation, or records its verdict (the Person `verify` route is the only
-  verdict path); an Inbox needs-you row for a channel-delegated repair task (it is not a Crew task
-  row, so its escalation is the escalated finding card plus the Chief thread note); automatic owner
-  dispatch on finding creation or on the second failed verification; an Issues fixture in the
-  browser runner; mutation-only evidence labelling; and UI for assign/verify/draft/dispatch.
-  The trusted Reality producer is Core-only (no Person route for binding, gates or import yet);
-  it currently supports Reality runs with exactly two measured candidates, uses person-configured
-  clean variant worktrees rather than Reality-managed workspace leases, and the real four-tree
-  spec is opt-in. Backend-changing variant candidates with distinct service binaries, making the
-  real four-tree spec part of default CI, and the remaining items in issue #3502 are follow-ups. A standalone decision route from a finding does not exist: a rule is saved only by
-  choosing a fix in an accepted comparison, and accept-both records no rule. The composer lists
-  scenarios, comparisons, runs and findings and lets a person accept a draft and start or cancel
-  a comparison; a comparison without a bound thread is shown in the composer list but not as a
-  thread card. The calibration fixture remains selectable through the Person scenario route for
-  demos and tests; it cannot be drafted by the Chief, dispatched or compared across variants and
-  is labelled as test scaffolding here and in the runner capability list.
+- **Not wired yet.** Post-decision re-evaluation of the losing fix; UI controls for direct
+  assign/verify/draft/dispatch (the Person routes and Chief tools exist, the cards show the
+  assignment and evidence); and a standalone decision route from a finding (a rule is saved only
+  by choosing a fix in an accepted comparison; accept-both records no rule). The trusted Reality
+  producer is Core-only (no Person route for binding, gates or import yet); it currently supports
+  Reality runs with exactly two measured candidates, uses person-configured clean variant
+  worktrees rather than Reality-managed workspace leases, and the real four-tree spec is opt-in.
+  Making the real four-tree spec part of default CI and the remaining items in issue #3502 are
+  follow-ups. The composer lists scenarios, comparisons, runs and findings and lets a person
+  accept a draft and start or cancel a comparison; a comparison without a bound thread is shown
+  in the composer list but not as a thread card. The calibration fixture remains selectable
+  through the Person scenario route for demos and tests; it cannot be drafted by the Chief,
+  dispatched or compared across variants and is labelled as test scaffolding here and in the
+  runner capability list.

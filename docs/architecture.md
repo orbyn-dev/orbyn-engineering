@@ -5311,17 +5311,26 @@ independent verifier are required, verification needs a passing run finished aft
 assignment, and a failed-verification attempt limit escalates to the person. A repeatable finding
 in a Ready project automatically selects one repair owner (a Builder writer first) and a different
 independent verifier (a Reviewer first), dispatches the owner through Crew delegation and records
-the task on the assignment. When the owner task settles, the core dispatches the verifier bot;
+the task on the assignment; calibration and P6 test-scaffolding findings stay open for a Person.
+A queue failure restores the finding to Open, and a failed redispatch after clearing a task link
+escalates with the previous link and a Needs-you row instead of leaving an assigned finding without
+a task. When the owner task settles, the core dispatches the verifier bot;
 when the verifier task settles, it replays the unchanged scenario version and one deterministic
 unseen timing variation from fresh state, persists both runs and records the verdict with the
 acting verifier bot and both run ids. Passing both verifies the finding; a failure increments the
-attempt counter. The two verification observations set the run confidence together: Repeatable
-when they agree and Unstable when they disagree, never Repeatable from one observation. A failed
-fresh observation that is inconclusive, has no usable runner or fails to run spends no attempt and
-records no verdict; it clears the verifier task and claim and escalates the finding with a Needs-you
-row rather than leaving it in Verifying. The verification claim and verifier task
+attempt counter, redispatches the same owner once more below the limit, and at `MAX_FAILED_REPAIRS`
+(2) escalates with no further automatic work. The two verification observations set the run
+confidence together: Repeatable when they agree and Unstable when they disagree, never Repeatable
+from one observation. A failed fresh observation that is inconclusive, has no usable runner or
+fails to run spends no attempt and records no verdict; it clears the verifier task and claim and
+escalates the finding with a Needs-you row rather than leaving it in Verifying. The verification
+claim and verifier task
 id on the assignment are written atomically, so a repeated task-settled signal cannot start a
-second check. Evidence is redacted
+second check. An escalated finding whose repair was a channel-delegated task (not a Crew task row)
+appears in the Needs you inbox as a `task_needs_person` decision row (non-dismissible, with the
+finding's title, reason and Chief thread); re-assigning or dismissing the finding clears it. A
+linked Crew task still moves to `needs_person`, and the escalation note still wakes the Chief
+thread when no inbox task row applies. Evidence is redacted
 by default and the scenario retired or revised mid-run makes that run stale. A repeatable
 failure records the redacted observed frames of its first failing fresh repeat for the inline
 replay; a pass records none. In a Chief thread the finding is a persisted
@@ -5427,12 +5436,13 @@ never accepted, run or policy) and `crew_counterexample_dispatch` to route the P
 repair owner through
 `crew_delegate` as exactly one task, recording the task id on the finding assignment. Assign,
 verify, dismiss and accept stay Person routes; the dispatch tool never assigns or decides and
-refuses a calibration-scenario finding. A second
-failed verification escalates the finding, moves a linked Crew repair task to `needs_person` so
-the needs-you inbox lists it, and otherwise wakes the finding's Chief thread; nothing is
-re-dispatched automatically. A linked repair-task stop commits in the same transaction as the
-finding transition. The independent verifier bot and an inbox row for channel-delegated
-repair tasks are not wired yet.
+refuses a calibration-scenario finding. Automatic repair dispatch, independent verifier-bot
+dispatch with an unseen timing variation, and the Needs you row for channel-delegated repair
+tasks are wired in Core; the Person verify route also accepts an optional validated
+`variationRunId`. A second failed verification escalates the finding, moves a linked Crew repair
+task to `needs_person` so the needs-you inbox lists it, and otherwise wakes the finding's Chief
+thread; nothing loops past the limit. A linked repair-task stop commits in the same transaction as
+the finding transition.
 
 Successful MCP `skill_load` calls record a `verified_mcp` entry with the delivered bytes' SHA-256 for a full response, or `partial_mcp` when the response was capped (migration 136 widened the state check by a safe table rebuild preserving old rows), in `crew_run_skill_ledger`, surfaced in the guidance inventory (`dna.rs`) and `Core::run_skill_reads` instead of hardcoding `"unknown"`. A partial read never shows a full verified-read badge; the run's `skill.loaded` event carries the delivered/original digests, bytes and truncation flag. See **Context injection evidence** above for worker context.
 
