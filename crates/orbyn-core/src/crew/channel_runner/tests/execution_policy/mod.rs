@@ -471,7 +471,10 @@ async fn new_project_defaults_continuous_while_explicit_finite_stays_finite() {
         .crew_save_project_profile(&project_id, omitted)
         .await
         .unwrap();
-    assert_eq!(saved.execution_policy, Some(CrewExecutionPolicy::continuous()));
+    assert_eq!(
+        saved.execution_policy,
+        Some(CrewExecutionPolicy::continuous())
+    );
 
     // An explicit finite choice stays finite.
     let mut finite = test_profile(&project_id, usage_bot());

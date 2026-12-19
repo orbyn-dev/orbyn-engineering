@@ -72,7 +72,10 @@ fn chief_wake_ceiling_is_independent_and_legacy_profiles_resolve_from_the_old_ef
 fn execution_policy_is_versioned_and_legacy_or_unknown_records_read_as_finite() {
     // Type/serde defaults stay finite for legacy records, omitted modes and unknown-mode
     // fallbacks; only new profiles pin continuous version 1.
-    assert_eq!(CrewExecutionPolicy::default().mode, CrewExecutionMode::Finite);
+    assert_eq!(
+        CrewExecutionPolicy::default().mode,
+        CrewExecutionMode::Finite
+    );
     assert_eq!(CrewExecutionMode::default(), CrewExecutionMode::Finite);
     assert_eq!(
         CrewExecutionPolicy::default(),
@@ -81,8 +84,14 @@ fn execution_policy_is_versioned_and_legacy_or_unknown_records_read_as_finite() 
             mode: CrewExecutionMode::Finite,
         }
     );
-    assert_eq!(CrewExecutionPolicy::continuous().mode, CrewExecutionMode::Continuous);
-    assert_eq!(CrewExecutionPolicy::continuous().version, EXECUTION_POLICY_VERSION);
+    assert_eq!(
+        CrewExecutionPolicy::continuous().mode,
+        CrewExecutionMode::Continuous
+    );
+    assert_eq!(
+        CrewExecutionPolicy::continuous().version,
+        EXECUTION_POLICY_VERSION
+    );
 
     // New/unconfigured profiles pin explicit continuous version 1.
     let unconfigured = ProjectCrewProfile::unconfigured("proj-1");
