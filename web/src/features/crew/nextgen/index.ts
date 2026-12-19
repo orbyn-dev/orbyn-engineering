@@ -26,6 +26,7 @@ export {
   teardownWorkspace,
   validatePathSegment,
 } from "./api";
+export { AlwaysOnCard, type AlwaysOnCardProps } from "./AlwaysOnCard";
 export { ContinuityCard, type ContinuityCardProps } from "./ContinuityCard";
 export { FeatureHealthCard, type FeatureHealthCardProps } from "./FeatureHealthCard";
 export { RealityCompareCard, type RealityCompareCardProps } from "./RealityCompareCard";

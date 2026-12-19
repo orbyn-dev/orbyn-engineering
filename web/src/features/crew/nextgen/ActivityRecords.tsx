@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { getCrewSettings, getProjectCrewProfile } from "../home/crewChannelApi";
 import type { CrewFallbackPolicy } from "../../../generated/CrewFallbackPolicy";
 import type { CrewContinuityState } from "../../../generated/CrewContinuityState";
+import { AlwaysOnCard } from "./AlwaysOnCard";
 import { crewNextGenApi } from "./api";
 import { ContinuityCard } from "./ContinuityCard";
 import { FeatureHealthCard } from "./FeatureHealthCard";
@@ -31,6 +32,7 @@ export function RecordSection<T extends { projectId: string }>({
     void load(projectId, controller.signal).then((value) => {
       if (controller.signal.aborted) return;
       if (value.projectId !== projectId) throw new Error("Wrong project");
+      setError(false);
       setData(value);
     }).catch(() => {
       if (!controller.signal.aborted) setError(true);
@@ -97,6 +99,7 @@ async function loadContinuity(projectId: string, signal: AbortSignal): Promise<C
   return { ...state, botIds };
 }
 const workspaces = (id: string, signal: AbortSignal) => crewNextGenApi(id).getWorkspaces(signal);
+const alwaysOn = (id: string, signal: AbortSignal) => crewNextGenApi(id).getAlwaysOn(signal);
 const reality = (id: string, signal: AbortSignal) => crewNextGenApi(id).getReality(signal);
 const maintenance = (id: string, signal: AbortSignal) => crewNextGenApi(id).getMaintenance(signal);
 
@@ -124,6 +127,10 @@ export function ActivityRecords({ projectId }: { projectId: string }): JSX.Eleme
       <RecordSection title="Workspace access" projectId={projectId} load={workspaces}>
         {(state, write, busy) => <WorkspacesRecord projectId={projectId} state={state}
           write={write} busy={busy} takeover={takeover} />}
+      </RecordSection>
+      <RecordSection title="Always-On" projectId={projectId} load={alwaysOn}>
+        {(state, write, busy) => <AlwaysOnCard state={state} disabled={busy}
+          onDismissObservation={(obs) => write(() => api.dismissObservation(obs.id))} />}
       </RecordSection>
       <RecordSection title="Compare evidence" projectId={projectId} load={reality}>
         {(data, write, busy) => data.runs.length ? data.runs.map((run) => (

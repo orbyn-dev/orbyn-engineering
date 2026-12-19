@@ -42,7 +42,7 @@ describe("Activity records across polling", () => {
     render(<CrewActivityTab project={project} bgRead={null} />);
     const initial = await screen.findByRole("region", { name: "Crew records" });
     const rows = initial.querySelectorAll("details").length;
-    expect(rows).toBe(4);
+    expect(rows).toBe(5);
     expect(screen.getAllByRole("region", { name: "Crew records" })).toHaveLength(1);
 
     // Each workspace refresh re-renders Activity; those repeated polls must not duplicate the record list.

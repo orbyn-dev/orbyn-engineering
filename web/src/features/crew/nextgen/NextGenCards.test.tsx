@@ -3,12 +3,14 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../api/client";
+import type { AlwaysOnState } from "../../../generated/AlwaysOnState";
 import type { CrewContinuityState } from "../../../generated/CrewContinuityState";
 import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
 import type { CrewRealityRun } from "../../../generated/CrewRealityRun";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewWorkspacesState } from "../../../generated/CrewWorkspacesState";
 import {
+  AlwaysOnCard,
   ContinuityCard,
   FeatureHealthCard,
   ProjectReturnBriefing,
@@ -149,6 +151,23 @@ const sampleMaintenance: CrewMaintenanceState = {
       id: "feat-4", projectId: "p1", featureKey: "login-redirect", title: "Login redirect next param",
       healthState: "restored", boundDecisionIds: ["dec-4"], boundCheckIds: ["chk-7"],
       boundPaths: ["auth/redirect.ts"], boundDesignFrames: [], repairAttemptsForRev: 1, watcherEnabled: true, createdAt: TS, updatedAt: TS,
+    },
+  ],
+};
+
+const sampleAlwaysOn: AlwaysOnState = {
+  projectId: "p1",
+  observations: [
+    {
+      id: "obs-1", projectId: "p1", kind: "ci_failure", sourceKey: "github:ci",
+      revision: "abc1234", dedupKey: "ci:main", summary: "Unit test failed",
+      affectedDecisionIds: ["dec-1"], status: "open", firstSeenAt: TS, lastSeenAt: TS,
+    },
+  ],
+  runnerLeases: [
+    {
+      projectId: "p1", jobKey: "step-watch", ownerHost: "laptop-mac",
+      acquiredAt: TS, expiresAt: "2026-12-14T07:00:00Z", stuckDeadlineAt: "2026-12-14T07:30:00Z",
     },
   ],
 };
@@ -508,6 +527,62 @@ it("keeps takeover heartbeats across collapse and releases on unmount", async ()
   view.unmount();
   await waitFor(() => expect(request).toHaveBeenCalledWith("DELETE", "/api/crew/projects/p1/workspaces/ws-1/takeover", { leaseId: "lease-1" }));
 });
+it("renders Always-On observations and runner leases and dismisses observations", async () => {
+  const user = userEvent.setup();
+  const onDismiss = vi.fn();
+  render(<AlwaysOnCard state={sampleAlwaysOn} onDismissObservation={onDismiss} />);
+  expect(screen.getByText("CI failure")).toBeVisible();
+  expect(screen.getByText("Unit test failed")).toBeVisible();
+  expect(screen.getByText("step-watch")).toBeVisible();
+  expect(screen.getByText("laptop-mac")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(onDismiss).toHaveBeenCalledWith(sampleAlwaysOn.observations[0]);
+});
+
+it("loads Always-On through ActivityRecords and dismisses with the person route", async () => {
+  const user = userEvent.setup();
+  const request = vi.spyOn(client, "request").mockImplementation(async (method, path) => {
+    if (method === "GET" && path === "/api/crew/projects/p1/always-on") return sampleAlwaysOn;
+    if (method === "POST" && path === "/api/crew/projects/p1/always-on/observations/obs-1/dismiss") {
+      return { ...sampleAlwaysOn.observations[0], status: "dismissed" };
+    }
+    throw new Error(`unexpected ${method} ${path}`);
+  });
+  render(<ActivityRecords projectId="p1" />);
+  await user.click(screen.getByText("Always-On"));
+  await screen.findByText("Unit test failed");
+  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(request).toHaveBeenCalledWith(
+    "POST",
+    "/api/crew/projects/p1/always-on/observations/obs-1/dismiss",
+  ));
+});
+
+it("clears a failed write after the project record reload succeeds", async () => {
+  const user = userEvent.setup();
+  let gets = 0;
+  let resolveReload: (value: CrewMaintenanceState) => void = () => {};
+  const reload = new Promise<CrewMaintenanceState>((resolve) => { resolveReload = resolve; });
+  vi.spyOn(client, "request").mockImplementation(async (method, path) => {
+    if (method === "GET" && path === "/api/crew/projects/p1/maintenance") {
+      gets += 1;
+      return gets === 1 ? sampleMaintenance : reload;
+    }
+    if (method === "POST" && path.includes("/maintenance/features/feat-1/watcher")) {
+      throw new Error("write failed");
+    }
+    return {} as never;
+  });
+  render(<ActivityRecords projectId="p1" />);
+  await user.click(screen.getByText("Feature health"));
+  await screen.findByText("Workspace theme persistence");
+  await user.click(screen.getAllByRole("button", { name: "Pause watcher" })[0]!);
+  expect(await screen.findByRole("alert")).toBeVisible();
+  await act(async () => { resolveReload(sampleMaintenance); });
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(await screen.findByText("Workspace theme persistence")).toBeVisible();
+});
+
 it("loads the briefing only on expansion and drops it on collapse", async () => {
   const user = userEvent.setup();
   const read = vi.spyOn(client, "request").mockResolvedValue(sampleBriefing);

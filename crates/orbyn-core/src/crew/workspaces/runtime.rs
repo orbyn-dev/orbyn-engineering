@@ -245,7 +245,6 @@ impl Core {
     }
 }
 
-#[allow(dead_code)]
 pub(crate) struct WorkspacePermit {
     app: &'static str,
     id: String,
@@ -258,7 +257,6 @@ pub(crate) struct WorkspacePermit {
     tool: String,
 }
 
-#[allow(dead_code)]
 impl WorkspacePermit {
     pub(crate) fn workspace_id(&self) -> &str {
         &self.id

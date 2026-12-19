@@ -102,15 +102,35 @@ fn duplicate_and_delayed_observations_dedup_link_decisions_and_resolve() {
         Some("2026-12-14T01:30:00Z")
     );
 
-    // Dismissed observation is NOT reopened by later duplicate events.
+    // Dismissed observation is NOT reopened by a later duplicate of the same revision.
     let dismissed = core
         .crew_dismiss_always_on_observation(&project_id, &first.id)
         .unwrap();
     assert_eq!(dismissed.status, AlwaysOnObservationStatus::Dismissed);
     let after_dismiss = core
-        .record_observation(&project_id, req, Some("2026-12-14T02:00:00Z"))
+        .record_observation(&project_id, req.clone(), Some("2026-12-14T02:00:00Z"))
         .unwrap();
     assert_eq!(after_dismiss.status, AlwaysOnObservationStatus::Dismissed);
+
+    // A delayed older revision cannot reopen a dismissed row.
+    let mut delayed = req.clone();
+    delayed.revision = "old9999".into();
+    let still_dismissed = core
+        .record_observation(&project_id, delayed, Some("2026-12-14T01:10:00Z"))
+        .unwrap();
+    assert_eq!(still_dismissed.status, AlwaysOnObservationStatus::Dismissed);
+
+    // A newer revision with a newer timestamp reopens the dismissed row on the same dedup_key.
+    let mut newer = req;
+    newer.revision = "def5678".into();
+    newer.summary = "Unit test failed again".into();
+    let reopened = core
+        .record_observation(&project_id, newer, Some("2027-01-01T00:00:00Z"))
+        .unwrap();
+    assert_eq!(reopened.id, first.id);
+    assert_eq!(reopened.status, AlwaysOnObservationStatus::Open);
+    assert_eq!(reopened.revision, "def5678");
+    assert_eq!(reopened.first_seen_at, "2026-12-14T01:00:00Z");
 }
 
 #[test]
