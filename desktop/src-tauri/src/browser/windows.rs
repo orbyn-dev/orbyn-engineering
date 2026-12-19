@@ -83,25 +83,8 @@ use super::policy::{
     http_status, listening_window, lock_unpoisoned, loopback_text, stopped, unwrap_script_result,
 };
 use super::{Captured, MAX_PNG_BYTES, Request, TIMEOUT, profile_dir, time_left, window_label};
-
-/// What the page's window reports while the job runs.
-enum Event {
-    /// The page's own document finished loading: a completed HTTP response, whatever it answered.
-    /// The number is that navigation's own, so the image can be shown to be of the same document.
-    Loaded { status: u16, navigation: u64 },
-    /// The page, or one of its child frames, tried to go somewhere that is not this machine.
-    Left,
-    /// The browser could not load the page: a navigation failure rather than a status.
-    Failed(String),
-}
-
-/// Every download the page asks for is refused, so nothing a page does can write a file out of a
-/// check. The handler's answer is `false` to cancel: `DownloadEvent::Requested` is exactly what must
-/// not happen, so the download is cancelled before the runtime takes it anywhere. A `Finished` event
-/// can only follow a download that was allowed, and answers `true` because it cancels nothing.
-fn refuse_download(event: DownloadEvent<'_>) -> bool {
-    !matches!(event, DownloadEvent::Requested { .. })
-}
+mod events;
+use events::{Event, refuse_download};
 
 /// Loads `url` in a hidden window and answers with the status its document answered and the PNG of
 /// what it shows.
