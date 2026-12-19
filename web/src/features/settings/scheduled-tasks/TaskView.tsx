@@ -2,7 +2,7 @@ import { AlertTriangle, Check, ChevronLeft, CloudOff, Copy, Play, RefreshCw } fr
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { serviceUrl } from "../api";
-import type { ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
+import type { PermissionMode, ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
 import { dayStamp, tookWords, weekdayStamp } from "../../../lib/format";
 import { cadence, nextFiring } from "./scheduleTime";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -10,8 +10,11 @@ import { ScheduleScope } from "./ScheduleScope";
 import { useConnectionKind } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
-import { useVisibleProjects } from "../../../product/state/workspace";
+import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
+import { useEngineModels } from "../../../product/state/modelStore";
+import { ACCESS, MODES } from "../../../product/composer/access";
 import { NativeButton, NativeSelect, StatusPill, type StatusPillTone } from "../../../ui/native";
+import { Field } from "../../../ui/controls";
 import { tabKeys } from "../../../ui/tabKeys";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { Empty, Loading } from "../../../product/ui/states";
@@ -245,6 +248,55 @@ export function FieldNativeSelect({
   return <NativeSelect id={fieldProps.id} ariaLabel={ariaLabel} value={value} options={options} onChange={onChange} />;
 }
 
+/** A labelled select in the task dialog. */
+export function TaskSelectField({ label, hint, value, options, onChange }: {
+  label: string; hint?: string; value: string;
+  options: readonly { value: string; label: string; disabled?: boolean }[];
+  onChange(value: string): void;
+}) {
+  return <Field label={label} hint={hint}>
+    {(field) => <FieldNativeSelect fieldProps={field} ariaLabel={label} value={value} options={options} onChange={onChange} />}
+  </Field>;
+}
+
+const permissionLabel = (mode: string): string => ACCESS[mode as PermissionMode]?.label ?? mode;
+
+/** Engine, model and permission mode for a task's new threads. */
+export function TaskTargetFields({ engine, model, permissionMode, engineValue, engineHint, engineOptions, onEngine, onModel, onPermission }: {
+  engine: string; model: string; permissionMode: string; engineValue: string; engineHint?: string;
+  engineOptions: readonly { value: string; label: string; disabled?: boolean }[];
+  onEngine(value: string): void; onModel(value: string): void; onPermission(value: string): void;
+}) {
+  const models = useEngineModels(engine || null)?.models ?? [];
+  const engines = useWorkspace((state) => state.engines.data) ?? [];
+  const offered = engines.find((entry) => entry.id === engine)?.capabilities.permission_modes;
+  const modes = (offered ?? MODES).filter((mode): mode is PermissionMode => mode in ACCESS);
+  const modelOptions = [
+    { value: "", label: "Project default" },
+    ...(model && !models.some((entry) => entry.id === model) ? [{ value: model, label: model }] : []),
+    ...models.map((entry) => ({ value: entry.id, label: entry.label })),
+  ];
+  const permissionOptions = [
+    { value: "", label: "Project default" },
+    ...modes.map((mode) => ({ value: mode, label: permissionLabel(mode) })),
+    ...(permissionMode && !modes.includes(permissionMode as PermissionMode) ? [{ value: permissionMode, label: permissionLabel(permissionMode) }] : []),
+  ];
+  const changeEngine = (next: string) => {
+    if (next === engine) return;
+    if (model) onModel("");
+    if (permissionMode) {
+      const nextOffered = engines.find((entry) => entry.id === next)?.capabilities.permission_modes;
+      if (nextOffered && !nextOffered.includes(permissionMode as PermissionMode)) onPermission("");
+    }
+    onEngine(next);
+  };
+  return <>
+    <TaskSelectField label="Engine" hint={engineHint} value={engineValue} options={engineOptions} onChange={changeEngine} />
+    <TaskSelectField label="Model" hint={models.length === 0 ? "The project default is used." : undefined} value={model} options={modelOptions} onChange={onModel} />
+    <TaskSelectField label="Permission mode" value={permissionMode} options={permissionOptions} onChange={onPermission} />
+  </>;
+}
+
 /** One task: its header, schedule, webhook address, and what ran and what arrived. */
 export function TaskView({ task, onBack, onChanged, onEdit }: { task: ScheduledTask; onBack(): void; onChanged(): void; onEdit(): void }) {
   const offline = useConnectionKind() !== null;
@@ -276,6 +328,8 @@ export function TaskView({ task, onBack, onChanged, onEdit }: { task: ScheduledT
         <div><span>Next run</span><b>{nextFiring(task)}</b></div>
         <div><span>Project</span><b>{project || task.project_id}</b></div>
         <div><span>Engine</span><b>{task.engine}</b></div>
+        {task.model ? <div><span>Model</span><b>{task.model}</b></div> : null}
+        {task.permission_mode ? <div><span>Permission mode</span><b>{permissionLabel(task.permission_mode)}</b></div> : null}
         <ScheduleScope threadId={task.thread_id} projectId={task.project_id} />
         <div><span>Prompt</span><b className="set-task-prompt">{task.prompt}</b></div>
       </div>
