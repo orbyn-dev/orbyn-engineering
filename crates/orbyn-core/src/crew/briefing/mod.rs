@@ -364,7 +364,7 @@ impl Core {
             paused_checkpoints,
             recommended_next_actions: next_actions.into_iter().collect(),
             routines,
-            paused_routine_receipts,
+            paused_routine_receipts: Some(paused_routine_receipts),
             generated_at: now(),
         })
     }
