@@ -9,8 +9,8 @@ use crate::project::workspace::remove_path_no_follow;
 
 use super::store::{SkillLibraryStore, State};
 use super::types::{
-    CURRENT_FILE, CURRENT_TMP_PREFIX, PersistedCurrent, RECENT_REVISIONS, RETAINED_DIR,
-    REVISIONS_DIR, STAGING_PREFIX, SkillLibraryCurrent,
+    CURRENT_FILE, CURRENT_TMP_PREFIX, OverlayCheckpoint, PersistedCurrent, RECENT_REVISIONS,
+    RETAINED_DIR, REVISIONS_DIR, STAGING_PREFIX, SkillLibraryCurrent, SkillLibraryRefreshOutcome,
 };
 use super::validate::{expected_digest_ok, valid_revision, validate_published};
 
@@ -105,14 +105,9 @@ impl<'a> Staging<'a> {
         })
     }
 
-    pub(super) fn disarm(&mut self) {
+    pub(super) fn disarm_locked(&mut self, state: &mut State) {
         self.active = false;
-        self.store
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .active_staging
-            .remove(&self.name);
+        state.active_staging.remove(&self.name);
     }
 }
 
@@ -306,6 +301,99 @@ impl SkillLibraryStore {
         if let Some(rev) = rev {
             state.previous_revisions.insert(0, rev.to_owned());
         }
+        Ok(())
+    }
+
+    /// Reuse an already published revision after validating its manifest and files.
+    pub(super) fn reuse_published(
+        &self,
+        revision: &str,
+        expected_digest: Option<&str>,
+    ) -> Result<Option<SkillLibraryRefreshOutcome>> {
+        let target = self.cache_dir.join(REVISIONS_DIR).join(revision);
+        if !target.exists() {
+            return Ok(None);
+        }
+        match validate_published(&target, revision, None) {
+            Ok((validated, _manifest)) => {
+                if let Some(expected) = expected_digest
+                    && validated.tree_digest != expected
+                {
+                    return Err(CoreError::Invalid(format!(
+                        "The published skill library revision {revision} does not match the pinned digest (hash mismatch)."
+                    )));
+                }
+                let outcome = self.record_current(revision, &validated, &target, false)?;
+                self.prune_published();
+                Ok(Some(outcome))
+            }
+            Err(error) => {
+                tracing::warn!(%error, revision, "discarding a damaged published skill library revision");
+                remove_path_no_follow(&target).map_err(|_| {
+                    CoreError::Invalid(
+                        "The damaged skill library revision could not be removed.".into(),
+                    )
+                })?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Holds the publication lock that readers use while scanning or reading a root.
+    pub(crate) fn read_files(&self) -> std::sync::RwLockReadGuard<'_, ()> {
+        self.files
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn current_root(&self) -> Option<PathBuf> {
+        self.current().map(|current| current.root)
+    }
+
+    pub(crate) fn current_revision(&self) -> Option<String> {
+        self.current().map(|current| current.revision)
+    }
+
+    /// The overlay state before a publication, for restoring the previous pointer when
+    /// a later root move fails.
+    pub(crate) fn checkpoint(&self) -> OverlayCheckpoint {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        OverlayCheckpoint {
+            generation: state.generation,
+            current: state.current.clone(),
+            recent: state.recent.clone(),
+            previous_roots: state.previous_roots.clone(),
+            previous_revisions: state.previous_revisions.clone(),
+        }
+    }
+
+    /// Put back a checkpoint's pointer and generation mappings, then prune what no
+    /// longer belongs to the restored state. Pins and active stages are untouched.
+    pub(crate) fn restore_overlay(&self, checkpoint: OverlayCheckpoint) -> Result<()> {
+        match &checkpoint.current {
+            Some(current) => write_current(
+                &self.cache_dir,
+                &current.revision,
+                &current.tree_digest,
+                &checkpoint.recent,
+            )?,
+            None => remove_path_no_follow(&self.cache_dir.join(CURRENT_FILE))?,
+        }
+        {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.generation = checkpoint.generation;
+            state.current = checkpoint.current;
+            state.recent = checkpoint.recent;
+            state.previous_roots = checkpoint.previous_roots;
+            state.previous_revisions = checkpoint.previous_revisions;
+        }
+        self.prune_published();
         Ok(())
     }
 }

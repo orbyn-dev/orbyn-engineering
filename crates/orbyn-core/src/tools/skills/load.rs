@@ -181,6 +181,7 @@ impl SkillService {
         file: Option<&str>,
         allowed: &[String],
     ) -> std::result::Result<ReadPinned, SkillUnavailable> {
+        let _files = self.revisions.read_files();
         let fail = |reason| SkillUnavailable::new(reason, name);
         if !allowed.iter().any(|skill| skill == name) {
             return Err(fail(SkillUnavailableReason::NotAllowed));
@@ -191,7 +192,7 @@ impl SkillService {
         let generation = pin.library_generation();
         let old_generation = generation != self.revisions.generation();
         let index = self
-            .index()
+            .index_unlocked()
             .map_err(|_| fail(SkillUnavailableReason::InventoryUnavailable))?;
         if old_generation && pinned.origin == SkillOrigin::Library {
             // A complete current scan that no longer lists the skill is a confirmed
@@ -277,6 +278,7 @@ impl SkillService {
         file: Option<&str>,
         allowed: &[String],
     ) -> Result<(String, &'static str)> {
+        let _files = self.revisions.read_files();
         if !allowed.iter().any(|skill| skill == name)
             || name.is_empty()
             || name == "."
@@ -296,7 +298,7 @@ impl SkillService {
         // A name the library catalog lists is always the library's, even when its
         // entry could not be read this scan: a device skill of that name never shadows
         // it and a removed entry never silently switches to the device copy.
-        let library_holds = self.index()?.library_listed(name);
+        let library_holds = self.index_unlocked()?.library_listed(name);
         if !library_holds && self.local.contains(name) {
             return self.local.read(name, file).map(|text| (text, "device"));
         }
