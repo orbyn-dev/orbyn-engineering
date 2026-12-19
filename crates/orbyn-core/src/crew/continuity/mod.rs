@@ -28,6 +28,7 @@ use crate::error::{CoreError, Result};
 use crate::util::{now, parse_time, unix_now};
 
 mod restart;
+mod resume;
 mod worker;
 
 #[cfg(test)]
@@ -371,15 +372,8 @@ impl Core {
         project_id: &str,
         checkpoint_id: &str,
     ) -> Result<CrewWorkerCheckpoint> {
-        self.continuity_access(project_id)?;
-        let checkpoint_id = validate_safe_text(checkpoint_id, MAX_ID_CHARS, false, "checkpointId")?;
-        self.store.transition_crew_worker_checkpoint(
-            project_id,
-            &checkpoint_id,
-            CheckpointStatus::Resumed,
-            "checkpoint_resumed",
-            "person",
-        )
+        self.crew_resume_worker_checkpoint_inner(project_id, checkpoint_id)
+            .map(|(checkpoint, _)| checkpoint)
     }
 
     pub fn crew_abandon_worker_checkpoint(

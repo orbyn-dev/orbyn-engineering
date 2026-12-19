@@ -11,6 +11,7 @@
 //! - `NoSidebarSpam`: delegated bot sessions belong strictly to `parent_thread_id` and are
 //!   surfaced only via per-thread `DelegatedBotSummary` records + SSE broadcasts.
 
+mod checkpoint;
 mod delegation;
 mod dispatch;
 mod handoff;
