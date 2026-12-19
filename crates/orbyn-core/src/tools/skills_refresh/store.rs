@@ -129,6 +129,14 @@ impl SkillLibraryStore {
         state.previous_revisions.get(&generation).cloned()
     }
 
+    pub(crate) fn is_current_without_overlay(&self, generation: u64) -> bool {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.generation == generation && state.current.is_none()
+    }
+
     /// Count one active attempt pinned to `generation`, remembering the revision it
     /// resolved so pruning never removes a directory an active pin still reads.
     #[cfg(test)]

@@ -391,3 +391,47 @@ async fn an_unsafe_persisted_root_falls_back_to_a_recent_revision() {
     assert_eq!(current.revision, "rev-one");
     assert!(current.root.join("skills/how/SKILL.md").is_file());
 }
+
+#[tokio::test]
+async fn restoring_an_old_checkpoint_keeps_newer_generations_and_pins() {
+    let dir = TempDir::new();
+    let old = source_library(&dir, "old");
+    let store = SkillLibraryStore::open(&dir.path().join("data"));
+    publish(&store, &old, "rev-1").await;
+    let checkpoint = store.checkpoint();
+    let next = source_library(&dir, "next");
+    publish(&store, &next, "rev-2").await;
+    store.pin_generation(2);
+    let pinned = store.root_for_generation(2).unwrap();
+    store.restore_overlay(checkpoint).unwrap();
+    assert_eq!(store.current().unwrap().revision, "rev-1");
+    assert_eq!(store.generation(), 3);
+    assert_eq!(
+        store.root_for_generation(2).as_deref(),
+        Some(pinned.as_path())
+    );
+    store.pin_generation(3);
+    assert!(
+        store
+            .root_for_generation(3)
+            .unwrap()
+            .join("skills/how/SKILL.md")
+            .is_file()
+    );
+}
+
+#[tokio::test]
+async fn restoring_a_checkpoint_with_a_missing_root_falls_back_to_the_workspace() {
+    let dir = TempDir::new();
+    let store = SkillLibraryStore::open(&dir.path().join("data"));
+    let old = source_library(&dir, "old");
+    publish(&store, &old, "rev-1").await;
+    let checkpoint = store.checkpoint();
+    let missing = checkpoint.current.as_ref().unwrap().root.clone();
+    let next = source_library(&dir, "next");
+    publish(&store, &next, "rev-2").await;
+    std::fs::remove_dir_all(&missing).unwrap();
+    store.restore_overlay(checkpoint).unwrap();
+    assert!(store.current().is_none());
+    assert!(!cache(&dir).join(CURRENT_FILE).exists());
+}

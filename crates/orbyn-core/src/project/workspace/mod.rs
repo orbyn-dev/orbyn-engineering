@@ -86,6 +86,14 @@ pub struct Workspace {
     pub(super) replacement_ready: tokio::sync::Notify,
     #[cfg(test)]
     pub(super) fail_next_rollback_reset: AtomicBool,
+    #[cfg(test)]
+    pub(super) fail_next_update_merge: AtomicBool,
+    #[cfg(test)]
+    pub(super) hold_update_publish: AtomicBool,
+    #[cfg(test)]
+    pub(super) update_publish_started: tokio::sync::Notify,
+    #[cfg(test)]
+    pub(super) update_publish_release: tokio::sync::Notify,
     pub(super) upgrade_wake: tokio::sync::Notify,
     pub(super) idle_poll: std::time::Duration,
     pub(super) state: RwLock<Option<WorkspaceState>>,
@@ -135,6 +143,14 @@ impl Workspace {
             replacement_ready: tokio::sync::Notify::new(),
             #[cfg(test)]
             fail_next_rollback_reset: AtomicBool::new(false),
+            #[cfg(test)]
+            fail_next_update_merge: AtomicBool::new(false),
+            #[cfg(test)]
+            hold_update_publish: AtomicBool::new(false),
+            #[cfg(test)]
+            update_publish_started: tokio::sync::Notify::new(),
+            #[cfg(test)]
+            update_publish_release: tokio::sync::Notify::new(),
             upgrade_wake: tokio::sync::Notify::new(),
             idle_poll: provision::idle_poll(),
             state: RwLock::new(state),

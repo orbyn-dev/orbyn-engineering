@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    AgUiEvent, PermissionMode, Run, SkillDelivery, SkillReadState, Thread, WorkspaceSetup,
+    AgUiEvent, PermissionMode, Run, RunState, SkillDelivery, SkillReadState, Thread, WorkspaceSetup,
 };
 use serde_json::{Value, json};
 
@@ -405,7 +405,7 @@ async fn a_removed_skill_is_revoked_for_an_old_pinned_attempt() {
 }
 
 #[tokio::test]
-async fn a_real_update_keeps_an_active_pin_old_and_revokes_a_removed_skill() {
+async fn an_active_run_blocks_update_and_a_refresh_revokes_a_removed_skill() {
     let f = cloned_fixture().await;
     // Fallback path before any overlay: the workspace library is read directly.
     let (thread_a, run_a) = thread_and_run(&f).await;
@@ -417,14 +417,13 @@ async fn a_real_update_keeps_an_active_pin_old_and_revokes_a_removed_skill() {
     assert!(!old_text.contains("REV-2"));
     let old_revision = f.core.skills.status().await.unwrap().digest;
 
-    // Upstream publishes revision 2. The active run refuses the root fast-forward, but
-    // the validated revision is published first: old pin stays at generation 0, a new
-    // attempt pins generation 1, and the root stays on the old commit until it is idle.
+    // Upstream publishes revision 2. While a run is active the update publishes nothing:
+    // the current revision, the root and every pin stay on the old revision.
     append_upstream_marker(&f.upstream, "REV-2");
     let rev2 = upstream_head(&f.upstream).await;
     let error = f.core.workspace.update(true).await.unwrap_err();
     assert!(matches!(error, CoreError::RunsActive), "{error:?}");
-    assert_eq!(f.core.skills.status().await.unwrap().digest, rev2);
+    assert_eq!(f.core.skills.status().await.unwrap().digest, old_revision);
 
     let (old_again, failed) = load(&f.core, &token_a, "how", None).await;
     assert!(!failed, "{old_again}");
@@ -441,24 +440,51 @@ async fn a_real_update_keeps_an_active_pin_old_and_revokes_a_removed_skill() {
         "the active run's root fast-forward was refused"
     );
 
+    // A new attempt started while the update is refused still sees the old revision.
     let (thread_b, run_b) = thread_and_run(&f).await;
     let token_b = register(&f, &run_b, &thread_b, allowed_for(&f));
-    let (new_text, failed) = load(&f.core, &token_b, "how", None).await;
+    let (still_old, failed) = load(&f.core, &token_b, "how", None).await;
+    assert!(!failed, "{still_old}");
+    assert!(
+        !still_old.contains("REV-2"),
+        "a refused update publishes nothing for new attempts either: {still_old}"
+    );
+
+    // Once the runs end the update applies and the root moves; new attempts see revision 2.
+    f.core
+        .store
+        .finish_run(&run_a.id, RunState::Completed, None)
+        .unwrap();
+    f.core
+        .store
+        .finish_run(&run_b.id, RunState::Completed, None)
+        .unwrap();
+    assert!(f.core.workspace.update(true).await.unwrap().applied);
+    assert_eq!(f.core.skills.status().await.unwrap().digest, rev2);
+    assert!(
+        std::fs::read_to_string(root.join("skills/how/SKILL.md"))
+            .unwrap()
+            .contains("REV-2")
+    );
+    let (thread_c, run_c) = thread_and_run(&f).await;
+    let token_c = register(&f, &run_c, &thread_c, allowed_for(&f));
+    let (new_text, failed) = load(&f.core, &token_c, "how", None).await;
     assert!(!failed, "{new_text}");
     assert!(new_text.contains("REV-2"), "{new_text}");
-    let new_events = custom_events(&f.core, &thread_b.id, "skill.loaded");
+    let new_events = custom_events(&f.core, &thread_c.id, "skill.loaded");
     assert_eq!(new_events.len(), 1);
     assert_eq!(new_events[0]["library_revision"], rev2.as_str());
 
-    // Revision 3 removes "how" from the catalog and the tree. A complete current scan
-    // revokes it for every old generation immediately; a new attempt is not offered it.
+    // Revision 3 removes "how" from the catalog and the tree. A direct refresh can publish
+    // it while the run is active; a complete current scan revokes it for old generations.
     remove_upstream_skill(&f.upstream, "how");
-    let rev3 = upstream_head(&f.upstream).await;
-    let error = f.core.workspace.update(true).await.unwrap_err();
-    assert!(matches!(error, CoreError::RunsActive), "{error:?}");
-    assert_eq!(f.core.skills.status().await.unwrap().digest, rev3);
-
-    let (refused, failed) = load(&f.core, &token_a, "how", None).await;
+    f.core
+        .skills
+        .refresh_library(SkillLibraryRefresh::directory(&f.upstream, "rev-3"))
+        .await
+        .unwrap();
+    assert_eq!(f.core.skills.status().await.unwrap().digest, "rev-3");
+    let (refused, failed) = load(&f.core, &token_c, "how", None).await;
     assert!(
         failed,
         "a removed skill must not be served from an old revision: {refused}"
@@ -467,26 +493,25 @@ async fn a_real_update_keeps_an_active_pin_old_and_revokes_a_removed_skill() {
         refused.contains("could not be read") || refused.contains("no longer available"),
         "{refused}"
     );
-    let unavailable = custom_events(&f.core, &thread_a.id, "skill.unavailable");
+    let unavailable = custom_events(&f.core, &thread_c.id, "skill.unavailable");
     assert_eq!(unavailable.len(), 1);
     assert_eq!(unavailable[0]["reason"], "missing");
-    let (refused_b, failed) = load(&f.core, &token_b, "how", None).await;
-    assert!(failed, "generation 1 is also revoked: {refused_b}");
-    let allowed_c = allowed_for(&f);
-    assert!(!allowed_c.contains(&"how".to_owned()), "{allowed_c:?}");
-    let (thread_c, run_c) = thread_and_run(&f).await;
-    let token_c = register(&f, &run_c, &thread_c, allowed_c);
-    let (refused_c, failed) = load(&f.core, &token_c, "how", None).await;
+    let allowed_d = allowed_for(&f);
+    assert!(!allowed_d.contains(&"how".to_owned()), "{allowed_d:?}");
+    let (thread_d, run_d) = thread_and_run(&f).await;
+    let token_d = register(&f, &run_d, &thread_d, allowed_d);
+    let (refused_d, failed) = load(&f.core, &token_d, "how", None).await;
     assert!(
         failed,
-        "a new attempt cannot load the removed skill: {refused_c}"
+        "a new attempt cannot load the removed skill: {refused_d}"
     );
     assert_eq!(f.core.run_skill_reads(&run_a.id).unwrap().len(), 2);
+    assert_eq!(f.core.run_skill_reads(&run_c.id).unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn active_pin_revisions_survive_pruning_until_the_pin_ends() {
-    let f = cloned_fixture().await;
+    let f = fixture().await;
     let (thread_a, run_a) = thread_and_run(&f).await;
     let token_a = register(&f, &run_a, &thread_a, allowed_for(&f));
     let (old_text, failed) = load(&f.core, &token_a, "how", None).await;
@@ -505,11 +530,13 @@ async fn active_pin_revisions_survive_pruning_until_the_pin_ends() {
         names
     };
 
-    // Revision 2: the new attempt pins generation 1 (the rev-2 commit).
-    append_upstream_marker(&f.upstream, "REV-2");
-    let rev2 = upstream_head(&f.upstream).await;
-    let error = f.core.workspace.update(true).await.unwrap_err();
-    assert!(matches!(error, CoreError::RunsActive), "{error:?}");
+    // Revision 2: the new attempt pins generation 1 (rev-2).
+    let v2 = revision_source(&f, "source-v2", "REV-2");
+    f.core
+        .skills
+        .refresh_library(SkillLibraryRefresh::directory(&v2, "rev-2"))
+        .await
+        .unwrap();
     let (thread_b, run_b) = thread_and_run(&f).await;
     let token_b = register(&f, &run_b, &thread_b, allowed_for(&f));
     let (pinned_text, failed) = load(&f.core, &token_b, "how", None).await;
@@ -517,29 +544,25 @@ async fn active_pin_revisions_survive_pruning_until_the_pin_ends() {
     assert!(pinned_text.contains("REV-2"), "{pinned_text}");
 
     // Revisions 3..7 advance past the three-revision recent window. rev-3 is unpinned
-    // and pruned; rev-2 stays because generation 1 is pinned; the retained generation-0
-    // copy for the old attempt stays too.
-    let mut commits = Vec::new();
+    // and pruned; rev-2 stays because generation 1 is pinned; the generation-0 copy
+    // keeps serving the old attempt.
     for number in 3..=7 {
-        append_upstream_marker(&f.upstream, &format!("REV-{number}"));
-        commits.push(upstream_head(&f.upstream).await);
-        let error = f.core.workspace.update(true).await.unwrap_err();
-        assert!(matches!(error, CoreError::RunsActive), "{error:?}");
+        let source = revision_source(&f, &format!("source-v{number}"), &format!("REV-{number}"));
+        let revision = format!("rev-{number}");
+        f.core
+            .skills
+            .refresh_library(SkillLibraryRefresh::directory(&source, &revision))
+            .await
+            .unwrap();
     }
     let dirs = entries(&revisions);
-    let mut expected = vec![
-        rev2.clone(),
-        commits[1].clone(),
-        commits[2].clone(),
-        commits[3].clone(),
-        commits[4].clone(),
-    ];
+    let mut expected = ["rev-2", "rev-4", "rev-5", "rev-6", "rev-7"].map(str::to_owned);
     expected.sort();
     assert_eq!(
         dirs, expected,
         "pinned rev-2 + recent rev-4..6 + current rev-7; rev-3 pruned"
     );
-    assert!(!dirs.contains(&commits[0]), "rev-3 was unpinned and pruned");
+    assert!(!dirs.contains(&"rev-3".to_owned()), "rev-3 was pruned");
 
     let (still_old, failed) = load(&f.core, &token_b, "how", None).await;
     assert!(!failed, "{still_old}");
@@ -561,8 +584,8 @@ async fn active_pin_revisions_survive_pruning_until_the_pin_ends() {
     // recent set and is pruned.
     f.core.skills.forget_run(&run_b.id);
     let dirs = entries(&revisions);
-    assert!(!dirs.contains(&rev2), "{dirs:?}");
-    let mut expected = commits[1..].to_vec();
+    assert!(!dirs.contains(&"rev-2".to_owned()), "{dirs:?}");
+    let mut expected = ["rev-4", "rev-5", "rev-6", "rev-7"].map(str::to_owned);
     expected.sort();
     assert_eq!(dirs, expected);
 }

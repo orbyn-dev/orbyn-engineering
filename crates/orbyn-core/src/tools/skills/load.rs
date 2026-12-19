@@ -48,7 +48,7 @@ impl SkillService {
         if let Some(root) = self.revisions.root_for_generation(generation) {
             return Ok(Some(root));
         }
-        if generation == 0 {
+        if generation == 0 || self.revisions.is_current_without_overlay(generation) {
             return match self.workspace.root() {
                 Ok(root) => Ok(Some(root)),
                 Err(CoreError::WorkspaceRequired) => Ok(None),
