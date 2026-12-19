@@ -216,7 +216,7 @@ export function Composer({
   useEffect(() => {
     if (!droppedHere) return;
     upload(useDraftStore.getState().takeDropped(thread.id));
-  });
+  }, [droppedHere, thread.id, upload]);
 
   const { stashOpen, setStashOpen, stash, dropStash, restoreStash } = useStash({
     thread,
