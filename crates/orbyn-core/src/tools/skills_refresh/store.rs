@@ -11,7 +11,7 @@ use crate::error::{CoreError, Result};
 use crate::project::workspace::remove_path_no_follow;
 use crate::util::new_id;
 
-use super::fetch::{SkillLibraryFetcher, copy_tree, fetcher_for};
+use super::fetch::{SkillLibraryFetcher, fetcher_for};
 use super::store_cache::{Staging, prune_unkept, recover, write_current};
 use super::types::{
     CURRENT_FILE, CURRENT_TMP_PREFIX, LIBRARY_CACHE_DIR, OverlayCheckpoint, RECENT_REVISIONS,
@@ -234,33 +234,6 @@ impl SkillLibraryStore {
             .fail_next_refresh
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(message.to_owned());
-    }
-
-    /// Keep a private copy of the workspace library for generation 0 pins before the
-    /// workspace root moves. A no-op once generation 0 already has its own root, and
-    /// when the workspace root is not present (there is nothing to preserve).
-    pub(crate) fn retain_workspace_generation(
-        &self,
-        workspace_root: &Path,
-        revision: Option<&str>,
-    ) -> Result<()> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.previous_roots.contains_key(&0) || !workspace_root.is_dir() {
-            return Ok(());
-        }
-        let retained = self
-            .cache_dir
-            .join(RETAINED_DIR)
-            .join(format!("generation-0-{}", new_id()));
-        copy_tree(workspace_root, &retained, true)?;
-        state.previous_roots.insert(0, retained);
-        if let Some(revision) = revision {
-            state.previous_revisions.insert(0, revision.to_owned());
-        }
-        Ok(())
     }
 
     /// Forget the overlay and fall back to the workspace library. Used when a different

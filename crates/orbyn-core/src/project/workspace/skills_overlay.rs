@@ -35,7 +35,8 @@ impl Workspace {
         old_revision: Option<&str>,
     ) -> Result<SkillLibraryRefreshOutcome> {
         self.skill_library
-            .retain_workspace_generation(root, old_revision)?;
+            .retain_workspace_generation(root, old_revision)
+            .await?;
         let source = SkillLibrarySource::Git {
             url: root.to_string_lossy().into_owned(),
         };
@@ -57,7 +58,8 @@ impl Workspace {
         old_revision: Option<&str>,
     ) -> Result<SkillLibraryRefreshOutcome> {
         self.skill_library
-            .retain_workspace_generation(old_root, old_revision)?;
+            .retain_workspace_generation(old_root, old_revision)
+            .await?;
         let source = SkillLibrarySource::Directory {
             path: staging.to_path_buf(),
         };

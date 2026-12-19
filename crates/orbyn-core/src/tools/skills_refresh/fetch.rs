@@ -13,6 +13,7 @@ use crate::source_control::git::{git, text};
 
 use super::SkillLibrarySource;
 use super::validate::valid_revision;
+use super::walk::{HOST_LINK_ROOTS, KEPT_ROOT_FILES, link_target_inside};
 
 /// Top-level folders that are never part of a published library revision.
 const SKIPPED_DIRS: &[&str] = &[".git", "repo", "node_modules", "target"];
@@ -198,4 +199,64 @@ fn make_link(target: &Path, at: &Path) -> Result<()> {
         std::os::windows::fs::symlink_file(target, at)
     };
     result.map_err(|_| fetch_error(format!("{} could not be linked", at.display())))
+}
+
+/// Copy only `KEPT_ROOT_FILES`, regular files under `skills/`, and allowed host skill
+/// links into a retained generation-0 directory, skipping caches, sockets, and bad links.
+pub(super) fn copy_retained_library(source: &Path, into: &Path) -> Result<()> {
+    let io_err = |e: std::io::Error| fetch_error(e.to_string());
+    std::fs::create_dir_all(into).map_err(io_err)?;
+    for name in KEPT_ROOT_FILES {
+        let from = source.join(name);
+        if std::fs::symlink_metadata(&from).is_ok_and(|m| m.file_type().is_file()) {
+            std::fs::copy(&from, into.join(name)).map_err(io_err)?;
+        }
+    }
+    if std::fs::symlink_metadata(source.join("skills")).is_ok_and(|m| m.file_type().is_dir()) {
+        copy_retained_skills(&source.join("skills"), &into.join("skills"))?;
+    }
+    for host_root in HOST_LINK_ROOTS {
+        let src_dir = source.join(host_root);
+        if !std::fs::symlink_metadata(&src_dir).is_ok_and(|m| m.file_type().is_dir()) {
+            continue;
+        }
+        let dst_dir = into.join(host_root);
+        for entry in std::fs::read_dir(&src_dir).into_iter().flatten().flatten() {
+            let from = entry.path();
+            let (Some(name), Ok(meta), Ok(target)) = (
+                entry.file_name().to_str().map(str::to_owned),
+                std::fs::symlink_metadata(&from),
+                std::fs::read_link(&from),
+            ) else {
+                continue;
+            };
+            if !meta.file_type().is_symlink()
+                || link_target_inside(source, &from, &target)
+                    != Some(source.join("skills").join(&name))
+                || !into.join("skills").join(&name).is_dir()
+            {
+                continue;
+            }
+            std::fs::create_dir_all(&dst_dir).map_err(io_err)?;
+            make_link(&target, &dst_dir.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_retained_skills(source: &Path, into: &Path) -> Result<()> {
+    let io_err = |e: std::io::Error| fetch_error(e.to_string());
+    std::fs::create_dir_all(into).map_err(io_err)?;
+    for entry in std::fs::read_dir(source).map_err(io_err)?.flatten() {
+        let (from, to) = (entry.path(), into.join(entry.file_name()));
+        let Ok(meta) = std::fs::symlink_metadata(&from) else {
+            continue;
+        };
+        if meta.file_type().is_dir() {
+            copy_retained_skills(&from, &to)?;
+        } else if meta.file_type().is_file() {
+            std::fs::copy(&from, &to).map_err(io_err)?;
+        }
+    }
+    Ok(())
 }
