@@ -43,7 +43,10 @@ const sampleRealityRun: CrewRealityRun = {
 
 const sampleMaintenance: CrewMaintenanceState = {
   projectId: "p1",
-  features: [{ id: "feat-1", projectId: "p1", featureKey: "theme-persistence", title: "Workspace theme persistence", healthState: "verified", boundDecisionIds: [], boundCheckIds: [], boundPaths: [], boundDesignFrames: [], repairAttemptsForRev: 0, watcherEnabled: false, createdAt: TS, updatedAt: TS }],
+  features: [
+    { id: "feat-1", projectId: "p1", featureKey: "theme-persistence", title: "Workspace theme persistence", healthState: "verified", boundDecisionIds: ["dec-1"], boundCheckIds: ["chk-1"], boundPaths: ["src/theme.ts"], boundDesignFrames: [], repairAttemptsForRev: 0, watcherEnabled: true, createdAt: TS, updatedAt: TS },
+    { id: "feat-2", projectId: "p1", featureKey: "offline-recovery", title: "Offline restart recovery", healthState: "at_risk", boundDecisionIds: [], boundCheckIds: [], boundPaths: [], boundDesignFrames: [], repairAttemptsForRev: 0, watcherEnabled: false, createdAt: TS, updatedAt: TS },
+  ],
 };
 
   it("shows no paused banner for an enabled approval routine without a paused receipt", () => {
