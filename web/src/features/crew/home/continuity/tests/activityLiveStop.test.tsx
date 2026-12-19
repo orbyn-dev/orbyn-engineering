@@ -79,7 +79,6 @@ describe("Activity run rows live human-stop subscription", () => {
     expect(list).not.toHaveTextContent("Stopped by you");
     await act(async () => {
       markLiveHumanStop("t-live", "build");
-      await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await waitFor(() => expect(screen.getByRole("list", { name: "Run state" })).toHaveTextContent("Stopped · Stopped by you"));
   });
