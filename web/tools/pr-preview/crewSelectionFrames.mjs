@@ -17,6 +17,11 @@ export const crewSelectionFrames = {
     scenario: "crew",
     steps: [...openSummary("Project records"), ...openSummary("Compare evidence")],
   },
+  "crew-reality-inspect": {
+    route: "#/crew/activity?project=p-app",
+    scenario: "crew",
+    steps: [...openSummary("Project records"), ...openSummary("Compare evidence"), { do: "click", role: "button", name: "Inspect BTree index" }],
+  },
   "crew-feature-health": {
     route: "#/crew/activity?project=p-app",
     scenario: "crew",
@@ -29,6 +34,30 @@ export const crewSelectionFrames = {
       ...openSummary("Project records"),
       ...openSummary("Feature health"),
       { do: "click", role: "checkbox", name: "Pause watcher" },
+      { do: "wait", ms: 600 },
+    ],
+  },
+  "crew-reality-start": {
+    route: "#/crew/activity?project=p-app",
+    scenario: "crew-nextgen-proposed",
+    steps: [...openSummary("Project records"), ...openSummary("Compare evidence"), { do: "click", role: "button", name: "Start comparison" }],
+  },
+  "crew-reality-actions": {
+    route: "#/crew/activity?project=p-app",
+    scenario: "crew-nextgen-proposed",
+    steps: [...openSummary("Project records"), ...openSummary("Compare evidence"), ...openSummary("Bind and import Counterexamples measurements")],
+  },
+  "crew-reality-binding": {
+    route: "#/crew/activity?project=p-app",
+    scenario: "crew-nextgen-proposed",
+    steps: [
+      ...openSummary("Project records"),
+      ...openSummary("Compare evidence"),
+      ...openSummary("Bind and import Counterexamples measurements"),
+      { do: "fill", label: "Comparison ID", value: "cmp-1", exact: true },
+      { do: "fill", label: "Comparison candidate ID for BTree index", value: "cmp-a", exact: true },
+      { do: "fill", label: "Comparison candidate ID for Hash index", value: "cmp-b", exact: true },
+      { do: "click", role: "button", name: "Bind comparison" },
       { do: "wait", ms: 600 },
     ],
   },

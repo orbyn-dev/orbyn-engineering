@@ -67,6 +67,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.accountMock.reset(next === "account");
     ctx.crewMock.reset(next);
     ctx.crewBriefMock.reset();
+    ctx.crewNextgenMock.reset(next);
     const restoreScenario = next.startsWith("crew-restore-context");
     const planEScenario = next === "crew-plan-e" || restoreScenario;
     const goalsScenario = next === "crew-goals" || next === "crew-wake-suppression";

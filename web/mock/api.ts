@@ -113,6 +113,7 @@ export function createMockApi(options: MockOptions = {}) {
         const workflowAnswer = ctx.workflowsMock.handle(ctx.scenario, method, parsed.pathname, body);
         if (workflowAnswer) return workflowAnswer;
         return (
+          ctx.crewNextgenMock.handle(method, parsed.pathname, body, parsed.searchParams) ??
           ctx.crewChannelMock.handle(method, parsed.pathname, body, parsed.searchParams) ??
           ctx.workflowsMock.handle(ctx.scenario, method, parsed.pathname, body) ??
           ctx.crewBriefMock.handle(method, parsed.pathname, body) ??
