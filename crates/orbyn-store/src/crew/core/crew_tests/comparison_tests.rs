@@ -163,7 +163,7 @@ fn rule_request(comparison: &CounterexampleComparison) -> RecordDecisionRequest 
         rationale: Some(format!("Chosen by the person from comparison {}.", comparison.id)),
         assumptions: Some(vec!["Derived from the recorded paired replay of two valid fixes.".into()]),
         invalidation_conditions: Some(vec!["Replay when the scenario or revision changes.".into()]),
-        source_kind: Some(DecisionSourceKind::PersonDirect),
+        source_kind: Some(DecisionSourceKind::CounterexampleComparison),
         source_ref_id: Some(comparison.id.clone()),
         origin_revision: Some(comparison.revision.clone()),
         scopes: Some(vec![orbyn_contracts::CrewDecisionScopeInput {
@@ -310,7 +310,10 @@ fn choosing_a_behavior_records_one_project_decision_in_the_same_commit() {
         .as_ref()
         .expect("a current version");
     assert_eq!(version.choice_kind, "custom");
-    assert_eq!(version.source_kind, DecisionSourceKind::PersonDirect);
+    assert_eq!(
+        version.source_kind,
+        DecisionSourceKind::CounterexampleComparison
+    );
     assert_eq!(version.source_ref_id.as_deref(), Some("cmp-1"));
     assert_eq!(version.approved_by, "person");
     assert_eq!(
@@ -325,7 +328,7 @@ fn choosing_a_behavior_records_one_project_decision_in_the_same_commit() {
     assert_eq!(evidence.len(), 1);
     assert_eq!(
         evidence[0].check_kind,
-        DecisionEvidenceCheckKind::ProjectTest
+        DecisionEvidenceCheckKind::CounterexampleComparison
     );
     assert_eq!(evidence[0].result, DecisionEvidenceResult::Pass);
     assert_eq!(evidence[0].check_id, "counterexample:cmp-1");

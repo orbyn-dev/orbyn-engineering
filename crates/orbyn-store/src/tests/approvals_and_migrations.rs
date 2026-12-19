@@ -329,3 +329,99 @@ fn claude_engine_path_cleanup_removes_the_retired_preference() {
         .unwrap();
     assert_eq!(remaining, 0);
 }
+
+#[test]
+fn migration_150_preserves_decision_rows_and_allows_counterexample_values() {
+    // A database stopped before migration 150 keeps its existing decision rows and child
+    // evidence, and afterwards accepts the dedicated counterexample_comparison values.
+    let dir = TempDir::new();
+    let path = dir.path().join("before-provenance.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+    )
+    .unwrap();
+    for (version, sql) in migrations::MIGRATIONS
+        .iter()
+        .filter(|(version, _)| *version <= 149)
+    {
+        conn.execute_batch(sql).unwrap();
+        conn.execute(
+            "INSERT INTO schema_migrations VALUES (?1, 'fixture')",
+            [version],
+        )
+        .unwrap();
+    }
+    conn.execute_batch(
+        "INSERT INTO projects(id, name, path, trusted, is_git, created_at)
+         VALUES ('p1', 'P', '/tmp/provenance-p1', 1, 0, '2026-01-01T00:00:00Z');
+         INSERT INTO crew_decisions(id, project_id, domain, title, created_at, updated_at)
+         VALUES ('d1', 'p1', 'product_behavior', 'Rule', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+         INSERT INTO crew_decision_versions(
+             id, decision_id, project_id, version_num, rule_summary, choice_kind, rationale,
+             assumptions_json, invalidation_conditions_json, lifecycle_state, source_kind,
+             origin_revision, approved_by, created_at)
+         VALUES ('v1', 'd1', 'p1', 1, 'Old rule', 'custom', '', '[]', '[]', 'recorded',
+             'person_direct', 'rev-1', 'person', '2026-01-01T00:00:00Z');
+         INSERT INTO crew_decision_evidence(
+             id, decision_version_id, project_id, check_id, check_kind, tested_revision,
+             config_digest, result, recorded_at)
+         VALUES ('e1', 'v1', 'p1', 'check-1', 'project_test', 'rev-1', 'digest-1', 'pass',
+             '2026-01-01T00:00:00Z');",
+    )
+    .unwrap();
+    drop(conn);
+    let store = Store::open(&path, "epoch-b").unwrap();
+    let source: String = store
+        .reader()
+        .query_row(
+            "SELECT source_kind FROM crew_decision_versions WHERE id='v1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(source, "person_direct");
+    let check: String = store
+        .reader()
+        .query_row(
+            "SELECT check_kind FROM crew_decision_evidence WHERE id='e1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(check, "project_test");
+    store
+        .writer()
+        .execute_batch(
+            "INSERT INTO crew_decisions(id, project_id, domain, title, created_at, updated_at)
+             VALUES ('d2', 'p1', 'product_behavior', 'Comparison', '2026-01-01T00:00:01Z', '2026-01-01T00:00:01Z');
+             INSERT INTO crew_decision_versions(
+                 id, decision_id, project_id, version_num, rule_summary, choice_kind, rationale,
+                 assumptions_json, invalidation_conditions_json, lifecycle_state, source_kind,
+                 source_ref_id, origin_revision, approved_by, created_at)
+             VALUES ('v2', 'd2', 'p1', 1, 'Chosen fix', 'custom', '', '[]', '[]', 'recorded',
+                 'counterexample_comparison', 'cmp-1', 'rev-1', 'person', '2026-01-01T00:00:02Z');
+             INSERT INTO crew_decision_evidence(
+                 id, decision_version_id, project_id, check_id, check_kind, tested_revision,
+                 config_digest, result, recorded_at)
+             VALUES ('e2', 'v2', 'p1', 'counterexample:cmp-1', 'counterexample_comparison',
+                 'rev-1', 'digest-1', 'pass', '2026-01-01T00:00:02Z');",
+        )
+        .unwrap();
+    let stored: (String, String) = store
+        .reader()
+        .query_row(
+            "SELECT v.source_kind, e.check_kind FROM crew_decision_versions v
+             JOIN crew_decision_evidence e ON e.decision_version_id=v.id WHERE v.id='v2'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        stored,
+        (
+            "counterexample_comparison".to_owned(),
+            "counterexample_comparison".to_owned()
+        )
+    );
+}

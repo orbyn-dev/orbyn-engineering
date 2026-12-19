@@ -236,7 +236,7 @@ impl Core {
                 "Replay the comparison when the scenario, fixture or checkout revision changes."
                     .into(),
             ]),
-            source_kind: Some(DecisionSourceKind::PersonDirect),
+            source_kind: Some(DecisionSourceKind::CounterexampleComparison),
             source_ref_id: Some(record.id.clone()),
             origin_revision: Some(record.revision.clone()),
             scopes: if scopes.is_empty() {

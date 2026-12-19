@@ -5321,10 +5321,11 @@ and question detection reuse the pure engine. Only a clean four-version result w
 fixes that differ observably raises a question; a pre-existing base failure, an interaction, an
 investigate result or an inconclusive combined version records the versions and classification
 without asking the person to choose. Choosing fix 1 or fix 2
-atomically records one project decision (existing source kind `person_direct` and evidence
-check `project_test`, with `source_ref_id` naming the comparison, bound to the compared
-revision and comparison digest, with repo-path scopes for the selected pair); accept both,
-decide later and dismiss record no policy. A changed scenario or checkout revision marks the
+atomically records one project decision with the dedicated source kind
+`counterexample_comparison` and evidence check kind `counterexample_comparison` (migration 150
+widens those CHECK lists while preserving existing rows), `source_ref_id` naming the comparison,
+bound to the compared revision and comparison digest, with repo-path scopes for the selected
+pair; accept both, decide later and dismiss record no policy. A changed scenario or checkout revision marks the
 comparison stale: choosing is refused, while decide later and dismiss remain available and still
 record no rule; the answer transaction rechecks the scenario version, digest, status and checkout
 revision inside the transaction. A Person can cancel a live comparison through `POST
@@ -5385,7 +5386,9 @@ were renumbered in order to 134 (`usage_requests`), 135 (`crew_direct_messages`)
 (`crew_checkpoint_requests`). An incompatible
 database created by an unmerged feature build with the old ledger must stay untouched
 until it has a supported migration path. Version 133 requires both the Reality schema
-at 130 and the Counterexamples schema at 132.
+at 130 and the Counterexamples schema at 132. Migration 150 rebuilds the decision version and
+evidence tables to add the dedicated `counterexample_comparison` source and check kinds while
+copying every existing row.
 
 In a trusted project the Chief/Crew planning context (`crew_turn_context`) also carries a bounded
 `<crew-counterexample trust="data">` section with the latest active scenarios and unresolved

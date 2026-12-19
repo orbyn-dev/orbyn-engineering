@@ -2,7 +2,6 @@
 
 use super::crew_schema::*;
 use super::store_sql as sql;
-
 pub const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL),
     (2, THREAD_LIFECYCLE),
@@ -162,7 +161,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (140, sql!("crew_planning/crew_workflows.sql")),
     (141, sql!("core/plugins_and_computer_grants.sql")),
     // 142 E2 all-channel stall asks; 143 dispatch intents (C renumbered); 144–147 store
-    // hardening/cascade/index migrations; 148 channel crew runs (channel accounting).
+    // hardening/cascade/index migrations; 148 channel crew runs; 149 claude path cleanup; 150 provenance.
     (
         142,
         sql!("crew_planning/checkpoints/crew_checkpoint_requests_all_channel.sql"),
@@ -174,6 +173,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (147, sql!("usage_requests_cumulative_index.sql")),
     (148, sql!("crew_continuity/crew_channel_runs.sql")),
     (149, sql!("core/claude_engine_path_cleanup.sql")),
+    (150, sql!("crew_planning/direct/provenance.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
