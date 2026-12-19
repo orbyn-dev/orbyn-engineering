@@ -92,6 +92,46 @@ impl Store {
         }
     }
 
+    /// The active finding whose repair or independent-verifier task matches `task_id`.
+    pub fn counterexample_finding_by_task(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<CounterexampleFinding>> {
+        let conn = self.reader();
+        let record: Option<String> = conn
+            .query_row(
+                "SELECT record FROM crew_counterexample_findings
+                 WHERE json_extract(record, '$.assignment.taskId')=?1
+                    OR json_extract(record, '$.assignment.verifierTaskId')=?1
+                 ORDER BY rowid DESC LIMIT 1",
+                params![task_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match record {
+            Some(record) => Ok(Some(parse(record)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Escalated findings across projects, newest first, for the needs-you inbox.
+    pub fn counterexample_escalated_findings(&self) -> Result<Vec<CounterexampleFinding>> {
+        let conn = self.reader();
+        let mut rows = conn.prepare(
+            "SELECT record FROM crew_counterexample_findings
+             WHERE json_extract(record, '$.state')='escalated'
+             ORDER BY rowid DESC LIMIT ?1",
+        )?;
+        let mut out = vec![];
+        for record in rows.query_map(
+            params![super::crew_counterexample_retention::MAX_FINDINGS],
+            |row| row.get::<_, String>(0),
+        )? {
+            out.push(parse(record?)?);
+        }
+        Ok(out)
+    }
+
     pub fn counterexample_insert_finding(&self, finding: &CounterexampleFinding) -> Result<()> {
         self.commit(|tx, _| {
             let project = &finding.project_id;

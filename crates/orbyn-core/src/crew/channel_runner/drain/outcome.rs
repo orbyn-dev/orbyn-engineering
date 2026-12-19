@@ -269,7 +269,7 @@ impl Core {
 
     #[allow(clippy::too_many_arguments)]
     pub(in crate::crew::channel_runner) fn post_bot_outcome_to_parent(
-        &self,
+        self: &Arc<Self>,
         parent_thread_id: &str,
         bot_id: &str,
         bot_name: &str,
@@ -356,5 +356,8 @@ impl Core {
                 );
             }
         }
+        // A task linked to a Counterexamples finding advances the bounded repair and independent
+        // verification loop; every other task is ignored by the lookup.
+        self.counterexample_task_settled(task_id);
     }
 }

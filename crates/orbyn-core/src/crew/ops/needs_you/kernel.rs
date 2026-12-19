@@ -42,6 +42,16 @@ impl NeedsYouStore<'_> {
         fn crew_tasks_with_autopilot_event(k: &str, c: Opt<'_>, p: Opt<'_>) -> BTreeSet<String>;
         fn crew_needs_you_dismissals() -> Vec<st::NeedsYouDismissal>;
     }
+
+    pub(super) fn counterexample_escalated_findings(
+        &self,
+    ) -> Result<Vec<wire::CounterexampleFinding>> {
+        self.0.counterexample_escalated_findings()
+    }
+
+    pub(super) fn crew_task(&self, id: &str) -> Result<Option<st::CrewTask>> {
+        self.0.crew_task(id)
+    }
 }
 
 /// Narrow read-only reader for device-wide `crew_needs_you` (zero `&Core`, zero write handles).
