@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionPlan } from "../../../../../generated/SessionPlan";
@@ -157,7 +157,6 @@ describe("ChiefPlanDock unified source", () => {
     useThreadLogs.setState({ logs: { "t-live": log } });
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ revision: 0, plan: null }), { status: 200 })));
     const { container } = render(<ChiefPlanDock threadId="t-live" />);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(container).toBeEmptyDOMElement();
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
 });
