@@ -555,3 +555,33 @@ async fn dirty_or_busy_upgrade_refusal_leaves_overlay_untouched() {
     let edited = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
     assert!(rev().as_deref() == Some("rev-old") && edited == "local edit");
 }
+
+#[tokio::test]
+async fn disposable_caches_do_not_block_snapshot_upgrade() {
+    let dir = TempDir::new();
+    let upstream = library(&dir.path().join("upstream"));
+    let ws = workspace(&dir, &upstream.to_string_lossy(), Some(bundle(&dir)));
+    ws.provision().await.unwrap();
+    let root = ws.root().unwrap();
+    std::fs::write(
+        root.join(".gitignore"),
+        "/repo/\n.DS_Store\n__pycache__/\n*.pyc\n",
+    )
+    .unwrap();
+    run_git(&root, &["add", ".gitignore"]);
+    let commit = [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-qm",
+        "x",
+    ];
+    run_git(&root, &commit);
+    std::fs::write(root.join(".DS_Store"), "finder").unwrap();
+    std::fs::create_dir_all(root.join("skills/one/__pycache__")).unwrap();
+    std::fs::write(root.join("skills/one/__pycache__/m.cpython-312.pyc"), "pyc").unwrap();
+    std::fs::write(root.join("skills/one/helper.pyc"), "pyc").unwrap();
+    assert!(ws.upgrade_snapshot(true).await.unwrap());
+}

@@ -136,7 +136,7 @@ async fn library_status_omits_windows_advice_when_links_fail_on_unix() {
         rollback: None,
         snapshot: None,
     };
-    let status = library_status(&state).await;
+    let status = library_status(&state, None).await;
     assert!(!status.native_skills);
     assert_eq!(
         status.problem.as_deref(),

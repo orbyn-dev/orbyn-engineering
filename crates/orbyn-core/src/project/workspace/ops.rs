@@ -8,7 +8,9 @@ use super::boundary::{
     dirty_files, head, remove_path_no_follow, repair_missing_skill_links, validate_library,
 };
 use super::status::{ahead_behind, incoming, revision_of, upstream_of};
-use super::{CLONE_SYMLINKS, RemovalFence, Rollback, Workspace, WorkspaceState};
+use super::{
+    CLONE_SYMLINKS, RemovalFence, Rollback, Workspace, WorkspaceState, migrate_library_url,
+};
 use crate::error::{CoreError, Result};
 use crate::source_control::git::{git, text};
 use crate::util::{canonicalize, new_id};
@@ -19,29 +21,38 @@ impl Workspace {
     /// done at any time no run is active. A URL, or nothing, asks for the clone now
     /// rather than whenever the background attempt next gets to it.
     pub async fn setup(&self, request: WorkspaceSetup) -> Result<WorkspaceStatus> {
-        if request.url.is_some() && request.adopt_path.is_some() {
+        let WorkspaceSetup { url, adopt_path } = request;
+        if url.is_some() && adopt_path.is_some() {
             return Err(CoreError::Invalid(
                 "Choose a URL or a folder, not both.".into(),
             ));
         }
-        if let Some(path) = request.adopt_path {
+        if let Some(path) = adopt_path {
             return self.adopt(Path::new(&path)).await;
         }
+        let url = url.map(|url| migrate_library_url(&url).unwrap_or(url));
         let state = match self.current() {
             Some(mut state) if state.snapshot.is_some() => {
-                state.url = request.url.or(state.url);
+                state.url = url.or_else(|| {
+                    state
+                        .url
+                        .map(|saved| migrate_library_url(&saved).unwrap_or(saved))
+                });
                 self.save(state)?;
                 self.upgrade_snapshot(false).await?;
                 return self.compute_status(&[]).await;
             }
-            Some(_) if request.url.is_none() => return self.compute_status(&[]).await,
+            Some(_) if url.is_none() => return self.compute_status(&[]).await,
             Some(_) => {
                 return Err(CoreError::Invalid(
                     "The library is already a clone. Adopt a folder to use another.".into(),
                 ));
             }
             None => {
-                let url = request.url.unwrap_or_else(|| self.default_url.clone());
+                let url = url.unwrap_or_else(|| {
+                    migrate_library_url(&self.default_url)
+                        .unwrap_or_else(|| self.default_url.clone())
+                });
                 self.clone_library(&url).await?
             }
         };
