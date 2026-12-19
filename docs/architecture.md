@@ -5291,7 +5291,9 @@ never stored verbatim and the thread fallback for an inconclusive comparison is 
 that ends without the requested
 completion is inconclusive (`notCompleted`), never a pass or a finding, matching the Phase 1
 reference judge; there is no local build fallback and no simulated Futures replay
-substitutes for a browser observation. The repository browser runner serves the real Reviews
+substitutes for a browser observation. Every observed sample carries its `mutationBoundary` flag
+from the observer's DOM-mutation sampling, so a transient violation keeps whether it was seen at a
+frame boundary or only in mutation samples. The repository browser runner serves the real Reviews
 and Issues pages, the code-owned P6 hand-authored pages (`inbox.draft-preservation.v1` and
 `chief.model-inheritance.v1`), and, for the calibration fixture
 `reviews.switch-identity-fixture.v1`, the code-owned hand-authored broken Reviews page; that
@@ -5350,8 +5352,8 @@ pin in the person-configured runner JSON (`digest`) or config is checked against
 probe's digest, and a mismatch reports the runner unavailable instead of trusting it. A missing,
 dirty, duplicate, mismatched, shifting or unadvertised variant is inconclusive; the static
 calibration and P6 hand-authored fixtures are not advertised or accepted for variant requests,
-and the opt-in real-build spec exercises four real variant trees (frontend variants over one backend in the shipped demo,
-distinct backend binaries when configured). Relevance
+and the opt-in real-build spec exercises four real variant trees (frontend variants over one
+backend in the shipped demo, distinct backend binaries when configured). Relevance
 selection keeps at most four overlapping pairs and replays the highest-ranked one; classification
 and question detection reuse the pure engine. Only a clean four-version result with two valid
 fixes that differ observably raises a question; a pre-existing base failure, an interaction, an

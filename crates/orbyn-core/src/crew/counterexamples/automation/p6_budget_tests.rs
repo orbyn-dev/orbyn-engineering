@@ -77,6 +77,7 @@ impl ScenarioRunner for PassRunner {
                 actions: Vec::new(),
                 loading: false,
                 completed: true,
+                mutation_boundary: false,
             }],
             duration_ms: 5,
             observed_tree: None,

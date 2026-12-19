@@ -14,7 +14,7 @@ use super::test_support::{
 use crate::Core;
 use crate::testing::TempDir;
 
-async fn wait_until(mut check: impl FnMut() -> bool, what: &str) {
+pub(super) async fn wait_until(mut check: impl FnMut() -> bool, what: &str) {
     for _ in 0..40_000 {
         if check() {
             return;
@@ -24,7 +24,7 @@ async fn wait_until(mut check: impl FnMut() -> bool, what: &str) {
     panic!("timed out waiting for {what}");
 }
 
-async fn setup_team(dir: &TempDir) -> (Arc<Core>, String, orbyn_contracts::Thread) {
+pub(super) async fn setup_team(dir: &TempDir) -> (Arc<Core>, String, orbyn_contracts::Thread) {
     let core = stub_core(dir);
     let (project, thread) = trusted_project(&core, dir, "automation");
     save_team_profile(&core, &project).await;
@@ -39,7 +39,7 @@ async fn setup_team(dir: &TempDir) -> (Arc<Core>, String, orbyn_contracts::Threa
     (core, project, thread)
 }
 
-fn start_body(
+pub(super) fn start_body(
     scenario: &orbyn_contracts::CounterexampleScenario,
     thread: &str,
 ) -> ScenarioRunStart {
@@ -49,7 +49,11 @@ fn start_body(
     }
 }
 
-async fn wait_run(core: &Arc<Core>, project: &str, id: &str) -> orbyn_contracts::CounterexampleRun {
+pub(super) async fn wait_run(
+    core: &Arc<Core>,
+    project: &str,
+    id: &str,
+) -> orbyn_contracts::CounterexampleRun {
     let mut run = core.crew_counterexample_run(project, id).unwrap();
     for _ in 0..40_000 {
         run = core.crew_counterexample_run(project, id).unwrap();
@@ -61,12 +65,12 @@ async fn wait_run(core: &Arc<Core>, project: &str, id: &str) -> orbyn_contracts:
     run
 }
 
-fn has_pending_batches(core: &Arc<Core>, thread_id: &str) -> bool {
+pub(super) fn has_pending_batches(core: &Arc<Core>, thread_id: &str) -> bool {
     let reg = core.crew.channel_runs.lock().unwrap();
     reg.wake.has_pending_batches(thread_id)
 }
 
-fn session_plan_has_steps(core: &Arc<Core>, thread_id: &str) -> bool {
+pub(super) fn session_plan_has_steps(core: &Arc<Core>, thread_id: &str) -> bool {
     core.store
         .session_plan(thread_id)
         .unwrap()
@@ -74,7 +78,10 @@ fn session_plan_has_steps(core: &Arc<Core>, thread_id: &str) -> bool {
         .is_some_and(|plan| !plan.steps.is_empty())
 }
 
-fn finding_of(core: &Arc<Core>, project: &str) -> orbyn_contracts::CounterexampleFinding {
+pub(super) fn finding_of(
+    core: &Arc<Core>,
+    project: &str,
+) -> orbyn_contracts::CounterexampleFinding {
     let mut findings = core.store.counterexample_findings(project).unwrap();
     assert_eq!(findings.len(), 1, "{findings:?}");
     findings.remove(0)

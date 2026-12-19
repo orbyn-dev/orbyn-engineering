@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { startProject } from "../../real/service";
-import { installFrameObserver, resetFrameObserver, stopFrameObserver, type ObserverConfig } from "../../real/counterexamples/observer";
+import { attachMutationBoundaries, installFrameObserver, resetFrameObserver, stopFrameObserver, type ObserverConfig } from "../../real/counterexamples/observer";
 import { serveP6Fixture, INBOX_DRAFT_FIXTURE_DIGEST, CHIEF_INHERIT_FIXTURE_DIGEST } from "../../real/counterexamples/fixtures";
 import type { RunnerPayload, RunnerResponse, RunnerSample } from "./runner-entry";
 
@@ -184,7 +184,7 @@ export async function runIssuesSchedule(page: Page, payload: RunnerPayload): Pro
     await idle();
     await frame(page);
     const observed = await stopFrameObserver(page);
-    const samples = observed.samples as RunnerSample[];
+    const samples = attachMutationBoundaries(observed.samples, observed.meta.mutationBoundaries) as RunnerSample[];
     const completed = samples.some((sample) => sample.completed);
     if (!completed && (arrivals.get(target.key) ?? 0) === 0) {
       return failure(payload, "The requested issue's controlled reply never arrived.", Date.now() - startedAt);
@@ -289,7 +289,7 @@ async function runP6Schedule(
     }
     await frame(page);
     const observed = await stopFrameObserver(page);
-    const samples = observed.samples as RunnerSample[];
+    const samples = attachMutationBoundaries(observed.samples, observed.meta.mutationBoundaries) as RunnerSample[];
     return {
       ok: true,
       runner,

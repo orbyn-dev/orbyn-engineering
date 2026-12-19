@@ -171,6 +171,23 @@ fn inheritance_fails_a_mixed_or_missing_effort() {
 }
 
 #[test]
+fn mutation_boundary_evidence_stays_on_the_violating_sample() {
+    let spec = simple_spec();
+    let schedule = switch_schedule();
+    let sample = Sample::new(2, 80, "switching")
+        .selected(NEW)
+        .detail(OLD)
+        .body(OLD)
+        .mutation_boundary();
+    let wire = serde_json::to_value(&sample).unwrap();
+    assert_eq!(wire["mutationBoundary"], true);
+    let observation = Observation::completed(vec![ready(1, 60, OLD), sample]);
+    let result = judge(&spec, &schedule, &observation);
+    assert_eq!(result.verdict, Verdict::Fail);
+    assert!(result.earliest.unwrap().mutation_boundary);
+}
+
+#[test]
 fn unseen_variation_is_distinct_from_every_generated_schedule() {
     let spec = simple_spec();
     let budget = Budget::default();

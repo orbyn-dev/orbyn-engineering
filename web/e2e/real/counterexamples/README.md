@@ -92,7 +92,9 @@ The observer reads the orbyn Reviews DOM contract (mirrored by the hand-authored
 - loading: a skeleton, a visible `[role=status]` starting `Checking for updates`/`Loading`, or a
   `.pulls-rail-empty` starting `Loading`.
 
-The Issues adapter reads the selected issue row, detail heading, `.iss-body` marker, enabled actions
+A frame sampled at a DOM-mutation boundary carries `mutationBoundary: true`; the browser runner
+copies the observer's `meta.mutationBoundaries` seqs onto the returned samples as well. The
+Issues adapter reads the selected issue row, detail heading, `.iss-body` marker, enabled actions
 and loading state; the P6 adapter reads `[data-ce-option][aria-selected='true']`,
 `[data-ce-detail]`, `[data-ce-body]` and enabled actions inside `[data-ce-surface]`.
 

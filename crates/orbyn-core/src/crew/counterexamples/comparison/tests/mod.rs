@@ -209,6 +209,7 @@ pub(super) fn initial(first: &str) -> CounterexampleSample {
         actions: vec![first.into()],
         loading: false,
         completed: false,
+        mutation_boundary: false,
     }
 }
 
@@ -223,6 +224,7 @@ pub(super) fn blank(target: &str, seq: u32) -> CounterexampleSample {
         actions: Vec::new(),
         loading: true,
         completed: false,
+        mutation_boundary: false,
     }
 }
 
@@ -237,6 +239,7 @@ pub(super) fn labelled(target: &str, shown: &str, seq: u32) -> CounterexampleSam
         actions: Vec::new(),
         loading: true,
         completed: false,
+        mutation_boundary: false,
     }
 }
 
@@ -251,6 +254,7 @@ pub(super) fn mismatch(target: &str, previous: &str, seq: u32) -> Counterexample
         actions: vec![previous.into()],
         loading: false,
         completed: false,
+        mutation_boundary: false,
     }
 }
 
@@ -265,5 +269,6 @@ pub(super) fn settled(target: &str, seq: u32) -> CounterexampleSample {
         actions: vec![target.into()],
         loading: false,
         completed: true,
+        mutation_boundary: false,
     }
 }

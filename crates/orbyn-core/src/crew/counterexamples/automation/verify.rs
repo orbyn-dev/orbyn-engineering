@@ -24,7 +24,7 @@ const VERIFY_REPEATS: u32 = 3;
 impl Core {
     /// Claims one verification check atomically, replays the unchanged scenario and one unseen
     /// timing variation through the approved runner, persists both runs and records the verdict.
-    pub(super) async fn counterexample_verify_with_runs(
+    pub(crate) async fn counterexample_verify_with_runs(
         self: &Arc<Self>,
         finding: &CounterexampleFinding,
         verifier_task_id: &str,
