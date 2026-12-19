@@ -722,7 +722,7 @@ These block release, not development. Do not work around them.
 
 - `claude auth login` on a test machine, for a live Claude turn.
 - A real Windows machine for a hands-on run.
-- Apple Developer ID, Azure Artifact Signing (the six values listed in [releasing.md](releasing.md#windows-authenticode-signing-tracked)), update hosting and an updater key.
+- Apple Developer ID, Azure Artifact Signing (formerly Azure Trusted Signing; the six values listed in [releasing.md](releasing.md#windows-authenticode-signing-tracked)), update hosting and an updater key.
 
 The tested-versions signing key is not in the repository. It lives only on the
 development Mac at `~/.local/share/orbyn-handoff/tested-versions-signing.key`. Do

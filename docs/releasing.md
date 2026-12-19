@@ -34,7 +34,7 @@ In both macOS cases `codesign --verify --deep --strict` runs on the `.app` and t
 
 ## Windows Authenticode signing (tracked)
 
-The `package-windows` job signs the Windows binaries and NSIS installer with Azure Artifact Signing through Tauri's `bundle.windows.signCommand` (`artifact-signing-cli -e <endpoint> -a <account> -c <profile> -d "Orbyn Engineering" %1`, pinned to `artifact-signing-cli` 0.12.0). The step runs only when the signing configuration is complete:
+The `package-windows` job signs the Windows binaries and NSIS installer with Azure Artifact Signing (formerly Azure Trusted Signing) through Tauri's `bundle.windows.signCommand` (`artifact-signing-cli -e <endpoint> -a <account> -c <profile> -d "Orbyn Engineering" %1`, pinned to `artifact-signing-cli` 0.12.0). The step runs only when the signing configuration is complete:
 
 | Name | Kind | Value |
 | --- | --- | --- |
