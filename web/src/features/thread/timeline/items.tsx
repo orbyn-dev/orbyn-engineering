@@ -1,4 +1,4 @@
-import { failedEngineOf, formatFailureCopy, isErrorBannerMounted, PreparationRetryButton, ResendButton, subscribeErrorBannerState } from "../banners/ThreadBanners";
+import { formatFailureCopy, isErrorBannerMounted, PreparationRetryButton, ResendButton, subscribeErrorBannerState } from "../banners/ThreadBanners";
 import { navigate } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { MessageActions } from "../messages/MessageActions";
@@ -31,8 +31,6 @@ import { TrailRun, trailKeys } from "../trail/ToolTrail";
 import { useThreadOfTimeline, useTimelineRuns } from "./timelineThread";
 import { BotResultRow } from "../crew/BotResultRow";
 import { ComparisonCard, InlineFindingCard } from "../../crew";
-import { ClaudeHostActions, useHostFor } from "../../enginehost";
-import { isClaudeEngine, useClaudeEnginePath } from "../../../product/engines/claudePath";
 import type { ActivityItem, ApprovalItem, DiffSummaryItem, MessageItem, NoticeItem, ReasoningItem, StoppedItem, StoppedTask, ToolItem } from "../../../product/timeline/types";
 
 const STEER_MARKS = {
@@ -191,33 +189,11 @@ function Activity({ item }: { item: ActivityItem }) {
   );
 }
 
-/** The two run failures a Claude host owns: one that could not start, and one the host cut mid-run. */
-const CLAUDE_HOST_FAILURES = new Set(["engine_unavailable", "engine_host_stopped"]);
-
-/** The Claude host's two ways out, with the failed run itself and without sending anything. */
-function ClaudeHostFailureActions({ threadId, code, failedEngineId }: { threadId: string; code: string | null; failedEngineId: string | null }) {
-  const thread = useWorkspace((state) => state.threads[threadId]);
-  const engine = useWorkspace((state) => (failedEngineId ? state.engines.data?.find((e) => e.id === failedEngineId) : undefined));
-  const { path } = useClaudeEnginePath();
-  const hostFor = engine?.instance_of ?? failedEngineId ?? thread?.engine ?? null;
-  const host = useHostFor(hostFor);
-  const [error, setError] = useState<string | null>(null);
-  if (!thread || !isClaudeEngine(failedEngineId ?? thread.engine, engine?.instance_of) || path !== "sdk" || !CLAUDE_HOST_FAILURES.has(code ?? "")) return null;
-  return (
-    <div className="notice-actions">
-      <ClaudeHostActions host={host} hostId={host?.id ?? hostFor} onError={setError} showUpdate={false} alwaysRetry />
-      {error ? <span className="field-error" role="alert">{error}</span> : null}
-    </div>
-  );
-}
-
 function Notice({ item }: { item: NoticeItem }) {
   const threadId = useThreadOfTimeline();
   const timestampFormat = useUi((state) => state.timestampFormat);
   const thread = useWorkspace((state) => (threadId ? state.threads[threadId] : undefined));
   const engines = useWorkspace((state) => state.engines.data);
-  const failedEngineId = failedEngineOf(item, thread?.engine);
-  const failedEngine = failedEngineId ? engines?.find((entry) => entry.id === failedEngineId) : undefined;
   const bannerMounted = useSyncExternalStore(subscribeErrorBannerState, () => isErrorBannerMounted(threadId, item.key));
   const preparation = item.code === "workspace_preparation_failed" || item.code === "workspace_preparation_unavailable";
   // Preserve the history and provider reason without offering a direct send.
@@ -225,7 +201,6 @@ function Notice({ item }: { item: NoticeItem }) {
   const record = isHistoricalRecord(thread);
   const quota = usageLimitCopy(item.text);
   const resendable = !record && !quota && failureWantsResend(item.text);
-  const hostFailure = !!threadId && CLAUDE_HOST_FAILURES.has(item.code ?? "") && !!thread && isClaudeEngine(failedEngineId ?? thread.engine, failedEngine?.instance_of);
   if (item.code === "run_stopped") {
     return (
       <div className="stop-mark" data-minimap={item.key}>
@@ -249,7 +224,7 @@ function Notice({ item }: { item: NoticeItem }) {
   const copy = formatFailureCopy(item, thread?.engine, engines);
   // When ThreadErrorBanner is actively showing this failure above the composer, keep the
   // transcript entry as a concise marker so the user never sees two identical error cards.
-  if (bannerMounted && !hostFailure && !preparation && !record) {
+  if (bannerMounted && !preparation && !record) {
     return <p className="notice" data-minimap={item.key}>{copy.failedEngineLabel ? `Run failed · ${copy.failedEngineLabel}` : "Run failed"}</p>;
   }
   const heading = sideQuestion ? "Couldn’t answer" : copy.switchedEngine && copy.failedEngineLabel ? `${copy.failedEngineLabel} failed` : "Run failed";
@@ -259,14 +234,13 @@ function Notice({ item }: { item: NoticeItem }) {
       <div>
         <strong>{heading}</strong>
         <p>{copy.switchedEngine ? copy.text.replace(`${copy.failedEngineLabel} failed: `, "") : copy.text}</p>
-        {!record && !quota && item.code && !preparation && !resendable && !hostFailure && !item.signIn ? <Pill>{item.code}</Pill> : null}
+        {!record && !quota && item.code && !preparation && !resendable && !item.signIn ? <Pill>{item.code}</Pill> : null}
         {!record && copy.bundledSignIn ? (
           <div className="notice-actions">
             <Button small tone="primary" onClick={() => navigate({ name: "settings", section: "providers" })}>Open connection settings</Button>
           </div>
         ) : null}
         {resendable && threadId ? <div className="notice-actions"><ResendButton threadId={threadId} seq={item.seq} label="Resend" /></div> : null}
-        {!record && hostFailure && threadId ? <ClaudeHostFailureActions threadId={threadId} code={item.code} failedEngineId={failedEngineId} /> : null}
         {!record && threadId && item.runId && item.code === "workspace_preparation_failed" ? <PreparationRetryButton threadId={threadId} runId={item.runId} /> : null}
       </div>
     </div>

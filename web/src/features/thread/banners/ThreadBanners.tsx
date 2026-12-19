@@ -16,7 +16,6 @@ import { Button, IconButton } from "../../../ui/controls";
 import { usageShare } from "../composer/view/ComposerExtras";
 import { useCompacting } from "../useCompacting";
 import { failureIsRefusal, failureWantsResend, isCrewWakePrompt } from "../prompts/runFailures";
-import { isClaudeEngine } from "../../../product/engines/claudePath";
 import { isBareCompactPrompt } from "../../../product/timeline/compaction";
 import type { MessageItem, NoticeItem, ThreadItem } from "../../../product/timeline/types";
 import { isHistoricalRecord } from "../crew/AskChief";
@@ -330,11 +329,9 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
       || /^thread [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} already has an active writer$/i.test(failure.text));
   const scopedFailureKey = failure ? bannerKey(thread.id, failure.key) : null;
   const busyDismissKey = sessionBusy && failure?.runId ? `${thread.id}:${failure.runId}` : null;
-  const claudeHostOwned = Boolean(failure) && isClaudeEngine(failedEngineId ?? thread.engine, failedEngine?.instance_of)
-    && (failure?.code === "engine_unavailable" || failure?.code === "engine_host_stopped");
   const preparationOwned = failure?.code === "workspace_preparation_failed" || failure?.code === "workspace_preparation_unavailable";
   const bannerHidden = !failure || (sessionBusy ? Boolean(busyDismissKey && dismissed.has(busyDismissKey))
-    : Boolean(scopedFailureKey && dismissed.has(scopedFailureKey)) || claudeHostOwned || preparationOwned);
+    : Boolean(scopedFailureKey && dismissed.has(scopedFailureKey)) || preparationOwned);
   const activeKey = bannerHidden ? null : scopedFailureKey;
 
   useEffect(() => {
