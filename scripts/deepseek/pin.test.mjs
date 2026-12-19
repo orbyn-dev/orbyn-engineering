@@ -30,7 +30,7 @@ function tempDir() {
 }
 
 /** A minimal valid stage, its manifest built from the active pin. */
-function makeStage({ dir = tempDir(), platform = process.platform, arch = process.arch, nodeVersion = process.version.replace(/^v/, ""), manifest = {}, files = {} } = {}) {
+function makeStage({ dir = tempDir(), platform = process.platform, arch = process.arch, nodeVersion = active.toolchain.node.build, manifest = {}, files = {} } = {}) {
   mkdirSync(join(dir, "app", "lib"), { recursive: true });
   mkdirSync(join(dir, "node", "bin"), { recursive: true });
   const consumerLock = active.consumerLocks?.[`${platform}-${arch}`];
