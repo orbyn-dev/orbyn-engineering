@@ -52,7 +52,7 @@
     "crates/orbyn-core/src/conversation/runs/turn/start.rs": 627,
     "crates/orbyn-core/src/conversation/threads.rs": 674,
     "crates/orbyn-core/src/crew/autopilot/merge/correction.rs": 678,
-    "crates/orbyn-core/src/crew/autopilot/merge/gitops.rs": 875,
+    "crates/orbyn-core/src/crew/autopilot/merge/gitops.rs": 877,
     "crates/orbyn-core/src/crew/autopilot/merge/queue.rs": 652,
     "crates/orbyn-core/src/crew/autopilot/merge/watch.rs": 717,
     "crates/orbyn-core/src/crew/backtest/replay_tests.rs": 984,

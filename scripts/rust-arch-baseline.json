@@ -5,7 +5,6 @@
   "orbynd_git_spawns": {},
   "orbynd_store_refs": {},
   "unrouted_spawns": {
-    "crates/orbyn-core/src/crew/autopilot/merge/gitops.rs": 1,
     "crates/orbyn-host/src/child_env/mod.rs": 1,
     "crates/orbynd/src/bin/orbyn_fake_engine/acp.rs": 2,
     "crates/orbynd/src/bin/orbyn_fake_engine/shared.rs": 1
