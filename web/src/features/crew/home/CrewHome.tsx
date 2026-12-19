@@ -199,6 +199,7 @@ function CrewHomeContent({
     redirect({
       name: "crew", tab, ...(repo ? { repo } : {}),
       ...(tab === "activity" && filter === "reviewer" ? { filter } : {}),
+      ...(tab === "activity" && initialView !== undefined ? { view: initialView } : {}),
     });
   };
 

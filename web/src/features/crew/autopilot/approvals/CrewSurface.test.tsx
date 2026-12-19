@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
 import type { Project } from "../../../../generated/Project";
@@ -112,10 +113,19 @@ describe("CrewSurface", () => {
 
   it("opens the merge queue view in Crew Activity when the route keeps it", async () => {
     on("crew-review-queue");
-    useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project], loading: false, error: null } });
+    useWorkspace.setState({ projects: { data: [
+      { id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project,
+      { id: "p-notes", name: "local-notes", trusted: true, is_git: true, path: "/fixture/notes" } as Project,
+    ], loading: false, error: null } });
     window.location.hash = "#/crew/activity?filter=reviewer&view=merge-queue";
     render(<CrewSurface tab="activity" />);
     expect(await screen.findByText("task-keys")).toBeVisible();
+    expect(screen.getByRole("region", { name: "Merge queue" })).toBeVisible();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Project" }));
+    await user.click(within(screen.getByRole("listbox", { name: "Project" })).getByRole("option", { name: "local-notes" }));
+    expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&view=merge-queue&project=p-notes");
     expect(screen.getByRole("region", { name: "Merge queue" })).toBeVisible();
   });
 });
