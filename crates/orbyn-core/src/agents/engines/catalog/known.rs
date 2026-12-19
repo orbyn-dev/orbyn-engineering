@@ -4,7 +4,6 @@
 
 use orbyn_contracts::{CustomEngine, EngineTier, PermissionMode};
 
-pub use super::bundled::is_bundled;
 use super::instances::LOCAL_ACP_DRIVER;
 use super::is_builtin_engine;
 use crate::error::{CoreError, Result};
