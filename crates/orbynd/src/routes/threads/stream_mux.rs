@@ -15,6 +15,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post};
 use futures_util::{Stream, StreamExt, stream};
+use orbyn_core::account::{APPROVAL_POLL, APPROVAL_REQUESTS_POLL};
 use orbyn_core::{Core, CoreError};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -26,7 +27,10 @@ use super::explorer::{explorer_lease, watch_pairs};
 use super::stream::{engine_update_stream, environment_stream, follower, shell_stream};
 use super::usage::scan_progress_stream;
 use crate::http::mux::{Body, Hub, Out};
-use crate::http::{ApiJson, ApiResult, AppState};
+use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
+
+#[path = "stream_mux/account.rs"]
+mod account;
 
 /// The version `GET /api/info` advertises as `stream`.
 pub const VERSION: u8 = 1;
@@ -56,6 +60,8 @@ enum Topic {
     EngineUpdates,
     UsageScan,
     EngineHost,
+    AccountApproval,
+    AccountApprovals,
     Thread(String),
     CrewChannel(String),
     Explorer(String),
@@ -77,6 +83,8 @@ impl Topic {
             "engine-updates" => Ok(Self::EngineUpdates),
             "usage-scan" => Ok(Self::UsageScan),
             "engine-host" => Ok(Self::EngineHost),
+            "account-approval" => Ok(Self::AccountApproval),
+            "account-approvals" => Ok(Self::AccountApprovals),
             _ => match raw.split_once(':') {
                 Some(("thread", id)) if !id.is_empty() && id.len() <= 128 => {
                     Ok(Self::Thread(id.to_owned()))
@@ -187,6 +195,12 @@ async fn subscribe(
     let hub = state.access.streams.clone();
     let tx = hub.sender(&id, &principal)?;
     let topic = Topic::parse(&body.topic)?;
+    if state.remote && matches!(topic, Topic::AccountApproval | Topic::AccountApprovals) {
+        return Err(ApiFailure::forbidden(
+            "local_only",
+            "Do this from the computer the app runs on.",
+        ));
+    }
     let task = start(
         state.core.clone(),
         hub.clone(),
@@ -403,6 +417,19 @@ async fn start(
                     }
                 }
             })
+        }
+        Topic::AccountApproval => {
+            let initial = core.account.poll_approval().await?;
+            let frames = Box::pin(core.account.approval_stream(initial, APPROVAL_POLL));
+            tokio::spawn(account::follow(hub, id, tx, key, frames))
+        }
+        Topic::AccountApprovals => {
+            let initial = core.account.approval_requests().await?;
+            let frames = Box::pin(
+                core.account
+                    .approval_requests_stream(initial, APPROVAL_REQUESTS_POLL),
+            );
+            tokio::spawn(account::follow(hub, id, tx, key, frames))
         }
         Topic::Explorer(pairs) => {
             let (ready, watches) = explorer_lease(&core, &pairs).await?;

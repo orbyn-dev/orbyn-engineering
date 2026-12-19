@@ -19,10 +19,12 @@ mod approval;
 mod compute;
 mod confirm;
 mod sign_in;
+mod stream;
 use crate::error::{CoreError, Result};
 pub use approval::APPROVAL_LIFETIME;
 use approval::{Approval, Connect};
 pub(in crate::account) use confirm::Grant;
+pub use stream::{APPROVAL_POLL, APPROVAL_REQUESTS_POLL};
 
 /// How long a typed password counts for the sensitive actions.
 pub const CONFIRM_WINDOW: Duration = Duration::from_secs(10 * 60);
