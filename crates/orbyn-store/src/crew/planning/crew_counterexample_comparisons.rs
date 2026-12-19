@@ -8,12 +8,11 @@ use orbyn_contracts::{
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::Store;
+use super::crew_counterexample_retention::{MAX_COMPARISONS, make_room_for_comparison};
 use super::crew_counterexamples::{audit, check, parse};
 use crate::crew_decisions::{InitialEvidence, record_decision_in_tx};
 use crate::error::{CoreError, Result};
 use crate::util::now;
-
-const MAX_COMPARISONS: i64 = 100;
 
 /// SHA-256 over the immutable comparison evidence: scenario version, candidates, schedule, the
 /// four results and the question. Answers, state and timestamps are excluded.
@@ -112,16 +111,7 @@ impl Store {
         self.commit(|tx, _| {
             let project = &comparison.project_id;
             check(tx, project)?;
-            let count: i64 = tx.query_row(
-                "SELECT count(*) FROM crew_counterexample_comparisons WHERE project_id=?1",
-                [project],
-                |row| row.get(0),
-            )?;
-            if count >= MAX_COMPARISONS {
-                return Err(CoreError::Invalid(
-                    "Delete an older Counterexamples comparison before adding another.".into(),
-                ));
-            }
+            make_room_for_comparison(tx, project)?;
             // One experiment per project: no second live comparison and no live run at once.
             let live: i64 = tx.query_row(
                 "SELECT count(*) FROM crew_counterexample_comparisons
