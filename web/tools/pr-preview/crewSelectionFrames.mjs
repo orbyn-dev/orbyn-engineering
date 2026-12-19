@@ -17,20 +17,6 @@ export const crewSelectionFrames = {
     scenario: "crew",
     steps: [...openSummary("Project records"), ...openSummary("Compare evidence")],
   },
-  "crew-reality-inspect": {
-    route: "#/crew/activity?project=p-app",
-    scenario: "crew",
-    steps: [...openSummary("Project records"), ...openSummary("Compare evidence"), { do: "click", role: "button", name: "Inspect BTree index" }],
-  },
-  "crew-routine-approved": {
-    route: "#/crew/activity?project=p-app",
-    scenario: "crew",
-    steps: [
-      ...openSummary("While you were away"),
-      { do: "click", role: "button", name: "Approve next step" },
-      { do: "wait", ms: 600 },
-    ],
-  },
   "crew-feature-health": {
     route: "#/crew/activity?project=p-app",
     scenario: "crew",
