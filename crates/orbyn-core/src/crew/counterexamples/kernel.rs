@@ -180,6 +180,7 @@ mod tests {
                 digest,
                 passed: true,
                 run_id: Some(run_id.into()),
+                variation_run_id: None,
                 note: None,
             };
             core.crew_counterexample_verify_finding(&project, &proposed.id, v)

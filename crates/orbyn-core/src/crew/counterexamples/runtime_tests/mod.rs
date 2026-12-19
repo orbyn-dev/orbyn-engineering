@@ -535,6 +535,7 @@ async fn a_transient_mismatch_becomes_a_repeatable_finding_and_an_inline_thread_
                 digest: finding.digest.clone(),
                 passed: true,
                 run_id: Some(early_pass.id.clone()),
+                variation_run_id: None,
                 note: None,
             },
         )
@@ -558,6 +559,7 @@ async fn a_transient_mismatch_becomes_a_repeatable_finding_and_an_inline_thread_
                 digest: finding.digest.clone(),
                 passed: true,
                 run_id: None,
+                variation_run_id: None,
                 note: None,
             },
         )
@@ -571,6 +573,7 @@ async fn a_transient_mismatch_becomes_a_repeatable_finding_and_an_inline_thread_
                 digest: finding.digest.clone(),
                 passed: true,
                 run_id: Some(passing.id.clone()),
+                variation_run_id: None,
                 note: None,
             },
         )

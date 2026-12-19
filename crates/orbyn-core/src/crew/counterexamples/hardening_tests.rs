@@ -129,6 +129,7 @@ async fn dismissing_an_escalated_finding_stops_its_linked_waiting_task() {
                 digest: "digest-find-dismiss-stop".into(),
                 passed: false,
                 run_id: None,
+                variation_run_id: None,
                 note: None,
             },
         )
