@@ -8,7 +8,7 @@ import { DraftPreviewScope, previewFiles, type PreviewScope } from "../../produc
 import { isFileTab, parseFileTab, useUi } from "../../product/state/ui";
 import { Empty, Loading, NarrowBack } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
-import { redirect, routeHref, type Route } from "../../product/state/route";
+import { redirect, routeHref, useRoute, type Route } from "../../product/state/route";
 import { ScreenBoundary } from "./ScreenBoundary";
 
 export type PageRoute = Exclude<Route, { name: "settings" }>;
@@ -188,9 +188,10 @@ export function RouteView({
 }
 
 function ArchiveRoute() {
+  const route = useRoute();
   useEffect(() => {
-    if (window.location.hash === "#/settings/archive") redirect({ name: "archive" });
-  }, []);
+    if (/^#\/settings\/archive(?:\/|\?|$)/.test(window.location.hash)) redirect({ name: "archive" });
+  }, [route]);
   return (
     <section className="archive-history">
       <header className="archive-history-head">
