@@ -58,7 +58,7 @@ const APP_ONLY: [&str; 37] = [
     "auto_settle_keep_pull_requests",
     "auto_settle_on_merge",
     "claude_engine_path",
-    "compact_idle_threads",
+    "context_recovery_host_trigger",
     "continue_threads_after_update",
     "crew_backtest_settings",
     "crew_digest",

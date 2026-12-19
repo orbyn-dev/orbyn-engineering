@@ -153,6 +153,8 @@ export function handleSettingsRoutes(
           max_age_seconds: webhook ? edit.max_age_seconds ?? null : null,
           timestamp_path: webhook ? edit.timestamp_path ?? null : null,
         });
+        if (edit.model === undefined) delete task.model; else task.model = edit.model;
+        if (edit.permission_mode === undefined) delete task.permission_mode; else task.permission_mode = edit.permission_mode;
         return { status: 200, body: structuredClone(task) };
       }
       case "POST /api/tasks": {

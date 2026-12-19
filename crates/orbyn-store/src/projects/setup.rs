@@ -44,7 +44,6 @@ pub(crate) fn failed(tx: &Transaction<'_>, thread: &str) -> Result<bool> {
         |row| row.get(0),
     )?)
 }
-
 /// The run whose preparation owns a hold, including late messages after failure.
 pub(crate) fn hold_owner(tx: &Transaction<'_>, thread: &str) -> Result<Option<String>> {
     if !failed(tx, thread)? {
@@ -52,7 +51,6 @@ pub(crate) fn hold_owner(tx: &Transaction<'_>, thread: &str) -> Result<Option<St
     }
     Ok(tx.query_row("SELECT COALESCE(run_id, (SELECT id FROM runs WHERE thread_id = ?1 ORDER BY rowid LIMIT 1)) FROM thread_setup WHERE thread_id = ?1", [thread], |row| row.get(0)).optional()?.flatten())
 }
-
 pub(crate) fn owns_failure(tx: &Transaction<'_>, thread: &str, run: &str) -> Result<bool> {
     Ok(hold_owner(tx, thread)?.as_deref() == Some(run))
 }
@@ -694,6 +692,8 @@ mod tests {
             name: "Tick".into(),
             prompt: "go".into(),
             engine: "claude".into(),
+            model: None,
+            permission_mode: None,
             schedule: serde_json::from_value(serde_json::json!({ "kind": "webhook" })).unwrap(),
             enabled: true,
             signature: None,

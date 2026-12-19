@@ -68,7 +68,6 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "chat-while-a-turn-runs-enter", "title": "While a turn runs, Enter", "section": "chat", "keywords": "queue steer interrupt"},
   {"id": "chat-default-access-mode", "title": "Default access mode", "section": "chat", "keywords": "permissions approval trust"},
   {"id": "chat-show-answers", "title": "Show answers", "section": "chat", "keywords": "streaming response output"},
-  {"id": "chat-compact-idle-threads", "title": "Compact idle threads", "section": "chat", "keywords": "context memory summarize"},
   {"id": "chat-snooze-until-limits-reset", "title": "Snooze until limits reset", "section": "chat", "keywords": "rate limit pause wait"},
   {"id": "chat-resume-after-usage-limits", "title": "Resume after usage limits", "section": "chat", "keywords": "rate limit continue auto"},
   {"id": "diffs-diff-view", "title": "Diff view", "section": "diffs"},

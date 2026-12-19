@@ -151,7 +151,6 @@ const DEFINITIONS: &[Definition] = defs![
     "review_guide_instructions" Kind::Text, "", true;
     "review_guide_model" Kind::Text, "", true;
     "pull_request_merge_method" Kind::OneOf(MERGE), "", true;
-    "compact_idle_threads" Kind::Bool, false, false;
     "idle_compaction" Kind::OneOf(IDLE), "never", false;
     "snooze_limited_threads" Kind::Bool, false, false;
     "auto_resume_limited_threads" Kind::Bool, false, false;

@@ -1,14 +1,14 @@
 //! Scheduled tasks, webhooks and delegated threads. A webhook is untrusted input
 //! aimed at an agent, so its values reach a prompt only inside a per-request random
 //! tag, a task runs only in a trusted project, and the run keeps the thread's normal
-//! permission mode. The token is kept as a digest. The signing secret has to stay
+//! permission mode unless the task saved one. The token is kept as a digest. The signing secret has to stay
 //! readable to check an HMAC, so it stays in the database and is never returned.
 
 use std::collections::BTreeMap;
 
 use orbyn_contracts::{
-    BatchThread, BatchThreadResult, CreateThread, ScheduledTask, TaskRun, UpsertTask,
-    WebhookAddress, WebhookDelivery, WebhookEndpoint, WebhookFilter, WebhookSignature,
+    BatchThread, BatchThreadResult, ScheduledTask, TaskRun, UpsertTask, WebhookAddress,
+    WebhookDelivery, WebhookEndpoint, WebhookFilter, WebhookSignature,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -19,6 +19,7 @@ use crate::error::{CoreError, Result};
 use crate::store::AuditRecord;
 use crate::util::{hex, new_id, now, parse_time, random_bytes, random_token, sha256_hex, unix_now};
 
+mod fire;
 pub(crate) mod kernel;
 mod schedule;
 pub use schedule::{next_after_fire, next_run};
@@ -308,6 +309,8 @@ impl Core {
             name: request.name,
             prompt: request.prompt,
             engine: request.engine,
+            model: request.model.filter(|model| !model.trim().is_empty()),
+            permission_mode: request.permission_mode,
             schedule: request.schedule,
             enabled,
             signature: request.signature,
@@ -444,34 +447,6 @@ impl Core {
 
     pub fn deliveries(&self, id: &str) -> Result<Vec<WebhookDelivery>> {
         self.deliveries_routed(id)
-    }
-
-    /// Starts a task: in its thread, or in a new thread with its own engine.
-    async fn fire(&self, task: &ScheduledTask, prompt: &str) -> Result<(String, String)> {
-        if !self.store.project(&task.project_id)?.trusted {
-            return Err(CoreError::FolderUntrusted);
-        }
-        let thread = match &task.thread_id {
-            Some(thread) => thread.clone(),
-            None => {
-                self.create_job_thread(CreateThread {
-                    project_id: Some(task.project_id.clone()),
-                    engine: task.engine.clone(),
-                    model: None,
-                    title: Some(task.name.clone()),
-                    worktree: None,
-                    skill_profile: None,
-                    base_branch: None,
-                    effort: None,
-                    options: std::collections::BTreeMap::new(),
-                    branch_name_seed: None,
-                })
-                .await?
-                .id
-            }
-        };
-        let queued = self.runs.enqueue(&thread, prompt, &[])?;
-        Ok((thread, queued.id))
     }
 
     /// Fires now and records how that went. A manual run keeps the next scheduled slot if it is
