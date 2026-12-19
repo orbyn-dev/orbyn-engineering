@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Thread } from "../../../../api/types";
 import { useConnection } from "../../../../product/state/connection";
@@ -43,6 +43,12 @@ describe("Activity records across polling", () => {
     const initial = await screen.findByRole("region", { name: "Crew records" });
     const rows = initial.querySelectorAll("details").length;
     expect(rows).toBe(5);
+    const outer = initial.closest("details.ch-records-disclosure") as HTMLDetailsElement | null;
+    expect(outer?.open).toBe(false);
+    for (const row of initial.querySelectorAll("details")) expect(row.open).toBe(false);
+    fireEvent.click(within(initial).getByText("Feature health"));
+    expect(within(initial).getByText("Feature health").closest("details")?.open).toBe(true);
+    expect(await within(initial).findByRole("alert")).toHaveTextContent(/Could not refresh feature health/);
     expect(screen.getAllByRole("region", { name: "Crew records" })).toHaveLength(1);
 
     // Each workspace refresh re-renders Activity; those repeated polls must not duplicate the record list.

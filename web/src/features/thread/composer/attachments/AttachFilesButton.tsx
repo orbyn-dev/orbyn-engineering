@@ -1,5 +1,5 @@
-/** The shared composer attach picker: one hidden file input and the paperclip button that opens it. */
-import { Paperclip } from "lucide-react";
+/** The shared composer attach picker: one hidden file input and the plus button that opens it. */
+import { Plus } from "lucide-react";
 import type { RefObject } from "react";
 import { IconButton } from "../../../../ui/controls";
 
@@ -38,7 +38,7 @@ export function AttachFilesButton({
         title={disabled ? disabledReason ?? label : undefined}
         onClick={() => filePicker.current?.click()}
       >
-        <Paperclip size={16} aria-hidden />
+        <Plus size={16} aria-hidden />
       </IconButton>
     </>
   );

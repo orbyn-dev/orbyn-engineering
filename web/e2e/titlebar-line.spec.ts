@@ -381,10 +381,10 @@ test("collapsed shortcuts keep their full column beside an unsaved editor", asyn
   await editor.fill("pending edit");
   await page.getByRole("button", { name: "Hide sidebar" }).click();
   const shortcuts = page.getByRole("navigation", { name: "Chat shortcuts" });
-  await expect(shortcuts).toHaveCSS("width", "48px");
+  await expect(shortcuts).toHaveCSS("width", "56px");
   const main = await page.locator("#main").boundingBox();
-  expect(main!.x).toBe(48);
-  expect(main!.width).toBe(1552);
+  expect(main!.x).toBe(56);
+  expect(main!.width).toBe(1544);
   for (const row of await shortcuts.locator(".nav-row").all()) await row.click({ trial: true });
   const search = shortcuts.getByRole("button", { name: "Search chats" });
   await search.click();

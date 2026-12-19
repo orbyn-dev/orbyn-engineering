@@ -8,6 +8,7 @@ import type { EngineStatus, Project } from "../../api/types";
 import { SettingsPage } from "../settings";
 import { CommandPalette } from "../workspace";
 import { useUi } from "../../product/state/ui";
+import { useConnection } from "../../product/state/connection";
 import { useWorkspace } from "../../product/state/workspace";
 import { resetHistoryImportForTests, startHistoryImport, useHistoryImport } from "./historyImport";
 import { WelcomeHost } from "./WelcomeWizard";
@@ -150,4 +151,26 @@ it("welcome-reopen: Back after a failed reopened scan, then Continue with a succ
   await user.click(await screen.findByRole("button", { name: "Continue" }));
   expect(await screen.findByText(/No past agent sessions found/)).toBeInTheDocument();
   expect(screen.queryByText(/couldn’t look for past sessions/)).toBeNull();
+});
+
+it("onboarding card: Start chat opens a new chat, and Create my own opens guided or Crew setup", async () => {
+  const user = userEvent.setup();
+  const atlas = { ...project, name: "Atlas" } as Project;
+  seed([engine], [atlas]);
+  useUi.setState({ welcomeStep: 0, welcomeDone: false });
+  const view = render(<WelcomeHost needsProject={false} />);
+  await user.click(screen.getByRole("button", { name: "Start chat" }));
+  expect(useUi.getState()).toMatchObject({ welcomeStep: null, welcomeDone: true });
+  expect(window.location.hash).toBe("#/new/p1");
+  useUi.setState({ welcomeStep: 0, welcomeDone: false });
+  view.rerender(<WelcomeHost needsProject={false} />);
+  await user.click(screen.getByRole("button", { name: "Create my own" }));
+  expect(useUi.getState().welcomeStep).toBe(1);
+  useConnection.setState({ crewPreview: true });
+  useUi.setState({ welcomeStep: 0, welcomeDone: false });
+  view.rerender(<WelcomeHost needsProject={false} />);
+  await user.click(screen.getByRole("button", { name: "Create my own" }));
+  expect(useUi.getState().welcomeStep).toBeNull();
+  expect(window.location.hash).toContain("/crew/setup");
+  useConnection.setState({ crewPreview: false });
 });

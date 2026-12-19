@@ -1,7 +1,7 @@
 import { Check, Copy, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, queryPreferences, scanHistory, updatePreferences } from "./api";
-import { toFailure, useAsync } from "../../lib/useAsync";
+import { queryPreferences, scanHistory, updatePreferences } from "./api";
+import { toFailure } from "../../lib/useAsync";
 import type { EngineStatus, PermissionMode, Project } from "../../api/types";
 import type { HistorySession } from "../../generated/HistorySession";
 import { AgentsNone } from "./AgentsNone";
@@ -10,13 +10,40 @@ import { dropFailedImport, hasHistoryImportTask } from "./historyImport";
 import { AddProjectPalette } from "../workspace";
 import { ACCESS, offeredModes, shownAccess } from "../../product/composer/access";
 import { navigate, routeHref } from "../../product/state/route";
+import { useConnection } from "../../product/state/connection";
 import { NoProjects } from "./NoProjects";
 import { WELCOME_STEPS } from "../../product/state/welcomeSteps";
 import { useUi } from "../../product/state/ui";
-import { useWorkspace } from "../../product/state/workspace";
+import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { ProviderLogo } from "../../product/ui/ProviderLogo";
 import { NativeButton, StatusPill } from "../../ui/native";
 import "./onboarding.css";
+import "./styles/onboardingCard.css";
+import { BotFace, DEFAULT_BOT_FACE_STYLE } from "../crew";
+
+/** Calm single-card onboarding (#3811, frame ux-onboarding-card); custom setup stays behind Create my own. */
+export function ChiefStartCard({
+  projectName,
+  onStart,
+  onCreate,
+}: {
+  projectName: string | null;
+  onStart(): void;
+  onCreate(): void;
+}) {
+  return (
+    <div className="onboard-wrap">
+      <section className="onboard-card" aria-labelledby="onboard-title">
+        <BotFace role="chief_of_staff" faceStyle={DEFAULT_BOT_FACE_STYLE} size={48} halo state="idle" label="Chief of Staff" />
+        <h1 id="onboard-title" tabIndex={-1} data-page-title>Chief of Staff</h1>
+        <p>{projectName ? `Coordinates tasks, code changes, and checks for ${projectName}.` : "Coordinates tasks, code changes, and checks for your projects."}</p>
+        <div className="controls">
+          <NativeButton variant="primary" size="sm" onClick={onStart}>Start chat</NativeButton><NativeButton variant="secondary" size="sm" onClick={onCreate}>Create my own</NativeButton>
+        </div>
+      </section>
+    </div>
+  );
+}
 
 /**
  * What a person needs to do before an engine can run, in the order they'd do it. `next`
@@ -27,38 +54,6 @@ export function engineReadiness(engine: EngineStatus): { label: string; tone: "a
   if (!engine.installed) return { label: "Not installed", tone: "warn", next: null, step: `Install ${engine.name}, then check again.` };
   if (engine.auth === "logged_out") return { label: "Sign in needed", tone: "warn", next: engine.sign_in_command };
   return { label: "Ready", tone: "accent", next: null };
-}
-
-const OVERVIEW = [
-  { title: "Connect an agent", text: "Claude Code, Codex or any ACP agent" },
-  { title: "Add a project", text: "A folder on this computer, or clone one" },
-  { title: "Choose how agents ask", text: "Supervised, Auto-accept edits, Auto or Full access" },
-] as const;
-
-function Overview() {
-  // Only a confirmed library earns the claim, and the count is the library's own: no count, no notice.
-  const ready = useWorkspace((state) => state.managed.data?.configured === true);
-  const library = useAsync("welcome-skills", (signal) => api.skills(signal));
-  const count = ready ? library.data?.skills.length : undefined;
-  return (
-    <>
-      <ol className="welcome-steps">
-        {OVERVIEW.map((step, at) => (
-          <li key={step.title} data-first={at === 0 || undefined}>
-            <small>Step {at + 1}</small>
-            <b>{step.title}</b>
-            <span>{step.text}</span>
-          </li>
-        ))}
-      </ol>
-      {!count ? null : (
-        <p className="welcome-note">
-          <Check size={14} strokeWidth={1.5} aria-hidden />
-          Orbyn skills library ready · {count} {count === 1 ? "skill" : "skills"}
-        </p>
-      )}
-    </>
-  );
 }
 
 function CopyAction({ command, name }: { command: string; name: string }) {
@@ -262,6 +257,8 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   const pushToast = useUi((state) => state.pushToast);
   const engines = useWorkspace((state) => state.engines.data) ?? [];
   const refresh = useWorkspace((state) => state.refreshEngines);
+  const projects = useVisibleProjects();
+  const crewPreview = useConnection((state) => state.crewPreview);
   const access = useDefaultAccess();
   const engine = useChosenEngine();
   const modes = offeredModes(engine);
@@ -299,7 +296,6 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
     );
   };
   const last = step === STEPS.length - 1;
-  const first = step === 0;
   const enginesRead = useWorkspace((state) => state.engines);
   const none = noAgentFound(enginesRead);
   // A read that failed leaves Check again on the step too, whatever list it kept.
@@ -354,6 +350,18 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
     // Runs when the step opens; scanAgain only reads state setters and the scan.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onHistory]);
+  if (step === 0) {
+    const project = projects?.[0];
+    const start = () => { finish(); navigate({ name: "new", projectId: project?.id ?? null }); };
+    const create = () => {
+      if (!crewPreview || !project) return setStep(1);
+      finish();
+      navigate({ name: "crew", tab: "setup", repo: project.id });
+    };
+    return (
+      <ChiefStartCard projectName={project?.name ?? null} onStart={start} onCreate={create} />
+    );
+  }
   if (step === HISTORY_STEP && !scanned && !hasHistoryImportTask()) {
     // Reopened straight at this step: the scan has not been read yet, so say so rather than claim there is nothing.
     return (
@@ -376,14 +384,12 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   }
   return (
     <section className="welcome-wizard" data-step={step} aria-labelledby="welcome-title">
-      {first ? null : <Stepper step={step} />}
+      <Stepper step={step} />
       <h2 id="welcome-title">{STEPS[step]?.title}</h2>
       <p className="welcome-lede" aria-live="polite">
         {step === 1 && none ? "Orbyn didn’t find an agent on this computer yet." : STEPS[step]?.lede}
       </p>
-      {step === 0 ? (
-        <Overview />
-      ) : step === 1 ? (
+      {step === 1 ? (
         <AgentsStep />
       ) : step === 2 ? (
         <ProjectsStep added={added} onAdded={(project) => setAdded((list) => (list.some((entry) => entry.id === project.id) ? list : [...list, project]))} />
@@ -391,7 +397,7 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
         <AccessStep choice={choice} onChoose={setPicked} modes={modes} />
       )}
       <div className="welcome-wizard-actions">
-        {first ? null : step === 1 ? (
+        {step === 1 ? (
           missing ? (
             <NativeButton size="sm" icon={<RefreshCw size={14} strokeWidth={1.5} aria-hidden />} onClick={() => void refresh()}>
               Check again
@@ -405,7 +411,6 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
           </NativeButton>
         )}
         <span className="welcome-actions-end">
-          {first ? <NativeButton size="sm" variant="ghost" onClick={finish}>Skip for now</NativeButton> : null}
           {step === 1 ? (
             <NativeButton size="sm" variant="ghost" onClick={() => setStep(0)}>
               Back
@@ -423,7 +428,7 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
             disabled={step === 2 && added.length === 0}
             onClick={() => (last ? void done() : setStep(step + 1))}
           >
-            {first ? "Start" : "Continue"}
+            Continue
           </NativeButton>
         </span>
       </div>
