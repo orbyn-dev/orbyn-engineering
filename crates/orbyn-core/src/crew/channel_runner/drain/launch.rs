@@ -79,6 +79,25 @@ impl Core {
                 return;
             }
         };
+        let account = self
+            .store
+            .record_channel_crew_run_turn(&item.task_id, thread_id, bot_id)
+            .map_err(|error| error.public_message())
+            .and_then(|()| {
+                self.debit_channel_background_daily(thread_id, provider)
+                    .map_err(|error| error.message)
+            });
+        if let Err(reason) = account {
+            self.fail_acquiring(
+                thread_id,
+                project_id,
+                bot_id,
+                &item.task_id,
+                Some(bot_cfg),
+                &reason,
+            );
+            return;
+        }
         // A direct human message reaches its bot session: the run slot is confirmed accepted.
         let _ = self.store.ack_direct_bot_messages_for_task(
             &item.task_id,

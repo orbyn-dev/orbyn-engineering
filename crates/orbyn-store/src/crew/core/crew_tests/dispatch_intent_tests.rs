@@ -32,7 +32,7 @@ fn fresh() -> (TempDir, Store) {
 }
 
 #[test]
-fn fresh_database_records_migration_143_and_creates_the_index() {
+fn fresh_database_records_latest_migration_and_creates_the_index() {
     let (_dir, store) = fresh();
     let version: i64 = store
         .reader()

@@ -228,4 +228,79 @@ impl Core {
             format!("daily budget spent: {engine}. It resets at {reset}."),
         ))
     }
+    /// Checks the daily per-engine budget for a channel bot launch; `debit` counts an accepted launch.
+    fn channel_background_daily(
+        &self,
+        lead_thread: &str,
+        engine: &str,
+        debit: bool,
+    ) -> Result<(), CrewError> {
+        let unreadable = |error: &dyn std::fmt::Display| {
+            tracing::warn!(%error, "could not read a background crew's daily budget");
+            CrewError::new(
+                ErrorCode::NotAuthorized,
+                "The crew's daily budget could not be read, so no run was started. Try again.",
+            )
+        };
+        let run = match self.store.background_run(lead_thread) {
+            Ok(Some(run)) if run.state == "running" => run,
+            Ok(_) => return Ok(()),
+            Err(error) => return Err(unreadable(&error)),
+        };
+        let crew = match self.store.background_crew(&run.background_id) {
+            Ok(Some(crew)) => crew,
+            Ok(None) => return Ok(()),
+            Err(error) => return Err(unreadable(&error)),
+        };
+        if crew.daily_runs == 0 && crew.daily_turns == 0 {
+            return Ok(());
+        }
+        let Some((day, reset)) =
+            local_day_and_reset(crew.utc_offset_minutes, crate::util::unix_now())
+        else {
+            return Err(unreadable(&"the person's clock is out of range"));
+        };
+        if debit {
+            return self
+                .store
+                .add_background_daily_turn(&crew.id, &run.id, &day, engine)
+                .map(|_| ())
+                .map_err(|error| unreadable(&error));
+        }
+        let (runs, turns) = match self.store.background_daily_spent(&crew.id, &day, engine) {
+            Ok(spent) => spent,
+            Err(error) => return Err(unreadable(&error)),
+        };
+        if runs < crew.daily_runs && turns < crew.daily_turns {
+            return Ok(());
+        }
+        if let Err(error) = self
+            .store
+            .audit_background_daily_refusal(&crew.id, engine, &day, &reset)
+        {
+            tracing::warn!(%error, "could not audit a background crew's daily refusal");
+        }
+        Err(CrewError::new(
+            ErrorCode::NotAuthorized,
+            format!("daily budget spent: {engine}. It resets at {reset}."),
+        ))
+    }
+
+    /// Refuses a channel bot launch once a background run's daily engine budget is spent.
+    pub(in crate::crew) fn refuse_channel_background_daily(
+        &self,
+        lead_thread: &str,
+        engine: &str,
+    ) -> Result<(), CrewError> {
+        self.channel_background_daily(lead_thread, engine, false)
+    }
+
+    /// Debits one accepted channel bot launch into `crew_background_daily` (day, run, engine).
+    pub(in crate::crew) fn debit_channel_background_daily(
+        &self,
+        lead_thread: &str,
+        engine: &str,
+    ) -> Result<(), CrewError> {
+        self.channel_background_daily(lead_thread, engine, true)
+    }
 }

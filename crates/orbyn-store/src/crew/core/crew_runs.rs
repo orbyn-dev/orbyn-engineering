@@ -37,11 +37,15 @@ pub struct CrewRun {
     pub resume_count: u32,
     /// The time the app was off before that resume, which the task's budget does not pay for.
     pub downtime_secs: i64,
+    /// True for a channel bot task row (no crew_tasks row); its `attempts` is the launch count.
+    pub channel: bool,
 }
 
 fn run_row(row: &Row<'_>) -> rusqlite::Result<CrewRun> {
+    let task_id: String = row.get("task_id")?;
+    let channel = !task_id.starts_with("sha256:");
     Ok(CrewRun {
-        task_id: row.get("task_id")?,
+        task_id,
         lead_thread_id: row.get("lead_thread_id")?,
         member: row.get("member")?,
         worker_thread_id: row.get("worker_thread_id")?,
@@ -61,6 +65,7 @@ fn run_row(row: &Row<'_>) -> rusqlite::Result<CrewRun> {
         resumed_at: row.get("resumed_at")?,
         resume_count: row.get("resume_count")?,
         downtime_secs: row.get("downtime_secs")?,
+        channel,
     })
 }
 
@@ -70,6 +75,9 @@ fn run_row(row: &Row<'_>) -> rusqlite::Result<CrewRun> {
 /// A task with a worker thread or a queued message has been sent its brief, so it counts at least
 /// one turn even while that first prompt is still queued and no `runs` row exists yet.
 pub(super) fn turns_spent(conn: &Connection, run: &CrewRun) -> Result<u64> {
+    if run.channel {
+        return Ok(u64::from(run.attempts));
+    }
     let worker: i64 = conn.query_row(
         "SELECT COUNT(*) FROM runs WHERE thread_id = ?1",
         [run.worker_thread_id.as_deref()],
@@ -235,6 +243,29 @@ impl Store {
         })
     }
 
+    /// Records one accepted launch of a channel bot task. Channel tasks have no `crew_tasks` row;
+    /// their run row counts launches in `attempts` for crew budget spend and accounting.
+    pub fn record_channel_crew_run_turn(
+        &self,
+        task_id: &str,
+        lead_thread_id: &str,
+        member: &str,
+    ) -> Result<()> {
+        self.commit(|tx, _| {
+            tx.execute(
+                "INSERT INTO crew_runs (task_id, lead_thread_id, member, attempts)
+                 VALUES (?1, ?2, ?3, 1)
+                 ON CONFLICT(task_id) DO UPDATE SET
+                   lead_thread_id = excluded.lead_thread_id,
+                   member = excluded.member,
+                   attempts = crew_runs.attempts + 1
+                 WHERE crew_runs.task_id NOT GLOB 'sha256:*'",
+                params![task_id, lead_thread_id, member],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Records the protected files as they are before the worker exists.
     pub fn set_crew_protected(&self, task_id: &str, snapshot: &str) -> Result<()> {
         self.commit(|tx, _| {
@@ -298,7 +329,7 @@ impl Store {
     /// task whose run is not stored yet adds nothing.
     pub fn crew_turns_spent_in_crew(&self, crew_id: &str) -> Result<u64> {
         let conn = self.reader();
-        let runs: Vec<CrewRun> = {
+        let mut runs: Vec<CrewRun> = {
             let mut statement = conn.prepare(
                 "SELECT r.* FROM crew_runs r JOIN crew_tasks t ON t.id = r.task_id
                  WHERE t.crew_id = ?1",
@@ -307,6 +338,17 @@ impl Store {
                 .query_map([crew_id], run_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
+        {
+            let mut statement = conn.prepare(
+                "SELECT * FROM crew_runs
+                 WHERE task_id NOT GLOB 'sha256:*' AND lead_thread_id = ?1",
+            )?;
+            runs.extend(
+                statement
+                    .query_map([crew_id], run_row)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?,
+            );
+        }
         let mut total: u64 = 0;
         for run in &runs {
             total = total.saturating_add(turns_spent(&conn, run)?);
@@ -328,7 +370,8 @@ impl Store {
     /// Whether a thread is a Crew lead or worker: its runs are judged by what they leave behind.
     pub fn is_crew_thread(&self, thread_id: &str) -> Result<bool> {
         Ok(self.reader().query_row(
-            "SELECT EXISTS(SELECT 1 FROM crew_runs WHERE worker_thread_id = ?1 OR lead_thread_id = ?1)",
+            "SELECT EXISTS(SELECT 1 FROM crew_runs
+             WHERE task_id GLOB 'sha256:*' AND (worker_thread_id = ?1 OR lead_thread_id = ?1))",
             [thread_id],
             |row| row.get(0),
         )?)
@@ -339,7 +382,7 @@ impl Store {
         let Some(run) = self
             .reader()
             .query_row(
-                "SELECT * FROM crew_runs WHERE worker_thread_id = ?1",
+                "SELECT * FROM crew_runs WHERE worker_thread_id = ?1 AND task_id GLOB 'sha256:*'",
                 [thread_id],
                 run_row,
             )
