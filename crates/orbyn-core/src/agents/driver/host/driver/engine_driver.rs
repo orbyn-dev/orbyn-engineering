@@ -11,7 +11,7 @@ use crate::agents::driver::host::run::Run;
 use crate::agents::driver::host::{confinement, muse_opencode, options};
 use crate::agents::driver::{
     ApprovalSpec, EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog,
-    NativeSessionReplay, RunHandle, RunSpec, UpdatePlan, WarmProcess,
+    NativeSessionReplay, RunHandle, RunSpec, UpdatePlan,
 };
 use crate::error::Result;
 #[async_trait]
@@ -118,9 +118,6 @@ impl EngineDriver for HostDriver {
             _ => {}
         }
         let inner = self.inner.instance_with_env(instance, env.clone())?;
-        if self.pool.family == "claude" {
-            return Some(self.claude_instance_with_env(inner, instance, env));
-        }
         // Other named instances keep the Rust driver: the host is one process per family.
         Some(inner)
     }
@@ -153,21 +150,8 @@ impl EngineDriver for HostDriver {
         spec: RunSpec,
         events: mpsc::Sender<EngineEvent>,
     ) -> Result<RunHandle> {
-        let cli = (self.path)()? == EnginePath::Cli;
         let family = self.pool.family.clone();
         let engine = self.inner.descriptor().id;
-        // A run that is not the rewound resume makes a waiting point stale: a create starts
-        // a new session, and any other session is not the one the point names.
-        if family == "claude" {
-            match spec.resume.as_deref() {
-                Some(session) if !cli => self.pool.clear_resume_at_except(&engine, session),
-                _ => self.pool.clear_resume_at(&engine),
-            }
-        }
-        // The person chose the CLI: the run is the Rust driver's, as if no host were here. Never a fallback.
-        if cli {
-            return self.inner.start_run(spec, events).await;
-        }
         let mapper = DeltaMapper::for_family(&family)
             .ok_or_else(|| {
                 CoreError::EngineUnavailable("This engine has no engine host mapping yet.".into())
@@ -175,11 +159,6 @@ impl EngineDriver for HostDriver {
             .with_cwd(&spec.cwd);
         // Refused here, before any process: a restriction that cannot be built is no run.
         let confinement = confinement::build(&spec, &family)?;
-        // Claude prompt modifiers are prompt text, not native effort settings.
-        if family == "claude" {
-            crate::agents::driver::claude::args::check_effort(spec.effort.as_deref())?;
-        }
-        let claude_path = self.engine_path()?;
         let connection = self
             .pool
             .acquire()
@@ -199,19 +178,7 @@ impl EngineDriver for HostDriver {
                 )
             })?;
         let message_id = crate::agents::driver::claude::prompt_uuid();
-        // A rewind is one open, on the Claude family and a resume only. Taking it here
-        // consumes it, so a failed open or a later run never sends it again.
-        let resume_at = if family == "claude" {
-            spec.resume.as_deref().and_then(|session| {
-                self.pool
-                    .take_resume_at(&engine, session)
-                    .filter(|at| crate::agents::claude_history::valid_uuid(at))
-            })
-        } else {
-            None
-        };
         let options = match family.as_str() {
-            "claude" => self.claude_options(&spec, claude_path.as_deref(), &engine),
             "cursor" => self.cursor_open_options(&spec),
             "muse" => options::muse(&spec, &self.instance_env),
             "opencode" => options::opencode(&spec, &self.instance_env),
@@ -244,7 +211,6 @@ impl EngineDriver for HostDriver {
             confinement,
             send_id,
             &message_id,
-            resume_at.as_deref(),
         )
         .await
         {
@@ -383,9 +349,6 @@ impl EngineDriver for HostDriver {
         tool: &str,
         arguments: &Value,
     ) -> Result<Value> {
-        if self.pool.family == "claude" && (self.path)()? == EnginePath::Sdk {
-            return self.claude_mcp_call(cwd, server, tool, arguments).await;
-        }
         self.inner
             .mcp_app_tool_call(cwd, server, tool, arguments)
             .await
@@ -397,22 +360,19 @@ impl EngineDriver for HostDriver {
         server: &str,
         tool: &str,
     ) -> Result<Option<Value>> {
-        if self.pool.family == "claude" && (self.path)()? == EnginePath::Sdk {
-            return self.claude_mcp_tool_info(cwd, server, tool).await;
-        }
         self.inner.mcp_app_tool_info(cwd, server, tool).await
     }
 
     async fn mcp_oauth_start(&self, server: &str) -> Result<Value> {
-        self.claude_oauth_start(server).await
+        self.inner.mcp_oauth_start(server).await
     }
 
     async fn mcp_oauth_callback(&self, server: &str, callback_url: &str) -> Result<Value> {
-        self.claude_oauth_callback(server, callback_url).await
+        self.inner.mcp_oauth_callback(server, callback_url).await
     }
 
     async fn mcp_oauth_reconnect(&self, server: &str) -> Result<Value> {
-        self.claude_oauth_reconnect(server).await
+        self.inner.mcp_oauth_reconnect(server).await
     }
 
     async fn feedback(
@@ -442,13 +402,7 @@ impl EngineDriver for HostDriver {
             )
             .await;
         }
-        if self.pool.family != "claude" {
-            return self.inner.revert_session(cwd, session, before_turn).await;
-        }
-        if (self.path)()? == EnginePath::Cli {
-            return self.inner.revert_session(cwd, session, before_turn).await;
-        }
-        self.revert_claude_session(cwd, session, before_turn)
+        self.inner.revert_session(cwd, session, before_turn).await
     }
 
     async fn fork_session(
@@ -469,12 +423,6 @@ impl EngineDriver for HostDriver {
             .await;
         }
         self.inner.fork_session(cwd, session, at_turn).await
-    }
-
-    async fn forget_revert(&self, cwd: &Path, session: &str) {
-        if self.pool.family == "claude" {
-            self.claude_forget_revert(cwd, session).await;
-        }
     }
 
     async fn catalog_key(&self) -> Option<String> {
@@ -504,39 +452,6 @@ impl EngineDriver for HostDriver {
 
     fn keeps_turn_overrides(&self) -> bool {
         self.pool.family == "pi" || self.inner.keeps_turn_overrides()
-    }
-
-    // A warm process is a CLI process. It exists only while the person's setting is the CLI path (read each time, as a run reads
-    // it); on the SDK path the host starts its own, so nothing is warmed and an early process is never adopted.
-    fn can_warm(&self) -> bool {
-        self.warms() && self.inner.can_warm()
-    }
-
-    fn warm_key(&self, spec: &RunSpec) -> Option<String> {
-        self.warms().then(|| self.inner.warm_key(spec)).flatten()
-    }
-
-    async fn start_warm(&self, spec: RunSpec) -> Result<Option<WarmProcess>> {
-        if !self.warms() {
-            return Ok(None);
-        }
-        self.inner.start_warm(spec).await
-    }
-
-    async fn adopt_run(
-        &self,
-        spec: RunSpec,
-        events: mpsc::Sender<EngineEvent>,
-        warm: WarmProcess,
-    ) -> Result<RunHandle> {
-        if self.warms() {
-            // A CLI run invalidates a rewind point noted on the SDK path, as `start_run` does for every CLI run.
-            self.pool.clear_resume_at(&self.inner.descriptor().id);
-            return self.inner.adopt_run(spec, events, warm).await;
-        }
-        // The setting changed after the process was started: the run goes the SDK way and the early process is ended unused.
-        drop(warm);
-        self.start_run(spec, events).await
     }
 
     fn supports_writing(&self) -> bool {

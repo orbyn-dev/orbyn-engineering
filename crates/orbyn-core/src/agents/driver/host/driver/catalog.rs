@@ -247,7 +247,6 @@ pub(super) async fn begin(
     confinement: Option<Value>,
     send_id: u64,
     message_id: &str,
-    resume_at: Option<&str>,
 ) -> std::result::Result<(Value, Value), BeginError> {
     let operation = if spec.resume.is_some() {
         "resume"
@@ -264,13 +263,6 @@ pub(super) async fn begin(
     if let Some(resume) = &spec.resume {
         open["engineSessionId"] = json!(resume);
     }
-    // Only a resume can rewind, and only the Claude family has this field. A create or
-    // another family never carries a stale point.
-    if operation == "resume"
-        && let Some(resume_at) = resume_at
-    {
-        open["resumeAt"] = json!(resume_at);
-    }
     if let Some(confinement) = confinement {
         open["confinement"] = confinement;
     }
@@ -278,7 +270,7 @@ pub(super) async fn begin(
         .request("open", open)
         .await
         .map_err(BeginError::Open)?;
-    let raw_text = HostDriver::message(family, spec);
+    let raw_text = HostDriver::message(spec);
     // Prompt modifiers are prompt text the person writes; the effort setting never rewrites it.
     let text = raw_text.to_owned();
     let message = if crate::agents::driver::host::muse_opencode::supports_attachments(family)
@@ -320,13 +312,6 @@ pub(super) fn apply_host_family_capabilities(
     capabilities: &mut orbyn_contracts::EngineCapabilities,
 ) {
     match family {
-        "claude" => {
-            capabilities.background_tasks = true;
-            capabilities.stop_task = true;
-            capabilities.steer = true;
-            capabilities.fork = true;
-            capabilities.revert = true;
-        }
         "codex" => {
             capabilities.background_tasks = true;
             capabilities.stop_task = false;
