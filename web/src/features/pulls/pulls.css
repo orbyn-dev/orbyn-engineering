@@ -196,7 +196,7 @@
 .pull-slot {
   display: flex;
   align-items: center;
-  height: 20px;
+  height: 24px;
   min-width: 0;
   white-space: nowrap;
 }
@@ -212,8 +212,8 @@
 }
 .pull-skel-circles i {
   display: block;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: var(--color-sunken);
 }
@@ -274,7 +274,7 @@
   color: var(--color-textSoft);
 }
 .pull-mine[data-tone="act"] {
-  height: 22px;
+  height: 24px;
   padding: 0 9px;
   border-radius: var(--radius-pill);
   background: var(--color-warnSoft);
@@ -292,8 +292,8 @@
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: var(--tint);
   box-shadow: 0 0 0 2px var(--color-surface);

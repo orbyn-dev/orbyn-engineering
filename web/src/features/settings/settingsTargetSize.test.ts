@@ -90,4 +90,20 @@ describe("interactive target size in Settings", () => {
       }
     }
   });
+
+  it("keeps the shared dense standalone controls at the WCAG minimum", () => {
+    const checks: [string, RegExp][] = [
+      ["ui/native/native.css", /\.native-toggle-track \{[^}]*height:\s*24px;/s],
+      ["features/thread/styles/thread-core.css", /\.text-action \{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/s],
+      ["features/settings/ProviderInstances.css", /\.inst-chip-remove \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
+      ["styles/thread-panels.css", /\.surface-tab \.icon-btn \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
+      ["features/pulls/pulls.css", /\.pull-slot \{[^}]*height:\s*24px;/s],
+      ["features/pulls/pulls.css", /\.pull-skel-circles i \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
+      ["features/pulls/pulls.css", /\.pull-mine\[data-tone="act"\] \{[^}]*height:\s*24px;/s],
+      ["features/pulls/pulls.css", /\.pull-av \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
+      ["features/pulls/pullsToolbar.css", /\.pulls-x \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
+      ["features/pulls/pullsToolbar.css", /\.pulls-clear \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
+    ];
+    for (const [path, pattern] of checks) expect(read(path), path).toMatch(pattern);
+  });
 });
