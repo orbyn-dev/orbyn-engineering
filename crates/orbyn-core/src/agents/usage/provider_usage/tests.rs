@@ -162,3 +162,38 @@ fn cursor_is_always_inclusive_even_when_total_tokens_equals_disjoint_sum() {
     assert_eq!(parsed.tokens.output, Some(21));
     assert_eq!(parsed.tokens.total(), Some(11688));
 }
+
+#[test]
+fn deepseek_explicit_disjoint_tag_works_with_and_without_total_tokens() {
+    let with_total = json!({
+        "inputTokens": 1000,
+        "outputTokens": 200,
+        "cacheReadTokens": 600,
+        "cacheWriteTokens": 50,
+        "totalTokens": 1850,
+        "inputAccounting": "disjoint"
+    });
+    let parsed_with = parse_usage(Provider::DeepSeek, &with_total).expect("with totalTokens");
+    assert_eq!(parsed_with.tokens.input, Some(1000));
+    assert_eq!(parsed_with.tokens.cache_read, Some(600));
+    assert_eq!(parsed_with.tokens.cache_write, Some(50));
+    assert_eq!(parsed_with.tokens.prompt, Some(1650));
+    assert_eq!(parsed_with.tokens.output, Some(200));
+    assert_eq!(parsed_with.tokens.total(), Some(1850));
+
+    let without_total = json!({
+        "inputTokens": 1000,
+        "outputTokens": 200,
+        "cacheReadTokens": 600,
+        "cacheWriteTokens": 50,
+        "inputAccounting": "disjoint"
+    });
+    let parsed_without =
+        parse_usage(Provider::DeepSeek, &without_total).expect("without totalTokens");
+    assert_eq!(parsed_without.tokens.input, Some(1000));
+    assert_eq!(parsed_without.tokens.cache_read, Some(600));
+    assert_eq!(parsed_without.tokens.cache_write, Some(50));
+    assert_eq!(parsed_without.tokens.prompt, Some(1650));
+    assert_eq!(parsed_without.tokens.output, Some(200));
+    assert_eq!(parsed_without.tokens.total(), Some(1850));
+}

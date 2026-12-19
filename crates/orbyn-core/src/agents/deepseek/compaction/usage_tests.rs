@@ -294,12 +294,144 @@ async fn watch_emits_per_message_rows_and_turn_sum_for_multi_message_turn() {
     );
     assert_eq!(usages[0].total_tokens, Some(1200));
     assert!(usages[0].raw.get("runSummaryOnly").is_none());
+    assert_eq!(usages[0].raw["requestId"], format!("dsh:{SESSION}:10"));
+    assert_eq!(usages[0].raw["inputAccounting"], "disjoint");
     assert_eq!(usages[1].total_tokens, Some(1800));
     assert!(usages[1].raw.get("runSummaryOnly").is_none());
+    assert_eq!(usages[1].raw["requestId"], format!("dsh:{SESSION}:14"));
+    assert_eq!(usages[1].raw["inputAccounting"], "disjoint");
     assert_eq!(usages[2].total_tokens, Some(3000));
     assert_eq!(usages[2].raw["inputTokens"], 2500);
     assert_eq!(usages[2].raw["outputTokens"], 500);
     assert_eq!(usages[2].raw["cacheReadTokens"], 1750);
     assert_eq!(usages[2].raw["cacheWriteTokens"], 50);
     assert_eq!(usages[2].raw["runSummaryOnly"], true);
+    assert_eq!(usages[2].raw["inputAccounting"], "disjoint");
+    assert!(usages[2].raw.get("requestId").is_none());
+}
+
+#[test]
+fn dsh_usage_disjoint_total_with_and_without_total_tokens() {
+    use crate::agents::usage::provider_usage::{Provider, parse_usage};
+
+    let temp = TempDir::new();
+    let home = temp.path().join("dsh-home");
+    let cwd = Path::new(CWD);
+    let rows = vec![
+        header(SESSION),
+        event(
+            "assistant/message",
+            10,
+            json!({
+                "model": "deepseek-v4-flash",
+                "usage": {
+                    "inputTokens": 1000,
+                    "cacheReadTokens": 600,
+                    "cacheWriteTokens": 50,
+                    "outputTokens": 200,
+                    "totalTokens": 1850
+                }
+            }),
+        ),
+        event(
+            "assistant/message",
+            12,
+            json!({
+                "model": "deepseek-v4-flash",
+                "usage": {
+                    "inputTokens": 1000,
+                    "cacheReadTokens": 600,
+                    "cacheWriteTokens": 50,
+                    "outputTokens": 200
+                }
+            }),
+        ),
+    ];
+    write_log(&home, cwd, SESSION, &rows, true);
+    let log = read_session_log(&home, cwd, SESSION).expect("session log");
+    assert_eq!(log.usages.len(), 2);
+    for (idx, expected_seq) in [10u64, 12u64].into_iter().enumerate() {
+        let u = &log.usages[idx];
+        assert_eq!(u.seq, expected_seq);
+        assert_eq!(u.input_tokens, 1000);
+        assert_eq!(u.cache_read_tokens, Some(600));
+        assert_eq!(u.cache_write_tokens, Some(50));
+        assert_eq!(u.output_tokens, 200);
+        assert_eq!(u.total_tokens, 1850);
+
+        let thread_usage = u.to_thread_usage(SESSION);
+        assert_eq!(thread_usage.total_tokens, Some(1850));
+        assert_eq!(thread_usage.raw["inputAccounting"], "disjoint");
+        assert_eq!(
+            thread_usage.raw["requestId"],
+            format!("dsh:{SESSION}:{expected_seq}")
+        );
+
+        let parsed = parse_usage(Provider::DeepSeek, &thread_usage.raw).expect("parsed");
+        assert_eq!(parsed.tokens.input, Some(1000));
+        assert_eq!(parsed.tokens.cache_read, Some(600));
+        assert_eq!(parsed.tokens.cache_write, Some(50));
+        assert_eq!(parsed.tokens.prompt, Some(1650));
+        assert_eq!(parsed.tokens.output, Some(200));
+        assert_eq!(parsed.tokens.total(), Some(1850));
+    }
+}
+
+#[tokio::test]
+async fn watch_skips_fallback_billable_usage_when_initial_baseline_read_fails() {
+    let temp = TempDir::new();
+    let home = temp.path().join("dsh-home");
+    let cwd = PathBuf::from(CWD);
+    let dir = home
+        .join("sessions")
+        .join(project_key(&cwd))
+        .join(encode_segment(SESSION));
+    fs::create_dir_all(&dir).unwrap();
+    // Corrupt/unreadable session log when the session opens -> LogBaseline::Unknown.
+    fs::write(dir.join("session.v4.jsonl.zstd"), b"not a zstd frame").unwrap();
+
+    let (tx, mut rx) = mpsc::channel(64);
+    let proxy = watch(tx, home.clone(), cwd.clone());
+    proxy
+        .send(EngineEvent::Session(SESSION.to_owned()))
+        .await
+        .unwrap();
+    let _ = rx.recv().await.unwrap();
+
+    // Later read at Finished succeeds with both pre-resume and new rows.
+    let recovered = vec![
+        header(SESSION),
+        event(
+            "assistant/message",
+            5,
+            json!({
+                "model": "deepseek-v4-flash",
+                "usage": { "inputTokens": 500, "outputTokens": 50, "totalTokens": 550 }
+            }),
+        ),
+        event(
+            "assistant/message",
+            15,
+            json!({
+                "model": "deepseek-v4-flash",
+                "usage": { "inputTokens": 1000, "outputTokens": 200, "totalTokens": 1200 }
+            }),
+        ),
+    ];
+    write_log(&home, &cwd, SESSION, &recovered, true);
+    proxy
+        .send(EngineEvent::Finished(EngineOutcome::Completed))
+        .await
+        .unwrap();
+    drop(proxy);
+
+    let events = forward(&mut rx).await;
+    let usages: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e, EngineEvent::Usage(_)))
+        .collect();
+    assert!(
+        usages.is_empty(),
+        "unknown baseline must emit zero fallback billable usage rows: {usages:?}"
+    );
 }

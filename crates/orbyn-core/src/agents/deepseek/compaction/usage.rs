@@ -15,20 +15,33 @@ pub(crate) struct TurnUsage {
 }
 
 impl TurnUsage {
-    pub(crate) fn to_thread_usage(&self) -> ThreadUsage {
-        self.to_thread_usage_with_summary(false)
+    pub(crate) fn to_thread_usage(&self, session_id: &str) -> ThreadUsage {
+        self.to_thread_usage_with_summary(Some(session_id), false)
     }
 
     pub(crate) fn to_run_summary_usage(&self) -> ThreadUsage {
-        self.to_thread_usage_with_summary(true)
+        self.to_thread_usage_with_summary(None, true)
     }
 
-    fn to_thread_usage_with_summary(&self, run_summary_only: bool) -> ThreadUsage {
+    fn to_thread_usage_with_summary(
+        &self,
+        session_id: Option<&str>,
+        run_summary_only: bool,
+    ) -> ThreadUsage {
         let mut raw = serde_json::Map::new();
         raw.insert("inputTokens".into(), json!(self.input_tokens));
         raw.insert("outputTokens".into(), json!(self.output_tokens));
         raw.insert("totalTokens".into(), json!(self.total_tokens));
         raw.insert("tokens".into(), json!(self.total_tokens));
+        raw.insert("inputAccounting".into(), json!("disjoint"));
+        if let Some(session_id) = session_id
+            && !run_summary_only
+        {
+            raw.insert(
+                "requestId".into(),
+                json!(format!("dsh:{session_id}:{}", self.seq)),
+            );
+        }
         if let Some(read) = self.cache_read_tokens {
             raw.insert("cacheReadTokens".into(), json!(read));
         }
@@ -137,8 +150,12 @@ pub(super) fn turn_usage(row: &Value, seq: Option<u64>) -> Option<TurnUsage> {
         usage,
         &["reasoningTokens", "thoughtTokens", "reasoning_tokens"],
     );
-    let total_tokens = usage_count(usage, &["totalTokens", "total_tokens"])
-        .unwrap_or_else(|| input_tokens.saturating_add(output_tokens));
+    let total_tokens = usage_count(usage, &["totalTokens", "total_tokens"]).unwrap_or_else(|| {
+        input_tokens
+            .saturating_add(cache_read_tokens.unwrap_or(0))
+            .saturating_add(cache_write_tokens.unwrap_or(0))
+            .saturating_add(output_tokens)
+    });
     if total_tokens == 0 && input_tokens == 0 && output_tokens == 0 {
         return None;
     }

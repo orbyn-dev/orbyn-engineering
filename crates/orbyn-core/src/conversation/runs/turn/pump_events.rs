@@ -386,7 +386,11 @@ impl PumpState {
         if parsed.operation != "billable" {
             return;
         }
-        let fingerprint = format!("{}:{:?}", parsed.semantics, parsed.tokens);
+        let request_id = raw_request_id(&usage.raw);
+        let fingerprint = match &request_id {
+            Some(id) => format!("id:{id}"),
+            None => format!("{}:{:?}", parsed.semantics, parsed.tokens),
+        };
         if self.last_usage_fingerprint.as_deref() == Some(fingerprint.as_str()) {
             return;
         }
@@ -426,7 +430,7 @@ impl PumpState {
             run: Some(scope.run_id.clone()),
             bot,
             attempt: 0,
-            request_id: raw_request_id(&usage.raw),
+            request_id,
             sequence,
             at: crate::util::now(),
             day: String::new(),

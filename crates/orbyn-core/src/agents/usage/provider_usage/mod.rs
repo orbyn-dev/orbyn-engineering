@@ -410,12 +410,18 @@ fn generic_tokens(raw: &Value, accounting: InputAccounting) -> Option<CanonicalT
     let cache_total = cache_read
         .unwrap_or(0)
         .saturating_add(cache_write.unwrap_or(0));
+    let explicit_disjoint = raw
+        .get("inputAccounting")
+        .or_else(|| raw.get("input_accounting"))
+        .and_then(Value::as_str)
+        == Some("disjoint");
     let anthropic_disjoint = raw.get("cache_read_input_tokens").is_some()
         || raw.get("cache_creation_input_tokens").is_some();
     let total_field = count(raw, &["tokens", "totalTokens", "total_tokens"]);
     let out = output.unwrap_or(0);
     let thought = reasoning.unwrap_or(0);
-    let inclusive = !anthropic_disjoint
+    let inclusive = !explicit_disjoint
+        && !anthropic_disjoint
         && match accounting {
             InputAccounting::Disjoint => false,
             InputAccounting::AlwaysInclusive => input.is_some_and(|i| cache_total <= i),

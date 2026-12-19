@@ -482,3 +482,82 @@ async fn multi_message_deepseek_turn_keeps_per_message_ledger_rows_and_sums_run_
     assert_eq!(cumulative.tokens_cached, Some(1750));
     assert_eq!(cumulative.tokens_total, Some(3000));
 }
+
+#[tokio::test]
+async fn equal_counter_deepseek_rows_with_distinct_request_ids_both_record_and_replays_dedupe() {
+    let script: Script = Arc::new(move |_spec, events, _| {
+        tokio::spawn(async move {
+            let row = |seq: u64| {
+                EngineEvent::Usage(ThreadUsage {
+                    total_tokens: Some(1850),
+                    context_window: None,
+                    raw: json!({
+                        "inputTokens": 1000,
+                        "outputTokens": 200,
+                        "cacheReadTokens": 600,
+                        "cacheWriteTokens": 50,
+                        "totalTokens": 1850,
+                        "inputAccounting": "disjoint",
+                        "requestId": format!("dsh:sess-eq:{seq}")
+                    }),
+                })
+            };
+            // First call (seq 10) + immediate replay of seq 10 (must dedupe).
+            let _ = events.send(row(10)).await;
+            let _ = events.send(row(10)).await;
+            // Second distinct call (seq 14) with identical counters (must record).
+            let _ = events.send(row(14)).await;
+            // Non-consecutive replay of seq 10 (must still dedupe via request_key).
+            let _ = events.send(row(10)).await;
+            // Turn summary for runs.usage (skipped by usage_requests).
+            let _ = events
+                .send(EngineEvent::Usage(ThreadUsage {
+                    total_tokens: Some(3700),
+                    context_window: None,
+                    raw: json!({
+                        "inputTokens": 2000,
+                        "outputTokens": 400,
+                        "cacheReadTokens": 1200,
+                        "cacheWriteTokens": 100,
+                        "totalTokens": 3700,
+                        "inputAccounting": "disjoint",
+                        "runSummaryOnly": true
+                    }),
+                }))
+                .await;
+            let _ = events.send(text("done")).await;
+            let _ = events
+                .send(EngineEvent::Finished(EngineOutcome::Completed))
+                .await;
+        })
+    });
+    let f = fixture_family("deepseek-eq", "deepseek", script).await;
+    f.core.usage.set_skip_local_files(true);
+    let thread_id = thread_with_model(&f, "deepseek-v4-flash").await;
+    let run = f.core.runs.admit(&thread_id, "hi", "t").unwrap();
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
+
+    // Both distinct seqs (10 and 14) are recorded despite equal counters; replays of seq 10 are deduplicated.
+    let rows = f.core.store.effective_usage_requests(None).unwrap();
+    assert_eq!(rows.len(), 2, "expected 2 distinct request rows: {rows:?}");
+    let mut ids: Vec<_> = rows
+        .iter()
+        .filter_map(|r| r.request_id.as_deref())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec!["dsh:sess-eq:10", "dsh:sess-eq:14"]);
+    for row in &rows {
+        assert_eq!(row.input_tokens, Some(1000));
+        assert_eq!(row.cache_read_tokens, Some(600));
+        assert_eq!(row.cache_write_tokens, Some(50));
+        assert_eq!(row.output_tokens, Some(200));
+        assert_eq!(row.total_tokens, Some(1850));
+    }
+
+    // `runs.usage` keeps tokens_in (3300 = 2000 + 1300) + tokens_out (400) == tokens_total (3700).
+    let cumulative = f.core.store.thread_cumulative_tokens(&thread_id).unwrap();
+    assert_eq!(cumulative.tokens_in, Some(3300));
+    assert_eq!(cumulative.tokens_out, Some(400));
+    assert_eq!(cumulative.tokens_cached, Some(1300));
+    assert_eq!(cumulative.tokens_total, Some(3700));
+}

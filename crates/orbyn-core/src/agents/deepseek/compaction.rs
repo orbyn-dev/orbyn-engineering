@@ -88,6 +88,24 @@ pub(crate) struct SessionLog {
     pub usages: Vec<TurnUsage>,
 }
 
+/// Baseline seq of a DSH session log observed when the session opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LogBaseline {
+    /// New session with no prior rows (missing log or header-only log).
+    Empty,
+    /// Existing session whose highest seq at turn start was `u64`.
+    Known(u64),
+    /// Initial baseline read failed; fallback rows are skipped so pre-resume rows
+    /// can never be booked again.
+    Unknown,
+}
+
+enum LogRead {
+    Missing,
+    Read(SessionLog),
+    Unreadable,
+}
+
 /// Reads the current generation of one DSH session log. None when the session
 /// directory or log is missing, unreadable, corrupt or an unsupported format: callers
 /// then report nothing rather than inventing counts.
@@ -96,17 +114,39 @@ pub(crate) fn read_session_log(
     cwd: &Path,
     session_id: &str,
 ) -> Option<SessionLog> {
+    match read_session_log_status(dsh_home, cwd, session_id) {
+        LogRead::Read(log) => Some(log),
+        LogRead::Missing | LogRead::Unreadable => None,
+    }
+}
+
+fn read_session_log_status(dsh_home: &Path, cwd: &Path, session_id: &str) -> LogRead {
     if session_id.is_empty() {
-        return None;
+        return LogRead::Missing;
     }
     let root = dsh_home.join(SESSIONS_DIR);
-    for dir in session_dirs(&root, cwd, session_id) {
-        let Some((path, compressed)) = current_generation(&dir) else {
-            continue;
-        };
-        return read_generation(&path, compressed, session_id);
+    let dirs = match session_dirs(&root, cwd, session_id) {
+        Ok(dirs) => dirs,
+        Err(_) => return LogRead::Unreadable,
+    };
+    let mut saw_unreadable = false;
+    for dir in dirs {
+        match current_generation(&dir) {
+            Ok(Some((path, compressed))) => {
+                return match read_generation(&path, compressed, session_id) {
+                    Some(log) => LogRead::Read(log),
+                    None => LogRead::Unreadable,
+                };
+            }
+            Ok(None) => continue,
+            Err(_) => saw_unreadable = true,
+        }
     }
-    None
+    if saw_unreadable {
+        LogRead::Unreadable
+    } else {
+        LogRead::Missing
+    }
 }
 
 /// Wraps a run's event channel. Every event is forwarded unchanged; for a bundled
@@ -122,14 +162,21 @@ pub(crate) fn watch(
     let (sender, mut receiver) = mpsc::channel(FORWARD_BUFFER);
     tokio::spawn(async move {
         let mut session: Option<String> = None;
-        let mut since: Option<u64> = None;
+        let mut baseline = LogBaseline::Unknown;
         let mut saw_billable_usage = false;
         while let Some(event) = receiver.recv().await {
             let finished = matches!(&event, EngineEvent::Finished(_));
             if let EngineEvent::Session(id) = &event
                 && session.as_deref() != Some(id.as_str())
             {
-                since = read_session_log(&dsh_home, &cwd, id).and_then(|log| log.last_seq);
+                baseline = match read_session_log_status(&dsh_home, &cwd, id) {
+                    LogRead::Missing => LogBaseline::Empty,
+                    LogRead::Read(log) => match log.last_seq {
+                        Some(seq) => LogBaseline::Known(seq),
+                        None => LogBaseline::Empty,
+                    },
+                    LogRead::Unreadable => LogBaseline::Unknown,
+                };
                 session = Some(id.clone());
             }
             if let EngineEvent::Usage(usage) = &event
@@ -141,10 +188,15 @@ pub(crate) fn watch(
                 && let Some(id) = &session
                 && let Some(log) = read_session_log(&dsh_home, &cwd, id)
             {
+                let is_new_seq = |seq: u64| match baseline {
+                    LogBaseline::Empty => true,
+                    LogBaseline::Known(since) => seq > since,
+                    LogBaseline::Unknown => false,
+                };
                 for counts in log
                     .compactions
                     .into_iter()
-                    .filter(|counts| since.is_none_or(|since| counts.seq > since))
+                    .filter(|counts| is_new_seq(counts.seq))
                 {
                     let event = EngineEvent::Agui(AgUiEvent::Custom {
                         name: "context.compacted".into(),
@@ -154,15 +206,15 @@ pub(crate) fn watch(
                         return;
                     }
                 }
-                if !saw_billable_usage {
+                if !saw_billable_usage && baseline != LogBaseline::Unknown {
                     let new_usages: Vec<TurnUsage> = log
                         .usages
                         .into_iter()
-                        .filter(|usage| since.is_none_or(|since| usage.seq > since))
+                        .filter(|usage| is_new_seq(usage.seq))
                         .collect();
                     for usage in &new_usages {
                         if events
-                            .send(EngineEvent::Usage(usage.to_thread_usage()))
+                            .send(EngineEvent::Usage(usage.to_thread_usage(id)))
                             .await
                             .is_err()
                         {
@@ -222,17 +274,19 @@ fn is_real_dir(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
 }
 
-fn session_dirs(root: &Path, cwd: &Path, session_id: &str) -> Vec<PathBuf> {
+fn session_dirs(root: &Path, cwd: &Path, session_id: &str) -> std::io::Result<Vec<PathBuf>> {
     let encoded = encode_segment(session_id);
     let exact = root.join(project_key(cwd)).join(&encoded);
     if is_real_dir(&exact) {
-        return vec![exact];
+        return Ok(vec![exact]);
     }
     // The project key is lossy and bounded; fall back to the session id alone under
     // the sessions root, which still selects one session directory.
     let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return found;
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(found),
+        Err(err) => return Err(err),
     };
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -244,12 +298,12 @@ fn session_dirs(root: &Path, cwd: &Path, session_id: &str) -> Vec<PathBuf> {
         }
     }
     found.sort();
-    found
+    Ok(found)
 }
 
-fn current_generation(dir: &Path) -> Option<(PathBuf, bool)> {
+fn current_generation(dir: &Path) -> std::io::Result<Option<(PathBuf, bool)>> {
     let mut best: Option<(u64, bool, PathBuf)> = None;
-    let entries = std::fs::read_dir(dir).ok()?;
+    let entries = std::fs::read_dir(dir)?;
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
             continue;
@@ -279,7 +333,7 @@ fn current_generation(dir: &Path) -> Option<(PathBuf, bool)> {
             best = Some((version, compressed, entry.path()));
         }
     }
-    best.map(|(_, compressed, path)| (path, compressed))
+    Ok(best.map(|(_, compressed, path)| (path, compressed)))
 }
 
 fn parse_generation(text: &str) -> Option<u64> {

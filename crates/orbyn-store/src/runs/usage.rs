@@ -226,7 +226,7 @@ fn extract_run_tokens(engine: &str, usage: &ThreadUsage) -> CumulativeTokens {
         };
     }
     if raw.get("inputTokens").is_some() || raw.get("outputTokens").is_some() {
-        let tokens_in = raw.get("inputTokens").and_then(Value::as_u64);
+        let in_key = raw.get("inputTokens").and_then(Value::as_u64);
         let tokens_out = raw.get("outputTokens").and_then(Value::as_u64);
         let cache_read = raw.get("cacheReadTokens").and_then(Value::as_u64);
         let cache_write = raw.get("cacheWriteTokens").and_then(Value::as_u64);
@@ -237,6 +237,24 @@ fn extract_run_tokens(engine: &str, usage: &ThreadUsage) -> CumulativeTokens {
                     .unwrap_or(0)
                     .saturating_add(cache_write.unwrap_or(0)),
             ),
+        };
+        let disjoint = raw
+            .get("inputAccounting")
+            .or_else(|| raw.get("input_accounting"))
+            .and_then(Value::as_str)
+            == Some("disjoint");
+        let tokens_in = if disjoint {
+            if in_key.is_some() || tokens_cached.is_some() {
+                Some(
+                    in_key
+                        .unwrap_or(0)
+                        .saturating_add(tokens_cached.unwrap_or(0)),
+                )
+            } else {
+                None
+            }
+        } else {
+            in_key
         };
         let tokens_total = usage.total_tokens.or_else(|| {
             Some(
