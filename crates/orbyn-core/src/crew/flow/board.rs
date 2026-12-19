@@ -12,6 +12,7 @@
 //! same field the Inbox and the dashboard do, not necessarily the same count. A card's
 //! Working line comes from the one `working` function (`crew/working.rs`), never from a copy of its truth table.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use orbyn_contracts as wire;
@@ -31,6 +32,14 @@ use crate::error::{CoreError, Result};
 /// Cards per column when none is asked for, and the most that can be.
 pub const PER_COLUMN_DEFAULT: u32 = 8;
 pub const PER_COLUMN_MAX: u32 = 50;
+pub(crate) type FlowBoardInput = (
+    String,
+    [Option<String>; 3],
+    Option<Column>,
+    u32,
+    Page,
+    Arc<BTreeMap<String, wire::NeedsYouItem>>,
+);
 /// The most engines or kinds the header chips list.
 const FACETS_MAX: usize = 20;
 
@@ -226,23 +235,7 @@ impl Core {
         per_column: Option<u32>,
         page: Page,
     ) -> Result<wire::FlowBoard> {
-        let k = self.kernel_read_selected(super::kernel::FLOW_BOARD_QUERY_KEY);
-        self.crew_flow_board_inner(crew, engine, kind, q, column, per_column, page, k)
-    }
-
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn crew_flow_board_original(
-        &self,
-        crew: &str,
-        engine: Option<&str>,
-        kind: Option<&str>,
-        q: Option<&str>,
-        column: Option<&str>,
-        per_column: Option<u32>,
-        page: Page,
-    ) -> Result<wire::FlowBoard> {
-        self.crew_flow_board_inner(crew, engine, kind, q, column, per_column, page, false)
+        self.crew_flow_board_inner(crew, engine, kind, q, column, per_column, page)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -255,7 +248,6 @@ impl Core {
         column: Option<&str>,
         per_column: Option<u32>,
         page: Page,
-        use_kernel: bool,
     ) -> Result<wire::FlowBoard> {
         self.crew_preview_only()?;
         valid_id(crew)?;
@@ -291,31 +283,18 @@ impl Core {
         );
         let f = [engine.map(str::to_owned), kind.map(str::to_owned), needle];
         let input = (crew.to_owned(), f, only, per_column, page, waits);
-        if !use_kernel {
-            return Self::flow_board_from_store(&self.store, &input, None);
-        }
-        let fb = input.clone();
-        static WARN: std::sync::Once = std::sync::Once::new();
-        self.invoke_or_original::<super::kernel::FlowBoardReadQuery>(
-            super::kernel::FlowBoardReader::for_device(&self.store),
-            input,
-            &WARN,
-            || Self::flow_board_from_store(&self.store, &fb, None),
-        )
+        Self::flow_board_from_store(&self.store, &input)
     }
 
     pub(super) fn flow_board_from_store(
         store: &crate::store::Store,
-        i: &super::kernel::FlowBoardInput,
-        cancel: Option<crate::plugins::kernel::CallCancel<'_>>,
+        i: &FlowBoardInput,
     ) -> Result<wire::FlowBoard> {
         let (crew, engine, kind, needle) =
             (i.0.as_str(), i.1[0].as_deref(), i.1[1].as_deref(), &i.1[2]);
         let (only, per_column, page, waits) = (i.2, i.3, i.4, &i.5);
-        super::kernel::check_cancel(cancel)?;
         let person = orbyn_redaction::display_redactor(store)?;
         let scrub = Scrub::of_crew(store, &person, crew)?;
-        super::kernel::check_cancel(cancel)?;
         let mut tasks = store.crew_work_tasks(crew, SCAN_MAX + 1)?;
         let truncated = tasks.len() > SCAN_MAX as usize;
         tasks.truncate(SCAN_MAX as usize);
@@ -326,7 +305,6 @@ impl Core {
         let mut grouped: Vec<Vec<(bool, wire::FlowCard)>> =
             COLUMNS.iter().map(|_| Vec::new()).collect();
         for task in tasks {
-            super::kernel::check_cancel(cancel)?;
             let facts = Facts::from_store(store, task, serde_json::Value::Null)?;
             let wait = waits.get(&facts.task.id);
             let (urgent, card) = Self::board_card(store, &facts, &scrub, wait)?;

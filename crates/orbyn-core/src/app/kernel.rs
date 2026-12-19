@@ -31,7 +31,6 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::conversation::automations::kernel::register_kernel(builder)?;
         crate::browser::preview::kernel::register_kernel(builder)?;
         crate::issues::kernel::register_kernel(builder)?;
-        crate::crew::flow::kernel::register_kernel(builder)?;
         Ok(())
     })
 }
