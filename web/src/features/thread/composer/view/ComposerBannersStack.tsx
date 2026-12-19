@@ -1,10 +1,9 @@
 import type { ReactNode } from "react";
 import type { EngineStatus, QueuedMessage, Thread } from "../../../../api/types";
 import { useConnection } from "../../../../product/state/connection";
-import { isClaudeEngine } from "../../../../product/engines/claudePath";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import type { StashedPrompt } from "../../../../product/state/ui";
-import { ClaudePathLine, ComposerHostLine, type HostLine } from "../../../enginehost";
+import { ComposerHostLine, type HostLine } from "../../../enginehost";
 import { QueuedMessages } from "../../messages/QueuedMessages";
 import { threadHeldByTask } from "../../crew/session/sessionNotices";
 import { useThreadSessionView } from "../../crew/session/useThreadSessionView";
@@ -93,9 +92,6 @@ export function ComposerBannersStack({
       {limitsOpen ? <InlineLimits threadId={thread.id} onClose={onCloseLimits} /> : null}
       {stashOpen ? (
         <StashDrawer entries={stashes} onRestore={onRestoreStash} onDelete={onDeleteStash} onClose={onCloseStash} />
-      ) : null}
-      {isClaudeEngine(thread.engine, engine?.instance_of) ? (
-        <ClaudePathLine engineId={thread.engine} instanceOf={engine?.instance_of} />
       ) : null}
       {crewSetupBanner}
       {crewReplyBanner}

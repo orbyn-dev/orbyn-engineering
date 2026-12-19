@@ -156,7 +156,6 @@ async function drawEnginePicker() {
   for (const name of ["All", "Claude", "Codex", "OpenCode", "Grok", "Cursor", "fx (Unmanaged)"]) {
     expect(picker.getByRole("button", { name })).toBeVisible();
   }
-  expect(screen.getByRole("dialog", { name: "Choose a model" })).not.toHaveClass("has-claude-paths");
   // Claude lists its models cleanly under one heading with no Ready chip or helper note.
   const claudeGroup = group("Claude");
   expect(within(claudeGroup).queryByText("Ready")).toBeNull();

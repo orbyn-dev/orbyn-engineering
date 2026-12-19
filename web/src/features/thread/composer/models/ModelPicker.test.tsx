@@ -4,8 +4,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
-import { CLAUDE_CLI_NOTE, CLAUDE_SDK_NOTE } from "../../../../product/engines/claudePath";
-import { createEngineHostMock } from "../../../../../mock/engineHost";
 import { setEngineHostApi } from "../../../enginehost";
 import { ModelPickerTrigger } from "./ModelPicker";
 import { useModelStore } from "../../../../product/state/modelStore";
@@ -258,10 +256,7 @@ it("a chip click clears the search and lists that provider's models", async () =
   expect(within(picker).getAllByRole("option").map((option) => option.querySelector("b")?.textContent)).toEqual(["Opus 5.5", "Sonnet 5.5"]);
 });
 
-it("consolidates Claude into one clean group without state chips/notes and preserves Ollama models under Codex", async () => {
-  setEngineHostApi(createEngineHostMock({
-    hosts: [{ id: "claude", name: "Claude Code", state: "running", can_retry: false }],
-  }));
+it("keeps one clean Claude group and preserves Ollama models under Codex", async () => {
   const codexWithOllama: EngineModels = {
     ...codex,
     models: [
@@ -281,8 +276,7 @@ it("consolidates Claude into one clean group without state chips/notes and prese
   expect(within(picker).queryByRole("group", { name: "Claude (CLI)" })).toBeNull();
   expect(within(picker).queryByText("Ready")).toBeNull();
   expect(within(picker).queryByText("Not started")).toBeNull();
-  expect(within(picker).queryByText(CLAUDE_SDK_NOTE)).toBeNull();
-  expect(within(picker).queryByText(CLAUDE_CLI_NOTE)).toBeNull();
+  expect(within(picker).queryByText(/Claude \(SDK\)|Claude \(CLI\)/)).toBeNull();
 
   const codexGroup = within(picker).getByRole("group", { name: "Codex" });
   const ollamaOption = within(codexGroup).getByRole("option", { name: /qwen3:0\.6b/ });

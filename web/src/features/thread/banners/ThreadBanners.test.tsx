@@ -249,15 +249,16 @@ describe("ThreadErrorBanner", () => {
     expect(screen.getByRole("button", { name: "Dismiss error" })).toBeTruthy();
   });
 
-  it("leaves the host failures to the failed run's own actions instead of a second Retry", () => {
+  it("shows Claude host failures as ordinary failures with Retry and no SDK path switch", () => {
     for (const code of ["engine_host_stopped", "engine_unavailable"]) {
       useThreadLogs.setState({
         logs: { t: applyEvents("t", emptyLog, [...prompt, wire(9, { type: "RUN_ERROR", message: "The engine host stopped.", code })]) },
       });
       useWorkspace.setState({ engines: { data: [{ id: "claude", name: "Claude Code", installed: true, capabilities: {} }] as never, error: null, loading: false } });
       const view = render(<ThreadErrorBanner thread={{ ...failed, engine: "claude" }} />);
-      expect(screen.queryByText("The engine host stopped.")).toBeNull();
-      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      expect(screen.getByText("The engine host stopped.")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: /Claude \(CLI\)|Claude \(SDK\)|Switch to Claude|Use Claude/ })).toBeNull();
       view.unmount();
     }
   });
