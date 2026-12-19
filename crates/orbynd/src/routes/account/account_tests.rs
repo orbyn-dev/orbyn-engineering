@@ -490,11 +490,11 @@ async fn the_view_names_the_platform_and_never_a_secret() {
 }
 
 /// The development and local-engine switches are compiled only into debug builds: their uses in
-/// `main.rs` sit under `cfg(debug_assertions)`, while release builds wire `apply_release_account`.
+/// `core_config.rs` sit under `cfg(debug_assertions)`, while release builds wire `apply_release_account`.
 #[test]
 fn the_development_account_switch_is_debug_only() {
     // A Windows checkout may use CRLF line endings.
-    let source = include_str!("../../main.rs").replace("\r\n", "\n");
+    let source = include_str!("../../core_config.rs").replace("\r\n", "\n");
     let uses: Vec<usize> = source
         .match_indices("ORBYN_ACCOUNT_DEV")
         .map(|(at, _)| at)
