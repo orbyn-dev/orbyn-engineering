@@ -2,7 +2,7 @@
 
 This is the maintainer guide for the compiled Kernel pilot (`crates/orbyn-core/src/plugins/kernel/`). It
 shows how an Orbyn engineer adds a first-party read capability without changing the Kernel's generic
-dispatch, lifecycle or validation code. The two implemented consumers are the working examples:
+dispatch, lifecycle or validation code. The two compiled consumers are the working examples:
 
 - **Thread session plan** — one plugin, one query, one narrow reader
   (`crates/orbyn-core/src/conversation/plan_kernel.rs`).
@@ -176,7 +176,10 @@ first.
 
 ## 7. Enabling, disabling and rolling back
 
-- The compiled default lives in `crates/orbyn-core/src/app/config.rs` (`kernel_reads`). Add a new key only when
+- The compiled default lives in `crates/orbyn-core/src/app/config.rs` (`kernel_reads`). Only the two pilot
+  reads are compiled and registered; the 17 default-off experimental read queries and the bool-only
+  integration adapter registry were retired, and the plugin catalog no longer projects kernel ids or
+  client views. Add a new key only when
   its parity/lifecycle/performance evidence is complete; prefer naming exact keys over `*` so future plugins
   are not enabled implicitly.
 - `ORBYN_KERNEL_READS` at service start is a trusted local recovery control, not a user setting:

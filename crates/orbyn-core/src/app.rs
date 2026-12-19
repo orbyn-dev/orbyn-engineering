@@ -113,8 +113,6 @@ pub struct Core {
     /// Compiled Kernel registry (pilot): registered read queries activated lazily on first use;
     /// the original implementations remain the fallback (`app::kernel`).
     pub(crate) kernel: crate::plugins::kernel::Registry,
-    /// Compiled Kernel integration adapter registry (default-off `Legacy`, rollback-safe).
-    pub(crate) integrations: Arc<crate::plugins::kernel::IntegrationRegistry>,
     /// Code Mode: the live and finished script runs (`tools::mcp::code`).
     pub(crate) code_runs: crate::tools::mcp::code::CodeRuns,
     /// Issue trackers: the keychain tokens, the sources and a short read cache (`issues`).
@@ -201,7 +199,6 @@ impl Core {
             workspace.clone(),
             config.data_dir.clone(),
         ));
-        let integrations = Arc::new(kernel::build_integrations(&config.kernel_integrations));
         let computer = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
         let voice = Arc::new(crate::plugins::voice::VoiceService::new(&config.data_dir));
         let mcp = Arc::new(McpService::new(
@@ -358,7 +355,6 @@ impl Core {
             workspace_restores: tokio::sync::Mutex::new(()),
             crew,
             kernel,
-            integrations,
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
             issues: crate::issues::IssueDesk::new(Self::issue_credentials()),
             repos: crate::repos::RepoDesk::default(),

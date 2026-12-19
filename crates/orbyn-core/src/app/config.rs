@@ -93,9 +93,6 @@ pub struct CoreConfig {
     /// contributor assembly, `Some(false)` keeps legacy context even under a `*` read wildcard).
     /// `None` preserves the read selection: a wildcard or `context.assemble.v1` enables it.
     pub kernel_context: Option<bool>,
-    /// Stable Kernel integration adapter keys selected via `ORBYN_KERNEL_INTEGRATIONS` at service
-    /// start. Default is empty (`Legacy` — never auto-enables any integration adapter).
-    pub kernel_integrations: Vec<String>,
     /// Debug builds only: whether the test seam `POST /api/crew/dev/seed-proposal` is registered
     /// (`ORBYN_DEV_SEED_PROPOSALS` at service start). A release build has no field and no route.
     #[cfg(debug_assertions)]
@@ -183,7 +180,6 @@ impl CoreConfig {
                 "thread.plan.read.v1".to_owned(),
             ],
             kernel_context: None,
-            kernel_integrations: Vec::new(),
             #[cfg(debug_assertions)]
             dev_seed_proposals: false,
             #[cfg(debug_assertions)]
