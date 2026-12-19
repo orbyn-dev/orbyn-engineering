@@ -56,7 +56,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use orbyn_contracts::{
-    CounterexampleFinding, CounterexampleProject, CounterexampleRun, CounterexampleRunReport,
+    CounterexampleFinding, CounterexampleProject, CounterexampleRetentionReport,
+    CounterexampleRetentionRequest, CounterexampleRun, CounterexampleRunReport,
     CounterexampleRunnerStatus, CounterexampleScenario, RunnerCapabilities,
 };
 
@@ -267,6 +268,17 @@ impl Core {
                 .comparison_views(self.store.counterexample_comparisons(project)?)
                 .await,
         })
+    }
+
+    /// A person trims the bounded Counterexamples tables to explicit per-list caps. Only the
+    /// oldest terminal rows are removed; a dry run reports counts without deleting or auditing.
+    pub fn crew_counterexample_retention(
+        &self,
+        project: &str,
+        request: CounterexampleRetentionRequest,
+    ) -> Result<CounterexampleRetentionReport> {
+        self.counterexample_access(project)?;
+        self.store.counterexample_retention(project, &request)
     }
 
     #[cfg(any(test, feature = "test-support"))]

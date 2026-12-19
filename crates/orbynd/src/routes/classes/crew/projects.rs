@@ -69,6 +69,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/counterexamples/retention",
+        "Crew Counterexamples: person key, local only, Preview, trim oldest terminal rows to explicit caps with dry-run and audit",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
         "Crew Counterexamples: person key, local only, Preview, append one scenario revision",
     ),

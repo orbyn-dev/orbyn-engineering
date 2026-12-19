@@ -1,11 +1,13 @@
 //! Counterexamples retention: table caps auto-prune terminal rows instead of wedging the
 //! project, and explicit person-owned deletion routes remove records with an audit row.
 use orbyn_contracts::{
-    CounterexampleFinding, CounterexampleRun, CounterexampleScenario, FindingState,
+    ComparisonState, CounterexampleFinding, CounterexampleRetentionRequest, CounterexampleRun,
+    CounterexampleScenario, FindingState,
 };
 use rusqlite::params;
 use serde_json::json;
 
+use super::comparison_tests::comparison;
 use super::{CoreError, NewProject, Store};
 use crate::testing::TempDir;
 
@@ -310,4 +312,211 @@ fn explicit_deletes_refuse_live_or_active_rows_and_audit_removal() {
     ] {
         assert!(audit.iter().any(|row| row.action == action), "{action}");
     }
+}
+
+fn seed_scenario(store: &Store, project: &str, id: &str, status: &str, offset: u32) {
+    let record = serde_json::to_string(&scenario(project, id, 1, status, offset)).unwrap();
+    insert_record(
+        store,
+        "INSERT INTO crew_counterexample_scenarios (id, project_id, version, record, digest, status, updated_at) VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6)",
+        params![
+            id,
+            project,
+            record,
+            format!("{id}-digest"),
+            status,
+            at(offset)
+        ],
+    );
+}
+
+fn seed_run(store: &Store, project: &str, id: &str, status: &str, offset: u32) {
+    let record = serde_json::to_string(&run(project, id, status, offset)).unwrap();
+    insert_record(
+        store,
+        "INSERT INTO crew_counterexample_runs (id, project_id, scenario_id, scenario_version, record, created_at) VALUES (?1, ?2, 'scenario-1', 1, ?3, ?4)",
+        params![id, project, record, at(offset)],
+    );
+}
+
+fn seed_finding(store: &Store, project: &str, id: &str, state: &str, run: &str, offset: u32) {
+    let record = serde_json::to_string(&finding(project, id, state, offset)).unwrap();
+    insert_record(
+        store,
+        "INSERT INTO crew_counterexample_findings (id, project_id, run_id, record, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, project, run, record, at(offset)],
+    );
+}
+
+fn seed_comparison(store: &Store, project: &str, id: &str, state: ComparisonState) {
+    let mut record = comparison(project, id);
+    record.state = state;
+    store.counterexample_insert_comparison(&record).unwrap();
+}
+
+fn bind_reality(store: &Store, project: &str, comparison_id: &str) {
+    insert_record(
+        store,
+        "INSERT INTO crew_reality_runs (id, project_id, title, requirement, base_revision, fixture_digest, criteria_json, time_budget_secs, spend_budget_cents, status, winning_candidate_id, trade_off_summary, created_by, created_at, updated_at) VALUES ('reality-1', ?1, 'Reality', 'Keep identity', 'base', 'fixture', '{}', 60, 100, 'proposed', NULL, '', 'person', ?2, ?2)",
+        params![project, at(1)],
+    );
+    insert_record(
+        store,
+        "INSERT INTO crew_counterexample_reality_bindings (comparison_id, project_id, reality_run_id, state, binding_digest, record, created_at, updated_at) VALUES (?1, ?2, 'reality-1', 'bound', 'digest', '{}', ?3, ?3)",
+        params![comparison_id, project, at(1)],
+    );
+}
+
+#[test]
+fn retention_sweep_clears_findings_before_runs_and_cascades_gate_receipts() {
+    let (dir, store) = open();
+    let project = add_project(&store, &dir);
+    seed_scenario(&store, &project, "scn-old", "superseded", 1);
+    seed_scenario(&store, &project, "scn-live", "active", 2);
+    seed_run(&store, &project, "run-a", "passed", 1);
+    seed_run(&store, &project, "run-b", "passed", 2);
+    seed_finding(&store, &project, "find-a", "dismissed", "run-a", 1);
+    seed_finding(&store, &project, "find-b", "dismissed", "run-b", 2);
+    seed_comparison(&store, &project, "cmp-free", ComparisonState::NoQuestion);
+    insert_record(
+        &store,
+        "INSERT INTO crew_counterexample_gate_receipts (project_id, comparison_id, candidate_id, digest, record, created_at) VALUES (?1, 'cmp-free', 'a', 'd', '{}', ?2)",
+        params![project, at(1)],
+    );
+    let request = |dry_run| CounterexampleRetentionRequest {
+        scenarios: Some(1),
+        runs: Some(0),
+        findings: Some(0),
+        comparisons: Some(0),
+        dry_run,
+    };
+    let audit_before = store.list_audit(None, 200).unwrap().len();
+    let report = store
+        .counterexample_retention(&project, &request(true))
+        .unwrap();
+    assert!(report.dry_run);
+    assert_eq!(report.removed_scenarios, 1);
+    assert_eq!(report.removed_findings, 2);
+    assert_eq!(report.removed_runs, 2);
+    assert_eq!(report.removed_comparisons, 1);
+    assert_eq!(count(&store, "crew_counterexample_scenarios", &project), 2);
+    assert_eq!(count(&store, "crew_counterexample_findings", &project), 2);
+    assert_eq!(count(&store, "crew_counterexample_runs", &project), 2);
+    assert_eq!(
+        count(&store, "crew_counterexample_comparisons", &project),
+        1
+    );
+    assert_eq!(
+        count(&store, "crew_counterexample_gate_receipts", &project),
+        1
+    );
+    assert_eq!(store.list_audit(None, 200).unwrap().len(), audit_before);
+    let report = store
+        .counterexample_retention(&project, &request(false))
+        .unwrap();
+    assert!(!report.dry_run);
+    assert_eq!(report.removed_scenarios, 1);
+    assert_eq!(report.removed_findings, 2);
+    assert_eq!(report.removed_runs, 2);
+    assert_eq!(report.removed_comparisons, 1);
+    assert_eq!(count(&store, "crew_counterexample_scenarios", &project), 1);
+    assert_eq!(count(&store, "crew_counterexample_findings", &project), 0);
+    assert_eq!(count(&store, "crew_counterexample_runs", &project), 0);
+    assert_eq!(
+        count(&store, "crew_counterexample_comparisons", &project),
+        0
+    );
+    assert_eq!(
+        count(&store, "crew_counterexample_gate_receipts", &project),
+        0
+    );
+    assert!(
+        store
+            .counterexample_scenario(&project, "scn-live", None)
+            .is_ok()
+    );
+    assert!(
+        store
+            .counterexample_scenario(&project, "scn-old", None)
+            .is_err()
+    );
+    let audit = store.list_audit(None, 200).unwrap();
+    for action in [
+        "crew.counterexamples.scenario.retention",
+        "crew.counterexamples.finding.retention",
+        "crew.counterexamples.run.retention",
+        "crew.counterexamples.comparison.retention",
+    ] {
+        assert!(audit.iter().any(|row| row.action == action), "{action}");
+    }
+}
+
+#[test]
+fn retention_sweep_refuses_protected_rows_and_keeps_them() {
+    let (dir, store) = open();
+    let project = add_project(&store, &dir);
+    seed_scenario(&store, &project, "scenario-1", "superseded", 1);
+    seed_scenario(&store, &project, "scn-free", "retired", 3);
+    seed_run(&store, &project, "run-protected-a", "passed", 1);
+    seed_run(&store, &project, "run-protected-b", "passed", 2);
+    seed_run(&store, &project, "run-free", "passed", 3);
+    seed_finding(
+        &store,
+        &project,
+        "find-active",
+        "open",
+        "run-protected-a",
+        1,
+    );
+    seed_finding(
+        &store,
+        &project,
+        "find-a",
+        "dismissed",
+        "run-protected-a",
+        2,
+    );
+    seed_finding(
+        &store,
+        &project,
+        "find-b",
+        "dismissed",
+        "run-protected-b",
+        3,
+    );
+    seed_comparison(&store, &project, "cmp-bound", ComparisonState::NoQuestion);
+    bind_reality(&store, &project, "cmp-bound");
+    let request = |scenarios, runs, comparisons| CounterexampleRetentionRequest {
+        scenarios,
+        runs,
+        findings: None,
+        comparisons,
+        dry_run: false,
+    };
+    // Terminal scenario referenced by an active finding is never trimmed.
+    assert!(matches!(
+        store.counterexample_retention(&project, &request(Some(0), None, None)),
+        Err(CoreError::Invalid(_))
+    ));
+    assert_eq!(count(&store, "crew_counterexample_scenarios", &project), 2);
+    assert_eq!(count(&store, "crew_counterexample_findings", &project), 3);
+    // Findings still referencing runs protect them; keep=1 cannot trim around two protected runs.
+    assert!(matches!(
+        store.counterexample_retention(&project, &request(None, Some(1), None)),
+        Err(CoreError::Invalid(_))
+    ));
+    assert_eq!(count(&store, "crew_counterexample_runs", &project), 3);
+    // A Reality-bound comparison is protected evidence and keeps its binding.
+    assert!(matches!(
+        store.counterexample_retention(&project, &request(None, None, Some(0))),
+        Err(CoreError::Invalid(_))
+    ));
+    assert_eq!(
+        count(&store, "crew_counterexample_comparisons", &project),
+        1
+    );
+    assert_eq!(
+        count(&store, "crew_counterexample_reality_bindings", &project),
+        1
+    );
 }

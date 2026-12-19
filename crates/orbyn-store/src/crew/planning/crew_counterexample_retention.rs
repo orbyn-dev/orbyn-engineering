@@ -2,7 +2,9 @@
 //! person-owned DELETE cleanup. Expired terminal rows are pruned inside the same transaction that
 //! makes room for a new row; active findings, live runs, running comparisons and Reality-bound
 //! comparisons are never pruned.
-use orbyn_contracts::{FindingState, RunStatus};
+use orbyn_contracts::{
+    CounterexampleRetentionReport, CounterexampleRetentionRequest, FindingState, RunStatus,
+};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::Store;
@@ -172,6 +174,103 @@ pub(super) fn make_room_for_comparison(tx: &Transaction<'_>, project: &str) -> R
     }
 }
 
+fn retention_count(tx: &Transaction<'_>, table: &str, project: &str) -> Result<i64> {
+    Ok(tx.query_row(
+        &format!("SELECT count(*) FROM {table} WHERE project_id=?1"),
+        [project],
+        |row| row.get(0),
+    )?)
+}
+
+fn trim_scenarios(tx: &Transaction<'_>, project: &str, count: i64, keep: u32) -> Result<u32> {
+    let keep_rows = i64::from(keep);
+    if count <= keep_rows {
+        return Ok(0);
+    }
+    let want = count - keep_rows;
+    let mut stmt = tx.prepare(
+        "SELECT s.id, s.version FROM crew_counterexample_scenarios s
+         WHERE s.project_id=?1 AND s.status IN ('superseded','draft','retired')
+           AND NOT EXISTS (SELECT 1 FROM crew_counterexample_findings f
+             WHERE f.project_id=?1 AND json_extract(f.record, '$.scenarioId')=s.id
+               AND json_extract(f.record, '$.scenarioVersion')=s.version
+               AND json_extract(f.record, '$.state') IN ('open','assigned','verifying','escalated'))
+         ORDER BY s.updated_at ASC, s.version ASC LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![project, want], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let chosen = rows.collect::<rusqlite::Result<Vec<(String, i64)>>>()?;
+    if (chosen.len() as i64) < want {
+        return Err(CoreError::Invalid(format!(
+            "Cannot keep at most {keep} scenario versions: {} are still active or referenced.",
+            count - chosen.len() as i64
+        )));
+    }
+    for (id, version) in &chosen {
+        tx.execute(
+            "DELETE FROM crew_counterexample_scenarios WHERE project_id=?1 AND id=?2 AND version=?3",
+            params![project, id, version],
+        )?;
+        audit(tx, project, "scenario.retention", id)?;
+    }
+    Ok(chosen.len() as u32)
+}
+
+fn trim(tx: &Transaction<'_>, project: &str, kind: &str, count: i64, keep: u32) -> Result<u32> {
+    let keep_rows = i64::from(keep);
+    if count <= keep_rows {
+        return Ok(0);
+    }
+    let candidates = match kind {
+        "finding" => FINDING_CANDIDATES,
+        "run" => RUN_CANDIDATES,
+        _ => COMPARISON_CANDIDATES,
+    };
+    let want = count - keep_rows;
+    let mut stmt = tx.prepare(candidates)?;
+    let rows = stmt.query_map(params![project, want], |row| row.get(0))?;
+    let chosen = rows.collect::<rusqlite::Result<Vec<String>>>()?;
+    if (chosen.len() as i64) < want {
+        return Err(CoreError::Invalid(format!(
+            "Cannot keep at most {keep} {kind}s: {} are still active or referenced.",
+            count - chosen.len() as i64
+        )));
+    }
+    let table = format!("crew_counterexample_{kind}s");
+    let action = format!("{kind}.retention");
+    for id in &chosen {
+        if kind == "comparison" {
+            tx.execute(
+                "DELETE FROM crew_counterexample_gate_receipts WHERE project_id=?1 AND comparison_id=?2",
+                params![project, id],
+            )?;
+        }
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE project_id=?1 AND id=?2"),
+            params![project, id],
+        )?;
+        audit(tx, project, &action, id)?;
+    }
+    Ok(chosen.len() as u32)
+}
+
+const RUN_CANDIDATES: &str = "SELECT r.id FROM crew_counterexample_runs r
+    WHERE r.project_id=?1
+      AND json_extract(r.record, '$.status') NOT IN ('proposed', 'running')
+      AND NOT EXISTS (SELECT 1 FROM crew_counterexample_findings f
+        WHERE f.project_id=r.project_id AND f.run_id=r.id)
+    ORDER BY r.created_at ASC, r.rowid ASC LIMIT ?2";
+
+const FINDING_CANDIDATES: &str = "SELECT id FROM crew_counterexample_findings
+    WHERE project_id=?1
+      AND json_extract(record, '$.state') IN ('verified','dismissed','stale','preExisting')
+    ORDER BY created_at ASC, rowid ASC LIMIT ?2";
+
+const COMPARISON_CANDIDATES: &str = "SELECT c.id FROM crew_counterexample_comparisons c
+    WHERE c.project_id=?1
+      AND json_extract(c.record, '$.state') NOT IN ('running','awaitingDecision','deferred')
+      AND NOT EXISTS (SELECT 1 FROM crew_counterexample_reality_bindings b
+        WHERE b.project_id=c.project_id AND b.comparison_id=c.id)
+    ORDER BY c.created_at ASC, c.rowid ASC LIMIT ?2";
 fn active_finding_for_scenario(
     tx: &Transaction<'_>,
     project: &str,
@@ -188,6 +287,49 @@ fn active_finding_for_scenario(
 }
 
 impl Store {
+    /// A person trims the bounded Counterexamples tables to explicit per-list caps, removing the
+    /// oldest eligible terminal rows. A dry run reports the same counts and changes nothing.
+    pub fn counterexample_retention(
+        &self,
+        project: &str,
+        request: &CounterexampleRetentionRequest,
+    ) -> Result<CounterexampleRetentionReport> {
+        self.commit(|tx, _| {
+            check(tx, project)?;
+            if request.dry_run {
+                tx.execute_batch("SAVEPOINT counterexample_retention_dry_run;")?;
+            }
+            let mut report = CounterexampleRetentionReport {
+                dry_run: request.dry_run,
+                ..Default::default()
+            };
+            if let Some(keep) = request.scenarios {
+                let count = retention_count(tx, "crew_counterexample_scenarios", project)?;
+                report.removed_scenarios = trim_scenarios(tx, project, count, keep)?;
+            }
+            // Findings release referenced runs; trim findings before runs so a clear-all succeeds.
+            if let Some(keep) = request.findings {
+                let count = retention_count(tx, "crew_counterexample_findings", project)?;
+                report.removed_findings = trim(tx, project, "finding", count, keep)?;
+            }
+            if let Some(keep) = request.runs {
+                let count = retention_count(tx, "crew_counterexample_runs", project)?;
+                report.removed_runs = trim(tx, project, "run", count, keep)?;
+            }
+            if let Some(keep) = request.comparisons {
+                let count = retention_count(tx, "crew_counterexample_comparisons", project)?;
+                report.removed_comparisons = trim(tx, project, "comparison", count, keep)?;
+            }
+            if request.dry_run {
+                tx.execute_batch(
+                    "ROLLBACK TO counterexample_retention_dry_run;
+                     RELEASE counterexample_retention_dry_run;",
+                )?;
+            }
+            Ok(report)
+        })
+    }
+
     /// A person removes a scenario family and all its versions. An active finding bound to the
     /// scenario must be dismissed or verified first; recorded runs stay as evidence.
     pub fn counterexample_delete_scenario(&self, project: &str, id: &str) -> Result<()> {

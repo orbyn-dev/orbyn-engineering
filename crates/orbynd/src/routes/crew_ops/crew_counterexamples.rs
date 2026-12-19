@@ -13,6 +13,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/crew/projects/{id}/counterexamples", get(project_view))
         .route(
+            "/api/crew/projects/{id}/counterexamples/retention",
+            post(retention),
+        )
+        .route(
             "/api/crew/projects/{id}/counterexamples/scenarios",
             post(create),
         )
@@ -84,6 +88,18 @@ async fn project_view(
 ) -> ApiResult<Json<wire::CounterexampleProject>> {
     Ok(Json(
         state.core.crew_counterexample_project(&project).await?,
+    ))
+}
+
+async fn retention(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    ApiJson(request): ApiJson<wire::CounterexampleRetentionRequest>,
+) -> ApiResult<Json<wire::CounterexampleRetentionReport>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_retention(&project, request)?,
     ))
 }
 

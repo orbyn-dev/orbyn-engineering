@@ -7,6 +7,11 @@ pub static GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/counterexamples/retention",
+        "core crew_counterexample_retention: Preview, person transport, trusted project, trims only oldest terminal rows to explicit per-list caps, dry-run writes nothing, audited per removed row; local only",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
         "core crew_counterexample_revise: Preview, person transport, trusted project, digest-bound append-only revision, audited before mutation; local only",
     ),
