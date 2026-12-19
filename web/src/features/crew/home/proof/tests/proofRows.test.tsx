@@ -46,15 +46,16 @@ const proofDetail = (taskId: string, name: string, over: Partial<FlowTaskDetail>
   return { ...base, row: { ...base.row, id: taskId, name } };
 };
 
-const candidate = (taskId: string, name: string, currentHead: string | null | undefined, pullNumber = 142): ProofCandidate => ({
+const candidate = (taskId: string, name: string, currentHead: string | null | undefined, pullNumber = 142, botRole?: ProofCandidate["botRole"]): ProofCandidate => ({
   detail: proofDetail(taskId, name),
   run: proofRun({ pull: { number: pullNumber, branch: "crew/login-docs", commit: HEAD, head: HEAD, proof: { head: HEAD, outcome: "passed", at: "2026-11-07T12:52:00Z", checks: passChecks(3) } } }),
   currentHead,
+  ...(botRole !== undefined ? { botRole } : {}),
 });
 
-const activityItem = (taskId: string, outcome: ActivityItem["outcome"] = "finished"): ActivityItem => ({
+const activityItem = (taskId: string, outcome: ActivityItem["outcome"] = "finished", botRole: ActivityItem["botRole"] = "custom"): ActivityItem => ({
   id: `task:${taskId}`, taskId, flowCrewId: "crew-redirect-0001", threadId: null,
-  role: "custom", botRole: "custom", roleLabel: "Builder", botName: "Builder", title: `Task ${taskId}`,
+  role: "custom", botRole, roleLabel: "Builder", botName: "Builder", title: `Task ${taskId}`,
   meta: "", plainStatus: "done", statusLabel: "Done", botState: "idle", active: false, outcome, errorMessage: null,
 });
 
@@ -154,15 +155,22 @@ function HookHarness({ items, enabled = true }: { items: readonly ActivityItem[]
   return (
     <ul>
       {rows.map((row) => (
-        <li key={row.id} data-state={row.state} data-label={row.briefingLabel} data-href={row.href}>{row.activityMeta}</li>
+        <li key={row.id} data-state={row.state} data-label={row.briefingLabel} data-href={row.href} data-role={row.botRole}>{row.activityMeta}</li>
       ))}
     </ul>
   );
 }
 
 describe("S4 bounded proof reads", () => {
-  it("reads at most four recent non-running tasks, joins PR head, and keeps unread heads Unknown", async () => {
-    const items = [activityItem("t-run", "running"), activityItem("t1"), activityItem("t2"), activityItem("t3"), activityItem("t4"), activityItem("t5")];
+  it("reads at most four recent non-running tasks, joins PR head and bot role, and keeps unread heads Unknown", async () => {
+    const items = [
+      activityItem("t-run", "running", "builder"),
+      activityItem("t1", "finished", "builder"),
+      activityItem("t2", "finished", "designer"),
+      activityItem("t3", "finished", "reviewer"),
+      activityItem("t4", "finished"),
+      activityItem("t5", "finished"),
+    ];
     const run = vi.spyOn(flowApi, "run").mockImplementation(async (id) => {
       if (id === "t1") return proofRun();
       if (id === "t2") return proofRun({ pull: { number: 143, branch: "crew/t2", commit: HEAD, head: HEAD, proof: { head: HEAD, outcome: "passed", at: "2026-11-07T12:52:00Z", checks: passChecks(3) } } });
@@ -191,7 +199,10 @@ describe("S4 bounded proof reads", () => {
       ["unknown", "Proof unknown"],
     ]);
     expect(rows[0]).toHaveAttribute("data-href", "#/pulls/p-app/142?run=1");
+    expect(rows[0]).toHaveAttribute("data-role", "builder");
     expect(rows[1]).toHaveAttribute("data-href", "#/pulls/p-app/143?run=1");
+    expect(rows[1]).toHaveAttribute("data-role", "designer");
+    expect(rows[2]).toHaveAttribute("data-role", "reviewer");
     expect(rows[2]?.textContent).toContain("Current head Unknown; not shown as Fresh");
   });
 
@@ -201,20 +212,36 @@ describe("S4 bounded proof reads", () => {
     await waitFor(() => expect(container.querySelectorAll("li")).toHaveLength(0));
     expect(run).not.toHaveBeenCalled();
   });
+
+  it("keeps task ids containing separators intact when joining their bot role", async () => {
+    const item = activityItem("task:one,two", "finished", "designer");
+    const run = vi.spyOn(flowApi, "run").mockResolvedValue(proofRun());
+    vi.spyOn(flowApi, "task").mockImplementation(async (id) => proofDetail(id, `Task ${id}`));
+    vi.spyOn(flowApi, "gates").mockResolvedValue({ crew: "crew-redirect-0001", task: "", finished: true, truncated: false, gates: [] } as FlowTaskGates);
+    vi.spyOn(pullsApi, "detail").mockResolvedValue({ head_sha: HEAD } as never);
+    const { container } = render(<HookHarness items={[item]} />);
+    await waitFor(() => expect(container.querySelectorAll("li")).toHaveLength(1));
+    expect(run.mock.calls.map((call) => call[0])).toEqual(["task:one,two"]);
+    expect(container.querySelector("li")).toHaveAttribute("data-role", "designer");
+    expect(container.querySelector("li")?.textContent).toContain("current head a41c9e2");
+  });
 });
 
 describe("S4 proof row surfaces", () => {
   const rows = (): ProofRow[] => [
-    ...buildProofRows("p-app", [candidate("task-fresh", "Update the login docs", HEAD, 142)]),
-    ...buildProofRows("p-app", [candidate("task-stale", "Refresh the docs", STALE, 143)]),
-    ...buildProofRows("p-app", [candidate("task-unknown", "Read the log", null, 144)]),
+    ...buildProofRows("p-app", [candidate("task-fresh", "Update the login docs", HEAD, 142, "builder")]),
+    ...buildProofRows("p-app", [candidate("task-stale", "Refresh the docs", STALE, 143, "designer")]),
+    ...buildProofRows("p-app", [candidate("task-unknown", "Read the log", null, 144, "reviewer")]),
     ...buildProofRows("p-app", [candidate("task-absent", "No receipt", HEAD, 145)]).map((row) => ({ ...row, state: "not-recorded" as const, statusLabel: "Not recorded" as const, briefingLabel: "Not recorded" as const, briefingMeta: "Not recorded · no run proof or commit recorded", activityMeta: "Not recorded · no run proof or commit recorded", historical: false })),
   ];
 
-  it("Activity rows show title/meta/state pills, shared proof links and no green claim", () => {
+  it("Activity rows show actual worker BotFace roles (falling back cleanly to custom), title/meta/state pills, shared proof links and no green claim", () => {
     const { container } = render(<ActivityProofRows rows={rows()} />);
     const list = screen.getByRole("list", { name: "Run proof" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+    expect(Array.from(list.querySelectorAll(".bf-root")).map((el) => el.getAttribute("data-role"))).toEqual([
+      "builder", "designer", "reviewer", "custom",
+    ]);
     expect(within(list).getByText("Proof · Update the login docs")).toBeVisible();
     expect(within(list).getByText("3 checks passed · current head a41c9e2 · Fresh · 1 reviewer lane")).toBeVisible();
     expect(within(list).getByText("Stale · 3 checks passed covers a41c9e2; current head e7d03bb")).toBeVisible();

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 // Read the pull request through the shared API module (not the pulls feature) so crew does not gain a
 // feature-level import cycle; the feature's api.ts re-exports this same object.
 import { pullsApi } from "../../../../api/pulls";
+import type { BotRole } from "../../bot-faces";
 import { flowApi } from "../../flow/live/api";
 import type { ActivityItem } from "../crewActivityModel";
 import { buildProofRows, type ProofCandidate, type ProofRow } from "./proofRowsModel";
@@ -24,30 +25,30 @@ export function useProjectProofRows(
   items: readonly ActivityItem[],
   enabled = true,
 ): ProjectProofRows {
-  const taskIds = useMemo(() => {
+  const rolesKey = useMemo(() => {
     const seen = new Set<string>();
-    const ids: string[] = [];
+    const list: { taskId: string; botRole: BotRole }[] = [];
     for (const item of items) {
       if (!item.taskId || item.outcome === "running" || seen.has(item.taskId)) continue;
       seen.add(item.taskId);
-      ids.push(item.taskId);
-      if (ids.length >= MAX_PROOF_CANDIDATES) break;
+      list.push({ taskId: item.taskId, botRole: item.botRole });
+      if (list.length >= MAX_PROOF_CANDIDATES) break;
     }
-    return ids;
+    return JSON.stringify(list);
   }, [items]);
-  const idsKey = taskIds.join(",");
   const [state, setState] = useState<ProjectProofRows>({ rows: [], loading: false });
 
   useEffect(() => {
-    if (!enabled || !projectId || idsKey === "") {
+    if (!enabled || !projectId || rolesKey === "[]") {
       setState({ rows: [], loading: false });
       return;
     }
+    const entries = JSON.parse(rolesKey) as { taskId: string; botRole: BotRole }[];
     const controller = new AbortController();
     const { signal } = controller;
     setState({ rows: [], loading: true });
     void (async () => {
-      const found = await Promise.all(idsKey.split(",").map(async (taskId): Promise<ProofCandidate | null> => {
+      const found = await Promise.all(entries.map(async ({ taskId, botRole }): Promise<ProofCandidate | null> => {
         try {
           const run = await flowApi.run(taskId, signal);
           const pullNumber = run.pull?.number;
@@ -58,7 +59,7 @@ export function useProjectProofRows(
             pullsApi.detail(projectId, pullNumber, signal).catch(() => null),
           ]);
           if (!detail || signal.aborted) return null;
-          return { run, detail, gates: gates ?? null, currentHead: pull?.head_sha ?? null };
+          return { run, detail, gates: gates ?? null, currentHead: pull?.head_sha ?? null, botRole };
         } catch {
           return null;
         }
@@ -67,7 +68,7 @@ export function useProjectProofRows(
       setState({ rows: buildProofRows(projectId, found.filter((one): one is ProofCandidate => one !== null)), loading: false });
     })();
     return () => controller.abort();
-  }, [enabled, projectId, idsKey]);
+  }, [enabled, projectId, rolesKey]);
 
   return state;
 }

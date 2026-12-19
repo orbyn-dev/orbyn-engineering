@@ -11,6 +11,7 @@ import type { FlowRunPage } from "../../../../generated/FlowRunPage";
 import type { FlowTaskDetail } from "../../../../generated/FlowTaskDetail";
 import type { FlowTaskGates } from "../../../../generated/FlowTaskGates";
 import { routeHref } from "../../../../product/state/route";
+import type { BotRole } from "../../bot-faces";
 import { proofSummary } from "../../runpage/proof/proofSummary";
 import { isHead, sameHead, shortHead } from "../../runpage/stale";
 
@@ -33,11 +34,14 @@ export interface ProofCandidate {
   gates?: FlowTaskGates | null;
   /** The pull request's current head, when that read answered; null/undefined when unread -> Unknown. */
   currentHead: string | null | undefined;
+  /** Worker role reported by the channel when known; falls back cleanly to custom. */
+  botRole?: BotRole | null;
 }
 
 export interface ProofRow {
   id: string;
   taskId: string;
+  botRole?: BotRole;
   pullNumber: number;
   /** Stable Run-page Run-tab target; the S3 RunProofDetail lives there. */
   href: string;
@@ -96,6 +100,7 @@ export function buildProofRows(projectId: string, candidates: readonly ProofCand
     const base = {
       id: `proof:${taskId}`,
       taskId,
+      botRole: candidate.botRole ?? ("custom" as BotRole),
       pullNumber,
       href,
       title: `Proof · ${taskName}`,
