@@ -21,7 +21,6 @@ import { Models } from "./ProviderModels";
 import type { InstanceStore } from "./ProviderInstances";
 import { patchInstance } from "./providerInstanceData";
 import { EngineHostBanner, EngineHostCard } from "../engineHost/HostCard";
-import { ClaudePathBanner, ClaudePathSettings } from "./ClaudePath";
 import { ClaudeRouterTokenRow } from "./claude/ClaudeRouterTokenRow";
 import { ClaudeSignInPanel } from "./claude/ClaudeSignInPanel";
 import { GEMINI_ACP_DETAIL_NOTICE } from "./providerDetailFamily";
@@ -55,7 +54,6 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
   const instance = store.instances.find((entry) => entry.id === engine.id);
   const family = engine.instance_of ?? engine.id;
   const opencode = family === "opencode";
-  const claudePath = engine.id === "claude";
   const preview = isPreviewProvider(engine);
   const deepseek = family === "deepseek";
   // Crew tiers, and the page that holds them, exist only while the service says Crew is on: the
@@ -91,7 +89,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
       {issue || engine.problem ? <SettingsBanner tone="err" actions={<NativeButton size="sm" busy={checking} onClick={() => void recheck()}>Check again</NativeButton>}>
         {issue ?? `${engine.path ? `Couldn’t run ${engine.path}. ` : ""}${engine.problem}`}
       </SettingsBanner> : null}
-      {claudePath ? <ClaudePathBanner /> : <EngineHostBanner engineId={family} />}
+      <EngineHostBanner engineId={family} />
       {failure ? <p className="field-error" role="alert">{failure}</p> : null}
       {!engine.installed ? <VendorInstall engine={engine} view={install} checking={checking} onCheck={() => void recheck()} /> : null}
       {deepseekInstallHint ? (
@@ -147,13 +145,12 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
         <KeyStorageRow engineId={engine.id} envVar={deepseek ? "DEEPSEEK_API_KEY" : undefined} onChanged={() => void recheck()} />
         {family === "claude" ? <ClaudeRouterTokenRow engineId={engine.id} /> : null}
         <SettingRow title="Location"><code className="set-path" title={engine.path ?? undefined}>{engine.path ?? "Not found"}</code></SettingRow>
-        {claudePath ? <ClaudePathSettings /> : null}
       </SettingGroup>
       {family === "cursor" ? <CursorCard engine={engine} store={store} /> : null}
       {family === "codex" ? <CodexCard engine={engine} onChanged={recheck} /> : null}
       {family === "gemini" ? <p className="setting-line-desc">{GEMINI_ACP_DETAIL_NOTICE}</p> : null}
       {family === "antigravity" ? <AntigravityCard instanceId={engine.id} onRefresh={() => void recheck()} /> : null}
-      {claudePath ? null : <EngineHostCard engineId={family} />}
+      <EngineHostCard engineId={family} />
       <EngineGapCard engine={engine} />
       {engine.installed && !engine.update_command && engine.manual_hint && !engine.compatibility ? <p className="setting-line-desc">{engine.manual_hint}</p> : null}
       {engine.installed && !opencode ? <CodeModeSetting engine={engine} /> : null}

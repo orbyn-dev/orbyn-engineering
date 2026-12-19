@@ -10,7 +10,6 @@ import { ConfirmDialog } from "../../../../../ui/Dialog";
 import { NativeButton, ToggleSwitch } from "../../../../../ui/native";
 import { api, ApiFailure } from "../../../api";
 import { AntigravityCard } from "../../antigravity/AntigravityCard";
-import { ClaudePathBanner, ClaudePathSettings } from "../../ClaudePath";
 import { ClaudeRouterTokenRow } from "../../claude/ClaudeRouterTokenRow";
 import { ClaudeSignInPanel } from "../../claude/ClaudeSignInPanel";
 import { CodexCard } from "../../codex/CodexCard";
@@ -344,7 +343,6 @@ function SignInSection({ engine, hasDeepSeekKeyStorage, keyStorage, onRecheck, f
   return (
     <div ref={focusRef} id="pw-sign-in" className="pw-signin" data-pw-signin>
       <h3 className="pw-h">Sign in and connection</h3>
-      {family === "claude" ? <ClaudePathBanner /> : null}
       {showSignInCommand && engine.sign_in_command ? (
         <div className="pw-row-actions">
           <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" />
@@ -353,7 +351,6 @@ function SignInSection({ engine, hasDeepSeekKeyStorage, keyStorage, onRecheck, f
       {family === "claude" ? (
         <>
           <ClaudeSignInPanel engineId={engine.id} signedIn={engine.auth === "logged_in"} onChanged={onRecheck} />
-          <ClaudePathSettings />
           <ClaudeRouterTokenRow engineId={engine.id} />
         </>
       ) : family === "codex" ? (

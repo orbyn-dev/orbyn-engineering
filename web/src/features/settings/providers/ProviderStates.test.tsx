@@ -84,10 +84,19 @@ it("lists the other unverified engines under More engines with their note and pr
   expect(within(row).getAllByText(/^(Not verified|Planned)$/).map((chip) => chip.textContent)).toEqual(["Not verified"]);
 });
 
+it("shows one Claude row with no SDK/CLI path toggle", async () => {
+  show([engine({})], [entry({})]);
+  await switches();
+  const row = rowOf("Claude Code");
+  expect(screen.queryByRole("radio", { name: /SDK|CLI/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Claude \(CLI\)|Claude \(SDK\)|Switch to Claude|Use Claude$/ })).toBeNull();
+  expect(within(row).getByRole("switch", { name: "Use Claude Code" })).toBeVisible();
+});
+
 it("says Limited support beside Ready on an older version", async () => {
   show([engine({})], [entry({ labels: ["limited_support"], note: "Update to the supported version." })]);
   await switches();
-  const row = rowOf("Claude");
+  const row = rowOf("Claude Code");
   expect(within(row).getByText("Ready")).toBeVisible();
   expect(within(row).getByText("Limited support")).toBeVisible();
 });
@@ -96,7 +105,7 @@ it("puts a known-broken engine under Found, can’t start and still opens it", a
   const open = show([engine({})], [entry({ group: "cant_start", labels: ["cant_start"], note: "0.1.2 corrupts sessions." })]);
   await switches();
   expect(tables()).toEqual(["Found, can’t start"]);
-  await userEvent.click(screen.getByRole("button", { name: "Claude" }));
+  await userEvent.click(screen.getByRole("button", { name: "Claude Code" }));
   expect(open).toHaveBeenCalledWith("claude");
 });
 
@@ -115,7 +124,7 @@ it("keeps the Version column in the DOM on a narrow table, where CSS alone hides
   await switches();
   expect(screen.getByRole("table", { name: "Providers" })).toHaveClass("set-tbl", "prov");
   expect(screen.getByRole("columnheader", { name: "Version" })).toBeInTheDocument();
-  const row = rowOf("Claude");
+  const row = rowOf("Claude Code");
   const cells = within(row).getAllByRole("cell");
   expect(cells).toHaveLength(6);
   expect(cells[2]).toHaveTextContent("2.1.318");
@@ -166,8 +175,8 @@ it("keeps a non-beta detail closed even when older catalog data says it opens", 
 it("shows Signed out for a signed-out engine even with no sign-in command", async () => {
   show([engine({ auth: "logged_out", sign_in_command: null })], [entry({})]);
   await switches();
-  expect(within(rowOf("Claude")).getByText("Signed out")).toBeVisible();
-  expect(within(rowOf("Claude")).queryByText("Ready")).toBeNull();
+  expect(within(rowOf("Claude Code")).getByText("Signed out")).toBeVisible();
+  expect(within(rowOf("Claude Code")).queryByText("Ready")).toBeNull();
 });
 
 it("lists a refused program as a card that says so, with no action", async () => {
