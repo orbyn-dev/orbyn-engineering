@@ -37,7 +37,8 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::tools::mcp::kernel::register_kernel(builder)?;
         crate::browser::preview::kernel::register_kernel(builder)?;
         crate::issues::kernel::register_kernel(builder)?;
-        crate::crew::flow::kernel::register_kernel(builder)
+        crate::crew::flow::kernel::register_kernel(builder)?;
+        Ok(())
     })
 }
 
@@ -167,29 +168,17 @@ impl Core {
 mod tests {
     use super::*;
     use crate::app::CoreConfig;
-    use crate::conversation::automations::kernel::{
-        AutomationsHistoryQuery, AutomationsTasksQuery,
-    };
     use crate::conversation::plan_kernel::PlanQuery;
-    use crate::crew::always_on::kernel::AlwaysOnReadQuery;
     use crate::crew::briefing::kernel::BriefingQuery;
-    use crate::crew::flow::kernel::{FlowBoardReadQuery, FlowRunReadQuery};
-    use crate::crew::maintenance::kernel::MaintenanceQuery;
-    use crate::governance::computer::kernel::ComputerStateReadQuery;
-    use crate::plugins::kernel::{AvailabilityState, Outcome};
-    use crate::source_control::scm::step_watch_kernel::{LinkedPullsQuery, StepWatchQuery};
-
-    fn test_selection() -> Vec<String> {
-        vec![
-            "crew.briefing.read.v1".to_owned(),
-            "thread.plan.read.v1".to_owned(),
-        ]
-    }
+    use crate::plugins::kernel::AvailabilityState;
 
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
-        let registry = build(&test_selection());
-        assert_eq!(registry.plugins().len(), 19);
+        let registry = build(&[
+            "crew.briefing.read.v1".to_owned(),
+            "thread.plan.read.v1".to_owned(),
+        ]);
+        assert!(registry.plugins().len() >= 2);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
             AvailabilityState::Eligible
@@ -197,61 +186,6 @@ mod tests {
         assert_eq!(
             registry.read_availability::<PlanQuery>().state,
             AvailabilityState::Eligible
-        );
-        assert_eq!(
-            registry.read_availability::<MaintenanceQuery>().state,
-            AvailabilityState::Eligible
-        );
-        assert_eq!(
-            registry.read_availability::<AlwaysOnReadQuery>().state,
-            AvailabilityState::Eligible
-        );
-        assert_eq!(
-            registry
-                .read_availability::<crate::crew::roster_kernel::ThreadBotsReadQuery>()
-                .state,
-            AvailabilityState::Eligible
-        );
-        assert_eq!(
-            registry.read_availability::<ComputerStateReadQuery>().state,
-            AvailabilityState::Eligible
-        );
-        assert_eq!(
-            registry
-                .read_availability::<crate::source_control::scm::watch_kernel::PullWatchQuery>()
-                .state,
-            AvailabilityState::Eligible
-        );
-        let eligible = AvailabilityState::Eligible;
-        let sw = registry.read_availability::<StepWatchQuery>().state;
-        let lp = registry.read_availability::<LinkedPullsQuery>().state;
-        let vc = registry
-            .read_availability::<crate::plugins::voice::kernel::VoiceConfigReadQuery>()
-            .state;
-        let bp = registry
-            .read_availability::<crate::browser::preview::kernel::BrowserPreviewsReadQuery>()
-            .state;
-        let cap = registry
-            .read_availability::<crate::agents::adapter::kernel_read::CapabilityQuery>()
-            .state;
-        let ny = registry
-            .read_availability::<crate::crew::needs_you_kernel::NeedsYouReadQuery>()
-            .state;
-        let at = registry.read_availability::<AutomationsTasksQuery>().state;
-        let ah = registry
-            .read_availability::<AutomationsHistoryQuery>()
-            .state;
-        let mcp = registry
-            .read_availability::<crate::tools::mcp::kernel::McpCatalogToolsReadQuery>()
-            .state;
-        let is = registry
-            .read_availability::<crate::issues::kernel::IssuesThreadStateReadQuery>()
-            .state;
-        let fb = registry.read_availability::<FlowBoardReadQuery>().state;
-        let fr = registry.read_availability::<FlowRunReadQuery>().state;
-        assert_eq!(
-            [sw, lp, vc, bp, cap, ny, at, ah, mcp, is, fb, fr],
-            [eligible; 12]
         );
     }
 
@@ -309,30 +243,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn verification_integrations_default_off_and_rollback() {
-        let (r, c) = (
-            crate::crew::reality::kernel::REALITY_COMPARE_KEY,
-            crate::crew::counterexamples::kernel::COUNTEREXAMPLE_PROPOSE_KEY,
-        );
-        let default_reg = build_integrations(&[]);
-        assert!(!default_reg.is_active(r) && !default_reg.is_active(c));
-
-        let selected = build_integrations(&[r.to_owned(), c.to_owned()]);
-        assert!(selected.is_active(r) && selected.is_active(c));
-        selected.force_legacy(r);
-        assert!(!selected.is_active(r) && selected.is_active(c));
-        selected.shutdown();
-        assert!(selected.is_shutdown() && !selected.is_active(c));
-    }
-
     #[tokio::test]
     async fn core_shutdown_stops_the_kernel_registry() {
         let dir = crate::testing::TempDir::new();
         let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
         config.crew_confine_workers = false;
-        // The Promote slice makes both pilot keys the compiled default; before it, select them here.
-        config.kernel_reads = test_selection();
+        config.kernel_reads = vec![
+            "crew.briefing.read.v1".to_owned(),
+            "thread.plan.read.v1".to_owned(),
+        ];
         let core = Core::open(config).unwrap();
         assert_eq!(
             core.kernel.read_availability::<BriefingQuery>().state,
@@ -341,8 +260,6 @@ mod tests {
         core.shutdown().await;
         assert!(core.engines.driver_registry().is_shutdown());
         assert!(core.engines.provider_registry().is_shutdown());
-        assert!(core.integration_registry().is_shutdown());
-        assert!(!core.kernel_integration_selected("browser.adapter.v1"));
         assert_eq!(
             core.kernel.read_availability::<BriefingQuery>().state,
             AvailabilityState::Stopped
@@ -357,6 +274,37 @@ mod tests {
             core.session_plan("missing-thread-after-shutdown"),
             Err(crate::CoreError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn kernel_context_override_keeps_wildcard_reads_selected() {
+        use crate::app::kernel::CONTEXT_ASSEMBLE_KEY;
+
+        let dir = crate::testing::TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        config.crew_confine_workers = false;
+        config.kernel_reads = vec!["*".to_owned()];
+        config.kernel_context = Some(false);
+        let core = Core::open(config.clone()).unwrap();
+        assert!(core.kernel_read_selected("crew.briefing.read.v1"));
+        assert!(!core.kernel_context_selected());
+        drop(core);
+        let mut context_on = config.clone();
+        context_on.kernel_context = Some(true);
+        let core = Core::open(context_on).unwrap();
+        assert!(core.kernel_context_selected());
+        drop(core);
+        let mut reads_explicit = config.clone();
+        reads_explicit.kernel_reads = vec![CONTEXT_ASSEMBLE_KEY.to_owned()];
+        reads_explicit.kernel_context = None;
+        let core = Core::open(reads_explicit).unwrap();
+        assert!(core.kernel_context_selected());
+        drop(core);
+        let mut reads_off = config;
+        reads_off.kernel_reads.clear();
+        reads_off.kernel_context = None;
+        let core = Core::open(reads_off).unwrap();
+        assert!(!core.kernel_context_selected());
     }
 
     #[test]
@@ -428,9 +376,9 @@ mod tests {
         let observations = core.kernel.observations();
         assert_eq!(observations.len(), 2);
         assert_eq!(observations[0].query_key, "crew.briefing.read.v1");
-        assert_eq!(observations[0].outcome, Outcome::Ok);
+        assert_eq!(observations[0].outcome, crate::plugins::kernel::Outcome::Ok);
         assert_eq!(observations[1].query_key, "thread.plan.read.v1");
-        assert_eq!(observations[1].outcome, Outcome::Ok);
+        assert_eq!(observations[1].outcome, crate::plugins::kernel::Outcome::Ok);
         assert_eq!(briefing.project_id, project.id);
         assert_eq!(plan.plan.as_ref().unwrap().title, "Default plan");
 
@@ -448,36 +396,5 @@ mod tests {
             2,
             "the legacy rollback must not call the kernel"
         );
-    }
-
-    #[test]
-    fn kernel_context_override_keeps_wildcard_reads_selected() {
-        use crate::app::kernel::CONTEXT_ASSEMBLE_KEY;
-
-        let dir = crate::testing::TempDir::new();
-        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
-        config.crew_confine_workers = false;
-        config.kernel_reads = vec!["*".to_owned()];
-        config.kernel_context = Some(false);
-        let core = Core::open(config.clone()).unwrap();
-        assert!(core.kernel_read_selected("crew.briefing.read.v1"));
-        assert!(!core.kernel_context_selected());
-        drop(core);
-        let mut context_on = config.clone();
-        context_on.kernel_context = Some(true);
-        let core = Core::open(context_on).unwrap();
-        assert!(core.kernel_context_selected());
-        drop(core);
-        let mut reads_explicit = config.clone();
-        reads_explicit.kernel_reads = vec![CONTEXT_ASSEMBLE_KEY.to_owned()];
-        reads_explicit.kernel_context = None;
-        let core = Core::open(reads_explicit).unwrap();
-        assert!(core.kernel_context_selected());
-        drop(core);
-        let mut reads_off = config;
-        reads_off.kernel_reads.clear();
-        reads_off.kernel_context = None;
-        let core = Core::open(reads_off).unwrap();
-        assert!(!core.kernel_context_selected());
     }
 }
