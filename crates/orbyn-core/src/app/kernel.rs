@@ -25,7 +25,6 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::crew::briefing::kernel::register_kernel(builder)?;
         crate::conversation::plan_kernel::register_kernel(builder)?;
         crate::source_control::scm::watch_kernel::register_kernel(builder)?;
-        crate::source_control::scm::step_watch_kernel::register_kernel(builder)?;
         Ok(())
     })
 }
