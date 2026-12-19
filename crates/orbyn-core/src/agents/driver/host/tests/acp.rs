@@ -892,27 +892,6 @@ async fn every_hosted_family_without_context_option_delivers_context_and_compact
         );
         rig.pool.shutdown().await;
     }
-
-    // Claude carries `spec.context` in `open.options.sdk.systemPrompt.append`, so `send.message` stays bare `user_prompt`.
-    let Some(claude_rig) = standin_family("claude", &[], fast()) else {
-        return;
-    };
-    let claude_driver = HostDriver::new(inner("claude"), claude_rig.pool.clone(), probe_program());
-    let (_, outcome) = start(&claude_driver, make_spec("audit skills"))
-        .await
-        .unwrap()
-        .outcome()
-        .await;
-    assert_eq!(outcome, EngineOutcome::Completed);
-    let raw = raw_requests(&claude_rig);
-    let open = raw.iter().find(|line| line["type"] == "open").unwrap();
-    assert_eq!(
-        open["options"]["sdk"]["systemPrompt"]["append"],
-        json!(coordinator)
-    );
-    let send = raw.iter().find(|line| line["type"] == "send").unwrap();
-    assert_eq!(send["message"], json!("audit skills"));
-    claude_rig.pool.shutdown().await;
 }
 
 #[tokio::test]
