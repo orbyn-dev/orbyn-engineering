@@ -84,16 +84,15 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
    endpoint. Credentials and session tokens stay in Codex's own store (or the instance's
    `0700` sign-in home) and are never persisted in SQLite, logs, traces, frames, or plain
    `settings.json`.
-3. Claude runs through the person's own installed `claude`. The default path is the engine host with the Claude Agent SDK
-   (a dependency used as shipped, never copied or modified); the CLI driver stays a path the person can choose. Both
-   run the unmodified `claude` binary, never collect, read or store Claude.ai credentials (the engine keeps its own
-   login), and never use `--bare`, which ignores subscription login. A connection may
+3. Claude runs only through the person's own installed `claude`, in the single Rust CLI driver
+   (`crates/orbyn-core/src/agents/driver/claude`). Claude never uses the engine host, has no Claude Agent SDK path,
+   and has no SDK/CLI setting: there is nothing to toggle in Settings, Providers or the composer. The driver runs
+   the unmodified `claude` binary in stream-json mode, never collects, reads or stores Claude.ai credentials (the
+   engine keeps its own login), and never uses `--bare`, which ignores subscription login. A connection may
    explicitly choose an API key, cloud profile or compatible endpoint (with its own bound
    base URL and router token); that credential is never sent to a changed endpoint without
-   explicit binding. The person's `claude_engine_path` setting (`sdk`,
-   the default, or `cli`, a device-local preference) is read at the start of each run; `ORBYN_ENGINE_HOST_CLAUDE` is opt-out
-   (only `0` turns the host off). The core default is on; the Settings › Providers › Claude Code page sets `claude_engine_path` (the engine picker rows are built), and a packaged turn on the SDK path is not yet observed
-   (docs/sdk-default-plan.md). A person's choice is never switched silently: when the host is down the person sees why and may pick the CLI.
+   explicit binding. Existing `~/.claude/projects/.../*.jsonl` sessions and saved Crew profiles naming Claude SDK
+   continue to work: the legacy `claude sdk` provider alias maps to `claude`.
 4. Orbyn writes nothing into target repositories or engine user config: no skills,
    instructions, excludes or context maps. The project file is read-only to Orbyn.
 5. A folder must be trusted before an engine, project script or terminal runs in

@@ -105,21 +105,6 @@ fn defaults_fit_their_own_rules_and_keys_are_unique() {
 }
 
 #[test]
-fn the_claude_engine_path_defaults_to_sdk_and_takes_only_sdk_or_cli() {
-    let path = definition(CLAUDE_ENGINE_PATH).unwrap();
-    assert_eq!((path.default)(), json!("sdk"));
-    assert!(!path.project, "one choice for the whole computer");
-    assert!(check(path, &json!("cli")).is_ok());
-    assert!(check(path, &json!("sdk")).is_ok());
-    for bad in [json!("auto"), json!(""), json!(true), json!(null)] {
-        invalid(
-            check(path, &bad),
-            "That is not a valid value for claude_engine_path.",
-        );
-    }
-}
-
-#[test]
 fn automatic_storage_cleanup_is_whole_days_from_one_to_ninety_or_off() {
     let cleanup = definition("storage_cleanup").unwrap();
     for good in [

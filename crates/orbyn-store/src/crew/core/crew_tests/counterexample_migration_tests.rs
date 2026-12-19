@@ -45,7 +45,7 @@ fn fresh_database_records_main_128_to_133_and_usage_134_to_140() {
         migrations::MIGRATIONS.last().map(|(version, _)| version)
     );
     assert!(versions.contains(&127), "prior migrations apply");
-    for version in 128..=148 {
+    for version in 128..=149 {
         assert!(
             versions.contains(&version),
             "migration {version} is recorded"
@@ -171,7 +171,7 @@ fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132_and_13
     let integrated = Store::open(&path, "epoch-a").unwrap();
     let versions = recorded_versions(&integrated);
     assert!(versions.contains(&128), "Next-Gen 128 is untouched");
-    for version in 128..=148 {
+    for version in 128..=149 {
         assert!(
             versions.contains(&version),
             "migration {version} is recorded after reopen"
@@ -201,7 +201,7 @@ fn usage_134_to_140_reapplies_over_main_ledger_and_reopens() {
     drop(store);
     // Rewind the reconciled usage/selection stack (134–140) and E2's 142 checkpoint extension
     // while leaving main's 128–133 ledger, Counterexamples tables, the 141 plugins/computer
-    // ledger and the 143 dispatch-intent index in place, then check that reopening reapplies
+    // ledger, the 143 dispatch-intent index and the 149 Claude path cleanup in place, then check that reopening reapplies
     // only ours and keeps 141 and 143 recorded.
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
@@ -224,7 +224,7 @@ fn usage_134_to_140_reapplies_over_main_ledger_and_reopens() {
     for attempt in 0..2 {
         let reopened = Store::open(&path, "epoch-a").unwrap();
         let versions = recorded_versions(&reopened);
-        for version in 128..=148 {
+        for version in 128..=149 {
             assert!(
                 versions.contains(&version),
                 "attempt {attempt}: migration {version} must stay recorded"
@@ -292,7 +292,7 @@ fn usage_tables_beside_main_ledger_without_132_apply_132_to_140() {
         versions.contains(&128),
         "the 128 ledger row is not re-labelled"
     );
-    for version in 128..=148 {
+    for version in 128..=149 {
         assert!(
             versions.contains(&version),
             "migration {version} is recorded after reopen"

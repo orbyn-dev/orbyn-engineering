@@ -19,7 +19,7 @@ precise) or **Corrected** (the decision as written does not hold against the cod
 | D2 | Confirmed | Staging by default, invite-only. The built-in address is the staging one; production is not compiled in until sign-up opens (Engine issue #42, then recovery). Staging is not deployed yet, so no real sign-in can succeed before the owner deploys it |
 | D3 | Corrected | The device is **one data folder of `orbynd`**, not one machine. The D11 test runs two data folders on one computer, and `ORBYN_DATA_DIR` already lets a person run several, so each data folder registers as its own device with its own keychain items (see [The device and its keys](#the-device-and-its-keys)). Clarified: the password does leave the web page once, as a field in a request to `orbynd` on loopback (behind the per-launch service token); it never reaches the Engine (OPAQUE) and `orbynd` never stores it. The web UI holds no account key, token or zone key at any time |
 | D4 | Corrected | "Project defaults" means the **person-level value** of a key a project may override. Per-project overrides are not synced: project ids and paths are local to a computer. The project file's own layer is never read for sync. Execution profiles, workflows and the rest stay "Next", as planned |
-| D5 | Confirmed, extended | The never-sync list also holds what is machine-specific or names a program, path or endpoint: 31 keys are held back by never-sync and 34 more from v1 (65 non-allowlisted keys total: 28 `ENGINE_NEVER_SYNC` + 37 `APP_ONLY` in `account/tests/never_sync.rs`). See [Never synced](#never-synced) and [Not in v1](#not-in-v1-may-sync-later) |
+| D5 | Confirmed, extended | The never-sync list also holds what is machine-specific or names a program, path or endpoint: 31 keys are held back by never-sync and 33 more from v1 (64 non-allowlisted keys total: 28 `ENGINE_NEVER_SYNC` + 36 `APP_ONLY` in `account/tests/never_sync.rs`). See [Never synced](#never-synced) and [Not in v1](#not-in-v1-may-sync-later) |
 | D6 | Clarified | Two crates are called `orbyn-contracts`: the Engine's (wire for the Engine's HTTP API) and this repository's (wire between the web UI and `orbynd`). The app depends only on `orbyn-device-client` (pinned by full commit ID in `crates/orbyn-core/Cargo.toml`), which re-exports every Engine type its public API exposes (including `orbyn-sync`'s merge and settings record types), so the app never names the Engine's `orbyn-contracts`, `orbyn-sync`, `orbyn-client` or `orbyn-engineering` directly. Nothing about a record is copied into this repository's contracts |
 | D7 | Confirmed | Connected apps stay after the beta. The L52 to L55 screens stay `preview-only`, behind `__ORBYN_PREVIEWS__` ([design.md](design.md#planned-with-the-orbyn-platform)) |
 | D8 | Confirmed | Crew proof signing uses a local keychain key until after the beta. That key is another asset for the threat model when it lands; it is not part of Phase 1 |
@@ -289,7 +289,7 @@ Thirty-one keys, by decision:
 
 ### Not in v1, may sync later
 
-The other 34 keys are not synced in v1, so 11 + 31 + 34 = 76 (matching the 65 non-allowlisted keys — 28 `ENGINE_NEVER_SYNC` + 37 `APP_ONLY` — verified in `account/tests/never_sync.rs`):
+The other 33 keys are not synced in v1, so 11 + 31 + 33 = 75 (matching the 64 non-allowlisted keys — 28 `ENGINE_NEVER_SYNC` + 36 `APP_ONLY` — verified in `account/tests/never_sync.rs`):
 
 | Key | Reason |
 | --- | --- |
@@ -297,7 +297,6 @@ The other 34 keys are not synced in v1, so 11 + 31 + 34 = 76 (matching the 65 no
 | `auto_pull`, `new_worktrees_start_from_origin`, `worktree_submodules` | Change what git does on each computer; held back with project defaults |
 | `remove_agent_credits_on_merge`, `orbyn_coauthor_attribution`, `pull_request_merge_method`, `review_guides_enabled`, `review_guide_model` | Project and forge defaults; held back with project defaults |
 | `project_title_instructions`, `review_guide_instructions`, `source_control_writing_style` | Free-text prompts; wait for the prompts record |
-| `claude_engine_path` | Which path Claude runs take (SDK or CLI) depends on this computer's installed `claude` and host |
 | `enable_provider_update_checks`, `continue_threads_after_update`, `warm_next_turn`, `preview_profiles` | Per-computer behaviour or local browser data |
 | `idle_compaction`, `snooze_limited_threads`, `auto_resume_limited_threads`, `task_skip_near_limit`, `poll_pull_requests` | Thread and polling behaviour; not requested for v1 |
 | `context_recovery_host_trigger` | Opt-in automatic host-triggered compaction; a local project/runtime decision |

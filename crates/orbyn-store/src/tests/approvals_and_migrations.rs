@@ -286,3 +286,46 @@ fn deleting_an_active_thread_is_refused_and_audit_survives_deletion() {
     f.store.delete_thread(&f.thread, "a").unwrap();
     assert!(!f.store.list_audit(Some(&f.thread), 50).unwrap().is_empty());
 }
+
+#[test]
+fn claude_engine_path_cleanup_removes_the_retired_preference() {
+    let dir = TempDir::new();
+    let path = dir.path().join("legacy-claude-path.sqlite3");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+        )
+        .unwrap();
+        for (version, sql) in migrations::MIGRATIONS.iter().filter(|(v, _)| *v <= 143) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute(
+                "INSERT INTO schema_migrations VALUES (?1, 'fixture')",
+                [version],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('pref:claude_engine_path', '\"sdk\"')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO project_preferences (project_id, key, value) VALUES ('p', 'claude_engine_path', '\"cli\"')",
+            [],
+        )
+        .unwrap();
+    }
+    let store = Store::open(&path, "epoch-b").unwrap();
+    assert!(store.setting("pref:claude_engine_path").unwrap().is_none());
+    let remaining: i64 = store
+        .reader()
+        .query_row(
+            "SELECT COUNT(*) FROM project_preferences WHERE key IN ('pref:claude_engine_path', 'claude_engine_path')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
