@@ -21,8 +21,6 @@ use super::read::{BriefingSnapshot, aggregate};
 
 /// Stable query key and host-selection name for the registered briefing read.
 pub(crate) const QUERY_KEY: &str = "crew.briefing.read.v1";
-/// Stable client view id for the existing Return Briefing card.
-pub(crate) const CLIENT_VIEW_ID: &str = "crew.return-briefing.v1";
 
 /// The narrow reader the host issues for one project. It exposes the briefing record reads and
 /// nothing else; it performs no authority checks of its own, so the host must gate before use.
@@ -120,7 +118,6 @@ pub(crate) const BRIEFING_PLUGIN: KernelPluginDescriptor = KernelPluginDescripto
     scope: ScopeKind::Project,
     provides: QUERY_KEY,
     requires: &[],
-    client_view: Some(CLIENT_VIEW_ID),
 };
 
 #[cfg(test)]

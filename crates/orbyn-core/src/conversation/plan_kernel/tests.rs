@@ -138,7 +138,6 @@ fn the_shipped_plan_registration_builds_and_reports_availability() {
     assert_eq!(plugin.descriptor.id, "orbyn.thread.session-plan");
     assert_eq!(plugin.descriptor.provides, "thread.plan.read.v1");
     assert_eq!(plugin.descriptor.scope, ScopeKind::Thread);
-    assert_eq!(plugin.descriptor.client_view, Some("thread.chief-plan.v1"));
     assert_eq!(plugin.availability.state, AvailabilityState::Eligible);
     assert_eq!(
         registry.read_availability::<PlanQuery>().state,

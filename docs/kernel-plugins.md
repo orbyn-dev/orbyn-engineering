@@ -34,8 +34,8 @@ or cross-feature state. A plugin receives only what its declaration lets the hos
    store reads the feature needs for that one project/thread. It may hold an `Arc<Store>` privately (the
    briefing reader does), but it exposes no write method, no generic query method and no `Core`; narrowness
    is a per-reader review convention, not a sandbox.
-4. **Descriptor (`KernelPluginDescriptor`)** — `id`, `version`, `host_api`, `scope`, `provides`, `requires` (at most 16),
-   optional `client_view`; identifiers are lowercase letters/digits/`.`/`-`/`_`, at most 96 chars.
+4. **Descriptor (`KernelPluginDescriptor`)** — `id`, `version`, `host_api`, `scope`, `provides`, `requires` (at most 16);
+   identifiers are lowercase letters/digits/`.`/`-`/`_`, at most 96 chars.
 5. **Registration** — the capability's module exposes `register_kernel(builder)` and the composition root
    (`crates/orbyn-core/src/app/kernel.rs::build`) calls it once.
 6. **Selector** — a stable key in `CoreConfig::kernel_reads` / `ORBYN_KERNEL_READS`; the `Core` method checks
@@ -62,10 +62,9 @@ Use this shape when the read needs no shared service and one SQLite snapshot is 
 
 `crates/orbyn-core/src/crew/briefing/kernel.rs` registers one plugin:
 
-- `orbyn.crew.return-briefing` — a project-scoped **query** (`crew.briefing.read.v1`, `requires: &[]`,
-  client view `crew.return-briefing.v1`). Its handler calls `load_snapshot` directly with the host-issued
-  `BriefingReader`, timestamp and cancellation token; tests inject a failing loader through the
-  `#[cfg(test)]` `register_kernel_with_loader` seam.
+- `orbyn.crew.return-briefing` — a project-scoped **query** (`crew.briefing.read.v1`, `requires: &[]`). Its
+  handler calls `load_snapshot` directly with the host-issued `BriefingReader`, timestamp and cancellation
+  token; tests inject a failing loader through the `#[cfg(test)]` `register_kernel_with_loader` seam.
 
 The pure aggregation lives in `read::aggregate`, which takes no clock, database or environment; the same
 snapshot yields the same wire value. The host checks Crew Preview and project trust **before** building the
@@ -88,7 +87,7 @@ When a shared service is needed, declare the dependency with `requires` and reso
 // Provider: constructs the shared service; host-issued per-call readers still arrive in `Call`.
 let shared = ServiceKey::<MySharedService>::new("feature.shared.v1");
 builder.register_service::<MySharedService>(
-    SHARED_SERVICE_PLUGIN, // id, version, host_api, scope, provides, requires: &[], client_view: None
+    SHARED_SERVICE_PLUGIN, // id, version, host_api, scope, provides, requires: &[]
     &shared,
     |_deps| Ok(MySharedService::new()),
 )?;
@@ -168,11 +167,11 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
 
 ## 6. Frontend views
 
-Render feature components directly at their call sites (the static frontend view map was retired). Do not add
-dynamic imports, user-controlled view ids, arbitrary JS, design changes or new subscriptions when migrating a
-backend read to the Kernel. A Kernel read migration must not change DOM, copy, layout, focus, keyboard,
-reduced-motion or loading behavior. For a visual change, stop and follow `docs/match-kit.md` / `orbyn-designs`
-first.
+Render feature components directly at their call sites (the static frontend view map was retired and kernel
+descriptors declare no client view id). Do not add dynamic imports, user-controlled view ids, arbitrary JS,
+design changes or new subscriptions when migrating a backend read to the Kernel. A Kernel read migration must
+not change DOM, copy, layout, focus, keyboard, reduced-motion or loading behavior. For a visual change, stop and
+follow `docs/match-kit.md` / `orbyn-designs` first.
 
 ## 7. Enabling, disabling and rolling back
 

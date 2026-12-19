@@ -147,7 +147,6 @@ pub(crate) fn service_desc(
         scope: ScopeKind::Project,
         provides,
         requires,
-        client_view: None,
     }
 }
 
