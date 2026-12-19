@@ -24,7 +24,7 @@ const DEFAULT_COMPUTER_USE: ComputerUseConfig = {
 
 const MODE_OPTIONS: { value: ComputerMode; label: string }[] = [
   { value: "off", label: "Off" },
-  { value: "guide_only", label: "Guide only (Annotate)" },
+  { value: "guide_only", label: "Guide only (read-only)" },
   { value: "controlled", label: "Controlled" },
 ];
 
@@ -155,7 +155,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       title={descriptor?.name ?? "Computer Use"}
       description={
         descriptor?.description ??
-        "Screen observation, click-through guidance overlays, and consented desktop actions."
+        "Screen observation and consented desktop actions; on-screen guidance overlays are not available yet."
       }
       badge="Beta"
       beta
@@ -200,8 +200,9 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
           />
         </div>
         <p className="plugins-subtitle">
-          Guide only highlights targets without clicking. Controlled requires explicit per-app
-          consent and yields immediately on pointer movement or Double-Esc.
+          Guide only lets Chief of Staff inspect windows and browser content without clicking;
+          on-screen annotation is unavailable until overlay tools ship. Controlled requires
+          explicit per-app consent and yields immediately on pointer movement or Double-Esc.
         </p>
       </section>
 
@@ -256,16 +257,14 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
         <h2>Safety &amp; interrupts</h2>
         <div className="setting-list">
           <div className="setting-line">
-            <ToggleSwitch
-              className="pg-toggle-row"
-              label="Auto-pause on pointer movement"
-              description="Immediately pause automated actions when you move the pointer."
-              checked={config.pointer_pause}
-              disabled={controlsDisabled}
-              onChange={(checked) =>
-                void saveComputerConfig({ ...config, pointer_pause: checked })
-              }
-            />
+            <div className="setting-line-text">
+              <span className="setting-line-title">Auto-pause on pointer movement</span>
+              <span className="setting-line-desc">
+                Unavailable — pointer movement always pauses automation through the safety
+                monitor; this switch is not wired yet.
+              </span>
+            </div>
+            <StatusPill tone="idle" label="Unavailable" />
           </div>
           <div className="setting-line">
             <ToggleSwitch

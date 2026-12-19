@@ -112,20 +112,56 @@ describe("PluginsPage Hub", () => {
 
     const voiceSwitch = await screen.findByRole("switch", { name: "Enable Streaming Voice" });
     const computerSwitch = screen.getByRole("switch", { name: "Enable Computer Use" });
-    expect(voiceSwitch).toBeChecked();
+    expect(voiceSwitch).not.toBeChecked();
     expect(computerSwitch).not.toBeChecked();
 
     await user.click(computerSwitch);
     await waitFor(() => expect(computerSwitch).toBeChecked());
-    expect(voiceSwitch).toBeChecked();
+    expect(voiceSwitch).not.toBeChecked();
 
     await user.click(computerSwitch);
     await waitFor(() => expect(computerSwitch).not.toBeChecked());
-    expect(voiceSwitch).toBeChecked();
+    expect(voiceSwitch).not.toBeChecked();
+
+    await user.click(voiceSwitch);
+    await waitFor(() => expect(voiceSwitch).toBeChecked());
+    expect(computerSwitch).not.toBeChecked();
 
     await user.click(voiceSwitch);
     await waitFor(() => expect(voiceSwitch).not.toBeChecked());
     expect(computerSwitch).not.toBeChecked();
+  });
+
+  it("shows honest unavailable voice and computer controls with in-app shortcut validation", async () => {
+    const user = userEvent.setup();
+    const view = render(<PluginsPage plugin="streaming_voice" />);
+    expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Works only while an Orbyn window is focused/i)).toBeVisible();
+    expect(screen.getByText("Spoken replies (OS TTS)")).toBeVisible();
+    expect(screen.getByText("Include active window by default")).toBeVisible();
+    expect(screen.getByText(/read-aloud is not connected/i)).toBeVisible();
+    expect(screen.getByText(/active window capture is not wired/i)).toBeVisible();
+    expect(screen.queryByRole("switch", { name: "Spoken replies (OS TTS)" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Include active window by default" })).toBeNull();
+    const shortcut = screen.getByLabelText("In-app shortcut");
+    await user.clear(shortcut);
+    await user.type(shortcut, "Space");
+    await user.click(screen.getByRole("button", { name: "Save shortcut" }));
+    expect(await screen.findByText(/must include a modifier/i)).toBeVisible();
+    view.unmount();
+
+    render(<PluginsPage plugin="computer_use" />);
+    expect(await screen.findByRole("heading", { name: "Computer Use" })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Guide only (read-only)" })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: /Annotate/ })).toBeNull();
+    expect(screen.getByText(/on-screen annotation is unavailable until overlay tools ship/i)).toBeVisible();
+    expect(screen.getByText("Auto-pause on pointer movement")).toBeVisible();
+    expect(screen.getByText(/pointer movement always pauses automation/i)).toBeVisible();
+    expect(screen.queryByRole("switch", { name: "Auto-pause on pointer movement" })).toBeNull();
+    expect(screen.getByRole("switch", { name: "Double-Esc panic abort" })).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Safety and interrupts" })).getByText("Unavailable")).toBeVisible();
   });
 
   it("shows load error with Retry and hides empty state when overview fails", async () => {

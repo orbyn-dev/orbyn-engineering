@@ -64,17 +64,15 @@ describe("Plugin detail pages", () => {
     expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Speech engine" }));
-    await user.click(screen.getByRole("option", { name: /macOS SpeechAnalyzer OS-native/ }));
+    await user.click(screen.getByRole("option", { name: /OS-native speech recognition/ }));
     await waitFor(() =>
       expect(usePluginsStore.getState().overview?.voice.engine).toBe("os_native"),
     );
 
-    const shortcut = screen.getByLabelText("Shortcut");
+    const shortcut = screen.getByLabelText("In-app shortcut");
     await user.clear(shortcut);
     await user.click(screen.getByRole("button", { name: "Save shortcut" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Voice shortcut must not be empty.",
-    );
+    expect(await screen.findByText("Voice shortcut must not be empty.")).toBeVisible();
 
     await user.type(shortcut, "Command+Shift+V");
     await user.click(screen.getByRole("button", { name: "Save shortcut" }));
@@ -83,14 +81,12 @@ describe("Plugin detail pages", () => {
     );
 
     await user.click(screen.getByRole("switch", { name: "Floating Voice Pill" }));
-    await user.click(screen.getByRole("switch", { name: "Spoken replies (OS TTS)" }));
-    await user.click(screen.getByRole("switch", { name: "Include active window by default" }));
     await waitFor(() => {
       const voice = usePluginsStore.getState().overview?.voice;
       expect(voice?.floating_pill).toBe(false);
-      expect(voice?.tts_replies).toBe(true);
-      expect(voice?.include_active_window_default).toBe(true);
     });
+    expect(screen.queryByRole("switch", { name: "Spoken replies (OS TTS)" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Include active window by default" })).toBeNull();
   });
 
   it("handles Computer Use modes, desktop permissions, grant validation, and humanized history", async () => {
@@ -430,7 +426,7 @@ describe("Plugin detail pages", () => {
   });
 
 
-  it("Streaming Voice: StrictMode first load against the default mock settles Ready, never Check failed", async () => {
+  it("Streaming Voice: StrictMode first load against the default mock settles Unavailable, never Check failed", async () => {
     render(
       <StrictMode>
         <PluginsPage plugin="streaming_voice" />
@@ -439,9 +435,9 @@ describe("Plugin detail pages", () => {
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
     await waitForOverviewSettled();
     expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
-    await waitFor(() => expect(usePluginsStore.getState().voiceStatus?.ready).toBe(true));
+    await waitFor(() => expect(usePluginsStore.getState().voiceStatus?.ready).toBe(false));
     expect(screen.queryByText("Check failed")).toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("unavailable in this build");
     expect(usePluginsStore.getState().voiceStatusError).toBeNull();
   });
 

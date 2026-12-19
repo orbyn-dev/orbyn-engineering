@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
+import { matchesVoiceHotkey } from "../api/voiceBridge";
+import { validateVoiceHotkey } from "../api/voiceHotkey";
 import { useVoiceStore } from "../state/voiceStore";
 import { ComposerVoiceButton, ComposerVoiceTray } from "../ui/ComposerVoiceControls";
 import { FloatingVoicePill } from "../ui/FloatingVoicePill";
@@ -410,6 +412,40 @@ describe("Voice UI components", () => {
     );
     expect(screen.getByRole("button", { name: "Talk to Chief of Staff" })).toBeVisible();
     expect(screen.getByRole("region", { name: "Chief of Staff Voice" })).toBeVisible();
+  });
+
+  it("validates in-app shortcut format before saving", () => {
+    expect(validateVoiceHotkey("Option+Space")).toBeNull();
+    expect(validateVoiceHotkey("Command+Shift+V")).toBeNull();
+    expect(validateVoiceHotkey("   ")).toBe("Voice shortcut must not be empty.");
+    expect(validateVoiceHotkey("Space")).toMatch(/modifier/i);
+    expect(validateVoiceHotkey("Option+Banana")).toMatch(/not supported/i);
+    expect(validateVoiceHotkey("Option+Shift")).toMatch(/include a key/i);
+    expect(validateVoiceHotkey("Option+Space+V")).toMatch(/exactly one key/i);
+  });
+
+  it("accepts only shortcut keys the matcher can trigger", () => {
+    const namedKeys: Array<[string, KeyboardEventInit]> = [
+      ["Space", { key: " ", code: "Space" }], ["Esc", { key: "Escape", code: "Escape" }],
+      ["Escape", { key: "Escape", code: "Escape" }], ["Enter", { key: "Enter", code: "Enter" }],
+      ["Tab", { key: "Tab", code: "Tab" }], ["Backspace", { key: "Backspace", code: "Backspace" }],
+      ["Delete", { key: "Delete", code: "Delete" }], ["Insert", { key: "Insert", code: "Insert" }],
+      ["Home", { key: "Home", code: "Home" }], ["End", { key: "End", code: "End" }],
+      ["PageUp", { key: "PageUp", code: "PageUp" }], ["PageDown", { key: "PageDown", code: "PageDown" }],
+      ["ArrowUp", { key: "ArrowUp", code: "ArrowUp" }], ["ArrowDown", { key: "ArrowDown", code: "ArrowDown" }],
+      ["ArrowLeft", { key: "ArrowLeft", code: "ArrowLeft" }], ["ArrowRight", { key: "ArrowRight", code: "ArrowRight" }],
+      ...Array.from("abcdefghijklmnopqrstuvwxyz", (letter): [string, KeyboardEventInit] => [letter.toUpperCase(), { key: letter, code: `Key${letter.toUpperCase()}` }]),
+      ...Array.from("0123456789", (digit): [string, KeyboardEventInit] => [digit, { key: digit, code: `Digit${digit}` }]),
+      ...Array.from({ length: 24 }, (_, index): [string, KeyboardEventInit] => [`F${index + 1}`, { key: `F${index + 1}`, code: `F${index + 1}` }]),
+    ];
+    for (const [keyName, init] of namedKeys) {
+      const hotkey = `Option+${keyName}`;
+      expect(validateVoiceHotkey(hotkey), hotkey).toBeNull();
+      expect(matchesVoiceHotkey(new KeyboardEvent("keydown", { ...init, altKey: true }), hotkey), hotkey).toBe(true);
+    }
+    for (const unsupported of ["Return", "Up", "Down", "Left", "Right", "F01", "F25", "F0", "Banana"]) {
+      expect(validateVoiceHotkey(`Option+${unsupported}`), unsupported).not.toBeNull();
+    }
   });
 
 });

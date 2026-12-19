@@ -57,7 +57,7 @@ describe("pluginsStore and plugins mock API", () => {
       double_esc_abort: true,
     });
     expect(overview!.voice).toEqual({
-      enabled: true,
+      enabled: false,
       engine: "builtin_sherpa",
       hotkey: "Option+Space",
       floating_pill: true,
@@ -79,10 +79,13 @@ describe("pluginsStore and plugins mock API", () => {
       pointer_pause: true,
       double_esc_abort: true,
     });
-    expect(state.overview?.voice.enabled).toBe(true);
-    expect(state.overview?.plugins.find((p) => p.id === "streaming_voice")?.enabled).toBe(true);
+    expect(state.overview?.voice.enabled).toBe(false);
+    expect(state.overview?.plugins.find((p) => p.id === "streaming_voice")?.enabled).toBe(false);
 
-    // Disable Streaming Voice -> leaves Computer Use enabled and untouched.
+    // Enable, then disable Streaming Voice -> leaves Computer Use enabled and untouched.
+    const voiceEnabled = await usePluginsStore.getState().togglePlugin("streaming_voice", true);
+    expect(voiceEnabled?.enabled).toBe(true);
+    expect(usePluginsStore.getState().overview?.computer_use.mode).toBe("guide_only");
     const voiceDisabled = await usePluginsStore.getState().togglePlugin("streaming_voice", false);
     expect(voiceDisabled?.enabled).toBe(false);
     state = usePluginsStore.getState();
@@ -128,11 +131,11 @@ describe("pluginsStore and plugins mock API", () => {
 
     const badVoice = await usePluginsStore
       .getState()
-      .togglePlugin("streaming_voice", false, { hotkey: "   " });
+      .togglePlugin("streaming_voice", true, { hotkey: "Option+Banana" });
     expect(badVoice).toBeNull();
     expect(usePluginsStore.getState().error?.code).toBe("invalid_input");
-    expect(usePluginsStore.getState().overview?.voice.enabled).toBe(true);
-    expect(usePluginsStore.getState().overview?.plugins.find((p) => p.id === "streaming_voice")?.enabled).toBe(true);
+    expect(usePluginsStore.getState().overview?.voice.enabled).toBe(false);
+    expect(usePluginsStore.getState().overview?.plugins.find((p) => p.id === "streaming_voice")?.enabled).toBe(false);
 
     const missing = await usePluginsStore.getState().togglePlugin("unknown_plugin", true);
     expect(missing).toBeNull();
@@ -149,11 +152,28 @@ describe("pluginsStore and plugins mock API", () => {
 
     const status = await usePluginsStore.getState().loadVoiceStatus();
     expect(status).toEqual({
-      ready: true,
+      ready: false,
       engine: "builtin_sherpa",
-      model_installed: true,
+      model_installed: false,
       model_name: "sherpa-onnx-streaming-zipformer-en",
       listening: false,
+      error: "The built-in speech recognizer is unavailable in this build.",
+    });
+  });
+
+  it("refreshes voice status after saving a different speech engine", async () => {
+    await usePluginsStore.getState().loadOverview();
+    await usePluginsStore.getState().loadVoiceStatus();
+    expect(usePluginsStore.getState().voiceStatus).toMatchObject({
+      engine: "builtin_sherpa", model_name: "sherpa-onnx-streaming-zipformer-en",
+      error: "The built-in speech recognizer is unavailable in this build.",
+    });
+    const voice = usePluginsStore.getState().overview!.voice;
+    const saved = await usePluginsStore.getState().saveVoiceConfig({ ...voice, enabled: true, engine: "os_native" });
+    expect(saved?.engine).toBe("os_native");
+    expect(usePluginsStore.getState().voiceStatus).toMatchObject({
+      ready: false, engine: "os_native", model_installed: false, model_name: "os-native-speech", listening: false,
+      error: "OS speech recognition is unavailable in this build.",
     });
   });
 

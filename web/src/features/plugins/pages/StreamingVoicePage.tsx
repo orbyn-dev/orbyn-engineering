@@ -1,6 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
 import type { PluginDescriptor, VoiceConfig, VoiceEngineKind } from "../../../api/types";
+import { validateVoiceHotkey } from "../../voice";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import type { ApiFailure } from "../api";
@@ -8,7 +9,7 @@ import { usePluginsStore } from "../state/pluginsStore";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
 
 const DEFAULT_VOICE: VoiceConfig = {
-  enabled: true,
+  enabled: false,
   engine: "builtin_sherpa",
   hotkey: "Option+Space",
   floating_pill: true,
@@ -24,7 +25,7 @@ const ENGINE_OPTIONS: readonly { value: VoiceEngineKind; label: string; descript
   },
   {
     value: "os_native",
-    label: "macOS SpeechAnalyzer OS-native",
+    label: "OS-native speech recognition",
     description: "Uses the operating system speech recognizer when available.",
   },
 ];
@@ -47,6 +48,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const [hotkeyError, setHotkeyError] = useState<string | null>(null);
   const [statusCheckFailed, setStatusCheckFailed] = useState(false);
   const hotkeyInputId = useId();
+  const hotkeyHintId = useId();
 
   const refreshStatus = useCallback(async () => {
     setStatusCheckFailed(false);
@@ -72,8 +74,9 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const handleHotkeySubmit = (event: React.FormEvent) => {
     event.preventDefault();
     const trimmed = hotkeyDraft.trim();
-    if (!trimmed) {
-      setHotkeyError("Voice shortcut must not be empty.");
+    const validationError = validateVoiceHotkey(trimmed);
+    if (validationError) {
+      setHotkeyError(validationError);
       return;
     }
     setHotkeyError(null);
@@ -89,18 +92,24 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
       ? "idle"
       : voiceStatus.ready
         ? "done"
-        : voiceStatus.model_installed
-          ? "waiting"
-          : "failed";
+        : voiceStatus.error
+          ? "failed"
+          : voice.enabled
+            ? voiceStatus.model_installed
+              ? "waiting"
+              : "failed"
+            : "idle";
   const readinessLabel = statusFailureMessage
     ? "Check failed"
     : !voiceStatus
       ? "Checking…"
       : voiceStatus.ready
         ? "Ready"
-        : voice.enabled
-          ? "Model unavailable"
-          : "Paused";
+        : voiceStatus.error
+          ? "Unavailable"
+          : voice.enabled
+            ? "Model unavailable"
+            : "Paused";
 
   const controlsDisabled = saving || !overviewLoaded;
 
@@ -110,7 +119,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
       title={descriptor?.name ?? "Streaming Voice"}
       description={
         descriptor?.description ??
-        "Always-available speech-to-Chief-of-Staff capture (built-in or OS-native)."
+        "Speech-to-Chief-of-Staff capture from built-in or OS-native engines."
       }
       badge="Built-in"
       descriptor={descriptor}
@@ -123,8 +132,8 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
     >
       <div className="plugins-banner" role="status">
         <span>
-          Streaming Voice is always enable-able and decoupled from Computer Use (Beta) — talking to
-          Chief of Staff works even when Computer Use is Off.
+          Streaming Voice is off by default and decoupled from Computer Use (Beta) — enabling or
+          disabling one never changes the other.
         </span>
       </div>
 
@@ -222,16 +231,17 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
       </section>
 
       <section className="plugins-detail-card" aria-label="Shortcut and behavior">
-        <h2>Shortcut &amp; capture behavior</h2>
+        <h2>In-app shortcut &amp; capture behavior</h2>
         <form className="plugins-form-row" onSubmit={handleHotkeySubmit}>
           <div className="plugins-field">
-            <label htmlFor={hotkeyInputId}>Shortcut</label>
+            <label htmlFor={hotkeyInputId}>In-app shortcut</label>
             <input
               id={hotkeyInputId}
               className="mono"
               type="text"
               value={hotkeyDraft}
               disabled={controlsDisabled}
+              aria-describedby={hotkeyHintId}
               aria-invalid={hotkeyError ? true : undefined}
               placeholder="Option+Space"
               onChange={(event) => {
@@ -244,6 +254,10 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             Save shortcut
           </Button>
         </form>
+        <p id={hotkeyHintId} className="field-hint">
+          Works only while an Orbyn window is focused. Use modifiers plus one key, such as
+          Option+Space or Command+Shift+V.
+        </p>
         {hotkeyError ? (
           <p className="field-error" role="alert">
             {hotkeyError}
@@ -262,24 +276,22 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             />
           </div>
           <div className="setting-line">
-            <ToggleSwitch
-              className="pg-toggle-row"
-              label="Spoken replies (OS TTS)"
-              description="Read Chief of Staff replies aloud using operating-system speech synthesis."
-              checked={voice.tts_replies}
-              disabled={controlsDisabled}
-              onChange={(checked) => updateField({ tts_replies: checked })}
-            />
+            <div className="setting-line-text">
+              <span className="setting-line-title">Spoken replies (OS TTS)</span>
+              <span className="setting-line-desc">
+                Unavailable — read-aloud is not connected to the speech pipeline yet.
+              </span>
+            </div>
+            <StatusPill tone="idle" label="Unavailable" />
           </div>
           <div className="setting-line">
-            <ToggleSwitch
-              className="pg-toggle-row"
-              label="Include active window by default"
-              description="Attach active window context alongside your voice prompt when available."
-              checked={voice.include_active_window_default}
-              disabled={controlsDisabled}
-              onChange={(checked) => updateField({ include_active_window_default: checked })}
-            />
+            <div className="setting-line-text">
+              <span className="setting-line-title">Include active window by default</span>
+              <span className="setting-line-desc">
+                Unavailable — active window capture is not wired to voice sessions yet.
+              </span>
+            </div>
+            <StatusPill tone="idle" label="Unavailable" />
           </div>
         </div>
       </section>
