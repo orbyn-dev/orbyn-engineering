@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
-import { useCrewPreview } from "../../autopilot/approvals/useCrew";
+import { useCrewFlag } from "../../flow/live/useCrewFlag";
 import { Frame } from "../../shared/Frame";
 import { LiveOracleReport } from "./LiveOracleReport";
 import { LiveOracleSettings } from "./LiveOracleSettings";
@@ -15,7 +15,7 @@ function Card({ children }: { children: ReactNode }) {
  * Nothing is drawn or read while Crew Preview is off.
  */
 export function LiveOracle({ view, initial }: { view: "settings" | "report"; initial?: string }) {
-  const on = useCrewPreview();
+  const on = useCrewFlag();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);

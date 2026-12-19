@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { PreviewNav } from "../../shared/preview-nav";
 import { LiveEscapes } from "./LiveEscapes";
 import { log, posts, project, row, stubFetch, type Answer, type Call } from "./support";
@@ -20,6 +21,7 @@ let answers: {
 
 beforeEach(() => {
   calls = [];
+  useConnection.setState({ crewPreview: true });
   answers = {
     preview: { status: 200, body: { enabled: true } },
     projects: { status: 200, body: [project] },
@@ -85,10 +87,10 @@ describe("the escape log on the real routes", () => {
   });
 
   it("draws nothing and reads no escape route while Crew Preview is off", async () => {
-    answers.preview = { status: 404, body: { code: "not_found", message: "Not found" } };
+    useConnection.setState({ crewPreview: false });
     const { container } = render(<LiveEscapes view="log" />);
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(false);
     expect(calls.some(({ url }) => url.includes("/api/crew/escapes"))).toBe(false);
   });
 
@@ -221,5 +223,4 @@ describe("the narrow log (Crew Designs v79 escape-narrow-window and escape-narro
     expect(posts(calls)).toHaveLength(0);
   });
 });
-
 
