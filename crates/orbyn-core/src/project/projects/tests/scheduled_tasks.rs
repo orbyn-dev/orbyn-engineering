@@ -50,11 +50,16 @@ async fn a_fired_task_creates_its_new_thread_with_the_saved_targets() {
     let cleared = core.save_task(cleared, "user").unwrap();
     assert!(cleared.model.is_none());
     assert!(cleared.permission_mode.is_none());
+    // The first firing remembered opus as the engine's last selection; clearing the task
+    // falls back to the engine default instead of carrying the task's old target.
+    core.store
+        .remember_selection("claude", &orbyn_contracts::ModelSelection::default())
+        .unwrap();
     let default_thread = core
         .store
         .thread(&core.run_task(&cleared.id).await.unwrap())
         .unwrap();
-    assert_ne!(default_thread.model.as_deref(), Some("opus"));
+    assert_eq!(default_thread.model, None);
     assert_eq!(
         default_thread.lifecycle.unwrap().permission_mode,
         orbyn_contracts::PermissionMode::FullAccess
