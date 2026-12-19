@@ -5321,10 +5321,13 @@ it. A question
 is a persisted `crew.counterexample_comparison` timeline event rendered as a paired card
 hydrated from the Local comparison read; routes are `POST
 /api/crew/projects/{id}/counterexamples/comparisons`, `GET
-.../comparisons/{comparison}` and `POST .../comparisons/{comparison}/decide` (Person,
+.../comparisons/{comparison}`, `POST .../comparisons/{comparison}/decide` and `POST
+.../comparisons/{comparison}/cancel` (Person,
 enforced, local only, audited `crew.counterexamples.comparison.*`). Comparison settlement and its
 card event commit in one transaction. Person DELETE routes remove a scenario family, a finished
-run with no finding, a terminal finding or a settled comparison not bound to Reality, all audited;
+run with no finding, a terminal finding or a settled comparison not bound to Reality
+(`DELETE .../scenarios/{scenario}`, `.../runs/{run}`, `.../findings/{finding}`,
+`.../comparisons/{comparison}`), all audited;
 active findings, live runs, open comparisons and Reality-bound comparisons are refused deletion.
 Bounded tables auto-prune the oldest terminal row in the insert transaction instead of wedging at
 a cap. The full contract is in

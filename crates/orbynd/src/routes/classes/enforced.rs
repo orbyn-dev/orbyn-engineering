@@ -145,8 +145,16 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/run",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/runs/{run}",
     ),
     (
         "POST",
@@ -161,12 +169,24 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/counterexamples/comparisons",
     ),
     (
         "POST",
         "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/cancel",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
     ),
     ("POST", "/api/crew/projects/{id}/decisions"),
     (
