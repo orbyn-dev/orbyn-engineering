@@ -236,7 +236,10 @@ explicit user overrides in the draft composer (`engine`, `model`, `effort`,
 only when keeping Chief's model. Chief selection grants no permissions. Existing
 threads retain their selections. Scratch, unconfigured and stale-profile threads
 allow Solo thread creation and conversation with the user's chosen engine, while
-Team delegation still requires a Ready profile.
+Team delegation still requires a Ready profile. A Ready profile without a Chief
+entry allows Solo creation only; an explicitly disabled Chief, or a failed or
+invalid profile read, stays blocked until the person restores Chief of Staff in
+the project setup.
 
 Issue and pull request conversations use the same Chief selection. Scheduled
 tasks, webhook deliveries and review guide generation keep their own engine and
