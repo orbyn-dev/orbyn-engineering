@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { EngineStatus } from "../../../api/types";
 import type { AccountSyncView } from "../../../generated/AccountSyncView";
 import { checkConnectionNow, useConnection } from "../../../product/state/connection";
+import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { useSignedInAccount } from "../../account";
@@ -231,7 +232,10 @@ export function ConnectionsView({
   return (
     <div className="conn-view">
       <div className="conn-bar" id="connections-view" tabIndex={-1}>
-        <p className="conn-lead">Read-only local connection status. Credentials stay hidden. Manage integrations in Tools and connectors.</p>
+        <p className="conn-lead">
+          Read-only local connection status. Credentials stay hidden. Manage{" "}
+          <a className="conn-lead-link" href={routeHref({ name: "plugins", plugin: "mcp" })}>MCP &amp; Connectors in Plugins</a>.
+        </p>
       </div>
 
       {view === "defs" ? (
