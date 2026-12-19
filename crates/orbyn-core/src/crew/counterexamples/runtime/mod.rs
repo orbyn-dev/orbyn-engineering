@@ -7,8 +7,7 @@ use std::time::Duration;
 
 use orbyn_contracts::{
     AgUiEvent, CounterexampleFinding, CounterexampleRun, CounterexampleRunReport,
-    CounterexampleScenario, FindingState, RunStatus, RunnerIdentity, ScenarioRunStart,
-    ScenarioStatus,
+    CounterexampleScenario, RunStatus, RunnerIdentity, ScenarioRunStart, ScenarioStatus,
 };
 use orbyn_crew::counterexamples::{
     Budget as EngineBudget, ScenarioSpec as EngineSpec, Schedule, generate_schedules,
@@ -284,57 +283,47 @@ impl Core {
             }
             return settled.map(|_| ());
         }
-        let settled =
-            self.store
-                .counterexample_transition_run(&run.project_id, &run.id, "finish", |row| {
-                    if row.status != RunStatus::Running {
-                        return Ok(());
-                    }
-                    row.status = outcome.status;
-                    row.report = outcome.report.clone();
-                    row.runner = outcome.runner.clone();
-                    row.error = outcome.error.clone();
-                    row.finished_at = Some(finished.clone());
-                    Ok(())
-                });
-        let record = match settled {
-            Ok(record) => record,
-            Err(error) => {
-                let _ = self
-                    .store
-                    .counterexample_interrupt_run(&run.project_id, &run.id);
-                return Err(error);
-            }
+        let projected = if outcome.status == RunStatus::Failed {
+            let mut projected = run.clone();
+            projected.status = outcome.status;
+            projected.report = outcome.report.clone();
+            projected.runner = outcome.runner.clone();
+            projected.error = outcome.error.clone();
+            projected.finished_at = Some(finished.clone());
+            Some(projected)
+        } else {
+            None
         };
-        if record.status == RunStatus::Failed {
-            let Some(report) = record.report.as_ref() else {
-                return Ok(());
-            };
-            if let Some(finding) = self.propose_counterexample_finding(scenario, &record, report) {
-                // An active finding for the same scenario version already covers this recurrence:
-                // keep it (and its repair attempts) instead of creating a fresh one. A new failure
-                // after a finding was verified or dismissed is a new record.
-                let existing = self
-                    .store
-                    .counterexample_finding_by_digest(&run.project_id, &finding.digest)?;
-                let covered = existing.as_ref().is_some_and(|existing| {
-                    matches!(
-                        existing.state,
-                        FindingState::Open
-                            | FindingState::Assigned
-                            | FindingState::Verifying
-                            | FindingState::Escalated
-                    )
-                });
-                let already = self
-                    .store
-                    .counterexample_finding_for_run(&run.project_id, &run.id)?
-                    .is_some();
-                if !covered && !already {
-                    self.store.counterexample_insert_finding(&finding)?;
-                    self.emit_finding_event(&finding);
+        let finding = projected
+            .as_ref()
+            .and_then(|projected| projected.report.as_ref().map(|report| (projected, report)))
+            .and_then(|(projected, report)| {
+                self.propose_counterexample_finding(scenario, projected, report)
+            });
+        let events = finding.as_ref().map(finding_events).unwrap_or_default();
+        let finding_for_tx = finding.as_ref().map(|finding| (finding, events));
+        let settled = self.store.counterexample_settle_run(
+            &run.project_id,
+            &run.id,
+            "finish",
+            move |row| {
+                if row.status != RunStatus::Running {
+                    return Ok(());
                 }
-            }
+                row.status = outcome.status;
+                row.report = outcome.report.clone();
+                row.runner = outcome.runner.clone();
+                row.error = outcome.error.clone();
+                row.finished_at = Some(finished.clone());
+                Ok(())
+            },
+            finding_for_tx,
+        );
+        if let Err(error) = settled {
+            let _ = self
+                .store
+                .counterexample_interrupt_run(&run.project_id, &run.id);
+            return Err(error);
         }
         Ok(())
     }
@@ -381,58 +370,46 @@ impl Core {
         };
         Ok(record)
     }
+}
 
-    /// Publishes a finding as a persisted thread event in the Chief conversation, with a plain
-    /// fallback message. Reopening the thread redraws the same card; the payload carries ids only.
-    fn emit_finding_event(&self, finding: &CounterexampleFinding) {
-        let Some(thread_id) = finding.thread_id.as_deref() else {
-            return;
-        };
-        match self.store.thread(thread_id) {
-            Ok(thread) if thread.project_id == finding.project_id => {}
-            _ => return,
-        }
-        let message_id = format!("crew-counterexample-{}", finding.id);
-        let payload = json!({
-            "findingId": finding.id,
-            "digest": finding.digest,
-            "projectId": finding.project_id,
-            "scenarioId": finding.scenario_id,
-            "scenarioVersion": finding.scenario_version,
-            "runId": finding.run_id,
-            "title": finding.title,
-            "summary": finding.summary,
-            "violation": finding.violation,
-            "confidence": finding.confidence,
-            "earliest": finding.earliest,
-            "reducedSteps": finding.reduced.as_ref().map(|reduced| reduced.steps.len()),
-            "ownerBotId": finding.assignment.as_ref().map(|one| &one.owner_bot_id),
-            "verifierBotId": finding.assignment.as_ref().and_then(|one| one.verifier_bot_id.as_ref()),
-            "messageId": message_id,
-        });
-        let body = format!(
-            "**Counterexample** — {}\n\n{}\n\nOpen the finding card to replay it.",
-            finding.title, finding.summary
-        );
-        let events = [
-            AgUiEvent::Custom {
-                name: "crew.counterexample_finding".into(),
-                value: payload,
-            },
-            AgUiEvent::TextMessageStart {
-                message_id: message_id.clone(),
-                role: "assistant".into(),
-            },
-            AgUiEvent::TextMessageContent {
-                message_id: message_id.clone(),
-                delta: body,
-            },
-            AgUiEvent::TextMessageEnd { message_id },
-        ];
-        for event in events {
-            if let Err(error) = self.store.append_thread_event(thread_id, &event) {
-                tracing::warn!(%error, thread_id, "could not append a Counterexample finding event");
-            }
-        }
-    }
+/// The persisted Chief-thread finding event and its plain fallback message. The payload carries
+/// ids and bounded display fields only; the store writes these with the finding in one commit.
+fn finding_events(finding: &CounterexampleFinding) -> Vec<AgUiEvent> {
+    let message_id = format!("crew-counterexample-{}", finding.id);
+    let payload = json!({
+        "findingId": finding.id,
+        "digest": finding.digest,
+        "projectId": finding.project_id,
+        "scenarioId": finding.scenario_id,
+        "scenarioVersion": finding.scenario_version,
+        "runId": finding.run_id,
+        "title": finding.title,
+        "summary": finding.summary,
+        "violation": finding.violation,
+        "confidence": finding.confidence,
+        "earliest": finding.earliest,
+        "reducedSteps": finding.reduced.as_ref().map(|reduced| reduced.steps.len()),
+        "ownerBotId": finding.assignment.as_ref().map(|one| &one.owner_bot_id),
+        "verifierBotId": finding.assignment.as_ref().and_then(|one| one.verifier_bot_id.as_ref()),
+        "messageId": message_id,
+    });
+    let body = format!(
+        "**Counterexample** — {}\n\n{}\n\nOpen the finding card to replay it.",
+        finding.title, finding.summary
+    );
+    vec![
+        AgUiEvent::Custom {
+            name: "crew.counterexample_finding".into(),
+            value: payload,
+        },
+        AgUiEvent::TextMessageStart {
+            message_id: message_id.clone(),
+            role: "assistant".into(),
+        },
+        AgUiEvent::TextMessageContent {
+            message_id: message_id.clone(),
+            delta: body,
+        },
+        AgUiEvent::TextMessageEnd { message_id },
+    ]
 }

@@ -5260,7 +5260,7 @@ on every exit path, and the repository browser runner tears down its nested Play
 temp folder on signal or timeout. At most one live run exists
 per project, and a service restart marks a lost running run inconclusive. A failing run shrinks to the smallest failing
 sequence found within budget and repeats it from fresh state; only a repeatable failure becomes a
-finding. One active finding covers a scenario version (rerunning it does not reset repair
+finding. Run settlement, finding creation and finding events commit in one transaction. One active finding covers a scenario version (rerunning it does not reset repair
 attempts; verified or dismissed findings allow a new record); one repair owner and a different
 independent verifier are required, verification needs a passing run finished after the
 assignment, and a failed-verification attempt limit escalates to the person. Evidence is redacted

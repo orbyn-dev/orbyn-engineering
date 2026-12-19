@@ -1,6 +1,9 @@
 //! Counterexamples: versioned behavioral scenarios, exploration runs and findings.
 //! One checked transition per transaction; no runner, browser or file I/O in these closures.
-use orbyn_contracts::{CounterexampleRun, CounterexampleScenario, ScenarioStatus};
+use orbyn_contracts::{
+    AgUiEvent, CounterexampleFinding, CounterexampleRun, CounterexampleScenario, RunStatus,
+    ScenarioStatus,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
 
@@ -360,4 +363,95 @@ impl Store {
             Ok(())
         })
     }
+
+    /// Settles a running run and, when this transition made it a repeatable failure, inserts its
+    /// finding and thread events in the same transaction. A cancel or stale transition writes
+    /// nothing; an existing active finding for the same digest or run is left untouched.
+    pub fn counterexample_settle_run(
+        &self,
+        project: &str,
+        id: &str,
+        action: &str,
+        change: impl FnOnce(&mut CounterexampleRun) -> Result<()>,
+        finding: Option<(&CounterexampleFinding, Vec<AgUiEvent>)>,
+    ) -> Result<CounterexampleRun> {
+        self.commit(|tx, appended| {
+            check(tx, project)?;
+            let mut record = run_record(tx, project, id)?;
+            let before = record.clone();
+            change(&mut record)?;
+            if record == before {
+                return Ok(record);
+            }
+            record.updated_at = now();
+            audit(tx, project, action, id)?;
+            tx.execute(
+                "UPDATE crew_counterexample_runs SET record=?3 WHERE project_id=?1 AND id=?2",
+                params![project, id, serde_json::to_string(&record)?],
+            )?;
+            if let Some((finding, events)) = finding
+                && record.status == RunStatus::Failed
+            {
+                insert_settled_finding(tx, appended, project, &record, finding, &events)?;
+            }
+            Ok(record)
+        })
+    }
+}
+
+fn insert_settled_finding(
+    tx: &Transaction<'_>,
+    appended: &mut crate::Appended,
+    project: &str,
+    run: &CounterexampleRun,
+    finding: &CounterexampleFinding,
+    events: &[AgUiEvent],
+) -> Result<()> {
+    if finding.project_id != project || finding.run_id != run.id {
+        return Err(CoreError::Internal(
+            "the finding does not belong to the settled run".into(),
+        ));
+    }
+    let covered: i64 = tx.query_row(
+        "SELECT count(*) FROM crew_counterexample_findings
+         WHERE project_id=?1 AND json_extract(record, '$.digest')=?2
+           AND json_extract(record, '$.state') IN ('open','assigned','verifying','escalated')",
+        params![project, finding.digest],
+        |row| row.get(0),
+    )?;
+    let already: i64 = tx.query_row(
+        "SELECT count(*) FROM crew_counterexample_findings
+         WHERE project_id=?1 AND run_id=?2",
+        params![project, run.id],
+        |row| row.get(0),
+    )?;
+    if covered > 0 || already > 0 {
+        return Ok(());
+    }
+    super::crew_counterexample_retention::make_room_for_finding(tx, project)?;
+    tx.execute(
+        "INSERT INTO crew_counterexample_findings(id, project_id, run_id, record, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            finding.id,
+            project,
+            finding.run_id,
+            serde_json::to_string(finding)?,
+            finding.created_at,
+        ],
+    )?;
+    audit(tx, project, "finding", &finding.id)?;
+    if let Some(thread_id) = finding.thread_id.as_deref() {
+        let belongs: i64 = tx.query_row(
+            "SELECT count(*) FROM threads WHERE id=?1 AND project_id=?2",
+            params![thread_id, project],
+            |row| row.get(0),
+        )?;
+        if belongs > 0 {
+            for event in events {
+                super::insert_event(tx, appended, thread_id, None, event)?;
+            }
+        }
+    }
+    Ok(())
 }
