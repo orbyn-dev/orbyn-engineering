@@ -11,6 +11,23 @@ use crate::crew::{
 fn fresh() -> (TempDir, Store) {
     let dir = TempDir::new();
     let store = Store::open(&dir.path().join("dispatch-intents.sqlite3"), "epoch").unwrap();
+    store
+        .commit(|tx, _| {
+            for (id, path) in [("proj-1", "/proj-1"), ("proj-cap", "/proj-cap")] {
+                tx.execute(
+                    "INSERT INTO projects (id, name, path, trusted, is_git, created_at)
+                     VALUES (?1, 'repo', ?2, 1, 1, '2026-01-01T00:00:00Z')",
+                    params![id, path],
+                )?;
+            }
+            tx.execute(
+                "INSERT INTO threads (id, project_id, title, engine, cwd, created_at, updated_at)
+                 VALUES ('th-1', 'proj-1', 't', 'claude', '/proj-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
     (dir, store)
 }
 

@@ -6417,8 +6417,11 @@ columns. Reads borrow one of four pooled WAL connections (bounded, released on d
 concurrent reads do not queue behind one connection lock; an in-place store reset pauses new
 snapshot streams, waits for active ones, then drains the pool before swapping every
 connection. Paged usage streams hold one snapshot connection outside the fixed pool so
-nested store reads during iteration still use the pooled readers. A database from a newer version is refused,
-not opened. A start
+nested store reads during iteration still use the pooled readers. Crew dispatch intents
+cascade with their project and thread (migration 145), and deleting a Crew task removes its
+intents; private security review reports cascade with their project (migration 146) and
+their findings cascade from the report. Orphaned rows are pruned when those migrations
+apply. A database from a newer version is refused, not opened. A start
 that moves an existing database forward reports `database_upgrade: {from, to}` in
 `/api/info`, and the web shows one toast per upgrade; a database this start created
 reports nothing. Orbyn has no older thread database to import (A54), so this forward

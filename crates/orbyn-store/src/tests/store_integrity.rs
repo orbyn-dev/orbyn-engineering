@@ -158,3 +158,44 @@ fn restart_recovery_rolls_back_as_one_transaction_and_completes() {
         "Service restarted during the comparison."
     );
 }
+
+#[test]
+fn startup_recovery_and_checkpoint_listing_use_their_indexes() {
+    let dir = TempDir::new();
+    let path = dir.path().join("plans.sqlite3");
+    let store = Store::open(&path, "epoch").unwrap();
+    let conn = store.reader();
+    for (sql, index) in [
+        (
+            "UPDATE task_runs SET status = 'interrupted' WHERE status = 'starting'",
+            "task_runs_starting",
+        ),
+        (
+            "UPDATE crew_futures_experiments SET record = record WHERE json_extract(record, '$.status') = 'running'",
+            "crew_futures_experiments_running",
+        ),
+        (
+            "UPDATE crew_counterexample_runs SET record = record WHERE json_extract(record, '$.status') = 'running'",
+            "crew_counterexample_runs_running",
+        ),
+        (
+            "UPDATE crew_counterexample_comparisons SET record = record WHERE json_extract(record, '$.state') = 'running'",
+            "crew_counterexample_comparisons_running",
+        ),
+        (
+            "SELECT id FROM crew_worker_checkpoints WHERE project_id = 'p' ORDER BY updated_at DESC, id DESC LIMIT 500",
+            "crew_worker_checkpoints_by_project_updated",
+        ),
+    ] {
+        let mut statement = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let plan: Vec<String> = statement
+            .query_map([], |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(
+            plan.iter().any(|line| line.contains(index)),
+            "{sql} should use {index}: {plan:?}"
+        );
+    }
+}
