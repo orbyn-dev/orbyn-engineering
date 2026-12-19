@@ -20,6 +20,7 @@ mod post;
 mod review;
 mod state;
 mod sync;
+mod turns;
 
 #[cfg(test)]
 mod tests;
@@ -28,7 +29,7 @@ pub(super) use handoff::DirectCaller;
 pub(crate) use mentions::bot_matches_identifier;
 pub use state::{MAX_REVIEW_ROUNDS, ReviewVerdict};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use orbyn_contracts::{
@@ -52,6 +53,14 @@ type StopAllHook = Arc<dyn Fn(&str) + Send + Sync>;
 /// Owner of Region B (`ThreadChannelState`), deterministic-first routing, and `IndependentReviewGate`.
 pub struct ThreadChannelService {
     threads: Mutex<HashMap<String, ThreadChannelRecord>>,
+    /// Persisted per-(thread, task) turn window counters, loaded across daemon restarts.
+    /// Bounded to 1024 entries; over-cap eviction is deterministic lexicographic by
+    /// `(thread_id, task_id)` key (not insertion order). All mutations and their full-map
+    /// SQLite snapshot writes happen under this mutex so snapshots cannot race or revert.
+    task_turns: Mutex<HashMap<String, HashMap<String, u32>>>,
+    /// SQLite-backed persistence for task turns and last-launch snapshots; absent in unit tests
+    /// that build the service without a store.
+    store: Option<Arc<Store>>,
     scheduler: Arc<BotDrainScheduler>,
     events: broadcast::Sender<ThreadChannelEvent>,
     on_stop_all: OnceLock<StopAllHook>,
@@ -59,13 +68,101 @@ pub struct ThreadChannelService {
 
 impl ThreadChannelService {
     pub fn new(scheduler: Arc<BotDrainScheduler>) -> Self {
+        Self::build(scheduler, None)
+    }
+
+    /// Builds the service with SQLite task-turn persistence for a real daemon.
+    pub(crate) fn with_store(scheduler: Arc<BotDrainScheduler>, store: Arc<Store>) -> Self {
+        let service = Self::build(scheduler, Some(store.clone()));
+        service.load_task_turns(&store);
+        service
+    }
+
+    fn build(scheduler: Arc<BotDrainScheduler>, store: Option<Arc<Store>>) -> Self {
         let (events, _) = broadcast::channel(CHANNEL_BROADCAST_CAPACITY);
         Self {
             threads: Mutex::new(HashMap::new()),
+            task_turns: Mutex::new(HashMap::new()),
+            store,
             scheduler,
             events,
             on_stop_all: OnceLock::new(),
         }
+    }
+
+    fn load_task_turns(&self, store: &Store) {
+        let raw = match store.crew_channel_task_turns() {
+            Ok(Some(raw)) => raw,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(%error, "could not read persisted crew channel task turns");
+                return;
+            }
+        };
+        match serde_json::from_str::<BTreeMap<String, BTreeMap<String, u32>>>(&raw) {
+            Ok(loaded) => {
+                let mut turns = self
+                    .task_turns
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                for (thread_id, tasks) in loaded {
+                    let entry = turns.entry(thread_id).or_default();
+                    for (task_id, count) in tasks {
+                        if count > 0 {
+                            entry.insert(task_id, count);
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "ignoring malformed persisted crew channel task turns")
+            }
+        }
+    }
+
+    /// Writes one full snapshot while the caller holds `task_turns`; never called unguarded.
+    fn persist_task_turns(&self, turns: &HashMap<String, HashMap<String, u32>>) {
+        let Some(store) = &self.store else { return };
+        let snapshot: BTreeMap<String, BTreeMap<String, u32>> = turns
+            .iter()
+            .filter_map(|(thread, tasks)| {
+                let kept: BTreeMap<String, u32> = tasks
+                    .iter()
+                    .filter(|(_, n)| **n > 0)
+                    .map(|(task, n)| (task.clone(), *n))
+                    .collect();
+                (!kept.is_empty()).then_some((thread.clone(), kept))
+            })
+            .collect();
+        if snapshot.is_empty() {
+            if let Err(error) = store.save_crew_channel_task_turns(None) {
+                tracing::warn!(%error, "could not clear persisted crew channel task turns");
+            }
+            return;
+        }
+        match serde_json::to_string(&snapshot) {
+            Ok(encoded) => {
+                if let Err(error) = store.save_crew_channel_task_turns(Some(&encoded)) {
+                    tracing::warn!(%error, "could not persist crew channel task turns");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "could not serialize crew channel task turns"),
+        }
+    }
+
+    /// Drops a task's persisted window counter after an explicit fresh-window reset.
+    fn clear_task_turn(&self, thread_id: &str, task_id: &str) {
+        let mut turns = self
+            .task_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(tasks) = turns.get_mut(thread_id) {
+            tasks.remove(task_id);
+            if tasks.is_empty() {
+                turns.remove(thread_id);
+            }
+        }
+        self.persist_task_turns(&turns);
     }
 
     /// Registers a callback fired whenever [`Self::stop_all`] stops a thread (used by `Core` to
@@ -277,7 +374,14 @@ impl ThreadChannelService {
                     paused: false,
                     reported: false,
                     failed: false,
-                    turns_used: 0,
+                    turns_used: self
+                        .task_turns
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .get(&item.thread_id)
+                        .and_then(|tasks| tasks.get(&item.task_id))
+                        .copied()
+                        .unwrap_or(0),
                 });
             }
             if builder_root {

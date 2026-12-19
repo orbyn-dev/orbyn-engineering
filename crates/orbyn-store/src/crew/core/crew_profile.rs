@@ -17,6 +17,8 @@ pub(super) const GLOBAL_SETTINGS_KEY: &str = "crew_global_settings";
 pub(super) const PROJECT_PROFILE_KEY: &str = "crew_profile";
 const THREAD_MODE_PREFIX: &str = "crew_thread_mode:";
 const CHANNEL_WAKE_STATE_KEY: &str = "crew_channel_wake_state";
+const CHANNEL_TASK_TURNS_KEY: &str = "crew_channel_task_turns";
+const CHANNEL_LAST_LAUNCH_KEY: &str = "crew_channel_last_launch";
 
 pub(super) fn audit_source_for(actor: &str) -> &'static str {
     if actor.starts_with("system:") {
@@ -393,13 +395,34 @@ impl Store {
 
     /// Persists or clears (`None`) the Chief-of-Staff channel wake coordinator JSON snapshot.
     pub fn save_crew_channel_wake_state(&self, encoded: Option<&str>) -> Result<()> {
+        self.save_crew_setting(CHANNEL_WAKE_STATE_KEY, encoded)
+    }
+
+    /// Reads the persisted per-(thread, task) channel turn window counters, if any.
+    pub fn crew_channel_task_turns(&self) -> Result<Option<String>> {
+        self.setting(CHANNEL_TASK_TURNS_KEY)
+    }
+
+    /// Persists or clears the channel task turn window counters snapshot.
+    pub fn save_crew_channel_task_turns(&self, encoded: Option<&str>) -> Result<()> {
+        self.save_crew_setting(CHANNEL_TASK_TURNS_KEY, encoded)
+    }
+
+    /// Reads the persisted bounded last-launch turn snapshots, if any.
+    pub fn crew_channel_last_launch(&self) -> Result<Option<String>> {
+        self.setting(CHANNEL_LAST_LAUNCH_KEY)
+    }
+
+    /// Persists or clears the bounded last-launch turn snapshots.
+    pub fn save_crew_channel_last_launch(&self, encoded: Option<&str>) -> Result<()> {
+        self.save_crew_setting(CHANNEL_LAST_LAUNCH_KEY, encoded)
+    }
+
+    fn save_crew_setting(&self, key: &str, encoded: Option<&str>) -> Result<()> {
         match encoded {
-            Some(value) => self.set_setting(CHANNEL_WAKE_STATE_KEY, value),
+            Some(value) => self.set_setting(key, value),
             None => self.commit(|tx, _| {
-                tx.execute(
-                    "DELETE FROM settings WHERE key = ?1",
-                    [CHANNEL_WAKE_STATE_KEY],
-                )?;
+                tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
                 Ok(())
             }),
         }

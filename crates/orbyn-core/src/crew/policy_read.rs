@@ -19,9 +19,9 @@ pub(crate) fn project_policy(profile: &ProjectCrewProfile) -> CrewPolicyRead {
     profile.policy_read()
 }
 
-/// Launch facts a worker read may expose: the live launch while it runs, or a bounded in-memory
+/// Launch facts a worker read may expose: the live launch while it runs, or a bounded
 /// last-launch snapshot retained when the run ended / an admission turn-budget pause occurred.
-/// Never persisted; after restart the row honestly has no snapshot (Unknown).
+/// The snapshot is persisted (bounded to 256 tasks) and restored across daemon restarts.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LaunchRead {
     pub execution_policy: CrewExecutionPolicy,
@@ -32,7 +32,7 @@ pub(crate) struct LaunchRead {
 
 /// Worker policy is the current project read only when the launch snapshot's effective policy
 /// and turn budget equal the current profile, so those fields are also launch facts. Goal
-/// attempts, mid-run edits and post-restart rows return `None`.
+/// attempts and mid-run edits return `None`; a persisted snapshot survives restart.
 pub(crate) fn worker_policy(
     profile: Option<&ProjectCrewProfile>,
     launch: Option<&LaunchRead>,

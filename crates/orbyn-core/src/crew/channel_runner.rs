@@ -36,6 +36,7 @@ use prompts::{append_writer_guidance, build_worker_prompt};
 pub(super) use verification::VerifiedReview;
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use orbyn_contracts::{
     CrewBotConfig, CrewBotRole, CrewExecutionPolicy, CrewGlobalSettings, CrewThreadMode,
@@ -111,10 +112,10 @@ impl ReviewGateMeta {
     }
 }
 
-/// Bounded in-memory launch snapshot retained when a run ends (or an admission turn-budget pause
-/// occurs), so paused/stopped rows can still show the launch policy, effective turns and hit
-/// flag. Never persisted; after restart the row honestly shows Unknown instead.
-#[derive(Clone, Debug, PartialEq)]
+/// Bounded launch snapshot retained when a run ends (or an admission turn-budget pause occurs),
+/// so paused/stopped rows can show the launch policy, effective turns and hit flag. Persisted
+/// (bounded, keyed by task id) across daemon restarts.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LastLaunchTurns {
     pub execution_policy: orbyn_contracts::CrewExecutionPolicy,
     pub turn_budget: u32,
@@ -144,13 +145,15 @@ pub(crate) struct ChannelRunRegistry {
     pub wake: ChannelWakeCoordinator,
     /// In-memory goal-attempt stall episodes (E1); cleared on progress/human/stop/run end/restart.
     pub stall_episodes: HashMap<String, crate::crew::stall::StallAttemptState>,
-    /// Bounded last-launch snapshots keyed by task id; cleared on the next launch, never persisted.
+    /// Bounded last-launch snapshots keyed by task id; cleared on the next launch, persisted.
     pub(crate) last_launch_turns: HashMap<String, LastLaunchTurns>,
     /// Verification signals for the current attempt only, keyed by its unique task ID.
     goal_proofs: HashMap<String, goals::GoalProof>,
     /// At most one corrective idle reminder per (goal ID, progress key), subject to the wake ceiling.
     goal_idle_rounds: HashMap<String, (String, String)>,
     goal_ci_rechecks: HashMap<String, (String, usize)>,
+    /// SQLite-backed persistence for bounded last-launch snapshots across daemon restarts.
+    store: Option<Arc<Store>>,
 }
 
 impl ChannelRunRegistry {
@@ -163,6 +166,7 @@ impl ChannelRunRegistry {
             self.last_launch_turns.remove(&oldest);
         }
         self.last_launch_turns.insert(task.to_owned(), snapshot);
+        self.persist_last_launch_turns();
     }
 
     /// Reads the retained launch snapshot for a task, if any.
@@ -173,6 +177,29 @@ impl ChannelRunRegistry {
     /// Clears a retained snapshot when a new launch starts for the same task.
     pub(crate) fn clear_last_launch_turns(&mut self, task: &str) {
         self.last_launch_turns.remove(task);
+        self.persist_last_launch_turns();
+    }
+
+    fn persist_last_launch_turns(&self) {
+        let Some(store) = &self.store else { return };
+        let snapshot: std::collections::BTreeMap<&String, &LastLaunchTurns> =
+            self.last_launch_turns.iter().collect();
+        if snapshot.is_empty() {
+            if let Err(error) = store.save_crew_channel_last_launch(None) {
+                tracing::warn!(%error, "could not clear persisted crew channel launch snapshots");
+            }
+            return;
+        }
+        match serde_json::to_string(&snapshot) {
+            Ok(encoded) => {
+                if let Err(error) = store.save_crew_channel_last_launch(Some(&encoded)) {
+                    tracing::warn!(%error, "could not persist crew channel launch snapshots");
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not serialize crew channel launch snapshots")
+            }
+        }
     }
 
     /// Drops a goal attempt's verification proof when a stall pause settles it without run end.
@@ -180,9 +207,32 @@ impl ChannelRunRegistry {
         self.goal_proofs.remove(task);
     }
 
-    pub(crate) fn load(store: &Store) -> Self {
+    pub(crate) fn load(store: &Arc<Store>) -> Self {
+        let mut last_launch_turns = HashMap::new();
+        match store.crew_channel_last_launch() {
+            Ok(Some(raw)) => match serde_json::from_str::<
+                std::collections::BTreeMap<String, LastLaunchTurns>,
+            >(&raw)
+            {
+                Ok(loaded) => {
+                    let mut entries: Vec<(String, LastLaunchTurns)> = loaded.into_iter().collect();
+                    entries.sort_by(|a, b| a.0.cmp(&b.0));
+                    let skip = entries.len().saturating_sub(MAX_LAST_LAUNCH_TURNS);
+                    last_launch_turns.extend(entries.into_iter().skip(skip));
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "ignoring malformed persisted crew channel launch snapshots")
+                }
+            },
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, "could not read persisted crew channel launch snapshots")
+            }
+        }
         Self {
-            wake: load_wake_coordinator(store),
+            wake: load_wake_coordinator(store.as_ref()),
+            last_launch_turns,
+            store: Some(store.clone()),
             ..Default::default()
         }
     }

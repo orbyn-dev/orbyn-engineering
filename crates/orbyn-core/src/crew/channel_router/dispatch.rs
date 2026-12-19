@@ -171,6 +171,7 @@ impl ThreadChannelService {
             // Explicit user "continue" grants a fresh turn budget window.
             paused_task.turns_used = 0;
         }
+        self.clear_task_turn(thread_id, &task_id);
         if let Some(summary) = rec.bots.get_mut(&bot_id) {
             summary.state = snap.state;
             summary.status_label = status_label_for(snap.state);
@@ -227,6 +228,7 @@ impl ThreadChannelService {
             paused_task.paused = false;
             paused_task.turns_used = 0;
         }
+        self.clear_task_turn(thread_id, &task_id);
         if let Some(summary) = rec.bots.get_mut(&cfg.id) {
             summary.state = snap.state;
             summary.status_label = status_label_for(snap.state);
@@ -396,34 +398,6 @@ impl ThreadChannelService {
         Some(snap)
     }
 
-    /// Records a started turn for `task_id` and returns the updated total turn count for that task.
-    pub fn record_task_turn_started(&self, thread_id: &str, task_id: &str) -> u32 {
-        let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
-        let Some(rec) = threads.get_mut(thread_id) else {
-            return 1;
-        };
-        let Some(task) = rec.tasks.iter_mut().rev().find(|t| t.task_id == task_id) else {
-            return 1;
-        };
-        task.turns_used = task.turns_used.saturating_add(1);
-        task.turns_used
-    }
-
-    /// Reads how many turns `task_id` has spent since dispatch or last user `"continue"`.
-    pub fn task_turns_used(&self, thread_id: &str, task_id: &str) -> u32 {
-        let threads = self.threads.lock().expect("channel_router mutex poisoned");
-        threads
-            .get(thread_id)
-            .and_then(|rec| {
-                rec.tasks
-                    .iter()
-                    .rev()
-                    .find(|t| t.task_id == task_id)
-                    .map(|t| t.turns_used)
-            })
-            .unwrap_or(0)
-    }
-
     /// Marks `task_id` as failed; if no non-failed builder root tasks remain and no bots are live,
     /// releases `has_substantial_builder_diff` and settles `Dispatched -> Idle`.
     pub fn mark_task_failed(&self, thread_id: &str, task_id: &str) {
@@ -517,6 +491,7 @@ impl ThreadChannelService {
             let rec = threads.entry(thread_id.to_owned()).or_default();
             rec.sync_roles_from(profile);
             let builder_root = is_builder_writer(target_bot);
+            let mut reset_turns = false;
             if let Some(task) = rec.tasks.iter_mut().rev().find(|t| t.task_id == task_id) {
                 task.bot_id = target_bot.id.clone();
                 task.is_builder_root = builder_root;
@@ -524,6 +499,7 @@ impl ThreadChannelService {
                 task.paused = false;
                 task.reported = false;
                 task.turns_used = 0;
+                reset_turns = true;
             } else {
                 rec.tasks.push(TrackedTask {
                     task_id: task_id.clone(),
@@ -534,6 +510,9 @@ impl ThreadChannelService {
                     failed: false,
                     turns_used: 0,
                 });
+            }
+            if reset_turns {
+                self.clear_task_turn(thread_id, &task_id);
             }
             if builder_root {
                 rec.begin_builder_work();
