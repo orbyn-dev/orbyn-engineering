@@ -26,6 +26,7 @@ sync runs. `LocalOnly` exists only in test and debug builds. The design is
 | `engine` | Engine device client (`orbyn_device_client`, gated on `engine-client`). `engine/compute` exchanges a trusted session for a read-only Compute snapshot |
 | `flow` | `AccountCenter`'s actions, the session, the one-use "Confirm it's you" confirmations (within ten minutes) and their `Confirmed` token |
 | `flow/approval` | A new device waiting for a trusted one (ten minutes on its own clock), the trusted side (list, refuse, let in), and the first-sync choice (combine, this computer's, the account's) |
+| `flow/stream` | The `account-approval` and `account-approvals` streams: the answer now, then each change, looking again every 2 s or 5 s while subscribed |
 | `dev` | An in-memory stand-in for the Engine with throwaway accounts (debug and test builds only) |
 | `fake` | A fake `DeviceApi` (debug and test builds only) |
 

@@ -9,6 +9,7 @@ import { SignedInPage } from "./SignedInPage";
 import { SignOutDialog, SignOutEverywhere } from "./SignOutDialogs";
 import { useDevices } from "./useDevices";
 import { useVisibilityPoll } from "./useCountdown";
+import { useShellLive } from "../../lib/dataRefresh";
 
 type Dialog = "sign-out" | "everywhere" | null;
 
@@ -32,8 +33,9 @@ export function SignedInSection({ view, stale, reload, onSignedOut }: { view: Ac
   // While the first sync runs, read the account again until it says it is done.
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
+  const live = useShellLive();
   const waitingForSummary = connecting && view.connect === "connected" && !view.connect_summary;
-  useVisibilityPoll(waitingForSummary, 2000, () => reloadRef.current());
+  useVisibilityPoll(waitingForSummary && !live, 2000, () => reloadRef.current());
   const devices = useDevices();
 
   if (page === "devices") {

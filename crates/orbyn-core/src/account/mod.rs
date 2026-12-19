@@ -33,7 +33,7 @@ mod tests;
 
 pub use api::{AccountApi, ApprovalDigits, Backend, Password, SessionInfo, SignInOutcome};
 pub use device_api::{DeviceApi, DeviceError, DeviceStatus, Version, ZoneSnapshot};
-pub use flow::{APPROVAL_LIFETIME, ConfirmFor, Confirmed};
+pub use flow::{APPROVAL_LIFETIME, APPROVAL_POLL, APPROVAL_REQUESTS_POLL, ConfirmFor, Confirmed};
 pub use status::{AccountStatus, PauseReason, SignOutReason, StatusHub, SyncState};
 pub use sync::{SyncHandle, SyncTiming};
 

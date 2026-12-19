@@ -195,6 +195,14 @@ fn parses_crew_channel_topics_and_rejects_empty_ids() {
         Ok(Topic::CrewChannel(ref id)) if id == "thread-123"
     ));
     assert!(Topic::parse("crew-channel:").is_err());
+    assert!(matches!(
+        Topic::parse("account-approval"),
+        Ok(Topic::AccountApproval)
+    ));
+    assert!(matches!(
+        Topic::parse("account-approvals"),
+        Ok(Topic::AccountApprovals)
+    ));
 }
 
 #[tokio::test]
