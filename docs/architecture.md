@@ -835,6 +835,8 @@ the declared endpoint as launch configuration. Codex account-login/logout, MCP O
 `login status` spawns carry the same environment and bound secrets; the declared endpoint is
 model-launch configuration and is not an auth or environment variable. None of these values
 are ever logged; Claude approval turns still run process-level.
+Claude MCP control sessions (MCP App calls, tool status, MCP OAuth/reconnect) and session
+forks carry the selected connection's environment and bound secrets the same way.
 
 `server_url` is stored and bound as the declared endpoint of non-Claude connections. An
 OpenCode connection whose `server_url` is set runs through the engine host's native OpenCode

@@ -13,21 +13,6 @@ use crate::agents::driver::host::options;
 use crate::agents::driver::{EngineDriver, InstanceEnv, RunSpec};
 use crate::error::{CoreError, Result};
 
-impl HostDriver {
-    fn routes_cli(&self) -> bool {
-        self.pool.family == "claude" && (self.path)().is_ok_and(|path| path == EnginePath::Cli)
-    }
-
-    pub(super) async fn claude_forget_revert(&self, cwd: &Path, session: &str) {
-        if self.routes_cli() {
-            self.inner.forget_revert(cwd, session).await;
-            return;
-        }
-        let engine = self.inner.descriptor().id;
-        self.pool.forget_resume_at(&engine, session);
-    }
-}
-
 impl HostHub {
     /// Wraps the Claude driver through the host with its path setting and task-tools opt-in.
     pub fn wrap_claude(
@@ -60,33 +45,89 @@ impl HostHub {
         }
         inner
     }
+}
 
-    fn claude_pool(&self) -> Result<Arc<super::super::Pool>> {
-        self.slots
-            .iter()
-            .find_map(|slot| match slot {
-                Slot::Pool(pool) if pool.family == "claude" => Some(pool.clone()),
-                _ => None,
-            })
-            .ok_or_else(|| {
-                CoreError::Unsupported("The Claude SDK engine host is not active.".into())
-            })
+impl HostDriver {
+    fn routes_cli(&self) -> bool {
+        self.pool.family == "claude" && (self.path)().is_ok_and(|path| path == EnginePath::Cli)
     }
 
-    async fn claude_pool_request(
+    pub(super) async fn claude_forget_revert(&self, cwd: &Path, session: &str) {
+        if self.routes_cli() {
+            self.inner.forget_revert(cwd, session).await;
+            return;
+        }
+        let engine = self.inner.descriptor().id;
+        self.pool.forget_resume_at(&engine, session);
+    }
+
+    pub(super) async fn claude_oauth_start(&self, server: &str) -> Result<Value> {
+        if self.pool.family != "claude" || self.routes_cli() {
+            return self.inner.mcp_oauth_start(server).await;
+        }
+        self.claude_mcp_authenticate(server).await
+    }
+
+    pub(super) async fn claude_oauth_callback(
         &self,
-        engine_id: &str,
+        server: &str,
+        callback_url: &str,
+    ) -> Result<Value> {
+        if self.pool.family != "claude" || self.routes_cli() {
+            return self.inner.mcp_oauth_callback(server, callback_url).await;
+        }
+        self.claude_mcp_submit_oauth_callback(server, callback_url)
+            .await
+    }
+
+    pub(super) async fn claude_oauth_reconnect(&self, server: &str) -> Result<Value> {
+        if self.pool.family != "claude" || self.routes_cli() {
+            return self.inner.mcp_oauth_reconnect(server).await;
+        }
+        self.claude_mcp_reconnect(server).await
+    }
+
+    /// Starts MCP server OAuth authentication on the active SDK host session.
+    pub(super) async fn claude_mcp_authenticate(&self, server: &str) -> Result<Value> {
+        let mut fields = Map::new();
+        fields.insert("serverName".into(), json!(server));
+        self.claude_oauth_request("mcpAuthenticate", fields).await
+    }
+
+    /// Submits an MCP server OAuth callback URL on the active SDK host session.
+    pub(super) async fn claude_mcp_submit_oauth_callback(
+        &self,
+        server: &str,
+        callback_url: &str,
+    ) -> Result<Value> {
+        let mut fields = Map::new();
+        fields.insert("serverName".into(), json!(server));
+        fields.insert("callbackUrl".into(), json!(callback_url));
+        self.claude_oauth_request("mcpSubmitOAuthCallback", fields)
+            .await
+    }
+
+    /// Reconnects an MCP server on the active SDK host session.
+    pub(super) async fn claude_mcp_reconnect(&self, server: &str) -> Result<Value> {
+        let mut fields = Map::new();
+        fields.insert("serverName".into(), json!(server));
+        self.claude_oauth_request("mcpReconnect", fields).await
+    }
+
+    async fn claude_oauth_request(
+        &self,
         method: &'static str,
         mut fields: Map<String, Value>,
     ) -> Result<Value> {
-        let pool = self.claude_pool()?;
-        let session_id = pool.open_session(engine_id).ok_or_else(|| {
+        let engine = self.inner.descriptor().id;
+        let session_id = self.pool.open_session(&engine).ok_or_else(|| {
             CoreError::Unsupported(
                 "Start a Claude session before authenticating or reconnecting MCP servers.".into(),
             )
         })?;
         fields.insert("sessionId".into(), json!(session_id));
-        let connection = pool
+        let connection = self
+            .pool
             .acquire()
             .await
             .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
@@ -99,38 +140,6 @@ impl HostHub {
         }
     }
 
-    /// Starts MCP server OAuth authentication on the active Claude host session.
-    pub async fn claude_mcp_authenticate(&self, engine_id: &str, server: &str) -> Result<Value> {
-        let mut fields = Map::new();
-        fields.insert("serverName".into(), json!(server));
-        self.claude_pool_request(engine_id, "mcpAuthenticate", fields)
-            .await
-    }
-
-    /// Submits an MCP server OAuth callback URL on the active Claude host session.
-    pub async fn claude_mcp_submit_oauth_callback(
-        &self,
-        engine_id: &str,
-        server: &str,
-        callback_url: &str,
-    ) -> Result<Value> {
-        let mut fields = Map::new();
-        fields.insert("serverName".into(), json!(server));
-        fields.insert("callbackUrl".into(), json!(callback_url));
-        self.claude_pool_request(engine_id, "mcpSubmitOAuthCallback", fields)
-            .await
-    }
-
-    /// Reconnects an MCP server on the active Claude host session.
-    pub async fn claude_mcp_reconnect(&self, engine_id: &str, server: &str) -> Result<Value> {
-        let mut fields = Map::new();
-        fields.insert("serverName".into(), json!(server));
-        self.claude_pool_request(engine_id, "mcpReconnect", fields)
-            .await
-    }
-}
-
-impl HostDriver {
     /// Wraps a named Claude `ProviderInstance` in a `HostDriver` sharing this family's pool
     /// while carrying the instance's program, auto-compact window, `config_dir`, `base_url`,
     /// and the connection's environment and bound keychain secrets for its SDK child process.
