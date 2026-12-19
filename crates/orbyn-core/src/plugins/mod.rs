@@ -283,8 +283,6 @@ fn builtin_and_beta_plugins(
                 .to_owned(),
             ),
             settings_route: Some(route.to_owned()),
-            kernel_plugin_id: None,
-            client_view: None,
             availability: None,
             unavailable_reason: None,
         })

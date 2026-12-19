@@ -26,21 +26,6 @@ import { ToolsConnectorsSection } from "../tools-connectors/ToolsConnectors";
 
 export type SettingsPanelComponent = ComponentType<Record<string, never>>;
 
-export type MigratedSettingsSection =
-  | "general"
-  | "chat"
-  | "diffs"
-  | "worktrees"
-  | "source-control"
-  | "tasks"
-  | "threads"
-  | "about"
-  | "archive"
-  | "keybindings"
-  | "browser"
-  | "labs"
-  | "tools";
-
 function ArchiveSettingsLink() {
   return createElement(
     SettingGroup,
@@ -58,27 +43,27 @@ function ArchiveSettingsLink() {
 
 type SettingsPanelEntry = CompiledPanelEntry<SettingsSection, Record<string, never>>;
 
-/** Single compiled table of every Settings section and its client view when one exists. */
+/** Single compiled table of every Settings section. */
 export const SETTINGS_PANELS: readonly SettingsPanelEntry[] = Object.freeze([
-  { id: "general", clientView: "settings.general.v1", Component: GeneralSection },
+  { id: "general", Component: GeneralSection },
   { id: "account", Component: AccountSection },
   { id: "connections", Component: ConnectionsSection },
   { id: "appearance", Component: AppearanceSection },
-  { id: "chat", clientView: "settings.chat.v1", Component: ChatSection },
-  { id: "diffs", clientView: "settings.diffs.v1", Component: DiffsSection },
-  { id: "tasks", clientView: "settings.tasks.v1", Component: ScheduledTaskDefaults },
-  { id: "source-control", clientView: "settings.source-control.v1", Component: SourceControlSection },
-  { id: "worktrees", clientView: "settings.worktrees.v1", Component: WorktreesSection },
-  { id: "browser", clientView: "settings.browser.v1", Component: BrowserProfilesSection },
+  { id: "chat", Component: ChatSection },
+  { id: "diffs", Component: DiffsSection },
+  { id: "tasks", Component: ScheduledTaskDefaults },
+  { id: "source-control", Component: SourceControlSection },
+  { id: "worktrees", Component: WorktreesSection },
+  { id: "browser", Component: BrowserProfilesSection },
   { id: "crew", Component: CrewSettingsSection },
   { id: "secrets", Component: SecretsSection },
-  { id: "labs", clientView: "settings.labs.v1", Component: LabsSection },
-  { id: "about", clientView: "settings.about.v1", Component: AboutSection },
-  { id: "archive", clientView: "settings.archive.v1", Component: ArchiveSettingsLink },
-  { id: "keybindings", clientView: "settings.keybindings.v1", Component: KeybindingsSection },
+  { id: "labs", Component: LabsSection },
+  { id: "about", Component: AboutSection },
+  { id: "archive", Component: ArchiveSettingsLink },
+  { id: "keybindings", Component: KeybindingsSection },
   { id: "providers", Component: ProvidersSection },
-  { id: "tools", clientView: "settings.tools.v1", Component: ToolsConnectorsSection },
-  { id: "threads", clientView: "settings.threads.v1", Component: ThreadsSection },
+  { id: "tools", Component: ToolsConnectorsSection },
+  { id: "threads", Component: ThreadsSection },
   { id: "projects", Component: ProjectsSection },
   { id: "maintenance", Component: MaintenanceSection },
 ] as const);
