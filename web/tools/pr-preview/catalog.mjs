@@ -5,7 +5,7 @@ import { workspaceFrames } from "./workspace.mjs"; import { crewSelectionFrames 
 //   scenario  the mock API's scenario (web/mock/api.ts); "default" when omitted
 //   pre       network behaviour set up before the page opens: { route, delay } holds a request for `delay` ms, { route, status } fails it, { route, json } supplies fixture data
 //   steps     what to do once it has loaded, in order:
-//               { do: "click", role, name, prefix?, exact?, within? }   a button, tab, checkbox ... by its accessible name (`within`: only inside the region of that name)
+//               { do: "click", role, name, prefix?, exact?, within? }   a button, tab, checkbox ... by its accessible name (`within`: only inside the region of that name), or { do: "click", selector, text? } for a disclosure or other element without a button role
 //               { do: "hover", role, name, prefix? }  or  { do: "hover", selector, text? }   rest the pointer there (a CSS selector, and the text it must hold)
 //               { do: "fill", label, value, exact? }          a field by its label (exact when another label contains it)
 //               { do: "select", label, value }            choose a native select option by value
