@@ -257,9 +257,9 @@ export function ThreadView({ id }: { id: string }) {
     }
     return document.querySelector<HTMLElement>("[data-panel-toggle]");
   };
-  // Close the open panel on Escape (docked, overlay or sheet), returning focus to whichever trigger opened it.
+  // Close the open panel on Escape (docked, overlay, sheet or maximized), returning focus to its trigger.
   useEscapeClose(
-    effectivePanelOpen && !maximized,
+    effectivePanelOpen,
     () => setPanelOpen(false),
     panelReturnTarget,
   );

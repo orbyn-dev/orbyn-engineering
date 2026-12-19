@@ -239,6 +239,19 @@ describe("ThreadView session panel trigger", () => {
     expect(useUi.getState().panelMaximized).toBe(false);
   });
 
+  it("closes a maximized panel on Escape and exits maximize", async () => {
+    setViewportWidth(1400);
+    render(<ThreadView id={thread.id} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Session" }));
+    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Maximise panel" }));
+    expect(useUi.getState().panelMaximized).toBe(true);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(useUi.getState().panelOpen).toBe(false));
+    expect(useUi.getState().panelMaximized).toBe(false);
+  });
+
   it("closes a docked right pane of any tab on Escape and returns focus to its trigger", async () => {
     setViewportWidth(1400);
     render(<ThreadView id={thread.id} />);
