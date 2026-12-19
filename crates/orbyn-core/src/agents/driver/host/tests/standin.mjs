@@ -697,9 +697,9 @@ const handlers = {
       }
       return cursorCatalog;
     }
-    if (family === "pi") {
-      if (env.STANDIN_PI_MODELS_FAIL) throw Object.assign(new Error("Pi get_available_models failed: Invalid model inventory"), { name: "PiRpcError", kind: "engine" });
-      return piCatalog;
+    if (family === "pi" || family === "opencode") {
+      if (family === "pi" && env.STANDIN_PI_MODELS_FAIL) throw Object.assign(new Error("Pi get_available_models failed: Invalid model inventory"), { name: "PiRpcError", kind: "engine" });
+      return family === "pi" ? piCatalog : { models: [{ id: "big-pickle", providerID: "opencode", name: "Big Pickle", limit: { context: 200000 } }] };
     }
     throw Object.assign(new Error("unsupported models"), { name: "UnsupportedRequest", kind: "unsupported" });
   },

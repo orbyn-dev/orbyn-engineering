@@ -156,9 +156,10 @@ export function createCursorAuthManager({ loadSdk, env = process.env, now = Date
   const flowKeyOf = (opts = {}) => opts.stateDir ?? validateInstanceId(opts.instanceId) ?? "default";
 
   async function resolveApiKey(opts = {}) {
-    const fromEnv = envApiKey();
+    const callEnv = opts.env ?? env;
+    const fromEnv = nonEmpty(callEnv.CURSOR_API_KEY);
     if (fromEnv) return fromEnv;
-    const authPath = resolveInstanceAuthPath({ ...opts, env, homeDir });
+    const authPath = resolveInstanceAuthPath({ ...opts, env: callEnv, homeDir });
     const sdkModule = await loadSdk().catch(() => undefined);
     const store = makeFileStore(sdkModule, authPath);
     const credentials = await store.load().catch(() => undefined);

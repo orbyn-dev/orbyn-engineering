@@ -75,6 +75,7 @@ const ENDPOINT_ENV_KEYS: &[&str] = &[
     "OPENAI_BASE_URL",
     "OPENAI_API_BASE",
     "OPENCODE_SERVER_URL",
+    "CURSOR_BACKEND_URL",
 ];
 
 /// Returns `true` when an environment variable name would choose the endpoint a provider
