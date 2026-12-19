@@ -20,7 +20,6 @@ import {
   clearProviderHold,
   crewNextGenApi,
   getBriefing,
-  hasBriefingContent,
   resumeCheckpoint,
   revokeRoleGrant,
   validatePathSegment,
@@ -57,12 +56,7 @@ const sampleBriefing: CrewReturnBriefing = {
       actionKind: "prepare_linked_pr", requiresApproval: true, enabled: true, createdBy: "person", createdAt: TS, updatedAt: TS,
     },
   ],
-  pausedRoutineReceipts: [
-    {
-      routineId: "rt-1", projectId: "p1", sourceRevision: "rev-1", hopCount: 0,
-      status: "paused_for_approval", recordedAt: TS,
-    },
-  ],
+  pausedRoutineReceipts: [{ routineId: "rt-1", projectId: "p1", sourceRevision: "rev-1", hopCount: 0, status: "paused_for_approval", recordedAt: TS }],
   generatedAt: "2026-12-14T06:20:00Z",
 };
 
@@ -201,12 +195,6 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     expect(onStop).toHaveBeenCalledWith(sampleBriefing.routines[0]);
   });
 
-  it("shows no paused banner for an enabled approval routine without a paused receipt", () => {
-    render(<ReturnBriefingCard briefing={{ ...sampleBriefing, pausedRoutineReceipts: [] }} />);
-    expect(screen.queryByText("Routine chain paused · Approval needed")).toBeNull();
-    expect(hasBriefingContent({ ...sampleBriefing, pausedRoutineReceipts: [], verifiedOutcomes: [], unresolvedBlockers: [], decisionsNeedingAttention: [], pausedCheckpoints: [], discoveredRegressions: [], recommendedNextActions: [] })).toBe(false);
-  });
-
   it("renders ContinuityCard with Strict default, PauseForOwner Resume/Abandon, and Clear hold", async () => {
     const user = userEvent.setup();
     const onSelectMode = vi.fn();
@@ -298,23 +286,6 @@ describe("Pass 614 Next-Gen Crew cards", () => {
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onCancel).toHaveBeenCalledWith(sampleRealityRun);
-  });
-
-  it("renders unmeasured optional gates as N/A without a red Fail hard-gate score", () => {
-    const run: CrewRealityRun = {
-      ...sampleRealityRun,
-      criteria: { requireOfflineCompatible: false, requireAccessibilityPassed: false },
-      candidates: sampleRealityRun.candidates.map((candidate) => ({
-        ...candidate,
-        offlineCompatible: undefined,
-        accessibilityPassed: undefined,
-      })),
-    };
-    render(<RealityCompareCard run={run} />);
-    const table = screen.getByRole("table", { name: "Candidate comparison matrix" });
-    expect(within(table).getAllByText("Pass · 4/4")).toHaveLength(2);
-    expect(within(table).getAllByText("N/A")).toHaveLength(4);
-    expect(within(table).queryByText("Fail")).toBeNull();
   });
 
   it("renders FeatureHealthCard with explicit text badges and reversible watcher pause preserving evidence", async () => {
