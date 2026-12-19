@@ -28,7 +28,6 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::source_control::scm::watch_kernel::register_kernel(builder)?;
         crate::source_control::scm::step_watch_kernel::register_kernel(builder)?;
         crate::plugins::voice::kernel::register_kernel(builder)?;
-        crate::browser::preview::kernel::register_kernel(builder)?;
         crate::issues::kernel::register_kernel(builder)?;
         Ok(())
     })
@@ -39,7 +38,6 @@ pub(super) fn build_integrations(kernel_integrations: &[String]) -> IntegrationR
         IntegrationRegistry::new(KernelIntegrationSelector::from_keys(kernel_integrations));
     for descriptor in [
         crate::plugins::voice::kernel::INTEGRATION,
-        crate::browser::preview::kernel::INTEGRATION,
         crate::governance::computer::kernel::POLICY_EVAL_INTEGRATION,
         crate::issues::kernel::INTEGRATION,
     ] {
