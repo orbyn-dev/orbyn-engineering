@@ -116,6 +116,21 @@ describe("ReviewConsent", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Waiting for another engine.");
   });
 
+  it("reports a once answer that did not start as needing the person, not waiting for another engine", async () => {
+    const user = userEvent.setup();
+    const consent = makeConsent();
+    vi.spyOn(flowApi, "consent").mockResolvedValue(makeAnswer(consent, { state: "needs_person", started: false }));
+    const onChanged = vi.fn();
+    render(<ul><ReviewConsent consent={consent} onChanged={onChanged} /></ul>);
+
+    await user.click(screen.getByRole("button", { name: "Allow once" }));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Allowed once, but the review could not start. It needs you.");
+    expect(screen.queryByText("Waiting for another engine.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Wait" })).toBeDisabled();
+  });
+
   it("surfaces server refusal cleanly without fabricating success or calling onChanged", async () => {
     const user = userEvent.setup();
     const consent = makeConsent();
@@ -224,5 +239,29 @@ describe("CrewTaskDetailDrawer review consent", () => {
     expect(onReload).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(taskSpy).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(within(dialog).queryByRole("region", { name: "Review consent" })).toBeNull());
+  });
+
+  it("keeps focus in the drawer when an answered consent card unmounts", async () => {
+    const user = userEvent.setup();
+    const waitingDetail = makeDrawerDetail();
+    const allowedDetail = makeDrawerDetail({
+      review_consents: [{ ...waitingDetail.review_consents![0]!, state: "allowed", can_answer: false }],
+    });
+    let currentDetail = waitingDetail;
+    vi.spyOn(flowApi, "task").mockImplementation(async () => currentDetail);
+    vi.spyOn(flowApi, "consent").mockImplementation(async () => {
+      currentDetail = allowedDetail;
+      return makeAnswer(waitingDetail.review_consents![0]!, { task: "review-task-1" });
+    });
+
+    render(<CrewTaskDetailDrawer taskId="task-consent-drawer" projectId="p-app" onClose={() => undefined} />);
+    const dialog = await screen.findByRole("dialog", { name: "Harden auth redirect" });
+    const consentRegion = await within(dialog).findByRole("region", { name: "Review consent" });
+    const allowOnce = within(consentRegion).getByRole("button", { name: "Allow once" });
+    allowOnce.focus();
+    await user.click(allowOnce);
+    await waitFor(() => expect(within(dialog).queryByRole("region", { name: "Review consent" })).toBeNull());
+    expect(within(dialog).getByRole("button", { name: "Close" })).toHaveFocus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
   });
 });

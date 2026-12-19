@@ -27,6 +27,12 @@ function errorMessageOf(error: unknown): string {
   return "Couldn’t send your choice. Try again.";
 }
 
+function doneStatus(choice: CrewReviewConsentChoice, started: boolean): string {
+  if (choice === "wait") return "Waiting for another engine.";
+  if (!started) return "Allowed once, but the review could not start. It needs you.";
+  return "Allowed once. Starting review.";
+}
+
 /** Pending same-engine review consent prompt (`state === "waiting"`). */
 export function ReviewConsent({ consent, onChanged }: { consent: FlowReviewConsent; onChanged(): void }): JSX.Element | null {
   const key = consentKey(consent);
@@ -103,7 +109,7 @@ export function ReviewConsent({ consent, onChanged }: { consent: FlowReviewConse
       ) : null}
       {current?.phase === "done" ? (
         <p className="fv-consent-status" role="status">
-          {current.started ? "Allowed once. Starting review." : "Waiting for another engine."}
+          {doneStatus(current.choice, current.started)}
         </p>
       ) : null}
       <div className="fv-consent-actions">
