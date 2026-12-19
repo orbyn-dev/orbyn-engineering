@@ -79,7 +79,14 @@ for (const width of [390, 1360]) {
     const link = page.getByRole("link", { name: "Open pull request links here · Diffs & pull requests" });
     await expect(link).toContainText("Chat & Code › Diffs & pull requests");
     await expect(link).toHaveAttribute("href", "#/settings/diffs/open-pull-request-links-here?project=mock%3Ap-app&checkout=p-app");
-    await expect(link).toBeInViewport();
+    await expect(link).toBeInViewport({ ratio: 1 });
+    // The search menu opens over the page beside the sidebar; the clipped sidebar must not cut it off.
+    const menu = page.getByLabel("Search results");
+    await expect(menu).toBeVisible();
+    const menuBox = await menu.boundingBox();
+    expect(menuBox).not.toBeNull();
+    expect(menuBox!.x).toBeGreaterThanOrEqual(0);
+    expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(width);
     await search.press("Enter");
     await expect(row).toBeFocused();
     await expect(row).toHaveAttribute("data-anchored", "true");

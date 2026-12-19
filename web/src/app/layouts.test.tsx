@@ -108,7 +108,7 @@ describe("layouts by window width", () => {
     expect(useUi.getState().panelOpen).toBe(false);
   });
 
-  it("layout-medium-settings: keeps the conversation rail out of Settings", async () => {
+  it("layout-medium-settings: keeps the conversation rail out of Settings and hides its own sidebar with the shared shortcut", async () => {
     setViewportWidth(960);
     window.location.hash = "#/settings/general";
     withSidebarShortcut();
@@ -117,11 +117,16 @@ describe("layouts by window width", () => {
     await screen.findByRole("region", { name: "Settings" }, { timeout: 8000 });
     expect(sidebar()).not.toBeInTheDocument();
     const shell = container.querySelector(".shell");
-    expect(shell).toHaveAttribute("data-nav", "hidden");
-    expect(screen.queryByRole("button", { name: "Show sidebar" })).toBeNull();
+    const page = container.querySelector(".settings-page");
+    expect(shell).toHaveAttribute("data-nav", "shown");
+    expect(screen.getByRole("button", { name: "Hide sidebar" })).toBeVisible();
     await user.keyboard("{Control>}b{/Control}");
+    await waitFor(() => expect(useUi.getState().sidebarCollapsed).toBe(true));
     expect(sidebar()).not.toBeInTheDocument();
     expect(shell).not.toHaveAttribute("data-drawer");
+    expect(shell).toHaveAttribute("data-nav", "hidden");
+    expect(page).toHaveAttribute("data-sidebar-collapsed", "true");
+    expect(screen.getByRole("button", { name: "Show sidebar" })).toBeVisible();
   });
 
   it("layout-small, layout-small-sidebar: folds the sidebar into a drawer from 600 to 899 px, opened from the title bar over a scrim", async () => {

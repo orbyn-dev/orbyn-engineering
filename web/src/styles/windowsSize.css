@@ -1,6 +1,6 @@
 /* Larger text and targets in the Windows app: the sidebar, page headings and the Issues list. Other pages keep their
    sizes. The phone layout keeps its own touch sizes. */
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) :is(.sidebar, .iss-toolbar, .iss-table) {
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) :is(.sidebar, .settings-side, .iss-toolbar, .iss-table) {
   --text-nav: 14.5px;
   --text-body: 14.5px;
   --text-small: 14px;
@@ -28,7 +28,15 @@
   height: 36px;
   gap: 10px;
 }
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .settings-side .settings-nav a {
+  height: 36px;
+  gap: 10px;
+}
 :root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar :is(.nav-row, .search-trigger) > svg {
+  width: 18px;
+  height: 18px;
+}
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .settings-side .settings-nav a > svg {
   width: 18px;
   height: 18px;
 }

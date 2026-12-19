@@ -82,7 +82,7 @@ test("selected project names update the group or checkout without changing paths
     await expect(settings.getByRole("button", { name: "Add action", exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath("selected-project-detail.png") });
     // Returning to the workspace exposes the renamed folder and the separate untrusted checkout.
-    await settings.getByRole("button", { name: "Back", exact: true }).click();
+    await settings.getByRole("button", { name: "Return to workspace", exact: true }).click();
     const nav = page.getByRole("navigation", { name: "Workspace", exact: true });
     await expect(nav.getByRole("link", { name: "New chat in Shared detail name", exact: true })).toBeVisible();
     const review = nav.getByRole("link", { name: "Review trust for Shared detail name", exact: true });
