@@ -9,10 +9,33 @@ import { useConnection } from "../../../product/state/connection";
 import { Button, IconButton } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { counterexamplesApi } from "./api";
-import { fixtureName } from "./comparisonText";
+import { comparisonPill, fixtureName } from "./comparisonText";
 import "./counterexamples.css";
 
 const POLL_MS = 900;
+
+interface CandidateForm {
+  label: string;
+  revision: string;
+  paths: string;
+  behaviors: string;
+}
+
+interface CompareForm {
+  scenarioId: string;
+  a: CandidateForm;
+  b: CandidateForm;
+}
+
+const emptyCandidate = (): CandidateForm => ({ label: "", revision: "", paths: "", behaviors: "" });
+const emptyCompare = (): CompareForm => ({ scenarioId: "", a: emptyCandidate(), b: emptyCandidate() });
+
+function splitList(text: string): string[] {
+  return text
+    .split(/[,\n]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
 
 function scopeFor(status: string): string {
   if (status === "verified") return "is-ok";
@@ -71,14 +94,16 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
   const [tick, setTick] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [compare, setCompare] = useState<CompareForm>(emptyCompare);
   const read = useAsync(`counterexamples:${projectId}:${tick}`, (signal) => api.list(signal), { keep: true });
   const project = read.data ?? null;
   const liveRun = project?.runs.find((run) => run.status === "running" || run.status === "proposed") ?? null;
+  const liveComparison = project?.comparisons.find((view) => view.comparison.state === "running") ?? null;
   useEffect(() => {
-    if (!liveRun) return;
+    if (!liveRun && !liveComparison) return;
     const timer = setTimeout(() => setTick((value) => value + 1), POLL_MS);
     return () => clearTimeout(timer);
-  }, [liveRun, tick]);
+  }, [liveRun, liveComparison, tick]);
   const scenarios = useMemo(() => {
     const latest = new Map<string, CounterexampleScenario>();
     for (const scenario of project?.scenarios ?? []) {
@@ -88,6 +113,22 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
     return [...latest.values()].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
   }, [project?.scenarios]);
   const titleOf = (id: string) => project?.scenarios.find((scenario) => scenario.id === id)?.title ?? id;
+  const activeScenarios = scenarios.filter((scenario) => scenario.status === "active");
+  const selectedScenarioId = compare.scenarioId || activeScenarios[0]?.id || "";
+
+  const acceptScenario = async (scenario: CounterexampleScenario) => {
+    if (busy) return;
+    setBusy(`accept:${scenario.id}`);
+    setError(null);
+    try {
+      await api.acceptScenario(scenario.id, { digest: scenario.digest });
+      setTick((value) => value + 1);
+    } catch (failure) {
+      setError(failure instanceof ApiFailure ? failure.message : "Couldn’t accept the scenario.");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const runScenario = async (scenario: CounterexampleScenario) => {
     if (busy) return;
@@ -98,6 +139,64 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
       setTick((value) => value + 1);
     } catch (failure) {
       setError(failure instanceof ApiFailure ? failure.message : "Couldn’t start the run.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const cancelComparison = async (id: string) => {
+    if (busy) return;
+    setBusy(`comparison:${id}`);
+    setError(null);
+    try {
+      await api.cancelComparison(id);
+      setTick((value) => value + 1);
+    } catch (failure) {
+      setError(failure instanceof ApiFailure ? failure.message : "Couldn’t stop the comparison.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const startComparison = async () => {
+    if (busy) return;
+    const scenario = activeScenarios.find((one) => one.id === selectedScenarioId);
+    if (!scenario) {
+      setError("Choose an active scenario to compare.");
+      return;
+    }
+    if (!compare.a.label.trim() || !compare.b.label.trim() || !compare.a.revision.trim() || !compare.b.revision.trim()) {
+      setError("Each candidate needs a label and a frozen revision.");
+      return;
+    }
+    setBusy("compare");
+    setError(null);
+    try {
+      await api.compareStart({
+        scenarioId: scenario.id,
+        digest: scenario.digest,
+        candidates: [
+          {
+            id: "candidate-a",
+            label: compare.a.label.trim(),
+            paths: splitList(compare.a.paths),
+            behaviors: splitList(compare.a.behaviors),
+            revision: compare.a.revision.trim(),
+          },
+          {
+            id: "candidate-b",
+            label: compare.b.label.trim(),
+            paths: splitList(compare.b.paths),
+            behaviors: splitList(compare.b.behaviors),
+            revision: compare.b.revision.trim(),
+          },
+        ],
+        threadId,
+      });
+      setCompare(emptyCompare());
+      setTick((value) => value + 1);
+    } catch (failure) {
+      setError(failure instanceof ApiFailure ? failure.message : "Couldn’t start the comparison.");
     } finally {
       setBusy(null);
     }
@@ -166,19 +265,159 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                     </div>
                     <div className="ce-row-actions">
                       <span className={`ce-pill ${scenarioRole(scenario.status)}`}>{scenarioLabel(scenario.status)}</span>
+                      {scenario.status === "draft" ? (
+                        <Button
+                          small
+                          tone="secondary"
+                          disabled={busy !== null}
+                          onClick={() => void acceptScenario(scenario)}
+                        >
+                          {busy === `accept:${scenario.id}` ? "Accepting…" : "Accept"}
+                        </Button>
+                      ) : null}
                       <Button
                         small
                         tone="secondary"
-                        title={scenario.status === "draft" ? "A person accepts a draft before it can run." : undefined}
-                        disabled={!project.runner.available || scenario.status !== "active" || !!liveRun || busy !== null}
+                        title={
+                          scenario.status === "draft"
+                            ? "A person accepts a draft before it can run."
+                            : liveComparison && !liveRun
+                              ? "Finish or cancel the running comparison before starting a run."
+                              : undefined
+                        }
+                        disabled={
+                          !project.runner.available ||
+                          scenario.status !== "active" ||
+                          !!liveRun ||
+                          !!liveComparison ||
+                          busy !== null
+                        }
                         onClick={() => void runScenario(scenario)}
                       >
-                        {busy === scenario.id ? "Starting…" : liveRun ? "Running" : "Run"}
+                        {busy === scenario.id ? "Starting…" : liveRun?.scenarioId === scenario.id ? "Running" : "Run"}
                       </Button>
                     </div>
                   </li>
                 ))}
               </ul>
+            )}
+          </section>
+          <section className="ce-section" aria-label="Comparisons">
+            <h3>Comparisons</h3>
+            {project.comparisons.length === 0 ? (
+              <p className="ce-note">
+                No comparisons yet. A comparison replays one schedule against the shared base, A, B and A + B; only choosing a fix records a rule.
+              </p>
+            ) : (
+              <ul className="ce-list">
+                {project.comparisons.map((view) => {
+                  const comparison = view.comparison;
+                  const pill = comparisonPill(view);
+                  const detail =
+                    comparison.error ??
+                    comparison.classificationReason ??
+                    (comparison.answer
+                      ? `Answered: ${comparison.answer.choice}`
+                      : `v${comparison.scenarioVersion} · ${comparison.versions.length} versions recorded`);
+                  return (
+                    <li key={comparison.id} className="ce-row">
+                      <div>
+                        <b>{comparison.title}</b>
+                        <small>{detail}</small>
+                      </div>
+                      <div className="ce-row-actions">
+                        <span className={`ce-pill ${pill.tone}`}>{pill.label}</span>
+                        {comparison.state === "running" ? (
+                          <Button
+                            small
+                            tone="quiet"
+                            onClick={() => void cancelComparison(comparison.id)}
+                            disabled={busy === `comparison:${comparison.id}`}
+                          >
+                            {busy === `comparison:${comparison.id}` ? "Stopping…" : "Stop"}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {activeScenarios.length === 0 ? (
+              <p className="ce-note">Accept or create an active scenario before starting a comparison.</p>
+            ) : !project.runner.available || !project.runner.capabilities?.supportsVariants ? (
+              <p className="ce-note">
+                {project.runner.available
+                  ? "The configured runner cannot build the shared base, A, B and A + B variants, so comparisons are unavailable."
+                  : "Comparisons need an available variant-capable runner."}
+              </p>
+            ) : (
+              <form
+                className="ce-form"
+                aria-label="Start a comparison"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void startComparison();
+                }}
+              >
+                <label>
+                  Scenario
+                  <select
+                    value={selectedScenarioId}
+                    onChange={(event) => setCompare((current) => ({ ...current, scenarioId: event.target.value }))}
+                  >
+                    {activeScenarios.map((one) => (
+                      <option key={one.id} value={one.id}>{`v${one.version} · ${one.title}`}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="ce-form-row">
+                  {(["a", "b"] as const).map((side) => {
+                    const candidate = compare[side];
+                    const update = (field: keyof CandidateForm, value: string) =>
+                      setCompare((current) => ({ ...current, [side]: { ...current[side], [field]: value } }));
+                    return (
+                      <fieldset key={side}>
+                        <legend>{side === "a" ? "Candidate A" : "Candidate B"}</legend>
+                        <label>
+                          Label
+                          <input value={candidate.label} onChange={(event) => update("label", event.target.value)} required />
+                        </label>
+                        <label>
+                          Frozen revision
+                          <input
+                            value={candidate.revision}
+                            onChange={(event) => update("revision", event.target.value)}
+                            placeholder="commit or ref"
+                            required
+                          />
+                        </label>
+                        <label>
+                          Repository paths
+                          <input
+                            value={candidate.paths}
+                            onChange={(event) => update("paths", event.target.value)}
+                            placeholder="comma separated"
+                          />
+                        </label>
+                        <label>
+                          Behavior scopes
+                          <input
+                            value={candidate.behaviors}
+                            onChange={(event) => update("behaviors", event.target.value)}
+                            placeholder="reviews.identity"
+                          />
+                        </label>
+                      </fieldset>
+                    );
+                  })}
+                </div>
+                <div>
+                  <Button small tone="secondary" type="submit" disabled={busy !== null || !!liveRun || !!liveComparison}>
+                    {busy === "compare" ? "Starting…" : "Start comparison"}
+                  </Button>
+                </div>
+              </form>
             )}
           </section>
           <section className="ce-section" aria-label="Findings">

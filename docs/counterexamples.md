@@ -414,7 +414,7 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   `cx-error`, `cx-cancelled`, `cx-stale`, `cx-inconclusive`, `cx-narrow`, `cx-narrow-pair`,
   `cx-keyboard`, `cx-motion`). Implemented: the inline finding, the recorded replay with a text
   equivalent and keyboard-accessible frame stepping, the test/evidence panel, dismissal, the
-  composer dialog's scenario/run/finding states, and the paired comparison card (`cx-pair`,
+  composer dialog's scenario/comparison/run/finding states, and the paired comparison card (`cx-pair`,
   `cx-decided`, `cx-outcomes`: synchronized two-fix replay, text explanation, choose fix 1 or
   fix 2, accept both, decide later, dismiss, and stale eligibility).
 - **Real four-version runner (frontend demo).** The repository browser runner serves four real
@@ -448,8 +448,7 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
 - Counterexamples never authorizes a merge, never expands permissions, never executes scenario or
   repository prose and never promotes an inferred preference into binding policy.
 - An unavailable runner reports blocked; it is never replaced by a local build or a simulated pass.
-- **Not wired yet.** Starting a comparison from the conversation (start is a Person route);
-  post-decision re-evaluation of the losing fix; a tool that dispatches the independent verifier
+- **Not wired yet.** Post-decision re-evaluation of the losing fix; a tool that dispatches the independent verifier
   bot, runs the unseen variation, or records its verdict (the Person `verify` route is the only
   verdict path); an Inbox needs-you row for a channel-delegated repair task (it is not a Crew task
   row, so its escalation is the escalated finding card plus the Chief thread note); automatic owner
@@ -460,14 +459,9 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   clean variant worktrees rather than Reality-managed workspace leases, and the real four-tree
   spec is opt-in. Backend-changing variant candidates with distinct service binaries, making the
   real four-tree spec part of default CI, and the remaining items in issue #3502 are follow-ups. A standalone decision route from a finding does not exist: a rule is saved only by
-  choosing a fix in an accepted comparison, and accept-both records no rule. Finding creation, run
-  settlement and the four thread-event writes are separate transactions (a crash between them can
-  leave a failed run without its card); scenario-run, finding and comparison lists are bounded
-  with no cleanup route yet. The composer lists scenarios, runs and findings but not comparisons;
-  a comparison without a bound thread is not visible in the UI (the project view returns
-  comparisons). The comparison answer transaction rechecks the scenario version, digest and
-  status and the checkout revision before committing, but the checkout revision itself is still
-  read from git outside the transaction; a commit landing between that read and the answer write
-  is not detected. The calibration fixture remains selectable through the Person scenario route
-  for demos and tests; it cannot be compared across variants and is labelled as test scaffolding
-  here and in the runner capability list.
+  choosing a fix in an accepted comparison, and accept-both records no rule. The composer lists
+  scenarios, comparisons, runs and findings and lets a person accept a draft and start or cancel
+  a comparison; a comparison without a bound thread is shown in the composer list but not as a
+  thread card. The calibration fixture remains selectable through the Person scenario route for
+  demos and tests; it cannot be drafted by the Chief, dispatched or compared across variants and
+  is labelled as test scaffolding here and in the runner capability list.
