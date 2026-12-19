@@ -1,14 +1,14 @@
 import { SyncFooter, useAccountAvailable, useSignedInAccount } from "../../account";
 import { useLayoutWidth } from "../../../lib/useLayout";
-import { Activity, Archive, ArrowLeft, BriefcaseBusiness, CircleUserRound, Plus, Search, Settings, SquarePen } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { Activity, Archive, ArrowLeft, BriefcaseBusiness, CircleUserRound, Plus, Search, Settings } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { routeHref, type Route } from "../../../product/state/route";
 import { SidebarRail } from "../../../product/shell/SidebarRail";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { DisclosureRow, NativeButton } from "../../../ui/native";
 import { UpdatePill } from "../app-chrome/Updates";
-import { CrewNavRow } from "../../crew";
+import { BotFace, CrewNavRow, DEFAULT_BOT_FACE_STYLE } from "../../crew";
 import { SidebarWorkLinks } from "./contributions/sidebarWorkContributions";
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
 import "./sidebarRedesign.css";
@@ -36,18 +36,19 @@ export function SidebarTopBar({ route, onQuickJump }: { route: Route; onQuickJum
   const projectId = route.name === "project" || route.name === "new"
     ? route.projectId : focused ?? (filter.length === 1 ? filter[0] ?? null : null);
   return (
-    <div className="sidebar-actions">
-      <a className="nav-row" href={routeHref({ name: "new", projectId })}
-        title={isMac ? "New chat (⌘N)" : "New chat (Ctrl+N)"}
-        aria-current={route.name === "new" || route.name === "home" ? "page" : undefined}>
-        <SquarePen size={16} aria-hidden />
-        <span className="nav-row-label">New chat</span>
-      </a>
-      <button type="button" className="nav-row" onClick={onQuickJump} title={isMac ? "Search chats (⌘K)" : "Search chats (Ctrl+K)"} aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}>
+    <div className="sidebar-actions sidebar-top">
+      <button type="button" className="nav-row sidebar-search-trigger" onClick={onQuickJump}
+        aria-label="Search chats" title={isMac ? "Search chats (⌘K)" : "Search chats (Ctrl+K)"} aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}>
         <Search size={16} aria-hidden />
-        <span className="nav-row-label">Search chats</span>
+        <span className="nav-row-label">Search</span>
         <kbd aria-hidden>{isMac ? "⌘K" : "Ctrl K"}</kbd>
       </button>
+      <a className="nav-row sidebar-new-chat" href={routeHref({ name: "new", projectId })}
+        title={isMac ? "New chat (⌘N)" : "New chat (Ctrl+N)"}
+        aria-label="New chat"
+        aria-current={route.name === "new" || route.name === "home" ? "page" : undefined}>
+        <Plus size={16} aria-hidden />
+      </a>
     </div>
   );
 }
@@ -93,9 +94,41 @@ export function SidebarNav({ route, returnTo }: { route: Route; returnTo?: Route
 /** Keep the expanded tree mounted and inert so its scroll and filters survive. */
 export function SlimSidebar({ route }: { route: Route }) {
   const setPalette = useUi((state) => state.setPalette);
+  const threads = useWorkspace((state) => state.threads);
+  // The collapsed rail keeps the calm, expressive bot identities of the recent chats.
+  const recent = useMemo(
+    () => Object.values(threads)
+      .filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "subagent")
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+      .slice(0, 4),
+    [threads],
+  );
+  const activeId = route.name === "thread" ? route.id : null;
   return (
     <nav className="sidebar-slim" aria-label="Chat shortcuts">
       <SidebarTopBar route={route} onQuickJump={() => setPalette("root")} />
+      <span className="sidebar-rail-sep" aria-hidden />
+      <div className="sidebar-rail-bots">
+        {recent.map((thread) => (
+          <a
+            key={thread.id}
+            className="sidebar-rail-face"
+            href={routeHref({ name: "thread", id: thread.id })}
+            aria-label={thread.title}
+            title={thread.title}
+            aria-current={thread.id === activeId ? "page" : undefined}
+          >
+            <BotFace
+              role="chief_of_staff"
+              faceStyle={DEFAULT_BOT_FACE_STYLE}
+              size={28}
+              halo={false}
+              state={thread.active_run ? "working" : "idle"}
+            />
+          </a>
+        ))}
+      </div>
+      <span className="grow" />
       <CrewNavRow route={route} compact />
       <NavRow label="Settings" icon={<Settings size={16} aria-hidden />} route={{ name: "settings", section: null }} current={route.name === "settings"} />
     </nav>

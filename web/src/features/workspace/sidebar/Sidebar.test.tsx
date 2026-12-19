@@ -367,3 +367,21 @@ it("reuses project headers on an Inbox round trip while updating selection and p
     renders.mockRestore();
   }
 });
+it("keeps the calm top row in the collapsed avatar rail with recent thread faces and no badge chrome", () => {
+  useWorkspace.setState({
+    projects: { data: [project("p1", "Atlas")], error: null, loading: false },
+    threadIds: { p1: { data: ["t1", "t2"], error: null, loading: false } },
+    threads: {
+      t1: thread("t1", "Remember notifications", "p1"),
+      t2: thread("t2", "Fix login", "p1"),
+    },
+  });
+  render(<Sidebar route={{ name: "thread", id: "t1" }} inert />);
+  const rail = screen.getByRole("navigation", { name: "Chat shortcuts" });
+  expect(within(rail).getByRole("button", { name: "Search chats" })).toBeVisible();
+  expect(within(rail).getByRole("link", { name: "New chat" })).toHaveAttribute("href", "#/new/p1");
+  expect(within(rail).getByRole("link", { name: "Remember notifications" })).toHaveAttribute("aria-current", "page");
+  expect(within(rail).getByRole("link", { name: "Fix login" })).toBeVisible();
+  expect(within(rail).getByRole("link", { name: "Settings" })).toBeVisible();
+  expect(within(rail).queryByText(/done|active|pending/i)).toBeNull();
+});

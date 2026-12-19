@@ -30,13 +30,50 @@
 }
 .sidebar-actions, .sidebar .sidebar-nav { gap: 2px; }
 .sidebar .sidebar-actions { display: flex; flex-direction: column; margin-bottom: 2px; }
+.sidebar .sidebar-actions.sidebar-top {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.sidebar .sidebar-top .sidebar-search-trigger {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  min-height: 32px;
+  padding-inline: 10px;
+  background: var(--color-raised);
+  color: var(--color-muted);
+  text-align: start;
+}
+.sidebar .sidebar-top .sidebar-search-trigger:hover {
+  background: var(--color-hover);
+  color: var(--color-textSoft);
+}
+.sidebar .sidebar-top .sidebar-search-trigger kbd {
+  margin-inline-start: auto;
+  color: var(--color-muted);
+}
+.sidebar .sidebar-top .sidebar-new-chat {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  justify-content: center;
+  background: var(--color-raised);
+}
+.sidebar .sidebar-top .sidebar-new-chat:hover {
+  background: var(--color-hover);
+}
 .sidebar-nav {
   max-height: 39dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 .sidebar-nav > * { flex-shrink: 0; }
-.sidebar-foot-row { display: flex; flex-direction: column; gap: 1px; }
+.sidebar-foot-row { display: flex; flex-direction: row; align-items: center; gap: 2px; }
+.sidebar-foot-row .nav-row:last-child { margin-inline-start: auto; }
 .sidebar-nav > .nav-row + .sidebar-ws-disclosure { margin-block-start: 6px; }
 .sidebar-foot button.nav-row {
   appearance: none;
@@ -277,6 +314,33 @@ li[data-thread-item] { position: relative; }
   background: var(--color-rowHover);
 }
 .sidebar-slim > .nav-row:last-child { margin-top: auto; }
+.sidebar-slim .sidebar-rail-sep {
+  width: 24px;
+  height: 1px;
+  margin: 2px 0;
+  background: var(--color-border);
+  flex: none;
+}
+.sidebar-slim .sidebar-rail-bots {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.sidebar-slim .sidebar-rail-face {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-9);
+  text-decoration: none;
+  color: inherit;
+}
+.sidebar-slim .sidebar-rail-face:hover,
+.sidebar-slim .sidebar-rail-face[aria-current="page"] {
+  background: var(--color-selected);
+}
+.sidebar-slim > .grow { flex: 1; }
 .sidebar-slim :is(.nav-row-label, kbd) {
   position: absolute;
   width: 1px;
