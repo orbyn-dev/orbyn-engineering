@@ -14,6 +14,7 @@ fn claude_options_carry_model_effort_mode_mcp_and_context() {
     assert_eq!(sdk["model"], "sonnet");
     assert_eq!(sdk["effort"], "high");
     assert_eq!(sdk["permissionMode"], "default");
+    assert_eq!(sdk["systemPrompt"]["snapshot"], false);
     assert_eq!(
         sdk["mcpServers"]["orbyn_engineering"],
         json!({"type":"http","url":"http://127.0.0.1:1/mcp/x"})
@@ -48,9 +49,11 @@ fn absent_choices_are_left_out_and_extra_folders_are_the_library() {
     spec.context = "  ".into();
     let options = claude(&spec, None);
     let sdk = options["sdk"].as_object().unwrap();
-    for key in ["model", "effort", "mcpServers", "systemPrompt"] {
+    for key in ["model", "effort", "mcpServers"] {
         assert!(!sdk.contains_key(key), "{key} should be absent");
     }
+    assert_eq!(sdk["systemPrompt"]["snapshot"], false);
+    assert!(sdk["systemPrompt"].get("append").is_none());
     assert_eq!(sdk["additionalDirectories"], json!(["/workspace"]));
     assert!(options.get("claudePath").is_none());
 }

@@ -13,10 +13,12 @@ use super::super::events::StreamMapper;
 use super::super::protocol::{End, read_frames};
 use super::*;
 use crate::agents::driver::RunControl;
+use crate::agents::driver::SteerMessage;
 
 struct Harness {
     frame_tx: mpsc::UnboundedSender<Option<Value>>,
     control_tx: mpsc::UnboundedSender<RunControl>,
+    steer_tx: mpsc::UnboundedSender<SteerMessage>,
     event_rx: mpsc::Receiver<EngineEvent>,
     reader: tokio::io::BufReader<tokio::io::DuplexStream>,
     live_tasks: Arc<Mutex<HashSet<String>>>,
@@ -27,7 +29,7 @@ struct Harness {
 fn spawn_harness(drop_reader: bool) -> Harness {
     let (frame_tx, frame_rx) = mpsc::unbounded_channel::<Option<Value>>();
     let (events, event_rx) = mpsc::channel(64);
-    let (_steer_tx, mut steering) = mpsc::unbounded_channel();
+    let (steer_tx, mut steering) = mpsc::unbounded_channel();
     let (control_tx, mut controls) = mpsc::unbounded_channel();
     let live_tasks = Arc::new(Mutex::new(HashSet::new()));
     let cancel = CancellationToken::new();
@@ -65,6 +67,7 @@ fn spawn_harness(drop_reader: bool) -> Harness {
     Harness {
         frame_tx,
         control_tx,
+        steer_tx,
         event_rx,
         reader,
         live_tasks,
@@ -89,9 +92,7 @@ async fn cancel_sends_interrupt_flushes_result_and_times_out_when_hung() {
         (sent["type"].as_str(), sent["request"]["subtype"].as_str()),
         (Some("control_request"), Some("interrupt"))
     );
-    h.frame_tx
-        .send(Some(json!({ "type": "result", "subtype": "success", "is_error": false, "usage": { "input_tokens": 12, "output_tokens": 5 } })))
-        .unwrap();
+    h.frame_tx.send(Some(json!({ "type": "result", "subtype": "success", "is_error": false, "usage": { "input_tokens": 12, "output_tokens": 5 } }))).unwrap();
     let (end, elapsed) = h.handle.await.unwrap();
     assert_eq!(end, End::Cancelled);
     assert!(elapsed < INTERRUPT_GRACE, "{elapsed:?}");
@@ -147,13 +148,103 @@ async fn stop_task_control_writes_stop_task_without_workflow_stop_failed() {
         (Some("stop_task"), Some("bg-1"))
     );
     let req_id = sent["request_id"].as_str().unwrap().to_owned();
-    h.frame_tx
-        .send(Some(json!({ "type": "control_response", "response": { "subtype": "error", "request_id": req_id, "error": "gone" } })))
-        .unwrap();
-    h.frame_tx
-        .send(Some(json!({ "type": "system", "subtype": "task_notification", "task_id": "bg-1", "status": "stopped" })))
-        .unwrap();
+    h.frame_tx.send(Some(json!({ "type": "control_response", "response": { "subtype": "error", "request_id": req_id, "error": "gone" } }))).unwrap();
+    h.frame_tx.send(Some(json!({ "type": "system", "subtype": "task_notification", "task_id": "bg-1", "status": "stopped" }))).unwrap();
     h.frame_tx.send(Some(done())).unwrap();
     assert_eq!(h.handle.await.unwrap().0, End::Finished);
     assert!(!std::iter::from_fn(|| h.event_rx.try_recv().ok()).any(|ev| matches!(ev, EngineEvent::Agui(AgUiEvent::Custom { ref name, .. }) if name == "workflow.stop_failed")));
+}
+
+#[tokio::test]
+async fn mcp_elicitation_control_request_is_declined_explicitly() {
+    let mut h = spawn_harness(false);
+    h.frame_tx
+        .send(Some(json!({
+            "type": "control_request",
+            "request_id": "req-1",
+            "request": {
+                "subtype": "elicitation",
+                "mcp_server_name": "demo",
+                "message": "Allow?",
+                "mode": "form",
+                "requested_schema": { "type": "object", "properties": {} },
+            },
+        })))
+        .unwrap();
+    let sent = read_json_line(&mut h.reader).await;
+    assert_eq!(sent["type"], "control_response");
+    assert_eq!(sent["response"]["request_id"], "req-1");
+    assert_eq!(sent["response"]["response"]["action"], "decline");
+    h.frame_tx.send(Some(done())).unwrap();
+    assert_eq!(h.handle.await.unwrap().0, End::Finished);
+}
+
+#[test]
+fn prompt_echo_records_the_prompt_uuid_as_the_run_turn() {
+    let mut mapper = StreamMapper::answering("u-1");
+    let events = mapper.on_frame(
+        &json!({ "type": "user", "uuid": "u-1", "message": { "role": "user", "content": "hi" } }),
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::Turn(turn) if turn == "u-1")),
+        "{events:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn steer_backgrounds_a_foreground_tool_after_three_seconds_and_retries() {
+    let mut h = spawn_harness(false);
+    h.frame_tx
+        .send(Some(json!({
+            "type": "assistant",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    { "type": "tool_use", "id": "tu-fg", "name": "Bash", "input": { "command": "sleep 10" } },
+                    { "type": "tool_use", "id": "tu-bg", "name": "Bash", "input": { "command": "sleep 10", "run_in_background": true } },
+                    { "type": "tool_use", "id": "tu-read", "name": "Read", "input": { "file_path": "/tmp/a" } },
+                ],
+            },
+        })))
+        .unwrap();
+    h.steer_tx
+        .send(SteerMessage {
+            message_id: "m-1".into(),
+            prompt: "also check".into(),
+        })
+        .unwrap();
+    let steer = read_json_line(&mut h.reader).await;
+    assert_eq!(steer["type"], "user");
+    tokio::time::advance(Duration::from_secs(2)).await;
+    tokio::task::yield_now().await;
+    assert!(
+        h.reader.buffer().is_empty(),
+        "no backgrounding before three seconds"
+    );
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let first = read_json_line(&mut h.reader).await;
+    assert_eq!(first["request"]["subtype"], "background_tasks");
+    assert_eq!(first["request"]["tool_use_id"], "tu-fg");
+    let req_id = first["request_id"].as_str().unwrap().to_owned();
+    h.frame_tx
+        .send(Some(json!({
+            "type": "control_response",
+            "response": { "subtype": "success", "request_id": req_id, "response": { "backgrounded": false } },
+        })))
+        .unwrap();
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let retry = read_json_line(&mut h.reader).await;
+    assert_eq!(retry["request"]["subtype"], "background_tasks");
+    assert_eq!(retry["request"]["tool_use_id"], "tu-fg");
+    let req_id = retry["request_id"].as_str().unwrap().to_owned();
+    h.frame_tx
+        .send(Some(json!({
+            "type": "control_response",
+            "response": { "subtype": "success", "request_id": req_id, "response": { "backgrounded": true } },
+        })))
+        .unwrap();
+    h.frame_tx.send(Some(done())).unwrap();
+    assert_eq!(h.handle.await.unwrap().0, End::Finished);
 }

@@ -37,8 +37,7 @@ pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
         ClaudeAccountOptions::default(),
     )
 }
-/// Full Claude SDK options builder with host-configured task tools, auto-compact window,
-/// and optional per-instance Claude account/router configuration.
+/// Full Claude SDK options: task tools, auto-compact window and account options.
 pub fn claude_with(
     spec: &RunSpec,
     claude_path: Option<&Path>,
@@ -77,12 +76,11 @@ pub fn claude_with(
             json!({ (MCP_SERVER_NAME): { "type": "http", "url": url } }),
         );
     }
+    let mut prompt = json!({ "type": "preset", "preset": "claude_code", "snapshot": false });
     if !spec.context.trim().is_empty() {
-        sdk.insert(
-            "systemPrompt".into(),
-            json!({ "type": "preset", "preset": "claude_code", "append": spec.context }),
-        );
+        prompt["append"] = json!(spec.context);
     }
+    sdk.insert("systemPrompt".into(), prompt);
     // The checkout is the start folder; the library and device-local skills come in as `--add-dir`.
     let mut extra_dirs: Vec<&Path> = Vec::new();
     for dir in [

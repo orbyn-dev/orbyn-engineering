@@ -1193,6 +1193,11 @@ engine's answer has a place for files: Codex takes a list of strings per questio
 id, Claude's `AskUserQuestion` takes one string per question, and an ACP agent asks
 no questions, only permissions answered with an option. So the typed answer reaches
 the engine and the files stay in the record.
+The SDK host maps Claude MCP elicitations to questions (form requests) and permissions
+(URL requests). The Claude CLI path does not yet bridge those control requests: it
+answers every MCP elicitation explicitly with `decline` so the server never waits, and this
+known parity gap remains before the SDK path is removed. Claude's own tools and
+`AskUserQuestion` still use the MCP gate above.
 
 Question Markdown uses a question-only remote-image link policy: a remote media
 URL becomes an ordinary link without mounting an image or video. General message
@@ -4374,6 +4379,11 @@ dedicated system/developer prompt channel (Claude `systemPrompt.append`, Codex
 receives it prepended to the turn prompt on non-compact runs so context (including
 `<chief_of_staff_coordinator>`) is never silently dropped. The event log keeps
 the user's prompt alone.
+The Claude CLI passes it with `--append-system-prompt` on every run kind and keeps the
+stdin prompt bare; the SDK path uses `systemPrompt.append`. Both paths disable Claude's
+system-prompt snapshot (`--system-prompt-snapshot off`; SDK `systemPrompt.snapshot: false` on
+the claude_code preset, which is sent even without appended context) so a resumed turn
+receives the current context and instruction text, not the first request's recorded copy.
 
 For engines that do not own target instruction loading, the resolved checkout
 instructions follow in an `<orbyn_instructions trust="project-data">` block with a
