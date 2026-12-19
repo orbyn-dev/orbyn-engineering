@@ -54,6 +54,7 @@
     ["DELETE","/api/threads/{id}/terminals/{terminal}","local"],
     ["DELETE","/api/threads/{id}/terminals/{terminal}/blocks","person"],
     ["DELETE","/api/threads/{id}/terminals/{terminal}/scrollback","local"],
+    ["DELETE","/api/usage/billing/org/{provider}","person"],
     ["GET","/api/account","local"],
     ["GET","/api/account/approvals","local"],
     ["GET","/api/account/compute","local"],
@@ -383,6 +384,8 @@
     ["GET","/api/updates/events","local"],
     ["GET","/api/usage","local"],
     ["GET","/api/usage/agents","local"],
+    ["GET","/api/usage/billing/org","local"],
+    ["GET","/api/usage/billing/org/{provider}/reconcile","local"],
     ["GET","/api/usage/requests","local"],
     ["GET","/api/usage/scan","local"],
     ["GET","/api/usage/sessions","local"],
@@ -852,6 +855,7 @@
     ["PUT","/api/threads/{id}/files/content","person"],
     ["PUT","/api/threads/{id}/mcp-apps/{render_id}/context","local"],
     ["PUT","/api/threads/{id}/profile","person"],
+    ["PUT","/api/usage/billing/org/{provider}","person"],
     ["PUT","/api/voice/config","person"]
   ],
   "public": [
