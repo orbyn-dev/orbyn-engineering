@@ -28,7 +28,7 @@ export function SettingsPanelList({ current, visible, labelOf, hrefOf, onOpen }:
           );
         })}
         {related.map(({ name, label, icon: Icon }) => (
-          <a key={name} href={routeHref({ name })} aria-current={name === current ? "page" : undefined}>
+          <a key={name} href={routeHref({ name })}>
             <Icon size={16} strokeWidth={1.5} aria-hidden />{label}<ArrowUpRight className="settings-leaves" size={14} strokeWidth={1.5} aria-hidden />
           </a>
         ))}

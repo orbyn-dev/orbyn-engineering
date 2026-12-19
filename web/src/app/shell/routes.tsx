@@ -187,18 +187,25 @@ export function RouteView({
   );
 }
 
+function ArchiveRoute() {
+  useEffect(() => {
+    if (window.location.hash === "#/settings/archive") redirect({ name: "archive" });
+  }, []);
+  return (
+    <section className="archive-history">
+      <header className="archive-history-head">
+        <NarrowBack />
+        <h1 data-page-title tabIndex={-1}>Archived chats</h1>
+      </header>
+      <ArchiveSection />
+    </section>
+  );
+}
+
 function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name: "thread" }>; needsProject: boolean }) {
   switch (route.name) {
     case "archive":
-      return (
-        <section className="archive-history">
-          <header className="archive-history-head">
-            <NarrowBack />
-            <h1 data-page-title tabIndex={-1}>Archived chats</h1>
-          </header>
-          <ArchiveSection />
-        </section>
-      );
+      return <ArchiveRoute />;
     case "home":
       return <Home needsProject={needsProject} />;
     case "pulls":

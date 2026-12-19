@@ -52,13 +52,12 @@ describe("the wide settings panel", () => {
     expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent("Appearance");
   });
 
-  it("highlights Archive under Chat & Code when the archive section is open", async () => {
-    render(<SettingsPage section="archive" onClose={() => undefined} />);
+  it("marks only the section link current when a destination shares its name", async () => {
+    render(<SettingsPage section="tasks" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    const archive = within(nav).getByRole("link", { name: "Archive" });
-    expect(archive).toHaveAttribute("href", "#/archive");
-    expect(archive).toHaveAttribute("aria-current", "page");
-    expect(within(nav).getAllByRole("link", { current: "page" })).toEqual([archive]);
+    expect(within(nav).getByRole("link", { name: "Schedule defaults" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: "Scheduled tasks" })).not.toHaveAttribute("aria-current");
+    expect(within(nav).getAllByRole("link", { current: "page" })).toHaveLength(1);
   });
 });
 
@@ -99,16 +98,6 @@ describe("the phone settings chip row (pb-k55-chips)", () => {
     const connections = within(pages).getByRole("link", { name: "Connections" });
     expect(connections).toHaveAttribute("href", "#/settings/connections");
     expect(connections).toHaveAttribute("aria-current", "page");
-  });
-
-  it("highlights Chat & Code and Archive for the archive section on a phone", async () => {
-    observeWidth(390);
-    render(<SettingsPage section="archive" onClose={() => undefined} />);
-    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).getByRole("link", { name: "Chat & Code" })).toHaveAttribute("aria-current", "page");
-    expect(within(nav).getByRole("link", { name: "General" })).not.toHaveAttribute("aria-current");
-    const pages = screen.getByRole("navigation", { name: "Settings pages" });
-    expect(within(pages).getByRole("link", { name: "Archive" })).toHaveAttribute("aria-current", "page");
   });
 
   it("aligns the chip strip + compact header with the back link at <= 640 px, and keeps the sidebar + breadcrumb from 641 px", async () => {

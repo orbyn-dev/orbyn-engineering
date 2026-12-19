@@ -46,10 +46,7 @@ export const labels: Record<SettingsSection, string> = {
   archive: "Archive",
 };
 
-const groupOf = new Map<string, string>([
-  ...groups.flatMap(({ label, sections }) => sections.map((section) => [section, label] as const)),
-  ...destinations.map(({ name, group }) => [name, group] as const),
-]);
+const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((section) => [section, label] as const)));
 const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
   diffs: ["pr", "prs"], keybindings: ["shortcut", "shortcuts", "keyboard shortcuts"], crew: ["bot", "bots", "agent", "agents"],
 };
@@ -367,7 +364,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             onClick={() => { setTarget(null); setQuery(""); }} aria-current={entry === current ? "page" : undefined}>
             {labels[entry] === selectedGroup ? "Overview" : labels[entry]}
           </a>)}
-          {related.map(item => <a key={item.name} href={routeHref({ name: item.name })} aria-current={item.name === current ? "page" : undefined}>
+          {related.map(item => <a key={item.name} href={routeHref({ name: item.name })}>
             {item.label}<ArrowUpRight size={12} aria-hidden />
           </a>)}
         </nav>}
