@@ -525,3 +525,71 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
     assert_eq!(until_terminal(&core, &run.id).await, RunState::Completed);
     core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn channel_bot_child_run_sets_the_channel_bot_marker() {
+    let seen: Arc<std::sync::Mutex<Vec<RunSpec>>> = Arc::default();
+    let dir = TempDir::new();
+    let root = crate::testing::library(&dir.path().join("library"));
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.crew_preview = true;
+    let core = Arc::new(Core::open(config).unwrap());
+    core.runs.ensure_crew_bound(&core);
+    core.gate
+        .bind_review(Arc::new(crate::crew::GateReview(Arc::downgrade(&core))));
+    core.engines.register(Arc::new(ScriptDriver {
+        id: "script".into(),
+        family: "script".into(),
+        script: recording(&seen),
+        capabilities: capabilities(),
+        warms: false,
+        update_script: "echo updated".into(),
+        probes: Default::default(),
+        start_failure: None,
+        steer_log: None,
+    }));
+    core.workspace
+        .setup(orbyn_contracts::WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    let project = core.new_project("project", false, None).await.unwrap();
+    core.store.trust_project(&project.id, "t").unwrap();
+    let bot_thread = core
+        .create_thread(CreateThread {
+            project_id: Some(project.id.clone()),
+            engine: "script".into(),
+            model: None,
+            title: Some("Crew @build".into()),
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: std::collections::BTreeMap::new(),
+            branch_name_seed: None,
+        })
+        .await
+        .unwrap();
+    core.crew
+        .channel_runs
+        .lock()
+        .unwrap()
+        .persistent_child
+        .insert(("parent-1".into(), "build".into()), bot_thread.id.clone());
+    let run = core.runs.admit(&bot_thread.id, "inspect", "t").unwrap();
+    assert_eq!(until_terminal(&core, &run.id).await, RunState::Completed);
+    core.runs.shutdown().await;
+    let specs = seen.lock().unwrap();
+    assert_eq!(specs.len(), 1);
+    assert!(
+        specs[0].is_channel_bot(),
+        "channel-bot child run carries the marker"
+    );
+    assert!(
+        specs[0].crew_task.is_none(),
+        "channel bots have no crew_task row"
+    );
+}

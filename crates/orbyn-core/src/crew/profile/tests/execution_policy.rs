@@ -138,9 +138,10 @@ fn legacy_profile_reads_finite_without_rewriting_and_first_save_pins_finite() {
     store.save_project_crew_profile(&legacy, "test").unwrap();
     assert!(!stored_json(&store, &project_id).contains("execution_policy"));
 
-    // Reading resolves the legacy record to explicit finite v1 without rewriting stored JSON.
+    // Reading preserves raw None for saved policy while resolving effective finite v1 without rewriting stored JSON.
     let read = crew_store.profile(&project_id).unwrap();
-    assert_eq!(read.execution_policy, Some(CrewExecutionPolicy::default()));
+    assert_eq!(read.execution_policy, None);
+    assert_eq!(read.policy_read().saved_policy, None);
     assert_eq!(
         read.effective_execution_policy().mode,
         CrewExecutionMode::Finite

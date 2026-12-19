@@ -92,6 +92,9 @@ impl ProjectCrewStore {
                 );
                 let changed = profile.state != prev_state || profile.stale_reasons != prev_reasons;
                 if changed {
+                    if profile.chief_wake_ceiling.is_none() {
+                        profile.chief_wake_ceiling = Some(profile.effective_chief_wake_ceiling());
+                    }
                     profile.updated_at = rfc3339(unix_now());
                 }
                 Ok((profile, changed))
@@ -157,7 +160,7 @@ impl ProjectCrewStore {
                 proposal.profile.work_mode = current.work_mode;
                 proposal.profile.default_thread_mode = current.default_thread_mode;
                 // Re-probing keeps the pinned or migrated consecutive Chief wake ceiling.
-                proposal.profile.chief_wake_ceiling = current.chief_wake_ceiling;
+                proposal.profile.chief_wake_ceiling = Some(current.effective_chief_wake_ceiling());
                 // Re-probing keeps the effective execution policy: continuous (including the new
                 // profile default) stays continuous, an explicit finite policy stays finite, and a
                 // legacy record without the field is pinned finite.
@@ -253,7 +256,7 @@ impl ProjectCrewStore {
                 // pinned on the stored profile; supplying one replaces it and must be positive.
                 // Zero is never a sentinel.
                 profile.chief_wake_ceiling = match profile.chief_wake_ceiling {
-                    None => current.chief_wake_ceiling,
+                    None => Some(current.effective_chief_wake_ceiling()),
                     Some(0) => {
                         return Err(CoreError::Invalid(
                             "chief_wake_ceiling must be at least 1".into(),

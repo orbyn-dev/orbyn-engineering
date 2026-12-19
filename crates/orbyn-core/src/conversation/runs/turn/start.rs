@@ -208,6 +208,7 @@ impl RunManager {
         // own folder; the person's file stays as uploaded (docs/attachments-transcripts.md).
         let files = self.masked_attachment_copies(&thread.project_id, &files, run_dir)?;
         let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
+        let channel_bot = matches!(&crew, Some(c) if c.is_channel_bot_thread(&thread.id));
         let use_kernel_context = crew
             .as_ref()
             .is_some_and(|core| core.kernel_context_selected());
@@ -252,9 +253,7 @@ impl RunManager {
         let (sent_prompt, plan) = if kind == RunKind::Turn
             && sent_kind == RunKind::Turn
             && crew_task.is_none()
-            && !crew
-                .as_ref()
-                .is_some_and(|core| core.is_channel_bot_thread(&thread.id))
+            && !channel_bot
         {
             let (prompt, stamp) = self.with_session_plan(thread, descriptor.tier, sent_prompt)?;
             (prompt, Some(stamp))
@@ -546,7 +545,7 @@ impl RunManager {
             user_prompt: sent_prompt,
             model: chosen.model.clone(),
             effort: chosen.effort.clone(),
-            options: chosen.options.clone(),
+            options: RunSpec::channel_bot_options(chosen.options.clone(), channel_bot),
             resume,
             mcp_url,
             server_url,

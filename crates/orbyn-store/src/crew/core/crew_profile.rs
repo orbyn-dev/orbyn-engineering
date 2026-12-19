@@ -5,9 +5,7 @@
 
 use std::collections::HashSet;
 
-use orbyn_contracts::{
-    BotQueueItem, CrewExecutionPolicy, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile,
-};
+use orbyn_contracts::{BotQueueItem, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile};
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 
@@ -35,21 +33,14 @@ pub(super) fn parse_global_settings(raw: &str) -> Result<CrewGlobalSettings> {
 }
 
 pub(super) fn parse_project_profile(project_id: &str, raw: &str) -> Result<ProjectCrewProfile> {
-    let mut profile = serde_json::from_str::<ProjectCrewProfile>(raw).map_err(|err| {
+    // Preserve missing `execution_policy` and `chief_wake_ceiling` as `None` so legacy
+    // records remain identifiable (`CrewPolicyRead.saved_policy == None`, UI legacy view),
+    // while `effective_execution_policy` / `effective_chief_wake_ceiling` resolve defaults.
+    serde_json::from_str::<ProjectCrewProfile>(raw).map_err(|err| {
         CoreError::StoredDataDamaged(format!(
             "corrupted crew_profile JSON for project '{project_id}': {err}"
         ))
-    })?;
-    // Resolve a legacy record once on decode: reads return the old effective cap
-    // (`turn_budget` when above zero, else 20) without rewriting the stored JSON.
-    profile.chief_wake_ceiling = Some(profile.effective_chief_wake_ceiling());
-    // Resolve only a missing execution policy: a legacy record reads as finite version 1
-    // without rewriting the stored JSON. An unknown stored version stays as written and is
-    // treated as finite by `effective_execution_policy`.
-    if profile.execution_policy.is_none() {
-        profile.execution_policy = Some(CrewExecutionPolicy::default());
-    }
-    Ok(profile)
+    })
 }
 
 impl Store {
@@ -412,5 +403,79 @@ impl Store {
                 Ok(())
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use orbyn_contracts::{CrewExecutionMode, CrewExecutionPolicy, ProjectCrewProfileState};
+
+    use super::*;
+    use crate::NewProject;
+    use crate::testing::TempDir;
+
+    #[test]
+    fn legacy_profile_round_trip_preserves_none_fields_and_effective_finite_policy() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.path().join("state.db"), "test-epoch").unwrap();
+        let project = store
+            .add_project(NewProject {
+                path: &dir.path().to_string_lossy(),
+                name: "Legacy",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let legacy_json = json!({
+            "project_id": project.id,
+            "state": "ready",
+            "roster": [],
+            "max_parallel_bots": 4,
+            "turn_budget": 40,
+            "cleanup_worktrees": true,
+            "max_depth": 1
+        })
+        .to_string();
+        store
+            .commit(|tx, _| {
+                tx.execute(
+                    "INSERT INTO project_preferences (project_id, key, value) VALUES (?1, ?2, ?3)",
+                    params![project.id, PROJECT_PROFILE_KEY, legacy_json],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let loaded = store
+            .project_crew_profile(&project.id)
+            .unwrap()
+            .expect("legacy profile should load");
+        assert_eq!(loaded.state, ProjectCrewProfileState::Ready);
+        assert_eq!(loaded.execution_policy, None);
+        assert_eq!(loaded.chief_wake_ceiling, None);
+        assert_eq!(
+            loaded.effective_execution_policy(),
+            CrewExecutionPolicy::default()
+        );
+        assert_eq!(loaded.effective_chief_wake_ceiling(), 40);
+
+        let policy = loaded.policy_read();
+        assert_eq!(policy.saved_policy, None);
+        assert_eq!(policy.effective_policy.mode, CrewExecutionMode::Finite);
+        assert!(!policy.fallback);
+        assert_eq!(policy.turn_budget, 40);
+        assert_eq!(policy.chief_wake_ceiling, 40);
+
+        let raw_after: String = store
+            .reader()
+            .query_row(
+                "SELECT value FROM project_preferences WHERE project_id = ?1 AND key = ?2",
+                params![project.id, PROJECT_PROFILE_KEY],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!raw_after.contains("execution_policy"));
+        assert!(!raw_after.contains("chief_wake_ceiling"));
     }
 }

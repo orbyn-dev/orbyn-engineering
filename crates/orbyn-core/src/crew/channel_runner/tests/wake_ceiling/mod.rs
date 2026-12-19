@@ -153,7 +153,8 @@ async fn legacy_profile_get_and_wake_cap_use_migrated_ceiling_and_save_pins_it()
     let profile = core.crew_project_profile(&project_id).await.unwrap();
     assert_eq!(profile.state, ProjectCrewProfileState::Ready);
     assert_eq!(profile.turn_budget, 40);
-    assert_eq!(profile.chief_wake_ceiling, Some(40));
+    assert_eq!(profile.chief_wake_ceiling, None);
+    assert_eq!(profile.effective_chief_wake_ceiling(), 40);
     assert_eq!(core.max_consecutive_wakes_for_project(&project_id), 40);
 
     // Saving a changed bot window with the field omitted keeps the pinned ceiling of 40.

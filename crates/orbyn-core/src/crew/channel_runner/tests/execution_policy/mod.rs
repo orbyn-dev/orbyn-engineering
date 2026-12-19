@@ -508,10 +508,8 @@ async fn legacy_profile_without_policy_reads_finite_and_pauses_at_its_window() {
         .unwrap();
     let profile = core.crew_project_profile(&project_id).await.unwrap();
     assert_eq!(profile.turn_budget, 20);
-    assert_eq!(
-        profile.execution_policy,
-        Some(CrewExecutionPolicy::default())
-    );
+    assert_eq!(profile.execution_policy, None);
+    assert_eq!(profile.policy_read().saved_policy, None);
     assert_eq!(
         profile.effective_execution_policy().mode,
         CrewExecutionMode::Finite
