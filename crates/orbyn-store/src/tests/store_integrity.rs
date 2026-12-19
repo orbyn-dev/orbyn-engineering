@@ -1,0 +1,160 @@
+//! Startup integrity, corruption quarantine, restart recovery and recovery indexes.
+
+use rusqlite::Connection;
+use serde_json::Value;
+
+use crate::Store;
+use crate::testing::TempDir;
+
+fn create_schema(path: &std::path::Path) {
+    drop(Store::open(path, "epoch").unwrap());
+}
+
+fn seed_running_rows(path: &std::path::Path) {
+    let conn = Connection::open(path).unwrap();
+    conn.execute_batch(
+        "INSERT INTO projects (id, name, path, trusted, is_git, created_at)
+             VALUES ('p1', 'p', '/p', 1, 1, 'now');
+         INSERT INTO scheduled_tasks (id, task, next_run_at, token_sha256, secret)
+             VALUES ('task1', '{}', NULL, NULL, NULL);
+         INSERT INTO task_runs (id, task_id, source, started_at, started_unix, status)
+             VALUES ('run1', 'task1', 'manual', 'now', 1, 'starting');
+         INSERT INTO crew_futures_experiments (id, project_id, record)
+             VALUES ('f1', 'p1', '{\"status\":\"running\",\"updatedAt\":\"old\"}');
+         INSERT INTO crew_counterexample_runs (id, project_id, scenario_id, scenario_version, record, created_at)
+             VALUES ('r1', 'p1', 's1', 1, '{\"status\":\"running\"}', 'now');
+         INSERT INTO crew_counterexample_comparisons (id, project_id, record, created_at)
+             VALUES ('c1', 'p1', '{\"state\":\"running\"}', 'now');",
+    )
+    .unwrap();
+}
+
+fn record_json(conn: &Connection, query: &str) -> Value {
+    let text: String = conn.query_row(query, [], |row| row.get(0)).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn corrupt_database_is_quarantined_with_sidecars_and_replaced() {
+    let dir = TempDir::new();
+    let path = dir.path().join("orbyn.sqlite3");
+    std::fs::write(&path, b"this is not a sqlite database").unwrap();
+    let store = Store::open(&path, "epoch").expect("a fresh store replaces corruption");
+    store.quick_health_check().unwrap();
+    let reported = store.quarantined_database().map(str::to_owned);
+    drop(store);
+    let entries: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    let main = entries
+        .iter()
+        .find(|name| {
+            name.starts_with("orbyn.sqlite3.corrupt-")
+                && !name.ends_with("-wal")
+                && !name.ends_with("-shm")
+        })
+        .expect("the corrupt database is kept");
+    assert_eq!(
+        std::fs::read(dir.path().join(main)).unwrap(),
+        b"this is not a sqlite database"
+    );
+    assert_eq!(reported.as_deref(), Some(main.as_str()));
+    assert!(path.exists(), "a fresh database replaces the corrupt path");
+    let reopened = Store::open(&path, "epoch-2").unwrap();
+    assert_eq!(reopened.quarantined_database(), None);
+    reopened.quick_health_check().unwrap();
+}
+
+#[test]
+fn quarantine_moves_wal_and_shm_sidecars() {
+    let dir = TempDir::new();
+    let path = dir.path().join("orbyn.sqlite3");
+    std::fs::write(&path, b"main").unwrap();
+    for sidecar in ["-wal", "-shm"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(sidecar);
+        std::fs::write(std::path::PathBuf::from(name), sidecar.as_bytes()).unwrap();
+    }
+    let quarantined = crate::db::integrity::quarantine_database(&path, "test").unwrap();
+    let with = |suffix: &str| {
+        let mut name = quarantined.as_os_str().to_owned();
+        name.push(suffix);
+        std::path::PathBuf::from(name)
+    };
+    assert_eq!(std::fs::read(&quarantined).unwrap(), b"main");
+    assert_eq!(std::fs::read(with("-wal")).unwrap(), b"-wal");
+    assert_eq!(std::fs::read(with("-shm")).unwrap(), b"-shm");
+    assert!(!path.exists());
+}
+
+#[test]
+fn restart_recovery_rolls_back_as_one_transaction_and_completes() {
+    let dir = TempDir::new();
+    let path = dir.path().join("recovery.sqlite3");
+    create_schema(&path);
+    seed_running_rows(&path);
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER stop_recovery BEFORE UPDATE ON crew_counterexample_comparisons
+             BEGIN SELECT RAISE(ABORT, 'stop recovery'); END;",
+        )
+        .unwrap();
+    }
+    assert!(Store::open(&path, "failed").is_err());
+    {
+        let conn = Connection::open(&path).unwrap();
+        let status: String = conn
+            .query_row(
+                "SELECT status FROM task_runs WHERE id = 'run1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "starting", "a failed sweep rolls back every update");
+        let state: String = conn
+            .query_row(
+                "SELECT json_extract(record, '$.status') FROM crew_counterexample_runs WHERE id = 'r1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "running");
+        conn.execute("DROP TRIGGER stop_recovery", []).unwrap();
+    }
+    let store = Store::open(&path, "recovered").unwrap();
+    let conn = store.reader();
+    let status: String = conn
+        .query_row(
+            "SELECT status FROM task_runs WHERE id = 'run1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "interrupted");
+    let future = record_json(
+        &conn,
+        "SELECT record FROM crew_futures_experiments WHERE id = 'f1'",
+    );
+    assert_eq!(future["status"], "inconclusive");
+    assert_eq!(
+        future["report"]["reason"],
+        "Service restarted during replay."
+    );
+    let run = record_json(
+        &conn,
+        "SELECT record FROM crew_counterexample_runs WHERE id = 'r1'",
+    );
+    assert_eq!(run["status"], "inconclusive");
+    assert_eq!(run["error"], "Service restarted during the run.");
+    let comparison = record_json(
+        &conn,
+        "SELECT record FROM crew_counterexample_comparisons WHERE id = 'c1'",
+    );
+    assert_eq!(comparison["state"], "inconclusive");
+    assert_eq!(
+        comparison["error"],
+        "Service restarted during the comparison."
+    );
+}

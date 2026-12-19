@@ -15,6 +15,7 @@ use crate::hub::EventHub;
 use crate::util::now;
 use crate::{Store, crew_escape_retention, migrations, plan_preview_upgrade};
 
+pub(crate) mod integrity;
 pub(crate) mod migration_checksum;
 
 /// Events appended in the current transaction, published after commit.
@@ -25,37 +26,8 @@ impl Store {
     /// Opens the database and applies migrations. `epoch` identifies this
     /// process as the owner of the runs it admits.
     pub fn open(path: &Path, epoch: impl Into<String>) -> Result<Self> {
-        let (write, upgrade) = open_write_db(path)?;
-        // A firing still `starting` belongs to a service that stopped mid-start.
-        write.execute(
-            "UPDATE task_runs SET status = 'interrupted' WHERE status = 'starting'",
-            [],
-        )?;
-        // Synthetic Futures trials own no external processes. Never resume or pass a lost run.
-        write.execute(
-            "UPDATE crew_futures_experiments
-             SET record = json_set(record, '$.status', 'inconclusive', '$.updatedAt', ?1,
-                 '$.report', json_object('outcome','inconclusive','reason','Service restarted during replay.'))
-             WHERE json_extract(record, '$.status') = 'running'",
-            [now()],
-        )?;
-        // Counterexample runs own a browser runner. A lost run is inconclusive, never a pass.
-        write.execute(
-            "UPDATE crew_counterexample_runs
-             SET record = json_set(record, '$.status', 'inconclusive', '$.error',
-                 'Service restarted during the run.', '$.updatedAt', ?1, '$.finishedAt', ?1)
-             WHERE json_extract(record, '$.status') = 'running'",
-            [now()],
-        )?;
-        // A comparison mid-replay has no complete four-version evidence. Never leave it open
-        // or treat lost work as a clean result.
-        write.execute(
-            "UPDATE crew_counterexample_comparisons
-             SET record = json_set(record, '$.state', 'inconclusive', '$.error',
-                 'Service restarted during the comparison.', '$.updatedAt', ?1)
-             WHERE json_extract(record, '$.state') = 'running'",
-            [now()],
-        )?;
+        let (mut write, upgrade, quarantined) = open_write_db(path)?;
+        integrity::recover_after_restart(&mut write)?;
         Ok(Self {
             write: Mutex::new(write),
             read: Mutex::new(connect(path)?),
@@ -65,6 +37,7 @@ impl Store {
             run_changes: tokio::sync::watch::channel(0).0,
             account_changes: tokio::sync::watch::channel(0).0,
             upgrade,
+            quarantined,
             cancels: Mutex::default(),
         })
     }
@@ -92,7 +65,7 @@ impl Store {
                 }
             }
 
-            let (fresh_write, _) = open_write_db(db_path)?;
+            let (fresh_write, _, _) = open_write_db(db_path)?;
             Ok((fresh_write, connect(db_path)?))
         })();
 
@@ -130,6 +103,11 @@ impl Store {
     /// A new database is created, not upgraded, so it reports nothing.
     pub fn upgrade(&self) -> Option<orbyn_contracts::DatabaseUpgrade> {
         self.upgrade.clone()
+    }
+
+    /// The quarantined file name when this start replaced a corrupt database.
+    pub fn quarantined_database(&self) -> Option<&str> {
+        self.quarantined.as_deref()
     }
 
     /// Wakes on any run starting or ending.
@@ -210,16 +188,22 @@ fn configure_wal(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn open_write_db(path: &Path) -> Result<(Connection, Option<orbyn_contracts::DatabaseUpgrade>)> {
+fn open_write_db(
+    path: &Path,
+) -> Result<(
+    Connection,
+    Option<orbyn_contracts::DatabaseUpgrade>,
+    Option<String>,
+)> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let mut write = connect(path)?;
+    let (mut write, quarantined) = integrity::open_healthy(path)?;
     refuse_newer(&write)?;
     check_crew_history(&write)?;
     configure_wal(&write)?;
     let upgrade = migrate(&mut write)?;
-    Ok((write, upgrade))
+    Ok((write, upgrade, quarantined))
 }
 
 fn connect(path: &Path) -> Result<Connection> {
