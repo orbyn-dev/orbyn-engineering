@@ -294,13 +294,12 @@ impl KernelError {
 }
 
 /// Effective availability of one plugin, separate from authorization for a specific call.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AvailabilityState {
     /// No registered plugin provides the capability.
-    #[cfg_attr(not(test), allow(dead_code))]
     Unavailable,
     /// Registered but disabled for this Kernel generation.
-    #[cfg_attr(not(test), allow(dead_code))]
     Disabled,
     /// Registered, but a required dependency is disabled, failed, blocked or stopped.
     Blocked,
@@ -316,29 +315,16 @@ pub(crate) enum AvailabilityState {
     Stopped,
 }
 
-impl AvailabilityState {
-    pub(crate) fn as_str(&self) -> &'static str {
-        match self {
-            Self::Unavailable => "unavailable",
-            Self::Disabled => "disabled",
-            Self::Blocked => "blocked",
-            Self::Eligible => "eligible",
-            Self::Starting => "starting",
-            Self::Ready => "ready",
-            Self::Failed => "failed",
-            Self::Stopped => "stopped",
-        }
-    }
-}
-
 /// Availability with a short redacted reason. A plugin being registered never grants permission to
 /// call it: the host checks authority before issuing a scope.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Availability {
     pub(crate) state: AvailabilityState,
     pub(crate) reason: Option<String>,
 }
 
+#[cfg(test)]
 impl Availability {
     pub(crate) fn new(state: AvailabilityState, reason: Option<String>) -> Self {
         Self { state, reason }
@@ -398,6 +384,7 @@ pub(crate) struct Observation {
 }
 
 /// Inventory row for diagnostics: descriptor and effective availability.
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct KernelPluginReport {
     pub(crate) descriptor: KernelPluginDescriptor,

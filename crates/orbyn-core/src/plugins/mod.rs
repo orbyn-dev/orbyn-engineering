@@ -5,8 +5,6 @@ pub(crate) mod kernel;
 pub mod voice;
 
 #[cfg(test)]
-mod projection_tests;
-#[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
@@ -27,8 +25,6 @@ use crate::redaction::Redactor;
 
 const COMPUTER_USE_ID: &str = "computer_use";
 const STREAMING_VOICE_ID: &str = "streaming_voice";
-const KERNEL_PROJECTION_ENV: &str = "ORBYN_PLUGINS_KERNEL_PROJECTION";
-const KERNEL_CATALOG_BINDINGS: &[(&str, &str)] = &[("sem", "orbyn.vcs.sem")];
 
 impl Core {
     /// Returns the built-in, beta, and discovered installed plugins alongside typed configs.
@@ -252,56 +248,7 @@ impl Core {
             }
             plugin.always_enableable = true;
         }
-        if kernel_projection_enabled() {
-            project_kernel_catalog(&self.kernel, &mut plugins);
-        }
         Ok(plugins)
-    }
-}
-
-fn kernel_projection_enabled() -> bool {
-    parse_kernel_projection_flag(std::env::var(KERNEL_PROJECTION_ENV).ok().as_deref())
-}
-
-fn parse_kernel_projection_flag(raw: Option<&str>) -> bool {
-    let Some(value) = raw else {
-        return true;
-    };
-    !matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "0" | "false" | "off"
-    )
-}
-
-pub(super) fn project_kernel_catalog(
-    registry: &kernel::Registry,
-    plugins: &mut [PluginDescriptor],
-) {
-    let reports = registry.plugins();
-    if reports.is_empty() {
-        return;
-    }
-    let by_id: HashMap<&str, &kernel::KernelPluginReport> = reports
-        .iter()
-        .map(|report| (report.descriptor.id, report))
-        .collect();
-    for plugin in plugins {
-        if plugin.group == PluginGroup::Installed {
-            continue;
-        }
-        let Some(&(_, kernel_id)) = KERNEL_CATALOG_BINDINGS
-            .iter()
-            .find(|&&(catalog_id, _)| catalog_id == plugin.id)
-        else {
-            continue;
-        };
-        let Some(report) = by_id.get(kernel_id) else {
-            continue;
-        };
-        plugin.kernel_plugin_id = Some(report.descriptor.id.to_owned());
-        plugin.client_view = report.descriptor.client_view.map(str::to_owned);
-        plugin.availability = Some(report.availability.state.as_str().to_owned());
-        plugin.unavailable_reason = report.availability.reason.clone();
     }
 }
 

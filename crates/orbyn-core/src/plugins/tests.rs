@@ -67,6 +67,7 @@ fn plugins_overview_lists_builtin_and_beta_catalog_with_expected_defaults() {
         assert!(plugin.configurable);
         assert_eq!(plugin.source, "builtin");
         assert_eq!(plugin.status_badge.as_deref(), Some("Built-in"));
+        assert!(plugin.kernel_plugin_id.is_none() && plugin.client_view.is_none());
     }
 
     for id in beta_ids {
@@ -81,6 +82,7 @@ fn plugins_overview_lists_builtin_and_beta_catalog_with_expected_defaults() {
         assert!(plugin.configurable);
         assert_eq!(plugin.source, "builtin");
         assert_eq!(plugin.status_badge.as_deref(), Some("Beta"));
+        assert!(plugin.kernel_plugin_id.is_none() && plugin.client_view.is_none());
     }
 
     assert!(!overview.computer_use.enabled);
