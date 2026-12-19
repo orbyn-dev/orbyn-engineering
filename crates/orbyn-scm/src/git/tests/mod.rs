@@ -20,6 +20,52 @@ fn a_git_process_never_inherits_the_service_repository_location() {
     }
 }
 
+#[test]
+fn a_git_process_never_prompts_for_credentials() {
+    let command = super::command(std::path::Path::new("."));
+    let prompt = command
+        .as_std()
+        .get_envs()
+        .find(|(name, _)| name.to_string_lossy() == "GIT_TERMINAL_PROMPT")
+        .and_then(|(_, value)| value)
+        .map(|value| value.to_string_lossy().into_owned());
+    assert_eq!(prompt.as_deref(), Some("0"));
+}
+
+#[test]
+fn only_network_git_operations_get_the_bounded_timeout() {
+    for args in [
+        &["fetch", "--quiet", "--no-recurse-submodules"][..],
+        &[
+            "-c",
+            "core.symlinks=true",
+            "clone",
+            "--quiet",
+            "--",
+            "url",
+            "target",
+        ][..],
+        &["ls-remote", "origin"][..],
+    ] {
+        assert!(super::exec::is_network_op(args), "{args:?}");
+    }
+    for args in [
+        &["merge", "--ff-only", "--quiet", "abc123"][..],
+        &[
+            "-c",
+            "core.symlinks=true",
+            "checkout",
+            "--quiet",
+            "--detach",
+            "abc123",
+        ][..],
+        &["status", "--porcelain", "--ignored"][..],
+    ] {
+        assert!(!super::exec::is_network_op(args), "{args:?}");
+    }
+    assert!(super::exec::NETWORK_GIT_TIMEOUT <= std::time::Duration::from_secs(300));
+}
+
 use super::*;
 use orbyn_util::testing::TempDir;
 

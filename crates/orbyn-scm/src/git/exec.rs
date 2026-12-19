@@ -8,6 +8,19 @@ use orbyn_util::error::{CoreError, Result};
 /// Git's well-known empty tree, the parent side of a root commit's diff.
 pub(super) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
+pub(super) const NETWORK_GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+const STDERR_CAP: usize = 4096;
+const VALUE_FLAGS: &[&str] = &[
+    "-c",
+    "-C",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--super-prefix",
+    "--config-env",
+    "--exec-path",
+];
+
 /// Refuses repository-configured programs on read paths.
 pub(super) const SAFE_CONFIG: &[&str] = &[
     "-c",
@@ -54,22 +67,46 @@ pub(super) async fn no_attributes(cwd: &Path) -> Result<String> {
 pub async fn git(cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let output = git_raw(cwd, args).await?;
     if !output.status.success() {
-        return Err(CoreError::Git(
-            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        ));
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(CoreError::Git(if stderr.is_empty() {
+            format!("git failed ({})", output.status)
+        } else {
+            stderr
+        }));
     }
     Ok(output.stdout)
+}
+
+pub(super) fn is_network_op(args: &[&str]) -> bool {
+    let mut skip = false;
+    for arg in args {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        if VALUE_FLAGS.contains(arg) {
+            skip = true;
+        } else if !arg.starts_with('-') {
+            return matches!(*arg, "fetch" | "clone" | "pull" | "push" | "ls-remote");
+        }
+    }
+    false
 }
 
 pub async fn git_raw(cwd: &Path, args: &[&str]) -> Result<std::process::Output> {
     let mut command = command(cwd);
     command.args(SAFE_CONFIG).args(args);
-    let output = async {
+    let run = async {
         orbyn_host::process::ManagedChild::spawn(command)?
             .output()
             .await
-    }
-    .await;
+    };
+    let output = if is_network_op(args) {
+        tokio::time::timeout(NETWORK_GIT_TIMEOUT, run)
+            .await
+            .map_err(|_| CoreError::Git("Git timed out waiting for the network.".into()))?
+    } else {
+        run.await
+    };
     output.map_err(|error| CoreError::Git(format!("Could not run git: {error}")))
 }
 
@@ -163,23 +200,27 @@ pub async fn reads_attributes_from_source(cwd: &Path) -> bool {
     git_version(&text(&out.stdout)).is_some_and(|version| version >= ATTR_SOURCE_FROM)
 }
 
-/// `git_hardened` that never holds more than `cap` bytes of output: past the cap the process tree is stopped and the call is an
-/// error. For read paths whose output size a repository controls (messages, file lists, blame). Dropping the future stops git too.
-pub async fn git_hardened_capped(cwd: &Path, args: &[&str], cap: usize) -> Result<Vec<u8>> {
-    let (status, bytes) = git_hardened_output_capped(cwd, args, cap).await?;
+async fn run_capped(cwd: &Path, extra: &[&str], args: &[&str], cap: usize) -> Result<Vec<u8>> {
+    let (status, bytes, stderr) = hardened_output_capped(cwd, extra, args, cap).await?;
     if !status.success() {
-        return Err(CoreError::Git("git failed".into()));
+        let msg = orbyn_util::util::tail(&String::from_utf8_lossy(&stderr), 1024);
+        let msg = msg.trim();
+        return Err(CoreError::Git(
+            if msg.is_empty() { "git failed" } else { msg }.into(),
+        ));
     }
     Ok(bytes)
 }
 
+/// `git_hardened` that never holds more than `cap` bytes of output: past the cap the process tree is stopped and the call is an
+/// error. For read paths whose output size a repository controls (messages, file lists, blame). Dropping the future stops git too.
+pub async fn git_hardened_capped(cwd: &Path, args: &[&str], cap: usize) -> Result<Vec<u8>> {
+    run_capped(cwd, &[], args, cap).await
+}
+
 /// [`git_byte_exact`] with the byte cap of [`git_hardened_capped`].
 pub async fn git_byte_exact_capped(cwd: &Path, args: &[&str], cap: usize) -> Result<Vec<u8>> {
-    let (status, bytes) = hardened_output_capped(cwd, CREW_BYTE_EXACT, args, cap).await?;
-    if !status.success() {
-        return Err(CoreError::Git("git failed".into()));
-    }
-    Ok(bytes)
+    run_capped(cwd, CREW_BYTE_EXACT, args, cap).await
 }
 
 /// `git_hardened_capped`, with the exit status kept for a caller that reads a non-zero one as an answer rather than a failure:
@@ -189,7 +230,8 @@ pub async fn git_hardened_output_capped(
     args: &[&str],
     cap: usize,
 ) -> Result<(std::process::ExitStatus, Vec<u8>)> {
-    hardened_output_capped(cwd, &[], args, cap).await
+    let (status, bytes, _) = hardened_output_capped(cwd, &[], args, cap).await?;
+    Ok((status, bytes))
 }
 
 async fn hardened_output_capped(
@@ -197,7 +239,7 @@ async fn hardened_output_capped(
     extra: &[&str],
     args: &[&str],
     cap: usize,
-) -> Result<(std::process::ExitStatus, Vec<u8>)> {
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
     use tokio::io::AsyncReadExt;
     let command = hardened_command(cwd, extra, args).await?;
     let mut child = orbyn_host::process::ManagedChild::spawn(command)
@@ -212,8 +254,14 @@ async fn hardened_output_capped(
         }
         Ok::<_, std::io::Error>(bytes)
     };
+    let stderr_buf = std::sync::Mutex::new(Vec::new());
     let drain = async {
         if let Some(err) = stderr.as_mut() {
+            let mut buf = Vec::new();
+            err.take(STDERR_CAP as u64).read_to_end(&mut buf).await?;
+            if let Ok(mut guard) = stderr_buf.lock() {
+                *guard = buf;
+            }
             tokio::io::copy(err, &mut tokio::io::sink()).await?;
         }
         Ok::<_, std::io::Error>(())
@@ -243,7 +291,11 @@ async fn hardened_output_capped(
     };
     let (_, status) = tokio::join!(finish, child.wait());
     let status = status.map_err(|error| CoreError::Git(format!("Could not run git: {error}")))?;
-    Ok((status, bytes))
+    let stderr = stderr_buf
+        .lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_default();
+    Ok((status, bytes, stderr))
 }
 
 pub fn text(bytes: &[u8]) -> String {
@@ -274,6 +326,7 @@ pub fn command(cwd: &Path) -> Command {
     command
         .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
         // The repository is the one `cwd` names, never one the service's own environment points at.
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
