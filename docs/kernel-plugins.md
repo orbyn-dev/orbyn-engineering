@@ -183,6 +183,10 @@ first.
   `legacy`/`0`/`false`/`off`/blank clears the selection; `registered`/`1`/`true`/`on`/`*` selects every registered
   read; a comma list selects exact keys; unset keeps the compiled default. Parsing is pure and unit-tested in
   `crates/orbynd/src/config_env.rs`.
+- `ORBYN_KERNEL_CONTEXT` (`contributors`/`1`/`true`/`on` or `legacy`/`0`/`false`/`off`) overrides only
+  turn-context assembly; with `ORBYN_KERNEL_READS=*` and legacy context the wildcard stays selected.
+  `ORBYN_KERNEL_DRIVERS` and `ORBYN_KERNEL_PROVIDERS` use the same grammar and are applied into
+  `CoreConfig::engines`.
 - Per-capability rollback: remove the key from the selector (default or env), disable the plugin at registration
   or revert the PR. Keep the original host method in place for at
   least two supported releases and until a rehearsed rollback and clean parity run exist; retirement is a

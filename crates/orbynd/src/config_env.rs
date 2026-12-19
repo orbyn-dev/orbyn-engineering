@@ -4,6 +4,9 @@
 
 use std::time::Duration;
 
+use orbyn_core::agents::KernelProviderSelector;
+use orbyn_core::agents::engines::factory::KernelDriverSelector;
+
 pub(crate) fn env_flag(name: &str) -> bool {
     std::env::var(name).is_ok_and(|value| value == "1" || value == "true")
 }
@@ -110,9 +113,6 @@ pub(crate) fn crew_merge_config(
     Ok((required, every))
 }
 
-const DEFAULT_KERNEL_READS: [&str; 2] = ["crew.briefing.read.v1", "thread.plan.read.v1"];
-const CONTEXT_ASSEMBLE_KEY: &str = "context.assemble.v1";
-
 /// Pure Kernel read-selector parser. `legacy`/`0`/`false`/`off` or an empty value keeps every
 /// original path; `registered`/`1`/`true`/`on`/`*` routes every registered pilot read through the
 /// Kernel; a comma-separated list selects exact query keys (whitespace trimmed). Keywords are
@@ -136,43 +136,54 @@ pub(crate) fn parse_kernel_reads(raw: Option<&str>) -> Option<Vec<String>> {
     }
 }
 
-/// Applies `ORBYN_KERNEL_CONTEXT` (`contributors`/`1`/`true`/`on` appends `context.assemble.v1`;
-/// `legacy`/`0`/`false`/`off` strips it; unset preserves `ORBYN_KERNEL_READS`).
-pub(crate) fn parse_kernel_reads_with_context(
-    reads_raw: Option<&str>,
-    context_raw: Option<&str>,
-) -> Option<Vec<String>> {
-    let base = parse_kernel_reads(reads_raw);
-    let ctx = context_raw.map(|s| s.trim().to_ascii_lowercase());
-    let enable = match ctx.as_deref() {
-        Some("contributors" | "1" | "true" | "on") => true,
-        Some("legacy" | "0" | "false" | "off") => false,
-        _ => return base,
-    };
-    let mut keys = match base {
-        Some(list) => list,
-        None if !enable => return None,
-        None => DEFAULT_KERNEL_READS.map(str::to_owned).to_vec(),
-    };
-    if enable {
-        if !keys.iter().any(|k| k == "*" || k == CONTEXT_ASSEMBLE_KEY) {
-            keys.push(CONTEXT_ASSEMBLE_KEY.to_owned());
-        }
-    } else {
-        if keys.iter().any(|k| k == "*") {
-            keys = DEFAULT_KERNEL_READS.map(str::to_owned).to_vec();
-        }
-        keys.retain(|k| k != CONTEXT_ASSEMBLE_KEY);
+/// Parses `ORBYN_KERNEL_CONTEXT`: `contributors`/`1`/`true`/`on` enables ordered turn
+/// context; `legacy`/`0`/`false`/`off` keeps legacy context even under a `*` read wildcard;
+/// unset, blank or unrecognized values preserve the read selection (`None`).
+pub(crate) fn parse_kernel_context(raw: Option<&str>) -> Option<bool> {
+    match raw
+        .map(|value| value.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("contributors" | "1" | "true" | "on") => Some(true),
+        Some("legacy" | "0" | "false" | "off") => Some(false),
+        _ => None,
     }
-    Some(keys)
 }
 
-/// Reads the trusted local Kernel read and context selectors from the service environment.
-pub(crate) fn kernel_reads_from_env() -> Option<Vec<String>> {
-    parse_kernel_reads_with_context(
-        std::env::var("ORBYN_KERNEL_READS").ok().as_deref(),
-        std::env::var("ORBYN_KERNEL_CONTEXT").ok().as_deref(),
-    )
+/// Parses `ORBYN_KERNEL_DRIVERS`: unset/empty/`legacy`/`0`/`false`/`off` -> `Legacy`;
+/// `registered`/`1`/`true`/`on`/`*` -> `RegisteredAll`; comma list -> `Only`.
+pub(crate) fn parse_kernel_drivers(raw: Option<&str>) -> KernelDriverSelector {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return KernelDriverSelector::Legacy;
+    };
+    let lowered = trimmed.to_ascii_lowercase();
+    match lowered.as_str() {
+        "legacy" | "0" | "false" | "off" => return KernelDriverSelector::Legacy,
+        "registered" | "1" | "true" | "on" | "*" => return KernelDriverSelector::RegisteredAll,
+        _ => {}
+    }
+    let (mut families, mut seen) = (Vec::new(), std::collections::HashSet::new());
+    for family in lowered.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if family == "*" {
+            return KernelDriverSelector::RegisteredAll;
+        }
+        if seen.insert(family.to_owned()) {
+            families.push(family.to_owned());
+        }
+    }
+    if families.is_empty() {
+        return KernelDriverSelector::Legacy;
+    }
+    KernelDriverSelector::Only(families)
+}
+
+/// Parses `ORBYN_KERNEL_PROVIDERS` with the same grammar as `ORBYN_KERNEL_DRIVERS`.
+pub(crate) fn parse_kernel_providers(raw: Option<&str>) -> KernelProviderSelector {
+    match parse_kernel_drivers(raw) {
+        KernelDriverSelector::Legacy => KernelProviderSelector::Legacy,
+        KernelDriverSelector::RegisteredAll => KernelProviderSelector::RegisteredAll,
+        KernelDriverSelector::Only(families) => KernelProviderSelector::Only(families),
+    }
 }
 
 /// Pure Kernel integration-selector parser (`ORBYN_KERNEL_INTEGRATIONS`). Unset, empty, or
@@ -199,17 +210,48 @@ pub(crate) fn kernel_integrations_from_env() -> Vec<String> {
     parse_kernel_integrations(std::env::var("ORBYN_KERNEL_INTEGRATIONS").ok().as_deref())
 }
 
-/// Applies trusted local Kernel read, context, and integration selectors to `CoreConfig`.
-pub(crate) fn apply_kernel_env(config: &mut orbyn_core::CoreConfig) {
-    if let Some(reads) = kernel_reads_from_env() {
+/// Applies parsed Kernel read, context, driver and provider selector values to `CoreConfig`.
+pub(crate) fn apply_kernel_values(
+    config: &mut orbyn_core::CoreConfig,
+    reads: Option<&str>,
+    context: Option<&str>,
+    drivers: Option<&str>,
+    providers: Option<&str>,
+) {
+    if let Some(reads) = parse_kernel_reads(reads) {
         config.kernel_reads = reads;
     }
+    config.kernel_context = parse_kernel_context(context);
+    config.engines.kernel_drivers = parse_kernel_drivers(drivers);
+    config.engines.kernel_providers = parse_kernel_providers(providers);
+}
+
+/// Applies trusted local Kernel read, context, driver, provider and integration selectors to
+/// `CoreConfig`.
+pub(crate) fn apply_kernel_env(config: &mut orbyn_core::CoreConfig) {
+    let reads = std::env::var("ORBYN_KERNEL_READS").ok();
+    let context = std::env::var("ORBYN_KERNEL_CONTEXT").ok();
+    let drivers = std::env::var("ORBYN_KERNEL_DRIVERS").ok();
+    let providers = std::env::var("ORBYN_KERNEL_PROVIDERS").ok();
+    apply_kernel_values(
+        config,
+        reads.as_deref(),
+        context.as_deref(),
+        drivers.as_deref(),
+        providers.as_deref(),
+    );
     config.kernel_integrations = kernel_integrations_from_env();
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_kernel_integrations, parse_kernel_reads, parse_kernel_reads_with_context};
+    use super::{
+        apply_kernel_values, parse_kernel_context, parse_kernel_drivers, parse_kernel_integrations,
+        parse_kernel_providers, parse_kernel_reads,
+    };
+    use orbyn_core::CoreConfig;
+    use orbyn_core::agents::KernelProviderSelector;
+    use orbyn_core::agents::engines::factory::KernelDriverSelector;
 
     #[test]
     fn kernel_read_selector_parses_every_documented_form() {
@@ -257,24 +299,54 @@ mod tests {
     }
 
     #[test]
-    fn kernel_context_selector_appends_strips_and_preserves_defaults() {
-        let (p, k) = (parse_kernel_reads_with_context, "context.assemble.v1");
-        let def: Vec<String> = ["crew.briefing.read.v1", "thread.plan.read.v1"]
-            .map(str::to_owned)
-            .to_vec();
-        let with_ctx = [def.as_slice(), &[k.into()]].concat();
-        for on in ["contributors", "1", "true", "on"] {
-            assert_eq!(p(None, Some(on)), Some(with_ctx.clone()));
+    fn kernel_context_selector_overrides_context_without_dropping_wildcard_reads() {
+        for on in ["contributors", "1", "true", "on", " ON "] {
+            assert_eq!(parse_kernel_context(Some(on)), Some(true), "{on:?}");
         }
-        for off in ["legacy", "0", "false", "off"] {
-            assert_eq!(p(None, Some(off)), None);
+        for off in ["legacy", "0", "false", "off", " OFF "] {
+            assert_eq!(parse_kernel_context(Some(off)), Some(false), "{off:?}");
         }
-        let one = |s: &str| Some(vec![s.to_owned()]);
-        assert_eq!(p(None, None), None);
-        assert_eq!(p(Some("legacy"), None), Some(vec![]));
-        assert_eq!(p(Some("legacy"), Some("contributors")), one(k));
-        assert_eq!(p(Some("a,context.assemble.v1"), Some("off")), one("a"));
-        assert_eq!(p(Some("*"), Some("legacy")), Some(def));
+        for unset in [None, Some(""), Some("   "), Some("other")] {
+            assert_eq!(parse_kernel_context(unset), None, "{unset:?}");
+        }
+        // `*` with explicit legacy context keeps the wildcard instead of swapping in a fixed
+        // default list, so future or listed reads stay selected.
+        assert_eq!(parse_kernel_reads(Some("*")), Some(vec!["*".to_owned()]));
+        assert_eq!(parse_kernel_context(Some("legacy")), Some(false));
+    }
+
+    #[test]
+    fn kernel_driver_selector_handles_legacy_registered_and_family_lists() {
+        let legacy = [None, Some(""), Some(" "), Some("legacy"), Some("LEGACY")];
+        let falsy = [Some("0"), Some("false"), Some("off"), Some(" , ")];
+        for raw in legacy.into_iter().chain(falsy) {
+            assert_eq!(parse_kernel_drivers(raw), KernelDriverSelector::Legacy);
+        }
+        let reg = [Some("registered"), Some("REGISTERED"), Some("1")];
+        let on = [Some("true"), Some("on"), Some("*"), Some("claude, *")];
+        for raw in reg.into_iter().chain(on) {
+            let parsed = parse_kernel_drivers(raw);
+            assert_eq!(parsed, KernelDriverSelector::RegisteredAll);
+        }
+        let only = parse_kernel_drivers(Some(" Claude , CODEX , claude , , "));
+        let want = KernelDriverSelector::Only(vec!["claude".into(), "codex".into()]);
+        assert_eq!(only, want);
+    }
+
+    #[test]
+    fn kernel_provider_selector_uses_the_driver_grammar() {
+        for raw in [None, Some(""), Some("legacy"), Some("0"), Some("false")] {
+            assert_eq!(parse_kernel_providers(raw), KernelProviderSelector::Legacy);
+        }
+        for raw in ["registered", "1", "true", "ON", "*", "codex,*"] {
+            assert_eq!(
+                parse_kernel_providers(Some(raw)),
+                KernelProviderSelector::RegisteredAll
+            );
+        }
+        let only = parse_kernel_providers(Some(" Codex , claude, codex "));
+        let want = KernelProviderSelector::Only(vec!["codex".into(), "claude".into()]);
+        assert_eq!(only, want);
     }
 
     #[test]
@@ -289,6 +361,46 @@ mod tests {
         assert_eq!(
             parse_kernel_integrations(Some(" Browser.Adapter.V1 ,  VOICE.ADAPTER.V1 , ")),
             vec!["browser.adapter.v1", "voice.adapter.v1"]
+        );
+    }
+
+    #[test]
+    fn kernel_values_apply_wildcard_reads_legacy_context_and_engine_selectors() {
+        let mut config = CoreConfig::new(
+            std::path::PathBuf::from("/tmp/orbyn-kernel-config-test"),
+            "http://127.0.0.1:1".into(),
+        );
+        apply_kernel_values(
+            &mut config,
+            Some("*"),
+            Some("legacy"),
+            Some("registered"),
+            Some("codex"),
+        );
+        assert_eq!(config.kernel_reads, vec!["*".to_owned()]);
+        assert_eq!(config.kernel_context, Some(false));
+        assert_eq!(
+            config.engines.kernel_drivers,
+            KernelDriverSelector::RegisteredAll
+        );
+        assert_eq!(
+            config.engines.kernel_providers,
+            KernelProviderSelector::Only(vec!["codex".to_owned()])
+        );
+
+        apply_kernel_values(
+            &mut config,
+            Some("legacy"),
+            Some("contributors"),
+            None,
+            None,
+        );
+        assert!(config.kernel_reads.is_empty());
+        assert_eq!(config.kernel_context, Some(true));
+        assert_eq!(config.engines.kernel_drivers, KernelDriverSelector::Legacy);
+        assert_eq!(
+            config.engines.kernel_providers,
+            KernelProviderSelector::Legacy
         );
     }
 }

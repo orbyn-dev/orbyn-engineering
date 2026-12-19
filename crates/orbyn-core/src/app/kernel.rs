@@ -119,9 +119,13 @@ impl Core {
     }
 
     /// Whether the trusted local selector routes turn context assembly through ordered
-    /// contributors (`context.assemble.v1`). Default stays legacy until promoted.
+    /// contributors (`context.assemble.v1`). `ORBYN_KERNEL_CONTEXT` overrides the read selection;
+    /// otherwise a wildcard or an explicit key enables it.
     pub(crate) fn kernel_context_selected(&self) -> bool {
-        self.kernel_read_selected(CONTEXT_ASSEMBLE_KEY)
+        match self.config.kernel_context {
+            Some(selected) => selected,
+            None => self.kernel_read_selected(CONTEXT_ASSEMBLE_KEY),
+        }
     }
 
     /// Whether the compiled Kernel integration adapter `key` is active (registered, selected,
@@ -442,5 +446,36 @@ mod tests {
             2,
             "the legacy rollback must not call the kernel"
         );
+    }
+
+    #[test]
+    fn kernel_context_override_keeps_wildcard_reads_selected() {
+        use crate::app::kernel::CONTEXT_ASSEMBLE_KEY;
+
+        let dir = crate::testing::TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        config.crew_confine_workers = false;
+        config.kernel_reads = vec!["*".to_owned()];
+        config.kernel_context = Some(false);
+        let core = Core::open(config.clone()).unwrap();
+        assert!(core.kernel_read_selected("crew.briefing.read.v1"));
+        assert!(!core.kernel_context_selected());
+        drop(core);
+        let mut context_on = config.clone();
+        context_on.kernel_context = Some(true);
+        let core = Core::open(context_on).unwrap();
+        assert!(core.kernel_context_selected());
+        drop(core);
+        let mut reads_explicit = config.clone();
+        reads_explicit.kernel_reads = vec![CONTEXT_ASSEMBLE_KEY.to_owned()];
+        reads_explicit.kernel_context = None;
+        let core = Core::open(reads_explicit).unwrap();
+        assert!(core.kernel_context_selected());
+        drop(core);
+        let mut reads_off = config;
+        reads_off.kernel_reads.clear();
+        reads_off.kernel_context = None;
+        let core = Core::open(reads_off).unwrap();
+        assert!(!core.kernel_context_selected());
     }
 }
