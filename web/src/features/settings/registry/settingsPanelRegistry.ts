@@ -56,66 +56,45 @@ function ArchiveSettingsLink() {
   );
 }
 
-/** Complete compiled fallback map for all 21 Settings sections (direct + rollback). */
-export const LEGACY_SETTINGS_VIEWS: Readonly<Record<SettingsSection, SettingsPanelComponent>> =
-  Object.freeze({
-    general: GeneralSection,
-    account: AccountSection,
-    connections: ConnectionsSection,
-    appearance: AppearanceSection,
-    chat: ChatSection,
-    diffs: DiffsSection,
-    tasks: ScheduledTaskDefaults,
-    "source-control": SourceControlSection,
-    worktrees: WorktreesSection,
-    browser: BrowserProfilesSection,
-    crew: CrewSettingsSection,
-    secrets: SecretsSection,
-    labs: LabsSection,
-    about: AboutSection,
-    archive: ArchiveSettingsLink,
-    keybindings: KeybindingsSection,
-    providers: ProvidersSection,
-    tools: ToolsConnectorsSection,
-    threads: ThreadsSection,
-    projects: ProjectsSection,
-    maintenance: MaintenanceSection,
-  });
+type SettingsPanelEntry = CompiledPanelEntry<SettingsSection, Record<string, never>>;
 
-/** The 13 low-risk Settings panels registered on the compiled Kernel panel registry. */
-export const MIGRATED_SETTINGS_PANELS: readonly CompiledPanelEntry<
-  MigratedSettingsSection,
-  Record<string, never>
->[] = [
+/** Single compiled table of every Settings section and its client view when one exists. */
+export const SETTINGS_PANELS: readonly SettingsPanelEntry[] = Object.freeze([
   { id: "general", clientView: "settings.general.v1", Component: GeneralSection },
+  { id: "account", Component: AccountSection },
+  { id: "connections", Component: ConnectionsSection },
+  { id: "appearance", Component: AppearanceSection },
   { id: "chat", clientView: "settings.chat.v1", Component: ChatSection },
   { id: "diffs", clientView: "settings.diffs.v1", Component: DiffsSection },
-  { id: "worktrees", clientView: "settings.worktrees.v1", Component: WorktreesSection },
-  { id: "source-control", clientView: "settings.source-control.v1", Component: SourceControlSection },
   { id: "tasks", clientView: "settings.tasks.v1", Component: ScheduledTaskDefaults },
-  { id: "threads", clientView: "settings.threads.v1", Component: ThreadsSection },
+  { id: "source-control", clientView: "settings.source-control.v1", Component: SourceControlSection },
+  { id: "worktrees", clientView: "settings.worktrees.v1", Component: WorktreesSection },
+  { id: "browser", clientView: "settings.browser.v1", Component: BrowserProfilesSection },
+  { id: "crew", Component: CrewSettingsSection },
+  { id: "secrets", Component: SecretsSection },
+  { id: "labs", clientView: "settings.labs.v1", Component: LabsSection },
   { id: "about", clientView: "settings.about.v1", Component: AboutSection },
   { id: "archive", clientView: "settings.archive.v1", Component: ArchiveSettingsLink },
   { id: "keybindings", clientView: "settings.keybindings.v1", Component: KeybindingsSection },
-  { id: "browser", clientView: "settings.browser.v1", Component: BrowserProfilesSection },
-  { id: "labs", clientView: "settings.labs.v1", Component: LabsSection },
+  { id: "providers", Component: ProvidersSection },
   { id: "tools", clientView: "settings.tools.v1", Component: ToolsConnectorsSection },
-];
+  { id: "threads", clientView: "settings.threads.v1", Component: ThreadsSection },
+  { id: "projects", Component: ProjectsSection },
+  { id: "maintenance", Component: MaintenanceSection },
+] as const);
+
+export const SETTINGS_VIEWS: Readonly<Record<SettingsSection, SettingsPanelComponent>> =
+  Object.freeze(
+    Object.fromEntries(SETTINGS_PANELS.map((entry) => [entry.id, entry.Component])) as Record<
+      SettingsSection,
+      SettingsPanelComponent
+    >,
+  );
 
 export const SETTINGS_PANEL_REGISTRY = createCompiledPanelRegistry<
-  MigratedSettingsSection,
+  SettingsSection,
   Record<string, never>
->(MIGRATED_SETTINGS_PANELS);
-
-let kernelSettingsPanelsOverride: boolean | null = null;
-
-export function isKernelSettingsPanelsEnabled(): boolean {
-  return kernelSettingsPanelsOverride ?? true;
-}
-
-export function setKernelSettingsPanelsEnabledForTest(enabled: boolean | null): void {
-  kernelSettingsPanelsOverride = enabled;
-}
+>(SETTINGS_PANELS);
 
 export interface ResolvedSettingsPanel {
   readonly Component: SettingsPanelComponent;
@@ -123,21 +102,7 @@ export interface ResolvedSettingsPanel {
   readonly isRegistryBacked: boolean;
 }
 
-export function resolveSettingsSectionPanel(
-  section: SettingsSection,
-  options?: { readonly useRegistry?: boolean; readonly clientView?: string | null },
-): ResolvedSettingsPanel {
-  const fallback = LEGACY_SETTINGS_VIEWS[section];
-  const useRegistry = options?.useRegistry ?? isKernelSettingsPanelsEnabled();
-  if (!useRegistry || !SETTINGS_PANEL_REGISTRY.resolveById(section)) {
-    return { Component: fallback, fallback, isRegistryBacked: false };
-  }
-  const resolution = SETTINGS_PANEL_REGISTRY.resolve(
-    section,
-    options?.clientView ? { client_view: options.clientView } : undefined,
-  );
-  if (resolution.Component) {
-    return { Component: resolution.Component, fallback, isRegistryBacked: true };
-  }
-  return { Component: fallback, fallback, isRegistryBacked: false };
+export function resolveSettingsSectionPanel(section: SettingsSection): ResolvedSettingsPanel {
+  const Component = SETTINGS_VIEWS[section];
+  return { Component, fallback: Component, isRegistryBacked: true };
 }

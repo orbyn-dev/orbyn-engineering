@@ -1,6 +1,6 @@
 import { Clock, GitPullRequest, Puzzle, Users } from "lucide-react";
-import { Fragment, useMemo, type ReactNode } from "react";
-import { ContributionHost, orderContributions, resolveContributionSurfaceMode, validateContributionEntries, type ContributionEntry } from "../../../../product/contributions/registry";
+import { useMemo, type ReactNode } from "react";
+import { ContributionHost, orderContributions, validateContributionEntries, type ContributionEntry } from "../../../../product/contributions/registry";
 import { routeHref, type Route } from "../../../../product/state/route";
 import { useCrewFlag, useSharedNeeds } from "../../../crew";
 import { IssuesNav } from "../../../issues";
@@ -55,9 +55,6 @@ export function SidebarWorkLinks({ route, entries = SIDEBAR_WORK_CONTRIBUTIONS }
   const scope = useMemo(() => (repo ? { repo } : {}), [repo]);
   const inCrew = (route.name === "crew" && route.tab !== "inbox") || route.name === "gate";
   const props = useMemo<SidebarWorkContributionProps>(() => ({ route, crew, scope, inCrew }), [route, crew, scope, inCrew]);
-  if (resolveContributionSurfaceMode() === "fallback") {
-    return <>{SIDEBAR_WORK_CONTRIBUTIONS.map((e) => (!e.when || e.when(props) ? <Fragment key={e.id}>{e.render(props)}</Fragment> : null))}</>;
-  }
   const ordered = entries === SIDEBAR_WORK_CONTRIBUTIONS ? entries : orderContributions(validateContributionEntries(entries));
   return <>{ordered.map((entry) => <ContributionHost key={entry.id} entry={entry} props={props} resetKey={props} />)}</>;
 }

@@ -2653,6 +2653,9 @@ and re-checks the original gates. `invoke_with` adds per-request cancellation an
 `Registry::shutdown` is a `draining -> stopped` barrier draining in-flight calls before disposing
 ready plugins outside locks. Adding a first-party
 capability is documented in [kernel-plugins.md](kernel-plugins.md).
+On the web side, Settings sections resolve through one compiled table and sidebar, palette
+and composer contributions always render through the contribution host; the duplicate legacy
+fallback maps and surface mode switches were retired.
 
 ## Settings and maintenance
 

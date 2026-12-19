@@ -1,5 +1,5 @@
-import { Fragment, type ReactNode } from "react";
-import { ContributionHost, orderContributions, resolveContributionSurfaceMode, validateContributionEntries, type ContributionEntry } from "../../../../product/contributions/registry";
+import type { ReactNode } from "react";
+import { ContributionHost, orderContributions, validateContributionEntries, type ContributionEntry } from "../../../../product/contributions/registry";
 import { BotFace, resolveConfiguredFaceStyle, useCrewProfiles } from "../../../crew";
 import { ComposerVoiceButton } from "../../../voice";
 
@@ -56,15 +56,6 @@ export function ComposerActionContributions({
   resetKey?: unknown;
   entries?: readonly ContributionEntry<ComposerActionContributionProps>[];
 }) {
-  if (resolveContributionSurfaceMode() === "fallback") {
-    return (
-      <>
-        {COMPOSER_ACTION_CONTRIBUTIONS.map((entry) =>
-          !entry.when || entry.when(props) ? <Fragment key={entry.id}>{entry.render(props)}</Fragment> : null,
-        )}
-      </>
-    );
-  }
   const ordered = entries === COMPOSER_ACTION_CONTRIBUTIONS ? entries : orderContributions(validateContributionEntries(entries));
   return <>{ordered.map((entry) => <ContributionHost key={entry.id} entry={entry} props={props} resetKey={resetKey} />)}</>;
 }
