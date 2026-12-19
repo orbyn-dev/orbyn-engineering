@@ -7,18 +7,18 @@ import type { CapacityState } from "../../../../generated/CapacityState";
 import type { Project } from "../../../../generated/Project";
 import type { ReviewCoverage } from "../../../../generated/ReviewCoverage";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { installMockFetch } from "../../../../test-support";
 import { CrewPanelTab } from "./CrewPanelTab";
 import { useCrewPanelFocus } from "./crewPanelFocus";
 import { useWatchFocus } from "./watchFocus";
-
 const project = { id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project;
 const planner = { id: "p-planner", name: "orbyn-planner", trusted: true, is_git: true, path: "/fixture/planner" } as Project;
 let mock: MockApi;
 
 beforeEach(() => {
   mock = installMockFetch();
-  window.location.hash = "";
+  window.location.hash = ""; useConnection.setState({ crewPreview: true });
   window.localStorage.clear();
   useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
   useWatchFocus.getState().clear();

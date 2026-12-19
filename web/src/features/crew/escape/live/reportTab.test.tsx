@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { escapeReportOf } from "../../../../../mock/escapeReport";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { LiveEscapes } from "./LiveEscapes";
 import { log, project, row, stubFetch, type Answer, type Call } from "./support";
 
@@ -25,6 +26,7 @@ function Routed() {
 
 beforeEach(() => {
   window.location.hash = "#/settings/crew/escapes?repo=p-app";
+  useConnection.setState({ crewPreview: true });
   const calls: Call[] = [];
   stubFetch(
     {

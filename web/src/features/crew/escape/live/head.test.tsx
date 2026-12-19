@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { LiveEscapes } from "./LiveEscapes";
 import { log, posts, project, row, stubFetch, type Answer, type Call } from "./support";
 
@@ -20,6 +21,7 @@ let answers: {
 
 beforeEach(() => {
   calls = [];
+  useConnection.setState({ crewPreview: true });
   answers = {
     preview: { status: 200, body: { enabled: true } },
     projects: { status: 200, body: [project] },

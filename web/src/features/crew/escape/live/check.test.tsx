@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import type { EscapeCheckRow } from "../../../../generated/EscapeCheckRow";
 import { LiveEscapes } from "./LiveEscapes";
 import { ESCAPE_LIVE_FRAMES, ESCAPE_LIVE_SCREENS } from "./screens";
@@ -42,6 +43,7 @@ const confirmed = (check: EscapeCheckRow) => ({
 
 beforeEach(() => {
   calls = [];
+  useConnection.setState({ crewPreview: true });
   answers = {
     preview: { status: 200, body: { enabled: true } },
     projects: { status: 200, body: [project] },

@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { redirect } from "../../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { useCrewPreview } from "../autopilot/approvals/useCrew";
+import { useCrewFlag } from "../flow/live/useCrewFlag";
 import { Frame } from "../shared/Frame";
 import type { Period } from "./contract";
 import { Dashboard } from "./Dashboard";
@@ -32,7 +32,7 @@ export function LiveDashboard({
   onChoice?: (project: string, days: Period) => void;
   onResolved?: (project: string, days: Period) => void;
 }) {
-  const on = useCrewPreview();
+  const on = useCrewFlag();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);

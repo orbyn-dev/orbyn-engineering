@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { LiveEscapes } from "./LiveEscapes";
 import { bodyOf, log, post, posts, possible, project, row, stubFetch, type Answer, type Call } from "./support";
 
@@ -19,6 +20,7 @@ let answers: {
 
 beforeEach(() => {
   calls = [];
+  useConnection.setState({ crewPreview: true });
   const confirmed = log({ total: 3, possible: 0, rows: log().rows.filter((one) => one.state === "confirmed") });
   answers = {
     preview: { status: 200, body: { enabled: true } },

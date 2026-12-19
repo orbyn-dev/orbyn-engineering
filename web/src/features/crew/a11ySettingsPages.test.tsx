@@ -41,7 +41,7 @@ const PAGES: [string, Scenario][] = [
 describe("every Settings › Crew sub-page passes the structural audit", () => {
   it.each(PAGES)("#/settings/crew/%s", async (path, scenario) => {
     installMockFetch().reset(scenario);
-    useConnection.setState({ remote: false });
+    useConnection.setState({ remote: false, crewPreview: true });
     window.location.hash = `#/settings/crew/${path}`;
     const { container } = render(<CrewSettingsSection />);
     // A real wait: each page reads its own routes and settles on its own; there is no one event to wait for.

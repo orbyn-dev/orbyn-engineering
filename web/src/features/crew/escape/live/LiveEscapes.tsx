@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
-import { useCrewPreview } from "../../autopilot/approvals/useCrew";
+import { useCrewFlag } from "../../flow/live/useCrewFlag";
 import { Frame } from "../../shared/Frame";
 import { LiveEscapeDashboard } from "./LiveEscapeDashboard";
 import { LiveEscapeDetail } from "./LiveEscapeDetail";
@@ -24,7 +24,7 @@ function Card({ children }: { children: ReactNode }) {
  * links of the log and the coverage map carry it), falling back to the first one listed when it is not visible.
  */
 export function LiveEscapes({ view, id, panel = false, initial }: { view: "log" | "possible" | "dashboard" | "detail"; id?: string; panel?: boolean; initial?: string }) {
-  const on = useCrewPreview();
+  const on = useCrewFlag();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);

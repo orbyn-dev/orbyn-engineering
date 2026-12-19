@@ -7,6 +7,7 @@ import type { AreaCoverageDetail } from "../../../../generated/AreaCoverageDetai
 import type { CapacityState } from "../../../../generated/CapacityState";
 import type { ReviewCoverage } from "../../../../generated/ReviewCoverage";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { capacityApi } from "./api";
 import { LiveCapacity } from "./LiveCapacity";
 
@@ -64,6 +65,7 @@ const sent = () => vi.mocked(fetch).mock.calls.map(([url, init]) => `${init?.met
 
 beforeEach(() => {
   hold = null;
+  useConnection.setState({ crewPreview: true });
   answers = { preview: { status: 200, body: { enabled: true } }, capacity: { status: 200, body: state() }, save: { status: 200, body: state() }, coverage: { status: 200, body: coverage() }, areaCoverage: { status: 200, body: areaDetail() }, projects: { status: 200, body: [project] }, coverageBy: {} };
   useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
   vi.stubGlobal(
@@ -110,15 +112,10 @@ describe("Review capacity on the real routes", () => {
   });
 
   it("draws nothing and reads no capacity route while Crew Preview is off", async () => {
-    answers.preview = { status: 404, body: { code: "not_found", message: "Not found" } };
+    useConnection.setState({ crewPreview: false });
     const { container } = render(<LiveCapacity view="settings" />);
-    await waitFor(() => expect(sent()).toContain("GET /api/crew/preview"));
-    // The read has been asked; wait until its 404 has settled into the shared read before asserting nothing was drawn.
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
     expect(container).toBeEmptyDOMElement();
+    expect(sent().filter((call) => call.includes("/api/crew/preview"))).toHaveLength(0);
     expect(sent().filter((call) => call.includes("/capacity"))).toHaveLength(0);
   });
 
