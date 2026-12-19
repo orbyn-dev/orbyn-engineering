@@ -11,7 +11,7 @@ import { WorktreeCleanup } from "../maintenance/WorktreeCleanup";
 import { ProjectsSection } from "../projects/Projects";
 import { ScopeSentence } from "../rows/ScopeSentence";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
-import { sentEdits } from "../rows/preferenceWrites.test-support";
+import { preferenceWrites, sentEdits } from "../rows/preferenceWrites.test-support";
 import { SourceControlSection } from "./SourceControlSection";
 import { WorktreesSection } from "./WorktreesSection";
 
@@ -335,4 +335,23 @@ it("keeps RepositoryAccess and Linear repository bindings reachable when >= 2 pr
   await user.click(await screen.findByRole("radio", { name: "Orbyn team" }));
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(issues.writes).toContain("bind:p-site:linear:Orbyn team"));
+});
+
+it("edits a project override after choosing the project in the scope selector", async () => {
+  const user = userEvent.setup();
+  serveForges([]);
+  window.location.hash = "#/settings/source-control";
+  render(
+    <SettingsScopeProvider section="source-control">
+      <ScopeSentence />
+      <SourceControlSection />
+    </SettingsScopeProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Project scope: All projects" }));
+  await user.click(screen.getByRole("menuitemradio", { name: "orbyn-engineering-app" }));
+  expect(await screen.findByRole("button", { name: "Project scope: orbyn-engineering-app" })).toBeEnabled();
+  const group = await screen.findByRole("radiogroup", { name: "Co-authored attribution" });
+  await user.click(within(group).getByRole("radio", { name: "On" }));
+  await waitFor(() => expect(sentEdits().at(-1)).toEqual({ orbyn_coauthor_attribution: { op: "set", value: true } }));
+  expect(preferenceWrites().at(-1)?.scope).toEqual({ selection: { kind: "project_group", group_key: "mock:p-app" } });
 });
