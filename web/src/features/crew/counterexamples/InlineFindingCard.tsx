@@ -53,11 +53,24 @@ function describeFrame(frame: CounterexampleSample, labels: Map<string, string>)
   return `The header names ${detail ?? "nothing"} and the body belongs to ${body ?? "nothing"}.`;
 }
 
-function describeSteps(steps: readonly { kind: string; item?: string }[], labels: Map<string, string>): string {
+interface SurfaceCopy {
+  open: string;
+  body: string;
+  empty: string;
+}
+
+function surfaceFor(fixture: string | null | undefined): SurfaceCopy {
+  if (fixture === "issuesSwitchIdentity") {
+    return { open: "Open Issues", body: "Synthetic issue body", empty: "No issue shown" };
+  }
+  return { open: "Open Reviews", body: "Synthetic review body", empty: "No review shown" };
+}
+
+function describeSteps(steps: readonly { kind: string; item?: string }[], labels: Map<string, string>, surface: SurfaceCopy): string {
   if (steps.length === 0) return "No reduced sequence is recorded.";
   return steps
     .map((step) => {
-      if (step.kind === "open") return "Open Reviews";
+      if (step.kind === "open") return surface.open;
       const label = labelOf(step.item, labels) ?? step.item ?? "item";
       return step.kind === "waitFor" ? `Wait for ${label}` : `Select ${label}`;
     })
@@ -69,7 +82,7 @@ function shortRevision(value: string | null | undefined): string {
   return value === "runner" ? "runner tree" : `rev ${value.slice(0, 8)}`;
 }
 
-function FrameView({ frame, labels }: { frame: CounterexampleSample; labels: Map<string, string> }) {
+function FrameView({ frame, labels, surface }: { frame: CounterexampleSample; labels: Map<string, string>; surface: SurfaceCopy }) {
   const selected = labelOf(frame.selected, labels);
   const detail = labelOf(frame.detail, labels);
   const body = labelOf(frame.body, labels);
@@ -81,9 +94,9 @@ function FrameView({ frame, labels }: { frame: CounterexampleSample; labels: Map
         <b>{selected ?? "None"}</b>
       </div>
       <div className="ce-frame-detail">
-        <div className="ce-frame-head">{detail ?? (frame.loading ? "Loading…" : "No review shown")}</div>
+        <div className="ce-frame-head">{detail ?? (frame.loading ? "Loading…" : surface.empty)}</div>
         {body ? (
-          <p className={`ce-frame-body${mismatchedBody ? " is-mismatch" : ""}`}>{`Synthetic review body ${body}`}</p>
+          <p className={`ce-frame-body${mismatchedBody ? " is-mismatch" : ""}`}>{`${surface.body} ${body}`}</p>
         ) : frame.loading ? (
           <span className="ce-skel" aria-hidden="true" />
         ) : null}
@@ -152,6 +165,7 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
   const run = read.data?.run ?? null;
   const scenario = scenarioRead.data ?? null;
   const labels = useMemo(() => labelsFor(scenario), [scenario]);
+  const surface = useMemo(() => surfaceFor(scenario?.spec.fixture), [scenario?.spec.fixture]);
   const reduced = finding?.reduced ?? run?.report?.reduced ?? null;
   const timeline = useMemo<CounterexampleSample[]>(() => reduced?.timeline ?? [], [reduced]);
   const title = finding?.title ?? item.title;
@@ -232,7 +246,7 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
       {assignment ? (
         <p className="ce-note">
           {`Repair owner: @${assignment.ownerBotId}`}
-          {assignment.verifierBotId ? ` · Independent check: @${assignment.verifierBotId}` : " · Independent checker not assigned"}
+          {assignment.verifierBotId ? ` · Assigned verifier: @${assignment.verifierBotId}` : " · Assigned verifier: not assigned"}
           {finding && finding.attempts > 0 ? ` · ${finding.attempts} failed ${finding.attempts === 1 ? "repair" : "repairs"}` : ""}
         </p>
       ) : null}
@@ -247,7 +261,7 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
           ) : (
             <>
               <div className="ce-stage" role="img" aria-label={describeFrame(frame, labels)}>
-                <FrameView frame={frame} labels={labels} />
+                <FrameView frame={frame} labels={labels} surface={surface} />
               </div>
               <p className="ce-caption" role="status">{describeFrame(frame, labels)}</p>
               <div
@@ -312,7 +326,7 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
             <dt>Rule</dt>
             <dd>{scenario?.spec.rule ?? "identity"}</dd>
             <dt>Reduced sequence</dt>
-            <dd>{reduced ? describeSteps(reduced.steps, labels) : "No reduction recorded"}</dd>
+            <dd>{reduced ? describeSteps(reduced.steps, labels, surface) : "No reduction recorded"}</dd>
             <dt>Reply order</dt>
             <dd>{reduced && reduced.replyOrder.length > 0 ? reduced.replyOrder.map((key) => labelOf(key, labels) ?? key).join(" → ") : "—"}</dd>
             <dt>Evidence</dt>

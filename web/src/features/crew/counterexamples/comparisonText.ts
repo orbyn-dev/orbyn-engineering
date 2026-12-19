@@ -158,7 +158,7 @@ export function answerCopy(view: CounterexampleComparisonView): { tone: string; 
       return { tone: "is-ok", label: "Rule saved", text: `${saved} Future changes must do the same.` };
     }
     case "acceptBoth":
-      return { tone: "is-ok", label: "Both valid", text: "Both fixes stay valid. Either behavior is fine for future changes." };
+      return { tone: "is-ok", label: "Both valid", text: "Both fixes are accepted on this comparison; no project rule was saved." };
     case "decideLater":
       return { tone: "is-warn", label: "Still open", text: "No rule saved. The question stays open; I’ll ask again when you’re ready." };
     case "dismiss":
