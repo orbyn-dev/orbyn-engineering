@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRoute } from "../../../product/state/route";
 import { useRepo } from "../autopilot/approvals/AutonomyAreas";
 import { useCrewFlag } from "../flow/live/useCrewFlag";
@@ -49,7 +49,11 @@ function Live({ children }: { children: ReactNode }) {
   }, [entry, state]);
   // The shell remounts the screen on every address change. Keep the pending focus target above it.
   const [requestId, setRequestId] = useState<string>();
-  return <Context.Provider value={{ project, inboxProject, state, requestId, setRequestId }}>{children}</Context.Provider>;
+  const value = useMemo<Shared>(
+    () => ({ project, inboxProject, state, requestId, setRequestId }),
+    [project, inboxProject, state, requestId],
+  );
+  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
 /** The window's shared read, or null where none is mounted (the caller then reads for itself). */
