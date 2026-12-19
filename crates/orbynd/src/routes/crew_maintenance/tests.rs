@@ -208,3 +208,116 @@ async fn maintenance_http_trust_person_gate_and_watcher_toggle() {
         == orbyn_contracts::NeedsYouKind::RepairProposal
         && item.id == proposal_id));
 }
+
+#[tokio::test]
+async fn maintenance_design_frames_need_person_and_route_design_change() {
+    let served = serve().await;
+    let project = fixtures::project(
+        &served.core,
+        &served.dir.to_string_lossy(),
+        "MaintDesignHttp",
+        false,
+    );
+    let design_url = format!(
+        "/api/crew/projects/{}/maintenance/design-frames",
+        project.id
+    );
+    let body = json!({ "frames": ["frame-login"], "revision": "design-http-1" });
+
+    // An untrusted project is refused even for a person.
+    assert_eq!(
+        served
+            .call("POST", &design_url, true, Some(body.clone()))
+            .await
+            .0,
+        403
+    );
+    served
+        .core
+        .store
+        .trust_project(&project.id, "test")
+        .unwrap();
+    // A local caller without the person key cannot report design drift.
+    assert_eq!(
+        served
+            .call("POST", &design_url, false, Some(body.clone()))
+            .await
+            .0,
+        403
+    );
+
+    let ts = orbyn_core::util::now();
+    let frames = vec!["frame-login".to_owned()];
+    served
+        .core
+        .store
+        .upsert_crew_feature_health(orbyn_core::store::crew_maintenance::RegisterFeatureParams {
+            id: "feat-design-http",
+            project_id: &project.id,
+            feature_key: "checkout",
+            title: "Checkout",
+            health_state: orbyn_contracts::FeatureHealthState::Verified,
+            bound_decision_ids: &[],
+            bound_check_ids: &[],
+            bound_paths: &[],
+            bound_design_frames: &frames,
+            verified_revision: Some("rev-1"),
+            watcher_enabled: true,
+            evidence_uri: Some("artifact://checkout"),
+            now_ts: &ts,
+        })
+        .unwrap();
+    let routine = served
+        .core
+        .create_crew_routine_chain(
+            &project.id,
+            serde_json::from_value(json!({
+                "name": "Compare drift",
+                "triggerKind": "design_change",
+                "actionKind": "compare_design_drift",
+                "requiresApproval": false
+            }))
+            .unwrap(),
+            "person",
+        )
+        .unwrap();
+    let (status, result) = served.call("POST", &design_url, true, Some(body)).await;
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["affectedFeatures"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        result["affectedFeatures"][0]["id"],
+        json!("feat-design-http")
+    );
+    assert_eq!(
+        result["affectedFeatures"][0]["healthState"],
+        json!("at_risk")
+    );
+    let observations = served
+        .core
+        .store
+        .list_always_on_observations(&project.id)
+        .unwrap();
+    assert!(observations.iter().any(|observation| {
+        observation.kind == orbyn_contracts::AlwaysOnObservationKind::DesignDrift
+            && observation.source_key == "frame-login"
+            && observation.revision == "design-http-1"
+    }));
+    let receipt = served
+        .core
+        .store
+        .get_crew_routine_receipt(&project.id, &routine.id, "design-http-1")
+        .unwrap()
+        .expect("routine receipt");
+    assert_eq!(
+        receipt.status,
+        orbyn_contracts::RoutineReceiptStatus::Completed
+    );
+    // An empty revision is rejected without touching features.
+    let invalid = json!({ "frames": ["frame-login"], "revision": "   " });
+    let (status, _) = served.call("POST", &design_url, true, Some(invalid)).await;
+    assert!((400..500).contains(&status), "status {status}");
+    // An unknown field is rejected without touching features.
+    let unknown = json!({ "frames": ["frame-login"], "revision": "design-http-2", "extra": true });
+    let (status, _) = served.call("POST", &design_url, true, Some(unknown)).await;
+    assert!((400..500).contains(&status), "status {status}");
+}

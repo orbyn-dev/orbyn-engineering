@@ -135,6 +135,23 @@ impl Core {
         req: RecordObservationRequest,
         observed_at: Option<&str>,
     ) -> Result<AlwaysOnObservation> {
+        let (event, clean_paths, changed) =
+            self.ingest_always_on_observation(project_id, req, observed_at)?;
+        // A delayed notification must not invalidate a newer verification.
+        if changed {
+            self.route_observation(&event, &clean_paths)?;
+        }
+        Ok(event)
+    }
+
+    /// Stores one validated observation and links its decisions without routing it to
+    /// maintenance or routines; a batch producer routes its change once for every frame.
+    pub(crate) fn ingest_always_on_observation(
+        &self,
+        project_id: &str,
+        req: RecordObservationRequest,
+        observed_at: Option<&str>,
+    ) -> Result<(AlwaysOnObservation, Vec<String>, bool)> {
         self.always_on_access(project_id)?;
         let redactor = self.display_redactor()?;
         let source_key = validate_safe_text(&req.source_key, MAX_KEY_CHARS, "sourceKey")?;
@@ -195,11 +212,7 @@ impl Core {
                     status,
                     observed_at: &ts,
                 })?;
-        // A delayed notification must not invalidate a newer verification.
-        if changed {
-            self.route_observation(&event, &clean_paths)?;
-        }
-        Ok(event)
+        Ok((event, clean_paths, changed))
     }
 
     /// Marks an observation resolved on green recovery. Never starts an agent.

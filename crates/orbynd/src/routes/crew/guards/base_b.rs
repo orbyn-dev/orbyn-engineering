@@ -390,6 +390,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/maintenance/design-frames",
+        "core record_design_frame_change: Preview, person transport, trusted project, bounded secret-screened frame list and revision, marks only matching watched features AtRisk, records per-frame DesignDrift observations and routes DesignChange routines without bypassing approval or quiet hours; local only",
+    ),
+    (
+        "POST",
         "/api/crew/threads/{id}/stop-all",
         "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
     ),

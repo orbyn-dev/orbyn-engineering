@@ -140,3 +140,19 @@ pub struct CrewMaintenanceState {
     pub features: Vec<CrewFeatureHealth>,
 }
 }
+
+wire! {
+/// A live producer reports changed design frame ids for one revision.
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecordDesignFrameChangeRequest {
+    pub frames: Vec<String>,
+    pub revision: String,
+}
+}
+
+wire! {
+#[serde(rename_all = "camelCase")]
+pub struct DesignFrameChangeResult {
+    pub affected_features: Vec<CrewFeatureHealth>,
+}
+}
