@@ -61,6 +61,12 @@
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-lights]) {
   --bar-lead: calc(16px + var(--lights-w) + 4 * 28px + 3 * 2px + 12px);
 }
+.shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-focus]) {
+  --bar-lead: calc(16px + 4 * 28px + 3 * 2px + 12px + 100px);
+}
+.shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-focus][data-lights]) {
+  --bar-lead: calc(16px + var(--lights-w) + 4 * 28px + 3 * 2px + 12px + 100px);
+}
 .shell[data-nav="hidden"]:has(> .titlebar[data-bar="float"]) {
   grid-template-rows: minmax(0, 1fr);
 }
@@ -126,7 +132,9 @@
   display: inline-flex;
   flex: none;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  width: 100px;
   height: 28px;
   padding: 0 10px;
   border: 0;

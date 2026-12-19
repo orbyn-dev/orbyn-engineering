@@ -71,6 +71,7 @@ describe("layouts by window width", () => {
     await user.click(screen.getByRole("button", { name: "Exit Focus" }));
     expect(sidebar()).toBeVisible();
     expect(panel()).toBeVisible();
+    expect(screen.getByRole("textbox", { name: /^Message/ })).toHaveFocus();
   });
 
   it("keeps Search reachable from the title bar on a narrow window", async () => {

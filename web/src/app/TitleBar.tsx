@@ -196,6 +196,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
       data-nav={(settings ? shown : shown && !useDrawer) ? "shown" : "hidden"}
       data-bar={row ? "row" : "float"}
       data-lights={lights || undefined}
+      data-focus={focusView.active || undefined}
       data-frame={controls ? "windows" : undefined}
     >
       <div ref={dragLayer} className="titlebar-drag" aria-hidden />
@@ -210,7 +211,13 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
         </>
       ) : null}
       {!code && focusView.active ? (
-        <button type="button" className="focus-exit" onClick={() => focusView.leave()}>
+        <button type="button" className="focus-exit" onClick={() => {
+          focusView.leave();
+          requestAnimationFrame(() => {
+            if (document.activeElement !== document.body) return;
+            document.querySelector<HTMLElement>(".composer-field textarea")?.focus({ preventScroll: true });
+          });
+        }}>
           <Minimize2 size={14} aria-hidden />
           Exit Focus
         </button>

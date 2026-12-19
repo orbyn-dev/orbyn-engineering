@@ -84,10 +84,15 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
   // editor-large: said once the file is open, under any trouble the editor has to report.
   const slow = openedInFull ? <OpenedInFull size={file.size} /> : null;
   if (frozen) {
+    const worktreePath = repoId === undefined
+      ? cwd
+      : repoName && cwd ? `${cwd.replace(/[\\/]+$/, "")}/${repoName}` : "";
+    const canOpenInCode = projectId !== "" && (repoId === undefined || worktreePath !== "");
     const openInCode = (line: number, column: number) => {
       void openCodeLocation({
         project_id: projectId, path, line, column, switch_to_ide: true,
-        ...(cwd ? { worktreePath: cwd } : {}),
+        ...(worktreePath ? { worktreePath } : {}),
+        ...(repoId === undefined ? {} : { repoId }),
       }).catch(() => useUi.getState().pushToast("Couldn’t open this checkout in Code."));
     };
     return (
@@ -97,12 +102,17 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
         text={file.content}
         reveal={line}
         standing="read-only"
-        {...(projectId && repoId === undefined ? { onOpenInCode: openInCode } : {})}
+        {...(canOpenInCode ? { onOpenInCode: openInCode } : {})}
         banner={
           locked ? (
             <div className="x2banner" role="status">
               <Lock size={14} aria-hidden />
               <span>This worktree is locked. Files open read-only.</span>
+            </div>
+          ) : file.read_only === true ? (
+            <div className="x2banner" role="status">
+              <Lock size={14} aria-hidden />
+              <span>Read-only. This file cannot be written here.</span>
             </div>
           ) : (
             slow
