@@ -33,6 +33,7 @@ pub mod crew_reality;
 pub mod crew_routines;
 mod crew_workspaces;
 mod db;
+pub use db::ReadGuard;
 mod devices;
 mod governance;
 mod hub;
@@ -125,7 +126,7 @@ pub(crate) const LATEST_EVENT_SCAN: i64 = 5000;
 
 pub struct Store {
     pub(crate) write: Mutex<Connection>,
-    pub(crate) read: Mutex<Connection>,
+    pub(crate) read: db::read_pool::ReadPool,
     pub(crate) epoch: String,
     pub(crate) hub: EventHub,
     pub(crate) project_changes: tokio::sync::watch::Sender<u64>,

@@ -17,6 +17,11 @@ use crate::{Store, crew_escape_retention, migrations, plan_preview_upgrade};
 
 pub(crate) mod integrity;
 pub(crate) mod migration_checksum;
+pub(crate) mod read_pool;
+
+pub use read_pool::ReadGuard;
+
+use read_pool::READ_POOL_SIZE;
 
 /// Events appended in the current transaction, published after commit.
 #[derive(Default)]
@@ -30,7 +35,7 @@ impl Store {
         integrity::recover_after_restart(&mut write)?;
         Ok(Self {
             write: Mutex::new(write),
-            read: Mutex::new(connect(path)?),
+            read: read_pool::ReadPool::open(path, READ_POOL_SIZE)?,
             epoch: epoch.into(),
             hub: EventHub::default(),
             project_changes: tokio::sync::watch::channel(0).0,
@@ -45,48 +50,54 @@ impl Store {
     /// Replaces the on-disk SQLite database at `db_path` with a freshly migrated
     /// empty database while keeping this `Store` usable in place.
     pub fn reset_in_place(&self, db_path: &Path) -> Result<()> {
-        // Consistent lock order: write then read.
+        let _snapshots = self.read.pause_snapshots();
+        // Consistent lock order: write, then the read pool's exclusive swap.
         let mut write = self.writer();
-        let mut read = self.reader();
-        // Release all OS file handles to the database, WAL and SHM files before
-        // unlinking (required on Windows as well as clean on Unix).
         *write = Connection::open_in_memory()?;
-        *read = Connection::open_in_memory()?;
-
-        let reopened: Result<(Connection, Connection)> = (|| {
-            for suffix in ["", "-wal", "-shm"] {
-                let mut os = db_path.as_os_str().to_owned();
-                os.push(suffix);
-                let target = std::path::PathBuf::from(os);
-                match std::fs::remove_file(&target) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error.into()),
+        let swapped = self.read.exclusive(|idle| -> Result<()> {
+            let old = std::mem::take(idle);
+            // Release all OS file handles before unlinking (required on Windows).
+            drop(old);
+            let reopened = (|| -> Result<(Connection, Vec<Connection>)> {
+                for suffix in ["", "-wal", "-shm"] {
+                    let mut os = db_path.as_os_str().to_owned();
+                    os.push(suffix);
+                    let target = std::path::PathBuf::from(os);
+                    match std::fs::remove_file(&target) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                let (fresh_write, _, _) = open_write_db(db_path)?;
+                let fresh_reads = read_pool::open_connections(db_path, READ_POOL_SIZE)?;
+                Ok((fresh_write, fresh_reads))
+            })();
+            match reopened {
+                Ok((fresh_write, fresh_reads)) => {
+                    *write = fresh_write;
+                    *idle = fresh_reads;
+                    Ok(())
+                }
+                Err(error) => {
+                    for _ in 0..READ_POOL_SIZE {
+                        idle.push(Connection::open_in_memory()?);
+                    }
+                    Err(error)
                 }
             }
-
-            let (fresh_write, _, _) = open_write_db(db_path)?;
-            Ok((fresh_write, connect(db_path)?))
-        })();
-
-        match reopened {
-            Ok((fresh_write, fresh_read)) => {
-                *write = fresh_write;
-                *read = fresh_read;
+        });
+        if let Err(error) = swapped {
+            // Best-effort reopen so the live daemon does not stay wedged on unmigrated `:memory:` handles.
+            if db_path.exists()
+                && let Ok(restored_write) = connect(db_path)
+                && let Ok(restored_reads) = read_pool::open_connections(db_path, READ_POOL_SIZE)
+            {
+                *write = restored_write;
+                self.read.exclusive(|idle| *idle = restored_reads);
             }
-            Err(error) => {
-                // Best-effort reopen so the live daemon does not stay wedged on unmigrated `:memory:` handles.
-                if db_path.exists()
-                    && let (Ok(restored_write), Ok(restored_read)) =
-                        (connect(db_path), connect(db_path))
-                {
-                    *write = restored_write;
-                    *read = restored_read;
-                }
-                return Err(error);
-            }
+            return Err(error);
         }
-        drop(read);
         drop(write);
 
         self.cancels
@@ -137,10 +148,8 @@ impl Store {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn reader(&self) -> MutexGuard<'_, Connection> {
-        self.read
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    pub fn reader(&self) -> ReadGuard<'_> {
+        self.read.acquire()
     }
 
     /// Runs `work` in an immediate transaction, then wakes followers for any

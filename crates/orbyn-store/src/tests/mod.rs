@@ -12,6 +12,7 @@ use crate::{Admission, NewApproval, NewThread, Store};
 
 mod approvals_and_migrations;
 mod migration_checksums;
+mod read_pool;
 mod runs_and_admission;
 mod store_integrity;
 mod thread_tool_events;

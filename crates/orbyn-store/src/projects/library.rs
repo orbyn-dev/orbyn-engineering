@@ -766,7 +766,7 @@ impl Store {
 
 #[cfg(any(test, feature = "test-support"))]
 impl Store {
-    pub fn reader_for_test(&self) -> std::sync::MutexGuard<'_, rusqlite::Connection> {
+    pub fn reader_for_test(&self) -> crate::ReadGuard<'_> {
         self.reader()
     }
 
