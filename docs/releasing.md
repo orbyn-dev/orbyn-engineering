@@ -61,6 +61,7 @@ Binary `.onnx` weights are never committed to Git. Packaging is split between re
 
 - A live Developer ID release run exercising the hardened-runtime, `get-task-allow` and `disable-library-validation` release check (`scripts/sign-macos-release.sh` -> `scripts/check-macos-entitlements.sh --release`): `package-macos` wires the split pipeline (#2418), but without an Apple Developer account only ad-hoc runs and unit tests on stand-in bundles have executed so far. Partial Apple secrets fail fast before building.
 - A live Windows Authenticode signing run (the gated step is wired above, but its six signing values are not provisioned), notarization, an MSI or MSIX.
+- The opt-in `desktop/src-gpui` GPUI/RSCode host and `Orbyn IDE.app`: it is excluded from the root workspace, `ci.yml` and `release.yml`; its workspace/CI decision and remaining Windows/signed-installer verification are tracked by #3350 (see [desktop/src-gpui/README.md](../desktop/src-gpui/README.md#workspace-ci-and-release-decision)).
 
 ## Updates
 

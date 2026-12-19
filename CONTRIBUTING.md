@@ -253,7 +253,8 @@ cd engine-host && npm ci && npm test
 excluded from the root workspace (`Cargo.toml`) and keep their own `Cargo.lock`. When you
 change the Tauri shell, run `cargo test` in `desktop/src-tauri` too, after staging the
 `build/` and `binaries/` stand-ins its build script needs
-([desktop/README.md](desktop/README.md#testing)). For the opt-in GPUI host, see
+([desktop/README.md](desktop/README.md#testing)). The opt-in GPUI host stays out of
+`ci.yml` and `release.yml` until #3350; verify it locally with
 [desktop/src-gpui/README.md](desktop/src-gpui/README.md#verification).
 
 On pull requests the automatic workflows include
