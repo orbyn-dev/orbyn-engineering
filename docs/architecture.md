@@ -1954,6 +1954,10 @@ The Claude CLI path reads the same point from its session file (or a named conne
 config dir), rolls back auto-memory writes and carries it once on the next resume as
 `--resume-session-at`; `forget_revert` drops it.
 
+Native Claude fork asks the CLI for a new session with `--resume <id> --fork-session`
+and stores the forked session id on the new thread. Forking at a selected turn falls back
+to the handoff for now because Claude needs the turn's last included message id.
+
 ## What a run changed
 
 A run's change list holds only files a tool named, never what status shows, so a thread

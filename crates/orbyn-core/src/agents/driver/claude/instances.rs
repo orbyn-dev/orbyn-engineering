@@ -104,4 +104,18 @@ impl ClaudeDriver {
         out.extend(self.instance_spawn_env(confined));
         out
     }
+
+    /// The environment for auxiliary CLI processes (MCP App calls, MCP OAuth and
+    /// session forks): the connection's own environment and bound secrets, never
+    /// logged. These runs are unconfined.
+    pub(super) fn control_env(&self) -> Vec<(String, String)> {
+        let mut env: Vec<(String, String)> = self
+            .instance_env(false)
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value.as_str().to_owned()))
+            .collect();
+        env.extend(self.launch_env.iter().cloned());
+        env.extend(self.launch_secrets.iter().cloned());
+        env
+    }
 }
