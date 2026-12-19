@@ -345,7 +345,7 @@ impl Core {
                     if *cancel.borrow() {
                         return cancelled_outcome(runner_seen);
                     }
-                    repeat_error = Some(failure.reason);
+                    repeat_error = Some(self.counterexample_runner_reason(&failure.reason, 240));
                     break;
                 }
             }

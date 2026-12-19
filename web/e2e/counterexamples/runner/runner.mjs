@@ -13,12 +13,13 @@
 // Variant builds (base/A/B/combined) are person-configured with `--variants <path>`; see
 // docs/counterexamples.md. Without a valid variant map this runner observes only the current
 // tree and advertises supportsVariants:false, so the core refuses comparisons through it.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
+import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -279,73 +280,185 @@ if (request.variant) {
     ui: inspected.target.ui,
   };
 }
-const dir = mkdtempSync(join(tmpdir(), "orbyn-counterexample-runner-"));
-const requestFile = join(dir, "request.json");
-const responseFile = join(dir, "response.json");
-writeFileSync(requestFile, JSON.stringify({ request, runner, ...(variantTarget ? { variantTarget } : {}) }));
-const cli = resolve(WEB, "node_modules/@playwright/test/cli.js");
-const config = resolve(HERE, "runner.config.ts");
-const spec = resolve(HERE, "runner.counterexamples.ts");
-const started = Date.now();
-// The browser shell needs the harness's unpacked NSS/NSPR libraries on Linux boxes without them
-// (the same directory output/real-spec-remote.sh puts on LD_LIBRARY_PATH); the service's child
-// environment is scrubbed, so the runner adds it explicitly when it exists.
-// The service starts the runner with a temporary HOME, so the login home from the user database
-// is checked as well as HOME.
-const homes = [process.env.HOME, userInfo().homedir, homedir()].filter(Boolean);
-const pwlibs =
-  homes
-    .map((home) => resolve(home, "orbyn-pwlibs/root/usr/lib/x86_64-linux-gnu"))
-    .find((dir) => existsSync(dir)) ?? "";
-const testEnv = { ...process.env };
-if (process.platform === "linux" && pwlibs) {
-  testEnv.LD_LIBRARY_PATH = [process.env.LD_LIBRARY_PATH, pwlibs].filter(Boolean).join(":");
-}
-const result = spawnSync(process.execPath, [cli, "test", "--config", config, spec], {
-  cwd: WEB,
-  env: {
-    ...testEnv,
-    PLAYWRIGHT_BROWSERS_PATH: "0",
-    COUNTEREXAMPLE_REQUEST_FILE: requestFile,
-    COUNTEREXAMPLE_RESPONSE_FILE: responseFile,
-    COUNTEREXAMPLE_TIMEOUT_MS: String(timeoutMs),
-  },
-  encoding: "utf8",
-  timeout: timeoutMs + 45000,
-  maxBuffer: 32 * 1024 * 1024,
-});
-let response = null;
-if (existsSync(responseFile)) {
+let tempDir = null;
+let browserChild = null;
+let shuttingDown = false;
+
+function killBrowserTree(signal) {
+  const child = browserChild;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    return;
+  }
   try {
-    response = JSON.parse(readFileSync(responseFile, "utf8"));
+    process.kill(-child.pid, signal);
   } catch {
-    response = null;
+    // The nested process group is already gone.
   }
 }
-if (!response) {
-  const detail = `${result.stderr ?? ""} ${result.stdout ?? ""}`.trim().slice(-400);
-  const why = result.error ? result.error.message : `exit ${result.status ?? "timeout"}`;
-  response = failure(`The browser runner did not answer (${why}). ${detail}`);
+
+function cleanupTemp() {
+  if (!tempDir) return;
+  try {
+    rmSync(tempDir, { recursive: true, force: true });
+  } catch {
+    // A killed child can briefly hold a file open on Windows; the core also kills the tree.
+  }
+  tempDir = null;
+}
+
+function shutdown(code) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  killBrowserTree("SIGTERM");
+  cleanupTemp();
+  // Give the nested Playwright group a brief moment to stop, then force it and leave.
+  setTimeout(() => {
+    killBrowserTree("SIGKILL");
+    process.exit(code);
+  }, 150);
+}
+
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
+  try {
+    process.on(signal, () => shutdown(1));
+  } catch {
+    // Some signals do not exist on every platform.
+  }
+}
+
+function runBrowser(cli, config, spec, env, timeout) {
+  return new Promise((resolvePromise) => {
+    let settled = false;
+    let hardKill = null;
+    let timer = null;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (hardKill) clearTimeout(hardKill);
+      browserChild = null;
+      resolvePromise(result);
+    };
+    const child = spawn(process.execPath, [cli, "test", "--config", config, spec], {
+      cwd: WEB,
+      env,
+      detached: process.platform !== "win32",
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    browserChild = child;
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    const maxBuffer = 32 * 1024 * 1024;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      if (stdout.length < maxBuffer) stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < maxBuffer) stderr += chunk;
+    });
+    timer = setTimeout(() => {
+      timedOut = true;
+      killBrowserTree("SIGTERM");
+      hardKill = setTimeout(() => killBrowserTree("SIGKILL"), 2500);
+    }, timeout);
+    child.on("error", (error) => {
+      finish({ status: null, signal: null, stdout, stderr, error, timedOut });
+    });
+    child.on("close", (code, signal) => {
+      finish({ status: code, signal, stdout, stderr, error: null, timedOut });
+    });
+  });
+}
+
+let response = null;
+const started = Date.now();
+try {
+  const tempRoot = process.env.ORBYN_COUNTEREXAMPLE_TEMP_ROOT;
+  tempDir = tempRoot
+    ? mkdtempSync(join(tempRoot, "run-"))
+    : mkdtempSync(join(tmpdir(), "orbyn-counterexample-runner-"));
+  const dir = tempDir;
+  const requestFile = join(dir, "request.json");
+  const responseFile = join(dir, "response.json");
+  writeFileSync(requestFile, JSON.stringify({ request, runner, ...(variantTarget ? { variantTarget } : {}) }));
+  const cli = resolve(WEB, "node_modules/@playwright/test/cli.js");
+  const config = resolve(HERE, "runner.config.ts");
+  const spec = resolve(HERE, "runner.counterexamples.ts");
+  // The browser shell needs the harness's unpacked NSS/NSPR libraries on Linux boxes without them
+  // (the same directory output/real-spec-remote.sh puts on LD_LIBRARY_PATH); the service's child
+  // environment is scrubbed, so the runner adds it explicitly when it exists.
+  // The service starts the runner with a temporary HOME, so the login home from the user database
+  // is checked as well as HOME.
+  const homes = [process.env.HOME, userInfo().homedir, homedir()].filter(Boolean);
+  const pwlibs =
+    homes
+      .map((home) => resolve(home, "orbyn-pwlibs/root/usr/lib/x86_64-linux-gnu"))
+      .find((dir) => existsSync(dir)) ?? "";
+  const testEnv = { ...process.env };
+  if (process.platform === "linux" && pwlibs) {
+    testEnv.LD_LIBRARY_PATH = [process.env.LD_LIBRARY_PATH, pwlibs].filter(Boolean).join(":");
+  }
+  const result = await runBrowser(
+    cli,
+    config,
+    spec,
+    {
+      ...testEnv,
+      PLAYWRIGHT_BROWSERS_PATH: "0",
+      COUNTEREXAMPLE_REQUEST_FILE: requestFile,
+      COUNTEREXAMPLE_RESPONSE_FILE: responseFile,
+      COUNTEREXAMPLE_TIMEOUT_MS: String(timeoutMs),
+    },
+    timeoutMs + 45000,
+  );
+  if (existsSync(responseFile)) {
+    try {
+      response = JSON.parse(readFileSync(responseFile, "utf8"));
+    } catch {
+      response = null;
+    }
+  }
+  if (!response) {
+    const detail = `${result.stderr ?? ""} ${result.stdout ?? ""}`.trim().slice(-400);
+    const why = result.error
+      ? result.error.message
+      : result.timedOut
+        ? "timeout"
+        : result.signal
+          ? `signal ${result.signal}`
+          : `exit ${result.status ?? "unknown"}`;
+    response = failure(`The browser runner did not answer (${why}). ${detail}`);
+    response.durationMs = Date.now() - started;
+  }
+  if (variant) {
+    const after = inspectVariant(request.variant.slot, request.variant);
+    if (after.error) {
+      response = failure(`The candidate tree changed while the variant was observed: ${after.error}`);
+      response.durationMs = Date.now() - started;
+    } else if (
+      after.tree.commit !== variant.commit ||
+      after.tree.tree !== variant.tree ||
+      after.tree.treeDigest !== variant.treeDigest ||
+      after.tree.workspace !== variant.workspace ||
+      after.tree.binaryDigest !== variant.binaryDigest ||
+      after.tree.uiDigest !== variant.uiDigest
+    ) {
+      response = failure("The candidate build changed while the variant was observed.");
+      response.durationMs = Date.now() - started;
+    } else {
+      response = { ...response, observedTree: variant };
+    }
+  }
+} catch (error) {
+  response = failure(`The browser runner failed: ${String(error?.message ?? error)}`);
   response.durationMs = Date.now() - started;
+} finally {
+  killBrowserTree("SIGKILL");
+  cleanupTemp();
 }
-if (variant) {
-  const after = inspectVariant(request.variant.slot, request.variant);
-  if (after.error) {
-    response = failure(`The candidate tree changed while the variant was observed: ${after.error}`);
-    response.durationMs = Date.now() - started;
-  } else if (
-    after.tree.commit !== variant.commit ||
-    after.tree.tree !== variant.tree ||
-    after.tree.treeDigest !== variant.treeDigest ||
-    after.tree.workspace !== variant.workspace ||
-    after.tree.binaryDigest !== variant.binaryDigest ||
-    after.tree.uiDigest !== variant.uiDigest
-  ) {
-    response = failure("The candidate build changed while the variant was observed.");
-    response.durationMs = Date.now() - started;
-  } else {
-    response = { ...response, observedTree: variant };
-  }
-}
-rmSync(dir, { recursive: true, force: true });
 answer(response);

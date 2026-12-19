@@ -590,4 +590,5 @@ async fn a_transient_mismatch_becomes_a_repeatable_finding_and_an_inline_thread_
     ));
 }
 
+mod hardening;
 mod lifecycle;

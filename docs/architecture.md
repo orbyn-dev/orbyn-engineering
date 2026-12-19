@@ -5242,7 +5242,8 @@ closed `RunnerRequest` and judges the returned frames itself. A missing, failing
 cancelled, stale, interrupted or mismatched runner, fixture or digest yields an inconclusive or
 stale run, never a pass; runner samples may name only scenario items and known frame phases, so
 raw observer or repository prose is never persisted. Runner failure diagnostics are folded to one
-line, redacted and capped before entering an inconclusive run or comparison error; raw stderr is
+line, redacted and capped before entering an inconclusive run or comparison error (including a
+fresh-repeat error); raw stderr is
 never stored verbatim and the thread fallback for an inconclusive comparison is fixed text. A run
 that ends without the requested
 completion is inconclusive (`notCompleted`), never a pass or a finding, matching the Phase 1
@@ -5250,8 +5251,12 @@ reference judge; there is no local build fallback and no simulated Futures repla
 substitutes for a browser observation. The repository browser runner serves the real Reviews page
 and, for the calibration fixture `reviews.switch-identity-fixture.v1`, the code-owned hand-authored
 broken Reviews page; that calibration is test scaffolding, not the production app, and the clean
-real page remains the positive control. At most one live run exists per project, and a service
-restart marks a lost running run inconclusive. A failing run shrinks to the smallest failing
+real page remains the positive control. The runner executes in an owned process tree
+(`ManagedChild`; process group on Unix, job object on Windows), so timeout or cancellation stops
+nested browser processes as well as the wrapper; the core owns and removes the runner temp root
+on every exit path, and the repository browser runner tears down its nested Playwright group and
+temp folder on signal or timeout. At most one live run exists
+per project, and a service restart marks a lost running run inconclusive. A failing run shrinks to the smallest failing
 sequence found within budget and repeats it from fresh state; only a repeatable failure becomes a
 finding. One active finding covers a scenario version (rerunning it does not reset repair
 attempts; verified or dismissed findings allow a new record); one repair owner and a different
