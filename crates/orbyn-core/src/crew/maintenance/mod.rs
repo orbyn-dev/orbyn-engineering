@@ -452,4 +452,106 @@ impl Core {
             features,
         })
     }
+
+    /// Live sem impact drift producer: files reported as affected by sem_impact challenge
+    /// matching watched features through the one selective maintenance transition.
+    pub fn record_semantic_impact_drift(
+        &self,
+        project_id: &str,
+        affected_files: &[String],
+    ) -> Result<Vec<CrewFeatureHealth>> {
+        if affected_files.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.mark_features_at_risk_for_change(project_id, affected_files, &[], &[])
+    }
+
+    /// Live design frame-change drift producer: changed orbyn-designs frame ids challenge
+    /// watched features and connected DesignChange routines.
+    pub fn record_design_frame_change(
+        &self,
+        project_id: &str,
+        frames: &[String],
+        revision: &str,
+    ) -> Result<Vec<CrewFeatureHealth>> {
+        let affected = self.mark_features_at_risk_for_change(project_id, &[], frames, &[])?;
+        if !frames.is_empty() {
+            self.route_routines(
+                project_id,
+                orbyn_contracts::RoutineTriggerKind::DesignChange,
+                revision,
+            )?;
+        }
+        Ok(affected)
+    }
+
+    /// Live dependency-bump drift producer: records a DependencyCompat observation for the
+    /// dependency key with the ecosystem's manifest paths, challenging matching features,
+    /// decisions and connected DependencyUpdate routines.
+    pub fn record_dependency_change(
+        &self,
+        project_id: &str,
+        dependency_key: &str,
+        ecosystem: Option<&str>,
+        revision: &str,
+    ) -> Result<Vec<CrewFeatureHealth>> {
+        let key = validate_safe_text(dependency_key, MAX_KEY_CHARS, "dependency_key")?;
+        let revision = validate_safe_text(revision, MAX_REVISION_CHARS, "revision")?;
+        let paths = dependency_manifest_paths(ecosystem);
+        let affected = self.mark_features_at_risk_for_change(project_id, &paths, &[], &[])?;
+        let req = orbyn_contracts::RecordObservationRequest {
+            kind: orbyn_contracts::AlwaysOnObservationKind::DependencyCompat,
+            source_key: key.clone(),
+            revision: revision.clone(),
+            dedup_key: format!("dependency:{key}:{revision}"),
+            summary: format!("Dependency update available for {key}."),
+            owned_paths: paths,
+            evidence_uri: None,
+            status: None,
+        };
+        self.record_always_on_observation(project_id, req, None)?;
+        Ok(affected)
+    }
+}
+
+/// Manifest and lockfile paths a dependency update can affect, by tracker ecosystem.
+/// Unknown ecosystems use the common lockfiles so a watched feature bound to one is not missed.
+fn dependency_manifest_paths(ecosystem: Option<&str>) -> Vec<String> {
+    let normalized = ecosystem.map(str::trim).map(str::to_ascii_lowercase);
+    let paths: &[&str] = match normalized.as_deref() {
+        Some("cargo" | "rust") => &["Cargo.toml", "Cargo.lock"],
+        Some("npm" | "node" | "javascript") => &[
+            "package.json",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+        ],
+        Some("pip" | "pypi" | "python") => &[
+            "pyproject.toml",
+            "requirements.txt",
+            "poetry.lock",
+            "uv.lock",
+        ],
+        Some("go" | "gomod") => &["go.mod", "go.sum"],
+        Some("bundler" | "rubygems" | "ruby") => &["Gemfile", "Gemfile.lock"],
+        Some("composer") => &["composer.json", "composer.lock"],
+        _ => &[
+            "Cargo.toml",
+            "Cargo.lock",
+            "package.json",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+            "pyproject.toml",
+            "requirements.txt",
+            "poetry.lock",
+            "go.mod",
+            "go.sum",
+            "Gemfile",
+            "Gemfile.lock",
+            "composer.json",
+            "composer.lock",
+        ],
+    };
+    paths.iter().map(|path| (*path).to_owned()).collect()
 }

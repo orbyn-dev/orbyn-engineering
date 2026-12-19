@@ -83,6 +83,13 @@ impl Core {
                         tests,
                     )
                     .await?;
+                if res.available
+                    && !res.affected_files.is_empty()
+                    && let Err(error) =
+                        self.record_semantic_impact_drift(&own.project_id, &res.affected_files)
+                {
+                    tracing::debug!(%error, "sem impact feature drift was not recorded");
+                }
                 serde_json::to_value(res).map_err(|e| CoreError::Internal(e.to_string()))?
             }
             "sem_certify" => {

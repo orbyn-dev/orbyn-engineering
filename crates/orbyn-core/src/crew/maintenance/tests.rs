@@ -447,3 +447,61 @@ fn bounded_repair_creates_a_proposal_and_inbox_item_until_restored() {
             .all(|item| item.kind != NeedsYouKind::RepairProposal)
     );
 }
+
+#[test]
+fn live_drift_producers_are_selective() {
+    let (core, dir) = open_core();
+    let project_id = trusted_project(&core, &dir);
+    let register = |key: &str, paths: &[&str], frames: &[&str]| {
+        core.register_feature_health(
+            &project_id,
+            RegisterFeatureHealthRequest {
+                feature_key: key.into(),
+                title: key.into(),
+                bound_decision_ids: vec![],
+                bound_check_ids: vec![],
+                bound_paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+                bound_design_frames: frames.iter().map(|f| (*f).to_owned()).collect(),
+                verified_revision: Some("rev-1".into()),
+                watcher_enabled: Some(true),
+                evidence_uri: Some("artifact://one".into()),
+            },
+        )
+        .unwrap()
+    };
+    let sem = register("sem", &["src/auth/session.rs"], &[]);
+    let design = register("design", &[], &["frame-login"]);
+    let dependency = register("dependency", &["Cargo.lock"], &[]);
+
+    let affected = core
+        .record_semantic_impact_drift(&project_id, &["src/auth/session.rs".into()])
+        .unwrap();
+    assert_eq!(affected.len(), 1);
+    assert_eq!(affected[0].id, sem.id);
+    assert_eq!(
+        core.store
+            .get_crew_feature_health(&project_id, &design.id)
+            .unwrap()
+            .health_state,
+        FeatureHealthState::Verified
+    );
+
+    let affected = core
+        .record_design_frame_change(&project_id, &["frame-login".into()], "design-rev-2")
+        .unwrap();
+    assert_eq!(affected.len(), 1);
+    assert_eq!(affected[0].id, design.id);
+
+    let affected = core
+        .record_dependency_change(&project_id, "serde", Some("cargo"), "dep-rev-2")
+        .unwrap();
+    assert_eq!(affected.len(), 1);
+    assert_eq!(affected[0].id, dependency.id);
+    assert_eq!(
+        core.store
+            .get_crew_feature_health(&project_id, &dependency.id)
+            .unwrap()
+            .health_state,
+        FeatureHealthState::AtRisk
+    );
+}
