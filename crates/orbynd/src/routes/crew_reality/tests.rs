@@ -135,48 +135,48 @@ async fn reality_http_lifecycle_trust_person_gates_and_cancel() {
         .unwrap()
         .to_owned();
 
-    // Even a person key plus matching identities cannot attest to test results.
+    // Candidate inspection is a Local read; the caller-supplied evaluate route is gone.
+    let inspect_path = format!("{base}/{run_id}");
+    let (status, inspected) = served.call("GET", &inspect_path, false, None).await;
+    assert_eq!(status, 200, "{inspected}");
+    assert_eq!(inspected["id"], json!(run_id));
+    assert_eq!(inspected["candidates"].as_array().unwrap().len(), 2);
     let eval_path = format!("{base}/{run_id}/evaluate");
-    let eval_a = json!({
-        "candidateId": cand_a,
-        "baseRevision": "rev-100",
-        "fixtureDigest": "sha256:fix-100",
-        "status": "passed",
-        "functionalPassed": true,
-        "existingTestsPassed": true,
-        "latencyP95Ms": 35,
-        "memoryPeakMb": 110,
-        "migrationCompatible": true,
-        "offlineCompatible": true,
-        "accessibilityPassed": true,
-        "securityPassed": true
+    let (status, _) = served.call("POST", &eval_path, true, Some(json!({}))).await;
+    assert_eq!(status, 404);
+
+    // Binding and importing name a bound comparison; a Person key is required and caller
+    // scores are never accepted. An unknown comparison is refused without mutation.
+    let bind_path = format!("{base}/{run_id}/bind");
+    let bind_body = json!({
+        "comparisonId": "missing-comparison",
+        "candidateMap": [
+            { "comparisonCandidateId": "a", "realityCandidateId": cand_a },
+            { "comparisonCandidateId": "b", "realityCandidateId": cand_b }
+        ]
     });
     assert_eq!(
         served
-            .call("POST", &eval_path, false, Some(eval_a.clone()))
+            .call("POST", &bind_path, false, Some(bind_body.clone()))
             .await
             .0,
         403
     );
-    let (status, mid) = served.call("POST", &eval_path, true, Some(eval_a)).await;
-    assert_eq!(status, 400, "{mid}");
-
-    let eval_b = json!({
-        "candidateId": cand_b,
-        "baseRevision": "rev-100",
-        "fixtureDigest": "sha256:fix-100",
-        "status": "passed",
-        "functionalPassed": true,
-        "existingTestsPassed": true,
-        "latencyP95Ms": 70,
-        "memoryPeakMb": 140,
-        "migrationCompatible": true,
-        "offlineCompatible": true,
-        "accessibilityPassed": true,
-        "securityPassed": true
-    });
-    let (status, compared) = served.call("POST", &eval_path, true, Some(eval_b)).await;
-    assert_eq!(status, 400, "{compared}");
+    let (status, _) = served.call("POST", &bind_path, true, Some(bind_body)).await;
+    assert_eq!(status, 404);
+    let import_path = format!("{base}/{run_id}/import");
+    let import_body = json!({ "comparisonId": "missing-comparison" });
+    assert_eq!(
+        served
+            .call("POST", &import_path, false, Some(import_body.clone()))
+            .await
+            .0,
+        403
+    );
+    let (status, _) = served
+        .call("POST", &import_path, true, Some(import_body))
+        .await;
+    assert_eq!(status, 404);
     let unchanged = served.core.list_reality_runs(&project.id).unwrap();
     assert!(unchanged[0].winning_candidate_id.is_none());
 

@@ -177,6 +177,12 @@ impl Core {
         self.store.list_reality_runs(project_id)
     }
 
+    /// Reads one Reality run for candidate inspection in a trusted project.
+    pub fn reality_run(&self, project_id: &str, run_id: &str) -> Result<CrewRealityRun> {
+        self.reality_access(project_id)?;
+        self.store.get_reality_run(project_id, run_id)
+    }
+
     pub fn create_reality_run(
         &self,
         project_id: &str,

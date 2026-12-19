@@ -12,22 +12,21 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::app::Core;
+use crate::error::{CoreError, Result};
+use crate::util::now;
 use orbyn_contracts::{ComparisonVariant, CrewRealityRun, RealityRunStatus, ScenarioStatus};
 use orbyn_store::{
     GateReceipt, RealityBindingIdentity, RealityBindingState, RealityCandidateBinding,
     RealityComparisonBinding, reality_binding_digest,
 };
-use serde::{Deserialize, Serialize};
-
-use crate::app::Core;
-use crate::error::{CoreError, Result};
-use crate::util::now;
 
 pub mod gates;
 mod source;
 mod verify;
 
-pub use gates::{GateCommand, GateMetricsCommand, GateProfile};
+pub use gates::{GateCommand, GateMetricsCommand, GateProfile, GateProfileValidation};
+pub use orbyn_contracts::RealityCandidateMap;
 pub use source::CounterexampleMeasurementSource;
 pub(super) use verify::{
     allowed_classification, allowed_state, canonical_workspace, digest64, is_ancestor,
@@ -37,16 +36,21 @@ pub(super) use verify::{
 
 const MERGE_ORDER: &str = "a_then_b";
 
-/// Explicit one-to-one map from a comparison candidate id to a Reality candidate id. Never
-/// inferred from labels or order.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RealityCandidateMap {
-    pub comparison_candidate_id: String,
-    pub reality_candidate_id: String,
-}
-
 impl Core {
+    /// Binds a settled comparison and returns the bounded wire summary a Person screen reads.
+    pub async fn crew_counterexample_bind_reality_summary(
+        &self,
+        project: &str,
+        run_id: &str,
+        comparison_id: &str,
+        candidate_map: Vec<RealityCandidateMap>,
+    ) -> Result<orbyn_contracts::RealityBindingSummary> {
+        let binding = self
+            .crew_counterexample_bind_reality(project, run_id, comparison_id, candidate_map)
+            .await?;
+        Ok(reality_binding_summary(binding))
+    }
+
     /// Explicitly binds one settled Counterexamples comparison to one proposed Reality run.
     /// Validates the one-to-one mapping, frozen refs, merge order and physical isolation before
     /// storing an immutable binding. Independent gate receipts and evidence follow before import.
@@ -408,6 +412,24 @@ impl Core {
         gates::verify_gates(self, project, comparison, profile).await
     }
 
+    /// Verifies gates for a comparison that must be bound to this Reality run.
+    pub async fn crew_counterexample_verify_gates_for_run(
+        &self,
+        project: &str,
+        run_id: &str,
+        comparison: &str,
+        profile: &GateProfile,
+    ) -> Result<Vec<GateReceipt>> {
+        let binding = self.crew_counterexample_reality_binding(project, comparison)?;
+        if binding.identity.reality_run_id != run_id {
+            return Err(CoreError::Stale(
+                "The comparison is bound to another Reality run.".into(),
+            ));
+        }
+        self.crew_counterexample_verify_gates(project, comparison, profile)
+            .await
+    }
+
     /// Re-checks the frozen binding, current scenario, budgets and complete independent gate
     /// receipts, then marks the binding ready for import. Idempotent once ready.
     pub async fn crew_counterexample_prepare_reality_import(
@@ -542,6 +564,25 @@ impl Core {
         self.counterexample_access(project)?;
         self.store
             .counterexample_delete_gate_receipts(project, comparison)
+    }
+}
+
+fn reality_binding_summary(
+    binding: RealityComparisonBinding,
+) -> orbyn_contracts::RealityBindingSummary {
+    orbyn_contracts::RealityBindingSummary {
+        comparison_id: binding.identity.comparison_id,
+        reality_run_id: binding.identity.reality_run_id,
+        state: match binding.state {
+            RealityBindingState::Bound => orbyn_contracts::RealityBindingState::Bound,
+            RealityBindingState::Ready => orbyn_contracts::RealityBindingState::Ready,
+        },
+        binding_digest: binding.binding_digest,
+        evidence_digest: binding
+            .evidence
+            .as_ref()
+            .map(|evidence| evidence.evidence_digest.clone()),
+        updated_at: binding.updated_at,
     }
 }
 
