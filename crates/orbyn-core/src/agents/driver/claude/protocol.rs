@@ -332,7 +332,7 @@ where
 pub(super) const NO_SESSION: &str = "No conversation found";
 
 /// Slash commands reach the CLI bare, or it would read them as ordinary text. Context
-/// travels separately through `--append-system-prompt` on every run kind.
+/// travels separately as a system prompt, supplied by file on Windows.
 fn user_message(spec: &RunSpec, uuid: &str) -> String {
     // Prompt modifiers are prompt text the person writes; the effort setting is a native
     // control only and never rewrites the prompt.
@@ -541,6 +541,7 @@ mod tests {
     fn user_message_keeps_the_prompt_bare_and_puts_context_in_the_system_prompt() {
         use crate::agents::driver::GoalAction;
 
+        let context = "Handoff: \"quoted\" 🦀\n".repeat(2048);
         let base = RunSpec {
             run_id: "r".into(),
             thread_id: "t".into(),
@@ -548,9 +549,9 @@ mod tests {
             checkout: std::path::PathBuf::from("/repo"),
             library: std::path::PathBuf::from("/lib"),
             local_skills: None,
-            context: "<orbyn_context>ctx</orbyn_context>".into(),
+            context: context.clone(),
             user_prompt: "hello".into(),
-            prompt: "<orbyn_context>ctx</orbyn_context>\n\nhello".into(),
+            prompt: format!("{context}\n\nhello"),
             kind: RunKind::Turn,
             mode: orbyn_contracts::PermissionMode::Supervised,
             model: None,

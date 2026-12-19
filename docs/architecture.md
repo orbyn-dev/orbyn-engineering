@@ -93,6 +93,11 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
    base URL and router token); that credential is never sent to a changed endpoint without
    explicit binding. Existing `~/.claude/projects/.../*.jsonl` sessions and saved Crew profiles naming Claude SDK
    continue to work: the legacy `claude sdk` provider alias maps to `claude`.
+   On Windows the driver writes nonblank system context to a private file in the run
+   directory and passes its path through `--append-system-prompt-file`. Warm process
+   matching still compares the context itself. If the remaining arguments exceed
+   the Windows command-line limit, launch fails before spawning, without logging
+   argument values or dropping agents. The user turn continues to travel over stdin.
 4. Orbyn writes nothing into target repositories or engine user config: no skills,
    instructions, excludes or context maps. The project file is read-only to Orbyn.
 5. A folder must be trusted before an engine, project script or terminal runs in
@@ -4372,14 +4377,15 @@ revision, the target Git root, the selected checkout, branch and revision, and t
 the agent
 must read the target's instructions itself because discovery across a Git boundary
 is not guaranteed and target rules specialize shared methods. Engines with a
-dedicated system/developer prompt channel (Claude `--append-system-prompt`, Codex
-`developerInstructions`) receive this context there; every other hosted family
+dedicated system or developer prompt channel (Claude's system prompt and Codex's
+`developerInstructions`) receive this context there. Every other hosted family
 (`acp`, `cursor`, `muse`, `pi`, and any future family without a context option)
 receives it prepended to the turn prompt on non-compact runs so context (including
 `<chief_of_staff_coordinator>`) is never silently dropped. The event log keeps
 the user's prompt alone.
-The Claude CLI passes it with `--append-system-prompt` on every run kind and keeps the
-stdin prompt bare; it disables Claude's system-prompt snapshot (`--system-prompt-snapshot off`)
+For every run kind, the Claude driver passes nonblank context through
+`--append-system-prompt-file` on Windows and `--append-system-prompt` elsewhere.
+It keeps the stdin prompt bare and disables Claude's system-prompt snapshot (`--system-prompt-snapshot off`)
 so a resumed turn receives the current context and instruction text, not the first
 request's recorded copy.
 
