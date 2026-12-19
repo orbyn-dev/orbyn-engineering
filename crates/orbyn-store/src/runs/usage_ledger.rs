@@ -148,13 +148,13 @@ pub struct RunUsageContext {
     pub runtime_version: Option<String>,
 }
 
-const COLUMNS: &str = "id, request_key, workspace, account, harness, backend, endpoint, runtime_version, session, run, bot, attempt, request_id, sequence, at, day, evidence, activity, model, tier, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, prompt_tokens, reasoning_tokens, reasoning_in_output, total_tokens, semantics, operation, replaces_key, reported_cost, reported_currency, parent_key, overlap, raw_usage, created_at";
+pub(super) const COLUMNS: &str = "id, request_key, workspace, account, harness, backend, endpoint, runtime_version, session, run, bot, attempt, request_id, sequence, at, day, evidence, activity, model, tier, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, prompt_tokens, reasoning_tokens, reasoning_in_output, total_tokens, semantics, operation, replaces_key, reported_cost, reported_currency, parent_key, overlap, raw_usage, created_at";
 
 fn u64_from_i64(value: Option<i64>) -> Option<u64> {
     value.and_then(|count| u64::try_from(count).ok())
 }
 
-fn row_to_request(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredUsageRequest> {
+pub(super) fn row_to_request(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredUsageRequest> {
     Ok(StoredUsageRequest {
         id: row.get(0)?,
         request_key: row.get(1)?,

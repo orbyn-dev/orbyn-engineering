@@ -107,7 +107,7 @@ pub use pulls::queue::{PullGuideWrite, WatchRow, WatchUpdate};
 pub use runs::{
     Admission, CumulativeTokens, MAX_USAGE_REQUEST_ROWS, NewUsageRequest, Recovery,
     RunUsageContext, RunUsageTotal, StoredUsageRequest, USAGE_REQUEST_RETENTION_DAYS,
-    WriterRecoveryInput,
+    UsageRequestsIter, WriterRecoveryInput,
 };
 pub use session_plan::receipt::SoloPlanStamp;
 pub use session_plan::session_plan_prerequisites;

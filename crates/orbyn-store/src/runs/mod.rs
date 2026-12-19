@@ -12,6 +12,7 @@ mod usage;
 mod usage_ledger;
 #[cfg(test)]
 mod usage_ledger_tests;
+pub(crate) mod usage_query;
 pub(crate) mod usage_retention;
 mod usage_totals;
 #[cfg(test)]
@@ -23,6 +24,7 @@ pub(super) use lifecycle::{admit_in, admit_in_for_engine, guard_active, set_stat
 pub use recovery::Recovery;
 pub use usage::CumulativeTokens;
 pub use usage_ledger::{NewUsageRequest, RunUsageContext, StoredUsageRequest};
+pub use usage_query::UsageRequestsIter;
 pub use usage_retention::{MAX_USAGE_REQUEST_ROWS, USAGE_REQUEST_RETENTION_DAYS};
 pub use usage_totals::RunUsageTotal;
 pub use writer_recovery::WriterRecoveryInput;

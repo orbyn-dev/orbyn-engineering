@@ -171,6 +171,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (144, sql!("store_hardening_indexes.sql")),
     (145, sql!("crew_dispatch_intents_cascade.sql")),
     (146, sql!("private_security_reviews_cascade.sql")),
+    (147, sql!("usage_requests_cumulative_index.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -280,7 +281,6 @@ const RUN_ENGINE_TURNS: &str = r#"
 ALTER TABLE runs ADD COLUMN engine_session TEXT;
 ALTER TABLE runs ADD COLUMN engine_turn TEXT;
 "#;
-
 // A review guide is this service's own, per project and pull request number, like
 // viewed-file marks. It never reaches the forge. The writer thread may be deleted.
 const PULL_GUIDES: &str = r#"
