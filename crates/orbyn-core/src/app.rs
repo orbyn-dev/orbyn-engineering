@@ -202,10 +202,7 @@ impl Core {
             config.data_dir.clone(),
         ));
         let integrations = Arc::new(kernel::build_integrations(&config.kernel_integrations));
-        let computer = Arc::new(
-            ComputerGateway::new(store.clone(), gate.clone(), backend)
-                .with_integrations(integrations.clone()),
-        );
+        let computer = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
         let voice = Arc::new(crate::plugins::voice::VoiceService::new(&config.data_dir));
         let mcp = Arc::new(McpService::new(
             gate.clone(),

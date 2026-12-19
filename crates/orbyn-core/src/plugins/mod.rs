@@ -8,7 +8,7 @@ pub mod voice;
 mod tests;
 
 use std::collections::HashMap;
-use std::sync::{Once, OnceLock};
+use std::sync::OnceLock;
 
 use orbyn_contracts::{
     AppConsentGrant, ComputerHistoryEntry, ComputerMode, ComputerUseConfig, PluginDescriptor,
@@ -20,7 +20,6 @@ use serde_json::{Map, Value};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::governance::computer::kernel::{self as ck, StateReq, StateRes};
 use crate::redaction::Redactor;
 
 const COMPUTER_USE_ID: &str = "computer_use";
@@ -80,13 +79,6 @@ impl Core {
 
     /// Reads the persisted Computer Use configuration without touching voice state.
     pub fn computer_use_config(&self) -> Result<ComputerUseConfig> {
-        let o = || self.computer_use_config_original().map(StateRes::Config);
-        match self.cs_read(StateReq::Config, o)? {
-            StateRes::Config(c) => Ok(c),
-            _ => unreachable!(),
-        }
-    }
-    fn computer_use_config_original(&self) -> Result<ComputerUseConfig> {
         self.store.computer_use_config()
     }
 
@@ -108,13 +100,6 @@ impl Core {
 
     /// Lists all Computer Use per-app consent grants.
     pub fn list_computer_grants(&self) -> Result<Vec<AppConsentGrant>> {
-        let o = || self.list_computer_grants_original().map(StateRes::Grants);
-        match self.cs_read(StateReq::Grants, o)? {
-            StateRes::Grants(g) => Ok(g),
-            _ => unreachable!(),
-        }
-    }
-    fn list_computer_grants_original(&self) -> Result<Vec<AppConsentGrant>> {
         self.store.list_computer_app_grants()
     }
 
@@ -133,29 +118,6 @@ impl Core {
 
     /// Lists audited `computer.act` events with defense-in-depth redaction on `target`.
     pub fn list_computer_history(
-        &self,
-        thread_id: Option<&str>,
-        limit: u32,
-    ) -> Result<Vec<ComputerHistoryEntry>> {
-        let req = StateReq::History(thread_id.map(str::to_owned), limit);
-        let o = || {
-            self.list_computer_history_original(thread_id, limit)
-                .map(StateRes::History)
-        };
-        match self.cs_read(req, o)? {
-            StateRes::History(h) => Ok(h),
-            _ => unreachable!(),
-        }
-    }
-    fn cs_read(&self, r: StateReq, o: impl FnOnce() -> Result<StateRes>) -> Result<StateRes> {
-        if !self.kernel_read_selected(ck::STATE_QUERY_KEY) {
-            return o();
-        }
-        static W: Once = Once::new();
-        let rd = ck::ComputerStateReader::for_device(&self.store);
-        self.invoke_or_original::<ck::ComputerStateReadQuery>(rd, r, &W, o)
-    }
-    fn list_computer_history_original(
         &self,
         thread_id: Option<&str>,
         limit: u32,

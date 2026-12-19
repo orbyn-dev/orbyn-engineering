@@ -24,7 +24,6 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
     build_with(|builder| {
         crate::crew::briefing::kernel::register_kernel(builder)?;
         crate::conversation::plan_kernel::register_kernel(builder)?;
-        crate::governance::computer::kernel::register_kernel(builder)?;
         crate::source_control::scm::watch_kernel::register_kernel(builder)?;
         crate::source_control::scm::step_watch_kernel::register_kernel(builder)?;
         crate::issues::kernel::register_kernel(builder)?;
@@ -35,18 +34,14 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
 pub(super) fn build_integrations(kernel_integrations: &[String]) -> IntegrationRegistry {
     let mut registry =
         IntegrationRegistry::new(KernelIntegrationSelector::from_keys(kernel_integrations));
-    for descriptor in [
-        crate::governance::computer::kernel::POLICY_EVAL_INTEGRATION,
-        crate::issues::kernel::INTEGRATION,
-    ] {
-        if let Err(error) = registry.register(descriptor) {
-            tracing::error!(
-                %error,
-                key = descriptor.key,
-                "could not register Kernel integration adapter; legacy path remains"
-            );
-            return IntegrationRegistry::new(KernelIntegrationSelector::Legacy);
-        }
+    let descriptor = crate::issues::kernel::INTEGRATION;
+    if let Err(error) = registry.register(descriptor) {
+        tracing::error!(
+            %error,
+            key = descriptor.key,
+            "could not register Kernel integration adapter; legacy path remains"
+        );
+        return IntegrationRegistry::new(KernelIntegrationSelector::Legacy);
     }
     registry
 }
