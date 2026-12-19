@@ -13,21 +13,27 @@
 //! disk and never part of an error; the buffers this file owns are zeroed when dropped, which is best effort (the copy that goes
 //! to the page and the line to the service are not ours to wipe).
 
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use serde::{Serialize, Serializer};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
+
 mod protocol;
 mod runtime;
-pub use protocol::*;
-pub use runtime::*;
+
+#[cfg(test)]
+mod protocol_tests;
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+mod tests;
+
+pub use self::protocol::{
+    ANSWER_TIMEOUT, APPROVE_LABEL, Answer, CANCEL_LABEL, DIALOG_TITLE, Hold, Nonce, PERSON_LIMIT,
+    PresenceError, describe_line, dialog_body, grant_line, platform_body, valid_id,
+};
+pub use self::runtime::{Presence, ask_with_limit};
 
 /// What the flow needs from the app: a way to the service and the person's answer. The real one is [`AppShell`].
 pub trait Shell {
