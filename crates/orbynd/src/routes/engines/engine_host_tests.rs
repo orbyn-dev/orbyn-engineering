@@ -319,7 +319,7 @@ async fn nothing_the_host_said_leaves_a_key_in_a_stop_or_restart_answer() {
         has_driver: false,
         sdk_missing: false,
     };
-    let clean = serde_json::to_string(&super::engines::redacted(&app.state, leaky)).unwrap();
+    let clean = serde_json::to_string(&super::engines::redacted(&app.state.core, leaky)).unwrap();
     assert!(!clean.contains(KEY), "{clean}");
     assert!(clean.contains("[hidden: API key]"), "{clean}");
 }

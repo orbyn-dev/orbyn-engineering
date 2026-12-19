@@ -356,3 +356,114 @@ async fn usage_scan_topic_sends_the_progress_snapshot_first() {
         _ => panic!("expected a progress event"),
     }
 }
+
+#[tokio::test]
+async fn engine_host_topic_sends_the_list_first_then_each_change_including_a_restart_countdown() {
+    use orbyn_core::agents::driver::host::{HostConfig, Timings};
+    use orbyn_core::{Core, CoreConfig};
+
+    assert!(matches!(Topic::parse("engine-host"), Ok(Topic::EngineHost)));
+    let folder = crate::routes::fixture::TempDir::new("stream-mux-engine-host");
+    let dir = folder.path().to_owned();
+    let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
+    config.engines.engine_host = Some(HostConfig {
+        program: dir.join("missing-engine-host"),
+        cursor: true,
+        acp: false,
+        pi: false,
+        timings: Timings {
+            backoff_base: Duration::from_secs(30),
+            backoff_cap: Duration::from_secs(30),
+            ..Timings::default()
+        },
+    });
+    let core = Arc::new(Core::open(config).unwrap());
+    let hub = Arc::new(Hub::with_patience(Duration::from_secs(1)));
+    let (id, mut rx, _lease) = hub.open("alice").unwrap();
+    let tx = hub.sender(&id, "alice").unwrap();
+    start(
+        core.clone(),
+        hub,
+        id,
+        tx,
+        "engine-host".into(),
+        Topic::EngineHost,
+        0,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let first = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.topic, "engine-host");
+    assert_eq!(first.seq, None);
+    let list = match first.body {
+        Body::Event(value) => value,
+        _ => panic!("expected a host list"),
+    };
+    let families = list.as_array().unwrap();
+    assert_eq!(families.len(), 5);
+    let cursor = families
+        .iter()
+        .find(|entry| entry["family"] == "cursor")
+        .unwrap();
+    assert_eq!(cursor["state"], "not_started");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), rx.recv())
+            .await
+            .is_err(),
+        "an unchanged list sends no frame"
+    );
+
+    let restarted = core
+        .engines
+        .host_control("cursor", true, false, "test")
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_value(restarted.state).unwrap(), "restarting");
+    let next_cursor = |value: &Value| {
+        value
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["family"] == "cursor")
+            .cloned()
+            .unwrap()
+    };
+    let restarting = loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let Body::Event(value) = frame.body else {
+            panic!("expected a host list");
+        };
+        let cursor = next_cursor(&value);
+        if cursor["state"] == "restarting" {
+            assert!(cursor["restart"]["next_try_seconds"].as_u64().unwrap() > 1);
+            break cursor;
+        }
+    };
+    let wait = restarting["restart"]["next_try_seconds"].as_u64().unwrap();
+    let counted = loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let Body::Event(value) = frame.body else {
+            panic!("expected a host list");
+        };
+        let cursor = next_cursor(&value);
+        if cursor["state"] == "restarting" {
+            let next = cursor["restart"]["next_try_seconds"].as_u64().unwrap();
+            if next < wait {
+                break next;
+            }
+        }
+    };
+    assert!(counted < wait);
+    core.engines.host_shutdown().await;
+}

@@ -117,7 +117,13 @@ async fn the_service_advertises_the_stream_and_each_window_holds_one_connection(
     assert_eq!(open_count(&service).await, 2);
 
     // Subscribing every kind of topic opens no further connection.
-    for topic in ["environment", "shell", "engine-updates", "usage-scan"] {
+    for topic in [
+        "environment",
+        "shell",
+        "engine-updates",
+        "usage-scan",
+        "engine-host",
+    ] {
         let (status, body) = service
             .send(
                 &format!("/api/stream/{a}/subscribe"),
@@ -145,6 +151,33 @@ async fn the_service_advertises_the_stream_and_each_window_holds_one_connection(
     assert_eq!(body["code"], "gone");
     drop(second);
     open_count_settles_at(&service, 0).await;
+}
+
+#[tokio::test]
+async fn engine_host_topic_sends_the_same_list_as_the_route() {
+    let dir = TempDir::new();
+    let mut options = Options::default();
+    options.env.push((
+        "ORBYN_ENGINE_HOST".into(),
+        "/no/such/orbyn-engine-host".into(),
+    ));
+    let service = Service::start(&dir.path().join("data"), options);
+    let route = service.json("/api/engine-host").await;
+    assert!(route.as_array().is_some_and(|list| !list.is_empty()));
+    let mut open = Open::start(&service).await;
+    let id = open.hello().await;
+    let (status, body) = service
+        .send(
+            &format!("/api/stream/{id}/subscribe"),
+            json!({ "topic": "engine-host" }),
+        )
+        .await;
+    assert_eq!(status, 204, "{body}");
+    let (event, _, data) = open.frame().await;
+    assert_eq!(event, "topic");
+    assert_eq!(data["topic"], "engine-host");
+    assert_eq!(data["seq"], Value::Null);
+    assert_eq!(data["event"], route);
 }
 
 #[tokio::test]
