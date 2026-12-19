@@ -117,7 +117,6 @@ async fn serve(name: &str, flag_on: bool) -> Option<Served> {
     let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
     config.engines.engine_host = Some(HostConfig {
         program: launcher,
-        claude: false,
         cursor: flag_on,
         acp: false,
         pi: false,

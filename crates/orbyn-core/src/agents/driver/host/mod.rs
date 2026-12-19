@@ -1,14 +1,10 @@
 //! The engine host driver: runs an engine SDK in `orbyn-engine-host` and speaks
 //! docs/engine-host-protocol.md to it. Used only when the desktop shell sets `ORBYN_ENGINE_HOST`; with it missing the
-//! Rust drivers run exactly as before. Claude, ACP, Cursor, and Pi are on by default
-//! (`ORBYN_ENGINE_HOST_CLAUDE`, `ORBYN_ENGINE_HOST_ACP`, `ORBYN_ENGINE_HOST_CURSOR`, and
+//! Rust drivers run exactly as before. ACP, Cursor, and Pi are on by default
+//! (`ORBYN_ENGINE_HOST_ACP`, `ORBYN_ENGINE_HOST_CURSOR`, and
 //! `ORBYN_ENGINE_HOST_PI` opt out with `0` or `false`, while `1`, `true`, and an unset or empty flag mean on).
-//! Muse runs whenever the host is there: the same `muse` argument, no flag.
-//!
-//! With the Claude host on, the person's `claude_engine_path` setting (`sdk`, the default, or `cli`) is read at the
-//! start of every run: `sdk` runs through the host, `cli` hands the run to the wrapped Rust driver exactly as if the
-//! host were not there. Nothing switches on its own: a down host under `sdk` fails the run with the host's reason.
-//! Both paths resume the same transcript files, so a thread continues on either.
+//! Muse runs whenever the host is there: the same `muse` argument, no flag. Claude never uses
+//! the host: it runs exclusively through the Rust CLI driver.
 //!
 //! One responsibility per file: `frames` (wire format), `process` (spawn, handshake),
 //! `connection` (one live host), `pool` (restarts, state), `state` (pure rules),
@@ -58,8 +54,6 @@ use crate::app::Core;
 pub struct HostConfig {
     /// `ORBYN_ENGINE_HOST`: the host binary the desktop shell found.
     pub program: PathBuf,
-    /// `ORBYN_ENGINE_HOST_CLAUDE`: on unless it is `0` or `false`.
-    pub claude: bool,
     /// `ORBYN_ENGINE_HOST_CURSOR`: on unless it is `0` or `false`.
     pub cursor: bool,
     /// `ORBYN_ENGINE_HOST_ACP`: on unless it is `0` or `false`.
@@ -75,7 +69,6 @@ impl HostConfig {
         let program = host.filter(|path| !path.is_empty())?;
         Some(Self {
             program: PathBuf::from(program),
-            claude: false,
             cursor: true,
             acp: true,
             pi: true,

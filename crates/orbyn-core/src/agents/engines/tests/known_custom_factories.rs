@@ -15,7 +15,6 @@ use crate::testing::TempDir;
 fn mgr(dir: &TempDir, sel: &str, hosted: bool) -> EngineManager {
     let engine_host = hosted.then(|| HostConfig {
         program: "no-host".into(),
-        claude: false,
         cursor: false,
         acp: true,
         pi: true,
