@@ -60,6 +60,8 @@ export interface SharedWaiting {
   manual: { items: NeedsYouItem[] };
   /** Tasks or live low-disk pauses refused at start (`could_not_start`). */
   couldNotStart: { items: NeedsYouItem[] };
+  /** Open bounded repair proposals for watched features (`repair_proposal`). */
+  repairs: { items: NeedsYouItem[] };
 }
 
 async function watchNames(items: NeedsYouItem[], signal?: AbortSignal): Promise<Record<string, string>> {
@@ -138,7 +140,7 @@ export const needsApi = {
     try {
       all = (await fetchNeedsYouList(signal, { maxAgeMs: 0 })).items;
     } catch (failure) {
-      if (failure instanceof ApiFailure && failure.status === 404) return { watch: { items: [], names: {} }, stopped: { items: [] }, twice: { items: [] }, stops: { items: [] }, gate: { items: [] }, review: { items: [] }, questions: { items: [] }, manual: { items: [] }, couldNotStart: { items: [] } };
+      if (failure instanceof ApiFailure && failure.status === 404) return { watch: { items: [], names: {} }, stopped: { items: [] }, twice: { items: [] }, stops: { items: [] }, gate: { items: [] }, review: { items: [] }, questions: { items: [] }, manual: { items: [] }, couldNotStart: { items: [] }, repairs: { items: [] } };
       throw failure;
     }
     const watchItems = all.filter((one) => one.kind === "watch_failing" || one.kind === "watch_could_not_run");
@@ -150,13 +152,14 @@ export const needsApi = {
     const manualRows = all.filter((one) => one.kind === "manual_check");
     const questionRows = all.filter((one) => one.kind === "task_needs_person");
     const couldNotStartRows = all.filter((one) => one.kind === "could_not_start");
+    const repairRows = all.filter((one) => one.kind === "repair_proposal");
     // A watch's name is enrichment: when the crew list cannot be read the row keeps its id (as `watchItems` does for an unknown crew),
     // and the stopped-task rows still draw. An abort still stops the read.
     const names = await watchNames(watchItems, signal).catch((failure: unknown) => {
       if (signal?.aborted) throw failure;
       return {} as Record<string, string>;
     });
-    return { watch: { items: watchItems, names }, stopped: { items: stoppedItems }, twice: { items: twiceItems }, stops: { items: tripwireStops }, gate: { items: gateItems }, review: { items: reviewItems }, questions: { items: questionRows }, manual: { items: manualRows }, couldNotStart: { items: couldNotStartRows } };
+    return { watch: { items: watchItems, names }, stopped: { items: stoppedItems }, twice: { items: twiceItems }, stops: { items: tripwireStops }, gate: { items: gateItems }, review: { items: reviewItems }, questions: { items: questionRows }, manual: { items: manualRows }, couldNotStart: { items: couldNotStartRows }, repairs: { items: repairRows } };
   },
   /**
    * Hides one dismissible shared item on this device. The audit row and the dismissal are the service's; the task, run or

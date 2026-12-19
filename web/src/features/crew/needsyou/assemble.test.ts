@@ -8,7 +8,7 @@ import type { BackgroundRun } from "../../../generated/BackgroundRun";
 import { heldRow } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
-import { A_MERGE, A_TASK, autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, manualCheckItems, mergeGateItems, MERGE_WAITING, mergeWaitItems, only, questionItems, QUESTION_WAITING, projectInbox, rank, stopItems, tripwireItems, viewOf, watchItems, WORKER_MAY_RUN, workerStoppedTwiceItems } from "./assemble";
+import { A_MERGE, A_TASK, autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, manualCheckItems, mergeGateItems, MERGE_WAITING, mergeWaitItems, only, questionItems, QUESTION_WAITING, projectInbox, rank, repairProposalItems, stopItems, tripwireItems, viewOf, watchItems, WORKER_MAY_RUN, workerStoppedTwiceItems } from "./assemble";
 import type { NeedsItem } from "./model";
 
 const NOW = Date.parse("2026-11-12T15:04:00");
@@ -501,6 +501,22 @@ describe("no row title or line is a raw id", () => {
       expect(row.from).not.toMatch(/(?:crew|task|worker)-[0-9a-f]{4,}/i);
     }
   });
+});
+
+it("assembles bounded repair proposals as a visible, filterable Inbox kind", () => {
+  const items = repairProposalItems({ items: [{
+    id: "prop-1", kind: "repair_proposal", project_id: "p", since: "2026-11-07T14:40:00Z", dismissible: false,
+    reason: "bounded repair proposal authorized; independent review required before restoration.",
+    name: "New format not checked", question_hidden: false,
+  }] });
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({
+    id: "repair:prop-1", kind: "repair", title: "New format not checked", from: "Feature health",
+    project: "p", ref: "prop-1", serviceKind: "repair_proposal", serviceId: "prop-1",
+    actions: [{ key: "open", label: "View feature health", primary: true }],
+  });
+  expect(viewOf(items).filters).toEqual([{ kind: "repair", label: "Repairs", count: 1 }]);
+  expect(only(items, "repair")).toHaveLength(1);
 });
 
 it("scopes known decisions, includes service-wide requests and counts each ID once", () => {

@@ -5,11 +5,11 @@ import type { Risk } from "../autopilot/approvals/model";
 import type { NeedsYouKind } from "../../../generated/NeedsYouKind";
 
 /** The kinds the designs name, in the order their filters are drawn. The kinds with a route behind them are in LIVE_KINDS. */
-export const NEEDS_KINDS = ["autonomy", "approval", "denied", "questions", "merge", "review", "main", "conflict", "stopped", "could_not_start", "could_not_stop", "background", "manual_check", "terminal_attention"] as const;
+export const NEEDS_KINDS = ["autonomy", "approval", "denied", "questions", "merge", "review", "main", "conflict", "stopped", "could_not_start", "could_not_stop", "background", "repair", "manual_check", "terminal_attention"] as const;
 export type NeedsKind = (typeof NEEDS_KINDS)[number];
 
 /** The kinds `assemble.ts` builds from a route today. The rest are drawn by the frames only. */
-export const LIVE_KINDS = ["autonomy", "approval", "denied", "stopped", "could_not_start", "could_not_stop", "merge", "main", "background"] as const satisfies readonly NeedsKind[];
+export const LIVE_KINDS = ["autonomy", "approval", "denied", "stopped", "could_not_start", "could_not_stop", "merge", "main", "background", "repair"] as const satisfies readonly NeedsKind[];
 
 /** A filter chip's word, from the designs: Approvals, Denied, Questions, Main, Conflicts, Reviews, Autonomy. */
 export const KIND_FILTER: Record<NeedsKind, string> = {
@@ -25,6 +25,7 @@ export const KIND_FILTER: Record<NeedsKind, string> = {
   could_not_start: "Could not start",
   could_not_stop: "Could not stop",
   background: "Background",
+  repair: "Repairs",
   // Never drawn: a manual check has no chip of its own (`NO_CHIP`).
   manual_check: "Manual check",
   // Never drawn either: a waiting terminal has no chip of its own (`NO_CHIP`).
@@ -45,6 +46,7 @@ export const KIND_ONE: Record<NeedsKind, string> = {
   could_not_start: "Could not start",
   could_not_stop: "Could not stop",
   background: "Background",
+  repair: "Repair",
   manual_check: "Manual check",
   terminal_attention: "Terminal",
 };

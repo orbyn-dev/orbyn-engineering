@@ -169,6 +169,7 @@ const WAITING_KIND_LABELS = new Map<string, string>([
   ["watch_failing", "A watch that is failing"],
   ["watch_could_not_run", "A watch that could not run"],
   ["background_review", "A background run to review"],
+  ["repair_proposal", "A feature repair proposal"],
 ]);
 /** A kind this page does not know is never dropped: its raw word is drawn with underscores as spaces. */
 export function waitingKindLabel(kind: string): string {

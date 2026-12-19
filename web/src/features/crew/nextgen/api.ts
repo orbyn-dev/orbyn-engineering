@@ -23,6 +23,8 @@ import type { CrewWorkspacesState } from "../../../generated/CrewWorkspacesState
 import type { ImportRealityMeasurementsRequest } from "../../../generated/ImportRealityMeasurementsRequest";
 import type { LinkRoutineChainRequest } from "../../../generated/LinkRoutineChainRequest";
 import type { RealityBindingSummary } from "../../../generated/RealityBindingSummary";
+import type { RepairFeatureRequest } from "../../../generated/RepairFeatureRequest";
+import type { RepairProposalDecision } from "../../../generated/RepairProposalDecision";
 import type { RegisterFeatureHealthRequest } from "../../../generated/RegisterFeatureHealthRequest";
 import type { ReleaseControlRequest } from "../../../generated/ReleaseControlRequest";
 import type { SetFallbackPolicyRequest } from "../../../generated/SetFallbackPolicyRequest";
@@ -226,6 +228,15 @@ export function setAllFeatureWatchers(
   return request<CrewMaintenanceState>("POST", `${projectBase(projectId)}/maintenance/watcher`, body);
 }
 
+export function requestFeatureRepair(
+  projectId: string,
+  featureId: string,
+  body: RepairFeatureRequest,
+): Promise<RepairProposalDecision> {
+  const id = validatePathSegment(featureId);
+  return request<RepairProposalDecision>("POST", `${projectBase(projectId)}/maintenance/features/${id}/repair`, body);
+}
+
 export function crewNextGenApi(projectId: string) {
   validatePathSegment(projectId);
   return {
@@ -266,5 +277,7 @@ export function crewNextGenApi(projectId: string) {
     setFeatureWatcher: (featureId: string, body: SetFeatureWatcherRequest) =>
       setFeatureWatcher(projectId, featureId, body),
     setAllFeatureWatchers: (body: SetFeatureWatcherRequest) => setAllFeatureWatchers(projectId, body),
+    requestFeatureRepair: (featureId: string, body: RepairFeatureRequest) =>
+      requestFeatureRepair(projectId, featureId, body),
   };
 }

@@ -22,6 +22,15 @@ export const crewSelectionFrames = {
     scenario: "crew",
     steps: [...openSummary("Project records"), ...openSummary("Compare evidence"), { do: "click", role: "button", name: "Inspect BTree index" }],
   },
+  "crew-routine-approved": {
+    route: "#/crew/activity?project=p-app",
+    scenario: "crew",
+    steps: [
+      ...openSummary("While you were away"),
+      { do: "click", role: "button", name: "Approve next step" },
+      { do: "wait", ms: 600 },
+    ],
+  },
   "crew-feature-health": {
     route: "#/crew/activity?project=p-app",
     scenario: "crew",
@@ -61,13 +70,14 @@ export const crewSelectionFrames = {
       { do: "wait", ms: 600 },
     ],
   },
-  "crew-routine-approved": {
+  "crew-feature-register": {
     route: "#/crew/activity?project=p-app",
-    scenario: "crew",
+    scenario: "crew-nextgen",
     steps: [
-      ...openSummary("While you were away"),
-      { do: "click", role: "button", name: "Approve next step" },
-      { do: "wait", ms: 600 },
+      ...openSummary("Project records"),
+      ...openSummary("Feature health"),
+      ...openSummary("Register feature"),
     ],
   },
+  "crew-repair-proposal-inbox": { route: "#/crew/inbox?project=p-app", scenario: "crew-nextgen" },
 };
