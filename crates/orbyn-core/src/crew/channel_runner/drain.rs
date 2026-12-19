@@ -289,6 +289,30 @@ impl Core {
             let selection_effort = selection.effort.clone();
             let selection_options = selection.record.options.clone();
 
+            // A new channel task is gated by the crew-wide turn budget and the background daily
+            // budget (when this lead thread is a background run) before any worktree is made.
+            if self
+                .crew
+                .channels
+                .task_turns_used(&thread_id, &item.task_id)
+                == 0
+            {
+                let budget_refusal = self
+                    .refuse_spent_channel_turn_budget(&thread_id)
+                    .and_then(|()| self.refuse_channel_background_daily(&thread_id, provider));
+                if let Err(error) = budget_refusal {
+                    self.fail_acquiring(
+                        &thread_id,
+                        project_id,
+                        &bot_id,
+                        &item.task_id,
+                        Some(bot_cfg),
+                        error.message.as_str(),
+                    );
+                    continue;
+                }
+            }
+
             let parent_thread = match self.store.thread(&thread_id) {
                 Ok(t) => t,
                 Err(err) => {

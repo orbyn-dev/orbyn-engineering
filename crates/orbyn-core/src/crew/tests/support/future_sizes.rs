@@ -119,6 +119,7 @@ fn the_check_and_forge_watch_futures_fit_their_stack_budgets() {
         resumed_at: None,
         resume_count: 0,
         downtime_secs: 0,
+        channel: false,
     };
     let future = core.crew_verify(&task, &run);
     assert_budget(

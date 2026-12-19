@@ -13,7 +13,7 @@ use crate::tests::fixture;
 use crate::{AuditRecord, NewProject, NewThread, Store};
 
 #[test]
-fn migration_142_and_143_upgrade_from_133_preserving_existing_rows_and_passes_health_check() {
+fn migration_142_to_148_upgrade_from_133_preserving_existing_rows_and_passes_health_check() {
     let dir = TempDir::new();
     let path = dir.path().join("upgrade-141.sqlite3");
     let conn = rusqlite::Connection::open(&path).unwrap();

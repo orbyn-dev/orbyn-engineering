@@ -11,5 +11,6 @@
 
 mod dependency;
 mod long_task;
+mod regressions;
 mod stalled;
 mod support;

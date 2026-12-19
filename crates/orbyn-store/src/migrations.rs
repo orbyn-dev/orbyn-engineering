@@ -161,8 +161,8 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (140, sql!("crew_planning/crew_workflows.sql")),
     (141, sql!("core/plugins_and_computer_grants.sql")),
-    // 142 Order 4 E2 all-channel stall asks (existing checkpoint table extended); C #3685
-    // renumbered to 143 when E2 landed first (E1/E1t -> E2/E2t -> C/Ct).
+    // 142 E2 all-channel stall asks; 143 dispatch intents (C renumbered); 144–147 store
+    // hardening/cascade/index migrations; 148 channel crew runs (channel accounting).
     (
         142,
         sql!("crew_planning/checkpoints/crew_checkpoint_requests_all_channel.sql"),
@@ -172,6 +172,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (145, sql!("crew_dispatch_intents_cascade.sql")),
     (146, sql!("private_security_reviews_cascade.sql")),
     (147, sql!("usage_requests_cumulative_index.sql")),
+    (148, sql!("crew_continuity/crew_channel_runs.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"

@@ -205,7 +205,16 @@ impl Core {
             reg.helper_caller_by_task.remove(task_id)
         };
         let mut should_rekick = false;
-        if let Ok(snap) = self.crew.bot_drain.abort_acquiring(thread_id, bot_id) {
+        if let Ok(snap) = self
+            .crew
+            .bot_drain
+            .abort_acquiring(thread_id, bot_id)
+            .or_else(|_| {
+                self.crew
+                    .bot_drain
+                    .settle_interrupted_turn(thread_id, bot_id, true)
+            })
+        {
             should_rekick = snap.state == BotSessionState::Queued
                 || !self
                     .crew
