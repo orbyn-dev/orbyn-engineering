@@ -85,7 +85,8 @@ impl Core {
                 break;
             }
             let ts = now();
-            let status = match self.execute_routine_action(project, current, revision, hop, "crew") {
+            let status = match self.execute_routine_action(project, current, revision, hop, "crew")
+            {
                 Ok(status) => status,
                 Err(error) => {
                     let _ = self.store.complete_crew_routine_receipt(

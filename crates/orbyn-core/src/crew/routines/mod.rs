@@ -278,12 +278,7 @@ impl Core {
             }
         };
         let completed = self.store.complete_crew_routine_receipt(
-            project_id,
-            routine_id,
-            &revision,
-            status,
-            "person",
-            &ts,
+            project_id, routine_id, &revision, status, "person", &ts,
         )?;
         if status != RoutineReceiptStatus::Completed {
             return Ok(completed);

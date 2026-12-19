@@ -289,5 +289,4 @@ fn observation_feeds_the_briefing_once_and_respects_the_approval_boundary() {
     let actions = briefing.recommended_next_actions.join(" ");
     assert!(actions.contains("Resolve 2 blocker"));
     assert!(!actions.contains("Review patch"));
-
 }
