@@ -26,8 +26,12 @@ function useSourceControlProjects(pickedProjectId: string | null) {
     () => (rawProjects ?? []).filter((project) => !project.library && !project.scratch && (!libraryPath || project.path !== libraryPath)),
     [rawProjects, libraryPath],
   );
-  const scopeUnavailable = Boolean(scope?.active && (scope.loading || scope.error || !scope.catalog || selection?.kind === "unavailable"));
-  if (scopeUnavailable) return { projectId: null, current: undefined, pickerProjects: undefined };
+  const catalogUnavailable = Boolean(scope?.active && (scope.error || !scope.catalog));
+  if (catalogUnavailable || (scope?.active && selection?.kind === "unavailable")) {
+    // A single-project workspace has one possible target, so its bindings stay put while the catalog loads or fails.
+    const sole = catalogUnavailable && visibleProjects.length === 1 ? visibleProjects[0] : undefined;
+    return { projectId: sole?.id ?? null, current: sole, pickerProjects: undefined };
+  }
   if (selection?.kind === "checkout") {
     return {
       projectId: selection.project_id,
@@ -129,7 +133,7 @@ export function SourceControlSection() {
           description: "Keep tracked branches up to date in the background",
         },
       ] }]} />
-      <IssueTrackersSettings projectId={projectId} />
+      <IssueTrackersSettings projectId={projectId} projectName={pickerProjects ? current?.name : undefined} />
       <div className="set-hosts-head">
         <b>Hosts</b>
         <NativeButton size="sm" disabled={offline} icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={forges.reload}>Rescan</NativeButton>
