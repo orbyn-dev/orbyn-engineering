@@ -253,10 +253,10 @@ export interface ServiceOptions {
   engineLaunchLog?: string;
   /**
    * The real `orbyn-engine-host` program the service runs hosts with (`ORBYN_ENGINE_HOST`), and the
-   * families it may serve: `claude`, `cursor`, `pi`, and `acp` are on by default as the service has them (pass `false`
+   * families it may serve: `cursor`, `pi`, and `acp` are on by default as the service has them (pass `false`
    * to opt out). Stop, restart and Try again are then the service's own routes, not a stand-in.
    */
-  engineHost?: { program: string; claude?: boolean; cursor?: boolean; pi?: boolean; acp?: boolean };
+  engineHost?: { program: string; cursor?: boolean; pi?: boolean; acp?: boolean };
   /** Use production automatic provider discovery only in controlled lifecycle tests. */
   discoverKnownEngines?: boolean;
   starred?: boolean;
@@ -402,7 +402,6 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
   const engineHostEnv = options.engineHost
     ? {
         ORBYN_ENGINE_HOST: options.engineHost.program,
-        ...(options.engineHost.claude !== undefined ? { ORBYN_ENGINE_HOST_CLAUDE: options.engineHost.claude ? "1" : "0" } : {}),
         ...(options.engineHost.cursor !== undefined ? { ORBYN_ENGINE_HOST_CURSOR: options.engineHost.cursor ? "1" : "0" } : {}),
         ...(options.engineHost.pi !== undefined ? { ORBYN_ENGINE_HOST_PI: options.engineHost.pi ? "1" : "0" } : {}),
         ...(options.engineHost.acp !== undefined ? { ORBYN_ENGINE_HOST_ACP: options.engineHost.acp ? "1" : "0" } : {}),
