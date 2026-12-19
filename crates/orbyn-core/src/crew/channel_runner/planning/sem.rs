@@ -58,7 +58,15 @@ impl Core {
         } else {
             Vec::new()
         };
+        let current_revision = super::super::planning_context::revision(self, thread, prompt).await;
         let stack = super::super::planning_context::detect_stack(&thread.cwd).await;
-        self.crew_turn_context_inner(thread, prompt, selected, &impacted_symbols, stack.as_ref())
+        self.crew_turn_context_inner(
+            thread,
+            prompt,
+            selected,
+            &impacted_symbols,
+            current_revision.as_deref(),
+            stack.as_ref(),
+        )
     }
 }

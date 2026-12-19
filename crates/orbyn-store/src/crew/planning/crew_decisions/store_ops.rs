@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::*;
 
 impl Store {
@@ -248,6 +250,102 @@ impl Store {
                 params![project_id, decision_id],
             )?;
             Ok(())
+        })
+    }
+    pub fn decision_task_seen(&self, project_id: &str, task_key: &str) -> Result<HashSet<String>> {
+        let conn = self.reader();
+        check_trusted_conn(&conn, project_id)?;
+        let mut stmt = conn.prepare(
+            "SELECT decision_version_id FROM crew_decision_task_seen
+             WHERE project_id = ?1 AND task_key = ?2",
+        )?;
+        let seen = stmt
+            .query_map(params![project_id, task_key], |row| row.get::<_, String>(0))?
+            .collect::<std::result::Result<HashSet<_>, _>>()?;
+        Ok(seen)
+    }
+
+    /// Remembers that a task has received these decision versions.
+    pub fn record_decision_task_seen(
+        &self,
+        project_id: &str,
+        task_key: &str,
+        version_ids: &[String],
+    ) -> Result<()> {
+        if version_ids.is_empty() {
+            return Ok(());
+        }
+        self.commit(|tx, _| {
+            check_trusted(tx, project_id)?;
+            let ts = now();
+            for version_id in version_ids {
+                tx.execute(
+                    "INSERT OR IGNORE INTO crew_decision_task_seen(
+                        project_id, task_key, decision_version_id, seen_at
+                     ) VALUES (?1, ?2, ?3, ?4)",
+                    params![project_id, task_key, version_id, ts],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Transitions an active decision version to `challenged` when a matched task finds
+    /// no current-revision verification. Audits before mutating (rule 6).
+    pub fn challenge_decision_version(
+        &self,
+        project_id: &str,
+        version_id: &str,
+        reason: &str,
+    ) -> Result<bool> {
+        self.commit(|tx, _| {
+            check_trusted(tx, project_id)?;
+            let row: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT v.decision_id, v.lifecycle_state
+                     FROM crew_decision_versions v
+                     JOIN crew_decisions d ON d.id = v.decision_id
+                     WHERE v.project_id = ?1 AND v.id = ?2 AND d.deleted_at IS NULL",
+                    params![project_id, version_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((decision_id, lifecycle_raw)) = row else {
+                return Ok(false);
+            };
+            let lifecycle = DecisionLifecycleState::parse_str(&lifecycle_raw).ok_or_else(|| {
+                CoreError::Internal(format!("invalid decision lifecycle state: {lifecycle_raw}"))
+            })?;
+            if !matches!(
+                lifecycle,
+                DecisionLifecycleState::Recorded
+                    | DecisionLifecycleState::Applicable
+                    | DecisionLifecycleState::Revalidated
+            ) {
+                return Ok(false);
+            }
+            audit(
+                tx,
+                project_id,
+                "challenge",
+                json!({
+                    "decisionId": decision_id,
+                    "versionId": version_id,
+                    "reason": reason,
+                }),
+            )?;
+            let ts = now();
+            tx.execute(
+                "UPDATE crew_decision_versions
+                 SET lifecycle_state = 'challenged'
+                 WHERE id = ?1 AND project_id = ?2",
+                params![version_id, project_id],
+            )?;
+            tx.execute(
+                "UPDATE crew_decisions SET updated_at = ?1 WHERE id = ?2 AND project_id = ?3",
+                params![ts, decision_id, project_id],
+            )?;
+            Ok(true)
         })
     }
 }

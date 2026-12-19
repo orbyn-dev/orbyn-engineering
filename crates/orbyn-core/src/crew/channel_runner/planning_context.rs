@@ -1,9 +1,11 @@
-//! Shared Team turn-context helpers.
+//! Shared Team turn-context helpers for checkout revision, stack scan, and decisions.
+use std::collections::HashSet;
 use std::path::Path;
 
-use orbyn_contracts::Thread;
+use orbyn_contracts::{DecisionEvidenceResult, Thread};
 
 use crate::app::Core;
+use crate::crew::decisions::DecisionResolution;
 use crate::crew::skills::RepoStackProfile;
 
 impl Core {
@@ -21,6 +23,52 @@ impl Core {
             None => None,
         }
     }
+
+    pub(super) fn planning_seen_versions(
+        &self,
+        project_id: &str,
+        task_key: &str,
+    ) -> HashSet<String> {
+        self.store
+            .decision_task_seen(project_id, task_key)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn record_decisions(
+        &self,
+        thread: &Thread,
+        task_key: &str,
+        resolution: &DecisionResolution,
+        current_revision: Option<&str>,
+    ) {
+        if resolution.matches.is_empty() {
+            return;
+        }
+        let version_ids: Vec<String> = resolution
+            .matches
+            .iter()
+            .map(|matched| matched.version_id.clone())
+            .collect();
+        if let Err(error) =
+            self.store
+                .record_decision_task_seen(&thread.project_id, task_key, &version_ids)
+        {
+            tracing::debug!(%error, "could not persist seen decision versions");
+        }
+        if current_revision.is_some() {
+            for matched in &resolution.matches {
+                if matched.evidence_state == DecisionEvidenceResult::Unknown
+                    && let Err(error) = self.store.challenge_decision_version(
+                        &thread.project_id,
+                        &matched.version_id,
+                        "matched_unverified_revision",
+                    )
+                {
+                    tracing::debug!(%error, "could not challenge unverified decision");
+                }
+            }
+        }
+    }
 }
 
 /// Runs cached manifest detection without blocking an async worker thread.
@@ -29,4 +77,46 @@ pub(super) async fn detect_stack(cwd: &str) -> Option<RepoStackProfile> {
     tokio::task::spawn_blocking(move || RepoStackProfile::detect_cached(Path::new(&cwd)))
         .await
         .ok()
+}
+
+pub(super) async fn revision(core: &Core, thread: &Thread, prompt: &str) -> Option<String> {
+    if !core.crew_enabled()
+        || prompt.trim_start().starts_with("<crew-")
+        || !core
+            .store
+            .project(&thread.project_id)
+            .is_ok_and(|project| project.trusted)
+    {
+        return None;
+    }
+    crate::source_control::git::git_hardened_capped(
+        Path::new(&thread.cwd),
+        &["rev-parse", "--verify", "HEAD^{commit}"],
+        128,
+    )
+    .await
+    .ok()
+    .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
+    .filter(|revision| !revision.is_empty())
+}
+
+#[cfg(test)]
+pub(super) fn checkout_revision_for_test(cwd: &str) -> Option<String> {
+    let out = crate::testing::git(Path::new(cwd), &["rev-parse", "--verify", "HEAD^{commit}"]);
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .filter(|revision| !revision.is_empty())
+}
+
+pub(super) fn chief_task_key(thread: &Thread, prompt: &str) -> String {
+    format!(
+        "thread:{}:{}",
+        thread.id,
+        crate::util::sha256_hex(prompt.as_bytes())
+    )
+}
+
+pub(super) fn channel_task_key(thread: &Thread, task_id: &str) -> String {
+    format!("channel:{}:{}", thread.id, task_id)
 }

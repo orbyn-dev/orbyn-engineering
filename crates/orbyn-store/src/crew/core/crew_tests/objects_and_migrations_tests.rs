@@ -334,6 +334,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_counterexample_scenarios",
             "crew_decision_evidence",
             "crew_decision_scopes",
+            "crew_decision_task_seen",
             "crew_decision_versions",
             "crew_decisions",
             "crew_deliverables",
@@ -433,8 +434,8 @@ fn migration_30_is_the_crew_migration_and_numbering_has_no_gap() {
     let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
     // The reconciled ledger ends with plugins/voice/computer Phase 0 at 141, E2's all-channel stall
     // checkpoint extension at 142, the Slice C dispatch-intent index at 143, the store hardening
-    // indexes/cascade migrations at 144–147, channel crew runs at 148 and the Claude path
-    // preference cleanup at 149, after the usage/selection
+    // indexes/cascade migrations at 144–147, channel crew runs at 148, the Claude path
+    // preference cleanup at 149 and per-task decision delivery dedup at 153, after the usage/selection
     // stack at 134–140 (139 direct-message attachment snapshot, 140 reusable workflows), main's
     // Next-Gen (128–131) and Counterexamples (132–133); 133 depends on Reality at 130.
     assert_eq!(
@@ -444,6 +445,7 @@ fn migration_30_is_the_crew_migration_and_numbering_has_no_gap() {
     assert!(versions.contains(&143));
     assert!(versions.contains(&148));
     assert!(versions.contains(&149));
+    assert!(versions.contains(&153));
     assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
     assert!(versions.contains(&30) && versions.contains(&31) && versions.contains(&32));
     let sql = migrations::MIGRATIONS
