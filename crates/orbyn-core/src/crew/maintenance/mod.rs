@@ -463,14 +463,45 @@ impl Core {
         frames: &[String],
         revision: &str,
     ) -> Result<Vec<CrewFeatureHealth>> {
-        let affected = self.mark_features_at_risk_for_change(project_id, &[], frames, &[])?;
-        if !frames.is_empty() {
-            self.route_routines(
-                project_id,
-                orbyn_contracts::RoutineTriggerKind::DesignChange,
-                revision,
-            )?;
+        self.maintenance_access(project_id)?;
+        let frames = validate_list(frames, MAX_KEY_CHARS, "frames")?;
+        let revision = validate_safe_text(revision, MAX_REVISION_CHARS, "revision")?;
+        if frames.is_empty() {
+            return Ok(Vec::new());
         }
+        let mut changed_frames = Vec::new();
+        let mut changed_decisions = Vec::new();
+        for frame in &frames {
+            let req = orbyn_contracts::RecordObservationRequest {
+                kind: orbyn_contracts::AlwaysOnObservationKind::DesignDrift,
+                source_key: frame.clone(),
+                revision: revision.clone(),
+                dedup_key: design_frame_dedup_key(frame, &revision),
+                summary: format!("Design frame {frame} changed at revision {revision}."),
+                owned_paths: Vec::new(),
+                evidence_uri: None,
+                status: None,
+            };
+            let (event, _, changed) = self.ingest_always_on_observation(project_id, req, None)?;
+            if changed && event.status == orbyn_contracts::AlwaysOnObservationStatus::Open {
+                changed_frames.push(event.source_key);
+                changed_decisions.extend(event.affected_decision_ids);
+            }
+        }
+        if changed_frames.is_empty() {
+            return Ok(Vec::new());
+        }
+        let affected = self.mark_features_at_risk_for_change(
+            project_id,
+            &[],
+            &changed_frames,
+            &changed_decisions,
+        )?;
+        self.route_routines(
+            project_id,
+            orbyn_contracts::RoutineTriggerKind::DesignChange,
+            &revision,
+        )?;
         Ok(affected)
     }
 
@@ -501,6 +532,13 @@ impl Core {
         self.record_always_on_observation(project_id, req, None)?;
         Ok(affected)
     }
+}
+
+/// Stable dedup identity for one design frame at one revision, hashed so every bounded frame
+/// and revision pair stays within the observation's dedup key length.
+fn design_frame_dedup_key(frame: &str, revision: &str) -> String {
+    let digest = crate::util::sha256_hex(format!("{frame}\0{revision}").as_bytes());
+    format!("design_drift:{}", &digest[..32])
 }
 
 /// Manifest and lockfile paths a dependency update can affect, by tracker ecosystem.

@@ -537,6 +537,7 @@
     ["POST","/api/crew/projects/{id}/futures/{experiment}/cancel","person"],
     ["POST","/api/crew/projects/{id}/futures/{experiment}/decide","person"],
     ["POST","/api/crew/projects/{id}/futures/{experiment}/start","person"],
+    ["POST","/api/crew/projects/{id}/maintenance/design-frames","person"],
     ["POST","/api/crew/projects/{id}/maintenance/features","person"],
     ["POST","/api/crew/projects/{id}/maintenance/features/{feature_id}/repair","person"],
     ["POST","/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher","person"],

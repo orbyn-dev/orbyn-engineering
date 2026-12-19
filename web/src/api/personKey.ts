@@ -110,6 +110,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher"],
   ["POST", "/api/crew/projects/{id}/maintenance/features/{feature_id}/repair"],
   ["POST", "/api/crew/projects/{id}/maintenance/watcher"],
+  ["POST", "/api/crew/projects/{id}/maintenance/design-frames"],
   ["POST", "/api/crew/projects/{id}/continuity/policy"],
   ["POST", "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/resume"],
   ["POST", "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/abandon"],

@@ -1,5 +1,7 @@
 //! Story tests for Autonomous Engineering Maintenance & Continuous Verification (Phase 7).
 
+mod design;
+
 use orbyn_contracts::{FeatureHealthState, RegisterFeatureHealthRequest};
 
 use crate::app::{Core, CoreConfig};
