@@ -2,10 +2,12 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../../../../api/types";
+import type { FlowCrewRow } from "../../../../../generated/FlowCrewRow";
 import type { FlowRunCheck } from "../../../../../generated/FlowRunCheck";
 import type { FlowRunPage } from "../../../../../generated/FlowRunPage";
 import type { FlowTaskDetail } from "../../../../../generated/FlowTaskDetail";
 import type { FlowTaskGates } from "../../../../../generated/FlowTaskGates";
+import type { FlowTaskRow } from "../../../../../generated/FlowTaskRow";
 import type { CrewReturnBriefing } from "../../../../../generated/CrewReturnBriefing";
 import { pullsApi } from "../../../../../api/pulls";
 import { flowApi } from "../../../flow/live/api";
@@ -14,7 +16,7 @@ import * as nextgenApi from "../../../nextgen/api";
 import { ReturnBriefingCard, ProjectReturnBriefing } from "../../../nextgen/ReturnBriefingCard";
 import { auditA11y } from "../../../shared/a11yAudit.test-support";
 import { CrewActivityTab } from "../../CrewActivityTab";
-import type { ActivityItem } from "../../crewActivityModel";
+import { buildActivityItems, type ActivityItem } from "../../crewActivityModel";
 import { ActivityProofRows } from "../ProofRows";
 import { buildProofRows, runProofHref, type ProofCandidate, type ProofRow } from "../proofRowsModel";
 import { MAX_PROOF_CANDIDATES, useProjectProofRows } from "../useProjectProofRows";
@@ -41,21 +43,20 @@ const failedRun = (): FlowRunPage => {
 
 const zeroRun = (): FlowRunPage => proofRun({ checks: [], pull: { number: 142, branch: "crew/login-docs", commit: HEAD, head: HEAD, proof: { head: HEAD, outcome: "passed", at: "2026-11-07T12:52:00Z", checks: [] } } });
 
-const proofDetail = (taskId: string, name: string, over: Partial<FlowTaskDetail> = {}): FlowTaskDetail => {
+const proofDetail = (taskId: string, name: string, over: Partial<FlowTaskDetail> = {}, owner = "worker-a369c52f"): FlowTaskDetail => {
   const base = taskDetail(over);
-  return { ...base, row: { ...base.row, id: taskId, name } };
+  return { ...base, row: { ...base.row, id: taskId, name, owner } };
 };
 
-const candidate = (taskId: string, name: string, currentHead: string | null | undefined, pullNumber = 142, botRole?: ProofCandidate["botRole"]): ProofCandidate => ({
-  detail: proofDetail(taskId, name),
+const candidate = (taskId: string, name: string, currentHead: string | null | undefined, pullNumber = 142, owner = "worker-a369c52f"): ProofCandidate => ({
+  detail: proofDetail(taskId, name, {}, owner),
   run: proofRun({ pull: { number: pullNumber, branch: "crew/login-docs", commit: HEAD, head: HEAD, proof: { head: HEAD, outcome: "passed", at: "2026-11-07T12:52:00Z", checks: passChecks(3) } } }),
   currentHead,
-  ...(botRole !== undefined ? { botRole } : {}),
 });
 
-const activityItem = (taskId: string, outcome: ActivityItem["outcome"] = "finished", botRole: ActivityItem["botRole"] = "custom"): ActivityItem => ({
+const activityItem = (taskId: string, outcome: ActivityItem["outcome"] = "finished"): ActivityItem => ({
   id: `task:${taskId}`, taskId, flowCrewId: "crew-redirect-0001", threadId: null,
-  role: "custom", botRole, roleLabel: "Builder", botName: "Builder", title: `Task ${taskId}`,
+  role: "custom", botRole: "custom", roleLabel: "Builder", botName: "Builder", title: `Task ${taskId}`,
   meta: "", plainStatus: "done", statusLabel: "Done", botState: "idle", active: false, outcome, errorMessage: null,
 });
 
@@ -161,13 +162,18 @@ function HookHarness({ items, enabled = true }: { items: readonly ActivityItem[]
   );
 }
 
+function ProofRowsHarness({ items }: { items: readonly ActivityItem[] }) {
+  const { rows } = useProjectProofRows("p-app", items);
+  return <ActivityProofRows rows={rows} />;
+}
+
 describe("S4 bounded proof reads", () => {
-  it("reads at most four recent non-running tasks, joins PR head and bot role, and keeps unread heads Unknown", async () => {
+  it("reads at most four recent non-running tasks, joins PR head and detail role, and keeps unread heads Unknown", async () => {
     const items = [
-      activityItem("t-run", "running", "builder"),
-      activityItem("t1", "finished", "builder"),
-      activityItem("t2", "finished", "designer"),
-      activityItem("t3", "finished", "reviewer"),
+      activityItem("t-run", "running"),
+      activityItem("t1", "finished"),
+      activityItem("t2", "finished"),
+      activityItem("t3", "finished"),
       activityItem("t4", "finished"),
       activityItem("t5", "finished"),
     ];
@@ -177,7 +183,12 @@ describe("S4 bounded proof reads", () => {
       if (id === "t3") return proofRun({ pull: { number: 144, branch: "crew/t3", commit: HEAD, head: HEAD, proof: { head: HEAD, outcome: "passed", at: "2026-11-07T12:52:00Z", checks: passChecks(3) } } });
       return proofRun({ pull: null });
     });
-    const task = vi.spyOn(flowApi, "task").mockImplementation(async (id) => proofDetail(id, `Task ${id}`));
+    const task = vi.spyOn(flowApi, "task").mockImplementation(async (id) => proofDetail(
+      id,
+      `Task ${id}`,
+      {},
+      id === "t1" ? "worker-a369c52f" : id === "t2" ? "designer-4f5a6b7c" : "reviewer-8a9b0c1d",
+    ));
     const gates = vi.spyOn(flowApi, "gates").mockResolvedValue({ crew: "crew-redirect-0001", task: "", finished: true, truncated: false, gates: [] } as FlowTaskGates);
     const pull = vi.spyOn(pullsApi, "detail").mockImplementation(async (_project, number) => {
       if (number === 142) return { head_sha: HEAD } as never;
@@ -213,10 +224,10 @@ describe("S4 bounded proof reads", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("keeps task ids containing separators intact when joining their bot role", async () => {
-    const item = activityItem("task:one,two", "finished", "designer");
+  it("keeps task ids containing separators intact when reading their proof row", async () => {
+    const item = activityItem("task:one,two", "finished");
     const run = vi.spyOn(flowApi, "run").mockResolvedValue(proofRun());
-    vi.spyOn(flowApi, "task").mockImplementation(async (id) => proofDetail(id, `Task ${id}`));
+    vi.spyOn(flowApi, "task").mockImplementation(async (id) => proofDetail(id, `Task ${id}`, {}, "designer-4f5a6b7c"));
     vi.spyOn(flowApi, "gates").mockResolvedValue({ crew: "crew-redirect-0001", task: "", finished: true, truncated: false, gates: [] } as FlowTaskGates);
     vi.spyOn(pullsApi, "detail").mockResolvedValue({ head_sha: HEAD } as never);
     const { container } = render(<HookHarness items={[item]} />);
@@ -225,14 +236,58 @@ describe("S4 bounded proof reads", () => {
     expect(container.querySelector("li")).toHaveAttribute("data-role", "designer");
     expect(container.querySelector("li")?.textContent).toContain("current head a41c9e2");
   });
+
+  it("flows a finished FlowTaskRow through buildActivityItems into ProofRows with its real role", async () => {
+    const crew: FlowCrewRow = { id: "crew-redirect-0001", label: "Crew", tasks: 2, finished: 2, updated_at: TS };
+    const finishedTask = (id: string, name: string, owner: string): FlowTaskRow => ({
+      id, name, kind: "implement", engine: "claude", owner, state: "passed", could_not_start: false,
+      resumed: false, round: 1, cells: [], created_at: TS, updated_at: TS,
+    });
+    const items = buildActivityItems([crew], null, {
+      flowTasksByCrew: {
+        [crew.id]: [
+          finishedTask("task-builder", "Update the login docs", "worker-a369c52f"),
+          finishedTask("task-reviewer", "Review the redirect", "reviewer-8a9b0c1d"),
+        ],
+      },
+    });
+    // Finished flow tasks have no live bot active_task_id, so ActivityItem.botRole is custom.
+    expect(items.map((item) => [item.taskId, item.outcome, item.botRole])).toEqual([
+      ["task-builder", "finished", "custom"],
+      ["task-reviewer", "finished", "custom"],
+    ]);
+    vi.spyOn(flowApi, "run").mockImplementation(async (id) => proofRun({
+      pull: {
+        number: id === "task-builder" ? 142 : 143, branch: "crew/login-docs", commit: HEAD, head: HEAD,
+        proof: { head: HEAD, outcome: "passed", at: "2026-11-07T12:52:00Z", checks: passChecks(3) },
+      },
+    }));
+    vi.spyOn(flowApi, "task").mockImplementation(async (id) => proofDetail(
+      id,
+      `Task ${id}`,
+      {},
+      id === "task-builder" ? "worker-a369c52f" : "reviewer-8a9b0c1d",
+    ));
+    vi.spyOn(flowApi, "gates").mockResolvedValue({ crew: "crew-redirect-0001", task: "", finished: true, truncated: false, gates: [] } as FlowTaskGates);
+    vi.spyOn(pullsApi, "detail").mockResolvedValue({ head_sha: HEAD } as never);
+    const { container } = render(<ProofRowsHarness items={items} />);
+    await waitFor(() => expect(container.querySelectorAll(".ch-proof-row")).toHaveLength(2));
+    expect(Array.from(container.querySelectorAll(".ch-proof-row .bf-root")).map((el) => el.getAttribute("data-role"))).toEqual([
+      "builder", "reviewer",
+    ]);
+    expect(Array.from(container.querySelectorAll(".ch-proof-row")).map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Proof · Task task-builder"),
+      expect.stringContaining("Proof · Task task-reviewer"),
+    ]);
+  });
 });
 
 describe("S4 proof row surfaces", () => {
   const rows = (): ProofRow[] => [
-    ...buildProofRows("p-app", [candidate("task-fresh", "Update the login docs", HEAD, 142, "builder")]),
-    ...buildProofRows("p-app", [candidate("task-stale", "Refresh the docs", STALE, 143, "designer")]),
-    ...buildProofRows("p-app", [candidate("task-unknown", "Read the log", null, 144, "reviewer")]),
-    ...buildProofRows("p-app", [candidate("task-absent", "No receipt", HEAD, 145)]).map((row) => ({ ...row, state: "not-recorded" as const, statusLabel: "Not recorded" as const, briefingLabel: "Not recorded" as const, briefingMeta: "Not recorded · no run proof or commit recorded", activityMeta: "Not recorded · no run proof or commit recorded", historical: false })),
+    ...buildProofRows("p-app", [candidate("task-fresh", "Update the login docs", HEAD, 142, "worker-a369c52f")]),
+    ...buildProofRows("p-app", [candidate("task-stale", "Refresh the docs", STALE, 143, "designer-4f5a6b7c")]),
+    ...buildProofRows("p-app", [candidate("task-unknown", "Read the log", null, 144, "reviewer-8a9b0c1d")]),
+    ...buildProofRows("p-app", [candidate("task-absent", "No receipt", HEAD, 145, "Helper")]).map((row) => ({ ...row, state: "not-recorded" as const, statusLabel: "Not recorded" as const, briefingLabel: "Not recorded" as const, briefingMeta: "Not recorded · no run proof or commit recorded", activityMeta: "Not recorded · no run proof or commit recorded", historical: false })),
   ];
 
   it("Activity rows show actual worker BotFace roles (falling back cleanly to custom), title/meta/state pills, shared proof links and no green claim", () => {

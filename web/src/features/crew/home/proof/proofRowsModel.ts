@@ -12,6 +12,7 @@ import type { FlowTaskDetail } from "../../../../generated/FlowTaskDetail";
 import type { FlowTaskGates } from "../../../../generated/FlowTaskGates";
 import { routeHref } from "../../../../product/state/route";
 import type { BotRole } from "../../bot-faces";
+import { inferCanonicalBotRole } from "../crewFormat";
 import { proofSummary } from "../../runpage/proof/proofSummary";
 import { isHead, sameHead, shortHead } from "../../runpage/stale";
 
@@ -34,13 +35,12 @@ export interface ProofCandidate {
   gates?: FlowTaskGates | null;
   /** The pull request's current head, when that read answered; null/undefined when unread -> Unknown. */
   currentHead: string | null | undefined;
-  /** Worker role reported by the channel when known; falls back cleanly to custom. */
-  botRole?: BotRole | null;
 }
 
 export interface ProofRow {
   id: string;
   taskId: string;
+  /** Worker face role from the fetched task detail's owner member; custom when unknown. */
   botRole?: BotRole;
   pullNumber: number;
   /** Stable Run-page Run-tab target; the S3 RunProofDetail lives there. */
@@ -88,6 +88,9 @@ export function buildProofRows(projectId: string, candidates: readonly ProofCand
     seen.add(taskId);
     const run = candidate.run;
     const detail = candidate.detail;
+    // A channel bot's active_task_id clears when its turn ends, so the fetched task detail's
+    // owner member (worker-<hash>, reviewer-<hash>, ...) is the durable source of the face role.
+    const botRole = inferCanonicalBotRole(detail.row.owner, "custom");
     const summary = proofSummary({ detail, run, gates: candidate.gates ?? null, currentHead: candidate.currentHead ?? null, verify: null });
     const rawReceipt = run.pull?.proof?.head ?? run.pull?.head ?? run.pull?.commit ?? run.commit ?? null;
     const receiptHead = isHead(rawReceipt) ? rawReceipt : null;
@@ -100,7 +103,7 @@ export function buildProofRows(projectId: string, candidates: readonly ProofCand
     const base = {
       id: `proof:${taskId}`,
       taskId,
-      botRole: candidate.botRole ?? ("custom" as BotRole),
+      botRole,
       pullNumber,
       href,
       title: `Proof · ${taskName}`,
