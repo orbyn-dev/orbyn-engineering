@@ -11,6 +11,7 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button, IconButton } from "../../../ui/controls";
 import { BotFace, type BotFaceStyle, type BotRole as CanonicalBotRole } from "../bot-faces";
 import { toCanonicalBotRole } from "./botRole";
+import { ReviewConsents } from "../flow/live/ReviewConsent";
 import { taskFinal } from "../flow/live/model";
 import { useFlowTask } from "../flow/live/useFlow";
 import { ConfirmWrite, WriteStatus } from "../writes/TaskWrite";
@@ -59,7 +60,8 @@ function plainStatusForDetail(detail: FlowTaskDetail): PlainStatusKey {
   if (
     row.state === "needs_person" ||
     you?.review_state === "waiting" ||
-    row.cells.some((cell) => cell.state === "needs_you" || cell.state === "review_waiting")
+    row.cells.some((cell) => cell.state === "needs_you" || cell.state === "review_waiting") ||
+    detail.review_consents?.some((consent) => consent.state === "waiting")
   ) {
     return "waiting";
   }
@@ -354,6 +356,11 @@ export function CrewTaskDetailDrawer({
                   <span>{notice}</span>
                 </div>
               ) : null}
+
+              <ReviewConsents
+                consents={detail.review_consents}
+                onChanged={triggerReload}
+              />
 
               {meaningfulCells.length > 0 ? (
                 <section className="ch-drawer-section" aria-label="Progress">
