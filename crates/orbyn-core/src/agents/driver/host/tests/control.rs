@@ -138,7 +138,7 @@ async fn a_version_mismatch_stays_until_an_update() {
 
 #[tokio::test]
 async fn the_hub_names_a_family_that_does_not_use_the_host_or_does_not_exist() {
-    let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), Some("0"))
+    let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into()))
         .unwrap()
         .with_cursor(Some("0"));
     let hub = HostHub::new(&config);

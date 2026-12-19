@@ -78,7 +78,7 @@ fn acp_spec(prompt: &str) -> RunSpec {
 
 #[tokio::test]
 async fn the_flag_off_keeps_the_rust_driver_and_reports_the_family_as_not_used() {
-    let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), None).unwrap();
+    let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into())).unwrap();
     assert!(config.acp);
     for raw in [None, Some(""), Some("1"), Some("true")] {
         assert!(

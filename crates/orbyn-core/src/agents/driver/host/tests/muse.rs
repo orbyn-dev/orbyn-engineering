@@ -46,9 +46,9 @@ fn muse_is_a_known_host_engine_with_supervised_auto_and_full_access() {
     );
     assert!(muse_opencode::supports_attachments("muse"));
     assert!(muse_opencode::supports_attachments("pi"));
-    assert!(!muse_opencode::supports_attachments("claude"));
+    assert!(!muse_opencode::supports_attachments("acp"));
 
-    let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), Some("0")).unwrap();
+    let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into())).unwrap();
     let hub = HostHub::new(&config);
     assert!(hub.knows("muse"), "Muse needs no flag");
     if !hub.runs_on_host("muse") {
