@@ -112,6 +112,23 @@ pub struct RunnerRequest {
 
 wire! {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+/// The original `.counterexample-build.json` stamp that attested a variant's built UI. The
+/// comparison evidence keeps it with the observed tree so each variant records its builder and
+/// stamp, not only a digest.
+pub struct RunnerBuildStamp {
+    /// Builder label the stamp recorded (for example `variants.mjs` or a build command label).
+    pub builder: String,
+    /// SHA-256 tree digest the stamp was written for; it must equal the observed tree digest.
+    pub tree_digest: String,
+    /// Git tree object id recorded in the stamp; it must equal the observed tree object id.
+    pub tree: String,
+    /// Commit recorded in the stamp; it must equal the observed commit.
+    pub commit: String,
+}
+}
+
+wire! {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 /// The frozen candidate tree a variant-aware runner actually observed. Returned by a runner for
 /// every four-version comparison request; the core refuses a comparison without it, checks it
 /// against the frozen base/candidate revisions, requires a clean tree and keeps it across repeats.
@@ -135,6 +152,12 @@ pub struct RunnerTree {
     pub binary_digest: String,
     /// SHA-256 of the built UI artifacts used to execute this variant.
     pub ui_digest: String,
+    /// The original build stamp and builder that attested the built UI, retained with the
+    /// observed tree. Required for variant observations; optional on the wire so older stored
+    /// comparisons still read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub build_stamp: Option<RunnerBuildStamp>,
 }
 }
 

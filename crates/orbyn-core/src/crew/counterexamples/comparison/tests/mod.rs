@@ -7,10 +7,10 @@ use async_trait::async_trait;
 use orbyn_contracts::{
     ComparisonCandidate, ComparisonClassification, ComparisonDecisionOutcome, ComparisonStart,
     ComparisonState, ComparisonVariant, ComparisonVersionStatus, CounterexampleComparisonView,
-    CounterexampleFixture, CounterexampleSample, CounterexampleScenario, RunnerCapabilities,
-    RunnerFixture, RunnerIdentity, RunnerRequest, RunnerResponse, RunnerTree, ScenarioCache,
-    ScenarioDraft, ScenarioItem, ScenarioRule, ScenarioSpec, ScenarioStep, ScheduleOutcome,
-    ViolationKind,
+    CounterexampleFixture, CounterexampleSample, CounterexampleScenario, RunnerBuildStamp,
+    RunnerCapabilities, RunnerFixture, RunnerIdentity, RunnerRequest, RunnerResponse, RunnerTree,
+    ScenarioCache, ScenarioDraft, ScenarioItem, ScenarioRule, ScenarioSpec, ScenarioStep,
+    ScheduleOutcome, ViolationKind,
 };
 use tokio::sync::watch;
 

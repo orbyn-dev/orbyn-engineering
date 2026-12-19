@@ -336,6 +336,11 @@ async fn variant_evidence_records_each_observed_tree_and_frozen_candidate_revisi
             );
             assert_eq!(tree.binary_digest, "b".repeat(64));
             assert_eq!(tree.ui_digest, "u".repeat(64));
+            let stamp = tree.build_stamp.as_ref().expect("a retained build stamp");
+            assert_eq!(stamp.builder, "fake-builder");
+            assert_eq!(stamp.tree_digest, tree.tree_digest);
+            assert_eq!(stamp.tree, tree.tree);
+            assert_eq!(stamp.commit, tree.commit);
             tree.commit.clone()
         })
         .collect();
@@ -400,6 +405,46 @@ async fn a_variant_run_without_an_observed_tree_is_inconclusive() {
         == ComparisonVersionStatus::Inconclusive
         && version.observed_tree.is_none()));
     assert!(core.store.list_decisions(&project).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_missing_or_mismatched_build_stamp_is_inconclusive() {
+    for (mode, expected) in [
+        (
+            Mode::MissingBuildStamp,
+            "did not retain the candidate build stamp",
+        ),
+        (
+            Mode::MismatchedBuildStamp,
+            "build stamp does not match the observed tree",
+        ),
+        (Mode::MalformedBuilder, "malformed variant builder"),
+    ] {
+        let (_dir, core, project) = setup();
+        let scenario = create(&core, &project);
+        core.set_counterexample_runner_for_test(Some(VariantRunner::new(mode)));
+        let started = core
+            .crew_counterexample_compare_start(&project, start_body(&scenario))
+            .await
+            .unwrap();
+        let view = wait_comparison(&core, &project, &started.comparison.id).await;
+        assert_eq!(view.comparison.state, ComparisonState::Inconclusive);
+        let error = view.comparison.error.as_deref().unwrap_or_default();
+        assert!(error.contains(expected), "{error}");
+        assert!(
+            view.comparison
+                .versions
+                .iter()
+                .all(|version| version.observed_tree.is_none())
+        );
+        assert!(core.store.list_decisions(&project).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn an_old_observed_tree_without_a_build_stamp_still_reads() {
+    let tree: RunnerTree = serde_json::from_str(r#"{"commit":"1111111111111111111111111111111111111111","tree":"2222222222222222222222222222222222222222","treeDigest":"t","clean":true,"workspace":"/tmp/cx-workspace/base","binaryDigest":"b","uiDigest":"u"}"#).unwrap();
+    assert!(tree.build_stamp.is_none());
 }
 
 #[tokio::test]

@@ -284,10 +284,12 @@ pair is relevant, no comparison is created.
   binaries; each observed tree records the SHA-256 of its own configured binary. Runner digest
   pinning (`digest` in the runner config JSON) is checked at the capability probe and a mismatch
   reports the runner unavailable. `web/e2e/counterexamples/runner/README.md`
-  documents the map and the `.counterexample-build.json` stamp (sha256 of `tree:<git-tree>` and
-  `status:<porcelain>`); `variants.mjs` writes and checks both. Each variant observation returns
-  its observed tree identity (commit, git tree object id, custom tree digest, clean flag,
-  canonical physical workspace path, binary and UI digests). The
+  documents the map, the `--builder` stamp label and the `.counterexample-build.json` stamp (builder
+  label plus sha256 of `tree:<git-tree>` and `status:<porcelain>`, tree and commit); `variants.mjs`
+  writes and checks both. Each variant observation returns its observed tree identity (commit, git
+  tree object id, custom tree digest, clean flag, canonical physical workspace path, binary and UI
+  digests) and its original build stamp (builder, tree digest, tree and commit), retained in the
+  comparison evidence for every version. The
   core requires a frozen non-reserved revision for each candidate, matches the observed commit
   against the base or candidate revision, requires all four observed commits and tree digests to
   be distinct, requires the tree unchanged across repeats and records it per version. A

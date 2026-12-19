@@ -5395,9 +5395,11 @@ escalation, and a person-only dismissal. Four-version comparisons replay one fro
 against base, A, B and A + B through a variant-aware request; the runner must advertise variant
 support. The repository browser runner advertises variants when a person-configured `--variants`
 map resolves four clean checkouts with distinct commits and trees, each with a matching build
-stamp and built UI; it returns the observed tree (commit, clean flag, custom tree digest, binary
-and UI digests), and the core requires frozen non-reserved candidate revisions, distinct four
-commits/trees and unchanged trees across repeats. The variant map may name a distinct `orbynd`
+stamp and built UI; it returns the observed tree (commit, tree object id, clean flag, custom tree
+digest, binary and UI digests) and the original build stamp (builder, tree digest, tree and
+commit), which the comparison evidence retains, and the core requires frozen non-reserved
+candidate revisions, distinct four commits/trees and unchanged trees across repeats. The variant
+map may name a distinct `orbynd`
 binary per slot (`--<slot>-orbynd`), so backend-changing candidates run their own service
 binaries; each observed tree records the SHA-256 of its own configured binary. A runner digest
 pin in the person-configured runner JSON (`digest`) or config is checked against the capability

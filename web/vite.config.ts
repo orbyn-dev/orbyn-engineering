@@ -100,7 +100,7 @@ export default defineConfig(({ command, mode }) => ({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test-setup.ts"],
-    include: ["src/**/*.test.{ts,tsx}", "mock/**/*.test.ts", "scripts/**/*.test.mjs", "tools/**/*.test.ts"],
+    include: ["src/**/*.test.{ts,tsx}", "mock/**/*.test.ts", "scripts/**/*.test.mjs", "tools/**/*.test.ts", "e2e/counterexamples/runner/**/*.test.mjs"],
     css: false,
     // 30 s: a whole-App test can exceed the 5 s default on a loaded box while passing alone; a real hang still fails.
     testTimeout: 30_000,

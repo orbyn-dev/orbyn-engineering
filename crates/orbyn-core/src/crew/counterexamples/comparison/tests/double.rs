@@ -49,6 +49,12 @@ pub(super) enum Mode {
     SingleSchedule,
     /// The runner omits the observed tree for variant requests.
     MissingTree,
+    /// The runner omits the original build stamp from an otherwise valid observed tree.
+    MissingBuildStamp,
+    /// A reports a build stamp whose digest does not match the observed tree.
+    MismatchedBuildStamp,
+    /// A reports a build stamp whose builder is malformed.
+    MalformedBuilder,
     /// The runner reports a dirty candidate tree.
     DirtyTree,
     /// A reports a commit other than its frozen candidate revision.
@@ -207,14 +213,37 @@ impl VariantRunner {
             }
             _ => {}
         }
+        let tree_digest = fake_tree_digest(&commit);
+        let build_stamp = match self.mode {
+            Mode::MissingBuildStamp => None,
+            Mode::MismatchedBuildStamp => Some(RunnerBuildStamp {
+                builder: "fake-builder".into(),
+                tree_digest: "0".repeat(64),
+                tree: tree.clone(),
+                commit: commit.clone(),
+            }),
+            Mode::MalformedBuilder => Some(RunnerBuildStamp {
+                builder: "bad\nbuilder".into(),
+                tree_digest: tree_digest.clone(),
+                tree: tree.clone(),
+                commit: commit.clone(),
+            }),
+            _ => Some(RunnerBuildStamp {
+                builder: "fake-builder".into(),
+                tree_digest: tree_digest.clone(),
+                tree: tree.clone(),
+                commit: commit.clone(),
+            }),
+        };
         Some(RunnerTree {
             commit: commit.clone(),
             tree,
-            tree_digest: fake_tree_digest(&commit),
+            tree_digest,
             clean,
             workspace,
             binary_digest: "b".repeat(64),
             ui_digest: "u".repeat(64),
+            build_stamp,
         })
     }
 
@@ -285,9 +314,13 @@ impl VariantRunner {
                 "b" => Frames::Labelled,
                 _ => Frames::Pass,
             },
-            Mode::MissingTree | Mode::DirtyTree | Mode::MismatchedTree | Mode::ShiftingTree => {
-                Frames::Pass
-            }
+            Mode::MissingTree
+            | Mode::MissingBuildStamp
+            | Mode::MismatchedBuildStamp
+            | Mode::MalformedBuilder
+            | Mode::DirtyTree
+            | Mode::MismatchedTree
+            | Mode::ShiftingTree => Frames::Pass,
             Mode::MismatchThenError => match slot {
                 "a" => Frames::Mismatch,
                 _ => Frames::Pass,

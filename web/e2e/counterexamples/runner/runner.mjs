@@ -15,12 +15,13 @@
 // tree and advertises supportsVariants:false, so the core refuses comparisons through it.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath } from "node:url";
+import { createProcessTree, removeTempDirectory } from "./runner-process.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(HERE, "../../..");
@@ -38,6 +39,7 @@ const ALL_FIXTURES = [
 ];
 const DIGEST_FILES = [
   "runner.mjs",
+  "runner-process.mjs",
   "runner.counterexamples.ts",
   "runner-entry.ts",
   "runner-surfaces.ts",
@@ -105,6 +107,17 @@ function buildStamp(ui) {
   }
 }
 
+const validBuilder = (builder) =>
+  typeof builder === "string" && builder.trim().length > 0 && builder.length <= 200 &&
+  ![...builder].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
+
+function stampProblem(stamp, state) {
+  if (!stamp || typeof stamp !== "object") return "missing";
+  if (!validBuilder(stamp.builder)) return "builder";
+  if (stamp.treeDigest !== state.treeDigest || stamp.tree !== state.tree || stamp.commit !== state.commit) return "mismatch";
+  return null;
+}
+
 function loadVariants() {
   const variantsPath = argValue("--variants");
   if (!variantsPath) return { targets: null, digest: "no-variants", error: null };
@@ -134,7 +147,10 @@ function loadVariants() {
       if (!existsSync(binary)) throw new Error(`missing binary for ${slot}`);
       if (!existsSync(join(ui, "index.html"))) throw new Error(`missing built UI for ${slot}`);
       const stamp = buildStamp(ui);
-      if (!stamp || stamp.treeDigest !== state.treeDigest) throw new Error(`build does not match tree for ${slot}`);
+      const problem = stampProblem(stamp, state);
+      if (problem === "missing") throw new Error(`missing build stamp for ${slot}`);
+      if (problem === "builder") throw new Error(`missing builder in the build stamp for ${slot}`);
+      if (problem === "mismatch") throw new Error(`build does not match tree for ${slot}`);
       if (entry.commit !== undefined) {
         if (typeof entry.commit !== "string" || entry.commit.trim() !== state.commit) {
           throw new Error(`commit does not match the tree for ${slot}`);
@@ -231,7 +247,10 @@ function inspectVariant(slot, variant) {
     return { error: "The candidate tree changed after it was configured." };
   }
   const stamp = buildStamp(target.ui);
-  if (!stamp || stamp.treeDigest !== state.treeDigest) {
+  const problem = stampProblem(stamp, state);
+  if (problem === "missing") return { error: "The candidate build is missing its stamp." };
+  if (problem === "builder") return { error: "The candidate build stamp is missing its builder." };
+  if (problem === "mismatch") {
     return { error: "The candidate build does not match its current tree." };
   }
   let workspace;
@@ -268,6 +287,7 @@ function inspectVariant(slot, variant) {
       workspace,
       binaryDigest,
       uiDigest,
+      buildStamp: { builder: stamp.builder, treeDigest: stamp.treeDigest, tree: stamp.tree, commit: stamp.commit },
     },
     target,
   };
@@ -290,43 +310,32 @@ if (request.variant) {
   };
 }
 let tempDir = null;
-let browserChild = null;
+let browserTree = null;
 let shuttingDown = false;
 
 function killBrowserTree(signal) {
-  const child = browserChild;
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  if (process.platform === "win32") {
-    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-    return;
-  }
-  try {
-    process.kill(-child.pid, signal);
-  } catch {
-    // The nested process group is already gone.
-  }
+  browserTree?.signal(signal);
 }
 
-function cleanupTemp() {
-  if (!tempDir) return;
-  try {
-    rmSync(tempDir, { recursive: true, force: true });
-  } catch {
-    // A killed child can briefly hold a file open on Windows; the core also kills the tree.
-  }
-  tempDir = null;
+async function cleanupTemp() {
+  if (!tempDir) return true;
+  const dir = tempDir;
+  if (await removeTempDirectory(dir)) tempDir = null;
+  return tempDir === null;
 }
 
-function shutdown(code) {
+async function shutdown(code) {
   if (shuttingDown) return;
   shuttingDown = true;
   killBrowserTree("SIGTERM");
-  cleanupTemp();
-  // Give the nested Playwright group a brief moment to stop, then force it and leave.
-  setTimeout(() => {
-    killBrowserTree("SIGKILL");
-    process.exit(code);
-  }, 150);
+  // Give the nested Playwright group a brief moment to stop, then force the rest, remove the
+  // temp folder with retries and leave.
+  await new Promise((resolveWait) => setTimeout(resolveWait, 150));
+  killBrowserTree("SIGKILL");
+  browserTree?.stop();
+  browserTree = null;
+  await cleanupTemp();
+  process.exit(code);
 }
 
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
@@ -347,7 +356,11 @@ function runBrowser(cli, config, spec, env, timeout) {
       settled = true;
       if (timer) clearTimeout(timer);
       if (hardKill) clearTimeout(hardKill);
-      browserChild = null;
+      // The Playwright leader can exit before a detached Chromium child; end every tracked
+      // process and group before forgetting it.
+      killBrowserTree("SIGKILL");
+      browserTree?.stop();
+      browserTree = null;
       resolvePromise(result);
     };
     const child = spawn(process.execPath, [cli, "test", "--config", config, spec], {
@@ -357,7 +370,7 @@ function runBrowser(cli, config, spec, env, timeout) {
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    browserChild = child;
+    browserTree = child.pid ? createProcessTree(child.pid) : null;
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -455,7 +468,8 @@ try {
       after.tree.treeDigest !== variant.treeDigest ||
       after.tree.workspace !== variant.workspace ||
       after.tree.binaryDigest !== variant.binaryDigest ||
-      after.tree.uiDigest !== variant.uiDigest
+      after.tree.uiDigest !== variant.uiDigest ||
+      JSON.stringify(after.tree.buildStamp) !== JSON.stringify(variant.buildStamp)
     ) {
       response = failure("The candidate build changed while the variant was observed.");
       response.durationMs = Date.now() - started;
@@ -468,6 +482,8 @@ try {
   response.durationMs = Date.now() - started;
 } finally {
   killBrowserTree("SIGKILL");
-  cleanupTemp();
+  browserTree?.stop();
+  browserTree = null;
+  await cleanupTemp();
 }
 answer(response);
