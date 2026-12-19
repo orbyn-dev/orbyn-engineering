@@ -13,6 +13,7 @@ pub(crate) mod parity;
 mod plan;
 mod protocol;
 mod sdk;
+mod session;
 pub(crate) mod settings;
 mod usage;
 mod workflows;
@@ -177,7 +178,7 @@ impl EngineDriver for ClaudeDriver {
                 stop_task: true,
                 steer: true,
                 fork: false,
-                revert: false,
+                revert: true,
             },
         }
     }
@@ -334,7 +335,13 @@ impl EngineDriver for ClaudeDriver {
             )
             .await;
         }
-        let process = self.launch(&spec)?;
+        if let Some(session) = spec.resume.as_deref() {
+            self.clear_resume_at_except(session);
+        } else {
+            self.clear_resume_at();
+        }
+        let resume_at = spec.resume.as_deref().and_then(|s| self.take_resume_at(s));
+        let process = self.launch(&spec, resume_at.as_deref())?;
         Ok(handle_for(process, spec, events, None))
     }
 
@@ -343,6 +350,9 @@ impl EngineDriver for ClaudeDriver {
     }
 
     fn warm_key(&self, spec: &RunSpec) -> Option<String> {
+        if self.peek_resume_at(spec.resume.as_deref()).is_some() {
+            return None;
+        }
         let command = resolve_engine(&self.program).ok()?;
         // A reinstall at the same path is a different program.
         let installed = std::fs::metadata(&command.program).ok()?;
@@ -380,6 +390,9 @@ impl EngineDriver for ClaudeDriver {
     }
 
     async fn start_warm(&self, mut spec: RunSpec) -> Result<Option<WarmProcess>> {
+        if self.peek_resume_at(spec.resume.as_deref()).is_some() {
+            return Ok(None);
+        }
         let Some(key) = self.warm_key(&spec) else {
             return Ok(None);
         };
@@ -390,7 +403,7 @@ impl EngineDriver for ClaudeDriver {
             ProbeDir::create(spec.run_dir.clone())?
         };
         spec.run_dir = dir.path().to_path_buf();
-        let process = self.launch(&spec)?;
+        let process = self.launch(&spec, None)?;
         Ok(Some(WarmProcess { key, process, dir }))
     }
 
@@ -402,6 +415,19 @@ impl EngineDriver for ClaudeDriver {
     ) -> Result<RunHandle> {
         let WarmProcess { process, dir, .. } = warm;
         Ok(handle_for(process, spec, events, Some(dir)))
+    }
+
+    async fn revert_session(
+        &self,
+        cwd: &Path,
+        session: &str,
+        before_turn: &str,
+    ) -> Result<Option<String>> {
+        self.revert_cli(cwd, session, before_turn)
+    }
+
+    async fn forget_revert(&self, _cwd: &Path, session: &str) {
+        self.forget_resume_at(session);
     }
 }
 
@@ -462,7 +488,7 @@ pub(super) fn mcp_config(url: Option<&str>, approval_timeout: Duration) -> Value
 
 impl ClaudeDriver {
     /// Writes a run's files into its folder and starts the CLI on them.
-    fn launch(&self, spec: &RunSpec) -> Result<EngineProcess> {
+    fn launch(&self, spec: &RunSpec, resume_at: Option<&str>) -> Result<EngineProcess> {
         args::check_effort(spec.effort.as_deref())?;
         let command = resolve_engine(&self.program)?;
         let mcp_path = spec.run_dir.join("mcp.json");
@@ -472,7 +498,7 @@ impl ClaudeDriver {
             write_private(&run_settings_path(spec), settings.to_string().as_bytes())?;
         }
         let config_dir = resolve_config_dir(self.config_dir.as_deref());
-        let args = run_args_with_config(spec, &mcp_path, config_dir.as_deref());
+        let args = args::run_args_with_resume_at(spec, &mcp_path, config_dir.as_deref(), resume_at);
         let env = self.build_launch_env(
             spec,
             spec.confine.is_none() && parity::chrome::is_chrome_enabled(config_dir.as_deref()),

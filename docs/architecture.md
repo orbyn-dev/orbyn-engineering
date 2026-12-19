@@ -1950,6 +1950,9 @@ off, and the event, audit and `RewindResult` carry `native: true`. Files are res
 by the rewind's own checkpoint step.
 Any refusal, a missing turn id or point, a missing or changed session file, or another
 engine falls back to the handoff above.
+The Claude CLI path reads the same point from its session file (or a named connection's
+config dir), rolls back auto-memory writes and carries it once on the next resume as
+`--resume-session-at`; `forget_revert` drops it.
 
 ## What a run changed
 

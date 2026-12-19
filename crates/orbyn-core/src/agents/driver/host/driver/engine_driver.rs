@@ -433,12 +433,8 @@ impl EngineDriver for HostDriver {
         if self.pool.family != "claude" {
             return self.inner.revert_session(cwd, session, before_turn).await;
         }
-        // The CLI path resumes the same file but has no `resumeAt`; a rewind there must
-        // leave the handoff rather than claim a native rollback it cannot apply.
         if (self.path)()? == EnginePath::Cli {
-            return Err(CoreError::Unsupported(
-                "The Claude CLI path cannot rewind its saved session natively.".into(),
-            ));
+            return self.inner.revert_session(cwd, session, before_turn).await;
         }
         self.revert_claude_session(cwd, session, before_turn)
     }
@@ -463,12 +459,10 @@ impl EngineDriver for HostDriver {
         self.inner.fork_session(cwd, session, at_turn).await
     }
 
-    async fn forget_revert(&self, _cwd: &Path, session: &str) {
-        if self.pool.family != "claude" {
-            return;
+    async fn forget_revert(&self, cwd: &Path, session: &str) {
+        if self.pool.family == "claude" {
+            self.claude_forget_revert(cwd, session).await;
         }
-        let engine = self.inner.descriptor().id;
-        self.pool.forget_resume_at(&engine, session);
     }
 
     async fn catalog_key(&self) -> Option<String> {

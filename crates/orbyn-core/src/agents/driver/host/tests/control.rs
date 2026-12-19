@@ -453,32 +453,6 @@ async fn a_claude_rewind_without_a_usable_point_is_refused_so_the_handoff_stays(
 }
 
 #[tokio::test]
-async fn a_claude_rewind_on_the_cli_path_is_refused() {
-    let Some(node) = node() else {
-        return;
-    };
-    let Some(rig) = standin_family("claude", &[], fast()) else {
-        return;
-    };
-    let history = TempDir::new();
-    let projects = history.path().join("projects");
-    let cwd = history.path().join("repo").to_string_lossy().into_owned();
-    transcript(&projects, &cwd, &[assistant(HEAD), user(PROMPT)]);
-    let driver = driver_on_node(&rig.pool, &node)
-        .with_history_root(projects)
-        .with_path(Arc::new(|| Ok(EnginePath::Cli)));
-    assert!(
-        driver
-            .revert_session(Path::new(&cwd), SESSION, PROMPT)
-            .await
-            .is_err(),
-        "the CLI path has no resumeAt"
-    );
-    assert_eq!(rig.pool.take_resume_at("claude", SESSION), None);
-    rig.pool.shutdown().await;
-}
-
-#[tokio::test]
 async fn resume_at_is_never_sent_on_create_or_for_another_family() {
     let Some(node) = node() else {
         return;

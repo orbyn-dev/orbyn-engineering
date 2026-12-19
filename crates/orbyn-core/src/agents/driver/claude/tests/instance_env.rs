@@ -90,7 +90,7 @@ async fn a_bound_connection_secret_reaches_the_native_claude_spawn_and_a_stale_b
         run.run_dir = dir.path().join("run");
         std::fs::create_dir_all(&run.run_dir).unwrap();
         let _ = std::fs::remove_file(capture);
-        let _process = driver.launch(&run).unwrap();
+        let _process = driver.launch(&run, None).unwrap();
         wait_for(capture)
     };
 
@@ -140,7 +140,7 @@ async fn a_bound_connection_secret_reaches_the_native_claude_spawn_and_a_stale_b
             &instance,
             env_for(&secrets, &instance, Some("https://other.example")),
         )
-        .launch(&spec())
+        .launch(&spec(), None)
         .err();
     if let Some(error) = error {
         let text = format!("{error:?} {}", error.public_message());
@@ -215,7 +215,7 @@ async fn a_declared_base_url_wins_over_an_environment_endpoint_and_confined_env_
     run.run_dir = dir.path().join("run");
     std::fs::create_dir_all(&run.run_dir).unwrap();
     let _ = std::fs::remove_file(&capture);
-    let _process = driver.launch(&run).unwrap();
+    let _process = driver.launch(&run, None).unwrap();
     assert_eq!(
         wait_for(&capture),
         "https://router.example|sk-bound-secret|plain-value",
