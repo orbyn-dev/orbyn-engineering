@@ -404,7 +404,7 @@ describe("Settings › Crew execution policy (Pass 641)", () => {
     expect(del).not.toHaveBeenCalled();
     expect(useCrewProfiles.getState().projects["p-app"]?.useGlobalDefaults).toBe(false);
     expect(screen.getByRole("radio", { name: /^Finite/ })).toBeChecked();
-    expect(within(dialog).getByText(/roster, turn limit and wake ceiling reset to the global defaults/)).toBeVisible();
+    expect(within(dialog).getByText(/roster and turn limit return to the global defaults; execution resets to Continuous with the default wake ceiling/)).toBeVisible();
     expect(dialog).not.toHaveTextContent(/saved turn limit .*kept/i);
     await user.click(within(dialog).getByRole("button", { name: "Keep project settings" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Reset project to global defaults?" })).toBeNull());
@@ -431,7 +431,7 @@ describe("Settings › Crew execution policy (Pass 641)", () => {
     const dialog = screen.getByRole("dialog", { name: "Reset project to global defaults?" });
     expect(del).not.toHaveBeenCalled();
     expect(useCrewProfiles.getState().projects["p-app"]?.executionPolicy).toBeUndefined();
-    expect(within(dialog).getByText(/roster, turn limit and wake ceiling reset to the global defaults/)).toBeVisible();
+    expect(within(dialog).getByText(/roster and turn limit return to the global defaults; execution resets to Continuous with the default wake ceiling/)).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Keep project settings" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Reset project to global defaults?" })).toBeNull());
     expect(del).not.toHaveBeenCalled();

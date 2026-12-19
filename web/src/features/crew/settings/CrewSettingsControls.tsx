@@ -284,7 +284,7 @@ export function CrewContinuousConfirm({
         onClose={onClose}
         onConfirm={onConfirm}
       >
-        <p>Resetting removes this project’s saved Crew profile. Its roster, turn limit and wake ceiling reset to the global defaults, and the project switches to Continuous execution: bots can keep working past the turn limit while steps make progress.</p>
+        <p>Resetting removes this project’s saved Crew profile. Its roster and turn limit return to the global defaults; execution resets to Continuous with the default wake ceiling: bots can keep working past the turn limit while steps make progress.</p>
         <p>Continuous work can incur charges until you stop it or a provider or budget limit stops it. Stop always ends the active run; recorded changes, checks and receipts are kept.</p>
       </ConfirmDialog>
     );
