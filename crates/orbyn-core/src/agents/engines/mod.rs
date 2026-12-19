@@ -92,8 +92,8 @@ impl Default for EngineConfig {
             approval_timeout: crate::app::DEFAULT_APPROVAL_TIMEOUT,
             engine_host: None,
             cursor_auth_dir: None,
-            kernel_drivers: factory::KernelDriverSelector::from_env(),
-            kernel_providers: crate::agents::providers::adapter::KernelProviderSelector::from_env(),
+            kernel_drivers: factory::KernelDriverSelector::Legacy,
+            kernel_providers: crate::agents::providers::adapter::KernelProviderSelector::Legacy,
         }
     }
 }
@@ -110,9 +110,7 @@ pub struct EngineManager {
     http: reqwest::Client,
     config: EngineConfig,
     manifest: TestedManifest,
-    drivers: Mutex<Vec<Arc<dyn EngineDriver>>>,
-    registered_drivers: Mutex<Vec<Arc<dyn EngineDriver>>>,
-    legacy_drivers: Vec<Arc<dyn EngineDriver>>,
+    drivers: Mutex<Vec<DriverSlot>>,
     driver_registry: factory::DriverFactoryRegistry,
     provider_registry: crate::agents::providers::adapter::ProviderAdapterRegistry,
     /// The engine host's pools, when the service uses the host.
@@ -149,6 +147,12 @@ pub struct EngineManager {
     progress: tokio::sync::broadcast::Sender<EngineUpdateProgress>,
 }
 
+struct DriverSlot {
+    current: Arc<dyn EngineDriver>,
+    legacy: Option<Arc<dyn EngineDriver>>,
+    registered: bool,
+}
+
 impl EngineManager {
     pub fn new(
         store: Arc<Store>,
@@ -173,7 +177,7 @@ impl EngineManager {
             .as_deref()
             .and_then(std::path::Path::parent)
             .map(std::path::Path::to_path_buf);
-        let mut drivers: Vec<Arc<dyn EngineDriver>> = vec![
+        let mut builtins: Vec<Arc<dyn EngineDriver>> = vec![
             claude,
             Arc::new(
                 CodexDriver::new(config.codex_program.clone(), config.codex_sandbox.clone())
@@ -191,7 +195,7 @@ impl EngineManager {
             && let Some(known) = known_engine("cursor")
         {
             let rust: Arc<dyn EngineDriver> = Arc::new(AcpDriver::known(known.as_custom(), known));
-            drivers.push(
+            builtins.push(
                 hub.wrap(
                     "cursor",
                     rust,
@@ -204,7 +208,14 @@ impl EngineManager {
                 ),
             );
         }
-        let legacy_drivers = drivers.clone();
+        let drivers: Vec<DriverSlot> = builtins
+            .into_iter()
+            .map(|driver| DriverSlot {
+                legacy: Some(Arc::clone(&driver)),
+                current: driver,
+                registered: false,
+            })
+            .collect();
         let driver_registry =
             factory::DriverFactoryRegistry::shipped(config.kernel_drivers.clone());
         let provider_registry = crate::agents::providers::adapter::ProviderAdapterRegistry::shipped(
@@ -224,8 +235,6 @@ impl EngineManager {
             config,
             manifest: TestedManifest::embedded(),
             drivers: Mutex::new(drivers),
-            registered_drivers: Mutex::new(Vec::new()),
-            legacy_drivers,
             driver_registry,
             provider_registry,
             host,
@@ -286,7 +295,17 @@ impl EngineManager {
 
     /// Adds a driver alongside the built-ins (takes precedence over compiled factories).
     pub fn register(&self, driver: Arc<dyn EngineDriver>) {
-        lock(&self.registered_drivers).push(driver);
+        lock(&self.drivers).push(DriverSlot {
+            current: driver,
+            legacy: None,
+            registered: true,
+        });
+    }
+
+    /// Stops new compiled factory and provider-adapter lookups at Core shutdown.
+    pub fn shutdown(&self) {
+        self.driver_registry.shutdown();
+        self.provider_registry.shutdown();
     }
 
     pub fn with_driver_registry(mut self, registry: factory::DriverFactoryRegistry) -> Self {
@@ -323,11 +342,9 @@ impl EngineManager {
     pub fn force_legacy_drivers(&self) {
         self.driver_registry.force_legacy_for_new_sessions();
         let mut slots = lock(&self.drivers);
-        for legacy in &self.legacy_drivers {
-            let id = legacy.descriptor().id;
-            match slots.iter_mut().find(|d| d.descriptor().id == id) {
-                Some(slot) => *slot = legacy.clone(),
-                None => slots.push(legacy.clone()),
+        for slot in slots.iter_mut() {
+            if let Some(legacy) = &slot.legacy {
+                slot.current = Arc::clone(legacy);
             }
         }
     }
@@ -336,15 +353,19 @@ impl EngineManager {
         &self,
         id: &str,
     ) -> Option<Arc<dyn EngineDriver>> {
-        let guard = lock(&self.registered_drivers);
-        guard.iter().find(|d| d.descriptor().id == id).cloned()
+        lock(&self.drivers)
+            .iter()
+            .find(|slot| slot.registered && slot.current.descriptor().id == id)
+            .map(|slot| Arc::clone(&slot.current))
     }
 
     pub(in crate::agents::engines) fn custom_shadow_for_factory(
         &self,
         id: &str,
     ) -> crate::error::Result<Option<orbyn_contracts::CustomEngine>> {
-        let hosted = lock(&self.drivers).iter().any(|d| d.descriptor().id == id);
+        let hosted = lock(&self.drivers)
+            .iter()
+            .any(|slot| !slot.registered && slot.current.descriptor().id == id);
         if is_builtin_engine(id) || hosted {
             return Ok(None);
         }
@@ -412,7 +433,11 @@ impl EngineManager {
         custom_ids: &HashSet<String>,
         is_installed: &mut dyn FnMut(&known::KnownEngine) -> bool,
     ) -> crate::error::Result<Vec<Arc<dyn EngineDriver>>> {
-        let mut drivers = lock(&self.registered_drivers).clone();
+        let mut drivers: Vec<Arc<dyn EngineDriver>> = lock(&self.drivers)
+            .iter()
+            .filter(|slot| slot.registered)
+            .map(|slot| Arc::clone(&slot.current))
+            .collect();
         let ctx = self.factory_context();
         for family in self.driver_registry.active_families() {
             if drivers.iter().any(|d| d.descriptor().id == family) {

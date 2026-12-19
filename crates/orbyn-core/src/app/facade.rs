@@ -184,6 +184,7 @@ impl Core {
         } else {
             self.kernel.shutdown();
         }
+        self.engines.shutdown();
         self.runs.shutdown().await;
         self.setups.shutdown();
         self.terminals.close_all();

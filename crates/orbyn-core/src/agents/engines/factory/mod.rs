@@ -29,10 +29,6 @@ pub enum KernelDriverSelector {
 }
 
 impl KernelDriverSelector {
-    pub fn from_env() -> Self {
-        parse_kernel_drivers(std::env::var("ORBYN_KERNEL_DRIVERS").ok().as_deref())
-    }
-
     pub fn selects(&self, family: &str) -> bool {
         match self {
             Self::Legacy => false,
@@ -40,33 +36,6 @@ impl KernelDriverSelector {
             Self::Only(families) => families.iter().any(|item| item == family),
         }
     }
-}
-
-/// Parses `ORBYN_KERNEL_DRIVERS`: unset/empty/`legacy`/`0`/`false`/`off` -> `Legacy`;
-/// `registered`/`1`/`true`/`on`/`*` -> `RegisteredAll`; comma list -> `Only`.
-pub fn parse_kernel_drivers(raw: Option<&str>) -> KernelDriverSelector {
-    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return KernelDriverSelector::Legacy;
-    };
-    let lowered = trimmed.to_ascii_lowercase();
-    match lowered.as_str() {
-        "legacy" | "0" | "false" | "off" => return KernelDriverSelector::Legacy,
-        "registered" | "1" | "true" | "on" | "*" => return KernelDriverSelector::RegisteredAll,
-        _ => {}
-    }
-    let (mut families, mut seen) = (Vec::new(), HashSet::new());
-    for family in lowered.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        if family == "*" {
-            return KernelDriverSelector::RegisteredAll;
-        }
-        if seen.insert(family.to_owned()) {
-            families.push(family.to_owned());
-        }
-    }
-    if families.is_empty() {
-        return KernelDriverSelector::Legacy;
-    }
-    KernelDriverSelector::Only(families)
 }
 
 /// Narrow config/deps snapshot passed to compiled driver factories.
@@ -138,6 +107,7 @@ impl DriverFactoryBuilder {
         DriverFactoryRegistry {
             selector,
             legacy_forced: AtomicBool::new(false),
+            shut_down: AtomicBool::new(false),
             by_family: self.by_family,
             order: self.order,
         }
@@ -147,6 +117,7 @@ impl DriverFactoryBuilder {
 pub struct DriverFactoryRegistry {
     selector: KernelDriverSelector,
     legacy_forced: AtomicBool,
+    shut_down: AtomicBool,
     by_family: HashMap<&'static str, Arc<dyn DriverFactory>>,
     order: Vec<&'static str>,
 }
@@ -183,8 +154,17 @@ impl DriverFactoryRegistry {
         self.legacy_forced.load(Ordering::Acquire)
     }
 
+    pub fn is_shutdown(&self) -> bool {
+        self.shut_down.load(Ordering::Acquire)
+    }
+
     pub fn force_legacy_for_new_sessions(&self) {
         self.legacy_forced.store(true, Ordering::Release);
+    }
+
+    pub fn shutdown(&self) {
+        self.legacy_forced.store(true, Ordering::Release);
+        self.shut_down.store(true, Ordering::Release);
     }
 
     fn normalize_family(family: &str) -> &str {
@@ -197,12 +177,13 @@ impl DriverFactoryRegistry {
     pub fn is_active_for(&self, family: &str) -> bool {
         let family = Self::normalize_family(family);
         !self.is_legacy_forced()
+            && !self.is_shutdown()
             && self.selector.selects(family)
             && self.by_family.contains_key(family)
     }
 
     pub fn active_families(&self) -> Vec<&'static str> {
-        if self.is_legacy_forced() {
+        if self.is_legacy_forced() || self.is_shutdown() {
             return Vec::new();
         }
         self.order

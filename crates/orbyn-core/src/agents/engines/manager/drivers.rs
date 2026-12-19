@@ -230,9 +230,10 @@ impl EngineManager {
         }
         if let Some(driver) = lock(&self.drivers)
             .iter()
-            .find(|driver| driver.descriptor().id == id)
+            .find(|slot| !slot.registered && slot.current.descriptor().id == id)
+            .map(|slot| Arc::clone(&slot.current))
         {
-            return Ok(Some(driver.clone()));
+            return Ok(Some(driver));
         }
         let custom = self
             .store
@@ -483,7 +484,12 @@ impl EngineManager {
         let custom = self.store.list_custom_engines()?;
         let custom_ids: HashSet<String> = custom.iter().map(|own| own.id.clone()).collect();
         let mut drivers = self.active_factory_drivers_with(&custom_ids, &mut is_installed)?;
-        for driver in lock(&self.drivers).clone() {
+        let builtins: Vec<Arc<dyn EngineDriver>> = lock(&self.drivers)
+            .iter()
+            .filter(|slot| !slot.registered)
+            .map(|slot| Arc::clone(&slot.current))
+            .collect();
+        for driver in builtins {
             let id = driver.descriptor().id;
             if drivers.iter().any(|d| d.descriptor().id == id) {
                 continue;

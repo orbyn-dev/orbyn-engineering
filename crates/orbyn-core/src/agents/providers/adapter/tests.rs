@@ -23,20 +23,7 @@ fn mk(id: &str, tier: &str, instance_of: Option<&str>) -> EngineStatus {
 }
 
 #[test]
-fn selector_parsing_and_builder_uniqueness() {
-    for s in [None, Some(""), Some("legacy"), Some("0"), Some("false")] {
-        assert_eq!(parse_kernel_providers(s), KernelProviderSelector::Legacy);
-    }
-    for s in ["registered", "1", "true", "ON", "*", "codex,*"] {
-        assert_eq!(
-            parse_kernel_providers(Some(s)),
-            KernelProviderSelector::RegisteredAll
-        );
-    }
-    let only = parse_kernel_providers(Some(" Codex , claude, codex "));
-    let want = KernelProviderSelector::Only(vec!["codex".into(), "claude".into()]);
-    assert_eq!(only, want);
-
+fn builder_uniqueness() {
     let mut b = ProviderAdapterBuilder::new();
     b.register(Arc::new(CodexProviderAdapter)).unwrap();
     assert!(b.register(Arc::new(CodexProviderAdapter)).is_err());

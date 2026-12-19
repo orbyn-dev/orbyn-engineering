@@ -339,6 +339,8 @@ mod tests {
             AvailabilityState::Eligible
         );
         core.shutdown().await;
+        assert!(core.engines.driver_registry().is_shutdown());
+        assert!(core.engines.provider_registry().is_shutdown());
         assert!(core.integration_registry().is_shutdown());
         assert!(!core.kernel_integration_selected("browser.adapter.v1"));
         assert_eq!(

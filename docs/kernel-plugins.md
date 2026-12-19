@@ -185,8 +185,8 @@ first.
   `crates/orbynd/src/config_env.rs`.
 - `ORBYN_KERNEL_CONTEXT` (`contributors`/`1`/`true`/`on` or `legacy`/`0`/`false`/`off`) overrides only
   turn-context assembly; with `ORBYN_KERNEL_READS=*` and legacy context the wildcard stays selected.
-  `ORBYN_KERNEL_DRIVERS` and `ORBYN_KERNEL_PROVIDERS` use the same grammar and are applied into
-  `CoreConfig::engines`.
+  `ORBYN_KERNEL_DRIVERS` and `ORBYN_KERNEL_PROVIDERS` use the same grammar and are parsed in the same
+  module into `CoreConfig::engines`; `orbynd` is the only process reading these `ORBYN_KERNEL_*` variables.
 - Per-capability rollback: remove the key from the selector (default or env), disable the plugin at registration
   or revert the PR. Keep the original host method in place for at
   least two supported releases and until a rehearsed rollback and clean parity run exist; retirement is a
