@@ -3835,6 +3835,9 @@ starts a short engine session, so the service holds at most two at once and iden
 concurrent reads of one render share one (single-flight: the answer goes to the callers
 waiting and nothing is kept, so it is not a cache); the card reads once per render and
 aborts the request when it unmounts.
+The Claude CLI driver answers app tool calls only for the render's own server with the
+CLI's `mcp_call` control request and reads that server's advertised tools from `mcp_status`
+over its stream-json control channel; it does not publish an app render itself.
 
 `ui/update-model-context` leaves a note for the model: its text blocks, then its structured
 content as JSON, at most 8000 characters. The web sends it with

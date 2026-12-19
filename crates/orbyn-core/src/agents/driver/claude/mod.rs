@@ -6,6 +6,7 @@ pub mod account;
 mod approval;
 pub(crate) mod args;
 mod catalog;
+mod control;
 mod events;
 mod instances;
 mod mcp;
@@ -410,6 +411,25 @@ impl EngineDriver for ClaudeDriver {
     ) -> Result<RunHandle> {
         let WarmProcess { process, dir, .. } = warm;
         Ok(handle_for(process, spec, events, Some(dir)))
+    }
+
+    async fn mcp_app_tool_call(
+        &self,
+        cwd: &Path,
+        server: &str,
+        tool: &str,
+        arguments: &Value,
+    ) -> Result<Value> {
+        self.mcp_app_call(cwd, server, tool, arguments).await
+    }
+
+    async fn mcp_app_tool_info(
+        &self,
+        cwd: &Path,
+        server: &str,
+        tool: &str,
+    ) -> Result<Option<Value>> {
+        self.mcp_app_info(cwd, server, tool).await
     }
 
     async fn revert_session(

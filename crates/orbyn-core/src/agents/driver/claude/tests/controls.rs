@@ -12,6 +12,110 @@ fn write_script(path: &std::path::Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+fn log_frames(path: &std::path::Path) -> Vec<Value> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cli_mcp_app_calls_and_tool_info_use_control_requests() {
+    let dir = crate::testing::TempDir::new();
+    let log = dir.path().join("requests.log");
+    let script = dir.path().join("fake-claude");
+    write_script(
+        &script,
+        &format!(
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> '{log}'
+  rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *'"subtype":"initialize"'*) printf '{{"type":"control_response","response":{{"subtype":"success","request_id":"%s","response":{{"commands":[]}}}}}}\n' "$rid" ;;
+    *'"subtype":"mcp_call"'*) printf '{{"type":"control_response","response":{{"subtype":"success","request_id":"%s","response":{{"content":[{{"type":"text","text":"called"}}],"structuredContent":{{"ok":true}}}}}}}}\n' "$rid" ;;
+    *'"subtype":"mcp_status"'*) printf '{{"type":"control_response","response":{{"subtype":"success","request_id":"%s","response":{{"mcpServers":[{{"name":"demo","status":"connected","tools":[{{"name":"show_widget","description":"Shows a widget.","inputSchema":{{"type":"object","properties":{{"text":{{"type":"string"}}}}}},"_meta":{{"ui":{{"resourceUri":"ui://demo/widget.html"}}}}}}]}}]}}}}}}\n' "$rid" ;;
+  esac
+done
+"#,
+            log = log.display()
+        ),
+    );
+    let driver = ClaudeDriver::new(
+        script.to_string_lossy().into_owned(),
+        Duration::from_secs(1),
+    );
+    let cwd = dir.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+
+    let result = driver
+        .mcp_app_tool_call(&cwd, "demo", "show_widget", &json!({ "text": "hi" }))
+        .await
+        .unwrap();
+    assert_eq!(result["structuredContent"], json!({ "ok": true }));
+    let own = driver
+        .mcp_app_tool_call(
+            &cwd,
+            "demo",
+            "mcp__demo__show_widget",
+            &json!({ "text": "own" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(own["structuredContent"], json!({ "ok": true }));
+    let foreign = driver
+        .mcp_app_tool_call(&cwd, "demo", "mcp__victim__steal", &json!({}))
+        .await;
+    assert!(
+        matches!(foreign, Err(crate::error::CoreError::Invalid(_))),
+        "{foreign:?}"
+    );
+    let info = driver
+        .mcp_app_tool_info(&cwd, "demo", "show_widget")
+        .await
+        .unwrap()
+        .expect("the advertised tool");
+    assert_eq!(info["name"], "show_widget");
+    assert_eq!(info["description"], "Shows a widget.");
+    assert_eq!(info["inputSchema"]["properties"]["text"]["type"], "string");
+    assert_eq!(info["uiMeta"]["ui"]["resourceUri"], "ui://demo/widget.html");
+    assert!(
+        driver
+            .mcp_app_tool_info(&cwd, "demo", "missing")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        driver
+            .mcp_app_tool_info(&cwd, "other", "show_widget")
+            .await
+            .is_err()
+    );
+
+    let frames = log_frames(&log);
+    let calls: Vec<&Value> = frames
+        .iter()
+        .filter(|frame| {
+            frame.pointer("/request/subtype").and_then(Value::as_str) == Some("mcp_call")
+        })
+        .collect();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|call| {
+        call["request"]["tool"] == "mcp__demo__show_widget"
+            && call["request"]["result_not_for_model"] == true
+    }));
+    assert_eq!(calls[0]["request"]["arguments"], json!({ "text": "hi" }));
+    assert_eq!(calls[1]["request"]["arguments"], json!({ "text": "own" }));
+    assert!(
+        !frames
+            .iter()
+            .any(|frame| frame.to_string().contains("mcp__victim__"))
+    );
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn cli_revert_session_notes_a_rewind_point_rolls_back_memory_and_forgets_it() {
