@@ -3,9 +3,7 @@
 //! agent cannot act through Orbyn without asking.
 
 mod antigravity;
-mod bundled;
 mod compact;
-#[path = "deepseek/deepseek_probe.rs"]
 mod deepseek_probe;
 mod efforts;
 mod events;
@@ -94,8 +92,6 @@ pub struct AcpDriver {
     /// The known engine this one was made from, which names the CLIs it must not start.
     known: Option<&'static crate::agents::engines::known::KnownEngine>,
     advertises_auto: AtomicBool,
-    /// The bundled runtime state for the engine Orbyn ships itself (DeepSeek).
-    bundled: Option<crate::agents::deepseek::runtime::Bundled>,
 }
 
 /// Why `command` must not be started for this engine, when it is another CLI. Every
@@ -128,8 +124,7 @@ pub(crate) fn resolve_agent(
 impl AcpDriver {
     /// The program to start, never another CLI under this engine's name.
     fn resolve(&self) -> Result<crate::host::process::ResolvedCommand> {
-        self.bundled_resolve()
-            .unwrap_or_else(|| resolve_agent(&self.engine.target, self.known))
+        resolve_agent(&self.engine.target, self.known)
     }
 
     fn sign_in_slot(&self) -> SignInSlot {
@@ -156,7 +151,6 @@ impl AcpDriver {
             modes: orbyn_contracts::PermissionMode::ALL.to_vec(),
             known: None,
             advertises_auto: AtomicBool::new(false),
-            bundled: None,
         }
     }
 
@@ -181,7 +175,6 @@ impl AcpDriver {
             },
             known: Some(known),
             advertises_auto: AtomicBool::new(false),
-            bundled: None,
         }
     }
 
@@ -411,9 +404,6 @@ impl EngineDriver for AcpDriver {
     }
 
     async fn probe(&self) -> EngineProbe {
-        if let Some(probe) = self.bundled_probe() {
-            return probe;
-        }
         if self.family() == "deepseek" {
             return self.deepseek_probe();
         }
@@ -546,14 +536,9 @@ impl EngineDriver for AcpDriver {
         })?;
         track_worker_tree(&spec, &process);
         let cancel = CancellationToken::new();
-        // The bundled DeepSeek runtime is launched through its bundled Node executable;
-        // name the entry the person's turn actually runs.
-        let display_path = self
-            .bundled_display_path()
-            .unwrap_or_else(|| command.path.display().to_string());
         let context = ProtocolRunContext {
             slot: self.sign_in_slot(),
-            path: display_path,
+            path: command.path.display().to_string(),
             notes: StartNotes {
                 id: self.engine.id.clone(),
                 name: self.engine.name.clone(),
