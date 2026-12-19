@@ -74,10 +74,12 @@ Three shared capabilities keep their current decision owners:
 - Extracted domains (`orbyn-redaction`, `orbyn-devices`, `orbyn-scm`, `orbyn-issues`,
   `orbyn-crew`) enforce one-way crate boundaries at compile time via Cargo, and inside
   `orbyn-core`, `scripts/check_rust_arch.py` (`FORBIDDEN_GROUP_IMPORTS`) blocks `redaction`
-  from importing other domain groups and blocks `source_control`, `issues`, `devices`, and
-  `vcs` from importing `crew`, `conversation`, `agents`, or `account`. Remaining groups
-  inside `orbyn-core` (`agents` and `conversation`, for example) are still folders and can
-  call each other's `pub` items.
+  from importing other domain groups, blocks `source_control`, `issues`, `devices`, and
+  `vcs` from importing `crew`, `conversation`, `agents`, or `account`, and gives
+  `crew`, `agents`, `conversation`, and `plugins` directed forbidden-group lists.
+  Remaining groups inside `orbyn-core` (`agents` and `conversation`, for example) are
+  still folders and can call each other's `pub` items where the direction is not listed
+  as forbidden.
 - `app` and `store` are used by nearly every group. They are the crate's assembly and
   persistence owners, not groups of their own. `Core::crew` (`CrewRuntime`) groups Crew's
   runtime fields behind one handle.

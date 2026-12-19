@@ -18,6 +18,10 @@ Rules (the baseline may only shrink):
     what a child inherits (account secrets among it, docs/account-threat-model.md control 2), unless
     it is one of the audited `SPAWN_EXCEPTIONS` below, each with its reason. An exception that no
     longer applies fails, so the list only shrinks;
+  * inside crates/orbyn-core/src/, FORBIDDEN_GROUP_IMPORTS blocks a group from importing
+    the domain groups it must not depend on (redaction, the leaf groups, crew, agents,
+    conversation and plugins); the thin desktop shell under desktop/src-tauri/src/ may
+    not import backend product crates except orbyn_voice, or SQLite, nor spawn git;
   * a baselined item that no longer exists (file gone or under the limit, reference
     removed) fails, so re-run `--update` and the baseline shrinks. A file that shrinks
     but stays long only prints a notice.
@@ -75,7 +79,58 @@ FORBIDDEN_GROUP_IMPORTS = {
     "issues": {"crew", "conversation", "agents", "account"},
     "devices": {"crew", "conversation", "agents", "account"},
     "vcs": {"crew", "conversation", "agents", "account"},
+    "crew": {
+        "browser",
+        "credentials",
+        "devices",
+        "library",
+        "memory",
+        "operations",
+        "profiles",
+        "repos",
+        "vcs",
+    },
+    "agents": {
+        "browser",
+        "devices",
+        "library",
+        "memory",
+        "profiles",
+        "repos",
+        "vcs",
+    },
+    "conversation": {
+        "account",
+        "credentials",
+        "devices",
+        "issues",
+        "library",
+        "memory",
+        "operations",
+        "profiles",
+        "vcs",
+    },
+    "plugins": {
+        "account",
+        "browser",
+        "conversation",
+        "crew",
+        "credentials",
+        "devices",
+        "library",
+        "memory",
+        "operations",
+        "profiles",
+        "repos",
+        "vcs",
+    },
 }
+DESKTOP_SHELL = "desktop/src-tauri/src/"
+DESKTOP_FORBIDDEN_IDENTIFIER = re.compile(
+    r"\b(?:orbyn_core|orbyn_store|orbyn_host|orbyn_crew|orbyn_scm|orbyn_issues|"
+    r"orbyn_devices|orbyn_redaction|orbyn_util|orbyn_contracts|orbyn_computer|"
+    r"orbyn_code_sandbox|rusqlite)\b"
+)
 COMMAND_ALIAS = re.compile(
     r"\buse\s+[^;]*\b(?:std|tokio)::process::(?:\{[^;]*\bCommand\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\b[^;]*\}|Command\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\b)",
     re.S,
@@ -86,10 +141,6 @@ TEST_MOD = re.compile(r"#\[cfg\([^\]]*\btest\b[^\]]*\)\]\s*(?:#\[[^\]]*\]\s*)*(?
 # Audited spawns that do not go through `host::child_env`, by path prefix: (how many, why). A new one is
 # a decision, not a convenience; a path that no longer spawns must be removed from here.
 SPAWN_EXCEPTIONS = {
-    "crates/orbyn-core/src/crew/autopilot/merge/gitops.rs": (
-        1,
-        "a best-effort `git worktree remove` in Drop; the crew module is owned by the crew work and routes it next",
-    ),
     "crates/orbyn-host/src/child_env/mod.rs": (
         1,
         "the login-shell PATH probe starts from a cleared environment so the service's tokens and ORBYN_* settings never reach a person's rc files; every routed helper widens PATH through this same probe, so routing it would recurse",
@@ -219,9 +270,19 @@ def forbidden_group_imports(rel, prod_text):
     return sorted(found)
 
 
+def desktop_boundary(rel, prod_text):
+    """Sorted product/store/git breaks in a `desktop/src-tauri` source file, or empty."""
+    if not rel.startswith(DESKTOP_SHELL):
+        return []
+    found = set(DESKTOP_FORBIDDEN_IDENTIFIER.findall(prod_text))
+    git_re = command_pattern(["Command", *command_aliases(prod_text)], r'new\(\s*"git"\s*\)')
+    if git_re.search(prod_text):
+        found.add('Command::new("git")')
+    return sorted(found)
+
 def scan(files):
     """files: {relative posix path: text}. Returns the current measurements."""
-    long_files, git, store, spawns, group_imports = {}, {}, {}, {}, {}
+    long_files, git, store, spawns, group_imports, desktop = {}, {}, {}, {}, {}, {}
     for rel, raw in sorted(files.items()):
         if not rel.endswith(".rs"):
             continue
@@ -236,6 +297,8 @@ def scan(files):
             spawns[rel] = len(found)
         if found := forbidden_group_imports(rel, prod_text):
             group_imports[rel] = found
+        if found := desktop_boundary(rel, prod_text):
+            desktop[rel] = found
         if rel.startswith(ORBYND):
             git_re = command_pattern(["Command", *command_aliases(prod_text)], r'new\(\s*"git"\s*\)')
             if found := len(git_re.findall(prod_text)):
@@ -248,6 +311,7 @@ def scan(files):
         "orbynd_store_refs": store,
         "unrouted_spawns": spawns,
         "forbidden_group_imports": group_imports,
+        "desktop_boundary": desktop,
     }
 
 
@@ -290,6 +354,10 @@ def compare(current, baseline):
         failures.append(
             f"{rel} ({group}) imports forbidden domain group(s): {', '.join(targets)} (FORBIDDEN_GROUP_IMPORTS)"
         )
+    for rel, refs in current.get("desktop_boundary", {}).items():
+        failures.append(
+            f"{rel} breaks the thin desktop shell boundary: {', '.join(refs)} (desktop/src-tauri talks to orbynd; it imports no backend product crate except orbyn_voice, no SQLite, and spawns no git)"
+        )
     return failures, notices
 
 
@@ -321,7 +389,7 @@ def read_tree(root):
 def main(argv):
     current = scan(read_tree(ROOT))
     if "--update" in argv:
-        baseline_data = {k: v for k, v in current.items() if k != "forbidden_group_imports"}
+        baseline_data = {k: v for k, v in current.items() if k not in ("forbidden_group_imports", "desktop_boundary")}
         body = {"_note": "Recorded Rust architecture debt (docs/refactor.md). Only shrink it.", "max_lines": MAX_LINES, **baseline_data}
         BASELINE.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
         print(f"rust arch baseline written: {len(current['long_files'])} long files")
