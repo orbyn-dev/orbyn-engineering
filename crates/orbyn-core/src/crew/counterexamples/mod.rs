@@ -23,7 +23,6 @@ mod draft_tool_tests;
 mod finding;
 #[cfg(test)]
 mod hardening_tests;
-pub(crate) mod kernel;
 #[cfg(test)]
 #[path = "automation/p6_budget_tests.rs"]
 mod p6_budget_tests;
@@ -56,13 +55,28 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{CounterexampleProject, CounterexampleRunnerStatus, RunnerCapabilities};
+use orbyn_contracts::{
+    CounterexampleFinding, CounterexampleProject, CounterexampleRun, CounterexampleRunReport,
+    CounterexampleRunnerStatus, CounterexampleScenario, RunnerCapabilities,
+};
 
 use crate::app::Core;
 use crate::error::Result;
 
 /// How long a verified capability list is reused. A runner restart or update is re-probed after this.
 const CAPABILITIES_TTL: Duration = Duration::from_secs(30);
+
+impl Core {
+    /// Proposes a counterexample finding for a finished run without writing to storage.
+    pub fn propose_counterexample_finding(
+        &self,
+        scenario: &CounterexampleScenario,
+        run: &CounterexampleRun,
+        report: &CounterexampleRunReport,
+    ) -> Option<CounterexampleFinding> {
+        finding_from_run(scenario, run, report)
+    }
+}
 
 /// Counterexamples runtime state: the approved runner, cached capabilities and per-run cancellation.
 #[derive(Default)]

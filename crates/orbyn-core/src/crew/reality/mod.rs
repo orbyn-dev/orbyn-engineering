@@ -25,7 +25,6 @@ use crate::store::crew_reality::{
 use crate::util::{new_id, now};
 
 pub use crate::store::crew_reality::evaluate;
-pub(crate) mod kernel;
 pub mod measured;
 #[cfg(test)]
 mod tests;
@@ -42,6 +41,16 @@ const MAX_METRIC_KEY_CHARS: usize = 80;
 const MAX_METRICS: usize = 32;
 const MAX_TIME_BUDGET_SECS: u32 = 86_400;
 const MAX_SPEND_BUDGET_CENTS: u32 = 100_000;
+
+impl Core {
+    /// Compares frozen candidate metrics without writing to storage or accepting/merging a branch.
+    pub fn compare_reality_candidates(
+        &self,
+        run: &CrewRealityRun,
+    ) -> crate::store::crew_reality::evaluate::ComparisonOutcome {
+        evaluate::compare_candidates(run)
+    }
+}
 
 fn validate_safe_text(text: &str, max_chars: usize, field: &str) -> Result<String> {
     let trimmed = text.trim();
