@@ -183,4 +183,170 @@ impl Core {
         }
         Ok(())
     }
+
+    /// Called for every settled channel bot task. A task linked to a finding advances the loop:
+    /// the owner's task queues the independent verifier; the verifier's task claims and runs the
+    /// fresh verification. Unrelated tasks are ignored.
+    pub(crate) fn counterexample_task_settled(self: &Arc<Self>, task_id: &str) {
+        let task_id = task_id.to_owned();
+        let core = self.clone();
+        tokio::spawn(async move {
+            for attempt in 0..16 {
+                match core.counterexample_handle_task_settled(&task_id).await {
+                    Ok(true) => return,
+                    Ok(false) if attempt < 15 => tokio::task::yield_now().await,
+                    Ok(false) => return,
+                    Err(error) => {
+                        tracing::warn!(%error, task = %task_id, "could not advance a Counterexample repair task");
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    async fn counterexample_handle_task_settled(self: &Arc<Self>, task_id: &str) -> Result<bool> {
+        let Some(finding) = self.store.counterexample_finding_by_task(task_id)? else {
+            return Ok(false);
+        };
+        let Some(assignment) = finding.assignment.as_ref() else {
+            return Ok(true);
+        };
+        if assignment.task_id.as_deref() == Some(task_id) && finding.state == FindingState::Assigned
+        {
+            self.counterexample_dispatch_verifier(&finding).await?;
+        }
+        Ok(true)
+    }
+
+    async fn counterexample_dispatch_verifier(
+        self: &Arc<Self>,
+        finding: &CounterexampleFinding,
+    ) -> Result<()> {
+        let project = finding.project_id.clone();
+        self.counterexample_access(&project)?;
+        let _guard = self.crew.counterexamples.lock_repair_dispatch().await;
+        let current = self.store.counterexample_finding(&project, &finding.id)?;
+        if current.state != FindingState::Assigned {
+            return Ok(());
+        }
+        let Some(assignment) = current.assignment.as_ref() else {
+            return Ok(());
+        };
+        if assignment.verifier_task_id.is_some() || assignment.verification_started {
+            return Ok(());
+        }
+        let Some(verifier_id) = assignment.verifier_bot_id.clone() else {
+            return Ok(());
+        };
+        let owner_id = assignment.owner_bot_id.clone();
+        if owner_id == verifier_id {
+            return Ok(());
+        }
+        let Some(thread_id) = current.thread_id.clone() else {
+            return Ok(());
+        };
+        let thread = self.store.thread(&thread_id)?;
+        if thread.project_id != project {
+            return Ok(());
+        }
+        let (owner, verifier) = self
+            .counterexample_repair_bots(&project, &owner_id, &verifier_id)
+            .await
+            .map_err(|error| CoreError::Invalid(error.message))?;
+        let prompt = verifier_prompt(&current, &owner, &verifier);
+        let verifier_task = format!("task-{}", new_id());
+        // Record the verifier task before queueing so a fast split-settle cannot miss the link.
+        let claimed = self.store.counterexample_transition_finding(
+            &project,
+            &current.id,
+            "verifier-dispatch",
+            |row| {
+                if row.state != FindingState::Assigned {
+                    return Ok(());
+                }
+                let Some(assignment) = row.assignment.as_mut() else {
+                    return Ok(());
+                };
+                if assignment.verifier_task_id.is_some() || assignment.verification_started {
+                    return Ok(());
+                }
+                assignment.verifier_task_id = Some(verifier_task.clone());
+                assignment.verification_started = false;
+                row.state = FindingState::Verifying;
+                Ok(())
+            },
+        )?;
+        if claimed.state != FindingState::Verifying
+            || claimed
+                .assignment
+                .as_ref()
+                .and_then(|assignment| assignment.verifier_task_id.as_deref())
+                != Some(verifier_task.as_str())
+        {
+            return Ok(());
+        }
+        let binding = auto_binding(&thread, format!("counterexample-verify-{}", new_id()));
+        let dispatched = self
+            .crew_delegate_tool_with_options(
+                &binding,
+                &json!({ "bot": verifier.id.clone(), "prompt": prompt }),
+                CrewDelegateOptions {
+                    task_id: Some(verifier_task.clone()),
+                    background: true,
+                },
+            )
+            .await;
+        let dispatched = match dispatched {
+            Ok(dispatched) => dispatched,
+            Err(error) => {
+                let rolled = self.store.counterexample_transition_finding(
+                    &project,
+                    &current.id,
+                    "verifier-dispatch-rollback",
+                    |row| {
+                        if row.state == FindingState::Verifying
+                            && let Some(assignment) = row.assignment.as_mut()
+                            && assignment.verifier_task_id.as_deref()
+                                == Some(verifier_task.as_str())
+                            && !assignment.verification_started
+                        {
+                            assignment.verifier_task_id = None;
+                            row.state = FindingState::Assigned;
+                        }
+                        Ok(())
+                    },
+                );
+                if rolled.is_err() {
+                    let escalated = self.store.counterexample_transition_finding(
+                        &project,
+                        &current.id,
+                        "verifier-dispatch-failed",
+                        |row| {
+                            if row.state == FindingState::Verifying
+                                && let Some(assignment) = row.assignment.as_mut()
+                                && assignment.verifier_task_id.as_deref()
+                                    == Some(verifier_task.as_str())
+                            {
+                                row.state = FindingState::Escalated;
+                            }
+                            Ok(())
+                        },
+                    );
+                    if let Ok(updated) = escalated
+                        && updated.state == FindingState::Escalated
+                    {
+                        self.escalate_counterexample_finding(&updated);
+                    }
+                }
+                return Err(CoreError::Invalid(error.message));
+            }
+        };
+        if task_id_of(&dispatched)? != verifier_task {
+            return Err(CoreError::Internal(
+                "the queued verifier task id did not match the recorded task".into(),
+            ));
+        }
+        Ok(())
+    }
 }

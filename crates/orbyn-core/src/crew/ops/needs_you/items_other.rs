@@ -323,6 +323,67 @@ impl NeedsYouReader<'_> {
             });
         }
 
+        // An escalated Counterexamples finding whose repair went to a channel-delegated task
+        // (not a formal Crew task row) needs the person. It is a decision row: not dismissible, and
+        // its Open thread action returns to the finding's Chief thread. Re-assigning or dismissing
+        // the finding clears the item; a linked Crew task row is already shown by its own rule.
+        check_cancelled(cancel)?;
+        if scope.crew().is_none() {
+            for finding in self.store.counterexample_escalated_findings()? {
+                if !scope.keeps(Some(&finding.project_id), "") {
+                    continue;
+                }
+                let Some(task_id) = finding
+                    .assignment
+                    .as_ref()
+                    .and_then(|assignment| assignment.task_id.clone())
+                else {
+                    continue;
+                };
+                if self.store.crew_task(&task_id).ok().flatten().is_some() {
+                    continue;
+                }
+                if !seen.insert(task_id.clone()) {
+                    continue;
+                }
+                let safe_title = crate::crew::guard::redact(&finding.title);
+                let name = line(crate::redaction::cut_safely(
+                    &person.dotted(&safe_title),
+                    REASON_MAX,
+                ));
+                let sentence = format!(
+                    "Counterexample '{}' still failed verification after {} repairs. Automatic work stopped; a person decides next.",
+                    safe_title, finding.attempts
+                );
+                let reason = line(crate::redaction::cut_safely(
+                    &person.dotted(&sentence),
+                    REASON_MAX,
+                ));
+                items.push(wire::NeedsYouItem {
+                    id: task_id,
+                    kind: wire::NeedsYouKind::TaskNeedsPerson,
+                    project_id: Some(finding.project_id.clone()),
+                    crew_id: None,
+                    since: finding.updated_at.clone(),
+                    dismissible: false,
+                    reason,
+                    name,
+                    engine: None,
+                    model: None,
+                    task_kind: None,
+                    question: None,
+                    question_hidden: false,
+                    checks_undecided: Some(true),
+                    thread_id: finding.thread_id.clone(),
+                    question_id: None,
+                    worker_role: None,
+                    code: None,
+                    free_bytes: None,
+                    floor_gb: None,
+                });
+            }
+        }
+
         // Live low-disk pause: surface any scoped project whose volume is below crew_min_free_gb
         // so the Inbox and Dashboard warn immediately even before a start fails. Not dismissible:
         // it clears once disk space meets the floor.

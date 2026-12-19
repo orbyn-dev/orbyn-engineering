@@ -154,3 +154,60 @@ async fn calibration_and_test_scaffolding_findings_never_enter_automatic_dispatc
     assert!(!session_plan_has_steps(&core, &thread.id));
     core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn owner_task_settles_into_independent_verifier_dispatch() {
+    let dir = TempDir::new();
+    let (core, project, thread) = setup_team(&dir).await;
+    let runner = VerifyRunner::new(false, "verify-digest");
+    core.set_counterexample_runner_for_test(Some(runner));
+    let scenario = core
+        .crew_counterexample_create(
+            &project,
+            scenario_draft("Switching reviews keeps the detail", None, None),
+            true,
+        )
+        .unwrap();
+    let started = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, &thread.id))
+        .await
+        .unwrap();
+    assert_eq!(
+        wait_run(&core, &project, &started.id).await.status,
+        RunStatus::Failed
+    );
+    wait_until(
+        || {
+            let finding = finding_of(&core, &project);
+            finding.state == FindingState::Assigned
+                && finding
+                    .assignment
+                    .as_ref()
+                    .is_some_and(|a| a.task_id.is_some())
+        },
+        "the automatic repair dispatch",
+    )
+    .await;
+    wait_until(
+        || {
+            let finding = finding_of(&core, &project);
+            finding.state == FindingState::Verifying
+                && finding
+                    .assignment
+                    .as_ref()
+                    .is_some_and(|a| a.verifier_task_id.is_some())
+        },
+        "the verifier bot dispatch",
+    )
+    .await;
+    let finding = finding_of(&core, &project);
+    let assignment = finding.assignment.unwrap();
+    assert_ne!(assignment.task_id, assignment.verifier_task_id);
+    assert_eq!(assignment.owner_bot_id, "builder");
+    assert_eq!(assignment.verifier_bot_id.as_deref(), Some("reviewer"));
+    let bots = core.crew_thread_bots(&thread.id).unwrap();
+    assert!(bots.bots.iter().any(|b| b.bot_id == "reviewer"), "{bots:?}");
+    assert!(!has_pending_batches(&core, &thread.id));
+    assert!(!session_plan_has_steps(&core, &thread.id));
+    core.runs.shutdown().await;
+}

@@ -5311,7 +5311,8 @@ independent verifier are required, verification needs a passing run finished aft
 assignment, and a failed-verification attempt limit escalates to the person. A repeatable finding
 in a Ready project automatically selects one repair owner (a Builder writer first) and a different
 independent verifier (a Reviewer first), dispatches the owner through Crew delegation and records
-the task on the assignment. Evidence is redacted
+the task on the assignment. When the owner task settles, the core dispatches the verifier bot.
+Evidence is redacted
 by default and the scenario retired or revised mid-run makes that run stale. A repeatable
 failure records the redacted observed frames of its first failing fresh repeat for the inline
 replay; a pass records none. In a Chief thread the finding is a persisted
