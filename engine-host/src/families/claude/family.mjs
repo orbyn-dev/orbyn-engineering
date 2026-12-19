@@ -13,16 +13,7 @@ import {
   handleMcpToolInfo,
 } from "./mcpApps.mjs";
 import { createSteerBackgrounder } from "./steerBackground.mjs";
-
-// Claude on the host: query() from @anthropic-ai/claude-agent-sdk over the person's own `claude`.
-// Policy stays in Rust: every tool request becomes a `permission` frame. The SDK is not bundled;
-// see the README (Anthropic terms gate). Nothing here has run against the real SDK yet.
-
 const EXTRA_ENV_PREFIXES = ["CLAUDE_CODE_", "CLAUDE_AGENT_SDK_"];
-// The core refuses a credential-named variable from a confined child's allowlist (crates/orbyn-core/src/agents/driver/host/confinement.rs,
-// `names_a_secret`). The SDK hands back the host process environment, so a key under an allowed prefix gets the same refusal here: a
-// `CLAUDE_CODE_OAUTH_TOKEN` set in the service environment must not re-enter a confined worker. The core rule's account names cannot
-// start with either prefix, so these credential parts are the whole rule that can be reached.
 const SECRET_NAME_PARTS = ["SECRET", "TOKEN", "PASSWORD", "PASSPHRASE", "CREDENTIAL", "API_KEY", "ACCESS_KEY", "PRIVATE_KEY"];
 const namesASecret = (name) => {
   const upper = name.toUpperCase();
@@ -33,13 +24,11 @@ const TURN_HEADS_KEPT = 500;
 const HISTORY_BUDGET_BYTES = 6 * 1024 * 1024; // the same limit as the OpenCode family's history
 const SUBAGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const SUBAGENT_LIMIT_MAX = 5000;
-
 const hostError = (name, message, kind) => Object.assign(new Error(message), { name, ...(kind ? { kind } : {}) });
 const historyTooLarge = () => hostError("HistoryTooLarge", "This conversation is too large to read in one piece.", "host");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalidRequest = (message) => hostError("InvalidRequest", message, "invalid_request");
 const unsupportedSdkMethod = (method) => Object.assign(new Error(`${method} is not available in this SDK`), { name: "UnsupportedRequest" });
-
 const CAPABILITIES = [
   "steer",
   "fork",
@@ -85,7 +74,6 @@ export function claudeFamily({ loadSdk }) {
     name: "claude",
     sdk: { name: "@anthropic-ai/claude-agent-sdk", version: process.env.ORBYN_CLAUDE_SDK_VERSION ?? "unknown" },
     capabilities: CAPABILITIES,
-    // Whether this build carries the SDK, asked once at init. Node caches the import, so a first run does not load it twice.
     probeSdk: () => (probed ??= Promise.resolve().then(loadSdk).then(() => true, () => false)),
     create(ctx) {
       const sessions = new Map();
@@ -164,7 +152,6 @@ export function claudeFamily({ loadSdk }) {
         const run = session.run;
         if (run) {
           ctx.send({ type: "delta", sendId: run.sendId, update: msg });
-          // The point after this turn: its last top-level assistant message, not one from a subagent.
           if (msg.type === "assistant" && !msg.parent_tool_use_id && typeof msg.uuid === "string") {
             session.turnHeads.delete(run.turnId);
             session.turnHeads.set(run.turnId, msg.uuid);
@@ -206,13 +193,10 @@ export function claudeFamily({ loadSdk }) {
         } else if (msg.type === "result") {
           session.resultWaiter?.();
           if (!run) return;
-          // rule 2: with lifecycle frames, a result before our prompt's command started belongs to a
-          // leftover turn the engine began for its own notifications; it never ends this run.
           if (run.lifecycle && !run.started) {
             ctx.log({ type: "leftoverResult", sendId: run.sendId });
             return;
           }
-          // rule 1: background work the engine started holds the first result; the follow-up turn ends the run.
           if (run.held.size > 0 && !run.holdUsed) {
             run.holdUsed = true;
             ctx.log({ type: "holdingResult", sendId: run.sendId, tasks: run.held.size });
@@ -298,7 +282,6 @@ export function claudeFamily({ loadSdk }) {
               if (!session) throw Object.assign(new Error("unknown session"), { name: "UnknownSession" });
               if (session.run) throw Object.assign(new Error("a run is already open on this session"), { name: "RunInProgress" });
               await ensureQuery(session);
-              // The core names its prompt so it can tell the prompt's own turn from a leftover one in the engine's frames.
               const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(request.messageId ?? "") ? request.messageId : randomUUID();
               session.run = { sendId: request.id, turnId: `turn-${request.id}`, uuid, held: new Set(), done: false };
               session.inbox.push({ type: "user", message: { role: "user", content: request.message }, parent_tool_use_id: null, uuid: session.run.uuid });
@@ -340,7 +323,6 @@ export function claudeFamily({ loadSdk }) {
               }
               pendingPermissions.delete(request.requestId);
               const d = request.decision ?? {};
-              // Once-only allow: no updatedPermissions, so the SDK never learns a session-wide rule.
               if (p.tool === "AskUserQuestion" && d.answers && typeof d.answers === "object") {
                 p.resolve({ behavior: "allow", updatedInput: { ...p.input, answers: d.answers } });
                 return null;
@@ -369,7 +351,6 @@ export function claudeFamily({ loadSdk }) {
               return await session.query.getContextUsage({ detail: "summary" });
             }
             case "models": {
-              // A throwaway query with no prompt: it starts the engine, answers, and is closed.
               const { query } = await sdk();
               const inbox = new AsyncQueue();
               const probe = query({
@@ -401,7 +382,6 @@ export function claudeFamily({ loadSdk }) {
               session.pump = undefined;
               session.resume = session.engineSessionId;
               session.resumeAt = head;
-              // The engine's transcript still holds the rolled-back turns; the host forgets their heads.
               let after = false;
               for (const turnId of [...session.turnHeads.keys()]) {
                 if (after) session.turnHeads.delete(turnId);
