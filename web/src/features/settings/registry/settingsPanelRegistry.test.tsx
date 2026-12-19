@@ -11,22 +11,6 @@ import {
   SETTINGS_VIEWS,
 } from "./settingsPanelRegistry";
 
-const MIGRATED_SECTIONS = [
-  "general",
-  "chat",
-  "diffs",
-  "worktrees",
-  "source-control",
-  "tasks",
-  "threads",
-  "about",
-  "archive",
-  "keybindings",
-  "browser",
-  "labs",
-  "tools",
-] as const satisfies readonly SettingsSection[];
-
 const ALL_SECTIONS: readonly SettingsSection[] = [
   "general",
   "account",
@@ -70,7 +54,7 @@ describe("settingsPanelRegistry", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps one compiled table for all 21 sections and stable clientView IDs for the 13 migrated panels", () => {
+  it("keeps one compiled table for all 21 sections", () => {
     expect(SETTINGS_PANELS).toHaveLength(ALL_SECTIONS.length);
     expect(SETTINGS_PANELS.map((entry) => entry.id).sort()).toEqual([...ALL_SECTIONS].sort());
     for (const section of ALL_SECTIONS) {
@@ -81,9 +65,6 @@ describe("settingsPanelRegistry", () => {
         isRegistryBacked: true,
       });
       expect(SETTINGS_PANEL_REGISTRY.resolveById(section)).toBe(SETTINGS_VIEWS[section]);
-    }
-    for (const section of MIGRATED_SECTIONS) {
-      expect(SETTINGS_PANEL_REGISTRY.byClientView.get(`settings.${section}.v1`)).toBe(SETTINGS_VIEWS[section]);
     }
   });
 

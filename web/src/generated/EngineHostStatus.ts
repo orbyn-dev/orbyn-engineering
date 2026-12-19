@@ -60,8 +60,8 @@ restart?: EngineHostRestart,
  */
 stops_in_window?: number, 
 /**
- * A Rust driver wraps the host for this family. Nothing switches to it on its own: a down host
- * still fails the run.
+ * A Rust driver wraps the host for this family. Nothing switches to it on its own: a down
+ * host still fails the run.
  */
 has_driver?: boolean, 
 /**

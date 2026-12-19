@@ -94,7 +94,7 @@ describe("SemStatusCard", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled());
   });
 
-  it("renders identical DOM and does not fetch /api/plugins with or without Kernel catalog metadata", async () => {
+  it("renders identical DOM and does not fetch /api/plugins with or without catalog availability metadata", async () => {
     const user = userEvent.setup();
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const spy = vi.spyOn(settingsApi, "semStatus").mockResolvedValue(BUNDLED_STATUS);
@@ -122,8 +122,6 @@ describe("SemStatusCard", () => {
             source: "builtin",
             status_badge: "Built-in",
             settings_route: "#/plugins/sem",
-            kernel_plugin_id: "orbyn.vcs.sem",
-            client_view: "sem.overview",
             availability: "ready",
           },
         ],
@@ -146,10 +144,10 @@ describe("SemStatusCard", () => {
 
     render(<SemStatusCard />);
     expect(await screen.findByText("v0.30.1 · Bundled helper")).toBeVisible();
-    const htmlWithKernel = screen.getByRole("region", {
+    const htmlWithMetadata = screen.getByRole("region", {
       name: "Semantic VCS (sem) local status",
     }).outerHTML;
-    expect(htmlWithKernel).toBe(htmlWithoutOverview);
+    expect(htmlWithMetadata).toBe(htmlWithoutOverview);
     expect(fetchSpy).not.toHaveBeenCalled();
 
     const callsBeforeVerify = spy.mock.calls.length;

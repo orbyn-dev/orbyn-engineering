@@ -59,6 +59,7 @@ async fn plugins_overview_and_toggle_preserve_voice_decoupling() {
             .unwrap_or_else(|| panic!("missing plugin {id}"));
         assert_eq!(plugin["settings_route"], format!("#/plugins/{id}"));
         assert!(plugin.get("kernel_plugin_id").is_none());
+        assert!(plugin.get("client_view").is_none());
         assert!(plugin.get("availability").is_none());
     }
     assert_eq!(overview["computer_use"]["enabled"], false);

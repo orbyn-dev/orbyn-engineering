@@ -540,7 +540,7 @@ describe("Plugin detail pages", () => {
     expect(surfacesCss).toMatch(/\.plugins-page\s+:is\(\.tg-toggle,\s*\.tg-open-skills\)\s*\{[^}]*min-height:\s*var\(--hit\);/s);
   });
 
-  it("SemPluginPage renders identical DOM and Verify behavior with or without Kernel metadata", async () => {
+  it("SemPluginPage renders identical DOM with ready availability metadata and Verify works", async () => {
     const user = userEvent.setup();
     const semStatusSpy = vi.spyOn(pluginsApi, "semStatus").mockResolvedValue({
       available: true,
@@ -569,8 +569,6 @@ describe("Plugin detail pages", () => {
           entry.id === "sem"
             ? {
                 ...entry,
-                kernel_plugin_id: "orbyn.vcs.sem",
-                client_view: "sem.overview",
                 availability: "ready",
               }
             : entry,
@@ -582,10 +580,10 @@ describe("Plugin detail pages", () => {
     render(<PluginsPage plugin="sem" />);
     expect(await screen.findByRole("heading", { name: "Semantic Code (sem)" })).toBeVisible();
     expect(await screen.findByText("v0.30.1 · Bundled helper")).toBeVisible();
-    const withKernelHtml = screen.getByRole("region", {
+    const withAvailabilityHtml = screen.getByRole("region", {
       name: "Semantic VCS (sem) local status",
     }).outerHTML;
-    expect(withKernelHtml).toBe(baselineHtml);
+    expect(withAvailabilityHtml).toBe(baselineHtml);
 
     const callsBeforeVerify = semStatusSpy.mock.calls.length;
     await user.click(screen.getByRole("button", { name: "Verify" }));
