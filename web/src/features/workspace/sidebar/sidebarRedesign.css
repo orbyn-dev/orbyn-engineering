@@ -280,19 +280,21 @@ li[data-thread-item] { position: relative; }
 
 /* A collapsed desktop sidebar keeps the primary chat shortcuts within reach. */
 .shell[data-nav="hidden"]:has(> .sidebar-slim) {
-  grid-template-columns: 48px minmax(0, 1fr);
+  grid-template-columns: 56px minmax(0, 1fr);
 }
 .shell[data-nav="hidden"]:has(> .sidebar-slim) > .main {
   grid-column: 2;
 }
 .sidebar-slim {
   grid-area: 1 / 1 / -1 / 2;
+  width: 56px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   align-items: center;
-  padding-block: calc(var(--titlebar-h) + 6px) 8px;
+  padding: calc(var(--titlebar-h) + 10px) 6px 10px;
   background: var(--color-sidebar);
+  border-right: 1px solid var(--color-border);
 }
 .sidebar-slim .sidebar-actions {
   display: contents;
@@ -301,13 +303,14 @@ li[data-thread-item] { position: relative; }
   position: relative;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--color-textSoft);
-  border-radius: var(--radius-7);
+  border-radius: 10px;
   cursor: pointer;
 }
 .sidebar-slim .nav-row:hover, .sidebar-slim .nav-row[aria-current] {
@@ -325,14 +328,14 @@ li[data-thread-item] { position: relative; }
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 .sidebar-slim .sidebar-rail-face {
   display: grid;
   place-items: center;
   width: 40px;
   height: 40px;
-  border-radius: var(--radius-9);
+  border-radius: 10px;
   text-decoration: none;
   color: inherit;
 }
@@ -348,23 +351,6 @@ li[data-thread-item] { position: relative; }
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-.sidebar-slim .fv-nav-count {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  margin-left: 0;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: var(--radius-pill);
-  background: var(--color-primary);
-  color: var(--color-onAccent);
-  font-size: var(--text-micro);
-  font-weight: 600;
-  line-height: 15px;
-  text-align: center;
-  pointer-events: none;
 }
 @media (pointer: coarse) {
   .sidebar-slim .nav-row, .sidebar .nav-row, .sidebar .sidebar-ws-disclosure .native-disclosure-trigger {

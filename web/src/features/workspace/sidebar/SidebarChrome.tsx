@@ -5,12 +5,14 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { routeHref, type Route } from "../../../product/state/route";
 import { SidebarRail } from "../../../product/shell/SidebarRail";
 import { useUi } from "../../../product/state/ui";
-import { useWorkspace } from "../../../product/state/workspace";
+import { useConnection } from "../../../product/state/connection";
+import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { DisclosureRow, NativeButton } from "../../../ui/native";
 import { UpdatePill } from "../app-chrome/Updates";
-import { BotFace, CrewNavRow, DEFAULT_BOT_FACE_STYLE } from "../../crew";
+import { BotFace, CrewNavRow, resolveConfiguredFaceStyle, useCrewProfiles } from "../../crew";
 import { SidebarWorkLinks } from "./contributions/sidebarWorkContributions";
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
+import { deriveChiefState, isCrewSubagentThread, isNestedSubagentThread, useThreadBots } from "./threadBots";
 import "./sidebarRedesign.css";
 
 export { SidebarRail };
@@ -94,42 +96,43 @@ export function SidebarNav({ route, returnTo }: { route: Route; returnTo?: Route
 /** Keep the expanded tree mounted and inert so its scroll and filters survive. */
 export function SlimSidebar({ route }: { route: Route }) {
   const setPalette = useUi((state) => state.setPalette);
+  const projectFilter = useUi((state) => state.projectFilter);
   const threads = useWorkspace((state) => state.threads);
-  // The collapsed rail keeps the calm, expressive bot identities of the recent chats.
-  const recent = useMemo(
-    () => Object.values(threads)
-      .filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "subagent")
-      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-      .slice(0, 4),
-    [threads],
-  );
+  const visibleProjects = useVisibleProjects();
+  const crewPreview = useConnection((state) => state.crewPreview);
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const projectProfiles = useCrewProfiles((state) => state.projects);
+  const scoped = useMemo(() => {
+    const visible = new Set((visibleProjects ?? []).map((project) => project.id));
+    const byProject = Object.values(threads).filter((thread) => visible.has(thread.project_id) && (!projectFilter.length || projectFilter.includes(thread.project_id)));
+    const known = new Set(byProject.map((thread) => thread.id));
+    return byProject.filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side" && !isNestedSubagentThread(thread, known) && !isCrewSubagentThread(thread));
+  }, [threads, visibleProjects, projectFilter]);
+  const byThread = useThreadBots(scoped, crewPreview).byThread;
+  const recent = useMemo(() => [...scoped].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 4), [scoped]);
   const activeId = route.name === "thread" ? route.id : null;
   return (
     <nav className="sidebar-slim" aria-label="Chat shortcuts">
       <SidebarTopBar route={route} onQuickJump={() => setPalette("root")} />
       <span className="sidebar-rail-sep" aria-hidden />
       <div className="sidebar-rail-bots">
-        {recent.map((thread) => (
-          <a
-            key={thread.id}
-            className="sidebar-rail-face"
-            href={routeHref({ name: "thread", id: thread.id })}
-            aria-label={thread.title}
-            title={thread.title}
-            aria-current={thread.id === activeId ? "page" : undefined}
-          >
-            <BotFace
-              role="chief_of_staff"
-              faceStyle={DEFAULT_BOT_FACE_STYLE}
-              size={28}
-              halo={false}
-              state={thread.active_run ? "working" : "idle"}
-            />
-          </a>
-        ))}
+        {recent.map((thread) => {
+          const bots = byThread.get(thread.id) ?? [];
+          const primary = bots.find((bot) => bot.state === "working" || bot.state === "waiting" || bot.state === "failed") ?? bots[0];
+          const role = primary?.role ?? "chief_of_staff";
+          const faceStyle = primary?.faceStyle ?? resolveConfiguredFaceStyle(globalProfile, projectProfiles[thread.project_id], role, primary?.id);
+          const state = primary?.state ?? deriveChiefState(thread, bots);
+          return (
+            <a key={thread.id} className="sidebar-rail-face" href={routeHref({ name: "thread", id: thread.id })}
+              aria-label={thread.title}
+              title={primary ? `${primary.name} · ${primary.statusLabel}` : thread.title}
+              aria-current={thread.id === activeId ? "page" : undefined}>
+              <BotFace role={role} faceStyle={faceStyle} state={state} size={28} halo={false} color={primary?.color} />
+            </a>
+          );
+        })}
       </div>
       <span className="grow" />
-      <CrewNavRow route={route} compact />
       <NavRow label="Settings" icon={<Settings size={16} aria-hidden />} route={{ name: "settings", section: null }} current={route.name === "settings"} />
     </nav>
   );

@@ -1,8 +1,9 @@
 import type { CSSProperties } from "react";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EngineStatus, Project, Thread } from "../../../api/types";
 import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
+import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { Sidebar } from "./Sidebar";
@@ -43,6 +44,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   setThreadBotsAdapter(null);
+  useConnection.setState({ crewPreview: false });
   delete document.documentElement.dataset.windowFrame;
   cleanup();
 });
@@ -367,21 +369,50 @@ it("reuses project headers on an Inbox round trip while updating selection and p
     renders.mockRestore();
   }
 });
-it("keeps the calm top row in the collapsed avatar rail with recent thread faces and no badge chrome", () => {
+it("keeps the collapsed rail to recent visible non-side threads with their bot faces and no badges under Crew Preview", async () => {
+  installMockFetch().reset("crew-worker-stopped-twice");
+  useConnection.setState({ crewPreview: true });
+  const bot = (id: string, parentThreadId: string, role: "builder" | "qa", faceStyle: "peek_a_boo" | "pixel", name: string, state: "working" | "idle", statusLabel: string) =>
+    ({ id, parentThreadId, role, faceStyle, name, state, statusLabel, muted: false });
+  setThreadBotsAdapter({
+    read: () => ({
+      byThread: new Map([
+        ["t1", [bot("build", "t1", "builder", "peek_a_boo", "Builder", "working", "Building")]],
+        ["t2", [bot("qa", "t2", "qa", "pixel", "QA", "idle", "Done")]],
+      ]),
+      unconfiguredProjects: new Set(),
+    }),
+  });
+  const seed = (id: string, title: string, p: string, updated_at: string, relation: "side" | null = null) =>
+    ({ ...thread(id, title, p), updated_at, lifecycle: { ...thread(id, title, p).lifecycle!, relation } });
   useWorkspace.setState({
-    projects: { data: [project("p1", "Atlas")], error: null, loading: false },
-    threadIds: { p1: { data: ["t1", "t2"], error: null, loading: false } },
+    projects: { data: [project("p1", "Atlas"), project("p2", "Planner")], error: null, loading: false },
+    threadIds: { p1: { data: ["t1", "t2", "t-side"], error: null, loading: false }, p2: { data: ["t3"], error: null, loading: false } },
     threads: {
-      t1: thread("t1", "Remember notifications", "p1"),
-      t2: thread("t2", "Fix login", "p1"),
+      t1: seed("t1", "Remember notifications", "p1", "2026-12-20T00:00:01Z"),
+      t2: seed("t2", "Fix login", "p1", "2026-12-20T00:00:00Z"),
+      "t-side": seed("t-side", "Side chat", "p1", "2026-12-20T00:00:02Z", "side"),
+      "t-hidden": seed("t-hidden", "Hidden project chat", "p-hidden", "2026-12-20T00:00:03Z"),
+      t3: seed("t3", "Planner work", "p2", "2026-12-20T00:00:04Z"),
     },
   });
+  useUi.setState({ projectFilter: ["p1"] });
   render(<Sidebar route={{ name: "thread", id: "t1" }} inert />);
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/crew/needs-you"))).toBe(true));
+  await flushMicrotasks();
   const rail = screen.getByRole("navigation", { name: "Chat shortcuts" });
-  expect(within(rail).getByRole("button", { name: "Search chats" })).toBeVisible();
-  expect(within(rail).getByRole("link", { name: "New chat" })).toHaveAttribute("href", "#/new/p1");
   expect(within(rail).getByRole("link", { name: "Remember notifications" })).toHaveAttribute("aria-current", "page");
-  expect(within(rail).getByRole("link", { name: "Fix login" })).toBeVisible();
-  expect(within(rail).getByRole("link", { name: "Settings" })).toBeVisible();
-  expect(within(rail).queryByText(/done|active|pending/i)).toBeNull();
+  for (const name of ["Side chat", "Hidden project chat", "Planner work", /^Inbox/] as const) expect(within(rail).queryByRole("link", { name })).toBeNull();
+  expect(rail.querySelector(".fv-nav-count")).toBeNull();
+  expect(rail.textContent).not.toMatch(/\d/);
+  for (const [name, title, role, style, state] of [
+    ["Remember notifications", "Builder · Building", "builder", "peek_a_boo", "working"],
+    ["Fix login", "QA · Done", "qa", "pixel", "idle"],
+  ] as const) {
+    const link = within(rail).getByRole("link", { name });
+    expect(link).toHaveAttribute("title", title);
+    for (const [attr, value] of [["data-role", role], ["data-face-style", style], ["data-state", state]] as const) {
+      expect(link.querySelector(".bf-root")).toHaveAttribute(attr, value);
+    }
+  }
 });

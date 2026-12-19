@@ -364,7 +364,7 @@ test("keeps Search chats on the collapsed rail and returns from Archive to the o
   await expect(page).toHaveURL(/#\/threads\/t-done$/);
   await page.getByRole("button", { name: "Hide sidebar" }).click();
   const shortcuts = page.getByRole("navigation", { name: "Chat shortcuts" });
-  await expect(shortcuts).toHaveCSS("width", "48px");
+  await expect(shortcuts).toHaveCSS("width", "56px");
   const search = shortcuts.getByRole("button", { name: "Search chats" });
   await search.press("Enter");
   await expect(page.getByRole("dialog", { name: "Search chats" })).toBeVisible();

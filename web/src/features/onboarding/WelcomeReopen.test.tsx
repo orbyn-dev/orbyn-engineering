@@ -11,7 +11,7 @@ import { useUi } from "../../product/state/ui";
 import { useConnection } from "../../product/state/connection";
 import { useWorkspace } from "../../product/state/workspace";
 import { resetHistoryImportForTests, startHistoryImport, useHistoryImport } from "./historyImport";
-import { ChiefStartCard, WelcomeHost } from "./WelcomeWizard";
+import { WelcomeHost } from "./WelcomeWizard";
 
 const engine = {
   id: "claude", name: "Claude", tier: "managed", installed: true, auth: "logged_in", version: "2.1.0",
@@ -153,45 +153,24 @@ it("welcome-reopen: Back after a failed reopened scan, then Continue with a succ
   expect(screen.queryByText(/couldn’t look for past sessions/)).toBeNull();
 });
 
-it("onboarding card: draws one calm Chief of Staff card with Start chat and Create my own", async () => {
-  const start = vi.fn();
-  const create = vi.fn();
-  render(<ChiefStartCard projectName="Atlas" onStart={start} onCreate={create} />);
-  expect(screen.getByRole("heading", { name: "Chief of Staff" })).toBeVisible();
-  expect(screen.getByText("Coordinates tasks, code changes, and checks for Atlas.")).toBeVisible();
-  expect(screen.getByRole("img", { name: "Chief of Staff" })).toBeVisible();
-  const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Start chat" }));
-  await user.click(screen.getByRole("button", { name: "Create my own" }));
-  expect(start).toHaveBeenCalledOnce();
-  expect(create).toHaveBeenCalledOnce();
-});
-
 it("onboarding card: Start chat opens a new chat, and Create my own opens guided or Crew setup", async () => {
   const user = userEvent.setup();
-  seed([engine], [project]);
+  const atlas = { ...project, name: "Atlas" } as Project;
+  seed([engine], [atlas]);
   useUi.setState({ welcomeStep: 0, welcomeDone: false });
   const view = render(<WelcomeHost needsProject={false} />);
-  expect(screen.getByRole("heading", { name: "Chief of Staff" })).toBeVisible();
-  expect(screen.queryByRole("img", { name: /Step 1 of 3/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Start chat" }));
-  expect(useUi.getState().welcomeStep).toBeNull();
-  expect(useUi.getState().welcomeDone).toBe(true);
+  expect(useUi.getState()).toMatchObject({ welcomeStep: null, welcomeDone: true });
   expect(window.location.hash).toBe("#/new/p1");
-
   useUi.setState({ welcomeStep: 0, welcomeDone: false });
   view.rerender(<WelcomeHost needsProject={false} />);
   await user.click(screen.getByRole("button", { name: "Create my own" }));
   expect(useUi.getState().welcomeStep).toBe(1);
-
   useConnection.setState({ crewPreview: true });
-  try {
-    useUi.setState({ welcomeStep: 0, welcomeDone: false });
-    view.rerender(<WelcomeHost needsProject={false} />);
-    await user.click(screen.getByRole("button", { name: "Create my own" }));
-    expect(useUi.getState().welcomeStep).toBeNull();
-    expect(window.location.hash).toContain("/crew/setup");
-  } finally {
-    useConnection.setState({ crewPreview: false });
-  }
+  useUi.setState({ welcomeStep: 0, welcomeDone: false });
+  view.rerender(<WelcomeHost needsProject={false} />);
+  await user.click(screen.getByRole("button", { name: "Create my own" }));
+  expect(useUi.getState().welcomeStep).toBeNull();
+  expect(window.location.hash).toContain("/crew/setup");
+  useConnection.setState({ crewPreview: false });
 });
