@@ -69,7 +69,7 @@ const statGroup = (name: string) => screen.findByRole("group", { name });
 async function workerDetail(workersSection: HTMLElement, rowIndex: number) {
   const rows = within(workersSection).getAllByRole("listitem");
   const button = within(rows[rowIndex]!).getByRole("button");
-  button.focus();
+  await userEvent.click(button);
   return waitFor(() => within(workersSection).getByRole("note"));
 }
 

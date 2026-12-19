@@ -173,7 +173,7 @@ describe("SessionPanel", () => {
     expect(within(tasksSection).getByRole("button", { name: /Show fewer/ })).toBeInTheDocument();
   });
 
-  it("shows worker mode, elapsed and attributable usage on focus, and never treats cumulative as the attempt cost", async () => {
+  it("expands a worker by click without layout shift on hover, shows one set of metrics and keeps Continue reachable", async () => {
     panel();
     const workersSection = await screen.findByRole("region", { name: "Workers" });
     const rows = within(workersSection).getAllByRole("listitem");
@@ -181,15 +181,27 @@ describe("SessionPanel", () => {
     const u2 = within(rows[1]!).getByRole("button");
     expect(u2.getAttribute("aria-label")).toContain("U2 · Builder");
     expect(u2.getAttribute("aria-label")).toContain("Ask before changes");
-    u2.focus();
+    // Hovering never mounts the detail card, so the layout does not shift under the pointer.
+    await userEvent.hover(u2);
+    expect(within(workersSection).queryByRole("note")).toBeNull();
+    expect(u2).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(u2);
+    expect(u2).toHaveAttribute("aria-expanded", "true");
     const detail = await within(workersSection).findByRole("note", { name: /Details for U2 · Builder/ });
-    expect(detail).toHaveTextContent("Attributable usage: 5,800,000 tokens");
-    expect(detail).toHaveTextContent("Context: 51%");
+    expect(detail).toHaveTextContent("Cumulative usage 5,800,000 tokens");
+    expect(detail).toHaveTextContent("Context 51%");
     expect(detail).toHaveTextContent("never the cost of one attempt");
+    // Metrics are shown once, in the expanded detail only.
+    expect(detail).not.toHaveTextContent("Attributable usage");
+    expect(detail.textContent?.match(/Context 51%/g)).toHaveLength(1);
+    expect(detail.textContent?.match(/Cumulative usage/g)).toHaveLength(1);
+    expect(detail.textContent?.match(/Last activity/g)).toHaveLength(1);
+    await userEvent.unhover(u2);
+    expect(within(workersSection).getByRole("note", { name: /Details for U2 · Builder/ })).toBeInTheDocument();
     const u3 = within(rows[0]!).getByRole("button");
-    u3.focus();
+    await userEvent.click(u3);
     const unknown = await within(workersSection).findByRole("note", { name: /Details for U3 · Reviewer/ });
-    expect(unknown).toHaveTextContent("Attributable usage: Unknown");
+    expect(unknown).toHaveTextContent("Cumulative usage Unknown");
     expect(unknown).toHaveTextContent("Elapsed: Unknown");
   });
 
@@ -460,7 +472,7 @@ describe("SessionPanel", () => {
     // Worker focus detail: attempt identity, worker plan, approval/failure/verification ids, last known.
     const workers = screen.getByRole("region", { name: "Workers" });
     const u2Row = within(workers).getAllByRole("listitem").find((row) => row.textContent?.includes("U2 · Builder"))!;
-    within(u2Row).getByRole("button").focus();
+    await user.click(within(u2Row).getByRole("button"));
     const u2Detail = await within(workers).findByRole("note", { name: /Details for U2 · Builder/ });
     expect(u2Detail).toHaveTextContent("Attempt 2 · a2");
     expect(u2Detail).toHaveTextContent("Elapsed: 12 min");
@@ -468,10 +480,10 @@ describe("SessionPanel", () => {
     expect(u2Detail).toHaveTextContent("Waiting on approval · approval-1");
     expect(u2Detail).toHaveTextContent("Latest failure event · w2:9");
     expect(u2Detail).toHaveTextContent("Verified for candidate e421c7a");
-    expect(u2Detail).toHaveTextContent("Last known");
+    expect(u2Detail).toHaveTextContent("Last activity");
     expect(u2Detail).toHaveTextContent("Context: 2 sources · instructions complete · assembled");
     const u3Row = within(workers).getAllByRole("listitem").find((row) => row.textContent?.includes("U3 · Reviewer"))!;
-    within(u3Row).getByRole("button").focus();
+    await user.click(within(u3Row).getByRole("button"));
     const u3Detail = await within(workers).findByRole("note", { name: /Details for U3 · Reviewer/ });
     expect(u3Detail).toHaveTextContent("Attempt 1 · a3");
     expect(u3Detail).toHaveTextContent("Waiting on an answer · question-1");
@@ -574,5 +586,4 @@ describe("SessionPanel", () => {
     await user.click(btn);
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
-
 });

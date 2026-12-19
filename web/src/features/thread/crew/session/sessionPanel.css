@@ -126,6 +126,15 @@
   cursor: pointer;
 }
 .crew-sp-row:hover, .crew-sp-row.focus { background: var(--color-rowHover); }
+.crew-sp-worker {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  margin-bottom: 6px;
+  overflow: hidden;
+}
+.crew-sp-worker.is-expanded { background: var(--color-sunken); }
+.crew-sp-row-chev { color: var(--color-muted); font-size: 12px; line-height: 1; }
 .crew-sp-row:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .crew-sp-job-row { cursor: default; }
 .crew-sp-job-row:hover { background: transparent; }
@@ -211,6 +220,8 @@
   background: var(--color-sunken);
   min-width: 0;
 }
+.crew-sp-detail-card { margin: 0; border: 0; border-top: 1px solid var(--color-border); border-radius: 0; background: transparent; padding: 8px 10px 10px; }
+.crew-sp-detail-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 .crew-sp-detail-card b, .crew-sp-task-detail b { font-size: 12px; font-weight: 600; }
 .crew-sp-detail-card small { color: var(--color-muted); font-size: 11.5px; overflow-wrap: anywhere; }
 .crew-sp-task-meta { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 2px; }

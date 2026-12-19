@@ -94,19 +94,23 @@ describe("checkpoint state on the worker rows", () => {
     // Only the three worker rows are buttons: no Stop/Cancel/checkpoint-action control exists.
     expect(screen.getAllByRole("button")).toHaveLength(3);
 
-    fireEvent.mouseEnter(requested);
+    fireEvent.click(requested);
     const detail = screen.getByRole("note", { name: "Details for U2 · Builder" });
     expect(within(detail).getByText("Chief asked for a progress checkpoint at 10:56 (possible stall).")).toBeInTheDocument();
     expect(within(detail).getByText("Chief note: Share what changed so far, no rush.")).toBeInTheDocument();
     expect(within(detail).getByText("No answer yet. The worker is still running; nothing was cancelled or stopped.")).toBeInTheDocument();
     expect(within(detail).queryByText(/Acknowledged/)).toBeNull();
+    expect(requested).toHaveAttribute("aria-expanded", "true");
 
+    // Moving away does not unmount the detail; another click switches the open disclosure.
     fireEvent.mouseLeave(requested);
-    fireEvent.mouseEnter(acknowledged);
+    expect(screen.getByRole("note", { name: "Details for U2 · Builder" })).toBeInTheDocument();
+    fireEvent.click(acknowledged);
     const ackDetail = screen.getByRole("note", { name: "Details for U3 · Reviewer" });
     expect(within(ackDetail).getByText("Acknowledged at 11:02 by worker progress.")).toBeInTheDocument();
     expect(within(ackDetail).queryByText(/No answer yet/)).toBeNull();
-    expect(screen.getAllByRole("button")).toHaveLength(3);
+    expect(acknowledged).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByRole("button", { name: /Stop|Cancel/ })).toBeNull();
   });
 });
 
