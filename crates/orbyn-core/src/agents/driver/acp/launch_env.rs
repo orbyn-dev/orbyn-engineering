@@ -21,7 +21,7 @@ impl AcpDriver {
 
     /// The launch environment for a run: plain settings always (minus legacy secret-like keys
     /// when confined), bound secrets only while unconfined.
-    pub(super) fn env_for(&self, confined: bool) -> Vec<(String, String)> {
+    pub(crate) fn env_for(&self, confined: bool) -> Vec<(String, String)> {
         let mut owned: Vec<(String, String)> = self
             .env
             .iter()
