@@ -101,6 +101,25 @@ describe("ToDoDock", () => {
     expect(screen.getByRole("button", { name: "To-dos · 1 failed · 1 stopped" })).toBeInTheDocument();
   });
 
+  it("keeps only the pill and its rows: no owner chips, notes or action buttons", async () => {
+    const user = userEvent.setup();
+    render(
+      <ToDoDock
+        steps={[
+          { id: "step-1", text: "Short step title", owner: "builder", detail: "Longer original prompt detail", status: "in_progress" },
+        ]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "To-dos · 1 active" }));
+    const dock = screen.getByRole("region", { name: "To-dos" });
+    expect(within(dock).getByRole("list", { name: "To-dos in source order" })).toBeInTheDocument();
+    expect(within(dock).queryByText("@builder")).toBeNull();
+    expect(within(dock).queryByText("Longer original prompt detail")).toBeNull();
+    expect(within(dock).queryByRole("button", { name: /note/i })).toBeNull();
+    expect(within(dock).getAllByRole("button")).toHaveLength(1);
+    expect(within(dock).queryByText(/Policy|Projection|Stop|Continue/)).toBeNull();
+  });
+
   it("maps only the attached Chief plan's steps, never a shared board", () => {
     const plan: SessionPlan = {
       id: "p1", title: "Shared controls", markdown: "", constraints: "",

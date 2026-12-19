@@ -104,7 +104,7 @@ export function ToDoDock({
   const summary = todoPillSummary(steps);
 
   return (
-    <section className="crew-todo-dock crew-todo-pill" aria-label={title}>
+    <section className="crew-todo-pill" aria-label={title}>
       <div className="crew-todo-body">
         <button
           type="button"
