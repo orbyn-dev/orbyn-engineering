@@ -183,33 +183,8 @@ impl Core {
 
     /// Every tracker, whether it is connected, and why not.
     pub async fn issue_trackers(&self) -> Result<Vec<TrackerRow>> {
-        use crate::issues::kernel::{
-            ISSUES_TRACKER_STATUS_ADAPTER_KEY, TrackerTokenState as Tok, project_tracker_statuses,
-        };
         self.require_issues_enabled()?;
-        if !self.kernel_integration_selected(ISSUES_TRACKER_STATUS_ADAPTER_KEY) {
-            return self.issue_trackers_original().await;
-        }
-        let stored = self.store.tracker_connections()?;
-        let gh_installed = crate::host::process::resolve("gh").is_some();
-        let inputs: Vec<_> = ALL
-            .into_iter()
-            .map(|tracker| {
-                let conn = stored.iter().find(|c| c.tracker == tracker);
-                let tok = if tracker == TrackerKind::Github {
-                    Tok::Missing
-                } else {
-                    match self.issues.creds().tracker_saved(tracker_name(tracker)) {
-                        Ok(true) => Tok::Saved,
-                        Ok(false) => Tok::Missing,
-                        Err(CredentialError::Unavailable) => Tok::KeychainUnavailable,
-                        Err(_) => Tok::OtherError,
-                    }
-                };
-                (tracker, conn, tok)
-            })
-            .collect();
-        Ok(project_tracker_statuses(&inputs, gh_installed))
+        self.issue_trackers_original().await
     }
 
     pub(crate) async fn issue_trackers_original(&self) -> Result<Vec<TrackerRow>> {
