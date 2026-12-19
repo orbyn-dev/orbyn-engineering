@@ -279,41 +279,6 @@ impl Store {
         Ok(inserted)
     }
 
-    /// Every stored request event from `since` (a UTC day) onward, oldest first.
-    pub fn usage_requests_since(&self, since: Option<&str>) -> Result<Vec<StoredUsageRequest>> {
-        let conn = self.reader();
-        let mut rows = Vec::new();
-        match since {
-            Some(day) => {
-                let mut statement = conn.prepare(&format!(
-                    "SELECT {COLUMNS} FROM usage_requests WHERE day >= ?1 ORDER BY id ASC"
-                ))?;
-                let mapped = statement.query_map([day], row_to_request)?;
-                for row in mapped {
-                    rows.push(row?);
-                }
-            }
-            None => {
-                let mut statement = conn.prepare(&format!(
-                    "SELECT {COLUMNS} FROM usage_requests ORDER BY id ASC"
-                ))?;
-                let mapped = statement.query_map([], row_to_request)?;
-                for row in mapped {
-                    rows.push(row?);
-                }
-            }
-        }
-        Ok(rows)
-    }
-
-    /// Effective request rows from `since` onward: replacement corrections supersede the
-    /// rows they name, cumulative snapshots collapse to the latest row per
-    /// `(account, harness, session, attempt, operation)`, and every row stays in the result
-    /// so the caller can show attribution-only rows (context, included children/history).
-    pub fn effective_usage_requests(&self, since: Option<&str>) -> Result<Vec<StoredUsageRequest>> {
-        Ok(resolve_effective(self.usage_requests_since(since)?))
-    }
-
     /// One request row by its key.
     pub fn usage_request(&self, request_key: &str) -> Result<Option<StoredUsageRequest>> {
         self.reader()
@@ -459,7 +424,8 @@ fn link_request_parents(tx: &rusqlite::Transaction<'_>, request: &NewUsageReques
 }
 
 /// Resolves stored request rows into the rows that contribute to totals, without dropping
-/// attribution-only rows from the result.
+/// attribution-only rows from the result. Mirrors the SQL paged reader for tests.
+#[cfg(test)]
 pub fn resolve_effective(rows: Vec<StoredUsageRequest>) -> Vec<StoredUsageRequest> {
     use std::collections::{BTreeMap, BTreeSet};
 

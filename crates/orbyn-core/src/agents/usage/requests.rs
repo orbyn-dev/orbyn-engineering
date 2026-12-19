@@ -391,74 +391,82 @@ impl UsageCenter {
         limit: Option<u32>,
     ) -> Result<UsageRequestPage> {
         let since = days.map(period_start);
-        let rows = store.effective_usage_requests(since.as_deref())?;
         let limit = limit.unwrap_or(100).clamp(1, 500) as usize;
-        let total = u32::try_from(rows.len()).unwrap_or(u32::MAX);
-        let mut mapped: Vec<UsageRequestRow> =
-            rows.iter().map(|row| request_row(settings, row)).collect();
+        let mut total = 0usize;
+        let mut context = 0usize;
+        let mut attribution_only = 0usize;
+        let mut unreconciled = 0usize;
+        let mut unknown_model = 0usize;
+        let mut unpriced = 0usize;
+        let mut eligible = 0usize;
+        let mut page: std::collections::VecDeque<UsageRequestRow> =
+            std::collections::VecDeque::new();
+        for row in store.effective_usage_requests_iter(since.as_deref()) {
+            let row = row?;
+            total = total.saturating_add(1);
+            let mapped = request_row(settings, &row);
+            if mapped.operation == "context" {
+                context += 1;
+            }
+            if mapped.operation == "billable" && !mapped.billable {
+                attribution_only += 1;
+            }
+            if mapped.overlap == "unreconciled" {
+                unreconciled += 1;
+            }
+            if mapped.operation == "billable" && mapped.model.is_none() {
+                unknown_model += 1;
+            }
+            if mapped.operation == "billable"
+                && mapped.pricing_source == "unpriced"
+                && mapped.total_tokens.is_some_and(|tokens| tokens > 0)
+            {
+                unpriced += 1;
+            }
+            if before.is_none_or(|before| mapped.id < before) {
+                eligible = eligible.saturating_add(1);
+                page.push_back(mapped);
+                if page.len() > limit {
+                    page.pop_front();
+                }
+            }
+        }
+        let next_before = if eligible > limit {
+            page.front().map(|row| row.id)
+        } else {
+            None
+        };
+        let mut mapped: Vec<UsageRequestRow> = page.into_iter().collect();
+        mapped.sort_by_key(|row| std::cmp::Reverse(row.id));
         let mut coverage: Vec<String> = Vec::new();
-        let context = mapped
-            .iter()
-            .filter(|row| row.operation == "context")
-            .count();
         if context > 0 {
             coverage.push(format!(
                 "{context} context-occupancy readings are listed for reference and never add billable tokens."
             ));
         }
-        let attribution_only = mapped
-            .iter()
-            .filter(|row| row.operation == "billable" && !row.billable)
-            .count();
         if attribution_only > 0 {
             coverage.push(format!(
                 "{attribution_only} requests are counted under another source (parent request, local history or account billing) and shown once."
             ));
         }
-        let unreconciled = mapped
-            .iter()
-            .filter(|row| row.overlap == "unreconciled")
-            .count();
         if unreconciled > 0 {
             coverage.push(format!(
                 "{unreconciled} requests have an unreconciled parent/worker overlap; both sides are counted."
             ));
         }
-        let unknown_model = mapped
-            .iter()
-            .filter(|row| row.operation == "billable" && row.model.is_none())
-            .count();
         if unknown_model > 0 {
             coverage.push(format!(
                 "{unknown_model} requests were recorded without a resolved model; their model attribution is unavailable."
             ));
         }
-        let unpriced = mapped
-            .iter()
-            .filter(|row| {
-                row.operation == "billable"
-                    && row.pricing_source == "unpriced"
-                    && row.total_tokens.is_some_and(|tokens| tokens > 0)
-            })
-            .count();
         if unpriced > 0 {
             coverage.push(format!(
                 "{unpriced} requests have no reported cost and no applicable rate; they are unpriced, not free."
             ));
         }
-        mapped.sort_by_key(|row| std::cmp::Reverse(row.id));
-        if let Some(before) = before {
-            mapped.retain(|row| row.id < before);
-        }
-        let next_before = if mapped.len() > limit {
-            mapped.get(limit - 1).map(|row| row.id)
-        } else {
-            None
-        };
-        mapped.truncate(limit);
         Ok(UsageRequestPage {
             requests: mapped,
-            total,
+            total: u32::try_from(total).unwrap_or(u32::MAX),
             next_before,
             coverage,
         })

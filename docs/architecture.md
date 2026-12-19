@@ -1308,7 +1308,10 @@ attempt; replacement corrections supersede the row they name without rewriting i
 new requests. Retention is bounded: rows older than 90 days by `created_at` are pruned in bounded
 batches on write, in one bounded batch per startup open, and by explicit prune; explicit
 prune keeps at most 50,000 newest rows, and repeated startup opens remove over-cap backlog
-one bounded batch at a time. Context-occupancy readings (`used`/`size`) are stored as context and never add
+one bounded batch at a time. Reads stream effective rows in bounded SQL pages over one read
+snapshot taken on a connection outside the pooled readers, resolving replacement and
+cumulative rows in the query, so no production read loads the whole table into memory.
+Context-occupancy readings (`used`/`size`) are stored as context and never add
 billable evidence. Provider adapters normalize OpenAI-compatible Chat Completions and Responses,
 Anthropic (the cache-write duration breakdown does not add a second write), DeepSeek (hit and miss
 split the prompt; an absent hit counter stays unknown), Codex `ThreadTokenUsage` totals and last

@@ -124,6 +124,18 @@ impl Store {
             effective: true,
         }
     }
+
+    /// Compatibility helper for tests and test support: materializes the whole window.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn usage_requests_since(&self, since: Option<&str>) -> Result<Vec<StoredUsageRequest>> {
+        self.usage_requests_iter(since).collect()
+    }
+
+    /// Compatibility helper for tests and test support: materializes the effective window.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn effective_usage_requests(&self, since: Option<&str>) -> Result<Vec<StoredUsageRequest>> {
+        self.effective_usage_requests_iter(since).collect()
+    }
 }
 
 /// Bounded page iterator over stored or effective request rows.
