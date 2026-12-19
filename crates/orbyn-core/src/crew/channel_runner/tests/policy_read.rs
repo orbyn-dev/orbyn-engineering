@@ -11,7 +11,10 @@ use crate::store::Admission;
 
 async fn fixture_with_profile() -> super::e2_stall::ChannelFixture {
     let f = channel_fixture(DelegationOrigin::ChiefOfStaff, "running").await;
-    let profile = test_profile(&f.project, test_bot(BotEffort::Default));
+    let mut profile = test_profile(&f.project, test_bot(BotEffort::Default));
+    // Explicit finite channel run; test_profile already pins finite, keep this explicit so the
+    // finite window assertions are independent of the new-profile continuous default.
+    profile.execution_policy = Some(CrewExecutionPolicy::default());
     f.core
         .crew_save_project_profile(&f.project, profile)
         .await
@@ -35,8 +38,8 @@ async fn session_and_bots_project_policy_live_turns_and_turn_budget_stop() {
     assert!(!policy.fallback);
     assert_eq!(policy.turn_budget, 20);
     assert_eq!(policy.chief_wake_ceiling, 20);
-    // Saving a profile that omitted execution_policy pins finite; legacy-omission reads are
-    // covered by the contract unit test.
+    // Explicit finite save stays finite (the fixture saves explicit finite); legacy-omission
+    // and new-profile continuous defaults are covered by profile/policy_read tests.
     assert_eq!(policy.saved_policy, Some(CrewExecutionPolicy::default()));
     let worker = view
         .workers
@@ -134,13 +137,13 @@ async fn unsupported_saved_policy_falls_back_and_mid_run_edit_hides_worker_polic
         "mode": "adaptive"
     }))
     .unwrap();
-    // Save a supported profile through the public API, then persist an unsupported record through
-    // the store row (save validation rejects unknown modes; the read must preserve them).
+    // Save an explicit supported finite profile through the public API, then persist an
+    // unsupported record through the store row (save validation rejects unknown modes; the read
+    // must preserve them).
+    let mut supported = test_profile(&f.project, test_bot(BotEffort::Default));
+    supported.execution_policy = Some(CrewExecutionPolicy::default());
     f.core
-        .crew_save_project_profile(
-            &f.project,
-            test_profile(&f.project, test_bot(BotEffort::Default)),
-        )
+        .crew_save_project_profile(&f.project, supported)
         .await
         .unwrap();
     let mut stored: ProjectCrewProfile = f

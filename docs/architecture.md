@@ -4607,12 +4607,13 @@ never write it. Rollback is turning the env/config flag off or reverting F1: no 
 queue, batch, lease or migration state is involved.
 
 **Execution policy.** Channel bot tasks run under the project profile's versioned
-`execution_policy` (`CrewExecutionPolicy`, `EXECUTION_POLICY_VERSION = 1`): `finite`
-(the default; new creation pins finite version 1) pauses a task at its saved `turn_budget`
-step window (`Stopped · turn budget`; `"continue"` grants a fresh window), while
-`continuous` is an explicit saved choice that keeps running past the saved window. A
-missing policy on a legacy stored record reads as finite version 1, including an ambiguous
-saved 20-turn window. A stored policy this build does not understand — an unknown version, a
+`execution_policy` (`CrewExecutionPolicy`, `EXECUTION_POLICY_VERSION = 1`): new profiles
+created by this build pin explicit `continuous` version 1 (a person may still save explicit
+`finite`), while `CrewExecutionPolicy::default()`, `CrewExecutionMode::default()` and serde
+defaults stay `finite`. `finite` pauses a task at its saved `turn_budget` step window
+(`Stopped · turn budget`; `"continue"` grants a fresh window); `continuous` keeps running past
+the saved window. A missing policy on a legacy stored record reads as finite version 1,
+including an ambiguous saved 20-turn window. A stored policy this build does not understand — an unknown version, a
 future/unknown mode (for example `{"version":2,"mode":"adaptive"}`), or a non-string mode
 (a missing mode defaults to finite) — decodes without error, is kept as stored (the stored
 version and mode round-trip verbatim), and has effective policy finite version 1; it never
@@ -4620,9 +4621,9 @@ runs continuous and is never accepted by a save. A supplied policy must be versi
 known `finite`/`continuous` mode: an unknown version or mode is rejected on save
 (`invalid_input`, 400), so a GET-echoing client that sends a stored future policy back is
 refused instead of downgrading it. A save that omits `execution_policy` preserves the
-stored policy — legacy finite, explicit finite or continuous, or a stored future/unknown
-policy — and a new profile saved that way pins finite, so old clients never turn finite work
-continuous or silently drop a saved choice. Each launch snapshots the effective policy on
+stored/current policy — legacy finite, explicit finite or continuous, or a stored future/unknown
+policy; only a brand-new profile saved that way inherits the new continuous v1 default. Old
+clients therefore never turn existing finite work continuous or silently drop a saved choice. Each launch snapshots the effective policy on
 `ActiveChannelBotRun`, so editing the profile mid-run does not change the active run; the
 next launch uses the current policy. Continuous launches skip the admission window pause and
 the per-step `turn_budget_hit` cancel, but still count `step_count` and mirror context

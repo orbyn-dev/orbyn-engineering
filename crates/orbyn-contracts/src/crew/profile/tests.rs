@@ -70,18 +70,46 @@ fn chief_wake_ceiling_is_independent_and_legacy_profiles_resolve_from_the_old_ef
 
 #[test]
 fn execution_policy_is_versioned_and_legacy_or_unknown_records_read_as_finite() {
-    // New/unconfigured profiles pin explicit finite version 1.
+    // Type/serde defaults stay finite for legacy records, omitted modes and unknown-mode
+    // fallbacks; only new profiles pin continuous version 1.
+    assert_eq!(
+        CrewExecutionPolicy::default().mode,
+        CrewExecutionMode::Finite
+    );
+    assert_eq!(CrewExecutionMode::default(), CrewExecutionMode::Finite);
+    assert_eq!(
+        CrewExecutionPolicy::default(),
+        CrewExecutionPolicy {
+            version: EXECUTION_POLICY_VERSION,
+            mode: CrewExecutionMode::Finite,
+        }
+    );
+    assert_eq!(
+        CrewExecutionPolicy::continuous().mode,
+        CrewExecutionMode::Continuous
+    );
+    assert_eq!(
+        CrewExecutionPolicy::continuous().version,
+        EXECUTION_POLICY_VERSION
+    );
+
+    // New/unconfigured profiles pin explicit continuous version 1.
     let unconfigured = ProjectCrewProfile::unconfigured("proj-1");
     assert_eq!(
         unconfigured.execution_policy,
         Some(CrewExecutionPolicy {
             version: EXECUTION_POLICY_VERSION,
-            mode: CrewExecutionMode::Finite,
+            mode: CrewExecutionMode::Continuous,
         })
     );
     assert_eq!(
         unconfigured.effective_execution_policy().mode,
-        CrewExecutionMode::Finite
+        CrewExecutionMode::Continuous
+    );
+    assert!(!unconfigured.policy_read().fallback);
+    assert_eq!(
+        unconfigured.policy_read().saved_policy,
+        Some(CrewExecutionPolicy::continuous())
     );
 
     // Missing field on a stored legacy profile reads as finite; an ambiguous saved 20
@@ -111,10 +139,7 @@ fn execution_policy_is_versioned_and_legacy_or_unknown_records_read_as_finite() 
     assert_eq!(finite_round, finite);
 
     let continuous = ProjectCrewProfile {
-        execution_policy: Some(CrewExecutionPolicy {
-            version: EXECUTION_POLICY_VERSION,
-            mode: CrewExecutionMode::Continuous,
-        }),
+        execution_policy: Some(CrewExecutionPolicy::continuous()),
         ..ProjectCrewProfile::unconfigured("proj-1")
     };
     let continuous_json = serde_json::to_string(&continuous).unwrap();
@@ -301,13 +326,13 @@ fn bot_face_style_wire_names_and_legacy_defaults() {
 fn policy_read_projects_saved_effective_fallback_turn_window_and_ceiling() {
     let default_profile = ProjectCrewProfile::unconfigured("proj-1");
     let read = default_profile.policy_read();
-    assert_eq!(read.saved_policy, Some(CrewExecutionPolicy::default()));
-    assert_eq!(read.effective_policy, CrewExecutionPolicy::default());
+    assert_eq!(read.saved_policy, Some(CrewExecutionPolicy::continuous()));
+    assert_eq!(read.effective_policy, CrewExecutionPolicy::continuous());
     assert!(!read.fallback);
     assert_eq!(read.turn_budget, DEFAULT_TURN_BUDGET);
     assert_eq!(read.chief_wake_ceiling, DEFAULT_CHIEF_WAKE_CEILING);
     let wire = serde_json::to_value(&read).unwrap();
-    assert_eq!(wire["effective_policy"]["mode"], "finite");
+    assert_eq!(wire["effective_policy"]["mode"], "continuous");
     assert_eq!(wire["fallback"], false);
     assert_eq!(wire["turn_budget"], 20);
     assert_eq!(wire["chief_wake_ceiling"], 20);

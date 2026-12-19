@@ -137,6 +137,15 @@ fn probe_with_models_picks_real_default_model_ids_and_normalizes_display_labels(
         &HashMap::new(),
         &CrewGlobalSettings::default(),
     );
+    assert_eq!(
+        empty_proposal.profile.execution_policy,
+        Some(orbyn_contracts::CrewExecutionPolicy::continuous()),
+        "a fresh probe proposal seeds continuous v1"
+    );
+    assert_eq!(
+        empty_proposal.profile.effective_execution_policy().mode,
+        orbyn_contracts::CrewExecutionMode::Continuous
+    );
     let builder = empty_proposal
         .profile
         .roster

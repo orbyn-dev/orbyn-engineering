@@ -475,13 +475,13 @@ function wireMatchesDefaults(
   expectedTurnLimit: number,
   expectedCleanup: WorktreeCleanup,
 ): boolean {
-  // Policy and wake ceiling are project-only (global defaults never set them). A saved policy
-  // or ceiling that carries an override must not be mistaken for a project following global
-  // defaults on reload; defaults (finite v1 + 20 wakes) and the legacy omission still match.
+  // Policy and wake ceiling are project-only (global defaults never set them). The new-profile
+  // default is continuous v1 + 20 wakes; that default (and the legacy omission) matches global
+  // defaults on reload, while an explicit finite policy, an unknown policy or an overridden
+  // ceiling is a project override.
   if (wire.execution_policy != null) {
     if (wire.execution_policy.version !== EXECUTION_POLICY_VERSION) return false;
-    if (wire.execution_policy.mode === "continuous") return false;
-    if (wire.execution_policy.mode !== "finite") return false;
+    if (wire.execution_policy.mode !== "continuous") return false;
   }
   if (wire.chief_wake_ceiling != null && wire.chief_wake_ceiling !== DEFAULT_CHIEF_WAKE_CEILING) return false;
   // Work mode is a per-project choice with no global counterpart; it never

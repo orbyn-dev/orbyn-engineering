@@ -241,10 +241,11 @@ mod tests {
 
     #[test]
     fn policy_read_preserves_unknown_and_marks_only_unsupported_fallback() {
+        // A new/unconfigured profile pins continuous: saved and effective agree, no fallback.
         let mut profile = ProjectCrewProfile::unconfigured("p-1");
         let read = profile.policy_read();
-        assert_eq!(read.saved_policy, Some(CrewExecutionPolicy::default()));
-        assert_eq!(read.effective_policy, CrewExecutionPolicy::default());
+        assert_eq!(read.saved_policy, Some(CrewExecutionPolicy::continuous()));
+        assert_eq!(read.effective_policy, CrewExecutionPolicy::continuous());
         assert!(!read.fallback);
         assert_eq!(read.turn_budget, 20);
         assert_eq!(read.chief_wake_ceiling, 20);
@@ -273,9 +274,11 @@ mod tests {
         assert_eq!(read.turn_budget, 40);
         assert_eq!(read.chief_wake_ceiling, 30);
 
+        // A legacy omission stays finite (saved absent, effective finite, not a fallback).
         profile.execution_policy = None;
         let read = profile.policy_read();
         assert!(read.saved_policy.is_none());
+        assert_eq!(read.effective_policy, CrewExecutionPolicy::default());
         assert!(!read.fallback);
     }
 
@@ -290,6 +293,7 @@ mod tests {
         };
         assert_eq!(worker_turns_used(Some(&launch)), Some(20));
         let mut profile = ProjectCrewProfile::unconfigured("p-1");
+        profile.execution_policy = Some(CrewExecutionPolicy::default());
         assert!(worker_policy(Some(&profile), Some(&launch)).is_some());
         profile.turn_budget = 30;
         assert!(
@@ -301,6 +305,11 @@ mod tests {
         assert!(
             worker_policy(Some(&profile), Some(&launch)).is_some(),
             "legacy effective finite matches the launch"
+        );
+        profile.execution_policy = Some(CrewExecutionPolicy::continuous());
+        assert!(
+            worker_policy(Some(&profile), Some(&launch)).is_none(),
+            "new-profile continuous default does not match a finite launch"
         );
         let mismatch = LaunchRead {
             execution_policy: CrewExecutionPolicy::default(),
