@@ -169,6 +169,8 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (143, sql!("crew_background/crew_dispatch_intents.sql")),
     (144, sql!("store_hardening_indexes.sql")),
+    (145, sql!("crew_dispatch_intents_cascade.sql")),
+    (146, sql!("private_security_reviews_cascade.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -265,14 +267,12 @@ ALTER TABLE task_runs ADD COLUMN queued_id TEXT;
 ALTER TABLE runs ADD COLUMN queued_message_id TEXT;
 CREATE INDEX runs_by_queued_message ON runs(queued_message_id);
 "#;
-
 // Removing a project keeps its threads archived: the project stays as a hidden tombstone
 // so the restrictive thread FK holds, and each thread keeps its project name.
 const PROJECT_REMOVAL_KEEPS_THREADS: &str = r#"
 ALTER TABLE projects ADD COLUMN removed_at TEXT;
 ALTER TABLE threads ADD COLUMN removed_project_name TEXT;
 "#;
-
 // The engine session and turn a run spoke in, so a rewind can ask the engine to
 // drop that turn and everything after it from the same session. Nullable: a run
 // written before this, or by an engine without turn ids, simply cannot.
