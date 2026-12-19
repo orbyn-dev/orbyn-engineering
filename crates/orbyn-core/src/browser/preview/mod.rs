@@ -271,6 +271,8 @@ fn check_size(width: u32, height: u32) -> Result<()> {
 pub struct OpenHow {
     pub private: bool,
     pub profile: Option<String>,
+    /// Base directory owned by a Crew role workspace; each tab gets an isolated subdirectory.
+    pub workspace_profile: Option<PathBuf>,
 }
 
 /// A page action an agent asked for, once its arguments are checked.

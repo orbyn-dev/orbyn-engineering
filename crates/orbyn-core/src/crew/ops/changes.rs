@@ -218,6 +218,10 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
     ),
     (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover/heartbeat",
+    ),
+    (
         "DELETE",
         "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
     ),

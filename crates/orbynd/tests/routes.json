@@ -548,6 +548,7 @@
     ["POST","/api/crew/projects/{id}/worker-provider/set","person"],
     ["POST","/api/crew/projects/{id}/workspaces/grants","person"],
     ["POST","/api/crew/projects/{id}/workspaces/{workspace_id}/takeover","person"],
+    ["POST","/api/crew/projects/{id}/workspaces/{workspace_id}/takeover/heartbeat","person"],
     ["POST","/api/crew/review/{task_id}/consent","person"],
     ["POST","/api/crew/review/{task_id}/remove-lane","person"],
     ["POST","/api/crew/settings/engine-tiers/save","person"],

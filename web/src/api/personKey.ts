@@ -116,6 +116,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/projects/{id}/workspaces/grants"],
   ["DELETE", "/api/crew/projects/{id}/workspaces/grants/{grant_id}"],
   ["POST", "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover"],
+  ["POST", "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover/heartbeat"],
   ["DELETE", "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover"],
   ["DELETE", "/api/crew/projects/{id}/workspaces/{workspace_id}"],
   ["PUT", "/api/crew/settings/default-roster/bots/{bot_id}/selection"],

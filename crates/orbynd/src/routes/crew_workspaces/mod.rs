@@ -32,6 +32,10 @@ pub fn writes() -> Router<AppState> {
             post(take_control).delete(release_control),
         )
         .route(
+            "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover/heartbeat",
+            post(heartbeat_control),
+        )
+        .route(
             "/api/crew/projects/{id}/workspaces/{workspace_id}",
             delete(teardown_workspace),
         )
@@ -91,6 +95,21 @@ async fn release_control(
         &project,
         &workspace_id,
         lease_id.as_deref(),
+    )?))
+}
+
+async fn heartbeat_control(
+    State(state): State<AppState>,
+    Path((project, workspace_id)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::ReleaseControlRequest>,
+) -> ApiResult<Json<wire::BrowserTakeoverStatus>> {
+    let lease_id = input
+        .lease_id
+        .ok_or_else(|| CoreError::Invalid("leaseId is required.".into()))?;
+    Ok(Json(state.core.crew_heartbeat_workspace_control(
+        &project,
+        &workspace_id,
+        &lease_id,
     )?))
 }
 

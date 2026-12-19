@@ -46,6 +46,7 @@ impl Core {
                     crate::browser::preview::OpenHow {
                         private: permit.is_some(),
                         profile: None,
+                        workspace_profile: None,
                     },
                 );
                 let opened = opened.await?;

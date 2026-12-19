@@ -129,9 +129,19 @@ impl Core {
             detail: Value::Null,
         })?;
         let id = new_id();
-        let profile = match &how.profile {
-            Some(name) => self.claim_profile(name)?,
-            None => self.config.data_dir.join("preview-profiles").join(&id),
+        let (profile, keep_profile) = match (&how.profile, &how.workspace_profile) {
+            (Some(name), _) => (self.claim_profile(name)?, true),
+            (None, Some(base)) => {
+                let directory = workspace_tab_profile(base, &id);
+                std::fs::create_dir_all(&directory).map_err(|error| {
+                    CoreError::Internal(format!("preview profile directory failed: {error}"))
+                })?;
+                (directory, false)
+            }
+            (None, None) => (
+                self.config.data_dir.join("preview-profiles").join(&id),
+                false,
+            ),
         };
         let zoom = self
             .preference("preview_zoom", None)?
@@ -212,7 +222,7 @@ impl Core {
             }),
             agent_paused_tx,
             profile,
-            keep_profile: how.profile.is_some(),
+            keep_profile,
             browser,
             options,
             bridge: Mutex::new(Bridge::default()),
@@ -231,5 +241,20 @@ impl Core {
         let view = tab.view();
         tokio::spawn(pump(tab));
         Ok(view)
+    }
+}
+
+pub(super) fn workspace_tab_profile(base: &Path, id: &str) -> PathBuf {
+    base.join(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn workspace_tabs_get_distinct_profiles() {
+        let base = Path::new("/tmp/crew-workspace/browser-profile");
+        let tab = |id| workspace_tab_profile(base, id);
+        assert_ne!(tab("a"), tab("b"));
     }
 }

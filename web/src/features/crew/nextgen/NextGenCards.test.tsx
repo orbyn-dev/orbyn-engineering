@@ -83,8 +83,8 @@ const sampleContinuity: CrewContinuityState = {
 const sampleWorkspaces: CrewWorkspacesState = {
   projectId: "p1",
   workspaces: [
-    { id: "ws-1", projectId: "p1", runId: "run-1", role: "frontend", worktreePath: "wt/invoice-export", memoryBudgetMb: 512, status: "active", createdAt: TS },
-    { id: "ws-2", projectId: "p1", runId: "run-1", role: "delivery", browserProfileId: "staging-pr-412", memoryBudgetMb: 256, status: "paused_for_takeover", createdAt: TS },
+    { id: "ws-1", projectId: "p1", runId: "run-1", role: "frontend", worktreePath: "wt/invoice-export", status: "active", createdAt: TS },
+    { id: "ws-2", projectId: "p1", runId: "run-1", role: "delivery", browserProfileId: "staging-pr-412", status: "paused_for_takeover", createdAt: TS },
   ],
   grants: [
     { id: "gr-1", projectId: "p1", role: "reviewer", appId: "wt/invoice-ro", scope: "read", expiresAt: "42m left", grantedBy: "person", createdAt: TS },
