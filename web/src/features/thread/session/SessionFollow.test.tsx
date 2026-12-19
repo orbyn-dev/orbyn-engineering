@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SessionPlan } from "../../../generated/SessionPlan";
 import { installMockFetch } from "../../../test-support";
 import { SessionFollowTitle, useSessionFollow } from "./SessionFollow";
-import { SessionButton, ThreadHeaderMenu } from "../header/ThreadHeaderMenu";
+import { ThreadHeaderMenu } from "../header/ThreadHeaderMenu";
 import * as operations from "../api";
 
 const path = "/api/threads/t-done/session-plan";
@@ -108,13 +108,12 @@ it("re-reads only the affected thread after another editor wins a save", async (
   expect(reads()).toHaveLength(2);
 });
 
-it.each(["toolbar", "menu", "follow"])("keeps a draft and its conflict choice across layout changes from the %s", async (entry) => {
+it.each(["menu", "follow"])("keeps a draft and its conflict choice across layout changes from the %s", async (entry) => {
   const user = userEvent.setup();
   mock.handle("POST", path, { expected_revision: 0, plan });
   const thread = mock.threads.find((item) => item.id === "t-done")!;
   const header = (narrow: boolean) => <>
     <SessionFollowTitle thread={thread} summary={plan.title} narrow={narrow} />
-    <SessionButton threadId={thread.id} showButton={!narrow} />
     <ThreadHeaderMenu thread={thread} sessionHint={narrow ? plan.title : null} />
   </>;
   const startsNarrow = entry === "menu";
@@ -124,7 +123,7 @@ it.each(["toolbar", "menu", "follow"])("keeps a draft and its conflict choice ac
     await user.click(screen.getByRole("button", { name: "Thread menu" }));
     await user.click(await screen.findByRole("menuitem", { name: "Session" }));
   } else {
-    await user.click(screen.getByRole("button", { name: entry === "follow" ? "Open Session · Invoice exports" : "Session" }));
+    await user.click(screen.getByRole("button", { name: "Open Session · Invoice exports" }));
   }
   await user.click(await screen.findByRole("button", { name: "Revise plan" }));
   const title = screen.getByLabelText("Title");

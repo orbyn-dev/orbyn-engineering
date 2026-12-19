@@ -355,7 +355,7 @@ export function Transcript({
     // Controls that open/close a panel or disclosure and reflow the thread; anything outside the
     // transcript column (sidebar, header, side panel) reflows it too. Clicks on ordinary transcript
     // content (a fold, a tool card, a link) are not layout intent and keep the old behaviour.
-    const LAYOUT_CONTROL = ".crew-disclosure, .crew-delrow, .crew-g11-reply-action, [data-crew-session-trigger], .crew-bpanel, [aria-label*='Close' i], [aria-label*='Open conversation' i]";
+    const LAYOUT_CONTROL = ".crew-disclosure, .crew-delrow, .crew-g11-reply-action, .crew-bpanel, [aria-label*='Close' i], [aria-label*='Open conversation' i]";
     const isLayoutTarget = (target: EventTarget | null): boolean => {
       if (!(target instanceof Element) || target === element) return false;
       if (target.closest(LAYOUT_CONTROL)) return true;

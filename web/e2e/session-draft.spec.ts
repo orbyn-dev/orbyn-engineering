@@ -5,7 +5,7 @@ test("eng2-plan-draft: a private file round trip leaves the saved revision uncha
   await page.setViewportSize({ width: 375, height: 780 });
   await page.goto("/__mock/scenario/invoice-plan?to=/%23/threads/t-done");
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Session", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   await page.getByRole("button", { name: "Revise plan", exact: true }).click();
   const editor = page.getByRole("dialog", { name: "Revise plan", exact: true });
   const writes: string[] = [];
