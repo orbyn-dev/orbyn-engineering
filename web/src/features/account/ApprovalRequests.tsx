@@ -8,19 +8,29 @@ import { accountApi } from "./api";
 import { onAccountChange } from "./changes";
 import { appLabel } from "./deviceCopy";
 import { Failure } from "./Card";
-import { useCountdown, type Wait } from "./useCountdown";
+import { useAccountTopic, useCountdown, useDocumentVisible, useVisibilityPoll, type Wait } from "./useCountdown";
 import { ConfirmItsYou } from "./ConfirmItsYou";
 import { NETWORK_TEXT, problemOf } from "./problem";
-import { useVisibilityPoll } from "./useCountdown";
 
 const POLL_MS = 5000;
+/** The window stream topic of the waiting list: the `GET /api/account/approvals` answer, pushed on each change. */
+export const ACCOUNT_APPROVAL_REQUESTS_TOPIC = "account-approvals";
 
-/** The new devices waiting for this one, read again every few seconds while the Devices page is open. */
+const isApprovalRequests = (value: unknown): value is AccountApprovalRequest[] =>
+  Array.isArray(value) && value.every((request) => typeof request === "object" && request !== null
+    && typeof (request as { id?: unknown }).id === "string"
+    && typeof (request as { device_name?: unknown }).device_name === "string");
+
+/** The new devices waiting for this one: read once, followed on the window stream, and asked every 5 s only while it is not live. */
 function useApprovals() {
   const read = useAsync("account-approvals", (signal) => accountApi.approvals(signal));
-  const { reload } = read;
+  const { reload, setData } = read;
+  const visible = useDocumentVisible();
   useEffect(() => onAccountChange(reload), [reload]);
-  useVisibilityPoll(true, POLL_MS, () => reload());
+  const live = useAccountTopic<unknown>(ACCOUNT_APPROVAL_REQUESTS_TOPIC, visible, (event) => {
+    if (isApprovalRequests(event)) setData(event);
+  });
+  useVisibilityPoll(!live, POLL_MS, () => reload());
   return read;
 }
 

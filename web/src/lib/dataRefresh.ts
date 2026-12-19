@@ -1,6 +1,6 @@
 import { clearChatHints } from "../api/endpoints/chatHints";
-import { useEffect, useRef } from "react";
-import { ALL_DATA, onDataChanged } from "../api/shell";
+import { useEffect, useRef, useState } from "react";
+import { ALL_DATA, onDataChanged, onShellStreamLive, shellStreamLive } from "../api/shell";
 
 /**
  * The service answers some reads from its last known value and sends `data_changed` when a
@@ -17,6 +17,16 @@ export const EVERYTHING = ALL_DATA;
  * read actually goes out, so a click on the window never re-asks for an answer that is still fresh.
  */
 export const AWAKE = "awake";
+
+/** True while the shell event stream is live: screens follow pushed changes and stop their fallback timers. */
+export function useShellLive(): boolean {
+  const [live, setLive] = useState(shellStreamLive);
+  useEffect(() => {
+    setLive(shellStreamLive());
+    return onShellStreamLive(setLive);
+  }, []);
+  return live;
+}
 
 interface Refresher {
   matches: (what: string) => boolean;

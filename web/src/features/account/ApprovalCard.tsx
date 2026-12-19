@@ -6,13 +6,17 @@ import { NativeButton } from "../../ui/native";
 import { accountApi } from "./api";
 import { Card } from "./Card";
 import { DigitBoxes } from "./DigitBoxes";
-import { useAfter } from "./useCountdown";
-import { useVisibilityPoll } from "./useCountdown";
+import { useAccountTopic, useAfter, useDocumentVisible, useVisibilityPoll } from "./useCountdown";
 
 const POLL_MS = 2000;
+/** The window stream topic of this computer's own sign-in request, pushed on each change. */
+export const ACCOUNT_APPROVAL_TOPIC = "account-approval";
 /** Failed looks in a row before the screen stops saying it is waiting. */
 const LOOK_FAILURES = 3;
 const triesText = (left: number) => `${left} ${left === 1 ? "try" : "tries"} left.`;
+
+const isApproval = (value: unknown): value is AccountApprovalView | null =>
+  value === null || (typeof value === "object" && typeof (value as { state?: unknown }).state === "string");
 
 /**
  * This computer's own request to sign in, while a trusted device decides: a wait that says the request expires after ten
@@ -37,8 +41,15 @@ export function ApprovalCard({ approval, onChanged, onBack }: { approval: Accoun
   }, [shown.state]);
   const changed = useRef(onChanged);
   changed.current = onChanged;
+  const visible = useDocumentVisible();
+  const live = useAccountTopic<unknown>(ACCOUNT_APPROVAL_TOPIC, open && visible, (event) => {
+    if (!isApproval(event)) return;
+    setFailures(0);
+    if (event === null) changed.current();
+    else setShown(event);
+  });
 
-  useVisibilityPoll(open, POLL_MS, (isActive) =>
+  useVisibilityPoll(open && !live, POLL_MS, (isActive) =>
     accountApi
       .pollApproval()
       .then((next) => {
