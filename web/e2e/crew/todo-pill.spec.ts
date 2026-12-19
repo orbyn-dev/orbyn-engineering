@@ -1,0 +1,81 @@
+import { expect, test } from "@playwright/test";
+
+async function expectCleanPill(page: import("@playwright/test").Page, summary: string) {
+  const pill = page.getByRole("region", { name: "To-dos" });
+  await expect(pill).toBeVisible();
+  const head = pill.getByRole("button", { name: "To-dos · " + summary });
+  await expect(head).toHaveAttribute("aria-expanded", "false");
+  await expect(pill).not.toContainText(/Policy|Projection|Save as workflow|Workflows/);
+  return { pill, head };
+}
+
+async function expectSymmetricAboveComposer(page: import("@playwright/test").Page) {
+  const pillBox = await page.getByRole("region", { name: "To-dos" }).boundingBox();
+  const composerBox = await page.locator(".composer-inner, .crew-direct-composer").first().boundingBox();
+  expect(pillBox).not.toBeNull();
+  expect(composerBox).not.toBeNull();
+  expect(pillBox!.y + pillBox!.height).toBeLessThanOrEqual(composerBox!.y + 2);
+  expect(Math.abs((pillBox!.x + pillBox!.width / 2) - (composerBox!.x + composerBox!.width / 2))).toBeLessThanOrEqual(2);
+  expect(pillBox!.x).toBeGreaterThanOrEqual(0);
+  expect(pillBox!.x + pillBox!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+}
+
+test("Solo live provider plan renders as one clean To-do pill above the composer", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/__mock/scenario/default?to=/%23/threads/t-approval");
+  const { pill, head } = await expectCleanPill(page, "1 done · 1 active · 2 pending");
+  await expectSymmetricAboveComposer(page);
+
+  await head.click();
+  await expect(head).toHaveAttribute("aria-expanded", "true");
+  const list = pill.getByRole("list", { name: "To-dos in source order" });
+  await expect(list.getByRole("listitem")).toHaveCount(4);
+  await expect(list.getByRole("listitem").nth(0)).toContainText("Find where driver exit is observed");
+  await expect(list.locator(".crew-todo-dot.done")).toHaveCount(1);
+  await expect(list.locator(".crew-todo-dot.ongoing")).toHaveCount(1);
+  await expect(list.locator(".crew-todo-dot.idle")).toHaveCount(2);
+  await expect(list.getByRole("listitem").nth(0)).toHaveAttribute("data-status", "done");
+  await expect(list.getByRole("listitem").nth(1)).toHaveAttribute("data-status", "ongoing");
+  await expect(list.getByRole("listitem").nth(2)).toHaveAttribute("data-status", "idle");
+});
+
+test("Chief attached SessionPlan uses the same pill with workflow actions outside it", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
+  const { pill, head } = await expectCleanPill(page, "3 done · 1 active · 6 pending");
+  const actions = page.locator(".crew-chief-plan-actions");
+  await expect(actions.getByRole("button", { name: "Workflows" })).toBeVisible();
+  await expect(actions.getByRole("button", { name: "Save as workflow" })).toBeVisible();
+  await expect(pill.getByRole("button", { name: "Workflows" })).toHaveCount(0);
+  await expectSymmetricAboveComposer(page);
+
+  await head.click();
+  const list = pill.getByRole("list", { name: "To-dos in source order" });
+  await expect(list.getByRole("listitem")).toHaveCount(10);
+  await expect(list.locator(".crew-todo-dot.done")).toHaveCount(3);
+  await expect(list.locator(".crew-todo-dot.ongoing")).toHaveCount(1);
+  await expect(list.locator(".crew-todo-dot.idle")).toHaveCount(6);
+});
+
+test("Narrow 390px To-do pill truncates single-line items without horizontal overflow", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
+  const { pill, head } = await expectCleanPill(page, "3 done · 1 active · 6 pending");
+  await expectSymmetricAboveComposer(page);
+  await head.click();
+  const list = pill.getByRole("list", { name: "To-dos in source order" });
+  const layout = await list.evaluate((element) => {
+    const first = element.querySelector(".crew-todo-content") as HTMLElement;
+    const style = getComputedStyle(element);
+    const item = getComputedStyle(first);
+    return {
+      maxHeight: style.maxHeight,
+      overflowY: style.overflowY,
+      textOverflow: item.textOverflow,
+      whiteSpace: item.whiteSpace,
+      sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  });
+  expect(layout).toEqual({ maxHeight: "180px", overflowY: "auto", textOverflow: "ellipsis", whiteSpace: "nowrap", sideways: 0 });
+  await expectSymmetricAboveComposer(page);
+});
