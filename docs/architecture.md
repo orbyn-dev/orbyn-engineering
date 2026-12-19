@@ -61,7 +61,22 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
    `POST /api/issues/trackers/{tracker}/connect` (`Person`) and removed through `.../disconnect`. It is never
    returned by any route (the GET trackers route reads it only to report whether one is saved): it is fetched for the
    reader that makes that tracker's own requests, leaves the keychain only as that tracker's authorization header to
-   the connection's own host, and is in no SQLite row, frame, log, audit row, answer or error.
+   the connection's own host, and is in no SQLite row, frame, log, audit row, answer or error. A fourth optional
+   keychain use is the **organization billing admin API key** (`orbyn-core` `agents::usage::billing::org`): stored
+   under its own service name (`app.orbyn.engineering.org-billing`, `.dev` in an unsigned build), scoped per
+   connection (`org-billing:<provider>:<connection_id>`, for `openai` or `anthropic`) as a JSON envelope bound to
+   `base_url` and `connection_id`, written through `PUT /api/usage/billing/org/{provider}` (`Person`, `local_only`),
+   removed through `DELETE /api/usage/billing/org/{provider}` (`Person`, `local_only`), checked for presence and
+   binding by `GET /api/usage/billing/org` (`list_overview`, never returning the key), and read by
+   `GET /api/usage/billing/org/{provider}/reconcile` (`Local`, `redact_errors`) only when its bound `base_url` and
+   `connection_id` match the stored metadata, to send as the provider authorization header to OpenAI's or Anthropic's
+   organization billing API (or an explicitly validated `https://` or loopback `http://` base URL). Ordinary chat
+   never reads or requires it, and it is never stored in SQLite or returned in any route, log, or error. If rotating
+   a connection cannot delete the prior `connection_id` entry immediately, that ID is persisted in `pending_delete`
+   metadata and retried on subsequent connect or disconnect calls (disconnect clears metadata only after both active
+   and pending entries are deleted). If a provider's stored metadata JSON is corrupted, `list_overview` reports
+   `"corrupt_metadata"` for that provider without blocking others, and `connect` or `disconnect` can overwrite or
+   clear the corrupt record (an old unreadable `connection_id` entry may remain in the keychain).
 2. The Codex driver reads `account/read` for status and may call `account/login/*` only for
    an explicit, person-initiated in-app sign-in under Option B. Codex also accepts an
    explicitly chosen OpenAI API key or supported custom provider in Connections; the API
