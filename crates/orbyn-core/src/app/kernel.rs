@@ -31,7 +31,6 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::source_control::scm::watch_kernel::register_kernel(builder)?;
         crate::source_control::scm::step_watch_kernel::register_kernel(builder)?;
         crate::plugins::voice::kernel::register_kernel(builder)?;
-        crate::agents::adapter::kernel_read::register_kernel(builder)?;
         crate::crew::needs_you_kernel::register_kernel(builder)?;
         crate::conversation::automations::kernel::register_kernel(builder)?;
         crate::tools::mcp::kernel::register_kernel(builder)?;

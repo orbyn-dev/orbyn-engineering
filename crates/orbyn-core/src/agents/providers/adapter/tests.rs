@@ -1,15 +1,14 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    AuthState, BillingMode, EngineCapabilities, EngineStatus, ReasoningControlKind, RuntimeSource,
+    AuthState, EngineCapabilities, EngineStatus, ReasoningControlKind, RuntimeSource,
 };
 use serde_json::json;
 
-use super::codex_claude::{ClaudeProviderAdapter, CodexProviderAdapter};
+use super::codex_claude::CodexProviderAdapter;
 use super::*;
 use crate::agents::engines::{EngineConfig, EngineManager};
 use crate::agents::providers::{capabilities, readiness};
-use crate::agents::usage::provider_usage::{self, Provider};
 
 fn mk(id: &str, tier: &str, instance_of: Option<&str>) -> EngineStatus {
     serde_json::from_value(json!({
@@ -54,11 +53,6 @@ fn codex_and_claude_parity_and_unknown_unverified() {
         assert_eq!(a, b);
     }
 
-    let c1 = json!({"last": {"inputTokens": 100, "cachedInputTokens": 20, "outputTokens": 40}});
-    let c2 = json!({"input_tokens": 50, "output_tokens": 25, "cost": {"total": 0.01}});
-    let norm = provider_usage::normalize;
-    assert_eq!(norm("codex", &c1, &leg), norm("codex", &c1, &reg));
-    assert_eq!(norm("claude", &c2, &leg), norm("claude", &c2, &reg));
     let ad = reg.resolve("codex").unwrap();
     assert!(!ad.supports_on_demand_variant_probe() && !ad.defer_unprobed_effort_preflight());
     assert!(!ad.uses_history_fallback_limits());
@@ -66,26 +60,7 @@ fn codex_and_claude_parity_and_unknown_unverified() {
 }
 
 #[test]
-fn usage_origin_and_force_legacy_rollback() {
-    use UsageOrigin::*;
-    let (cl, cx) = (ClaudeProviderAdapter, CodexProviderAdapter);
-    let parse = provider_usage::parse_usage;
-    let origin = usage_origin_from_parsed;
-    assert_eq!(origin(None, BillingMode::Unknown), Unavailable);
-    let raw = json!({"input_tokens": 10, "output_tokens": 5, "cost": {"total": 0.002}});
-    let rep = parse(Provider::Anthropic, &raw).unwrap();
-    assert_eq!(cl.usage_origin_for(&rep), Reported);
-    let j = json!({"inputTokens": 100, "outputTokens": 20});
-    let inc = parse(Provider::Codex, &json!({"last": j})).unwrap();
-    assert_eq!(cx.usage_origin_for(&inc), Estimated);
-    assert_eq!(origin(Some(&inc), BillingMode::Subscription), Unavailable);
-    let cum = parse(Provider::Codex, &json!({"total": j})).unwrap();
-    assert_eq!(cx.usage_origin_for(&cum), Derived);
-    let mut empty = parse(Provider::Codex, &json!({"used": 500})).unwrap();
-    assert_eq!(cx.usage_origin_for(&empty), Unavailable);
-    empty.operation = "billable";
-    assert_eq!(cx.usage_origin_for(&empty), Unavailable);
-
+fn force_legacy_rollback() {
     let dir = crate::testing::TempDir::new();
     let store = Arc::new(crate::store::Store::open(&dir.path().join("s.sqlite3"), "test").unwrap());
     let terms = Arc::new(crate::host::terminal::TerminalManager::default());

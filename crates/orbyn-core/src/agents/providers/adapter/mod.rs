@@ -2,19 +2,16 @@
 
 pub mod builtins;
 pub mod codex_claude;
-pub(crate) mod kernel_read;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use orbyn_contracts::{
-    BillingMode, EngineControlMatrixEntry, EngineModels, EngineStatus, ProviderReadiness,
-    RuntimeSource,
+    EngineControlMatrixEntry, EngineModels, EngineStatus, ProviderReadiness, RuntimeSource,
 };
 
 use crate::agents::providers::readiness;
-use crate::agents::usage::provider_usage::{ParsedUsage, Provider, parse_usage};
 use crate::error::{CoreError, Result};
 
 pub type ProviderControlDeclaration = EngineControlMatrixEntry;
@@ -37,33 +34,6 @@ impl KernelProviderSelector {
     }
 }
 
-/// Provenance of a parsed usage reading. Absent/unknown values remain `Unavailable`
-/// (never coerced to `0`), and subscription plans never synthesize API prices.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UsageOrigin {
-    Reported,
-    Derived,
-    Estimated,
-    Unavailable,
-}
-
-pub fn usage_origin_from_parsed(parsed: Option<&ParsedUsage>, billing: BillingMode) -> UsageOrigin {
-    let Some(p) = parsed.filter(|p| p.operation != "context") else {
-        return UsageOrigin::Unavailable;
-    };
-    if p.reported_cost.is_some_and(|c| c.is_finite() && c >= 0.0) {
-        return UsageOrigin::Reported;
-    }
-    if p.tokens.is_empty() || billing == BillingMode::Subscription {
-        return UsageOrigin::Unavailable;
-    }
-    if p.semantics == "cumulative" || p.tokens.total_only.is_some() {
-        UsageOrigin::Derived
-    } else {
-        UsageOrigin::Estimated
-    }
-}
-
 pub trait ProviderAdapter: Send + Sync {
     fn id(&self) -> &'static str;
     fn family(&self) -> &'static str;
@@ -75,8 +45,6 @@ pub trait ProviderAdapter: Send + Sync {
         false
     }
     fn readiness_runtime_source(&self, status: &EngineStatus) -> RuntimeSource;
-    fn usage_vocabulary(&self) -> Provider;
-    fn usage_origin_for(&self, parsed: &ParsedUsage) -> UsageOrigin;
     fn uses_history_fallback_limits(&self) -> bool {
         false
     }
@@ -185,19 +153,6 @@ pub fn provider_readiness_with_registry(
         r.actions = readiness::actions_for(src, r.first_failing_step, status);
     }
     r
-}
-
-pub fn provider_for_harness(harness: &str, registry: &ProviderAdapterRegistry) -> Provider {
-    registry
-        .resolve(harness)
-        .map_or_else(|| Provider::from_harness(harness), |a| a.usage_vocabulary())
-}
-pub fn normalize_usage(
-    harness: &str,
-    raw: &serde_json::Value,
-    registry: &ProviderAdapterRegistry,
-) -> Option<ParsedUsage> {
-    parse_usage(provider_for_harness(harness, registry), raw)
 }
 
 #[cfg(test)]

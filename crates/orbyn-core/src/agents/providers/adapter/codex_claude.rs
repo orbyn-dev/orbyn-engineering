@@ -2,18 +2,14 @@
 
 use std::sync::Arc;
 
-use orbyn_contracts::{BillingMode, EngineStatus, RuntimeSource};
+use orbyn_contracts::{EngineStatus, RuntimeSource};
 
-use super::{
-    ProviderAdapter, ProviderAdapterBuilder, ProviderControlDeclaration, UsageOrigin,
-    usage_origin_from_parsed,
-};
+use super::{ProviderAdapter, ProviderAdapterBuilder, ProviderControlDeclaration};
 use crate::agents::providers::capabilities;
-use crate::agents::usage::provider_usage::{ParsedUsage, Provider};
 use crate::error::Result;
 
 macro_rules! native_adapter {
-    ($name:ident, $id:literal, $family:literal, $vocab:expr) => {
+    ($name:ident, $id:literal, $family:literal) => {
         pub struct $name;
         impl ProviderAdapter for $name {
             fn id(&self) -> &'static str {
@@ -32,28 +28,12 @@ macro_rules! native_adapter {
             fn readiness_runtime_source(&self, _status: &EngineStatus) -> RuntimeSource {
                 RuntimeSource::External
             }
-            fn usage_vocabulary(&self) -> Provider {
-                $vocab
-            }
-            fn usage_origin_for(&self, parsed: &ParsedUsage) -> UsageOrigin {
-                usage_origin_from_parsed(Some(parsed), BillingMode::Unknown)
-            }
         }
     };
 }
 
-native_adapter!(
-    CodexProviderAdapter,
-    "orbyn.provider.codex",
-    "codex",
-    Provider::Codex
-);
-native_adapter!(
-    ClaudeProviderAdapter,
-    "orbyn.provider.claude",
-    "claude",
-    Provider::Anthropic
-);
+native_adapter!(CodexProviderAdapter, "orbyn.provider.codex", "codex");
+native_adapter!(ClaudeProviderAdapter, "orbyn.provider.claude", "claude");
 
 pub fn register(builder: &mut ProviderAdapterBuilder) -> Result<()> {
     builder.register(Arc::new(CodexProviderAdapter))?;

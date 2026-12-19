@@ -20,7 +20,6 @@ pub mod usage;
 mod usage_multi_pc_tests;
 
 pub use history::{claude_history, history_import, native_sessions, titles};
-pub(crate) use providers::adapter;
 pub use providers::adapter::KernelProviderSelector;
 pub(crate) use providers::defaults;
 pub(crate) use providers::instance_store::{refuse_confined_server_url, run_server_url};
