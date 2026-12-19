@@ -161,8 +161,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (140, sql!("crew_planning/crew_workflows.sql")),
     (141, sql!("core/plugins_and_computer_grants.sql")),
     // 142 E2 all-channel stall asks; 143 dispatch intents (C renumbered); 144–147 store
-    // hardening/cascade/index migrations; 148 channel crew runs; 149 claude path cleanup; 150 provenance;
-    // 151 optional Reality gates; 152 bounded repair proposals.
+    // hardening/cascade/index migrations; 148 channel crew runs; 149 claude path cleanup; 150 provenance.
     (
         142,
         sql!("crew_planning/checkpoints/crew_checkpoint_requests_all_channel.sql"),
