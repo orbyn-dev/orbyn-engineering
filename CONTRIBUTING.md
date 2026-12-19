@@ -179,8 +179,7 @@ regenerates the committed wire types), the script checks, `npm run check` in `we
 when `web/node_modules` exists (it prints a SKIPPED line otherwise), and `cd engine-host && npm test`
 when `engine-host/node_modules` exists (it prints a SKIPPED line otherwise). It also runs the five
 `scripts/` unit tests (`test_ci_timing.py` and `test_main_red.py`, plus
-`host-plan`, `node-host-check` and `smoke-app-install` under `node --test`) since
-`ci.yml` only runs on manual `workflow_dispatch`. It runs no other build or test.
+`host-plan`, `node-host-check` and `smoke-app-install` under `node --test`). It runs no other build or test.
 It is opt-in: run `sh scripts/install-hooks.sh` once per clone (undo with
 `git config --unset core.hooksPath`), and skip it once with `git push --no-verify`. Test it
 with `sh scripts/test_pre_push_hook.sh`.
@@ -257,31 +256,41 @@ change the Tauri shell, run `cargo test` in `desktop/src-tauri` too, after stagi
 [desktop/src-gpui/README.md](desktop/src-gpui/README.md#verification).
 
 On pull requests the automatic workflows include
+[CI](.github/workflows/ci.yml) (light/affected scope, or full multi-OS suite with the
+`full-ci` label or when a changed path is outside the light allowlist),
 [UI screenshots](.github/workflows/pr-ui-evidence.yml),
 [Title](.github/workflows/pr-title.yml),
 [Commit trailers](.github/workflows/pr-commit-trailers.yml),
 [PR AI usage](.github/workflows/pr-ai-usage.yml),
-[Arch guardrails](.github/workflows/arch-guardrails.yml),
-[Real-spec smoke](.github/workflows/real-smoke.yml) (informational), and
-[Contributor licence agreement](.github/workflows/cla.yml).
+[Arch guardrails](.github/workflows/arch-guardrails.yml), and
+[Contributor licence agreement](.github/workflows/cla.yml). On pushes to `main`, `ci.yml`
+runs the full multi-OS suite while [Main red](.github/workflows/main-red.yml) tracks failures.
 
 `real-smoke.yml` skips test-only paths (`!**/*_tests.rs`, `!**/tests/**`, `!**/*.test.ts`,
 `!**/*.test.tsx`), links with `lld`, uses a dedicated `real-smoke` `rust-cache` warmed on
-`main`, and caches Playwright's Chromium headless shell. Eight
-optional workflows remain disabled on GitHub: `ui-preview.yml`, `labeler.yml`,
-`account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`, `main-red.yml`, `opengrep.yml`, and
-`ui-preview-cleanup.yml`. If a merge turns main red, the person who merged it fixes or
-reverts it in the same working session. Never weaken a check or merge red.
+`main`, and caches Playwright's Chromium headless shell. Nine optional workflows remain
+disabled on GitHub: `ui-preview.yml`, `ui-preview-cleanup.yml`, `labeler.yml`,
+`account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`, `opengrep.yml`, `real-smoke.yml`,
+and `soak.yml`. If a merge turns main red, the person who merged it fixes or reverts it in
+the same working session. Never weaken a check or merge red.
 
 ### Manual CI
 
-[CI](.github/workflows/ci.yml) runs only on manual dispatch. Check for an
-existing run with the same head, base and scope first. Use the Actions UI or
-`gh workflow run ci.yml --ref <branch>` for the default full run. Keep that
-default for high-risk changes or uncertain impact.
+[CI](.github/workflows/ci.yml) runs automatically on pull requests (light/affected scope
+via `scripts/ci/ci_scope.py`, or the full suite with the `full-ci` label or when a changed
+path is outside the light allowlist) and on pushes to `main` (the full multi-OS suite), and
+also supports manual dispatch. On a light pull
+request, `ci_scope.py` selects `Rust (linux)` for Rust/`scripts/` changes, `Desktop lint (macos-15)`
+for `desktop/src-tauri/`, `Web` for `web/`, `Engine host` for `engine-host/`, and `E2E`
+for `web/e2e/` (excluding `perf-baseline`) or CSS/web E2E surfaces, while skipping multi-OS
+desktop bundle builds.
+
+For manual runs, check for an existing run with the same head, base and scope first. Use
+the Actions UI or `gh workflow run ci.yml --ref <branch>` for the default full run. Keep
+that default for high-risk changes or uncertain impact.
 
 For bounded, low-risk work, use `gh workflow run ci.yml --ref <branch> -f mode=affected`.
-On a non-main branch, CI compares the checked-out head with its merge base
+On a non-main branch, manual `mode=affected` compares the checked-out head with its merge base
 against `origin/main`. It combines the checks for all changed files with
 Git mode `100644` (ordinary non-executable files).
 
@@ -307,8 +316,9 @@ result. A green run covers only the checks that ran.
 The full multi-OS suite runs `Cheap checks`,
 `Rust (linux)`, `Rust (macos-15)`, `Rust (windows-2022)`, `Web`, `Engine host`, `E2E`,
 `Unsigned desktop build (macos-15)`, `Unsigned desktop build (windows-2022)`, and the
-packaged smoke app, using the `release` Cargo profile (`ORBYN_CARGO_PROFILE` empty or
-`release`). `scripts/check_ci_required_names.py` keeps each aggregate check name owned by
+packaged smoke app; `pull_request` full runs use the `ci-release` Cargo profile, while
+`push` to `main` and `workflow_dispatch` use `release` (`ORBYN_CARGO_PROFILE`).
+`scripts/check_ci_required_names.py` keeps each aggregate check name owned by
 one non-matrix job with `if: always()`.
 The Windows desktop build caches the NSIS download (`%LOCALAPPDATA%\tauri`), keyed on the Tauri CLI version.
 
@@ -347,12 +357,14 @@ Optional Rust tools (none required; every command above works without them):
 `main` accepts changes only through pull requests, for everyone, maintainers
 included. Force pushes and deleting the branch are blocked.
 
-- The UI screenshots check skips nonvisual work. On pull requests, `pr-title.yml`,
-  `pr-commit-trailers.yml`, `pr-ai-usage.yml`, `arch-guardrails.yml`,
-  `real-smoke.yml` (informational), and `cla.yml` run automatically. `ci.yml` runs on
-  manual `workflow_dispatch` only, while the eight optional workflows (`ui-preview.yml`,
-  `labeler.yml`, `account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`, `main-red.yml`,
-  `opengrep.yml`, `ui-preview-cleanup.yml`) remain disabled on GitHub.
+- The UI screenshots check skips nonvisual work. On pull requests, `ci.yml` (light/affected
+  scope, or full with the `full-ci` label or paths outside the light allowlist),
+  `pr-ui-evidence.yml`, `pr-title.yml`, `pr-commit-trailers.yml`, `pr-ai-usage.yml`,
+  `arch-guardrails.yml`, and `cla.yml` run automatically. On pushes to `main`, `ci.yml`
+  runs the full suite while `main-red.yml` tracks failures. Nine optional workflows
+  (`ui-preview.yml`, `ui-preview-cleanup.yml`, `labeler.yml`, `account-e2e.yml`,
+  `ci-retry.yml`, `ci-timing.yml`, `opengrep.yml`, `real-smoke.yml`, `soak.yml`) remain
+  disabled on GitHub.
 - One approval from a code owner is required, and a new push dismisses it. Open
   review conversations must be resolved.
 - Only merge commits are allowed.

@@ -30,7 +30,7 @@ function tempDir() {
 }
 
 /** A minimal valid stage, its manifest built from the active pin. */
-function makeStage({ dir = tempDir(), platform = process.platform, arch = process.arch, nodeVersion = process.version.replace(/^v/, ""), manifest = {}, files = {} } = {}) {
+function makeStage({ dir = tempDir(), platform = process.platform, arch = process.arch, nodeVersion = active.toolchain.node.build, manifest = {}, files = {} } = {}) {
   mkdirSync(join(dir, "app", "lib"), { recursive: true });
   mkdirSync(join(dir, "node", "bin"), { recursive: true });
   const consumerLock = active.consumerLocks?.[`${platform}-${arch}`];
@@ -229,7 +229,10 @@ test("a stage built from another pin or platform is refused", () => {
 });
 
 test("a stage whose consumer lock differs from the pin is refused", () => {
-  const { dir, manifest } = makeStage();
+  // Consumer locks are pinned for the platforms Orbyn ships; exercise one of them on every runner.
+  const platform = "darwin";
+  const arch = "arm64";
+  const { dir, manifest } = makeStage({ platform, arch });
   try {
     const sourcePath = join(dir, "SOURCE_MANIFEST.json");
     const packagesPath = join(dir, "runtime-packages.json");
@@ -237,14 +240,14 @@ test("a stage whose consumer lock differs from the pin is refused", () => {
     const packages = readFileSync(packagesPath, "utf8");
     writeFileSync(sourcePath, JSON.stringify({ ...JSON.parse(source), build: { consumerLockfileSha256: "0".repeat(64) } }, null, 2) + "\n");
     writeRuntimeManifest(dir, manifest);
-    assert.throws(() => verifyRuntimeDir(dir, { pin: active }), /SOURCE_MANIFEST\.json consumerLockfileSha256 .* not the pinned consumer lock/);
+    assert.throws(() => verifyRuntimeDir(dir, { pin: active, platform, arch }), /SOURCE_MANIFEST\.json consumerLockfileSha256 .* not the pinned consumer lock/);
     writeFileSync(sourcePath, source);
     writeFileSync(packagesPath, JSON.stringify({ ...JSON.parse(packages), closure: { consumerLockfileSha256: "0".repeat(64) } }, null, 2) + "\n");
     writeRuntimeManifest(dir, manifest);
-    assert.throws(() => verifyRuntimeDir(dir, { pin: active }), /runtime-packages\.json consumerLockfileSha256 .* not the pinned consumer lock/);
+    assert.throws(() => verifyRuntimeDir(dir, { pin: active, platform, arch }), /runtime-packages\.json consumerLockfileSha256 .* not the pinned consumer lock/);
     writeFileSync(packagesPath, packages);
     writeRuntimeManifest(dir, manifest);
-    assert.ok(verifyRuntimeDir(dir, { pin: active }));
+    assert.ok(verifyRuntimeDir(dir, { pin: active, platform, arch }));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
