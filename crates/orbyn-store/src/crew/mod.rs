@@ -185,6 +185,8 @@ mod crew_checkpoint_requests;
 mod crew_counterexample_comparisons;
 #[path = "planning/crew_counterexample_reality.rs"]
 mod crew_counterexample_reality;
+#[path = "planning/crew_counterexample_retention.rs"]
+mod crew_counterexample_retention;
 #[path = "planning/crew_counterexamples.rs"]
 mod crew_counterexamples;
 pub use crew_counterexample_comparisons::{ComparisonRuleWrite, counterexample_comparison_digest};
