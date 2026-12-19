@@ -183,6 +183,8 @@ mod crew_added_lanes;
 mod crew_checkpoint_requests;
 #[path = "planning/crew_counterexample_comparisons.rs"]
 mod crew_counterexample_comparisons;
+#[path = "planning/crew_counterexample_findings.rs"]
+mod crew_counterexample_findings;
 #[path = "planning/crew_counterexample_reality.rs"]
 mod crew_counterexample_reality;
 #[path = "planning/crew_counterexample_retention.rs"]

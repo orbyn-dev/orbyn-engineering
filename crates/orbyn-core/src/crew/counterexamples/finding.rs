@@ -246,14 +246,9 @@ impl Core {
             ));
         }
         let note = safe_note(body.note.as_deref(), "the assignment note")?;
-        let mut waiting_task: Option<String> = None;
         let assigned = self
             .store
             .counterexample_transition_finding(project, id, "assign", |finding| {
-                waiting_task = finding
-                    .assignment
-                    .as_ref()
-                    .and_then(|assignment| assignment.task_id.clone());
                 let allowed = matches!(
                     finding.state,
                     FindingState::Open | FindingState::Escalated
@@ -278,7 +273,6 @@ impl Core {
                 finding.state = FindingState::Assigned;
                 Ok(())
             })?;
-        self.stop_waiting_repair_task(waiting_task.as_deref());
         Ok(assigned)
     }
 
@@ -424,29 +418,6 @@ impl Core {
         }
     }
 
-    /// Stops a linked repair task that was waiting for the person once the finding is re-assigned
-    /// or dismissed, so the needs-you inbox does not keep a non-dismissible row for a superseded
-    /// repair. Other task states are left alone.
-    fn stop_waiting_repair_task(&self, task_id: Option<&str>) {
-        let Some(task_id) = task_id else {
-            return;
-        };
-        let Ok(Some(task)) = self.store.crew_task(task_id) else {
-            return;
-        };
-        if task.state != "needs_person" {
-            return;
-        }
-        // `crew_tasks.stop_reason` is a closed set; a person replacing or dismissing the repair
-        // stops it as a lead stop. The finding/card keeps the fuller explanation.
-        if let Err(error) = self
-            .store
-            .move_crew_task(task_id, "stopped", Some("lead_stopped"))
-        {
-            tracing::warn!(%error, task = task_id, "could not stop an escalated Counterexample repair task");
-        }
-    }
-
     /// Dismisses a finding without creating any policy. The digest guards a stale action.
     pub fn crew_counterexample_dismiss_finding(
         &self,
@@ -456,14 +427,9 @@ impl Core {
     ) -> Result<CounterexampleFinding> {
         self.counterexample_access(project)?;
         let reason = safe_note(body.reason.as_deref(), "the dismissal reason")?;
-        let mut waiting_task: Option<String> = None;
         let dismissed =
             self.store
                 .counterexample_transition_finding(project, id, "dismiss", |finding| {
-                    waiting_task = finding
-                        .assignment
-                        .as_ref()
-                        .and_then(|assignment| assignment.task_id.clone());
                     if finding.digest != body.digest {
                         return Err(CoreError::Stale(
                             "The finding changed. Reopen it before dismissing.".into(),
@@ -486,7 +452,6 @@ impl Core {
                     finding.state = FindingState::Dismissed;
                     Ok(())
                 })?;
-        self.stop_waiting_repair_task(waiting_task.as_deref());
         Ok(dismissed)
     }
 }

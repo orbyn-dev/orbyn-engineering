@@ -5352,7 +5352,8 @@ policy) and `crew_counterexample_dispatch` to route the Person-assigned repair o
 verify, dismiss and accept stay Person routes; the dispatch tool never assigns or decides. A second
 failed verification escalates the finding, moves a linked Crew repair task to `needs_person` so
 the needs-you inbox lists it, and otherwise wakes the finding's Chief thread; nothing is
-re-dispatched automatically. The independent verifier bot and an inbox row for channel-delegated
+re-dispatched automatically. A linked repair-task stop commits in the same transaction as the
+finding transition. The independent verifier bot and an inbox row for channel-delegated
 repair tasks are not wired yet.
 
 Successful MCP `skill_load` calls record a `verified_mcp` entry with the delivered bytes' SHA-256 for a full response, or `partial_mcp` when the response was capped (migration 136 widened the state check by a safe table rebuild preserving old rows), in `crew_run_skill_ledger`, surfaced in the guidance inventory (`dna.rs`) and `Core::run_skill_reads` instead of hardcoding `"unknown"`. A partial read never shows a full verified-read badge; the run's `skill.loaded` event carries the delivered/original digests, bytes and truncation flag. See **Context injection evidence** above for worker context.

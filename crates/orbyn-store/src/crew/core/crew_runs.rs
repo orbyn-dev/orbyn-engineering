@@ -119,6 +119,22 @@ pub(super) fn step(
     step_with_detail(tx, task, to, stop_reason, None, evidence)
 }
 
+/// Stops a linked repair task that was waiting for the person once its Counterexample finding is
+/// re-assigned or dismissed, in the same transaction as the finding transition. Other task states
+/// are left alone; a missing task link is harmless.
+pub(super) fn stop_needs_person_task(tx: &Transaction<'_>, task_id: &str) -> Result<()> {
+    let Ok(task) = find_task(tx, task_id) else {
+        return Ok(());
+    };
+    if task.state != "needs_person" {
+        return Ok(());
+    }
+    // `crew_tasks.stop_reason` is a closed set; replacing or dismissing the repair stops it as
+    // a lead stop. The finding card keeps the fuller explanation.
+    step(tx, &task, "stopped", Some("lead_stopped"), &[])?;
+    Ok(())
+}
+
 /// [`step`], with the typed stop detail a stop writes in the same UPDATE as its state and reason, so
 /// the two cannot diverge. Any other move passes `None` and clears it.
 pub(super) fn step_with_detail(
