@@ -249,7 +249,8 @@ async fn mcp_auth_start(
     Path((id, server)): Path<(String, String)>,
 ) -> ApiResult<impl IntoResponse> {
     let _ = state.core.engines.claude_instance_config(&id)?;
-    let result = mcp_oauth::mcp_authenticate(state.core.engines.host(), &id, &server).await?;
+    let driver = state.core.engines.driver(&id)?;
+    let result = mcp_oauth::mcp_authenticate(driver.as_ref(), &server).await?;
     Ok(Json(result))
 }
 
@@ -259,13 +260,9 @@ async fn mcp_auth_callback(
     ApiJson(body): ApiJson<McpCallbackRequest>,
 ) -> ApiResult<impl IntoResponse> {
     let _ = state.core.engines.claude_instance_config(&id)?;
-    let result = mcp_oauth::mcp_oauth_callback_url(
-        state.core.engines.host(),
-        &id,
-        &server,
-        &body.callback_url,
-    )
-    .await?;
+    let driver = state.core.engines.driver(&id)?;
+    let result =
+        mcp_oauth::mcp_oauth_callback_url(driver.as_ref(), &server, &body.callback_url).await?;
     Ok(Json(result))
 }
 
@@ -274,6 +271,7 @@ async fn mcp_reconnect(
     Path((id, server)): Path<(String, String)>,
 ) -> ApiResult<impl IntoResponse> {
     let _ = state.core.engines.claude_instance_config(&id)?;
-    mcp_oauth::mcp_reconnect(state.core.engines.host(), &id, &server).await?;
+    let driver = state.core.engines.driver(&id)?;
+    mcp_oauth::mcp_reconnect(driver.as_ref(), &server).await?;
     Ok(Json(json!({ "ok": true })))
 }

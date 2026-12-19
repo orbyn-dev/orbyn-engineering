@@ -3,6 +3,7 @@
 use super::*;
 
 use crate::agents::driver::EngineDriver;
+use crate::agents::driver::claude::account::mcp_oauth;
 use orbyn_contracts::ProviderInstance;
 
 #[cfg(unix)]
@@ -309,4 +310,89 @@ printf '%s' '{{"session_id":"22222222-3333-4444-8555-666666666666","is_error":fa
         args[0]
     );
     assert!(!args[0].contains("--resume-session-at"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cli_mcp_oauth_and_reconnect_stay_on_one_control_session_until_callback() {
+    let dir = crate::testing::TempDir::new();
+    let log = dir.path().join("requests.log");
+    let pids = dir.path().join("pids.log");
+    let script = dir.path().join("fake-claude");
+    write_script(
+        &script,
+        &format!(
+            r#"#!/bin/sh
+printf '%s\n' "$$" >> '{pids}'
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> '{log}'
+  rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *'"subtype":"initialize"'*) printf '{{"type":"control_response","response":{{"subtype":"success","request_id":"%s","response":{{"commands":[]}}}}}}\n' "$rid" ;;
+    *'"subtype":"mcp_authenticate"'*) printf '{{"type":"control_response","response":{{"subtype":"success","request_id":"%s","response":{{"requiresUserAction":true,"authUrl":"https://auth.example.test/start"}}}}}}\n' "$rid" ;;
+    *'"subtype":"mcp_oauth_callback_url"'*) printf '{{"type":"control_response","response":{{"subtype":"success","request_id":"%s","response":{{"connected":true}}}}}}\n' "$rid" ;;
+    *'"subtype":"mcp_reconnect"'*) printf '{{"type":"control_response","response":{{"subtype":"success","request_id":"%s","response":{{"reconnected":true}}}}}}\n' "$rid" ;;
+  esac
+done
+"#,
+            log = log.display(),
+            pids = pids.display()
+        ),
+    );
+    let driver = ClaudeDriver::new(
+        script.to_string_lossy().into_owned(),
+        Duration::from_secs(1),
+    );
+    let start = mcp_oauth::mcp_authenticate(&driver, "demo").await.unwrap();
+    assert!(start.requires_user_action);
+    assert_eq!(
+        start.auth_url.as_deref(),
+        Some("https://auth.example.test/start")
+    );
+    let callback =
+        mcp_oauth::mcp_oauth_callback_url(&driver, "demo", "https://localhost:8080/cb?code=abc")
+            .await
+            .unwrap();
+    assert!(callback.connected);
+    mcp_oauth::mcp_reconnect(&driver, "demo").await.unwrap();
+
+    let frames = log_frames(&log);
+    let subtypes: Vec<&str> = frames
+        .iter()
+        .filter_map(|frame| frame.pointer("/request/subtype").and_then(Value::as_str))
+        .collect();
+    assert_eq!(
+        subtypes,
+        [
+            "initialize",
+            "mcp_authenticate",
+            "mcp_oauth_callback_url",
+            "mcp_reconnect",
+            "initialize",
+            "mcp_reconnect",
+        ]
+    );
+    let authenticate = frames
+        .iter()
+        .find(|frame| {
+            frame.pointer("/request/subtype").and_then(Value::as_str) == Some("mcp_authenticate")
+        })
+        .unwrap();
+    assert_eq!(authenticate["request"]["serverName"], "demo");
+    let callback_frame = frames
+        .iter()
+        .find(|frame| {
+            frame.pointer("/request/subtype").and_then(Value::as_str)
+                == Some("mcp_oauth_callback_url")
+        })
+        .unwrap();
+    assert_eq!(
+        callback_frame["request"]["callbackUrl"],
+        "https://localhost:8080/cb?code=abc"
+    );
+    let process_count = std::fs::read_to_string(&pids).unwrap().lines().count();
+    assert_eq!(
+        process_count, 2,
+        "authenticate and callback share one CLI process; reconnect alone uses a fresh one"
+    );
 }

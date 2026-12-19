@@ -403,6 +403,18 @@ impl EngineDriver for HostDriver {
         self.inner.mcp_app_tool_info(cwd, server, tool).await
     }
 
+    async fn mcp_oauth_start(&self, server: &str) -> Result<Value> {
+        self.claude_oauth_start(server).await
+    }
+
+    async fn mcp_oauth_callback(&self, server: &str, callback_url: &str) -> Result<Value> {
+        self.claude_oauth_callback(server, callback_url).await
+    }
+
+    async fn mcp_oauth_reconnect(&self, server: &str) -> Result<Value> {
+        self.claude_oauth_reconnect(server).await
+    }
+
     async fn feedback(
         &self,
         request: &orbyn_contracts::EngineFeedbackRequest,
