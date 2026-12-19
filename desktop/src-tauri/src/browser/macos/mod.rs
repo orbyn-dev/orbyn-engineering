@@ -75,48 +75,23 @@
 //! incognito web view and `evaluateJavaScript` on the hidden window are unverified. The rules that
 //! are not native calls are covered by the tests below and by `mod.rs`.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
-use block2::{Block, RcBlock};
-use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
-use objc2_app_kit::{
-    NSBitmapImageFileType, NSBitmapImageRep, NSBitmapImageRepPropertyKey, NSImage, NSWindow,
-};
-use objc2_foundation::{
-    MainThreadMarker, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSInteger, NSNumber,
-    NSObjectProtocol, NSString, NSURL, NSURLRequest, NSURLResponse,
-};
-use objc2_web_kit::{
-    WKContentRuleList, WKContentRuleListStore, WKDownload, WKNavigation, WKNavigationAction,
-    WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-    WKNavigationResponsePolicy, WKSnapshotConfiguration, WKUserScript, WKUserScriptInjectionTime,
-    WKWebView,
-};
-use tauri::{AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use objc2_foundation::NSInteger;
 
-use super::page_js::{
-    INSTALL, MEASURE, READ_CONSOLE, parse_console, parse_measures, parse_probe, wrap_probe,
-};
 use super::policy::{
-    LEFT, MOVED, NO_STATUS, START, checked_capture, http_status, lock_unpoisoned, loopback_text,
-    redirect_allowed, stopped,
+    LEFT, MOVED, NO_STATUS, START, http_status, loopback_text, redirect_allowed, stopped,
 };
-use super::{Captured, MAX_PNG_BYTES, Request, TIMEOUT, time_left, window_label};
+
 mod capture;
 mod delegate;
 mod read;
 mod snapshot;
 mod state;
-pub(super) use capture::capture;
-use delegate::{forget, load, view};
-use snapshot::snapshot;
-use state::{CheckWindow, NEXT_JOB, TEARDOWNS};
+
+pub(super) use self::capture::capture;
 
 /// The longest probe result accepted back from the page, in bytes: the limit the probe text has.
 const MAX_PROBE_RESULT: usize = super::page_js::MAX_PROBE_TEXT_BYTES;
@@ -412,5 +387,5 @@ fn snapshot_width(viewport_width: u32, scale: f64) -> f64 {
 }
 
 #[cfg(test)]
-#[path = "macos_tests.rs"]
+#[path = "../macos_tests.rs"]
 mod tests;
