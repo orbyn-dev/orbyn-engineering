@@ -15,6 +15,8 @@ use crate::hub::EventHub;
 use crate::util::now;
 use crate::{Store, crew_escape_retention, migrations, plan_preview_upgrade};
 
+pub(crate) mod migration_checksum;
+
 /// Events appended in the current transaction, published after commit.
 #[derive(Default)]
 pub(crate) struct Appended(pub(crate) Vec<(String, i64)>);
@@ -330,9 +332,13 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
             version INTEGER PRIMARY KEY,
-            applied_at TEXT NOT NULL
+            applied_at TEXT NOT NULL,
+            checksum TEXT
         )",
     )?;
+    if migration_checksum::has_column(conn, "schema_migrations", "checksum")? {
+        migration_checksum::verify_recorded(conn)?;
+    }
     check_crew_history(conn)?;
     let version = |conn: &Connection| -> Result<i64> {
         Ok(conn.query_row(
@@ -370,14 +376,15 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
                 // Migration 139 adds a column with ALTER TABLE, which SQLite cannot reapply over an
                 // existing column. A repair/rewind path can replay it over a table that already has
                 // the snapshot column; keep the column and its data and only record the migration.
-                let already_added =
-                    *version == 139 && has_column(&tx, "crew_direct_messages", "attachments")?;
+                let already_added = *version == 139
+                    && migration_checksum::has_column(&tx, "crew_direct_messages", "attachments")?;
                 if !already_added {
                     tx.execute_batch(sql)?;
                 }
+                migration_checksum::ensure_checksum_column(&tx)?;
                 tx.execute(
-                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
-                    params![version, now()],
+                    "INSERT INTO schema_migrations (version, applied_at, checksum) VALUES (?1, ?2, ?3)",
+                    params![version, now(), migration_checksum::checksum(sql)],
                 )?;
             }
         }
@@ -390,18 +397,6 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
             to: after,
         }),
     )
-}
-
-fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
-    let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let name: String = row.get(1)?;
-        if name == column {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 pub(crate) fn insert_event(
