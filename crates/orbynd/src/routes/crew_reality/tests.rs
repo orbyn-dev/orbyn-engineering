@@ -79,21 +79,17 @@ async fn reality_http_lifecycle_trust_person_gates_and_cancel() {
         false,
     );
     let base = format!("/api/crew/projects/{}/reality", project.id);
-
     // Untrusted project refused even with person key.
     assert_eq!(served.call("GET", &base, true, None).await.0, 403);
-
     served
         .core
         .store
         .trust_project(&project.id, "test")
         .unwrap();
-
     // Local GET works once trusted.
     let (status, empty) = served.call("GET", &base, false, None).await;
     assert_eq!(status, 200, "{empty}");
     assert_eq!(empty["runs"], json!([]));
-
     let start_body = json!({
         "title": "Compare index structures",
         "requirement": "Speed up search queries under 50ms",
@@ -110,7 +106,6 @@ async fn reality_http_lifecycle_trust_person_gates_and_cancel() {
             { "label": "Hash", "worktreeBranch": "reality/hash" }
         ]
     });
-
     // POST without person key is refused (403).
     assert_eq!(
         served
@@ -119,7 +114,6 @@ async fn reality_http_lifecycle_trust_person_gates_and_cancel() {
             .0,
         403
     );
-
     // POST with person key creates the run.
     let (status, run) = served.call("POST", &base, true, Some(start_body)).await;
     assert_eq!(status, 200, "{run}");
@@ -133,7 +127,6 @@ async fn reality_http_lifecycle_trust_person_gates_and_cancel() {
         .as_str()
         .unwrap()
         .to_owned();
-
     // Candidate inspection is a Local read; the caller-supplied evaluate route is gone.
     let inspect_path = format!("{base}/{run_id}");
     let (status, inspected) = served.call("GET", &inspect_path, false, None).await;
@@ -143,7 +136,6 @@ async fn reality_http_lifecycle_trust_person_gates_and_cancel() {
     let eval_path = format!("{base}/{run_id}/evaluate");
     let (status, _) = served.call("POST", &eval_path, true, Some(json!({}))).await;
     assert_eq!(status, 404);
-
     // Binding and importing name a bound comparison; a Person key is required and caller
     // scores are never accepted. An unknown comparison is refused without mutation.
     let bind_path = format!("{base}/{run_id}/bind");
@@ -301,6 +293,12 @@ impl orbyn_core::crew::counterexamples::ScenarioRunner for HttpVariantRunner {
             samples,
             duration_ms: 42,
             observed_tree: Some(orbyn_contracts::RunnerTree {
+                build_stamp: Some(orbyn_contracts::RunnerBuildStamp {
+                    builder: "test-builder".into(),
+                    tree_digest: format!("t{tree}"),
+                    tree: tree.clone(),
+                    commit: commit.clone(),
+                }),
                 commit,
                 tree_digest: format!("t{tree}"),
                 tree,

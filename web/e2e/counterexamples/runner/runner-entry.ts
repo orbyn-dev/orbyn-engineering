@@ -59,6 +59,7 @@ export interface RunnerTree {
   workspace: string;
   binaryDigest: string;
   uiDigest: string;
+  buildStamp?: { builder: string; treeDigest: string; tree: string; commit: string };
 }
 
 export interface RunnerVariantTarget {

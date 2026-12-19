@@ -37,18 +37,19 @@ The person-configured map names four clean checkouts, their built UIs and the se
 Rules enforced before a comparison starts: every checkout is clean; base, A, B and combined are
 four distinct commits, four distinct trees and four distinct canonical physical workspaces;
 `commit`, when present, equals the checkout HEAD; the configured per-slot binary exists; each UI has `index.html` and
-`.counterexample-build.json`; and the stamp's `treeDigest` equals the checkout's current tree
-digest. The build stamp formula is:
+`.counterexample-build.json`; the stamp names its builder; and the stamp's `treeDigest`, `tree`
+and `commit` equal the checkout's current tree state. The build stamp formula and schema are:
 
 ```
 treeDigest = sha256("tree:" + `git rev-parse HEAD^{tree}` + "\nstatus:" + `git status --porcelain`)
+{"builder":"variants.mjs","treeDigest":"<treeDigest>","tree":"<tree>","commit":"<commit>"}
 ```
 
-An empty status (a clean tree) is required. The stamp and map can be written by the helper:
+An empty status (a clean tree) is required; `--builder <label>` records the builder (default `variants.mjs`). Write the stamp and map with:
 
 ```sh
 # after building a variant's UI into its own dist directory:
-node web/e2e/counterexamples/runner/variants.mjs stamp --root /abs/checkout-base --ui /abs/ui-base
+node web/e2e/counterexamples/runner/variants.mjs stamp --root /abs/checkout-base --ui /abs/ui-base --builder "npm run build"
 # repeat for a, b and combined, then:
 node web/e2e/counterexamples/runner/variants.mjs map --orbynd /abs/orbynd --out /abs/variants.json \
   --base-root /abs/checkout-base --base-ui /abs/ui-base \
@@ -81,11 +82,13 @@ python3 scripts/counterexamples/build_variants.py --source . --out /tmp/countere
 `REAL_REALITY_E2E_OK` marker. The spec still skips locally without `ORBYN_COUNTEREXAMPLES_VARIANTS`;
 default CI runs the single-tree discovery, fixture and clean-runner specs.
 Each variant observation returns
-`observedTree { commit, tree, treeDigest, clean, workspace, binaryDigest, uiDigest }`: `tree` is
-the git tree object id (`git rev-parse <commit>^{tree}`), `treeDigest` is the custom SHA-256 over
-the tree id and porcelain status, and `workspace` is the canonical real checkout path (the
-isolation receipt). Reality's trusted importer checks `tree` against the candidate commit and uses
-`workspace` as the candidate's isolated workspace id.
+`observedTree { commit, tree, treeDigest, clean, workspace, binaryDigest, uiDigest, buildStamp }`:
+`tree` is the git tree object id (`git rev-parse <commit>^{tree}`), `treeDigest` is the custom
+SHA-256 over the tree id and porcelain status, `workspace` is the canonical real checkout path
+(the isolation receipt), and `buildStamp { builder, treeDigest, tree, commit }` is the original
+`.counterexample-build.json` stamp retained in comparison evidence (the spec also writes each
+variant's original stamp into its evidence JSON). Reality's trusted importer checks `tree` against
+the candidate commit and uses `workspace` as the candidate's isolated workspace id.
 
 ## Trust boundary
 
