@@ -333,3 +333,13 @@
     width: calc(100% - 40px);
   }
 }
+
+.crew-chief-plan {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  container-type: inline-size;
+}
+.crew-todo-pill .crew-todo-head { flex: none; }
+.crew-todo-pill .crew-todo-head:hover { background: transparent; }
+.crew-todo-pill .crew-todo-list { border-top: 0; }

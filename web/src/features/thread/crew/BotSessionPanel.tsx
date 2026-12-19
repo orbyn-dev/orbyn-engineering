@@ -63,6 +63,7 @@ export function BotSessionPanel({
 }: BotSessionPanelProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [todoContinuing, setTodoContinuing] = useState(false);
+  const [todoExpanded, setTodoExpanded] = useState(false);
   const profile = useCrewProfiles((state) => state.projects[projectId]);
   const global = useCrewProfiles((state) => state.global);
   const animated = global.botAnimations !== "off";
@@ -390,24 +391,16 @@ export function BotSessionPanel({
         questions={workerQuestions}
       />
 
-      <ToDoDock
-        steps={todoSteps}
-        title="To-dos"
-        runStatus={(expanded) => (
-          <TodoRunStatus
-            expanded={expanded}
-            name={bot.bot_name}
-            worker={worker}
-            policy={session.view?.policy ?? null}
-            statusLabel={statusLabel}
-            active={isBotActiveState(bot.state)}
-            goalActive={goalActive}
-            onContinue={continueTodo}
-            onStop={onStop ? () => onStop(bot.bot_id) : undefined}
-            continuing={todoContinuing}
+      {todoSteps.length > 0 ? (
+        <div className="crew-todo-host">
+          <ToDoDock
+            steps={todoSteps}
+            title="To-dos"
+            expanded={todoExpanded}
+            onExpandedChange={setTodoExpanded}
           />
-        )}
-      />
+        </div>
+      ) : null}
 
       <DirectComposer
         threadId={parentId}
@@ -422,6 +415,25 @@ export function BotSessionPanel({
         onRefreshBots={onRefreshBots}
         onSent={transcript.addOptimisticMessage}
       />
+
+      {todoSteps.length > 0 ? (
+        <div className="crew-run-status-host">
+          <section className="crew-run-status" aria-label="Run status">
+            <TodoRunStatus
+              expanded={todoExpanded}
+              name={bot.bot_name}
+              worker={worker}
+              policy={session.view?.policy ?? null}
+              statusLabel={statusLabel}
+              active={isBotActiveState(bot.state)}
+              goalActive={goalActive}
+              onContinue={continueTodo}
+              onStop={onStop ? () => onStop(bot.bot_id) : undefined}
+              continuing={todoContinuing}
+            />
+          </section>
+        </div>
+      ) : null}
 
       <WorkerStats
         botName={bot.bot_name}

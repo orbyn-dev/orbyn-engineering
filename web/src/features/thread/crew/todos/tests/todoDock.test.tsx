@@ -1,9 +1,12 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionPlan } from "../../../../../generated/SessionPlan";
-import { planTodoSteps } from "../ChiefPlanDock";
-import { ToDoDock, todoStateOf, todoSummary } from "../ToDoDock";
+import type { WireThreadEvent } from "../../../../../api/types";
+import { applyEvents, emptyLog } from "../../../../../product/timeline/projection";
+import { useThreadLogs } from "../../../../../product/state/threadLogs";
+import { ChiefPlanDock, planTodoSteps } from "../ChiefPlanDock";
+import { ToDoDock, todoPillSummary, todoStateOf, todoSummary } from "../ToDoDock";
 
 const items = [
   { text: "Read the dialog code and keyboard fixture", status: "completed" },
@@ -18,24 +21,39 @@ const items = [
   { text: "Report evidence and open questions to Chief", status: "pending" },
 ];
 
+const wire = (seq: number, event: WireThreadEvent["event"], runId = "run-1"): WireThreadEvent => ({
+  seq,
+  thread_id: "t-live",
+  run_id: runId,
+  ts: "2026-12-19T10:00:00.000Z",
+  event,
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  useThreadLogs.setState({ logs: {}, streams: {}, prompts: {} });
+});
+
 describe("ToDoDock", () => {
   it("reserves no space for zero items", () => {
     const { container } = render(<ToDoDock steps={[]} />);
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("starts collapsed and summarises ten items, omitting zero counts", () => {
+  it("starts collapsed with the unified header copy and omits zero counts", () => {
     render(<ToDoDock steps={items} />);
-    const head = screen.getByRole("button", { name: /To-dos · 3 complete · 1 in progress · 6 pending/ });
+    const head = screen.getByRole("button", { name: "To-dos · 3 done · 1 active · 6 pending" });
     expect(head).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByText("3 complete · 1 in progress · 6 pending")).toHaveAttribute("aria-live", "polite");
+    expect(screen.getByText("3 done · 1 active · 6 pending")).toHaveAttribute("aria-live", "polite");
+    expect(screen.getByRole("region", { name: "To-dos" })).toBeInTheDocument();
     expect(screen.queryByRole("list")).toBeNull();
-    expect(todoSummary(items)).toBe("3 complete · 1 in progress · 6 pending");
-    expect(todoSummary([{ text: "a", status: "completed" }, { text: "b", status: "pending" }])).toBe("1 complete · 1 pending");
-    expect(todoSummary([{ text: "a", status: "completed" }, { text: "b", status: "completed" }])).toBe("2 complete");
+    expect(todoPillSummary(items)).toBe("3 done · 1 active · 6 pending");
+    expect(todoPillSummary([{ text: "a", status: "completed" }, { text: "b", status: "pending" }])).toBe("1 done · 1 pending");
+    expect(todoPillSummary([{ text: "a", status: "completed" }, { text: "b", status: "completed" }])).toBe("2 done");
   });
 
-  it("expands in source order with text states and keeps the completed count when all finish", async () => {
+  it("expands in source order with compact status dots and keeps counts current", async () => {
     const user = userEvent.setup();
     const { rerender } = render(<ToDoDock steps={items} />);
     await user.click(screen.getByRole("button", { name: /To-dos ·/ }));
@@ -44,34 +62,43 @@ describe("ToDoDock", () => {
     const rows = within(list).getAllByRole("listitem");
     expect(rows).toHaveLength(10);
     expect(rows[0]).toHaveTextContent("Read the dialog code and keyboard fixture");
-    expect(rows[0]).toHaveTextContent("Complete");
-    expect(rows[3]).toHaveTextContent("In progress");
-    expect(rows[4]).toHaveTextContent("Pending");
+    expect(rows[3]).toHaveTextContent("Add the focus trap to the settings dialog");
     expect(rows[9]).toHaveTextContent("Report evidence and open questions to Chief");
     expect(rows.map((row) => row.getAttribute("data-status"))).toEqual([
-      "completed", "completed", "completed", "in_progress", "pending", "pending", "pending", "pending", "pending", "pending",
+      "done", "done", "done", "ongoing", "idle", "idle", "idle", "idle", "idle", "idle",
     ]);
+    expect(within(rows[0]!).getByRole("img", { name: "Done" }).querySelector(".crew-todo-dot.done")).not.toBeNull();
+    expect(within(rows[3]!).getByRole("img", { name: "Active" }).querySelector(".crew-todo-dot.ongoing")).not.toBeNull();
+    expect(within(rows[4]!).getByRole("img", { name: "Pending" }).querySelector(".crew-todo-dot.idle")).not.toBeNull();
+    // No desktop status word column and no owner or note controls in the compact rows.
+    expect(rows[0]).not.toHaveTextContent("Complete");
+    expect(rows[3]).not.toHaveTextContent("In progress");
+    expect(within(list).queryByRole("button")).toBeNull();
 
-    // A second active task updates both header and rows without reopening the dock.
+    // A second active task updates both header and rows without reopening the pill.
     const second = items.map((item, index) => (index === 4 ? { ...item, status: "in_progress" } : item));
     rerender(<ToDoDock steps={second} />);
-    expect(screen.getByText("3 complete · 2 in progress · 5 pending")).toBeInTheDocument();
-    expect(within(screen.getByRole("list", { name: "To-dos in source order" })).getAllByRole("listitem")[4]).toHaveTextContent("In progress");
+    expect(screen.getByText("3 done · 2 active · 5 pending")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "To-dos in source order" })).getAllByRole("listitem")[4]).toHaveAttribute("data-status", "ongoing");
     expect(screen.getByRole("button", { name: /To-dos ·/ })).toHaveAttribute("aria-expanded", "true");
 
-    // All complete: the completed count stays, zero segments go.
+    // All complete: the done count stays, zero segments go.
     rerender(<ToDoDock steps={items.map((item) => ({ ...item, status: "completed" }))} />);
-    expect(screen.getByText("10 complete")).toBeInTheDocument();
+    expect(screen.getByText("10 done")).toBeInTheDocument();
   });
 
-  it("reads completed, failed and stopped states without colour-only meaning", () => {
+  it("reads completed, running, failed and stopped states without a status-word column", () => {
     expect(todoStateOf({ text: "a", status: "completed" })).toBe("completed");
-    expect(todoStateOf({ text: "a", status: "in_progress" })).toBe("in_progress");
+    expect(todoStateOf({ text: "a", status: "done" })).toBe("completed");
+    expect(todoStateOf({ text: "a", status: "running" })).toBe("in_progress");
     expect(todoStateOf({ text: "a", status: "failed" })).toBe("failed");
+    expect(todoStateOf({ text: "a", status: "error" })).toBe("failed");
     expect(todoStateOf({ text: "a", status: "cancelled" })).toBe("stopped");
     expect(todoStateOf({ text: "a", status: null })).toBe("pending");
+    expect(todoSummary(items)).toBe("3 complete · 1 in progress · 6 pending");
+    expect(todoPillSummary([{ text: "failed step", status: "failed" }, { text: "stopped step", status: "cancelled" }])).toBe("1 failed · 1 stopped");
     render(<ToDoDock steps={[{ text: "failed step", status: "failed" }, { text: "stopped step", status: "cancelled" }]} />);
-    expect(screen.getByText("1 failed · 1 stopped")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "To-dos · 1 failed · 1 stopped" })).toBeInTheDocument();
   });
 
   it("maps only the attached Chief plan's steps, never a shared board", () => {
@@ -90,27 +117,47 @@ describe("ToDoDock", () => {
     ]);
     expect(planTodoSteps(null)).toEqual([]);
   });
+});
 
-  it("renders owner chips, expandable detail notes, and inline header actions", async () => {
-    const user = userEvent.setup();
-    render(
-      <ToDoDock
-        steps={[
-          { id: "step-1", text: "Short step title", owner: "builder", detail: "Longer original prompt detail", status: "in_progress" },
-        ]}
-        actions={<button type="button">Custom action</button>}
-      />,
-    );
-    expect(screen.getByRole("button", { name: "Custom action" })).toBeInTheDocument();
-    const head = screen.getByRole("button", { name: /To-dos ·/ });
-    expect(head).not.toHaveAttribute("aria-controls");
-    await user.click(head);
-    const list = screen.getByRole("list", { name: "To-dos in source order" });
-    expect(head).toHaveAttribute("aria-controls", list.id);
-    expect(screen.getByText("@builder")).toBeInTheDocument();
-    expect(screen.queryByText("Longer original prompt detail")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Show note for Short step title" }));
-    expect(screen.getByRole("button", { name: "Hide note for Short step title" })).toBeInTheDocument();
-    expect(screen.getByText("Longer original prompt detail")).toBeInTheDocument();
+describe("ChiefPlanDock unified source", () => {
+  it("shows the live provider plan above the composer without an attached SessionPlan", async () => {
+    const log = applyEvents("t-live", emptyLog, [
+      wire(1, { type: "RUN_STARTED", threadId: "t-live", runId: "run-1" }),
+      wire(2, {
+        type: "ACTIVITY_SNAPSHOT", messageId: "plan-1", activityType: "plan",
+        content: { steps: [
+          { title: "Read settings.ts", status: "completed" },
+          { title: "Preserve explicit Off", status: "in_progress" },
+          { title: "Run notification tests", status: "pending" },
+        ] }, replace: true,
+      }),
+      wire(3, { type: "RUN_FINISHED", threadId: "t-live", runId: "run-1", outcome: { type: "success" } }),
+    ]);
+    useThreadLogs.setState({ logs: { "t-live": log } });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ revision: 0, plan: null }), { status: 200 })));
+    render(<ChiefPlanDock threadId="t-live" />);
+    const head = await screen.findByRole("button", { name: "To-dos · 1 done · 1 active · 1 pending" });
+    expect(head).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("region", { name: "To-dos" })).toBeInTheDocument();
+  });
+
+  it("clears a completed live plan when the next turn starts", async () => {
+    const log = applyEvents("t-live", emptyLog, [
+      wire(1, { type: "RUN_STARTED", threadId: "t-live", runId: "run-1" }),
+      wire(2, {
+        type: "ACTIVITY_SNAPSHOT", messageId: "plan-1", activityType: "plan",
+        content: { steps: [{ title: "Read settings.ts", status: "completed" }] }, replace: true,
+      }),
+      wire(3, { type: "RUN_FINISHED", threadId: "t-live", runId: "run-1", outcome: { type: "success" } }),
+      wire(4, { type: "RUN_STARTED", threadId: "t-live", runId: "run-2" }),
+      wire(5, { type: "TEXT_MESSAGE_START", messageId: "u1", role: "user" }, "run-2"),
+      wire(6, { type: "TEXT_MESSAGE_CONTENT", messageId: "u1", delta: "Next question" }, "run-2"),
+      wire(7, { type: "TEXT_MESSAGE_END", messageId: "u1" }, "run-2"),
+    ]);
+    useThreadLogs.setState({ logs: { "t-live": log } });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ revision: 0, plan: null }), { status: 200 })));
+    const { container } = render(<ChiefPlanDock threadId="t-live" />);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(container).toBeEmptyDOMElement();
   });
 });
