@@ -66,6 +66,17 @@ pub(crate) fn run_args_with_config(
     mcp_config: &Path,
     config_dir: Option<&Path>,
 ) -> Vec<OsString> {
+    run_args_with_resume_at(spec, mcp_config, config_dir, None)
+}
+
+/// The command line for one run, with an optional one-shot `--resume-session-at`
+/// rewind point applied only when the run resumes a session.
+pub(crate) fn run_args_with_resume_at(
+    spec: &RunSpec,
+    mcp_config: &Path,
+    config_dir: Option<&Path>,
+    resume_at: Option<&str>,
+) -> Vec<OsString> {
     let permission_mode = permission_mode_arg(spec.mode, &spec.cwd, config_dir);
     let mut args: Vec<OsString> = [
         "-p",
@@ -132,6 +143,10 @@ pub(crate) fn run_args_with_config(
     if let Some(session) = &spec.resume {
         args.push("--resume".into());
         args.push(session.into());
+        if let Some(at) = resume_at.filter(|at| crate::agents::claude_history::valid_uuid(at)) {
+            args.push("--resume-session-at".into());
+            args.push(at.into());
+        }
     } else if let Some(session) = spec
         .confine
         .as_ref()

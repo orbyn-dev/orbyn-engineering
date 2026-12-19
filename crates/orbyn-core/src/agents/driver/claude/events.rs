@@ -7,10 +7,13 @@ use super::mcp::init_tools;
 use super::plan::{
     TaskStep, created_from_text, task_content, task_result, task_status, todo_content,
 };
+mod helpers;
+
 use super::protocol::NO_SESSION;
 use super::workflows::Workflows;
 use crate::agents::driver::{EngineEvent, EngineOutcome, ItemRecord, proposed_plan_events};
 use crate::util::new_id;
+use helpers::{session, token_sum, usage_event};
 
 #[derive(Clone)]
 pub(super) enum Block {
@@ -162,6 +165,7 @@ impl StreamMapper {
             .is_some_and(|parent| !parent.is_null());
         let kind = frame.get("type").and_then(Value::as_str);
         let before_prompt = self.awaiting.is_some();
+        let mut echoed_turn = None;
         if self.held.is_some()
             && !nested
             && (matches!(kind, Some("assistant" | "stream_event"))
@@ -174,7 +178,7 @@ impl StreamMapper {
             if kind == Some("user")
                 && frame.get("uuid").and_then(Value::as_str) == self.awaiting.as_deref()
             {
-                self.awaiting = None;
+                echoed_turn = self.awaiting.take();
                 // The echo proves the prompt's turn has begun, so a held leftover result must not end the run.
                 if self.held.is_some() {
                     self.resumed = true;
@@ -191,7 +195,7 @@ impl StreamMapper {
                 }
             }
         }
-        let events = match kind {
+        let mut events = match kind {
             Some("control_response") => Workflows::control_response(frame),
             Some("system")
                 if matches!(
@@ -297,6 +301,9 @@ impl StreamMapper {
             }
             _ => Vec::new(),
         };
+        if let Some(turn) = echoed_turn {
+            events.push(EngineEvent::Turn(turn));
+        }
         if before_prompt
             && self.notified
             && !nested
@@ -934,29 +941,6 @@ fn model_context_window(frame: &Value) -> Option<u64> {
         .filter_map(|entry| entry.get("contextWindow").and_then(Value::as_u64))
         .filter(|&window| window > 0)
         .max()
-}
-
-fn token_sum(usage: &Value) -> u64 {
-    let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-    count("input_tokens")
-        + count("output_tokens")
-        + count("cache_read_input_tokens")
-        + count("cache_creation_input_tokens")
-}
-
-fn usage_event(usage: &Value, context_window: Option<u64>) -> EngineEvent {
-    EngineEvent::Usage(ThreadUsage {
-        total_tokens: Some(token_sum(usage)),
-        context_window,
-        raw: usage.clone(),
-    })
-}
-
-pub(super) fn session(frame: &Value) -> Vec<EngineEvent> {
-    text_of(frame, "session_id")
-        .map(EngineEvent::Session)
-        .into_iter()
-        .collect()
 }
 
 /// The init frame lists names alone.

@@ -7,11 +7,26 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use super::super::{HostHub, Slot};
-use super::{HostDriver, PathSetting, RouterTokenLookup, refused};
+use super::{EnginePath, HostDriver, PathSetting, RouterTokenLookup, refused};
 use crate::agents::driver::host::connection::RequestError;
 use crate::agents::driver::host::options;
 use crate::agents::driver::{EngineDriver, InstanceEnv, RunSpec};
 use crate::error::{CoreError, Result};
+
+impl HostDriver {
+    fn routes_cli(&self) -> bool {
+        self.pool.family == "claude" && (self.path)().is_ok_and(|path| path == EnginePath::Cli)
+    }
+
+    pub(super) async fn claude_forget_revert(&self, cwd: &Path, session: &str) {
+        if self.routes_cli() {
+            self.inner.forget_revert(cwd, session).await;
+            return;
+        }
+        let engine = self.inner.descriptor().id;
+        self.pool.forget_resume_at(&engine, session);
+    }
+}
 
 impl HostHub {
     /// Wraps the Claude driver through the host with its path setting and task-tools opt-in.

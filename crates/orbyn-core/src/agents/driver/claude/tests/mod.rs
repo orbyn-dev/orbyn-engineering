@@ -6,6 +6,7 @@ use crate::agents::driver::{EngineOutcome, RunKind};
 use orbyn_contracts::AgUiEvent;
 
 mod catalog_and_plan;
+mod controls;
 mod instance_env;
 mod library_and_usage;
 mod probe_and_compact;
@@ -20,7 +21,7 @@ fn claude_driver_declares_explicit_capabilities() {
     assert!(caps.stop_task);
     assert!(caps.steer);
     assert!(!caps.fork);
-    assert!(!caps.revert);
+    assert!(caps.revert);
 }
 
 fn launch_frame() -> Value {
