@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use orbyn_contracts::{CommitInfo, FileDiff, RunChanges};
+use orbyn_contracts::{CommitInfo, FileDiff, RunChanges, ThreadTurnTotals};
 use serde_json::Value;
 
 use super::claude_write_paths;
@@ -28,6 +28,72 @@ pub(super) fn reported_paths(kind: &str, raw: &Value) -> Vec<String> {
 }
 
 impl Core {
+    /// The lines and files each completed turn changed, summed over the thread's trusted repositories.
+    /// A turn with no readable repository is left out; repositories that could not be counted go in `skipped`.
+    pub async fn thread_turn_totals(&self, thread_id: &str) -> Result<Vec<ThreadTurnTotals>> {
+        let thread = self.store.thread(thread_id)?;
+        if !self.store.project(&thread.project_id)?.trusted {
+            return Err(CoreError::FolderUntrusted);
+        }
+        let worktrees = crate::repos::trusted_worktrees(&self.store, &thread)?;
+        let repo_count = if worktrees.is_empty() {
+            1
+        } else {
+            self.store.thread_repos(thread_id)?.len()
+        };
+        let mut totals = Vec::new();
+        for checkpoint in self.store.checkpoints(thread_id)? {
+            let Some(end) = checkpoint.end else {
+                continue;
+            };
+            let mut row = ThreadTurnTotals {
+                run_id: checkpoint.run_id.clone(),
+                added: 0,
+                removed: 0,
+                files: 0,
+                skipped: 0,
+            };
+            let mut counted = 0usize;
+            if worktrees.is_empty() {
+                if let Ok((added, removed, files)) =
+                    git::diff_between_totals(Path::new(&thread.cwd), &checkpoint.start, &end).await
+                {
+                    row.added = added;
+                    row.removed = removed;
+                    row.files = files;
+                    counted = 1;
+                }
+            } else {
+                for (repo_id, worktree) in &worktrees {
+                    let Some(ends) =
+                        self.store
+                            .repository_checkpoint(thread_id, &checkpoint.run_id, repo_id)?
+                    else {
+                        continue;
+                    };
+                    let Some(end) = ends.end else {
+                        continue;
+                    };
+                    let Ok((added, removed, files)) =
+                        git::diff_between_totals(worktree, &ends.start, &end).await
+                    else {
+                        continue;
+                    };
+                    row.added = row.added.saturating_add(added);
+                    row.removed = row.removed.saturating_add(removed);
+                    row.files = row.files.saturating_add(files);
+                    counted += 1;
+                }
+            }
+            if counted == 0 {
+                continue;
+            }
+            row.skipped = u32::try_from(repo_count - counted).unwrap_or(u32::MAX);
+            totals.push(row);
+        }
+        Ok(totals)
+    }
+
     pub async fn turn_diff(&self, thread_id: &str, run_id: &str) -> Result<Vec<FileDiff>> {
         let thread = self.trusted_thread(thread_id)?;
         let repo = self.checkpoint_repo(&thread)?;

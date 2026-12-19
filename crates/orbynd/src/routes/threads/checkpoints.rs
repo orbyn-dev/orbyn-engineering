@@ -23,6 +23,7 @@ pub fn routes() -> Router<AppState> {
             post(restore_changes),
         )
         .route("/api/threads/{id}/checkpoints", get(checkpoints))
+        .route("/api/threads/{id}/turn-totals", get(turn_totals))
         .route("/api/threads/{id}/restore", post(restore_workspace))
         .route("/api/threads/{id}/rewind", post(rewind_thread))
 }
@@ -63,6 +64,14 @@ async fn checkpoints(
 ) -> ApiResult<impl IntoResponse> {
     state.core.thread(&id)?;
     Ok(Json(state.core.thread_checkpoints(&id)?))
+}
+
+async fn turn_totals(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    state.core.thread(&id)?;
+    Ok(Json(state.core.thread_turn_totals(&id).await?))
 }
 
 async fn restore_workspace(

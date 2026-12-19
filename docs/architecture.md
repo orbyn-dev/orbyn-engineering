@@ -7143,6 +7143,7 @@ every method, path and which routes need a credential.
 | `POST /api/threads/:id/setup/cancel` | Stops a preparing or running setup; returns `ThreadSetup` |
 | `GET /api/threads/:id/commits` | `CommitInfo[]`, newest 100 |
 | `GET /api/threads/:id/checkpoints` | `Checkpoint[]` |
+| `GET /api/threads/:id/turn-totals` | `ThreadTurnTotals[]`: each completed turn's added and removed lines and changed files, summed over the thread's trusted repositories from Git's `--numstat` without patches; repositories untrusted or unreadable are counted in `skipped`, and a turn with no readable repository is omitted |
 | `POST /api/threads/:id/restore` | `RestoreWorkspace`; `409 shared_directory`, `409 thread_busy` |
 | `POST /api/threads/:id/rewind` | `RewindThread` to `RewindResult` (`200`): continue from before a run, `native` or `handoff` |
 | `POST /api/threads/:id/fork` | `ForkThread`: a child thread with the log up to a run |

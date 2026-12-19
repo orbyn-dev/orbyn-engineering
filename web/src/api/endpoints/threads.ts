@@ -14,6 +14,7 @@ import type { TerminalAnswerYesNo } from "../../generated/TerminalAnswerYesNo";
 import type { TerminalAttentionAnswer } from "../../generated/TerminalAttentionAnswer";
 import type { TerminalAttentionOpen } from "../../generated/TerminalAttentionOpen";
 import type { ThreadSetup } from "../../generated/ThreadSetup";
+import type { ThreadTurnTotals } from "../../generated/ThreadTurnTotals";
 import type { WorkflowScript } from "../../generated/WorkflowScript";
 import type { WorkflowStop } from "../../generated/WorkflowStop";
 import type {
@@ -210,6 +211,9 @@ export const threadEndpoints = {
     request<ResolvedThreadPath>("POST", `/api/threads/${q(threadId)}/paths/resolve`, body, signal),
   checkpoints: (threadId: string, signal?: AbortSignal) =>
     request<Checkpoint[]>("GET", `/api/threads/${q(threadId)}/checkpoints`, undefined, signal),
+  /** One lightweight read of each turn's added/removed lines and changed files across the thread's trusted repositories. */
+  turnTotals: (threadId: string, signal?: AbortSignal) =>
+    request<ThreadTurnTotals[]>("GET", `/api/threads/${q(threadId)}/turn-totals`, undefined, signal),
   runChanges: (threadId: string, runId: string, signal?: AbortSignal) =>
     request<RunChanges>("GET", `/api/threads/${q(threadId)}/runs/${q(runId)}/changes`, undefined, signal),
   rewindThread: (threadId: string, runId: string, restoreFiles: boolean) =>
