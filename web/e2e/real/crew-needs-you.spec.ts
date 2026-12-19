@@ -8,7 +8,7 @@ import { startProject, type Service } from "./service";
 /**
  * KC3 (M23), the one needs-you field read by its four readers, against the real service and a real browser.
  *
- * ONE REAL WAIT. Crew workers run only on macOS, so no worker starts here. The one wait a lead can still make on this box is a
+ * ONE REAL WAIT. This spec starts no worker. The one wait a lead can still make on this box is a
  * task that could not start: a lead thread (the fake engine) calls `crew_start` with a brief that pins an engine the machine does
  * not have, the service stores the task, routes nowhere and leaves it `needs_person`. That is a real `could_not_start` item of
  * `GET /api/crew/needs-you` (dismissible, with the task's own refusal sentence), not a seeded row.
@@ -22,8 +22,8 @@ import { startProject, type Service } from "./service";
  * (nothing behind the item was touched).
  *
  * Not covered, honestly: a worker stopped by a trip wire or a budget (`tripwire_stop`, the #1913 stop sentences), a task a worker
- * ran, a merge a worker made (`merge_waiting`, `merge_gate_waiting`) and the Map's words all need a real worker, which is macOS
- * only; the narrow-panel redraw and the Idle word are not built; a notification is not raised here.
+ * ran, a merge a worker made (`merge_waiting`, `merge_gate_waiting`) and the Map's words all need a confined worker
+ * (macOS or Linux); the narrow-panel redraw and the Idle word are not built; a notification is not raised here.
  */
 
 const WINDOW = { width: 1500, height: 1000 };

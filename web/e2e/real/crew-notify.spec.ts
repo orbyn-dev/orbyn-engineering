@@ -14,8 +14,7 @@ import { libraryReady, startService, type Service } from "./service";
  * routes the web hooks `useCrewNotifications` and `useCrewDigestNotification` call before they raise a notification, plus the
  * real-browser digest poll and notification click opening Crew home.
  *
- * THE WAITING ITEM IS SEEDED. Crew workers run on macOS only and a watch's second window can be an hour away, so this Linux run
- * has no route that makes a needs-you item. One merge row is stored through the debug-only seam `POST /api/crew/dev/seed-merges`
+ * THE WAITING ITEM IS SEEDED. A watch's second window can be an hour away, and this run has no route that makes a needs-you item. One merge row is stored through the debug-only seam `POST /api/crew/dev/seed-merges`
  * (`ORBYN_DEV_SEED_MERGES=1`) with `needs_person`, which makes it a `merge_waiting` item of `GET /api/crew/needs-you`. The merge
  * is a real commit of a throwaway git repository, but no passed crew task made it.
  *

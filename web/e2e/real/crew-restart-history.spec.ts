@@ -24,7 +24,7 @@ import { expectNoRawId, expectTitled } from "./needs-you-title";
 
 /**
  * M28 (KC8), restart history, `GET /api/crew/tasks/{id}/ledger`, and the `worker_stopped_twice` Inbox row against the
- * real service and a real browser. A crew worker runs only on macOS, so this spec runs on a Mac and skips everywhere else.
+ * real service and a real browser. Crew workers run on macOS and Linux, so this spec runs where confinement exists and skips on unsupported platforms.
  *
  * The worker is the fake Claude with `ORBYN_FAKE_HANG_ALL=1`, so the worker turn stays `running` across `SIGKILL`:
  * - Start `orbynd` #1 on a fresh `--data-dir`, start a worker task via `crew_start`, wait for `running`, kill #1 (`SIGKILL`).
@@ -52,7 +52,7 @@ let dataDir: string;
 const originalTmpdir = process.env.TMPDIR;
 
 test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "A crew worker runs on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

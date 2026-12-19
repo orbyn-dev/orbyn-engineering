@@ -13,7 +13,7 @@ import { startProject, type Service } from "./service";
  * A watch checks once per `every_hours` window, and the second window is the next epoch-hour boundary, so this spec
  * runs only when that boundary is near (at most `MAX_WAIT_MS` away) and skips otherwise. It reads the clock itself:
  * start it a few minutes before the hour. The pass-to-fail path with `needs_you` runs on any platform; a template
- * start is macOS-only in the beta and is not reached here.
+ * start needs a confined worker and is not reached here.
  */
 
 const HOUR_MS = 3_600_000;
