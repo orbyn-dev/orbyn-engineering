@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { navigate } from "../../../product/state/route";
 import { useUi, type CrewNotificationTriggers } from "../../../product/state/ui";
+import { toFailure } from "../../../lib/useAsync";
 import { NativeButton, ToggleSwitch } from "../../../ui/native";
+import { crewApi } from "../autopilot/approvals/api";
 import "./DeviceNotifications.css";
 
 const triggers: readonly [keyof CrewNotificationTriggers, string, string][] = [
@@ -34,17 +36,80 @@ export function DeviceNotifications() {
   const selected = useUi((state) => state.crewNotificationTriggers);
   const setPrefs = useUi((state) => state.setPrefs);
   const [permission, setPermission] = useState(readPermission);
+  const [digestTime, setDigestTime] = useState("17:00");
+  const [digestLoaded, setDigestLoaded] = useState(false);
+  const [digestLoading, setDigestLoading] = useState(true);
+  const [digestLoadError, setDigestLoadError] = useState<string | null>(null);
+  const [digestSaveError, setDigestSaveError] = useState<string | null>(null);
+  const [savingDigest, setSavingDigest] = useState(false);
+  const [digestReload, setDigestReload] = useState(0);
+  const savedTime = useRef("17:00");
+  const saveSequence = useRef(0);
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
     const refresh = () => setPermission(readPermission());
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
   }, []);
+  useEffect(() => {
+    const abort = new AbortController();
+    setDigestLoading(true);
+    setDigestLoadError(null);
+    void crewApi.digestSchedule(abort.signal).then((schedule) => {
+      if (abort.signal.aborted) return;
+      savedTime.current = schedule.time;
+      setDigestTime(schedule.time);
+      setDigestLoaded(true);
+      setDigestLoading(false);
+      setDigestSaveError(null);
+    }, (failure: unknown) => {
+      if (abort.signal.aborted) return;
+      setDigestLoadError(toFailure(failure).message);
+      setDigestLoaded(false);
+      setDigestLoading(false);
+    });
+    return () => abort.abort();
+  }, [digestReload]);
+  const saveDigestTime = (next: string) => {
+    const version = ++saveSequence.current;
+    setDigestSaveError(null);
+    setSavingDigest(true);
+    saveQueue.current = saveQueue.current.then(async () => {
+      try {
+        const saved = await crewApi.setDigestSchedule({ time: next, utc_offset_minutes: -new Date().getTimezoneOffset() });
+        savedTime.current = saved.time;
+        if (version === saveSequence.current) {
+          setDigestTime((current) => (current === next ? saved.time : current));
+        }
+      } catch (failure) {
+        if (version === saveSequence.current) {
+          setDigestSaveError(toFailure(failure).message);
+          setDigestTime(savedTime.current);
+        }
+      } finally {
+        if (version === saveSequence.current) setSavingDigest(false);
+      }
+    });
+  };
+  const commitDigestTime = () => {
+    if (!digestLoaded) return;
+    const next = digestTime.trim();
+    if (!/^\d{2}:\d{2}$/.test(next)) {
+      setDigestTime(savedTime.current);
+      return;
+    }
+    if (next === savedTime.current) {
+      setDigestSaveError(null);
+      return;
+    }
+    saveDigestTime(next);
+  };
 
   const status = !enabled ? "Crew notifications are off. Items still appear in Inbox."
     : !threads ? "Thread notifications are off. Choose Notifications or Both in General."
     : guidance(permission);
   return (
-    <section className="dn-row" aria-label="Device notifications">
+    <section className="dn-row" id="crew-device-notifications" tabIndex={-1} aria-label="Device notifications">
       <div>
         <b>Device notifications</b>
         <small>Choose which Crew updates to receive on this device across all projects.</small>
@@ -66,11 +131,27 @@ export function DeviceNotifications() {
         {triggers.map(([key, label, description]) => (
           <li key={key} className="dn-trigger">
             <div><b>{label}</b><small>{description}</small></div>
-            <ToggleSwitch className="crew-table-toggle" label={label} checked={selected[key]} disabled={!enabled}
-              onChange={(checked) => setPrefs({ crewNotificationTriggers: { ...selected, [key]: checked } })} />
+            <div className="dn-trigger-controls">
+              {key === "dailyDigest" ? (
+                <input type="time" className="dn-digest-time" aria-label="Daily digest time" value={digestTime}
+                  disabled={!digestLoaded || digestLoading} aria-busy={savingDigest || undefined}
+                  onChange={(event) => setDigestTime(event.target.value)}
+                  onBlur={commitDigestTime}
+                  onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} />
+              ) : null}
+              <ToggleSwitch className="crew-table-toggle" label={label} checked={selected[key]} disabled={!enabled}
+                onChange={(checked) => setPrefs({ crewNotificationTriggers: { ...selected, [key]: checked } })} />
+            </div>
           </li>
         ))}
       </ul>
+      {digestLoadError ? (
+        <p className="field-error" role="alert">
+          Couldn’t load the daily digest time. {digestLoadError}
+          <NativeButton size="sm" onClick={() => setDigestReload((count) => count + 1)}>Retry</NativeButton>
+        </p>
+      ) : null}
+      {digestSaveError ? <p className="field-error" role="alert">{digestSaveError}</p> : null}
     </section>
   );
 }

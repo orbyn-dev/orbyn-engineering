@@ -216,6 +216,8 @@ export function GeneralSection() {
         },
         unitRow("automatic_git_fetch_minutes", settingsLabel("general-git-fetch-interval-minutes"), "Minutes between automatic background git fetches."),
         unitRow("provider_health_refresh_minutes", settingsLabel("general-provider-health-interval-minutes"), "Minutes between provider status checks."),
+        { key: "poll_pull_requests", title: settingsLabel("general-poll-pull-requests"), description: "Check linked pull requests in the background every two minutes." },
+        { key: "prefer_saved_login", title: settingsLabel("general-prefer-saved-login"), description: "Ignore API keys and endpoint overrides inherited from this computer’s environment so engines use their saved sign-in." },
         { key: "crew_turn_budget", title: settingsLabel("general-crew-turn-budget"), description: "Turns each crew may spend. Once spent, no new Crew task starts; running tasks finish. 0 is no budget.",
           render: (value, save, control) => <NumberWithUnit value={value} unit="turns" min={0} label={settingsLabel("general-crew-turn-budget")} save={save} disabled={control.disabled} /> },
         ] }]} />

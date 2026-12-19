@@ -1,14 +1,15 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
+import { holdFetch } from "../../../wire.test-support";
 import { DeviceNotifications } from "./DeviceNotifications";
 
 const all = { questions: true, approvals: true, blockedMerges: true, failingWatch: true, dailyDigest: true };
 
 beforeEach(() => {
-  installMockFetch();
+  installMockFetch().reset("crew");
   useUi.setState({ threadNotifications: true, crewNotifications: true, crewNotificationTriggers: { ...all } });
 });
 
@@ -52,4 +53,65 @@ it("directs people to General when thread alerts are off, without enabling alert
   await user.click(screen.getByRole("button", { name: "Open General" }));
   expect(window.location.hash).toBe("#/settings/general");
   expect(useUi.getState().threadNotifications).toBe(false);
+});
+
+const digestPosts = () => vi.mocked(fetch).mock.calls.filter(([url, init]) =>
+  String(url) === "/api/crew/autopilot/digest/schedule/set" && init?.method === "POST");
+const digestBody = (call: readonly unknown[]) => JSON.parse(String((call[1] as RequestInit | undefined)?.body));
+
+it("saves the daily digest time on blur, not on every change", async () => {
+  render(<DeviceNotifications />);
+  const time = await screen.findByLabelText("Daily digest time");
+  await waitFor(() => expect(time).toBeEnabled());
+  expect(time).toHaveValue("17:00");
+  fireEvent.change(time, { target: { value: "09:30" } });
+  expect(digestPosts()).toHaveLength(0);
+  expect(time).toHaveValue("09:30");
+  fireEvent.blur(time);
+  await waitFor(() => expect(digestPosts()).toHaveLength(1));
+  expect(digestBody(digestPosts()[0]!)).toEqual({ time: "09:30", utc_offset_minutes: -new Date().getTimezoneOffset() });
+  expect(time).toHaveValue("09:30");
+});
+
+it("restores the stored digest time and shows the error when the save fails", async () => {
+  installMockFetch().reset("crew-digest-save-fail");
+  render(<DeviceNotifications />);
+  const time = await screen.findByLabelText("Daily digest time");
+  await waitFor(() => expect(time).toBeEnabled());
+  fireEvent.change(time, { target: { value: "09:30" } });
+  fireEvent.blur(time);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Orbyn hit an internal error.");
+  expect(time).toHaveValue("17:00");
+});
+
+it("shows an initial digest load failure with Retry instead of hiding it", async () => {
+  const mock = installMockFetch();
+  mock.reset("crew");
+  mock.fail("/api/crew/autopilot/digest/schedule", 1, 500, "internal", "The digest schedule could not be read.", "GET");
+  render(<DeviceNotifications />);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Couldn’t load the daily digest time. The digest schedule could not be read.");
+  const user = userEvent.setup();
+  await user.click(within(alert).getByRole("button", { name: "Retry" }));
+  const time = await screen.findByLabelText("Daily digest time");
+  await waitFor(() => expect(time).toBeEnabled());
+  expect(time).toHaveValue("17:00");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps the digest input editable while saving and serializes the latest time", async () => {
+  const held = holdFetch("POST", "/api/crew/autopilot/digest/schedule/set");
+  render(<DeviceNotifications />);
+  const time = await screen.findByLabelText("Daily digest time");
+  await waitFor(() => expect(time).toBeEnabled());
+  fireEvent.change(time, { target: { value: "09:30" } });
+  fireEvent.blur(time);
+  await waitFor(() => expect(digestPosts()).toHaveLength(1));
+  expect(time).toBeEnabled();
+  fireEvent.change(time, { target: { value: "10:00" } });
+  fireEvent.blur(time);
+  await act(async () => { held.release(); });
+  await waitFor(() => expect(digestPosts()).toHaveLength(2));
+  expect(digestPosts().map((call) => digestBody(call).time)).toEqual(["09:30", "10:00"]);
+  await waitFor(() => expect(time).toHaveValue("10:00"));
 });
