@@ -20,6 +20,7 @@ export {
   resumeCheckpoint,
   revokeRoleGrant,
   setFallbackPolicy,
+  setAllFeatureWatchers,
   setFeatureWatcher,
   startRealityRun,
   takeWorkspaceControl,

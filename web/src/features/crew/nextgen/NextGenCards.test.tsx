@@ -313,6 +313,25 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     expect(onToggleWatcher).toHaveBeenCalledWith(sampleMaintenance.features[0], false);
   });
 
+  it("batches the bulk watcher toggle into one request callback", async () => {
+    const user = userEvent.setup();
+    const onToggleAllWatchers = vi.fn();
+    const onToggleWatcher = vi.fn();
+    render(
+      <FeatureHealthCard
+        state={sampleMaintenance}
+        onToggleWatcher={onToggleWatcher}
+        onToggleAllWatchers={onToggleAllWatchers}
+      />,
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Pause watcher" }));
+    expect(onToggleAllWatchers).toHaveBeenCalledExactlyOnceWith(false);
+    expect(onToggleWatcher).not.toHaveBeenCalled();
+    const paused = screen.getByRole("status", { name: "Watcher paused" });
+    await user.click(within(paused).getByRole("button", { name: "Resume watcher" }));
+    expect(onToggleAllWatchers).toHaveBeenLastCalledWith(true);
+  });
+
   it("validates API path segments strictly and calls typed endpoints", async () => {
     for (const bad of ["", ".", "..", "a/b", "a\\b", "a..b", "foo%2fbar"]) {
       expect(() => validatePathSegment(bad)).toThrow("Invalid Crew Next-Gen path segment.");
@@ -333,6 +352,12 @@ describe("Pass 614 Next-Gen Crew cards", () => {
       "POST",
       "/api/crew/projects/proj-1/maintenance/features/feat-2/watcher",
       { enabled: false },
+    );
+    await api.setAllFeatureWatchers({ enabled: true });
+    expect(spy).toHaveBeenCalledWith(
+      "POST",
+      "/api/crew/projects/proj-1/maintenance/watcher",
+      { enabled: true },
     );
     await api.heartbeatWorkspaceControl("ws-1", { leaseId: "lease-1" });
     expect(spy).toHaveBeenCalledWith(

@@ -2603,8 +2603,10 @@ an agent. Pending approval and quiet hours stop traversal before descendants.
 A person registers a watcher without asserting a verified revision. After a stored
 checks gate the verifier matches the project, brief paths and check IDs. A clean
 checkout at the same nonzero commit before and after checks is required. Failure
-of a bound check can trigger a bounded repair proposal. Recovery requires every
-bound check to pass and links back to the stored evidence.
+of a bound check can trigger a bounded repair proposal. The watcher toggle has one atomic batch
+route (`POST /api/crew/projects/:id/maintenance/watcher`) so pausing every watcher
+cannot race per-feature writes. Recovery requires every bound check to pass and links back
+to the stored evidence.
 
 Return Briefing keeps its original end-to-end method (`crew_return_briefing_original`)
 as the independent fallback and adds a registered Kernel read beside it. The original
@@ -5273,14 +5275,9 @@ revision, acceptance and retirement, run start and cancellation, and finding ass
 verification and dismissal are `Person` routes that check project trust and write an append-only
 audit row (`crew.counterexamples.*`). A scenario is a closed declarative record over a
 code-owned fixture (`reviews.switch-identity.v1`, `issues.switch-identity.v1`,
-`inbox.draft-preservation.v1`, `chief.model-inheritance.v1`,
 `reviews.switch-identity-fixture.v1`), 2 to 4 synthetic
-items, allowlisted steps and an identity, completion, preservation or inheritance rule; it never
-carries a program, path, URL, selector, script or command. Preservation and inheritance are
-strict rules bound to their own P6 fixtures: each selects one item and waits for it, and a
-non-loading frame that lost the visible body or detail heading fails rather than being merely
-inconclusive. Those two fixtures have a cost ceiling of two schedules and a 30-second replay
-budget regardless of what the runner advertises. Versions are append-only: a revision supersedes the previous
+items, allowlisted steps and an identity or completion rule; it never carries a program, path,
+URL, selector, script or command. Versions are append-only: a revision supersedes the previous
 version in the same transaction and stamps a new canonical digest, and evidence binds the exact
 version and digest. A scenario names one source; a correction must name a thread and a person
 message in that thread. A correction- or decision-derived proposal is created as a draft and stays
@@ -5300,16 +5297,10 @@ never stored verbatim and the thread fallback for an inconclusive comparison is 
 that ends without the requested
 completion is inconclusive (`notCompleted`), never a pass or a finding, matching the Phase 1
 reference judge; there is no local build fallback and no simulated Futures replay
-substitutes for a browser observation. Every observed sample carries its `mutationBoundary` flag
-from the observer's DOM-mutation sampling, so a transient violation keeps whether it was seen at a
-frame boundary or only in mutation samples. The repository browser runner serves the real Reviews
-and Issues pages, the code-owned P6 hand-authored pages (`inbox.draft-preservation.v1` and
-`chief.model-inheritance.v1`), and, for the calibration fixture
-`reviews.switch-identity-fixture.v1`, the code-owned hand-authored broken Reviews page; that
-calibration is test scaffolding, not the production app, and the clean real pages remain the
-positive controls. The Issues fixture has positive and negative controls (the real page passes;
-the hand-authored broken/labeled/empty Issues pages exercise the same observer and rule), and
-the P6 pages carry their own negative controls. The runner executes in an owned process tree
+substitutes for a browser observation. The repository browser runner serves the real Reviews page
+and, for the calibration fixture `reviews.switch-identity-fixture.v1`, the code-owned hand-authored
+broken Reviews page; that calibration is test scaffolding, not the production app, and the clean
+real page remains the positive control. The runner executes in an owned process tree
 (`ManagedChild`; process group on Unix, job object on Windows), so timeout or cancellation stops
 nested browser processes as well as the wrapper; the core owns and removes the runner temp root
 on every exit path, and the repository browser runner tears down its nested Playwright group and
@@ -5319,29 +5310,7 @@ sequence found within budget and repeats it from fresh state; only a repeatable 
 finding. Run settlement, finding creation and finding events commit in one transaction. One active finding covers a scenario version (rerunning it does not reset repair
 attempts; verified or dismissed findings allow a new record); one repair owner and a different
 independent verifier are required, verification needs a passing run finished after the
-assignment, and a failed-verification attempt limit escalates to the person. A repeatable finding
-in a Ready project automatically selects one repair owner (a Builder writer first) and a different
-independent verifier (a Reviewer first), dispatches the owner through Crew delegation and records
-the task on the assignment; calibration and P6 test-scaffolding findings stay open for a Person.
-A queue failure restores the finding to Open, and a failed redispatch after clearing a task link
-escalates with the previous link and a Needs-you row instead of leaving an assigned finding without
-a task. When the owner task settles, the core dispatches the verifier bot;
-when the verifier task settles, it replays the unchanged scenario version and one deterministic
-unseen timing variation from fresh state, persists both runs and records the verdict with the
-acting verifier bot and both run ids. Passing both verifies the finding; a failure increments the
-attempt counter, redispatches the same owner once more below the limit, and at `MAX_FAILED_REPAIRS`
-(2) escalates with no further automatic work. The two verification observations set the run
-confidence together: Repeatable when they agree and Unstable when they disagree, never Repeatable
-from one observation. A failed fresh observation that is inconclusive, has no usable runner or
-fails to run spends no attempt and records no verdict; it clears the verifier task and claim and
-escalates the finding with a Needs-you row rather than leaving it in Verifying. The verification
-claim and verifier task
-id on the assignment are written atomically, so a repeated task-settled signal cannot start a
-second check. An escalated finding whose repair was a channel-delegated task (not a Crew task row)
-appears in the Needs you inbox as a `task_needs_person` decision row (non-dismissible, with the
-finding's title, reason and Chief thread); re-assigning or dismissing the finding clears it. A
-linked Crew task still moves to `needs_person`, and the escalation note still wakes the Chief
-thread when no inbox task row applies. Evidence is redacted
+assignment, and a failed-verification attempt limit escalates to the person. Evidence is redacted
 by default and the scenario retired or revised mid-run makes that run stale. A repeatable
 failure records the redacted observed frames of its first failing fresh repeat for the inline
 replay; a pass records none. In a Chief thread the finding is a persisted
@@ -5354,25 +5323,19 @@ support. The repository browser runner advertises variants when a person-configu
 map resolves four clean checkouts with distinct commits and trees, each with a matching build
 stamp and built UI; it returns the observed tree (commit, clean flag, custom tree digest, binary
 and UI digests), and the core requires frozen non-reserved candidate revisions, distinct four
-commits/trees and unchanged trees across repeats. The variant map may name a distinct `orbynd`
-binary per slot (`--<slot>-orbynd`), so backend-changing candidates run their own service
-binaries; each observed tree records the SHA-256 of its own configured binary. A runner digest
-pin in the person-configured runner JSON (`digest`) or config is checked against the capability
-probe's digest, and a mismatch reports the runner unavailable instead of trusting it. A missing,
-dirty, duplicate, mismatched, shifting or unadvertised variant is inconclusive; the static
-calibration and P6 hand-authored fixtures are not advertised or accepted for variant requests,
-and the opt-in real-build spec exercises four real variant trees (frontend variants over one
-backend in the shipped demo, distinct backend binaries when configured). Relevance
+commits/trees and unchanged trees across repeats. A missing, dirty, duplicate, mismatched,
+shifting or unadvertised variant is inconclusive; the static calibration fixture is not
+advertised or accepted for variant requests, and the opt-in real-build spec exercises four real
+frontend trees over one shared backend (backend-changing binaries remain a follow-up). Relevance
 selection keeps at most four overlapping pairs and replays the highest-ranked one; classification
 and question detection reuse the pure engine. Only a clean four-version result with two valid
 fixes that differ observably raises a question; a pre-existing base failure, an interaction, an
 investigate result or an inconclusive combined version records the versions and classification
 without asking the person to choose. Choosing fix 1 or fix 2
-atomically records one project decision with the dedicated source kind
-`counterexample_comparison` and evidence check kind `counterexample_comparison` (migration 150
-widens those CHECK lists while preserving existing rows), `source_ref_id` naming the comparison,
-bound to the compared revision and comparison digest, with repo-path scopes for the selected
-pair; accept both, decide later and dismiss record no policy. A changed scenario or checkout revision marks the
+atomically records one project decision (existing source kind `person_direct` and evidence
+check `project_test`, with `source_ref_id` naming the comparison, bound to the compared
+revision and comparison digest, with repo-path scopes for the selected pair); accept both,
+decide later and dismiss record no policy. A changed scenario or checkout revision marks the
 comparison stale: choosing is refused, while decide later and dismiss remain available and still
 record no rule; the answer transaction rechecks the scenario version, digest, status and checkout
 revision inside the transaction. A Person can cancel a live comparison through `POST
@@ -5411,7 +5374,9 @@ inconclusive or unconfirmed outcomes, and supplies `Measurements` to the in-proc
 `orbyn://counterexample/comparison/<id>@<digest>`). Exactly two measured candidates are supported;
 import is atomic, leaves the run proposed on any failure, writes no candidate rows on refusal and
 never merges or moves candidate branches. No HTTP route or model tool exposes the binding, gate
-receipts or import. The existing Reality Compare card renders the imported matrix.
+receipts or import. The existing Reality Compare card renders the imported matrix. Unmeasured
+optional offline/accessibility gates stay absent (`None`, shown `N/A` or `Unknown`) instead of
+being recorded as false.
 
 The measured pair must declare two canonical Git checkout roots before any gate starts.
 The first merge on the combined first-parent chain must have exactly A and B as its ordered
@@ -5433,9 +5398,8 @@ were renumbered in order to 134 (`usage_requests`), 135 (`crew_direct_messages`)
 (`crew_checkpoint_requests`). An incompatible
 database created by an unmerged feature build with the old ledger must stay untouched
 until it has a supported migration path. Version 133 requires both the Reality schema
-at 130 and the Counterexamples schema at 132. Migration 150 rebuilds the decision version and
-evidence tables to add the dedicated `counterexample_comparison` source and check kinds while
-copying every existing row.
+at 130 and the Counterexamples schema at 132. Migration 149 (`crew_reality_optional_gates.sql`)
+adds optional gate measurement flags.
 
 In a trusted project the Chief/Crew planning context (`crew_turn_context`) also carries a bounded
 `<crew-counterexample trust="data">` section with the latest active scenarios and unresolved
@@ -5447,13 +5411,12 @@ never accepted, run or policy) and `crew_counterexample_dispatch` to route the P
 repair owner through
 `crew_delegate` as exactly one task, recording the task id on the finding assignment. Assign,
 verify, dismiss and accept stay Person routes; the dispatch tool never assigns or decides and
-refuses a calibration-scenario finding. Automatic repair dispatch, independent verifier-bot
-dispatch with an unseen timing variation, and the Needs you row for channel-delegated repair
-tasks are wired in Core; the Person verify route also accepts an optional validated
-`variationRunId`. A second failed verification escalates the finding, moves a linked Crew repair
-task to `needs_person` so the needs-you inbox lists it, and otherwise wakes the finding's Chief
-thread; nothing loops past the limit. A linked repair-task stop commits in the same transaction as
-the finding transition.
+refuses a calibration-scenario finding. A second
+failed verification escalates the finding, moves a linked Crew repair task to `needs_person` so
+the needs-you inbox lists it, and otherwise wakes the finding's Chief thread; nothing is
+re-dispatched automatically. A linked repair-task stop commits in the same transaction as the
+finding transition. The independent verifier bot and an inbox row for channel-delegated
+repair tasks are not wired yet.
 
 Successful MCP `skill_load` calls record a `verified_mcp` entry with the delivered bytes' SHA-256 for a full response, or `partial_mcp` when the response was capped (migration 136 widened the state check by a safe table rebuild preserving old rows), in `crew_run_skill_ledger`, surfaced in the guidance inventory (`dna.rs`) and `Core::run_skill_reads` instead of hardcoding `"unknown"`. A partial read never shows a full verified-read badge; the run's `skill.loaded` event carries the delivered/original digests, bytes and truncation flag. See **Context injection evidence** above for worker context.
 
@@ -7160,7 +7123,7 @@ every method, path and which routes need a credential.
 | `GET /api/crew/projects/:id/workflows`, `DELETE /api/crew/projects/:id/workflows/:workflow_id` | Crew Reusable Workflows (migration 140, `sql/crew_planning/crew_workflows.sql`; read `Local`, delete `Person` + `local_only`, Preview). Project-scoped plan templates saved from a goal plan through `crew_delegate(action="save_workflow")` and started through `crew_delegate(action="plan", workflow_id, objective?)`; same plan rules and secret scan, 20/project, unique names, `404` unknown/other-project, no silent HTTP save or run. |
 | `GET /api/crew/projects/:id/briefing`, `POST /api/crew/projects/:id/routines`, `DELETE /api/crew/projects/:id/routines/:routine_id` | Crew Return Briefing & Connected Conditional Routines (migration 131, `sql/crew_routines_and_maintenance.sql`; read `Local`, writes `Person` + `local_only`, Preview). Return Briefing is a pure SQLite aggregation with **0 LLM calls** across decisions, continuity checkpoints, always-on observations, feature health, and paused routine receipts. The original method remains the end-to-end fallback; the registered `crew.briefing.read.v1` query (`BriefingReader` + inline `load_snapshot` + pure `read::aggregate`) is selected by default (the compiled default names both pilot reads; `ORBYN_KERNEL_READS=legacy` restores the original) and falls back on internal, unavailable or cancelled/shutdown failures, never on a refusal. The Activity card renders `ProjectReturnBriefing` directly (the static frontend contribution map was retired). Conditional routines reject cycles statically via DFS (`makes_loop`), cap runtime hops at `MAX_CHAIN_HOPS = 4`, deduplicate by `(routine_id, source_revision)` over a 7-day receipt window, honour UTC quiet hours, and pause (`paused_for_approval`) before any mutating step without human approval. |
 | `GET /api/crew/projects/:id/maintenance`, `POST /api/crew/projects/:id/maintenance/features`, `POST /api/crew/projects/:id/maintenance/features/:feature_id/watcher` | Autonomous Engineering Maintenance & Continuous Verification (migration 131, `sql/crew_routines_and_maintenance.sql`; read `Local`, writes `Person` + `local_only`, Preview). Tracks feature health `Verified -> AtRisk -> Invalidated -> Restored`, selectively marking only affected watched features `AtRisk`, never treating model confidence as proof (passing revalidation requires `evidence_uri`), capping repair proposals at `max_repair_attempts = 2` per revision with mandatory independent review, and preserving all health state and evidence when a watcher is disabled. |
-| `GET, POST /api/crew/projects/:id/reality`, `POST /api/crew/projects/:id/reality/:run_id/{evaluate,cancel}` | Parallel Reality Testing (migration 130, `sql/crew_reality.sql`; read `Local`, writes `Person` + `local_only`, Preview). The HTTP evaluation route rejects client metrics. Only the in-process `Core::import_reality_measurements` adapter may atomically compare a complete batch against frozen project, base, fixture, branch, tree, isolation, budget and independent gate receipts. The Counterexamples producer supplies trusted records (migration 133 binding, independent gate receipts and the Core-only MeasurementSource); no route can supply a score. `store::crew_reality::evaluate::compare_candidates` leaves ties and unranked trade-offs for a person. Cancellation preserves branches. |
+| `GET, POST /api/crew/projects/:id/reality`, `POST /api/crew/projects/:id/reality/:run_id/{evaluate,cancel}` | Parallel Reality Testing (migrations 130 and 149, `sql/crew_reality.sql`, `sql/crew_reality_optional_gates.sql`; read `Local`, writes `Person` + `local_only`, Preview). The HTTP evaluation route rejects client metrics. Only the in-process `Core::import_reality_measurements` adapter may atomically compare a complete batch against frozen project, base, fixture, branch, tree, isolation, budget and independent gate receipts. The Counterexamples producer supplies trusted records (migration 133 binding, independent gate receipts and the Core-only MeasurementSource); no route can supply a score. Unmeasured optional offline/accessibility gates persist as absent and render `N/A`/`Unknown` rather than red `Fail`. `store::crew_reality::evaluate::compare_candidates` leaves ties and unranked trade-offs for a person. Cancellation preserves branches. |
 | `GET /api/ide/status`, `POST /api/ide/{mode,open,handoff}` | `Local`. In-memory ADE ↔ IDE mode status, surface/dock switching, file-open coordination and code/diagnostic handoff (`#3335`, `host::ide`). |
 | `GET /api/plugins`, `PUT /api/plugins/:id` | Unified Plugins Hub overview (`Local`) and per-plugin enable/disable & config write (`Person`). |
 | `GET, PUT /api/computer/config`, `GET /api/computer/permissions`, `GET, PUT /api/computer/grants`, `DELETE /api/computer/grants/:app_id`, `GET /api/computer/history` | Computer Use `(Beta)` config, permission status, per-app consent grants, and action history (reads `Local`, writes/deletes `Person`). |

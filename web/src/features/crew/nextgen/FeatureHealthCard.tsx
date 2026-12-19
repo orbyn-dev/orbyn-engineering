@@ -7,6 +7,8 @@ import "./nextgen.css";
 export interface FeatureHealthCardProps {
   state: CrewMaintenanceState;
   onToggleWatcher?: (feature: CrewFeatureHealth, enabled: boolean) => void;
+  /** One atomic request for the whole list, so a bulk pause cannot race per-row writes. */
+  onToggleAllWatchers?: (enabled: boolean) => void;
   onProposeRepair?: (feature: CrewFeatureHealth) => void;
   onViewDecision?: (feature: CrewFeatureHealth) => void;
   disabled?: boolean;
@@ -24,6 +26,7 @@ const HEALTH_BADGES: Record<FeatureHealthState, { label: string; className: stri
 export function FeatureHealthCard({
   state,
   onToggleWatcher,
+  onToggleAllWatchers,
   onProposeRepair,
   onViewDecision,
   disabled = false,
@@ -34,6 +37,10 @@ export function FeatureHealthCard({
   const totalChecks = state.features.reduce((sum, feature) => sum + feature.boundCheckIds.length, 0);
 
   const toggleAll = (pause: boolean) => {
+    if (onToggleAllWatchers) {
+      onToggleAllWatchers(!pause);
+      return;
+    }
     for (const feature of state.features) {
       if (feature.watcherEnabled === pause) {
         onToggleWatcher?.(feature, !pause);
@@ -51,7 +58,7 @@ export function FeatureHealthCard({
               <input
                 type="checkbox"
                 checked={allPaused}
-                disabled={disabled || !onToggleWatcher}
+                disabled={disabled || (!onToggleWatcher && !onToggleAllWatchers)}
                 onChange={(event) => toggleAll(event.target.checked)}
               />
               Pause watcher
@@ -130,7 +137,7 @@ export function FeatureHealthCard({
         <div className="cng-card" role="status" aria-label="Watcher paused">
           <div className="cng-line">
             <strong>Watcher paused · Evidence preserved</strong>
-            {onToggleWatcher ? (
+            {onToggleWatcher || onToggleAllWatchers ? (
               <button
                 type="button"
                 className="cng-btn"

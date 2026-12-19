@@ -121,6 +121,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher",
     ),
+    ("POST", "/api/crew/projects/{id}/maintenance/watcher"),
     ("POST", "/api/crew/projects/{id}/continuity/policy"),
     (
         "POST",

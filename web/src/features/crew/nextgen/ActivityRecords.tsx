@@ -141,7 +141,8 @@ export function ActivityRecords({ projectId }: { projectId: string }): JSX.Eleme
       </RecordSection>
       <RecordSection title="Feature health" projectId={projectId} load={maintenance}>
         {(state, write, busy) => <FeatureHealthCard state={state} disabled={busy}
-          onToggleWatcher={(feature, enabled) => write(() => api.setFeatureWatcher(feature.id, { enabled }))} />}
+          onToggleWatcher={(feature, enabled) => write(() => api.setFeatureWatcher(feature.id, { enabled }))}
+          onToggleAllWatchers={(enabled) => write(() => api.setAllFeatureWatchers({ enabled }))} />}
       </RecordSection>
     </section>
   );
