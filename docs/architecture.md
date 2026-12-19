@@ -5417,8 +5417,10 @@ widens those CHECK lists while preserving existing rows), `source_ref_id` naming
 bound to the compared revision and comparison digest, with repo-path scopes for the selected
 pair; accept both, decide later and dismiss record no policy. A changed scenario or checkout revision marks the
 comparison stale: choosing is refused, while decide later and dismiss remain available and still
-record no rule; the answer transaction rechecks the scenario version, digest, status and checkout
-revision inside the transaction. A Person can cancel a live comparison through `POST
+record no rule; the answer transaction re-resolves the checkout root and rechecks the scenario
+version, digest, status and checkout revision inside the transaction. A version that fails after
+its first replay keeps its recorded trace while staying inconclusive and accepting no tree. A
+Person can cancel a live comparison through `POST
 .../comparisons/{comparison}/cancel`; it becomes inconclusive and a late result cannot overwrite
 it. A question
 is a persisted `crew.counterexample_comparison` timeline event rendered as a paired card

@@ -308,7 +308,10 @@ pair is relevant, no comparison is created.
   two minutes); the whole comparison is bounded to four versions' budget. Per version the record
   holds the outcome, repeat confidence, effective status, violation, earliest frame, the observed
   tree identity and the recorded frames of the first replay (bounded); no state is invented for
-  display. A runner
+  display. A version that fails after its first replay keeps that recorded trace, earliest frame
+  and violation for inspection, stays inconclusive and accepts no tree identity. Each version
+  emits a structured log line with its outcome, status, repeats and elapsed time; a failed
+  version logs its bounded, redacted reason. A runner
   failure, timeout, incomplete observation or scenario change during the run is `inconclusive`,
   never a clean pass.
 - **Classification.** `clean`, `preExisting` (the shared base fails repeatably; label it, do not
@@ -341,8 +344,9 @@ pair is relevant, no comparison is created.
   stays readable but is marked stale: choosing fix 1, fix 2 or accept both is refused and the
   card shows `needs replay`; decide later and dismiss remain available and still record no
   rule. Repeating an identical answer is harmless; a conflicting or second final answer is
-  refused. The checkout revision is re-read inside the answer transaction as well as before it, so
-  a commit landing between the read and the answer write is refused. A Person can cancel a live
+  refused. The checkout root is re-resolved and its HEAD is re-read inside the answer transaction
+  as well as before it, so a commit or thread worktree change landing between the read and the
+  answer write is refused. A Person can cancel a live
   comparison through `POST .../comparisons/{comparison}/cancel`; it marks the comparison
   `inconclusive` (never a pass or a question), signals the runner tree and a late result cannot
   overwrite it. A service restart marks an interrupted running comparison `inconclusive`.

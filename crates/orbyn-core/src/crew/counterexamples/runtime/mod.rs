@@ -26,7 +26,7 @@ pub(super) use replay::execute_schedule;
 use super::runner::ScenarioRunner;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::source_control::git::git_hardened_capped;
+use crate::source_control::git::{git_hardened_capped, head_commit_blocking};
 use crate::util::{new_id, now};
 
 /// The plan's bounds: at most eight schedules, three fresh repeats and a two-minute replay budget.
@@ -82,6 +82,20 @@ impl Core {
             ));
         }
         Ok(sha)
+    }
+
+    /// The same checkout revision read as [`Self::scenario_revision`], blocking so an answer
+    /// transaction can re-resolve the root and re-read HEAD before it commits. A non-Git project
+    /// keeps the `runner` sentinel; a Git read error fails closed.
+    pub(crate) fn scenario_revision_blocking(
+        &self,
+        project: &str,
+        thread: Option<&str>,
+    ) -> Result<String> {
+        let Some(root) = self.scenario_checkout_root(project, thread)? else {
+            return Ok("runner".into());
+        };
+        head_commit_blocking(&root)
     }
 
     /// The checkout root whose revision a run or comparison binds, or `None` for a non-Git
