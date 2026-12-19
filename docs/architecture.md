@@ -4375,17 +4375,16 @@ revision, the target Git root, the selected checkout, branch and revision, and t
 the agent
 must read the target's instructions itself because discovery across a Git boundary
 is not guaranteed and target rules specialize shared methods. Engines with a
-dedicated system/developer prompt channel (Claude `systemPrompt.append`, Codex
+dedicated system/developer prompt channel (Claude `--append-system-prompt`, Codex
 `developerInstructions`) receive this context there; every other hosted family
 (`acp`, `cursor`, `muse`, `pi`, and any future family without a context option)
 receives it prepended to the turn prompt on non-compact runs so context (including
 `<chief_of_staff_coordinator>`) is never silently dropped. The event log keeps
 the user's prompt alone.
 The Claude CLI passes it with `--append-system-prompt` on every run kind and keeps the
-stdin prompt bare; the SDK path uses `systemPrompt.append`. Both paths disable Claude's
-system-prompt snapshot (`--system-prompt-snapshot off`; SDK `systemPrompt.snapshot: false` on
-the claude_code preset, which is sent even without appended context) so a resumed turn
-receives the current context and instruction text, not the first request's recorded copy.
+stdin prompt bare; it disables Claude's system-prompt snapshot (`--system-prompt-snapshot off`)
+so a resumed turn receives the current context and instruction text, not the first
+request's recorded copy.
 
 For engines that do not own target instruction loading, the resolved checkout
 instructions follow in an `<orbyn_instructions trust="project-data">` block with a
