@@ -82,7 +82,7 @@ export function isBundledSignInFailure(failure: NoticeItem, failedEngineId: stri
     return failure.signIn.bundled || (!failure.signIn.engine && isBundledEngineId(failedEngineId));
   }
   if (!isBundledEngineId(failedEngineId)) return false;
-  return /isn['’]t connected\. open connection settings|not logged in|not signed in|authentication required|invalid api key|unauthorized|401/i.test(failure.text);
+  return /isn['’]t connected\. open connection settings|not logged in|not signed in|authentication required|invalid api key|no api key|missing api key|missing_credential|unauthorized|401/i.test(failure.text);
 }
 
 export function formatFailureCopy(

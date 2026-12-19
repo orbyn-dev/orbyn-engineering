@@ -238,7 +238,7 @@ it("says a locked keychain and a denied one apart, and a retry asks for the key 
   expect(seen).toHaveBeenCalledTimes(2);
 });
 
-it("enginehost-keychain-revoke: Remove… asks first with a red button, deletes only what Orbyn saved and keeps threads running", async () => {
+it("enginehost-keychain-revoke: Remove… asks first with a red button, deletes what Orbyn saved and warns that running threads stop", async () => {
   const mock = createEngineHostMock();
   const removeKey = mock.removeKey;
   let finishWrite!: () => void;
@@ -253,7 +253,7 @@ it("enginehost-keychain-revoke: Remove… asks first with a red button, deletes 
   expect(screen.getByRole("button", { name: "Replace…" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Remove…" }));
   const dialog = await screen.findByRole("dialog", { name: "Remove Cursor’s API key from the keychain?" });
-  expect(within(dialog).getByText("Deletes the saved key. Cursor falls back to its own sign-in; running threads keep going.")).toBeVisible();
+  expect(within(dialog).getByText("Deletes the saved key and stops running Cursor threads, including named accounts.")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Remove key" })).toHaveClass("btn-danger");
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(mock.writes).toEqual([]);
@@ -412,6 +412,9 @@ function stubService(start: Record<string, unknown>, keyAnswer: () => Response) 
   let current = start;
   const sent: { method: string; url: string; body?: string; person: boolean }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    if (!url.includes("/engine-credentials/cursor")) {
+      return new Response(JSON.stringify({ code: "not_found", message: "This engine does not keep a key." }), { status: 404 });
+    }
     const headers = new Headers(init.headers);
     sent.push({ method: init.method ?? "GET", url, body: init.body as string | undefined, person: headers.has(PERSON_HEADER) });
     if (init.method === "PUT" && url.endsWith("/key")) return keyAnswer();

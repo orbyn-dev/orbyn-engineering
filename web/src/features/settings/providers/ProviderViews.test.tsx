@@ -1,8 +1,10 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
+import { createEngineHostMock } from "../../../../mock/engineHost";
 import type { EngineStatus } from "../../../api/types";
+import { setEngineHostApi } from "../../enginehost";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
@@ -215,14 +217,19 @@ it("renders canonical 16px ProviderLogo marks in the Providers table for every b
   expect(within(deepseekRow).getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
 });
 
-it("shows DeepSeek Preview pill, install hint when uninstalled, and zero-key ProviderDetail without KeyStorageRow", async () => {
+afterEach(() => { setEngineHostApi(null); });
+
+it("shows DeepSeek Preview pill, install hint when uninstalled, and KeyStorageRow for DEEPSEEK_API_KEY", async () => {
+  setEngineHostApi(createEngineHostMock({
+    storage: [{ engine_id: "deepseek", name: "DeepSeek", choice: "not_asked" }],
+  }));
   const uninstalledDeepSeek: EngineStatus = {
     ...stubEngine("deepseek", "DeepSeek"),
     tier: "acp",
     installed: false,
     path: null,
     version: null,
-    auth: "not_applicable",
+    auth: "logged_out",
     install_command: "npm i -g @deepseek-ai/dsh",
   };
   const emptyStore = { raw: [], instances: [], disabled: false, error: null, conflict: false, reload: () => undefined, save: async () => null };
@@ -250,12 +257,13 @@ it("shows DeepSeek Preview pill, install hint when uninstalled, and zero-key Pro
   );
   expect(screen.getByRole("heading", { name: "DeepSeek" })).toBeVisible();
   expect(screen.getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
-  expect(screen.getByText(/zero keys stored in Orbyn/i)).toBeVisible();
-  expect(screen.getByText("DSH_PERMISSION_MODE")).toBeVisible();
+  expect(screen.queryByText(/zero keys stored in Orbyn/i)).toBeNull();
+  expect(screen.getByText("Not connected · API key required")).toBeVisible();
   expect(screen.getByText("npm i -g @deepseek-ai/dsh")).toBeVisible();
   expect(screen.getByRole("button", { name: "Copy install command" })).toBeVisible();
-  expect(screen.queryByText(/API key/i)).toBeNull();
-  expect(screen.queryByText(/keychain/i)).toBeNull();
+  expect(await screen.findByText("API key", { selector: ".setting-line-title" })).toBeVisible();
+  expect(screen.getByText("DEEPSEEK_API_KEY")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Choose…" })).toBeVisible();
 });
 
 it("does not show @deepseek-ai/dsh install hint or zero-key DSH_PERMISSION_MODE on a custom non-deepseek engine named DeepSeek via Ollama", async () => {
