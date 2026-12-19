@@ -223,28 +223,8 @@ impl Core {
 
     /// Every thread's linked issues, oldest link first.
     pub fn issue_links(&self) -> Result<BTreeMap<String, Vec<IssueRef>>> {
-        use crate::issues::kernel::{IssuesThreadReadInput as In, IssuesThreadState as St};
         self.require_issues_enabled()?;
-        if !self.kernel_read_selected(crate::issues::kernel::ISSUES_THREAD_STATE_QUERY_KEY) {
-            return self.issue_links_original();
-        }
-        let mut out = BTreeMap::new();
-        for (tid, preloaded) in self.store.issue_links()? {
-            let fallback = preloaded.clone();
-            let orig = || {
-                Ok(St {
-                    links: fallback,
-                    ..Default::default()
-                })
-            };
-            let links = self
-                .read_issues_thread_state(&tid, In::Links(Some(preloaded)), orig)?
-                .links;
-            if !links.is_empty() {
-                out.insert(tid, links);
-            }
-        }
-        Ok(out)
+        self.issue_links_original()
     }
 
     pub(crate) fn issue_links_original(&self) -> Result<BTreeMap<String, Vec<IssueRef>>> {

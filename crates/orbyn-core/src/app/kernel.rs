@@ -26,24 +26,12 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::conversation::plan_kernel::register_kernel(builder)?;
         crate::source_control::scm::watch_kernel::register_kernel(builder)?;
         crate::source_control::scm::step_watch_kernel::register_kernel(builder)?;
-        crate::issues::kernel::register_kernel(builder)?;
         Ok(())
     })
 }
 
 pub(super) fn build_integrations(kernel_integrations: &[String]) -> IntegrationRegistry {
-    let mut registry =
-        IntegrationRegistry::new(KernelIntegrationSelector::from_keys(kernel_integrations));
-    let descriptor = crate::issues::kernel::INTEGRATION;
-    if let Err(error) = registry.register(descriptor) {
-        tracing::error!(
-            %error,
-            key = descriptor.key,
-            "could not register Kernel integration adapter; legacy path remains"
-        );
-        return IntegrationRegistry::new(KernelIntegrationSelector::Legacy);
-    }
-    registry
+    IntegrationRegistry::new(KernelIntegrationSelector::from_keys(kernel_integrations))
 }
 
 /// Registers the compiled pilot plugins through `register` and builds the registry. A defect in
@@ -109,13 +97,13 @@ impl Core {
 
     /// Whether the compiled Kernel integration adapter `key` is active (registered, selected,
     /// not forced legacy, and not shut down).
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[allow(dead_code)]
     pub(crate) fn kernel_integration_selected(&self, key: &str) -> bool {
         self.integrations.is_active(key)
     }
 
     /// Compiled Kernel integration adapter registry.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[allow(dead_code)]
     pub(crate) fn integration_registry(&self) -> &IntegrationRegistry {
         &self.integrations
     }
