@@ -55,6 +55,7 @@ describe("layouts by window width", () => {
     await user.click(screen.getByRole("button", { name: "Search chats" }));
     await user.click(await screen.findByRole("button", { name: /^Focus view/ }));
     expect(sidebar()).toBeNull();
+    expect(screen.getByRole("button", { name: "Exit Focus" })).toBeVisible();
     await waitFor(() => expect(panel()).toBeNull());
     expect(useUi.getState().sidebarCollapsed).toBe(false);
     expect(useUi.getState().panelOpen).toBe(true);
@@ -64,6 +65,22 @@ describe("layouts by window width", () => {
     expect(panel()).toBeVisible();
     expect(useUi.getState().panelTab).toBe(tab);
     expect(screen.getByRole("textbox", { name: /^Message/ })).toHaveFocus();
+    await user.keyboard("{Control>}k{/Control}");
+    await user.click(await screen.findByRole("button", { name: /^Focus view/ }));
+    expect(sidebar()).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Exit Focus" }));
+    expect(sidebar()).toBeVisible();
+    expect(panel()).toBeVisible();
+  });
+
+  it("keeps Search reachable from the title bar on a narrow window", async () => {
+    setViewportWidth(375);
+    const user = userEvent.setup();
+    render(<App />);
+    const search = await screen.findByRole("button", { name: "Search chats" }, { timeout: 8000 });
+    expect(search).toBeVisible();
+    await user.click(search);
+    expect(await screen.findByRole("dialog", { name: "Search chats" })).toBeVisible();
   });
 
   it("docks the sidebar, the thread and the panel from 1160 px", async () => {

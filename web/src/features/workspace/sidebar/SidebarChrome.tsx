@@ -75,6 +75,7 @@ export function SidebarNav({ route, returnTo }: { route: Route; returnTo?: Route
   const work = ["crew", "gate", "pulls", "issues", "tasks", "plugins"].includes(route.name);
   const [open, setOpen] = useState(work);
   const canReturn = !["home", "new", "project", "thread"].includes(route.name);
+  const returnLabel = returnTo?.name === "project" ? "Back to project" : "Back to Chat";
   useEffect(() => {
     if (work) setOpen(true);
   }, [work, route.name]);
@@ -84,7 +85,7 @@ export function SidebarNav({ route, returnTo }: { route: Route; returnTo?: Route
       <DisclosureRow title={<><BriefcaseBusiness size={16} aria-hidden />Work</>} open={open} onOpenChange={setOpen} className="sidebar-ws-disclosure">
         <div className="sidebar-ws-list"><SidebarWorkLinks route={route} /></div>
       </DisclosureRow>
-      {canReturn && returnTo ? <NavRow label="Back to Chat" icon={<ArrowLeft size={16} aria-hidden />} route={returnTo} current={false} /> : null}
+      {canReturn && returnTo ? <NavRow label={returnLabel} icon={<ArrowLeft size={16} aria-hidden />} route={returnTo} current={false} /> : null}
     </div>
   );
 }

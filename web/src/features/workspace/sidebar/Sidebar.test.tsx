@@ -221,6 +221,8 @@ it("does not count installed providers as active and hides a disabled account de
   rerender(<Sidebar route={{ name: "pulls" }} returnTo={{ name: "thread", id: "frame-sb-a" }} />);
   expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "#/threads/frame-sb-a");
   expect(screen.getByText("Fix login redirect")).toBeVisible();
+  rerender(<Sidebar route={{ name: "pulls" }} returnTo={{ name: "project", projectId: "frame-sb-p1" }} />);
+  expect(screen.getByRole("link", { name: "Back to project" })).toHaveAttribute("href", "#/projects/frame-sb-p1");
 });
 
 it("preserves the chat list and its active filter when Reviews opens", async () => {

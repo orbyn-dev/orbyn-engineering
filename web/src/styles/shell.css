@@ -122,6 +122,26 @@
   opacity: 0.55;
   cursor: default;
 }
+.focus-exit {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-7);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-meta);
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.focus-exit:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
 .titlebar-end {
   position: absolute;
   top: 0;
