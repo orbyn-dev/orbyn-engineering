@@ -353,6 +353,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_facts",
             "crew_fallback_policies",
             "crew_feature_health",
+            "crew_feature_repair_proposals",
             "crew_finding_dismissals",
             "crew_finding_repros",
             "crew_findings",
