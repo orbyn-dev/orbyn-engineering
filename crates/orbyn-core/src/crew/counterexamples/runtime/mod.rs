@@ -20,12 +20,14 @@ use tokio::time::Instant;
 pub(crate) mod convert;
 mod replay;
 
+pub(super) use convert::{engine_spec, summary_for};
+pub(super) use replay::execute_schedule;
+
 use super::runner::ScenarioRunner;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::source_control::git::git_hardened_capped;
 use crate::util::{new_id, now};
-use convert::engine_spec;
 
 /// The plan's bounds: at most eight schedules, three fresh repeats and a two-minute replay budget.
 const MAX_SCHEDULES: u32 = 8;
