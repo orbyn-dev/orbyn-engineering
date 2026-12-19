@@ -38,7 +38,7 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat) return;
       const state = useVoiceStore.getState();
-      if (!state.voiceEnabled || !canSendPersonKey()) return;
+      if (!state.voiceEnabled || !state.modelReady || !canSendPersonKey()) return;
       if (!matchesVoiceHotkey(event, state.hotkey || DEFAULT_VOICE_HOTKEY)) return;
       event.preventDefault();
       void state.togglePill(threadIdRef.current);

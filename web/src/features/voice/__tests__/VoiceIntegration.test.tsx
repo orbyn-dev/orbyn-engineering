@@ -35,6 +35,7 @@ function GlobalKeysHarness() {
 describe("Voice shell & composer integration", () => {
   beforeEach(() => {
     useVoiceStore.getState().reset();
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
     useComposerChips.setState({ chips: {}, reviewDrafts: {} });
     useModelStore.setState(useModelStore.getInitialState(), true);
     useUi.setState({ drafts: {} });
@@ -147,5 +148,18 @@ describe("Voice shell & composer integration", () => {
     });
     expect(startSpy).toHaveBeenCalledWith({ thread_id: thread.id });
     expect(useVoiceStore.getState().pillOpen).toBe(true);
+  });
+
+  it("ignores the in-app hotkey when no ASR backend is ready", async () => {
+    vi.spyOn(api, "keybindings").mockResolvedValue({ path: "", rules: [], issues: [], conflicts: [] });
+    const startSpy = vi.spyOn(api, "voiceStart");
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: false });
+    render(<GlobalKeysHarness />);
+
+    await act(async () => {
+      fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true });
+      await Promise.resolve();
+    });
+    expect(startSpy).not.toHaveBeenCalled();
   });
 });

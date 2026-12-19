@@ -45,7 +45,7 @@ export interface VoiceState {
 }
 
 export const INITIAL_VOICE_DATA = {
-  voiceEnabled: true,
+  voiceEnabled: false,
   floatingPillEnabled: true,
   hotkey: DEFAULT_VOICE_HOTKEY,
   computerUseEnabled: false,
@@ -61,7 +61,7 @@ export const INITIAL_VOICE_DATA = {
   activeWindow: null as VoiceActiveWindow | null,
   activeThreadId: null as string | null,
   error: null as string | null,
-  modelReady: true,
+  modelReady: false,
   onTranscriptFinal: null as TranscriptFinalCallback | null,
 };
 

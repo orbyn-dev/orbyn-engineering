@@ -164,7 +164,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           ? state.includeActiveWindow || snapshot.includeActiveWindowDefault
           : false,
         modelReady: snapshot.modelReady,
-        ...(snapshot.status?.error ? { error: snapshot.status.error } : {}),
+        error: snapshot.modelReady && snapshot.status?.error ? snapshot.status.error : null,
       }));
     },
 
