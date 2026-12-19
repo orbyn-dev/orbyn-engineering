@@ -292,3 +292,138 @@ mod tests {
         );
     }
 }
+#[cfg(test)]
+mod known_engine_config_tests {
+    use crate::config_env::known_engine_ids;
+    #[test]
+    fn known_discovery_config_is_optional_and_rejects_invalid_json() {
+        assert_eq!(known_engine_ids(None).unwrap(), None);
+        assert_eq!(
+            known_engine_ids(Some(std::ffi::OsStr::new("[]"))).unwrap(),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            known_engine_ids(Some(std::ffi::OsStr::new(r#"["opencode"]"#))).unwrap(),
+            Some(vec!["opencode".into()])
+        );
+        for value in ["", "broken", "null", "{}", "[1]", r#""opencode""#] {
+            assert_eq!(
+                known_engine_ids(Some(std::ffi::OsStr::new(value))).unwrap_err(),
+                "ORBYN_KNOWN_ENGINE_IDS must be a JSON array of strings.",
+                "{value}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod crew_merge_config_tests {
+    use crate::config_env::crew_merge_config;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn merge_policy_is_local_bounded_and_off_without_preview() {
+        assert_eq!(
+            crew_merge_config(false, Some(OsStr::new("bad")), Some(OsStr::new("1"))).unwrap(),
+            (Vec::new(), None)
+        );
+        assert_eq!(
+            crew_merge_config(true, None, None).unwrap(),
+            (Vec::new(), None)
+        );
+        let (checks, interval) = crew_merge_config(
+            true,
+            Some(OsStr::new(r#"["Rust (windows-2022)","Web"]"#)),
+            Some(OsStr::new("60")),
+        )
+        .unwrap();
+        assert_eq!(checks, ["Rust (windows-2022)", "Web"]);
+        assert_eq!(interval, Some(std::time::Duration::from_secs(60)));
+        for bad in ["null", "{}"] {
+            assert_eq!(
+                crew_merge_config(true, Some(OsStr::new(bad)), None).unwrap_err(),
+                "ORBYN_CREW_REQUIRED_CHECKS must be a JSON array of check names.",
+                "{bad}"
+            );
+        }
+        for bad in [r#"[""]"#, r#"["ci","ci"]"#, r#"[" ci"]"#] {
+            assert_eq!(
+                crew_merge_config(true, Some(OsStr::new(bad)), None).unwrap_err(),
+                "ORBYN_CREW_REQUIRED_CHECKS accepts at most 128 unique nonempty check names of at most 200 bytes.",
+                "{bad}"
+            );
+        }
+        for bad in ["0", "59", "86401", "invalid", "-1"] {
+            assert_eq!(
+                crew_merge_config(true, None, Some(OsStr::new(bad))).unwrap_err(),
+                "ORBYN_CREW_WATCH_INTERVAL_SECS must be 60 to 86400, or unset to disable.",
+                "{bad}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod background_watch_interval_tests {
+    use crate::config_env::{background_watch_interval, dev_background_watch_interval};
+    use std::ffi::OsStr;
+
+    #[test]
+    fn background_interval_is_off_by_default_and_bounded() {
+        assert_eq!(background_watch_interval(None).unwrap(), None);
+        assert_eq!(
+            background_watch_interval(Some(OsStr::new("60"))).unwrap(),
+            Some(std::time::Duration::from_secs(60))
+        );
+        assert_eq!(
+            background_watch_interval(Some(OsStr::new("86400"))).unwrap(),
+            Some(std::time::Duration::from_secs(86400))
+        );
+        for bad in ["0", "59", "86401", "invalid", "-1"] {
+            assert_eq!(
+                background_watch_interval(Some(OsStr::new(bad))).unwrap_err(),
+                "ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS must be 60 to 86400, or unset for off.",
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn dev_background_interval_is_off_without_preview_and_bounded() {
+        assert_eq!(
+            dev_background_watch_interval(false, Some(OsStr::new("bad"))).unwrap(),
+            None
+        );
+        assert_eq!(dev_background_watch_interval(true, None).unwrap(), None);
+        assert_eq!(
+            dev_background_watch_interval(true, Some(OsStr::new("50"))).unwrap(),
+            Some(std::time::Duration::from_millis(50))
+        );
+        assert_eq!(
+            dev_background_watch_interval(true, Some(OsStr::new("86400000"))).unwrap(),
+            Some(std::time::Duration::from_secs(86400))
+        );
+        for bad in ["0", "49", "86400001", "invalid", "-1"] {
+            assert_eq!(
+                dev_background_watch_interval(true, Some(OsStr::new(bad))).unwrap_err(),
+                "ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS must be 50 to 86400000, or unset.",
+                "{bad}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod default_on_flag_tests {
+    use crate::config_env::parse_default_on_flag;
+
+    #[test]
+    fn default_on_flags_stay_on_unless_explicitly_disabled() {
+        for raw in [None, Some(""), Some("1"), Some("true")] {
+            assert!(parse_default_on_flag(raw), "{raw:?}");
+        }
+        for raw in [Some("0"), Some("false")] {
+            assert!(!parse_default_on_flag(raw), "{raw:?}");
+        }
+    }
+}
