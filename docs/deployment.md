@@ -201,6 +201,8 @@ Desktop bundles are built manually via [`.github/workflows/release.yml`](../.git
 | `ORBYN_CURSOR_SDK_MODULE` | `engine-host` | Override dynamic import path for the Cursor SDK |
 | `ORBYN_CODE_MODE`, `ORBYN_CREW_PREVIEW`, `ORBYN_ISSUES`, `ORBYN_MULTI_REPO` | `orbynd` | Default-on feature flags (`0` or `false` opts out) |
 | `ORBYN_KERNEL_READS` | `orbynd` | Trusted local Kernel read selector: `legacy`/`0`/`false`/`off` or blank keeps original paths; `registered`/`1`/`true`/`on`/`*` routes registered pilot reads through the Kernel; comma-separated query keys select exact reads; unset keeps the compiled default (both pilot reads) |
+| `ORBYN_KERNEL_CONTEXT` | `orbynd` | Turn-context selector: `contributors`/`1`/`true`/`on` enables ordered contributors; `legacy`/`0`/`false`/`off` keeps legacy context even under `ORBYN_KERNEL_READS=*`; unset follows the read selector |
+| `ORBYN_KERNEL_DRIVERS`, `ORBYN_KERNEL_PROVIDERS` | `orbynd` | Compiled driver-factory / provider-adapter selectors: `legacy`/`0`/`false`/`off`/unset keeps legacy paths; `registered`/`1`/`true`/`on`/`*` selects all compiled families; comma list selects exact families |
 | `ORBYN_CREW_REQUIRED_CHECKS` | `orbynd` | JSON array of required check names (max 128) |
 | `ORBYN_CREW_WATCH_INTERVAL_SECS`, `ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS` | `orbynd` | Watch intervals in seconds (`60`–`86400`; unset disables) |
 | `ORBYN_BROWSER`, `ORBYN_BROWSER_HEADLESS`, `ORBYN_BROWSER_IN_PROCESS_GPU`, `ORBYN_AGENT_DESKTOP` | `orbynd` | Managed browser path/flags and optional desktop helper binary |
