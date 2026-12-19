@@ -381,6 +381,7 @@
     ["GET","/api/threads/{id}/terminals/{terminal}/output/events","local"],
     ["GET","/api/threads/{id}/terminals/{terminal}/scrollback","local"],
     ["GET","/api/threads/{id}/tools","local"],
+    ["GET","/api/threads/{id}/turn-totals","local"],
     ["GET","/api/threads/{id}/usage","local"],
     ["GET","/api/threads/{id}/watches","local"],
     ["GET","/api/threads/{id}/workflows/{item}/script","local"],

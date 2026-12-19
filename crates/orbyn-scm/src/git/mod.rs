@@ -20,8 +20,8 @@ pub use exec::{
     head_commit_blocking, primary_checkout, reads_attributes_from_source, text,
 };
 pub use snapshot::{
-    branch_diff, commit_diff, diff, diff_between, is_revision, recent_commits, restore_worktree,
-    same_tree, snapshot, staged_diff,
+    branch_diff, commit_diff, diff, diff_between, diff_between_totals, is_revision, recent_commits,
+    restore_worktree, same_tree, snapshot, staged_diff,
 };
 pub use unstage::{unstage_hunk, validate_unstage_hunk};
 #[allow(unused_imports)]
