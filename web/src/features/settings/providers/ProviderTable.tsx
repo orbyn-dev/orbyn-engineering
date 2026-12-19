@@ -17,7 +17,6 @@ import type { InstanceStore } from "./ProviderInstances";
 import { PreferenceInheritance } from "../rows/PreferenceInheritance";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { hasProviderDetail } from "./providerDetailFamily";
-import { ClaudeCollapsibleRow } from "./ClaudePathRows";
 
 const KEY = "disabled_engines";
 
@@ -152,7 +151,7 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
       : null;
     const statusNode = <Status engine={engine} labelled={entry?.labels.includes("not_found") ?? false} entry={entry} />;
     const labelsNode = <Labels entry={entry} showsCantStart={engine.installed} />;
-    const switchLabel = !engine.instance_of && engine.id === "claude" ? "Use Claude" : `Use ${accessibleName}`;
+    const switchLabel = `Use ${accessibleName}`;
     const inUseSwitch = row ? (
       row.mixed ? (
         <button
@@ -177,22 +176,6 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
         />
       )
     ) : null;
-    if (!engine.instance_of && engine.id === "claude") {
-      return (
-        <ClaudeCollapsibleRow
-          key={engine.id}
-          engine={engine}
-          entry={entry}
-          openable={openable}
-          note={note}
-          signedOutCommand={signedOutCommand}
-          statusNode={statusNode}
-          labelsNode={labelsNode}
-          inUseSwitch={inUseSwitch}
-          onOpen={onOpen}
-        />
-      );
-    }
     return (
       <div key={engine.id} role="row" className={openable ? "set-tr set-tr-open" : "set-tr"} onClick={openable ? () => onOpen(engine.id) : undefined}>
         <span role="cell">
