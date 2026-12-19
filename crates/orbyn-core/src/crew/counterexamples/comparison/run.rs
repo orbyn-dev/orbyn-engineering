@@ -448,86 +448,78 @@ impl Core {
         next.digest = orbyn_store::counterexample_comparison_digest(&next)?;
         let project = next.project_id.clone();
         let id = next.id.clone();
-        let settled = self.store.counterexample_transition_comparison(
+        let thread_id = next.thread_id.clone();
+        let events = comparison_events(&next);
+        let settled = self.store.counterexample_settle_comparison(
             &project,
             &id,
             "comparison.finish",
             |row| {
-                *row = next;
+                // A cancellation or another terminal write wins over a late result.
+                if row.state == ComparisonState::Running {
+                    *row = next;
+                }
                 Ok(())
             },
+            thread_id
+                .as_deref()
+                .map(|thread| (thread, events.as_slice())),
         );
-        let settled = match settled {
-            Ok(record) => record,
-            Err(error) => {
-                let _ = self
-                    .store
-                    .counterexample_interrupt_comparison(&project, &id);
-                return Err(error);
-            }
-        };
-        self.emit_comparison_event(&settled);
+        if let Err(error) = settled {
+            let _ = self
+                .store
+                .counterexample_interrupt_comparison(&project, &id);
+            return Err(error);
+        }
         Ok(())
     }
+}
 
-    /// Publishes the comparison as a persisted thread event with a plain fallback message. The
-    /// card hydrates from the Local comparison read, so reopening or compacting the thread shows
-    /// the same recorded question and frames; the payload carries ids and redacted display lines.
-    fn emit_comparison_event(&self, record: &CounterexampleComparison) {
-        let Some(thread_id) = record.thread_id.as_deref() else {
-            return;
-        };
-        match self.store.thread(thread_id) {
-            Ok(thread) if thread.project_id == record.project_id => {}
-            _ => return,
-        }
-        let message_id = format!("crew-counterexample-comparison-{}", record.id);
-        let payload = json!({
-            "comparisonId": record.id,
-            "digest": record.digest,
-            "projectId": record.project_id,
-            "scenarioId": record.scenario_id,
-            "scenarioVersion": record.scenario_version,
-            "findingId": record.finding_id,
-            "state": record.state,
-            "title": record.title,
-            "question": record.question,
-            "classification": record.classification,
-            "messageId": message_id,
-        });
-        let body = match (&record.question, &record.classification_reason) {
-            (Some(question), _) => format!(
-                "**Counterexample question** — {question}\n\nOpen the comparison card to play both fixes."
-            ),
-            (None, _) if record.state == ComparisonState::Inconclusive => "**Counterexample comparison** — The comparison did not produce current evidence. Open the comparison card to see the recorded state.".to_owned(),
-            (None, Some(reason)) => format!(
-                "**Counterexample comparison** — {}\n\n{reason}\n\nOpen the comparison card to see all four versions.",
-                record.title
-            ),
-            (None, None) => format!(
-                "**Counterexample comparison** — {}\n\nOpen the comparison card to see what was recorded.",
-                record.title
-            ),
-        };
-        let events = [
-            AgUiEvent::Custom {
-                name: "crew.counterexample_comparison".into(),
-                value: payload,
-            },
-            AgUiEvent::TextMessageStart {
-                message_id: message_id.clone(),
-                role: "assistant".into(),
-            },
-            AgUiEvent::TextMessageContent {
-                message_id: message_id.clone(),
-                delta: body,
-            },
-            AgUiEvent::TextMessageEnd { message_id },
-        ];
-        for event in events {
-            if let Err(error) = self.store.append_thread_event(thread_id, &event) {
-                tracing::warn!(%error, thread_id, "could not append a Counterexample comparison event");
-            }
-        }
-    }
+/// The persisted comparison card event and its plain fallback message, written with the
+/// comparison's settlement in one commit. The payload carries ids and redacted display lines;
+/// the card hydrates from the Local comparison read.
+fn comparison_events(record: &CounterexampleComparison) -> Vec<AgUiEvent> {
+    let message_id = format!("crew-counterexample-comparison-{}", record.id);
+    let payload = json!({
+        "comparisonId": record.id,
+        "digest": record.digest,
+        "projectId": record.project_id,
+        "scenarioId": record.scenario_id,
+        "scenarioVersion": record.scenario_version,
+        "findingId": record.finding_id,
+        "state": record.state,
+        "title": record.title,
+        "question": record.question,
+        "classification": record.classification,
+        "messageId": message_id,
+    });
+    let body = match (&record.question, &record.classification_reason) {
+        (Some(question), _) => format!(
+            "**Counterexample question** — {question}\n\nOpen the comparison card to play both fixes."
+        ),
+        (None, _) if record.state == ComparisonState::Inconclusive => "**Counterexample comparison** — The comparison did not produce current evidence. Open the comparison card to see the recorded state.".to_owned(),
+        (None, Some(reason)) => format!(
+            "**Counterexample comparison** — {}\n\n{reason}\n\nOpen the comparison card to see all four versions.",
+            record.title
+        ),
+        (None, None) => format!(
+            "**Counterexample comparison** — {}\n\nOpen the comparison card to see what was recorded.",
+            record.title
+        ),
+    };
+    vec![
+        AgUiEvent::Custom {
+            name: "crew.counterexample_comparison".into(),
+            value: payload,
+        },
+        AgUiEvent::TextMessageStart {
+            message_id: message_id.clone(),
+            role: "assistant".into(),
+        },
+        AgUiEvent::TextMessageContent {
+            message_id: message_id.clone(),
+            delta: body,
+        },
+        AgUiEvent::TextMessageEnd { message_id },
+    ]
 }

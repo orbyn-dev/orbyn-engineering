@@ -1,5 +1,5 @@
 //! Atomic Counterexamples settlement failure-injection tests.
-use orbyn_contracts::{CounterexampleFinding, CounterexampleRun, RunStatus};
+use orbyn_contracts::{ComparisonState, CounterexampleFinding, CounterexampleRun, RunStatus};
 use serde_json::json;
 
 use super::{NewProject, Store};
@@ -98,4 +98,53 @@ fn failed_finding_insert_rolls_back_the_run_settlement() {
     let after = store.counterexample_run(&project, "run-1").unwrap();
     assert_eq!(after.status, RunStatus::Running);
     assert!(store.counterexample_finding(&project, "find-1").is_err());
+}
+
+#[test]
+fn failed_event_insert_rolls_back_the_comparison_settlement() {
+    let (dir, store) = super::comparison_tests::open();
+    let project = super::comparison_tests::add_project(&store, &dir, "Trusted", true);
+    let mut record = super::comparison_tests::comparison(&project, "cmp-rollback");
+    record.state = ComparisonState::Running;
+    store.counterexample_insert_comparison(&record).unwrap();
+    let thread = store
+        .create_thread(super::NewThread {
+            project_id: project.clone(),
+            title: "chief".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: dir.path().to_string_lossy().into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    store
+        .writer()
+        .execute_batch(
+            "CREATE TRIGGER fail_event BEFORE INSERT ON thread_events
+             BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        )
+        .unwrap();
+    let events = vec![orbyn_contracts::AgUiEvent::TextMessageContent {
+        message_id: "m1".into(),
+        delta: "settled".into(),
+    }];
+    let result = store.counterexample_settle_comparison(
+        &project,
+        "cmp-rollback",
+        "comparison.finish",
+        |row| {
+            row.state = ComparisonState::NoQuestion;
+            Ok(())
+        },
+        Some((&thread.id, &events)),
+    );
+    assert!(result.is_err(), "{result:?}");
+    let after = store
+        .counterexample_comparison(&project, "cmp-rollback")
+        .unwrap();
+    assert_eq!(after.state, ComparisonState::Running);
 }
