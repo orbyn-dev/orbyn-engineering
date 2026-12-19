@@ -26,9 +26,19 @@ pub static GUARDS: &[(&str, &str, &str)] = &[
         "core crew_counterexample_start: Preview, person transport, trusted project, active scenario digest, one live run per project, bounded schedules only, capability-verified runner required; local only",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}",
+        "core crew_counterexample_delete_scenario: Preview, person transport, trusted project, removes a scenario family with no active finding and audits it; local only",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
         "core crew_counterexample_cancel: Preview, person transport, cancels only a live run and signals its runner, never turns a late result into a pass; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/runs/{run}",
+        "core crew_counterexample_delete_run: Preview, person transport, trusted project, removes one finished run with no finding and audits it; local only",
     ),
     (
         "POST",
@@ -46,6 +56,11 @@ pub static GUARDS: &[(&str, &str, &str)] = &[
         "core crew_counterexample_dismiss_finding: Preview, person transport, digest-bound dismissal that records no policy; local only",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}",
+        "core crew_counterexample_delete_finding: Preview, person transport, trusted project, removes one terminal finding and audits it; local only",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/counterexamples/comparisons",
         "core crew_counterexample_compare_start: Preview, person transport, trusted project, scenario digest, relevant overlapping pairs only (at most four), capability-verified variant runner required, bounded repeats; local only",
@@ -54,5 +69,15 @@ pub static GUARDS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
         "core crew_counterexample_decide: Preview, person transport, trusted project, current digest only, one answer, stale evidence blocks choosing, only choosing fix 1 or fix 2 records a project decision atomically; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/cancel",
+        "core crew_counterexample_cancel_comparison: Preview, person transport, cancels only a live comparison and signals its runner tree, marks it inconclusive and never lets a late result overwrite it; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
+        "core crew_counterexample_delete_comparison: Preview, person transport, trusted project, removes one settled comparison not bound to Reality and audits it; local only",
     ),
 ];

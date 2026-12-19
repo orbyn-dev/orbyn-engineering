@@ -18,7 +18,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}",
-            get(inspect),
+            get(inspect).delete(delete_scenario),
         )
         .route(
             "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
@@ -38,7 +38,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/crew/projects/{id}/counterexamples/runs/{run}",
-            get(run_inspect),
+            get(run_inspect).delete(delete_run),
         )
         .route(
             "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
@@ -46,7 +46,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/crew/projects/{id}/counterexamples/findings/{finding}",
-            get(finding_inspect),
+            get(finding_inspect).delete(delete_finding),
         )
         .route(
             "/api/crew/projects/{id}/counterexamples/findings/{finding}/assign",
@@ -66,7 +66,11 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
-            get(comparison_inspect),
+            get(comparison_inspect).delete(delete_comparison),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/cancel",
+            post(compare_cancel),
         )
         .route(
             "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
@@ -253,6 +257,56 @@ async fn decide(
         state
             .core
             .crew_counterexample_decide(&project, &comparison, input)
+            .await?,
+    ))
+}
+
+async fn delete_scenario(
+    State(state): State<AppState>,
+    Path((project, scenario)): Path<(String, String)>,
+) -> ApiResult<Json<()>> {
+    state
+        .core
+        .crew_counterexample_delete_scenario(&project, &scenario)?;
+    Ok(Json(()))
+}
+
+async fn delete_run(
+    State(state): State<AppState>,
+    Path((project, run)): Path<(String, String)>,
+) -> ApiResult<Json<()>> {
+    state.core.crew_counterexample_delete_run(&project, &run)?;
+    Ok(Json(()))
+}
+
+async fn delete_finding(
+    State(state): State<AppState>,
+    Path((project, finding)): Path<(String, String)>,
+) -> ApiResult<Json<()>> {
+    state
+        .core
+        .crew_counterexample_delete_finding(&project, &finding)?;
+    Ok(Json(()))
+}
+
+async fn delete_comparison(
+    State(state): State<AppState>,
+    Path((project, comparison)): Path<(String, String)>,
+) -> ApiResult<Json<()>> {
+    state
+        .core
+        .crew_counterexample_delete_comparison(&project, &comparison)?;
+    Ok(Json(()))
+}
+
+async fn compare_cancel(
+    State(state): State<AppState>,
+    Path((project, comparison)): Path<(String, String)>,
+) -> ApiResult<Json<wire::CounterexampleComparisonView>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_cancel_comparison(&project, &comparison)
             .await?,
     ))
 }

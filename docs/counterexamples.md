@@ -202,8 +202,12 @@ seeded into a user's app.
   `GET .../findings/{finding}`; Person writes `POST .../scenarios`,
   `POST .../scenarios/{scenario}/revise|accept|retire|run`, `POST .../runs/{run}/cancel`,
   `POST .../findings/{finding}/assign|verify|dismiss`. Comparisons add `GET
-  .../comparisons/{comparison}` and Person writes `POST .../comparisons` and `POST
-  .../comparisons/{comparison}/decide`. At a table cap the insert prunes the oldest terminal row
+  .../comparisons/{comparison}` and Person writes `POST .../comparisons`, `POST
+  .../comparisons/{comparison}/decide` and `POST .../comparisons/{comparison}/cancel`.
+  Person DELETE routes remove a scenario family, a finished run with no finding, a terminal
+  finding or a settled comparison (`DELETE .../scenarios/{scenario}`, `.../runs/{run}`,
+  `.../findings/{finding}`, `.../comparisons/{comparison}`), each audited. At a table cap the
+  insert prunes the oldest terminal row
   (superseded/draft/retired scenario not referenced by an active finding, finished unreferenced
   run, terminal finding, settled unbound comparison) in the same transaction instead of refusing
   forever, so a project cannot wedge at a cap. Running and open (awaitingDecision, deferred)

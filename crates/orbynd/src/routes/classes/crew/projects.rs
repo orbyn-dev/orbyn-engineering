@@ -88,9 +88,19 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "Crew Counterexamples: person key, local only, Preview, admit one bounded run for the current scenario version",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}",
+        "Crew Counterexamples: person key, local only, Preview, delete a scenario family with no active finding",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
         "Crew Counterexamples: person key, local only, Preview, cancel a live run and signal its runner",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/runs/{run}",
+        "Crew Counterexamples: person key, local only, Preview, delete one finished run with no finding",
     ),
     (
         "POST",
@@ -108,6 +118,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "Crew Counterexamples: person key, local only, Preview, dismiss a finding without recording policy",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}",
+        "Crew Counterexamples: person key, local only, Preview, delete one terminal finding",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/counterexamples/comparisons",
         "Crew Counterexamples: person key, local only, Preview, start a four-version comparison over relevant candidate pairs",
@@ -116,6 +131,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
         "Crew Counterexamples: person key, local only, Preview, answer a comparison question; only choosing fix 1 or fix 2 records a project rule",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/cancel",
+        "Crew Counterexamples: person key, local only, Preview, cancel a live comparison and signal its runner",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
+        "Crew Counterexamples: person key, local only, Preview, delete one settled comparison not bound to Reality",
     ),
     (
         "POST",
