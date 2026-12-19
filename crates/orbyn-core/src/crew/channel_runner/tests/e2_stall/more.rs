@@ -187,3 +187,57 @@ async fn non_goal_session_view_reports_the_durable_ask_and_one_active_notice() {
     );
     assert_eq!(repeats[0].bot_id.as_deref(), Some("builder"));
 }
+
+#[tokio::test]
+async fn long_quiet_run_keeps_an_open_tool_start_before_the_event_tail_exempt() {
+    let f = channel_fixture(DelegationOrigin::ChiefOfStaff, "running").await;
+    append(
+        &f,
+        AgUiEvent::ToolCallStart {
+            tool_call_id: "old-open".into(),
+            tool_call_name: "Bash".into(),
+        },
+    );
+    for _ in 0..5_050 {
+        append(
+            &f,
+            AgUiEvent::Custom {
+                name: "tool.heartbeat".into(),
+                value: json!({"elapsed_secs": 1}),
+            },
+        );
+    }
+    assert!(!evaluate(&f.core, &f.worker, unix_now() + 10_000).await);
+    assert_eq!(
+        requests(&f).len(),
+        0,
+        "an open tool call older than the 5,000-event tail must still exempt"
+    );
+    assert_eq!(bot(&f).state, BotSessionState::Executing);
+}
+
+#[tokio::test]
+async fn old_open_tool_start_before_latest_run_start_does_not_exempt() {
+    let f = channel_fixture(DelegationOrigin::ChiefOfStaff, "running").await;
+    append(
+        &f,
+        AgUiEvent::ToolCallStart {
+            tool_call_id: "old-run-open".into(),
+            tool_call_name: "Bash".into(),
+        },
+    );
+    append(
+        &f,
+        AgUiEvent::RunStarted {
+            thread_id: f.worker.clone(),
+            run_id: "run-2".into(),
+        },
+    );
+    three_failures(&f, "new", "{\"cmd\":\"false\"}");
+    assert!(!evaluate(&f.core, &f.worker, unix_now()).await);
+    assert_eq!(
+        requests(&f).len(),
+        1,
+        "the old run's unmatched tool start must not exempt the latest run"
+    );
+}

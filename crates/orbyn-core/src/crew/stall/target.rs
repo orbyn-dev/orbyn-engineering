@@ -75,6 +75,19 @@ pub(crate) fn clear_task(reg: &mut ChannelRunRegistry, task_id: &str) {
     reg.stall_episodes.remove(task_id);
 }
 
+/// True when a tool call in the latest run is still open, read across the whole current run
+/// so neither a long tail nor a reused child thread's old run changes the exemption. A read
+/// failure is logged and falls back to no exemption.
+pub(super) fn has_open_tool_call(core: &Core, worker: &str) -> bool {
+    match core.store.thread_has_open_tool_call(worker) {
+        Ok(open) => open,
+        Err(error) => {
+            tracing::warn!(%error, %worker, "could not check open worker tool calls");
+            false
+        }
+    }
+}
+
 /// Events that can change stall evidence. Tool argument deltas, text deltas, heartbeats and
 /// background progress do not trigger an evaluation by themselves; their outcome/end events do.
 fn may_change_stall(event: &AgUiEvent) -> bool {
