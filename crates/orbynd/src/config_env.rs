@@ -116,24 +116,42 @@ pub(crate) fn crew_merge_config(
 /// Pure Kernel read-selector parser. `legacy`/`0`/`false`/`off` or an empty value keeps every
 /// original path; `registered`/`1`/`true`/`on`/`*` routes every registered pilot read through the
 /// Kernel; a comma-separated list selects exact query keys (whitespace trimmed). Keywords are
-/// recognized only as the whole value: a mixed list such as `legacy,crew.briefing.read.v1` is
-/// treated as exact keys, so do not mix keywords and keys. Unset (`None`) keeps the compiled
-/// default (both pilot reads). This is a trusted local recovery control, not a user setting.
-pub(crate) fn parse_kernel_reads(raw: Option<&str>) -> Option<Vec<String>> {
-    let raw = raw?;
+/// recognized only as the whole value, and mixing a keyword with query keys is refused at startup
+/// so an operator cannot accidentally select a subset when they meant a rollback (or the reverse).
+/// Unset (`None`) keeps the compiled default (both pilot reads). This is a trusted local recovery
+/// control, not a user setting.
+pub(crate) fn parse_kernel_reads(raw: Option<&str>) -> Result<Option<Vec<String>>, String> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
     let trimmed = raw.trim();
     match trimmed.to_ascii_lowercase().as_str() {
-        "" | "legacy" | "0" | "false" | "off" => Some(Vec::new()),
-        "registered" | "1" | "true" | "on" => Some(vec!["*".to_owned()]),
-        _ => Some(
-            trimmed
-                .split(',')
-                .map(str::trim)
-                .filter(|key| !key.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        ),
+        "" | "legacy" | "0" | "false" | "off" => return Ok(Some(Vec::new())),
+        "registered" | "1" | "true" | "on" | "*" => {
+            return Ok(Some(vec!["*".to_owned()]));
+        }
+        _ => {}
     }
+    let keys: Vec<&str> = trimmed
+        .split(',')
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .collect();
+    if keys.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    if keys.iter().any(|key| {
+        matches!(
+            key.to_ascii_lowercase().as_str(),
+            "legacy" | "0" | "false" | "off" | "registered" | "1" | "true" | "on" | "*"
+        )
+    }) {
+        return Err(
+            "ORBYN_KERNEL_READS must be one keyword (legacy, registered or *) or a comma list of exact query keys; do not mix keywords and keys."
+                .to_owned(),
+        );
+    }
+    Ok(Some(keys.into_iter().map(str::to_owned).collect()))
 }
 
 /// Parses `ORBYN_KERNEL_CONTEXT`: `contributors`/`1`/`true`/`on` enables ordered turn
@@ -194,17 +212,18 @@ pub(crate) fn apply_kernel_values(
     context: Option<&str>,
     drivers: Option<&str>,
     providers: Option<&str>,
-) {
-    if let Some(reads) = parse_kernel_reads(reads) {
+) -> Result<(), String> {
+    if let Some(reads) = parse_kernel_reads(reads)? {
         config.kernel_reads = reads;
     }
     config.kernel_context = parse_kernel_context(context);
     config.engines.kernel_drivers = parse_kernel_drivers(drivers);
     config.engines.kernel_providers = parse_kernel_providers(providers);
+    Ok(())
 }
 
 /// Applies trusted local Kernel read, context, driver and provider selectors to `CoreConfig`.
-pub(crate) fn apply_kernel_env(config: &mut orbyn_core::CoreConfig) {
+pub(crate) fn apply_kernel_env(config: &mut orbyn_core::CoreConfig) -> Result<(), String> {
     let reads = std::env::var("ORBYN_KERNEL_READS").ok();
     let context = std::env::var("ORBYN_KERNEL_CONTEXT").ok();
     let drivers = std::env::var("ORBYN_KERNEL_DRIVERS").ok();
@@ -215,7 +234,7 @@ pub(crate) fn apply_kernel_env(config: &mut orbyn_core::CoreConfig) {
         context.as_deref(),
         drivers.as_deref(),
         providers.as_deref(),
-    );
+    )
 }
 
 #[cfg(test)]
@@ -231,46 +250,52 @@ mod tests {
     #[test]
     fn kernel_read_selector_parses_every_documented_form() {
         assert_eq!(
-            parse_kernel_reads(None),
+            parse_kernel_reads(None).unwrap(),
             None,
             "unset keeps the compiled default"
         );
         for raw in ["", "   ", "legacy", " LEGACY ", "0", "false", "off"] {
-            assert_eq!(parse_kernel_reads(Some(raw)), Some(vec![]), "{raw:?}");
-        }
-        for raw in ["registered", "1", "true", "on"] {
             assert_eq!(
-                parse_kernel_reads(Some(raw)),
+                parse_kernel_reads(Some(raw)).unwrap(),
+                Some(vec![]),
+                "{raw:?}"
+            );
+        }
+        for raw in ["registered", "1", "true", "on", "*", " * "] {
+            assert_eq!(
+                parse_kernel_reads(Some(raw)).unwrap(),
                 Some(vec!["*".to_owned()]),
                 "{raw:?}"
             );
         }
         assert_eq!(
-            parse_kernel_reads(Some(" crew.briefing.read.v1 , thread.plan.read.v1 ,")),
+            parse_kernel_reads(Some(" crew.briefing.read.v1 , thread.plan.read.v1 ,")).unwrap(),
             Some(vec![
                 "crew.briefing.read.v1".to_owned(),
                 "thread.plan.read.v1".to_owned()
             ])
         );
-        // A raw `*` selects all registered reads; the full-value keyword path also maps to `*`.
-        assert_eq!(parse_kernel_reads(Some("*")), Some(vec!["*".to_owned()]));
-        assert_eq!(parse_kernel_reads(Some(" * ")), Some(vec!["*".to_owned()]));
         // An unknown key is passed through; no registered read matches it, so the original path
         // serves. A typo in the recovery variable must not fail reads.
         assert_eq!(
-            parse_kernel_reads(Some("crew.unknown.v1")),
+            parse_kernel_reads(Some("crew.unknown.v1")).unwrap(),
             Some(vec!["crew.unknown.v1".to_owned()])
         );
-        // Keywords are recognized only as the whole value. A comma list is always exact keys, so a
-        // mixed value such as `legacy,crew.briefing.read.v1` selects only that exact key; do not mix
-        // keywords with keys (documented in the module comment and docs/architecture.md).
-        assert_eq!(
-            parse_kernel_reads(Some("legacy,crew.briefing.read.v1")),
-            Some(vec![
-                "legacy".to_owned(),
-                "crew.briefing.read.v1".to_owned()
-            ])
-        );
+        // Keywords are recognized only as the whole value; mixing a keyword with query keys is a
+        // startup error instead of silently selecting a partial list.
+        for raw in [
+            "legacy,crew.briefing.read.v1",
+            "registered,crew.briefing.read.v1",
+            "*,crew.briefing.read.v1",
+            "crew.briefing.read.v1,off",
+            "legacy,",
+        ] {
+            let error = parse_kernel_reads(Some(raw)).unwrap_err();
+            assert!(
+                error.contains("do not mix keywords and keys"),
+                "{raw:?}: {error}"
+            );
+        }
     }
 
     #[test]
@@ -286,7 +311,10 @@ mod tests {
         }
         // `*` with explicit legacy context keeps the wildcard instead of swapping in a fixed
         // default list, so future or listed reads stay selected.
-        assert_eq!(parse_kernel_reads(Some("*")), Some(vec!["*".to_owned()]));
+        assert_eq!(
+            parse_kernel_reads(Some("*")).unwrap(),
+            Some(vec!["*".to_owned()])
+        );
         assert_eq!(parse_kernel_context(Some("legacy")), Some(false));
     }
 
@@ -336,7 +364,8 @@ mod tests {
             Some("legacy"),
             Some("registered"),
             Some("codex"),
-        );
+        )
+        .unwrap();
         assert_eq!(config.kernel_reads, vec!["*".to_owned()]);
         assert_eq!(config.kernel_context, Some(false));
         assert_eq!(
@@ -354,13 +383,27 @@ mod tests {
             Some("contributors"),
             None,
             None,
-        );
+        )
+        .unwrap();
         assert!(config.kernel_reads.is_empty());
         assert_eq!(config.kernel_context, Some(true));
         assert_eq!(config.engines.kernel_drivers, KernelDriverSelector::Legacy);
         assert_eq!(
             config.engines.kernel_providers,
             KernelProviderSelector::Legacy
+        );
+        let error = apply_kernel_values(
+            &mut config,
+            Some("legacy,crew.briefing.read.v1"),
+            None,
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(error.contains("do not mix keywords and keys"), "{error}");
+        assert!(
+            config.kernel_reads.is_empty(),
+            "a rejected selector must not change the staged config"
         );
     }
 }
