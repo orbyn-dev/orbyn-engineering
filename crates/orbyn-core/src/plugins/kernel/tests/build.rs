@@ -270,3 +270,35 @@ fn registration_refuses_kind_mismatches_and_bad_shapes() {
         .unwrap_err();
     assert!(error.contains("duplicate plugin id"), "{error}");
 }
+
+#[test]
+fn dependency_chain_depth_is_capped_at_build() {
+    let max = crate::plugins::kernel::builder::MAX_DEPENDENCY_DEPTH;
+    let build_chain = |depth: usize| {
+        let mut builder = RegistryBuilder::new();
+        let caps: Vec<&'static str> = (0..depth)
+            .map(|i| Box::leak(format!("test.chain.{i}.v1").into_boxed_str()) as &'static str)
+            .collect();
+        for i in 0..depth {
+            let id = Box::leak(format!("test.chain.{i}").into_boxed_str());
+            let provides = caps[i];
+            let requires: &'static [&'static str] = if i + 1 < depth {
+                Box::leak(vec![caps[i + 1]].into_boxed_slice())
+            } else {
+                &[]
+            };
+            let key = ServiceKey::<TestService>::new(provides);
+            builder
+                .register_service::<TestService>(desc(id, provides, requires), &key, |_| {
+                    Ok(TestService::new("chain"))
+                })
+                .unwrap();
+        }
+        builder.build()
+    };
+    let registry = build_chain(max).unwrap();
+    assert_eq!(registry.plugins().len(), max);
+    let error = build_chain(max + 1).unwrap_err();
+    assert!(error.contains("dependency chain depth"), "{error}");
+    assert!(error.contains(&format!("maximum is {max}")), "{error}");
+}
