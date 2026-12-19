@@ -1,5 +1,5 @@
 import { ActivityRecords } from "./ActivityRecords";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../api/client";
@@ -22,6 +22,7 @@ import {
   revokeRoleGrant,
   validatePathSegment,
 } from "./index";
+import { WorkspacesRecord } from "./WorkspacesRecord";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -313,6 +314,18 @@ describe("Pass 614 Next-Gen Crew cards", () => {
       "/api/crew/projects/proj-1/maintenance/features/feat-2/watcher",
       { enabled: false },
     );
+    await api.heartbeatWorkspaceControl("ws-1", { leaseId: "lease-1" });
+    expect(spy).toHaveBeenCalledWith(
+      "POST",
+      "/api/crew/projects/proj-1/workspaces/ws-1/takeover/heartbeat",
+      { leaseId: "lease-1" },
+    );
+    await api.createRoleGrant({ role: "qa", appId: "github", scope: "read", ttlSecs: 60n });
+    expect(spy).toHaveBeenCalledWith(
+      "POST",
+      "/api/crew/projects/proj-1/workspaces/grants",
+      { role: "qa", appId: "github", scope: "read", ttlSecs: 60 },
+    );
   });
 });
 
@@ -370,6 +383,131 @@ it("wires Continuity fallback policy through ActivityRecords", async () => {
   ));
 });
 
+it("renders SecretGuard active and creates role grants", async () => {
+  const user = userEvent.setup();
+  const onCreateGrant = vi.fn().mockResolvedValue(false);
+  const state: CrewWorkspacesState = {
+    ...sampleWorkspaces,
+    takeovers: [{ ...sampleWorkspaces.takeovers[0]!, secretInDom: true }],
+  };
+  render(<WorkspacesCard state={state} onCreateGrant={onCreateGrant} />);
+  expect(screen.getByText("SecretGuard active")).toBeVisible();
+  await user.type(screen.getByRole("textbox", { name: /App id/ }), "github");
+  await user.selectOptions(screen.getByRole("combobox", { name: /Scope/ }), "write");
+  await user.selectOptions(screen.getByRole("combobox", { name: /Role/ }), "frontend");
+  await user.click(screen.getByRole("button", { name: "Create grant" }));
+  expect(onCreateGrant).toHaveBeenCalledWith({
+    role: "frontend", appId: "github", scope: "write", ttlSecs: 300n,
+  });
+  expect(screen.getByRole("textbox", { name: /App id/ })).toHaveValue("github");
+  onCreateGrant.mockResolvedValueOnce(true);
+  await user.click(screen.getByRole("button", { name: "Create grant" }));
+  await waitFor(() => expect(screen.getByRole("textbox", { name: /App id/ })).toHaveValue(""));
+});
+it("wires workspace takeover leases, heartbeats, teardown and grants", async () => {
+  vi.useFakeTimers();
+  try {
+    const request = vi.spyOn(client, "request").mockImplementation(async (method, path) => {
+      if (method === "POST" && path.endsWith("/workspaces/ws-1/takeover")) {
+        return {
+          status: { workspaceId: "ws-1", active: true, epoch: 8n, viewerId: "person", secretInDom: false },
+          leaseId: "lease-1",
+        };
+      }
+      return {} as never;
+    });
+    const actions: Promise<unknown>[] = [];
+    const view = render(
+      <WorkspacesRecord
+        projectId="p1"
+        state={sampleWorkspaces}
+        busy={false}
+        write={(action) => { const pending = action(); actions.push(pending); return pending.then(() => true, () => false); }}
+      />,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Take control" })[0]!);
+    await act(async () => { await Promise.all(actions); });
+    expect(request).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/workspaces/ws-1/takeover", { viewerId: "person" },);
+    await act(async () => { vi.advanceTimersByTime(20_000); });
+    expect(request).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/workspaces/ws-1/takeover/heartbeat", { leaseId: "lease-1" },);
+    view.rerender(
+      <WorkspacesRecord
+        projectId="p1"
+        state={{
+          ...sampleWorkspaces,
+          takeovers: [
+            { ...sampleWorkspaces.takeovers[0]!, active: true, viewerId: "person" },
+            sampleWorkspaces.takeovers[1]!,
+          ],
+        }}
+        busy={false}
+        write={(action) => { const pending = action(); actions.push(pending); return pending.then(() => true, () => false); }}
+      />,
+    );
+    const actionsBefore = actions.length;
+    fireEvent.click(screen.getAllByRole("button", { name: "Release control" })[0]!);
+    await act(async () => { await Promise.all(actions.slice(actionsBefore)); });
+    expect(request).toHaveBeenCalledWith("DELETE", "/api/crew/projects/p1/workspaces/ws-1/takeover", { leaseId: "lease-1" },);
+    const actionsBeforeTeardown = actions.length;
+    fireEvent.click(screen.getAllByRole("button", { name: "Teardown" })[0]!);
+    await act(async () => { await Promise.all(actions.slice(actionsBeforeTeardown)); });
+    expect(request).toHaveBeenCalledWith("DELETE", "/api/crew/projects/p1/workspaces/ws-1");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("restores a persisted takeover lease after reload and can release it", async () => {
+  sessionStorage.setItem("orbyn.crew.takeover.p1", JSON.stringify({ "ws-1": "lease-restored" }));
+  const timers: Array<() => void> = [];
+  const realInterval = window.setInterval.bind(window);
+  vi.spyOn(window, "setInterval").mockImplementation(((h: TimerHandler, ms?: number, ...rest: unknown[]) => {
+    if (ms === 20_000) { timers.push(h as () => void); return 1 as unknown as number; }
+    return realInterval(h, ms, ...rest) as unknown as number;
+  }) as typeof window.setInterval);
+  const request = vi.spyOn(client, "request").mockResolvedValue({} as never);
+  const view = render(<ActivityRecords projectId="p1" />);
+  await waitFor(() => expect(timers.length).toBeGreaterThan(0));
+  await act(async () => { timers[timers.length - 1]!(); });
+  await waitFor(() => expect(request).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/workspaces/ws-1/takeover/heartbeat", { leaseId: "lease-restored" }));
+  view.unmount();
+  await waitFor(() => expect(request).toHaveBeenCalledWith("DELETE", "/api/crew/projects/p1/workspaces/ws-1/takeover", { leaseId: "lease-restored" }));
+  expect(sessionStorage.getItem("orbyn.crew.takeover.p1")).toBeNull();
+  sessionStorage.clear();
+});
+it("keeps takeover heartbeats across collapse and releases on unmount", async () => {
+  const user = userEvent.setup();
+  const heartbeatTimers: Array<() => void> = [];
+  const realInterval = window.setInterval.bind(window);
+  vi.spyOn(window, "setInterval").mockImplementation(((handler: TimerHandler, ms?: number, ...rest: unknown[]) => {
+    if (ms === 20_000) {
+      heartbeatTimers.push(handler as () => void);
+      return 1 as unknown as number;
+    }
+    return realInterval(handler, ms, ...rest) as unknown as number;
+  }) as typeof window.setInterval);
+  const request = vi.spyOn(client, "request").mockImplementation(async (method, path) => {
+    if (method === "GET" && path === "/api/crew/projects/p1/workspaces") return sampleWorkspaces;
+    if (method === "POST" && path.endsWith("/workspaces/ws-1/takeover")) {
+      return { status: { workspaceId: "ws-1", active: true, epoch: 8n, viewerId: "person", secretInDom: false }, leaseId: "lease-1" };
+    }
+    if (method === "POST" && path.endsWith("/takeover/heartbeat")) {
+      return { workspaceId: "ws-1", active: true, epoch: 8n, viewerId: "person", secretInDom: false };
+    }
+    return {} as never;
+  });
+  const view = render(<ActivityRecords projectId="p1" />);
+  await user.click(screen.getByText("Workspace access"));
+  await screen.findByText("Browser control · Epoch 7");
+  await user.click(screen.getAllByRole("button", { name: "Take control" })[0]!);
+  await waitFor(() => expect(request).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/workspaces/ws-1/takeover", { viewerId: "person" }));
+  await user.click(screen.getByText("Workspace access"));
+  await waitFor(() => expect(screen.queryByText("Browser control · Epoch 7")).toBeNull());
+  expect(heartbeatTimers.length).toBeGreaterThan(0);
+  await act(async () => { heartbeatTimers[heartbeatTimers.length - 1]!(); });
+  await waitFor(() => expect(request).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/workspaces/ws-1/takeover/heartbeat", { leaseId: "lease-1" }));
+  view.unmount();
+  await waitFor(() => expect(request).toHaveBeenCalledWith("DELETE", "/api/crew/projects/p1/workspaces/ws-1/takeover", { leaseId: "lease-1" }));
+});
 it("loads the briefing only on expansion and drops it on collapse", async () => {
   const user = userEvent.setup();
   const read = vi.spyOn(client, "request").mockResolvedValue(sampleBriefing);

@@ -77,7 +77,11 @@ export function getWorkspaces(projectId: string, signal?: AbortSignal): Promise<
 }
 
 export function createRoleGrant(projectId: string, body: CreateRoleGrantRequest): Promise<CrewRoleGrant> {
-  return request<CrewRoleGrant>("POST", `${projectBase(projectId)}/workspaces/grants`, body);
+  // ts-rs types u64 as bigint, but JSON carries it as a number.
+  return request<CrewRoleGrant>("POST", `${projectBase(projectId)}/workspaces/grants`, {
+    ...body,
+    ttlSecs: Number(body.ttlSecs),
+  });
 }
 
 export function revokeRoleGrant(projectId: string, grantId: string): Promise<CrewRoleGrant> {
@@ -101,6 +105,18 @@ export function releaseWorkspaceControl(
 ): Promise<BrowserTakeoverStatus> {
   const id = validatePathSegment(workspaceId);
   return request<BrowserTakeoverStatus>("DELETE", `${projectBase(projectId)}/workspaces/${id}/takeover`, body);
+}
+export function heartbeatWorkspaceControl(
+  projectId: string,
+  workspaceId: string,
+  body: ReleaseControlRequest,
+): Promise<BrowserTakeoverStatus> {
+  const id = validatePathSegment(workspaceId);
+  return request<BrowserTakeoverStatus>(
+    "POST",
+    `${projectBase(projectId)}/workspaces/${id}/takeover/heartbeat`,
+    body,
+  );
 }
 
 export function teardownWorkspace(projectId: string, workspaceId: string): Promise<CrewRoleWorkspace> {
@@ -183,6 +199,8 @@ export function crewNextGenApi(projectId: string) {
       takeWorkspaceControl(projectId, workspaceId, body),
     releaseWorkspaceControl: (workspaceId: string, body?: ReleaseControlRequest) =>
       releaseWorkspaceControl(projectId, workspaceId, body),
+    heartbeatWorkspaceControl: (workspaceId: string, body: ReleaseControlRequest) =>
+      heartbeatWorkspaceControl(projectId, workspaceId, body),
     teardownWorkspace: (workspaceId: string) => teardownWorkspace(projectId, workspaceId),
     getReality: (signal?: AbortSignal) => getReality(projectId, signal),
     startRealityRun: (body: StartRealityRunRequest) => startRealityRun(projectId, body),

@@ -7,7 +7,7 @@
 //! - `can_automate` returns `Err("human_takeover_active")` while held (never queues stale clicks).
 //! - `SecretGuard` blocks JS eval and screenshots while credentials are present in DOM.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use orbyn_contracts::BrowserTakeoverStatus;
@@ -24,7 +24,7 @@ struct TakeoverEntry {
     lease_id: Option<String>,
     viewer_id: Option<String>,
     last_heartbeat_ms: Option<u64>,
-    secret_in_dom: bool,
+    secret_tabs: HashSet<String>,
 }
 
 impl TakeoverEntry {
@@ -51,7 +51,7 @@ impl TakeoverEntry {
             epoch: self.epoch,
             viewer_id: self.viewer_id.clone(),
             last_heartbeat_ms: self.last_heartbeat_ms,
-            secret_in_dom: self.secret_in_dom,
+            secret_in_dom: !self.secret_tabs.is_empty(),
         }
     }
 }
@@ -187,15 +187,22 @@ impl BrowserTakeoverCoordinator {
     /// blocking JS eval and screenshots until navigation clears it.
     pub fn mark_secret_in_dom(&self, workspace_id: &str) {
         let mut map = self.lock_entries();
-        let entry = map.entry(workspace_id.to_owned()).or_default();
-        entry.secret_in_dom = true;
+        map.entry(workspace_id.to_owned())
+            .or_default()
+            .secret_tabs
+            .insert("*".into());
+    }
+    /// `SecretGuard`: replaces the tab set with live owned tabs that currently hold credentials.
+    pub fn replace_secret_tabs(&self, workspace_id: &str, tabs: Vec<String>) {
+        let mut map = self.lock_entries();
+        map.entry(workspace_id.to_owned()).or_default().secret_tabs = tabs.into_iter().collect();
     }
 
     /// `SecretGuard`: clears DOM secret flag after navigation leaves the credential page.
     pub fn clear_secret_on_navigate(&self, workspace_id: &str) {
         let mut map = self.lock_entries();
         if let Some(entry) = map.get_mut(workspace_id) {
-            entry.secret_in_dom = false;
+            entry.secret_tabs.clear();
         }
     }
 
@@ -208,7 +215,7 @@ impl BrowserTakeoverCoordinator {
         let map = self.lock_entries();
         if map
             .get(workspace_id)
-            .is_some_and(|entry| entry.secret_in_dom)
+            .is_some_and(|entry| !entry.secret_tabs.is_empty())
         {
             return Err("secret_in_dom");
         }

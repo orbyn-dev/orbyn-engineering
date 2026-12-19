@@ -14,6 +14,7 @@ export {
   getMaintenance,
   getReality,
   getWorkspaces,
+  heartbeatWorkspaceControl,
   registerFeatureHealth,
   releaseWorkspaceControl,
   resumeCheckpoint,

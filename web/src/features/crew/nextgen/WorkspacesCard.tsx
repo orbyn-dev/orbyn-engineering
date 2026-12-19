@@ -1,5 +1,6 @@
-import type { JSX } from "react";
+import { useState, type FormEvent, type JSX } from "react";
 import type { BrowserTakeoverStatus } from "../../../generated/BrowserTakeoverStatus";
+import type { CreateRoleGrantRequest } from "../../../generated/CreateRoleGrantRequest";
 import type { CrewRoleGrant } from "../../../generated/CrewRoleGrant";
 import type { CrewRoleWorkspace } from "../../../generated/CrewRoleWorkspace";
 import type { CrewWorkspacesState } from "../../../generated/CrewWorkspacesState";
@@ -10,6 +11,7 @@ import "./nextgen.css";
 export interface WorkspacesCardProps {
   state: CrewWorkspacesState;
   onRevokeGrant?: (grant: CrewRoleGrant) => void;
+  onCreateGrant?: (request: CreateRoleGrantRequest) => unknown | Promise<unknown>;
   onTakeControl?: (workspaceId: string) => void;
   onReleaseControl?: (workspaceId: string) => void;
   onTeardownWorkspace?: (workspace: CrewRoleWorkspace) => void;
@@ -31,6 +33,14 @@ const SCOPE_LABELS: Record<RoleGrantScope, string> = {
   deploy_preview: "Deploy preview",
 };
 
+const ROLES: WorkspaceRole[] = ["frontend", "backend", "designer", "qa", "reviewer", "delivery"];
+const SCOPES: RoleGrantScope[] = ["read", "write", "deploy_preview"];
+const EXPIRY_OPTIONS = [
+  { label: "5 minutes", value: 300 },
+  { label: "15 minutes", value: 900 },
+  { label: "1 hour", value: 3600 },
+  { label: "24 hours", value: 86400 },
+];
 function scopeTagClass(scope: RoleGrantScope): string {
   return scope === "deploy_preview" ? "cng-tag cng-tag-amber" : "cng-tag";
 }
@@ -43,14 +53,28 @@ function formatWorkspaceLocation(ws: CrewRoleWorkspace): string {
 export function WorkspacesCard({
   state,
   onRevokeGrant,
+  onCreateGrant,
   onTakeControl,
   onReleaseControl,
   onTeardownWorkspace,
   disabled = false,
 }: WorkspacesCardProps): JSX.Element {
+  const [grantRole, setGrantRole] = useState<WorkspaceRole>("delivery");
+  const [appId, setAppId] = useState("");
+  const [grantScope, setGrantScope] = useState<RoleGrantScope>("read");
+  const [ttlSecs, setTtlSecs] = useState(300);
   const activeWorkspaces = state.workspaces.filter((ws) => ws.status !== "torn_down");
   const activeGrants = state.grants.filter((grant) => !grant.revokedAt);
   const takeovers: BrowserTakeoverStatus[] = state.takeovers;
+  const submitGrant = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = appId.trim();
+    if (!trimmed || !onCreateGrant) return;
+    const request = { role: grantRole, appId: trimmed, scope: grantScope, ttlSecs: BigInt(ttlSecs) };
+    void Promise.resolve(onCreateGrant(request)).then((ok) => {
+      if (ok !== false) setAppId("");
+    }, () => undefined);
+  };
 
   return (
     <section className="cng-section" aria-label="Role-scoped workspaces and browser takeover">
@@ -89,6 +113,71 @@ export function WorkspacesCard({
         ) : (
           <p className="cng-muted">No active role workspaces.</p>
         )}
+        {onCreateGrant ? (
+          <form className="cng-stack" aria-label="Create role grant" onSubmit={submitGrant}>
+            <strong className="cng-lead">Create expiring grant</strong>
+            <div className="cng-grid2">
+              <label className="cng-opt">
+                <span className="cng-opt-head">Role</span>
+                <select
+                  className="cng-input"
+                  value={grantRole}
+                  disabled={disabled}
+                  onChange={(event) => setGrantRole(event.target.value as WorkspaceRole)}
+                >
+                  {ROLES.map((role) => (
+                    <option key={role} value={role}>{ROLE_LABELS[role]}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="cng-opt">
+                <span className="cng-opt-head">Scope</span>
+                <select
+                  className="cng-input"
+                  value={grantScope}
+                  disabled={disabled}
+                  onChange={(event) => setGrantScope(event.target.value as RoleGrantScope)}
+                >
+                  {SCOPES.map((scope) => (
+                    <option key={scope} value={scope}>{SCOPE_LABELS[scope]}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="cng-opt">
+                <span className="cng-opt-head">App id</span>
+                <input
+                  className="cng-input"
+                  value={appId}
+                  disabled={disabled}
+                  placeholder="github"
+                  onChange={(event) => setAppId(event.target.value)}
+                />
+              </label>
+              <label className="cng-opt">
+                <span className="cng-opt-head">Expiry TTL</span>
+                <select
+                  className="cng-input"
+                  value={ttlSecs}
+                  disabled={disabled}
+                  onChange={(event) => setTtlSecs(Number(event.target.value))}
+                >
+                  {EXPIRY_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="cng-actions">
+              <button
+                type="submit"
+                className="cng-btn cng-btn-primary"
+                disabled={disabled || !appId.trim()}
+              >
+                Create grant
+              </button>
+            </div>
+          </form>
+        ) : null}
 
         {state.grants.length > 0 ? (
           <div className="cng-table-wrap">
@@ -142,7 +231,7 @@ export function WorkspacesCard({
           <div key={takeover.workspaceId} className="cng-card cng-card-surface">
             <div className="cng-line">
               <strong className="cng-lead">Browser control · Epoch {epochLabel}</strong>
-              {takeover.secretInDom && <span className="cng-tag cng-tag-amber">Sensitive content detected</span>}
+              {takeover.secretInDom && <span className="cng-tag cng-tag-amber">SecretGuard active</span>}
             </div>
             <p className="cng-muted">
               Only the recorded control state appears here. No browser frames are displayed.
