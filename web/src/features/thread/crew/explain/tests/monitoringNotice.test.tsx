@@ -5,6 +5,8 @@ import type { WireThreadEvent } from "../../../../../api/types";
 import { contextEvidenceOf } from "../contextEvidence";
 import { timelineOf } from "../evidenceModel";
 import { ExplainPanel } from "../ExplainPanel";
+import { isEvidenceEvent } from "../../useBotSessionTranscript";
+import { createMockApi } from "../../../../../../mock/api";
 
 const at = new Date(2026, 11, 16, 10, 40, 0).toISOString();
 const events: WireThreadEvent[] = [
@@ -80,3 +82,44 @@ describe("Chief monitoring notice record in Explain", () => {
     expect(screen.getAllByText(/Delivered to the Chief's run context as data/).length).toBeGreaterThan(0);
   });
 });
+
+describe("skipped CI recheck wake record in Explain", () => {
+  it("renders one closed-code row and ignores malformed or unexpected fields", () => {
+    const skip: WireThreadEvent = {
+      seq: 3, thread_id: "t-done", run_id: null, ts: at,
+      event: { type: "CUSTOM", name: "crew.wake_suppressed", value: { schema: 1, edge: "ci_recheck", reason: "redundant_unchanged", recheck: 1, next_check_secs: 60, useful_work: true, authority_recheck: true, at } },
+    };
+    const rows = timelineOf([skip], [], []);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ label: "CI recheck wake skipped", tone: "neutral" });
+    expect(rows[0]!.detail).toBe("Recheck 1 · redundant state · next check in 60 s · useful work active · authority rechecked");
+    const malformed: WireThreadEvent[] = [
+      { ...skip, event: { type: "CUSTOM", name: "crew.wake_suppressed", value: { schema: 2, edge: "ci_recheck" } } },
+      { ...skip, event: { type: "CUSTOM", name: "crew.wake_suppressed", value: { schema: 1, edge: "idle_goal", reason: "redundant_unchanged", recheck: 1, next_check_secs: 60, useful_work: true, authority_recheck: true, at } } },
+    ];
+    expect(timelineOf(malformed, [], [])).toEqual([]);
+    expect(isEvidenceEvent(skip)).toBe(true);
+  });
+});
+
+it("mock crew-wake-suppression feeds the session record and event log", () => {
+  const api = createMockApi({ stepMs: 0 });
+  api.reset("crew-wake-suppression");
+  const view = api.handle("GET", "/api/crew/threads/t-done/session").body as {
+    wake_suppressed?: Array<Record<string, unknown>>;
+    monitoring?: unknown[];
+  };
+  expect(view.wake_suppressed).toEqual([{
+    at: new Date(2026, 11, 16, 10, 41, 0).toISOString(), edge: "ci_recheck", reason: "redundant_unchanged",
+    recheck: 1, next_check_secs: 60, useful_work: true, authority_recheck: true,
+  }]);
+  expect(view.monitoring).toHaveLength(1);
+  expect(api.events("t-done", 0).some(
+    (wire) => wire.event.type === "CUSTOM" && wire.event.name === "crew.wake_suppressed",
+  )).toBe(true);
+  api.reset("crew-goals");
+  expect((api.handle("GET", "/api/crew/threads/t-done/session").body as {
+    wake_suppressed?: unknown;
+  }).wake_suppressed ?? null).toBeNull();
+});
+

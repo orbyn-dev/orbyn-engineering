@@ -32,3 +32,18 @@ pub struct SessionMonitoringEntry {
     pub observed_at: Option<String>,
 }
 }
+
+wire! {
+/// One skipped automatic CI-recheck Chief wake, from a service-written `crew.wake_suppressed`
+/// event. Closed fields only: no task, thread, prompt, path or error ids.
+pub struct SessionWakeSuppressed {
+    pub at: String,
+    pub edge: String,
+    pub reason: String,
+    pub recheck: u32,
+    #[ts(type = "number")]
+    pub next_check_secs: u64,
+    pub useful_work: bool,
+    pub authority_recheck: bool,
+}
+}
