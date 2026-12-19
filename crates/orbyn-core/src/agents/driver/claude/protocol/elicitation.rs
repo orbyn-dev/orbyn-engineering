@@ -1,9 +1,6 @@
-//! MCP elicitation control requests over the Claude CLI stream-json channel, ported from the removed engine-host controller.
-
 use std::collections::HashSet;
 
-use futures_util::future::BoxFuture;
-use futures_util::stream::FuturesUnordered;
+use futures_util::{future::BoxFuture, stream::FuturesUnordered};
 use orbyn_contracts::{ActionKind, Question, QuestionOption};
 use serde_json::{Map, Value, json};
 use tokio::io::AsyncWrite;
@@ -39,6 +36,7 @@ pub(super) async fn open(
     pending: &mut HashSet<String>,
     replies: &mut Replies,
 ) -> bool {
+    let id = id.to_owned();
     match parse(request) {
         Ok(form) => {
             let (reply, rx) = oneshot::channel();
@@ -47,8 +45,7 @@ pub(super) async fn open(
             if tx.send(event).await.is_err() {
                 return false;
             }
-            pending.insert(id.to_owned());
-            let id = id.to_owned();
+            pending.insert(id.clone());
             replies.push(Box::pin(async move {
                 (id, form.respond(rx.await.ok().flatten()))
             }));
@@ -59,8 +56,7 @@ pub(super) async fn open(
             if tx.send(event).await.is_err() {
                 return false;
             }
-            pending.insert(id.to_owned());
-            let id = id.to_owned();
+            pending.insert(id.clone());
             replies.push(Box::pin(async move {
                 let verdict = rx
                     .await
@@ -184,6 +180,8 @@ fn parse_form(schema: &Value, message: Option<&str>) -> Option<Form> {
             return None;
         }
         let property = property.as_object()?;
+        let secret = property.get("format").and_then(Value::as_str) == Some("password")
+            || property.get("writeOnly").and_then(Value::as_bool) == Some(true);
         let (kind, choices) = field_kind(property)?;
         let text = |key: &str| {
             property
@@ -227,7 +225,7 @@ fn parse_form(schema: &Value, message: Option<&str>) -> Option<Form> {
             options,
             multi_select: false,
             allow_other: matches!(kind, Kind::Text | Kind::Number(_)),
-            secret: false,
+            secret,
         });
         fields.push(Field {
             id: id.clone(),
