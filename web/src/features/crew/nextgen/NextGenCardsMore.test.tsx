@@ -119,6 +119,12 @@ const sampleMaintenance: CrewMaintenanceState = {
       "/api/crew/projects/proj-1/maintenance/watcher",
       { enabled: true },
     );
+    await api.requestFeatureRepair("feat-2", { revision: "rev-1" });
+    expect(spy).toHaveBeenCalledWith(
+      "POST",
+      "/api/crew/projects/proj-1/maintenance/features/feat-2/repair",
+      { revision: "rev-1" },
+    );
     await api.bindRealityComparison("real-1", {
       comparisonId: "cmp-1",
       candidateMap: [{ comparisonCandidateId: "a", realityCandidateId: "cand-a" }],
@@ -169,3 +175,23 @@ it("approves a paused routine from the Activity briefing through the Person rout
     "POST", "/api/crew/projects/p1/routines/rt-1/approve", { sourceRevision: "rev-1" },
   ]));
 });
+
+  it("registers a feature watcher from the inline form", async () => {
+    const user = userEvent.setup();
+    const onRegisterFeature = vi.fn();
+    render(<FeatureHealthCard state={{ projectId: "p1", features: [] }} onRegisterFeature={onRegisterFeature} />);
+    await user.click(screen.getByText("Register feature"));
+    await user.type(screen.getByLabelText("Feature key"), "csv-export");
+    await user.type(screen.getByLabelText("Title"), "Invoice CSV export");
+    await user.type(screen.getByLabelText("Bound paths"), "export/csv.ts");
+    await user.type(screen.getByLabelText("Bound design frames"), "crew-activity");
+    await user.click(screen.getByRole("button", { name: "Register watcher" }));
+    expect(onRegisterFeature).toHaveBeenCalledWith({
+      featureKey: "csv-export",
+      title: "Invoice CSV export",
+      boundDecisionIds: [],
+      boundCheckIds: [],
+      boundPaths: ["export/csv.ts"],
+      boundDesignFrames: ["crew-activity"],
+    });
+  });

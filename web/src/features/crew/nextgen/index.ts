@@ -23,6 +23,7 @@ export {
   releaseWorkspaceControl,
   resumeCheckpoint,
   revokeRoleGrant,
+  requestFeatureRepair,
   setFallbackPolicy,
   setAllFeatureWatchers,
   setFeatureWatcher,
