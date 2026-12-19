@@ -6,7 +6,10 @@ import type { CrewGoalStatusRead } from "../../../../generated/CrewGoalStatusRea
 import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import type { SessionWorker } from "../../../../generated/SessionWorker";
 import { routeHref } from "../../../../product/state/route";
+import type { BotRole } from "../../bot-faces";
 import { goalPauseView, policyView, stopLabelOf } from "../../shared/continuityCopy";
+import { inferCanonicalBotRole } from "../crewFormat";
+import { mapWireBotRole } from "../motion/crewWireRoles";
 
 export type ActivityRunKind = "turn-budget" | "fallback" | "stopped" | "goal-pause" | "goal-stop";
 export type ActivityRunTone = "warn" | "danger" | "muted";
@@ -27,11 +30,18 @@ export interface ActivityRunInput {
 export interface ActivityRunRow {
   id: string;
   kind: ActivityRunKind;
+  botRole: BotRole;
   title: string;
   meta: string;
   href: string;
   tone: ActivityRunTone;
   pill: string;
+}
+
+function workerBotRole(worker: SessionWorker | null): BotRole {
+  if (!worker) return "custom";
+  if (worker.role) return mapWireBotRole(worker.role, worker.bot_id);
+  return inferCanonicalBotRole(worker.bot_name || worker.bot_id, "custom");
 }
 
 function currentWorker(workers: readonly SessionWorker[]): SessionWorker | null {
@@ -69,6 +79,7 @@ export function buildActivityRunRows(projectId: string, inputs: readonly Activit
     const running = worker?.group === "running" || /^(Running|Working)/i.test(worker?.status_label ?? "");
     const pausedAtBudget = Boolean(worker && !running && worker.stop_code === "turn_budget");
     const goalActive = goalStatus?.state === "active" || goal?.state === "active";
+    const botRole = workerBotRole(worker);
 
     if (pausedAtBudget && worker) {
       const budget = budgetOf(worker, policy);
@@ -82,6 +93,7 @@ export function buildActivityRunRows(projectId: string, inputs: readonly Activit
       rows.push({
         id: `run:${input.threadId}:turn-budget`,
         kind: "turn-budget",
+        botRole,
         title: `${name} paused at the turn limit`,
         meta: withThread(["Paused", "Stopped · turn budget", policyChip, goalActive ? "Goal stays Active" : null, "No automatic re-run"].filter(Boolean).join(" · "), input.threadTitle),
         href: threadHref,
@@ -95,6 +107,7 @@ export function buildActivityRunRows(projectId: string, inputs: readonly Activit
       rows.push({
         id: `run:${input.threadId}:fallback`,
         kind: "fallback",
+        botRole,
         title: `${name} running as Finite fallback`,
         meta: withThread(`Saved policy version ${pv.savedVersion ?? "?"} not supported · Saved policy kept`, input.threadTitle),
         href: threadHref,
@@ -110,6 +123,7 @@ export function buildActivityRunRows(projectId: string, inputs: readonly Activit
         rows.push({
           id: `run:${input.threadId}:stopped`,
           kind: "stopped",
+          botRole,
           title: `${name} stopped`,
           meta: withThread(human
             ? `Stopped · Stopped by you · Stop ended the active run · recorded changes, checks and receipts kept`
@@ -127,6 +141,7 @@ export function buildActivityRunRows(projectId: string, inputs: readonly Activit
         rows.push({
           id: `run:${input.threadId}:goal`,
           kind: goalView.state === "paused" ? "goal-pause" : "goal-stop",
+          botRole: "chief_of_staff",
           title: goalView.state === "paused" ? "Goal paused" : "Goal stopped",
           meta: withThread(goalView.codeLabel && goalView.pauseReason ? `${goalView.pauseReason} · ${goalView.codeLabel}` : reason, input.threadTitle),
           href: routeHref({ name: "crew", tab: "activity", repo: projectId, goal: input.threadId }),

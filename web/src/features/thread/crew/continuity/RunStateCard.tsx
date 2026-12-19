@@ -3,7 +3,6 @@ import type { CrewStopCode } from "../../../../generated/CrewStopCode";
 import { Button, LinkButton } from "../../../../ui/controls";
 import { formatCount, shortClock } from "../session/sessionFormat";
 import {
-  PROJECTION_NOTE,
   continueCopy,
   currentStepOf,
   policyView,
@@ -60,7 +59,7 @@ function activityOf(worker: WorkerRunRead): string {
 
 /**
  * Pass 642 run-state card: the Finite fallback alert and/or the worker paused at the turn budget.
- * Read-only projection from P0 policy + worker fields; never a Verify claim and never a fabricated cause.
+ * Derived view of policy + worker fields; never a Verify claim and never a fabricated cause.
  */
 export function RunStateCard({
   policy,
@@ -162,7 +161,6 @@ export function RunStateCard({
               <button type="button" className="text-action" onClick={onReviewChanges}>Review changes</button>
             ) : null}
           </div>
-          <p className="cng-projection" data-projection="policy-turn-budget-stop-label">{PROJECTION_NOTE}</p>
         </section>
       ) : null}
       {paused && limit ? (
@@ -208,7 +206,6 @@ export function RunStateCard({
               <button type="button" className="text-action" onClick={onReviewChanges}>Review changes</button>
             ) : null}
           </div>
-          <p className="cng-projection" data-projection="policy-turn-budget-stop-label">{PROJECTION_NOTE}</p>
           {workerPv.chip !== pv.chip ? <p className="cng-worker-policy">Worker launch policy: {workerPv.chip}</p> : null}
         </section>
       ) : null}

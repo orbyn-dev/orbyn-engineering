@@ -2,7 +2,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
 import type { SessionWorker } from "../../../../../generated/SessionWorker";
-import { PROJECTION_NOTE } from "../../../../crew";
 import { auditA11y } from "../../../../crew/shared/a11yAudit.test-support";
 import { TodoRunStatus } from "../TodoRunStatus";
 
@@ -27,7 +26,7 @@ describe("Order 5 S2 to-do run state", () => {
     const block = document.querySelector(".cng-todo-run") as HTMLElement;
     expect(block).toHaveAttribute("data-todo-run", "collapsed");
     expect(block).toHaveTextContent("Policy: Continuous · no turn limit");
-    expect(block).toHaveTextContent("design-ahead read projection");
+    expect(block).not.toHaveTextContent("design-ahead read projection");
     expect(block).toHaveTextContent("No stop reason while running.");
     expect(block).toHaveTextContent("Last activity");
     expect(block).not.toHaveTextContent("Stopped · turn budget");
@@ -45,9 +44,9 @@ describe("Order 5 S2 to-do run state", () => {
     expect(block).toHaveTextContent("Paused");
     expect(block).toHaveTextContent("Stopped · turn budget");
     expect(block).toHaveTextContent("Finite · 20 turns");
-    expect(block).toHaveTextContent("Turns 20 of 20 effective window (pauses at step 21)");
-    expect(block).toHaveTextContent("Paused at the turn budget (Stopped · turn budget; effective window 20 of 20, pauses at step 21); the goal stays Active; nothing re-runs automatically.");
-    expect(block).toHaveTextContent(PROJECTION_NOTE);
+    expect(block).toHaveTextContent("Turns 20 of 20 (pauses at turn 21)");
+    expect(block).toHaveTextContent("Paused at the turn limit (Stopped · turn budget; 20 of 20 turns used, pauses at turn 21); the goal stays Active; nothing re-runs automatically.");
+    expect(block).not.toHaveTextContent(/design-ahead read projection|SessionWorker|task_turns_used/i);
     fireEvent.click(screen.getByRole("button", { name: "Continue U2" }));
     expect(onContinue).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Stop U2" }));
@@ -61,7 +60,7 @@ describe("Order 5 S2 to-do run state", () => {
     render(<TodoRunStatus expanded name="U2" worker={w} policy={fallback} goalActive onContinue={() => {}} onStop={() => {}} />);
     const block = document.querySelector(".cng-todo-run") as HTMLElement;
     expect(block).toHaveTextContent("Finite fallback · 20 turns");
-    expect(block).toHaveTextContent("Paused at the turn budget (Stopped · turn budget; effective window 20 of 20, pauses at step 21); the goal stays Active; nothing re-runs automatically.");
+    expect(block).toHaveTextContent("Paused at the turn limit (Stopped · turn budget; 20 of 20 turns used, pauses at turn 21); the goal stays Active; nothing re-runs automatically.");
     expect(screen.getByRole("button", { name: "Continue U2" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Stop U2" })).toBeVisible();
   });

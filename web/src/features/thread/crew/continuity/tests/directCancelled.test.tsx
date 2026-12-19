@@ -30,7 +30,7 @@ describe("Order 5 S2 direct stopped labels", () => {
     expect(note).toHaveTextContent("shown while live; after reload a bare Stopped is not distinguishable without a closed cause");
     expect(note).toHaveTextContent("Stop ended the active run; recorded changes, checks and receipts are kept.");
     expect(note).toHaveTextContent("Policy: Continuous, no turn limit");
-    expect(note).toHaveTextContent("design-ahead read projection");
+    expect(note).not.toHaveTextContent("design-ahead read projection");
     expect(note).toHaveTextContent("Last activity");
     expect(note).toHaveTextContent("Context 51%");
     expect(note).toHaveTextContent("Cumulative usage 5,800,000 tokens");
@@ -115,7 +115,7 @@ describe("Order 5 S2 cancelled run row", () => {
     expect(row).toHaveTextContent("Stop ended the active run; recorded changes, checks and receipts are kept.");
     expect(row).toHaveTextContent("Builder stopped before verification. The local edits are still in your checkout. Nothing is marked verified.");
     expect(row).toHaveTextContent("Policy: Continuous · no turn limit");
-    expect(row).toHaveTextContent("design-ahead read projection");
+    expect(row).not.toHaveTextContent("design-ahead read projection");
     fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
     expect(onReview).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "View checks" }));
