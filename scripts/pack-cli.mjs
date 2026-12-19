@@ -15,12 +15,9 @@ export async function packCli({ target, binaries, build, out }) {
     for (const program of ["orbyn", "orbynd"]) {
       cpSync(join(binaries, `${program}${suffix}`), join(stage, `${program}${suffix}`));
     }
-    for (const folder of ["ui", "library", "deepseek"]) {
+    for (const folder of ["ui", "library"]) {
       if (!existsSync(join(build, folder))) continue;
       cpSync(join(build, folder), join(stage, folder), { recursive: true });
-    }
-    if (process.env.ORBYN_REQUIRE_DEEPSEEK === "1" && !existsSync(join(build, "deepseek", "runtime.json"))) {
-      throw new Error("No bundled DeepSeek runtime was staged in build/deepseek; run scripts/deepseek/build-runtime.mjs first (see UPSTREAM.md).");
     }
     mkdirSync(out, { recursive: true });
     const archive = join(out, `orbyn-cli-${target}.tar.gz`);

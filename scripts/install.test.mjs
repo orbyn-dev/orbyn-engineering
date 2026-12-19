@@ -55,8 +55,6 @@ before(async () => {
   writeFileSync(join(build, "ui", "index.html"), "<!doctype html>");
   mkdirSync(join(build, "library"), { recursive: true });
   writeFileSync(join(build, "library", "REVISION"), "test\n");
-  mkdirSync(join(build, "deepseek"), { recursive: true });
-  writeFileSync(join(build, "deepseek", "runtime.json"), "{}\n");
   archive = await packCli({ target, binaries, build, out: join(root, "release") });
   serveDir = dirname(archive);
 
@@ -304,7 +302,7 @@ test("an archive that names paths outside its folder writes nothing outside it",
   serveDir = serveArchive([
     ["./orbyn", 0o755],
     ["./orbynd", 0o755],
-    ["./deepseek/runtime.json", 0o644],
+    ["./ui/extra.html", 0o644],
     ["../../escaped-marker", 0o644],
     [absolute, 0o644],
   ]);

@@ -50,7 +50,6 @@
       "../../build/ui": "ui",
       "../../build/library": "library",
       "../../build/sdk": "sdk",
-      "../../build/deepseek": "deepseek",
       "../../build/models": "models"
     },
     "icon": [
