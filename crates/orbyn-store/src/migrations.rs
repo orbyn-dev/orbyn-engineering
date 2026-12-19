@@ -173,7 +173,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (147, sql!("usage_requests_cumulative_index.sql")),
     (148, sql!("crew_continuity/crew_channel_runs.sql")),
     (149, sql!("core/claude_engine_path_cleanup.sql")),
-    (150, sql!("crew_reality_optional_gates.sql")),
+    (151, sql!("crew_reality_optional_gates.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"

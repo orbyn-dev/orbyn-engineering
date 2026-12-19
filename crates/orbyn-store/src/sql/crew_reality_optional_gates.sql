@@ -1,4 +1,4 @@
--- Parallel Reality Testing unmeasured optional gates (migration 150).
+-- Parallel Reality Testing unmeasured optional gates (migration 151).
 -- Migration 130 stored offline_compatible/accessibility_passed as forced booleans.
 -- These flags let an optional criterion the gate verifier did not measure stay NULL
 -- (unmeasured) instead of being reported as a false failure. Existing rows were
