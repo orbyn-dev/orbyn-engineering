@@ -40,6 +40,31 @@ pub struct RevalidateFeatureParams<'a> {
     pub checked_at: &'a str,
 }
 
+/// Parameters for recording one allowed bounded repair proposal.
+pub struct NewFeatureRepairProposal<'a> {
+    pub id: &'a str,
+    pub project_id: &'a str,
+    pub feature_id: &'a str,
+    pub feature_key: &'a str,
+    pub title: &'a str,
+    pub revision: &'a str,
+    pub reason: &'a str,
+    pub now_ts: &'a str,
+}
+
+/// One bounded repair proposal as the Needs you Inbox reads it.
+pub struct FeatureRepairProposal {
+    pub id: String,
+    pub project_id: String,
+    pub feature_id: String,
+    pub feature_key: String,
+    pub title: String,
+    pub revision: String,
+    pub attempt: u32,
+    pub reason: String,
+    pub created_at: String,
+}
+
 fn check_trusted(tx: &Transaction<'_>, project_id: &str) -> Result<()> {
     let owner = tx
         .query_row(
@@ -366,6 +391,12 @@ impl Store {
                         p.feature_id,
                     ],
                 )?;
+                tx.execute(
+                    "UPDATE crew_feature_repair_proposals
+                     SET status = 'done', updated_at = ?1
+                     WHERE project_id = ?2 AND feature_id = ?3 AND status = 'open'",
+                    params![p.checked_at, p.project_id, p.feature_id],
+                )?;
             } else {
                 tx.execute(
                     "UPDATE crew_feature_health
@@ -381,14 +412,17 @@ impl Store {
         })
     }
 
-    pub fn increment_crew_feature_repair_attempts(
+    /// Atomically increments the bounded repair attempt and records the open proposal in the
+    /// same transaction. Returns `(allowed, attempts, proposal_id)`.
+    pub fn propose_crew_feature_repair(
         &self,
         project_id: &str,
         feature_id: &str,
         revision: &str,
         max_attempts: u32,
         updated_at: &str,
-    ) -> Result<(bool, u32)> {
+        proposal: &NewFeatureRepairProposal<'_>,
+    ) -> Result<(bool, u32, Option<String>)> {
         self.commit(|tx, _| {
             check_trusted(tx, project_id)?;
             let current = fetch_feature(tx, project_id, feature_id)?;
@@ -416,7 +450,7 @@ impl Store {
                         "maxAttempts": max_attempts,
                     }),
                 )?;
-                return Ok((false, prior_attempts));
+                return Ok((false, prior_attempts, None));
             }
             let next_attempts = prior_attempts.saturating_add(1);
             audit(
@@ -444,8 +478,63 @@ impl Store {
                     feature_id
                 ],
             )?;
-            Ok((true, next_attempts))
+            tx.execute(
+                "INSERT INTO crew_feature_repair_proposals (
+                    id, project_id, feature_id, feature_key, title, revision,
+                    attempt, reason, status, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'open', ?9, ?9)",
+                params![
+                    proposal.id,
+                    proposal.project_id,
+                    proposal.feature_id,
+                    proposal.feature_key,
+                    proposal.title,
+                    proposal.revision,
+                    i64::from(next_attempts),
+                    proposal.reason,
+                    proposal.now_ts,
+                ],
+            )?;
+            Ok((true, next_attempts, Some(proposal.id.to_owned())))
         })
+    }
+
+    /// Open bounded repair proposals, optionally narrowed to one project.
+    pub fn open_crew_feature_repair_proposals(
+        &self,
+        project_id: Option<&str>,
+    ) -> Result<Vec<FeatureRepairProposal>> {
+        let conn = self.reader();
+        let mut stmt = conn.prepare(
+            "SELECT p.id, p.project_id, p.feature_id, p.feature_key, p.title,
+                    p.revision, p.attempt, p.reason, p.created_at
+             FROM crew_feature_repair_proposals p
+             JOIN crew_feature_health f
+               ON f.id = p.feature_id AND f.project_id = p.project_id
+             WHERE p.status = 'open'
+               AND (?1 IS NULL OR p.project_id = ?1)
+             ORDER BY p.created_at DESC, p.id DESC
+             LIMIT 200",
+        )?;
+        let rows = stmt.query_map(params![project_id], |row| {
+            let attempt: i64 = row.get(6)?;
+            Ok(FeatureRepairProposal {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                feature_id: row.get(2)?,
+                feature_key: row.get(3)?,
+                title: row.get(4)?,
+                revision: row.get(5)?,
+                attempt: u32::try_from(attempt.max(0)).unwrap_or(0),
+                reason: row.get(7)?,
+                created_at: row.get(8)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     pub fn set_crew_feature_watcher_enabled(

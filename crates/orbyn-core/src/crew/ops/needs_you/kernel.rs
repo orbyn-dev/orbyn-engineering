@@ -41,6 +41,7 @@ impl NeedsYouStore<'_> {
         fn watch_raised(c: Opt<'_>, p: Opt<'_>) -> Vec<st::WatchRaisedRow>;
         fn crew_tasks_with_autopilot_event(k: &str, c: Opt<'_>, p: Opt<'_>) -> BTreeSet<String>;
         fn crew_needs_you_dismissals() -> Vec<st::NeedsYouDismissal>;
+        fn open_crew_feature_repair_proposals(p: Opt<'_>) -> Vec<st::crew_maintenance::FeatureRepairProposal>;
     }
 
     pub(super) fn counterexample_escalated_findings(

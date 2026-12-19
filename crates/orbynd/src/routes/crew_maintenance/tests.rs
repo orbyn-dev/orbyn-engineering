@@ -193,6 +193,27 @@ async fn maintenance_http_trust_person_gate_and_watcher_toggle() {
     assert_eq!(status, 200, "{all}");
     assert_eq!(all["features"][0]["watcherEnabled"], json!(true));
     assert_eq!(all["features"][0]["healthState"], json!("at_risk"));
+
+    // Bounded repair creates a real proposal and Inbox item.
+    let repair_url = format!("{features_url}/{feature_id}/repair");
+    let repair_body = json!({ "revision": "rev-http-repair" });
+    assert_eq!(
+        served
+            .call("POST", &repair_url, false, Some(repair_body.clone()))
+            .await
+            .0,
+        403
+    );
+    let (status, decision) = served
+        .call("POST", &repair_url, true, Some(repair_body))
+        .await;
+    assert_eq!(status, 200, "{decision}");
+    assert_eq!(decision["allowed"], json!(true));
+    let proposal_id = decision["proposalId"].as_str().expect("proposal id");
+    let inbox = served.core.crew_needs_you().unwrap();
+    assert!(inbox.items.iter().any(|item| item.kind
+        == orbyn_contracts::NeedsYouKind::RepairProposal
+        && item.id == proposal_id));
 }
 
 #[tokio::test]

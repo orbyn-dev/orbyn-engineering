@@ -115,6 +115,21 @@ pub struct RepairProposalDecision {
     pub max_attempts: u32,
     pub requires_independent_review: bool,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proposal_id: Option<String>,
+}
+}
+
+wire! {
+/// A person asks for a bounded repair proposal on a watched feature. The revision is
+/// optional and falls back to the feature's last verified revision.
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepairFeatureRequest {
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revision: Option<String>,
 }
 }
 
