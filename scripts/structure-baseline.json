@@ -309,7 +309,7 @@
     "crates/orbyn-contracts/src/crew/channel": 17,
     "crates/orbyn-core/src/agents/usage": 18,
     "crates/orbyn-core/src/crew/session_view": 17,
-    "desktop/src-tauri/src": 21,
+    "desktop/src-tauri/src": 20,
     "desktop/src-tauri/src/snapshot": 16,
     "scripts": 62,
     "web/e2e": 60,
