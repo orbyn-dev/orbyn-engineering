@@ -4,6 +4,7 @@ use super::plan::task_content;
 use super::*;
 use crate::agents::driver::{EngineOutcome, RunKind};
 use orbyn_contracts::AgUiEvent;
+use tokio_util::codec::{FramedRead, LinesCodec};
 
 mod catalog_and_plan;
 mod controls;
@@ -20,7 +21,7 @@ fn claude_driver_declares_explicit_capabilities() {
     assert!(caps.background_tasks);
     assert!(caps.stop_task);
     assert!(caps.steer);
-    assert!(!caps.fork);
+    assert!(caps.fork);
     assert!(caps.revert);
 }
 

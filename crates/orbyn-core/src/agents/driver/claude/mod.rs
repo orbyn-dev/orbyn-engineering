@@ -11,6 +11,7 @@ mod instances;
 mod mcp;
 pub(crate) mod parity;
 mod plan;
+mod probe;
 mod protocol;
 mod sdk;
 mod session;
@@ -35,14 +36,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use orbyn_contracts::{EngineCapabilities, EngineTier, ProviderInstance, SkillDelivery};
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
-use tokio_util::codec::{FramedRead, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
-use super::pipes::{
-    EngineProcess, resolve_engine, spawn_engine_confined, spawn_engine_with, track_worker_tree,
-};
+use super::pipes::{EngineProcess, resolve_engine, spawn_engine_confined, track_worker_tree};
 use super::worker_identity::{with_identity, worker_env};
 use super::{
     CompactionRoute, EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, InstanceEnv,
@@ -57,9 +54,11 @@ use crate::util::write_private;
 use account::env::{instance_env_for_spawn, probe_claude_login, resolve_config_dir};
 #[cfg(test)]
 use account::env::{parse_auth_account, parse_auth_status};
-use args::{CAPABILITY_ENV, run_args_with_config, run_env};
-use catalog::{documented_catalog, probe_failed, read_control};
+use args::{run_args_with_config, run_env};
+use catalog::documented_catalog;
 use mcp::{SERVERS_LEARNED, claude_tools, learn_servers, list_mcp};
+#[cfg(test)]
+use probe::{INITIALIZE_ID, USAGE_ID};
 use protocol::{Inputs, run_protocol};
 use settings::{launch_settings, run_settings_path};
 use usage::parse_usage_report;
@@ -78,10 +77,6 @@ const HOLD_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// How long the same hold waits with no line from the CLI at all: a finish signal that never
 /// comes must not use the whole limit.
 const HOLD_IDLE: Duration = Duration::from_secs(5 * 60);
-const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(10);
-const INITIALIZE_ID: &str = "orbyn-capabilities";
-const USAGE_ID: &str = "orbyn-usage";
-const USAGE_TIMEOUT: Duration = Duration::from_secs(4);
 /// More than any real reply. A process that keeps talking is not answering.
 const MAX_INITIALIZE_BYTES: usize = 4 * 1024 * 1024;
 /// Efforts the docs name, for the stand-in list only.
@@ -177,7 +172,7 @@ impl EngineDriver for ClaudeDriver {
                 background_tasks: true,
                 stop_task: true,
                 steer: true,
-                fork: false,
+                fork: true,
                 revert: true,
             },
         }
@@ -426,6 +421,15 @@ impl EngineDriver for ClaudeDriver {
         self.revert_cli(cwd, session, before_turn)
     }
 
+    async fn fork_session(
+        &self,
+        cwd: &Path,
+        session: &str,
+        at_turn: Option<&str>,
+    ) -> Result<Option<String>> {
+        self.fork_cli(cwd, session, at_turn).await
+    }
+
     async fn forget_revert(&self, _cwd: &Path, session: &str) {
         self.forget_resume_at(session);
     }
@@ -509,88 +513,6 @@ impl ClaudeDriver {
             spawn_engine_confined(&command, &args, &spec.cwd, &env_refs, spec.confine.as_ref())?;
         track_worker_tree(spec, &process);
         Ok(process)
-    }
-
-    /// Reads the CLI's `initialize` response from a process that never gets a
-    /// prompt, in an empty folder of its own.
-    async fn initialize(&self) -> Result<Value> {
-        self.control_probe(false).await
-    }
-
-    async fn control_probe(&self, usage: bool) -> Result<Value> {
-        let command = resolve_engine(&self.program)?;
-        let dir = ProbeDir::new()?;
-        let mcp_config = dir.path().join("mcp.json");
-        let settings = dir.path().join("settings.json");
-        write_private(
-            &mcp_config,
-            json!({ "mcpServers": {} }).to_string().as_bytes(),
-        )?;
-        write_private(
-            &settings,
-            json!({ "disableAllHooks": true }).to_string().as_bytes(),
-        )?;
-        let args = capability_args(&mcp_config, &settings);
-        let extra = self.instance_env(false);
-        let mut env = CAPABILITY_ENV.to_vec();
-        env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
-        env.extend(
-            self.launch_env
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
-        env.extend(
-            self.launch_secrets
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
-        let mut process = spawn_engine_with(&command, &args, dir.path(), &env)?;
-        let mut stream = FramedRead::new(
-            process.stdout,
-            LinesCodec::new_with_max_length(MAX_INITIALIZE_BYTES),
-        );
-        let response = async {
-            let requests = if usage {
-                vec![
-                    (INITIALIZE_ID, "initialize", INITIALIZE_TIMEOUT),
-                    (USAGE_ID, "get_usage", USAGE_TIMEOUT),
-                ]
-            } else {
-                vec![(INITIALIZE_ID, "initialize", INITIALIZE_TIMEOUT)]
-            };
-            let mut answer = Value::Null;
-            for (id, subtype, deadline) in requests {
-                let frame = json!({ "type": "control_request", "request_id": id,
-                    "request": { "subtype": subtype } });
-                answer = tokio::time::timeout(deadline, async {
-                    process
-                        .stdin
-                        .write_all(format!("{frame}\n").as_bytes())
-                        .await?;
-                    process.stdin.flush().await?;
-                    read_control(&mut stream, id).await
-                })
-                .await
-                .map_err(|_| probe_failed())??;
-            }
-            Ok(answer)
-        }
-        .await;
-        drop(process.stdin);
-        drop(stream);
-        // A control-only probe has no turn to preserve. Always stop and reap it,
-        // including malformed replies and deadline failures, before its cwd goes.
-        process.child.terminate();
-        if !matches!(
-            tokio::time::timeout(EXIT_GRACE, process.child.wait()).await,
-            Ok(Ok(_))
-        ) && !matches!(
-            tokio::time::timeout(EXIT_GRACE, process.child.child_mut().kill()).await,
-            Ok(Ok(()))
-        ) {
-            return Err(probe_failed());
-        }
-        response
     }
 }
 

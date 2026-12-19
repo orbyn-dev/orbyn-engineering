@@ -140,3 +140,69 @@ fn resume_spec(cwd: &std::path::Path, session: &str) -> crate::agents::driver::R
         attachments: vec![],
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cli_fork_session_uses_resume_fork_flags_and_defers_at_turn_to_handoff() {
+    let dir = crate::testing::TempDir::new();
+    let log = dir.path().join("args.log");
+    let script = dir.path().join("fake-claude");
+    write_script(
+        &script,
+        &format!(
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> '{log}'
+cat >/dev/null
+printf '%s' '{{"session_id":"22222222-3333-4444-8555-666666666666","is_error":false}}'
+"#,
+            log = log.display()
+        ),
+    );
+    const SESSION: &str = "11111111-2222-4333-8444-555555555555";
+    const HEAD: &str = "b2b2b2b2-1111-4222-8333-444455556666";
+    const NEW: &str = "22222222-3333-4444-8555-666666666666";
+    let driver = ClaudeDriver::new(
+        script.to_string_lossy().into_owned(),
+        Duration::from_secs(1),
+    );
+    let cwd = dir.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    assert_eq!(
+        driver
+            .fork_session(&cwd, SESSION, None)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(NEW)
+    );
+    assert_eq!(
+        driver
+            .fork_session(&cwd, SESSION, Some(HEAD))
+            .await
+            .unwrap(),
+        None,
+        "an at-turn fork falls back to the handoff until Claude's boundary message is mapped"
+    );
+    assert!(
+        driver
+            .fork_session(&cwd, SESSION, Some("not-a-uuid"))
+            .await
+            .is_err()
+    );
+    let args: Vec<String> = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        args.len(),
+        1,
+        "only the whole-session fork starts Claude; at-turn forks leave the handoff"
+    );
+    assert!(
+        args[0].contains(&format!("--resume {SESSION} --fork-session")),
+        "{}",
+        args[0]
+    );
+    assert!(!args[0].contains("--resume-session-at"));
+}
