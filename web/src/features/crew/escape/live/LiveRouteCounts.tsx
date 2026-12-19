@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import type { EscapeCounts } from "../../../../generated/EscapeCounts";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
-import { useCrewPreview } from "../../autopilot/approvals/useCrew";
+import { useCrewFlag } from "../../flow/live/useCrewFlag";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
 import { Btn, Ic } from "../../shared/parts";
@@ -107,7 +107,7 @@ function Counts({ area }: { area: string }) {
  * area when absent) and the project from the project chip. Nothing is drawn, and nothing is read, while Crew Preview is off.
  */
 export function LiveRouteCounts({ variant }: { variant: Variant }) {
-  const on = useCrewPreview();
+  const on = useCrewFlag();
   const href = useCrewHref();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);

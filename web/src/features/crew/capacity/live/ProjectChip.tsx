@@ -4,7 +4,7 @@ import { useVisibleProjects, useWorkspace } from "../../../../product/state/work
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { Menu, type MenuItem } from "../../../../ui/Menu";
 import { Presence } from "../../../../ui/Presence";
-import { useCrewPreview } from "../../autopilot/approvals/useCrew";
+import { useCrewFlag } from "../../flow/live/useCrewFlag";
 import { Frame } from "../../shared/Frame";
 import { Ic } from "../../shared/parts";
 
@@ -62,7 +62,7 @@ export function CompactProjectFrame({
   onProjectChange?: (id: string) => void;
   children: (props: { project: Project; projects: readonly Project[]; onPick(id: string): void }) => ReactNode;
 }) {
-  const on = useCrewPreview();
+  const on = useCrewFlag();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);

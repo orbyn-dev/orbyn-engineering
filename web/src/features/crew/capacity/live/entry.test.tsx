@@ -2,9 +2,12 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
+import type { Project } from "../../../../api/types";
 import { useConnection } from "../../../../product/state/connection";
+import { useWorkspace } from "../../../../product/state/workspace";
 import { SettingsPage } from "../../../settings/SettingsPage";
 import { installMockFetch } from "../../../../test-support";
+import { CompactCapacity } from "./CompactCapacity";
 
 let mock: MockApi;
 beforeEach(() => {
@@ -50,5 +53,24 @@ describe("Settings › Crew › Review capacity, reached from the app", () => {
     expect(screen.queryByRole("link", { name: "Crew" })).toBeNull();
     expect(screen.queryByText("Crew › Review capacity")).toBeNull();
     expect(crewReads()).toHaveLength(0);
+  });
+});
+
+describe("the compact capacity panel", () => {
+  const project = { id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project;
+
+  it("reads the connection flag and draws without a preview probe", async () => {
+    mock.reset("crew-capacity");
+    useConnection.setState({ crewPreview: true });
+    useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
+    render(<CompactCapacity />);
+    expect(await screen.findByText("Pausing is off")).toBeVisible();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/crew/preview"))).toBe(false);
+  });
+
+  it("draws nothing while Crew Preview is off", () => {
+    const { container } = render(<CompactCapacity />);
+    expect(container).toBeEmptyDOMElement();
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
   });
 });

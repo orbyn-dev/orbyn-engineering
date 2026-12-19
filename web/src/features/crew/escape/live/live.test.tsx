@@ -5,7 +5,8 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { useConnection } from "../../../../product/state/connection";
 import { PreviewNav } from "../../shared/preview-nav";
 import { LiveEscapes } from "./LiveEscapes";
-import { log, posts, project, row, stubFetch, type Answer, type Call } from "./support";
+import { LiveRouteCounts } from "./LiveRouteCounts";
+import { areaCounts, log, posts, project, row, stubFetch, type Answer, type Call } from "./support";
 
 let calls: Call[] = [];
 let answers: {
@@ -17,6 +18,7 @@ let answers: {
   detail: Answer;
   decide: Answer;
   gap: Answer;
+  counts?: Answer;
 };
 
 beforeEach(() => {
@@ -224,3 +226,21 @@ describe("the narrow log (Crew Designs v79 escape-narrow-window and escape-narro
   });
 });
 
+describe("the route counts card on the real counts route", () => {
+  it("reads one area's counts from the connection flag without a preview probe", async () => {
+    window.location.hash = "#/preview/crew/escape-route-counts?area=web/app";
+    answers.counts = { status: 200, body: areaCounts() };
+    render(<LiveRouteCounts variant="counts" />);
+    expect(await screen.findByText(/Escape counts in web\/app/)).toBeInTheDocument();
+    expect(screen.getByText(/12 merges · 1 possible · 2 confirmed · 0 dismissed/)).toBeInTheDocument();
+    expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(false);
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it("draws nothing and reads no route while Crew Preview is off", () => {
+    useConnection.setState({ crewPreview: false });
+    const { container } = render(<LiveRouteCounts variant="counts" />);
+    expect(container).toBeEmptyDOMElement();
+    expect(calls).toEqual([]);
+  });
+});
