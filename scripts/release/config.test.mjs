@@ -7,7 +7,7 @@ import test from "node:test";
 // These read the shipped release workflow and docs, so a guard that drifts away
 // from the voice-model placeholder refusal or the gated Windows signing step fails
 // on every platform, even where the release job never runs.
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (...parts) => readFileSync(join(root, ...parts), "utf8").replaceAll("\r\n", "\n");
 
 /** The lines of one job in the workflow, from its indented key to the next job. */
