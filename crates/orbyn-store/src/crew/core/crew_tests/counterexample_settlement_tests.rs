@@ -1,8 +1,10 @@
 //! Atomic Counterexamples settlement failure-injection tests.
-use orbyn_contracts::{ComparisonState, CounterexampleFinding, CounterexampleRun, RunStatus};
+use orbyn_contracts::{
+    AgUiEvent, ComparisonState, CounterexampleFinding, CounterexampleRun, RunStatus,
+};
 use serde_json::json;
 
-use super::{NewProject, Store};
+use super::{NewProject, NewThread, Store};
 use crate::testing::TempDir;
 
 fn open() -> (TempDir, Store) {
@@ -98,6 +100,110 @@ fn failed_finding_insert_rolls_back_the_run_settlement() {
     let after = store.counterexample_run(&project, "run-1").unwrap();
     assert_eq!(after.status, RunStatus::Running);
     assert!(store.counterexample_finding(&project, "find-1").is_err());
+}
+
+#[test]
+fn failed_finding_event_insert_rolls_back_the_run_settlement_and_finding() {
+    let (dir, store) = open();
+    let project = add_project(&store, &dir);
+    let thread = store
+        .create_thread(NewThread {
+            project_id: project.clone(),
+            title: "chief".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: dir.path().to_string_lossy().into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    store
+        .counterexample_insert_run(&run(&project, "run-1", "running", 1))
+        .unwrap();
+    store
+        .writer()
+        .execute_batch(
+            "CREATE TRIGGER fail_event BEFORE INSERT ON thread_events
+             BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        )
+        .unwrap();
+    let mut finding = finding(&project, "find-1", 2);
+    finding.thread_id = Some(thread.id.clone());
+    let events = vec![
+        AgUiEvent::Custom {
+            name: "crew.counterexample_finding".into(),
+            value: json!({"findingId": "find-1"}),
+        },
+        AgUiEvent::TextMessageStart {
+            message_id: "m1".into(),
+            role: "assistant".into(),
+        },
+        AgUiEvent::TextMessageContent {
+            message_id: "m1".into(),
+            delta: "finding".into(),
+        },
+        AgUiEvent::TextMessageEnd {
+            message_id: "m1".into(),
+        },
+    ];
+    let settle = |store: &Store| {
+        store.counterexample_settle_run(
+            &project,
+            "run-1",
+            "finish",
+            |row| {
+                if row.status == RunStatus::Running {
+                    row.status = RunStatus::Failed;
+                    row.finished_at = Some(at(3));
+                }
+                Ok(())
+            },
+            Some((&finding, events.clone())),
+        )
+    };
+    let count = |store: &Store| -> i64 {
+        store
+            .reader()
+            .query_row(
+                "SELECT count(*) FROM thread_events WHERE thread_id=?1",
+                [&thread.id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let result = settle(&store);
+    assert!(result.is_err(), "{result:?}");
+    let after = store.counterexample_run(&project, "run-1").unwrap();
+    assert_eq!(
+        after.status,
+        RunStatus::Running,
+        "the run settles with its finding and events or not at all"
+    );
+    assert!(store.counterexample_finding(&project, "find-1").is_err());
+    assert_eq!(count(&store), 0);
+    store
+        .writer()
+        .execute_batch("DROP TRIGGER fail_event")
+        .unwrap();
+    settle(&store).unwrap();
+    let after = store.counterexample_run(&project, "run-1").unwrap();
+    assert_eq!(after.status, RunStatus::Failed);
+    assert!(store.counterexample_finding(&project, "find-1").is_ok());
+    assert_eq!(
+        count(&store),
+        4,
+        "all four finding events commit with the finding"
+    );
+    settle(&store).unwrap();
+    assert_eq!(store.counterexample_findings(&project).unwrap().len(), 1);
+    assert_eq!(
+        count(&store),
+        4,
+        "re-settling the same run adds no duplicate finding or events"
+    );
 }
 
 #[test]
