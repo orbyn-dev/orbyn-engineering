@@ -5,7 +5,6 @@ use serde_json::json;
 use super::*;
 use crate::agents::driver::host::connection::{ClosedReason, RunFrame};
 use crate::agents::driver::host::frames::PROTOCOL;
-use crate::error::CoreError;
 
 #[tokio::test]
 async fn a_host_that_says_hello_and_ready_is_running() {
@@ -350,122 +349,20 @@ async fn shutting_down_closes_the_host() {
 }
 
 #[test]
-fn claude_uses_the_host_by_default_and_only_a_zero_flag_or_a_missing_host_keeps_the_rust_driver() {
-    assert!(HostConfig::from_env(None, Some("1")).is_none());
-    assert!(HostConfig::from_env(Some("".into()), Some("1")).is_none());
-    for on in [None, Some(""), Some("1"), Some("true")] {
-        let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), on).unwrap();
-        assert!(config.claude, "flag {on:?} is on");
-    }
-    for off in [Some("0"), Some("false")] {
-        let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), off).unwrap();
-        assert!(!config.claude, "flag {off:?} is off");
-    }
-    let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), Some("0")).unwrap();
-    assert!(!config.claude);
+fn the_hub_has_no_claude_family_and_a_missing_host_keeps_the_rust_drivers() {
+    assert!(HostConfig::from_env(None).is_none());
+    assert!(HostConfig::from_env(Some("".into())).is_none());
+    let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into())).unwrap();
+    assert!(config.cursor && config.acp && config.pi);
     let hub = HostHub::new(&config);
+    assert!(!hub.knows("claude"), "Claude is not an engine host family");
+    assert!(!hub.runs_on_host("claude"));
     let inner: Arc<dyn crate::agents::driver::EngineDriver> =
         Arc::new(ClaudeDriver::new("claude".into(), Duration::from_secs(1)));
     let wrapped = hub.wrap("claude", inner.clone(), "claude".into());
     assert!(
         Arc::ptr_eq(&wrapped, &inner),
-        "a flag-off family is not wrapped"
-    );
-}
-
-fn test_pool() -> Arc<Pool> {
-    Pool::new(
-        "claude",
-        HostSpec {
-            program: "/nonexistent/orbyn-engine-host".into(),
-            args: Vec::new(),
-            env: Vec::new(),
-            instance: "test".into(),
-        },
-        Timings::default(),
-        None,
-    )
-}
-
-const HEAD: &str = "b2b2b2b2-1111-4222-8333-444455556666";
-
-#[test]
-fn a_rewind_point_is_remembered_once_for_the_engine_session_it_was_noted_for() {
-    let pool = test_pool();
-    pool.note_resume_at("claude", "session-1", HEAD).unwrap();
-    // Nothing ages a point while the thread stays idle: no clock or TTL exists.
-    assert_eq!(
-        pool.take_resume_at("claude", "session-1"),
-        Some(HEAD.to_owned())
-    );
-    assert_eq!(
-        pool.take_resume_at("claude", "session-1"),
-        None,
-        "an open consumes it"
-    );
-
-    pool.note_resume_at("claude", "session-1", HEAD).unwrap();
-    assert_eq!(
-        pool.take_resume_at("claude", "session-2"),
-        None,
-        "another session never takes it"
-    );
-    assert_eq!(
-        pool.take_resume_at("another-engine", "session-1"),
-        None,
-        "another engine never takes it"
-    );
-    assert_eq!(
-        pool.take_resume_at("claude", "session-1"),
-        Some(HEAD.to_owned())
-    );
-
-    // An empty id is not a rewind point.
-    assert!(matches!(
-        pool.note_resume_at("claude", "", HEAD),
-        Err(CoreError::Invalid(_))
-    ));
-    assert!(matches!(
-        pool.note_resume_at("claude", "session-1", ""),
-        Err(CoreError::Invalid(_))
-    ));
-    assert!(matches!(
-        pool.note_resume_at("claude", "session-1", "not-a-uuid"),
-        Err(CoreError::Invalid(_))
-    ));
-    assert_eq!(pool.take_resume_at("claude", ""), None);
-    assert_eq!(pool.take_resume_at("claude", "session-1"), None);
-}
-
-#[test]
-fn a_rewind_point_refuses_a_poisoned_store() {
-    let pool = test_pool();
-    pool.poison_resume_at();
-    assert!(matches!(
-        pool.note_resume_at("claude", "session-1", HEAD),
-        Err(CoreError::Internal(_))
-    ));
-}
-
-#[test]
-fn a_changed_thread_session_drops_its_waiting_rewind_point() {
-    let pool = test_pool();
-    pool.note_session("claude", "thread-1", "old-session");
-    pool.note_resume_at("claude", "old-session", HEAD).unwrap();
-    pool.note_session("claude", "thread-1", "old-session");
-    assert_eq!(
-        pool.take_resume_at("claude", "old-session"),
-        Some(HEAD.to_owned()),
-        "the session did not change"
-    );
-
-    pool.note_session("claude", "thread-1", "old-session");
-    pool.note_resume_at("claude", "old-session", HEAD).unwrap();
-    pool.note_session("claude", "thread-1", "new-session");
-    assert_eq!(
-        pool.take_resume_at("claude", "old-session"),
-        None,
-        "the thread's session changed"
+        "Claude is never wrapped by the host"
     );
 }
 
@@ -478,7 +375,7 @@ fn cursor_is_on_by_default_opts_out_with_zero_or_false_and_offers_one_mode() {
     let known = known_engine("cursor").unwrap();
     let rust: Arc<dyn crate::agents::driver::EngineDriver> =
         Arc::new(AcpDriver::known(known.as_custom(), known));
-    let default_on = HostConfig::from_env(Some("/x/h".into()), Some("1")).unwrap();
+    let default_on = HostConfig::from_env(Some("/x/h".into())).unwrap();
     assert!(default_on.cursor && default_on.pi && default_on.acp);
     for off_flag in [Some("0"), Some("false")] {
         let off = default_on.clone().with_cursor(off_flag);
@@ -490,10 +387,10 @@ fn cursor_is_on_by_default_opts_out_with_zero_or_false_and_offers_one_mode() {
             &rust
         ));
     }
-    let on = HostConfig::from_env(Some("/x/h".into()), Some("0"))
+    let on = HostConfig::from_env(Some("/x/h".into()))
         .unwrap()
         .with_cursor(Some("true"));
-    assert!(on.cursor && !on.claude);
+    assert!(on.cursor);
     let hub = HostHub::new(&on);
     assert!(hub.knows("cursor"));
     if cfg!(all(target_os = "macos", target_arch = "x86_64")) {

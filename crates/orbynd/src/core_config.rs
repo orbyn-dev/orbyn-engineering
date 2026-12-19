@@ -45,10 +45,9 @@ pub(crate) fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConf
         update_timeout: defaults.update_timeout,
         known_engine_ids: known_engine_ids(std::env::var_os("ORBYN_KNOWN_ENGINE_IDS").as_deref())?,
         approval_timeout: defaults.approval_timeout,
-        engine_host: orbyn_core::agents::driver::host::HostConfig::from_env(
-            std::env::var_os("ORBYN_ENGINE_HOST"),
-            std::env::var("ORBYN_ENGINE_HOST_CLAUDE").ok().as_deref(),
-        )
+        engine_host: orbyn_core::agents::driver::host::HostConfig::from_env(std::env::var_os(
+            "ORBYN_ENGINE_HOST",
+        ))
         .map(|host| {
             host.with_acp(std::env::var("ORBYN_ENGINE_HOST_ACP").ok().as_deref())
                 .with_cursor(std::env::var("ORBYN_ENGINE_HOST_CURSOR").ok().as_deref())

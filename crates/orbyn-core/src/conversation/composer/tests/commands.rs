@@ -41,10 +41,9 @@ async fn pi_composer_fixture(trusted: bool) -> (TempDir, Core, String, PathBuf) 
     std::fs::create_dir_all(&data).unwrap();
     let mut config = crate::app::CoreConfig::new(data, "http://127.0.0.1:1".into());
     config.engines.lookup_latest = false;
-    config.engines.engine_host = crate::agents::driver::host::HostConfig::from_env(
-        Some("/nonexistent/orbyn-engine-host".into()),
-        Some("0"),
-    )
+    config.engines.engine_host = crate::agents::driver::host::HostConfig::from_env(Some(
+        "/nonexistent/orbyn-engine-host".into(),
+    ))
     .map(|host| host.with_pi(Some("1")));
     let core = Core::open(config).unwrap();
     if core.engines.driver("pi").is_err() {

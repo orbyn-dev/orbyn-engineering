@@ -150,7 +150,7 @@ fn opencode_handshake_facts_drive_and_refresh_the_compaction_route() {
     assert_eq!(undecided.version, "opencode-server:unknown");
     // Another family's open must not select OpenCode's owner.
     driver.note_opencode_handshake(
-        "claude",
+        "cursor",
         &serde_json::json!({"supportsDisableBackgroundCompaction": true, "serverVersion": "2.3.1"}),
     );
     assert_eq!(

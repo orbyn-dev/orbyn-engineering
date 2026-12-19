@@ -196,10 +196,9 @@ Desktop bundles are built manually via [`.github/workflows/release.yml`](../.git
 | `ORBYN_CODEX_SANDBOX` | `orbynd` | `read-only`, `workspace-write`, or `danger-full-access` |
 | `ORBYN_CLAUDE_TASK_TOOLS` | `orbynd` | `1` or `true` enables Claude task tools |
 | `ORBYN_ENGINE_HOST` | `orbynd` | Path to `orbyn-engine-host` executable |
-| `ORBYN_ENGINE_HOST_CLAUDE` | `orbynd`, `engine-host` | Service default on (`0` opts out); host requires `1` |
 | `ORBYN_ENGINE_HOST_ACP` | `orbynd` | Default on (`0` or `false` opts out) |
 | `ORBYN_ENGINE_HOST_CURSOR`, `ORBYN_ENGINE_HOST_PI` | `orbynd`, `engine-host` | `1` opts in to Cursor / Pi host families |
-| `ORBYN_CLAUDE_SDK_MODULE`, `ORBYN_CURSOR_SDK_MODULE` | `engine-host` | Override dynamic import path for Claude / Cursor SDKs |
+| `ORBYN_CURSOR_SDK_MODULE` | `engine-host` | Override dynamic import path for the Cursor SDK |
 | `ORBYN_CODE_MODE`, `ORBYN_CREW_PREVIEW`, `ORBYN_ISSUES`, `ORBYN_MULTI_REPO` | `orbynd` | Default-on feature flags (`0` or `false` opts out) |
 | `ORBYN_KERNEL_READS` | `orbynd` | Trusted local Kernel read selector: `legacy`/`0`/`false`/`off` or blank keeps original paths; `registered`/`1`/`true`/`on`/`*` routes registered pilot reads through the Kernel; comma-separated query keys select exact reads; unset keeps the compiled default (both pilot reads) |
 | `ORBYN_CREW_REQUIRED_CHECKS` | `orbynd` | JSON array of required check names (max 128) |

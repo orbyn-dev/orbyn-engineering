@@ -57,7 +57,7 @@ async fn the_cursor_flag_wraps_the_family_and_the_host_maps_it() {
         "the core maps Cursor deltas now"
     );
     let rust = inner();
-    let default_on = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), Some("0")).unwrap();
+    let default_on = HostConfig::from_env(Some("/x/orbyn-engine-host".into())).unwrap();
     assert!(default_on.cursor, "Cursor is on by default");
     for raw in [None, Some(""), Some("1"), Some("true")] {
         assert!(
@@ -864,7 +864,7 @@ async fn cursor_probe_reads_saved_key_from_core_credentials_via_host_hub() {
     let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
     config.engines.lookup_latest = false;
     config.engines.engine_host = Some(
-        HostConfig::from_env(Some(host_program.into_os_string()), Some("0"))
+        HostConfig::from_env(Some(host_program.into_os_string()))
             .unwrap()
             .with_cursor(Some("1")),
     );

@@ -52,7 +52,7 @@ async fn the_pi_flag_wraps_the_family_and_offers_no_approvals_only() {
         rust.descriptor().capabilities.permission_modes,
         expected_modes
     );
-    let default_on = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), Some("0")).unwrap();
+    let default_on = HostConfig::from_env(Some("/x/orbyn-engine-host".into())).unwrap();
     assert!(default_on.pi && default_on.cursor && default_on.acp);
     for raw in [None, Some(""), Some("1"), Some("true")] {
         assert!(

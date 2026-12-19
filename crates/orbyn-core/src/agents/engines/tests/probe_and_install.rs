@@ -424,12 +424,10 @@ async fn recycle_host_for_credentials_clears_caches_and_ignores_unknown_families
     std::fs::write(&host_program, b"").unwrap();
     std::fs::create_dir_all(host_dir.join("../Resources/sdk/node_modules/@cursor/sdk")).unwrap();
 
-    let host = crate::agents::driver::host::HostConfig::from_env(
-        Some(host_program.into_os_string()),
-        Some("0"),
-    )
-    .unwrap()
-    .with_cursor(Some("1"));
+    let host =
+        crate::agents::driver::host::HostConfig::from_env(Some(host_program.into_os_string()))
+            .unwrap()
+            .with_cursor(Some("1"));
     let engines = EngineManager::new(
         Arc::new(Store::open(&dir.path().join("store.sqlite3"), "test").unwrap()),
         Arc::new(TerminalManager::default()),

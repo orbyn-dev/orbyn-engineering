@@ -333,10 +333,9 @@ fn a_turned_off_engine_is_refused_by_the_name_the_status_list_shows() {
 }
 
 fn manager_with_pi_flag(dir: &TempDir, pi_flag: Option<&str>) -> EngineManager {
-    let host = crate::agents::driver::host::HostConfig::from_env(
-        Some("/nonexistent/orbyn-engine-host".into()),
-        Some("0"),
-    )
+    let host = crate::agents::driver::host::HostConfig::from_env(Some(
+        "/nonexistent/orbyn-engine-host".into(),
+    ))
     .unwrap()
     .with_pi(pi_flag);
     EngineManager::new(
@@ -412,10 +411,9 @@ fn cursor_is_not_duplicated_when_host_slot_and_path_both_exist_and_respects_opt_
 
     let make_manager = |cursor_flag: Option<&str>, known_engine_ids: Option<Vec<String>>| {
         let dir = TempDir::new();
-        let host = crate::agents::driver::host::HostConfig::from_env(
-            Some("/nonexistent/orbyn-engine-host".into()),
-            Some("0"),
-        )
+        let host = crate::agents::driver::host::HostConfig::from_env(Some(
+            "/nonexistent/orbyn-engine-host".into(),
+        ))
         .unwrap()
         .with_cursor(cursor_flag);
         let engines = EngineManager::new(
@@ -481,10 +479,9 @@ async fn saving_pi_instances_refuses_invalid_launch_arguments_and_accepts_valid_
     let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
     config.engines.lookup_latest = false;
     config.engines.engine_host = Some(
-        crate::agents::driver::host::HostConfig::from_env(
-            Some("/nonexistent/orbyn-engine-host".into()),
-            Some("0"),
-        )
+        crate::agents::driver::host::HostConfig::from_env(Some(
+            "/nonexistent/orbyn-engine-host".into(),
+        ))
         .unwrap()
         .with_pi(Some("1")),
     );

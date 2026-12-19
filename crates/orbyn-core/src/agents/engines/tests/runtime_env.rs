@@ -115,8 +115,7 @@ async fn a_server_url_opencode_instance_needs_the_engine_host_and_uses_its_nativ
 
     // With the engine host on, the server-url instance is wrapped by the native OpenCode
     // family (whose capabilities differ from the ACP wrapper).
-    let host =
-        HostConfig::from_env(Some("/nonexistent/orbyn-engine-host".into()), Some("0")).unwrap();
+    let host = HostConfig::from_env(Some("/nonexistent/orbyn-engine-host".into())).unwrap();
     let engines = manager_with(&dir, memory, Some(host), secrets);
     let wrapped = engines
         .driver("opencode-work")

@@ -71,12 +71,11 @@ pub struct HostConfig {
 
 impl HostConfig {
     /// From the service's environment: `None` when `ORBYN_ENGINE_HOST` is absent or empty.
-    pub fn from_env(host: Option<std::ffi::OsString>, claude_flag: Option<&str>) -> Option<Self> {
+    pub fn from_env(host: Option<std::ffi::OsString>) -> Option<Self> {
         let program = host.filter(|path| !path.is_empty())?;
         Some(Self {
             program: PathBuf::from(program),
-            // On by default: a missing or empty flag means on, and explicit `0` or `false` opts out. The host still gets `1`.
-            claude: !matches!(claude_flag, Some("0" | "false")),
+            claude: false,
             cursor: true,
             acp: true,
             pi: true,

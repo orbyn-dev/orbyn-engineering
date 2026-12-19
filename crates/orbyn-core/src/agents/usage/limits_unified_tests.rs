@@ -528,7 +528,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     config.engines.claude_program = dir.path().join("no-claude").to_string_lossy().into_owned();
     config.engines.codex_program = dir.path().join("no-codex").to_string_lossy().into_owned();
     config.engines.engine_host = Some(
-        HostConfig::from_env(Some(host_program.into_os_string()), Some("0"))
+        HostConfig::from_env(Some(host_program.into_os_string()))
             .unwrap()
             .with_cursor(Some("1")),
     );
