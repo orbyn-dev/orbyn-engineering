@@ -1458,4 +1458,3 @@ async fn dependency_updates_mark_matching_watched_features_at_risk() {
         "the dependency producer records its observation"
     );
 }
-
