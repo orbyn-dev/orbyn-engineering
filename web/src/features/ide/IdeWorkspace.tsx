@@ -43,6 +43,12 @@ export function IdeWorkspace() {
   const [choice, setChoice] = useState<Selection | null>(() => remembered);
   const [picker, setPicker] = useState(false);
   useEffect(() => {
+    if (useWorkspace.getState().projects.data === null) void useWorkspace.getState().refreshProjects();
+  }, []);
+  const available = projects ?? [];
+  const projectId = request?.project_id ?? choice?.project;
+  const project = available.find(item => item.id === projectId);
+  useEffect(() => {
     const open = (event: KeyboardEvent) => {
       if (!event.isComposing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "o" && !document.querySelector("dialog[open]")) {
         event.preventDefault();
@@ -51,13 +57,7 @@ export function IdeWorkspace() {
     };
     window.addEventListener("keydown", open);
     return () => window.removeEventListener("keydown", open);
-  });
-  useEffect(() => {
-    if (useWorkspace.getState().projects.data === null) void useWorkspace.getState().refreshProjects();
-  }, []);
-  const available = projects ?? [];
-  const projectId = request?.project_id ?? choice?.project;
-  const project = available.find(item => item.id === projectId);
+  }, [project]);
   useLayoutEffect(() => {
     useIdeMode.setState({ projectName: project?.name ?? null });
     return () => useIdeMode.setState({ projectName: null });

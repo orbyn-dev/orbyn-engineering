@@ -25,8 +25,15 @@ it("shows usable partial file results without claiming the list is complete", as
   const session = sessionFor({ projectId: "partial-picker", worktreeId: "main", revision: "r" });
   search.mockResolvedValueOnce({ hits: [{ path: "file.rs", text: "", line: 0 }], truncated: true });
   render(<FilePicker session={session} close={vi.fn()} reveal={vi.fn()} />);
-  fireEvent.change(screen.getByRole("textbox"), { target: { value: "file" } });
-  expect(await screen.findByRole("button", { name: "file.rs" })).toBeEnabled();
+  const input = screen.getByRole("combobox", { name: "Quick open" });
+  expect(input).toHaveAttribute("aria-autocomplete", "list");
+  expect(input).toHaveAttribute("aria-expanded", "true");
+  expect(input).toHaveAttribute("aria-controls", screen.getByRole("listbox", { name: "Quick open" }).id);
+  fireEvent.change(input, { target: { value: "file" } });
+  const option = await screen.findByRole("option", { name: "file.rs" });
+  expect(option).toBeEnabled();
+  expect(option).toHaveAttribute("aria-selected", "true");
+  expect(input).toHaveAttribute("aria-activedescendant", option.id);
   expect(screen.getByRole("status")).toHaveTextContent("Partial results");
   expect(screen.queryByText("No matches")).toBeNull();
 });
