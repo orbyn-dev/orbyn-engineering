@@ -61,6 +61,9 @@ use settings::{launch_settings, run_settings_path};
 use usage::parse_usage_report;
 
 const EXIT_GRACE: Duration = Duration::from_secs(3);
+/// How long cancellation waits after sending an `interrupt` control request for the CLI to
+/// flush its `result` frame before closing stdin and terminating.
+const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 /// How long a run held open for a workflow waits, once the last one ends, for the
 /// follow-up turn the CLI starts after a finished workflow. A stopped one starts none.
 const HOLD_GRACE: Duration = Duration::from_secs(5);
@@ -244,6 +247,8 @@ impl EngineDriver for ClaudeDriver {
                 self.instance_id(),
                 self.config_dir.as_deref(),
                 self.base_url.as_deref(),
+                &self.launch_env,
+                &self.launch_secrets,
             )
             .await;
             probe.auth = Some(auth);
@@ -458,33 +463,14 @@ impl ClaudeDriver {
         }
         let config_dir = resolve_config_dir(self.config_dir.as_deref());
         let args = run_args_with_config(spec, &mcp_path, config_dir.as_deref());
-        let env = run_env(
-            self.task_tools,
-            spec.confine.is_some(),
-            std::env::var_os("CLAUDE_CODE_ENABLE_TODO_TOOLS").as_deref(),
+        let env = self.build_launch_env(
+            spec,
+            spec.confine.is_none() && parity::chrome::is_chrome_enabled(config_dir.as_deref()),
         );
-        let identity = spec.crew_task.as_deref().map_or_else(Vec::new, |task| {
-            worker_env(task, "claude", spec.model.as_deref())
-        });
-        let agent = crate::agents::agent_access::env(spec);
-        let extra = self.instance_env(spec.confine.is_some());
-        let mut env = with_identity(&env, &identity);
-        env.extend(
-            agent
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
-        env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
-        // The connection's own environment (for example an explicit instance ANTHROPIC_API_KEY)
-        // comes last; confined workers keep plain settings and withhold every bound secret.
-        let connection_env = self.instance_spawn_env(spec.confine.is_some());
-        env.extend(
-            connection_env
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
+        let env_refs: Vec<(&str, &str)> =
+            env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let process =
-            spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())?;
+            spawn_engine_confined(&command, &args, &spec.cwd, &env_refs, spec.confine.as_ref())?;
         track_worker_tree(spec, &process);
         Ok(process)
     }

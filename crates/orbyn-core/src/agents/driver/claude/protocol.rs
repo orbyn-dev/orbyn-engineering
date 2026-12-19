@@ -8,13 +8,16 @@ use tokio::sync::mpsc;
 use tokio_util::codec::LinesCodecError;
 use tokio_util::sync::CancellationToken;
 
+mod frames;
+
 use super::events::StreamMapper;
 use super::workflows::Workflows;
-use super::{EXIT_GRACE, HOLD_GRACE, HOLD_IDLE, HOLD_LIMIT};
+use super::{EXIT_GRACE, HOLD_GRACE, HOLD_IDLE, HOLD_LIMIT, INTERRUPT_GRACE};
 use crate::agents::driver::pipes::{EngineProcess, exit_message, lines};
 use crate::agents::driver::{
     EngineEvent, EngineOutcome, RunControl, RunKind, RunSpec, SteerMessage,
 };
+use frames::{interrupt_request, write_frame};
 
 /// What a run takes while it works: steering messages and controls.
 pub(super) struct Inputs {
@@ -68,7 +71,7 @@ impl Held {
 
 /// How the run's frame loop ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum End {
+pub(super) enum End {
     /// A turn reported its result: the prompt's, or the one that answered it.
     Finished,
     /// The engine's stream closed.
@@ -189,7 +192,7 @@ pub(super) async fn run_protocol(
 /// Reads the engine's frames until the run ends: a turn reports its result, the stream closes, the
 /// hold's caps run out, the run is cancelled, or nothing is listening any more. `stdin` takes the
 /// steering messages the CLI folds into the running turn.
-async fn read_frames<S, W>(
+pub(super) async fn read_frames<S, W>(
     mut stream: S,
     stdin: &mut W,
     mapper: &mut StreamMapper,
@@ -203,16 +206,23 @@ where
     W: AsyncWrite + Unpin,
 {
     let mut grace = None;
+    let mut interrupt_due = None;
     let mut hold = Held::default();
     loop {
         let (limit_due, idle_due) = hold.due();
         tokio::select! {
             biased;
-            () = cancel.cancelled() => return End::Cancelled,
-            () = sleep_until(grace) => return End::Grace,
-            () = sleep_until(limit_due), if limit_due.is_some() => return End::Limit,
-            () = sleep_until(idle_due), if idle_due.is_some() => return End::Idle,
-            Some(control) = controls.recv() => {
+            () = cancel.cancelled(), if interrupt_due.is_none() => {
+                if write_frame(stdin, &interrupt_request(), "interrupt").await.is_err() {
+                    return End::Cancelled;
+                }
+                interrupt_due = Some(tokio::time::Instant::now() + INTERRUPT_GRACE);
+            }
+            () = sleep_until(interrupt_due), if interrupt_due.is_some() => return End::Cancelled,
+            () = sleep_until(grace), if interrupt_due.is_none() => return End::Grace,
+            () = sleep_until(limit_due), if interrupt_due.is_none() && limit_due.is_some() => return End::Limit,
+            () = sleep_until(idle_due), if interrupt_due.is_none() && idle_due.is_some() => return End::Idle,
+            Some(control) = controls.recv(), if interrupt_due.is_none() => {
                 let RunControl::StopWorkflow { tool_call_id } = control;
                 if let Some(frame) = mapper.workflows.stop_request(&tool_call_id) {
                     if let Err(error) = stdin.write_all(format!("{frame}\n").as_bytes()).await {
@@ -223,16 +233,14 @@ where
                     return End::Abandoned;
                 }
             }
-            Some(steer) = steering.recv() => {
+            Some(steer) = steering.recv(), if interrupt_due.is_none() => {
                 // The CLI folds a message sent mid-turn into the running turn.
-                let frame = format!("{}\n", user_frame(&steer.prompt));
-                if let Err(error) = stdin.write_all(frame.as_bytes()).await {
-                    tracing::debug!(%error, "could not steer the run");
-                }
-                let _ = stdin.flush().await;
+                let _ = write_frame(stdin, &user_frame(&steer.prompt), "steer the run").await;
             }
             line = stream.next() => {
-                let Some(line) = line else { return End::StreamEnded };
+                let Some(line) = line else {
+                    return if interrupt_due.is_some() { End::Cancelled } else { End::StreamEnded };
+                };
                 let Ok(line) = line else { continue };
                 let Ok(frame) = serde_json::from_str::<Value>(&line) else {
                     tracing::debug!("skipping a non-JSON Claude line");
@@ -242,6 +250,12 @@ where
                     if events.send(event).await.is_err() {
                         return End::Abandoned;
                     }
+                }
+                if interrupt_due.is_some()
+                    && (mapper.outcome.is_some()
+                        || frame.get("type").and_then(Value::as_str) == Some("result"))
+                {
+                    return End::Cancelled;
                 }
                 if mapper.outcome.is_some() {
                     return End::Finished;

@@ -9,6 +9,7 @@ mod catalog_and_plan;
 mod instance_env;
 mod library_and_usage;
 mod probe_and_compact;
+mod protocol;
 
 #[test]
 fn claude_driver_declares_explicit_capabilities() {

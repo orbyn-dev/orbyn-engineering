@@ -261,3 +261,126 @@ async fn write_text_gets_the_connections_environment_and_bound_secret() {
         "one-shot title generation uses the selected connection's account and endpoint"
     );
 }
+
+#[test]
+fn confined_instance_spawn_env_strips_secret_like_legacy_keys_and_preserves_them_when_unconfined() {
+    let instance = ProviderInstance {
+        id: "claude-work".into(),
+        driver: "claude".into(),
+        ..ProviderInstance::default()
+    };
+    let env = InstanceEnv {
+        plain: vec![
+            ("PLAIN_SETTING".into(), "plain-value".into()),
+            ("ANTHROPIC_AUTH_TOKEN".into(), "legacy-auth-token".into()),
+            ("OPENAI_API_KEY".into(), "legacy-openai-key".into()),
+            ("CUSTOM_SECRET".into(), "legacy-custom-secret".into()),
+        ],
+        secrets: vec![("ANTHROPIC_API_KEY".into(), "sk-bound-secret".into())],
+    };
+    let driver = ClaudeDriver::new("claude".into(), Duration::from_secs(1)).named(&instance, env);
+    assert_eq!(
+        driver.instance_spawn_env(true),
+        vec![("PLAIN_SETTING".into(), "plain-value".into())]
+    );
+    let unconfined = driver.instance_spawn_env(false);
+    for pair in [
+        ("PLAIN_SETTING", "plain-value"),
+        ("ANTHROPIC_AUTH_TOKEN", "legacy-auth-token"),
+        ("OPENAI_API_KEY", "legacy-openai-key"),
+        ("CUSTOM_SECRET", "legacy-custom-secret"),
+        ("ANTHROPIC_API_KEY", "sk-bound-secret"),
+    ] {
+        assert!(
+            unconfined.iter().any(|(k, v)| k == pair.0 && v == pair.1),
+            "missing {pair:?}"
+        );
+    }
+}
+
+#[test]
+fn launch_env_sets_claude_code_enable_cfc_only_when_unconfined_and_chrome_enabled() {
+    let dir = crate::testing::TempDir::new();
+    let (work, data) = (dir.path().join("work"), dir.path().join("data"));
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    let driver = ClaudeDriver::new("claude".into(), Duration::from_secs(1));
+    let unconfined = spec();
+    assert!(
+        driver
+            .build_launch_env(&unconfined, true)
+            .iter()
+            .any(|(k, v)| k == "CLAUDE_CODE_ENABLE_CFC" && v == "1")
+    );
+    assert!(
+        !driver
+            .build_launch_env(&unconfined, false)
+            .iter()
+            .any(|(k, _)| k == "CLAUDE_CODE_ENABLE_CFC")
+    );
+    let mut confined = unconfined;
+    confined.confine =
+        Some(crate::host::confine::Confinement::new(&work, &data, &[], &[]).unwrap());
+    assert!(
+        !driver
+            .build_launch_env(&confined, true)
+            .iter()
+            .any(|(k, _)| k == "CLAUDE_CODE_ENABLE_CFC")
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn probe_forwards_named_instance_launch_env_and_bound_secrets() {
+    use orbyn_contracts::AuthState;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = crate::testing::TempDir::new();
+    let (capture, script) = (
+        dir.path().join("probe_env.txt"),
+        dir.path().join("fake-claude"),
+    );
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"2.1.351 (Claude Code)\"; exit 0; fi\n\
+             if [ \"$1\" = \"auth\" ] && [ \"$2\" = \"status\" ]; then \
+             printf '%s|%s|%s' \"$ANTHROPIC_API_KEY\" \"$ANTHROPIC_BASE_URL\" \"$PLAIN_SETTING\" > '{}'; \
+             echo '{{\"loggedIn\":true,\"email\":\"user@example.com\"}}'; fi\n",
+            capture.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let base = ClaudeDriver::new(
+        script.to_string_lossy().into_owned(),
+        Duration::from_secs(1),
+    );
+    let cases = [
+        (
+            "claude-work",
+            Some("https://router.example"),
+            "sk-bound-secret|https://router.example|plain-value",
+        ),
+        ("claude-env-only", None, "sk-bound-secret||plain-value"),
+    ];
+    for (id, base_url, expected) in cases {
+        let _ = std::fs::remove_file(&capture);
+        let instance = ProviderInstance {
+            id: id.into(),
+            driver: "claude".into(),
+            base_url: base_url.map(str::to_owned),
+            ..ProviderInstance::default()
+        };
+        let env = InstanceEnv {
+            plain: vec![("PLAIN_SETTING".into(), "plain-value".into())],
+            secrets: vec![("ANTHROPIC_API_KEY".into(), "sk-bound-secret".into())],
+        };
+        let probe = base.named(&instance, env).probe().await;
+        assert_eq!(
+            (probe.auth, probe.account.as_deref()),
+            (Some(AuthState::LoggedIn), Some("user@example.com"))
+        );
+        assert_eq!(wait_for(&capture), expected);
+    }
+}
