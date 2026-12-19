@@ -187,7 +187,10 @@ seeded into a user's app.
 - Only a person can dismiss a finding or retire a scenario. Dismissal creates no policy.
 - Evidence is redacted by default; raw captures are not retained unless explicitly kept.
   Invalidating findings when a linked decision or source is deleted (and marking them
-  `needs replay`) is not wired yet; deletion routes for scenarios/runs/findings do not exist.
+  `needs replay`) is not wired yet; deleting a scenario with an active finding is refused, while
+  terminal findings and evidence stay readable until a person deletes them. Settled unbound
+  comparisons can be deleted; an open comparison question (running, awaitingDecision, deferred) or
+  a comparison bound to Reality is refused deletion.
 - A finding in a Chief thread is delivered as a persisted `crew.counterexample_finding` timeline
   event plus a plain fallback message; reopening or compacting the thread redraws the same card
   from the Local finding and run reads. The card hydrates the scenario version the finding

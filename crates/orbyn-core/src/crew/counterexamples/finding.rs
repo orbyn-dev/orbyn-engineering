@@ -224,6 +224,12 @@ impl Core {
         self.finding_access(project, id)
     }
 
+    /// A person removes one terminal finding; active findings are dismissed or verified first.
+    pub fn crew_counterexample_delete_finding(&self, project: &str, id: &str) -> Result<()> {
+        self.counterexample_access(project)?;
+        self.store.counterexample_delete_finding(project, id)
+    }
+
     /// Assigns exactly one repair owner and a different independent verifier. A second owner
     /// cannot be set while one is active; the person re-authorizes another repair after escalation.
     pub fn crew_counterexample_assign_repair(

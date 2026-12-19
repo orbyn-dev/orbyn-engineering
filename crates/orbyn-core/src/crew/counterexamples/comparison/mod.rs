@@ -365,4 +365,10 @@ impl Core {
         let record = self.store.counterexample_comparison(project, id)?;
         Ok(self.comparison_view(record).await)
     }
+
+    /// A person removes one settled comparison that is not bound to a Reality run.
+    pub fn crew_counterexample_delete_comparison(&self, project: &str, id: &str) -> Result<()> {
+        self.counterexample_access(project)?;
+        self.store.counterexample_delete_comparison(project, id)
+    }
 }

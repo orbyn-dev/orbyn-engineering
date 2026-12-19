@@ -13,13 +13,13 @@ use rusqlite::params;
 use super::{CoreError, NewProject, Store};
 use crate::testing::TempDir;
 
-fn open() -> (TempDir, Store) {
+pub(super) fn open() -> (TempDir, Store) {
     let dir = TempDir::new();
     let store = Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();
     (dir, store)
 }
 
-fn add_project(store: &Store, dir: &TempDir, name: &str, trusted: bool) -> String {
+pub(super) fn add_project(store: &Store, dir: &TempDir, name: &str, trusted: bool) -> String {
     let project = store
         .add_project(NewProject {
             path: &dir.path().join(format!("repo-{name}")).to_string_lossy(),
@@ -35,7 +35,7 @@ fn add_project(store: &Store, dir: &TempDir, name: &str, trusted: bool) -> Strin
     project.id
 }
 
-fn comparison(project: &str, id: &str) -> CounterexampleComparison {
+pub(super) fn comparison(project: &str, id: &str) -> CounterexampleComparison {
     let at = "2026-12-16T01:00:00Z".to_owned();
     CounterexampleComparison {
         id: id.into(),
