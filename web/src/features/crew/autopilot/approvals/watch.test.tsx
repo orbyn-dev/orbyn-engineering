@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
 import type { Project } from "../../../../generated/Project";
+import { useConnection } from "../../../../product/state/connection";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { BackgroundTab } from "./Background";
@@ -12,6 +13,7 @@ let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
   window.location.hash = "";
+  useConnection.setState({ crewPreview: true });
   useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project], loading: false, error: null } });
 });
 
@@ -182,6 +184,7 @@ describe("the watch history frame", () => {
     render(<Screen />);
     expect(await screen.findByText(/Change detail ·/)).toBeVisible();
     expect(screen.getByText(/FAIL web\/nav\/redirect.test.ts/)).toBeVisible();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/crew/preview"))).toBe(false);
     // The page test above shows the same read on the watch's page: one Latest output box and no change detail there.
     expect(screen.queryByText(/Latest output/)).toBeNull();
   });
@@ -192,5 +195,13 @@ describe("the watch history frame", () => {
     render(<Screen />);
     await screen.findByLabelText("Redirect tests watch changes");
     expect(screen.queryByText(/Checks that found the same result as the one before are not listed/)).toBeNull();
+  });
+
+  it("draws nothing and reads no watch route while Crew Preview is off", () => {
+    useConnection.setState({ crewPreview: false });
+    const Screen = WATCH_SCREENS["watch-history"];
+    const { container } = render(<Screen />);
+    expect(container).toBeEmptyDOMElement();
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
   });
 });
