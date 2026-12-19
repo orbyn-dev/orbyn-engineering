@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang='en'>
+  <head>
+    <meta charset='utf-8' />
+    <title>Counterexamples - hand-authored Issues fixture</title>
+    <style>
+      :root { color-scheme: light; font-family: system-ui, sans-serif; }
+      body { margin: 0; background: #f6f7f9; color: #1c2024; }
+      .iss-page { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 100vh; }
+      .iss-rail { border-right: 1px solid #d9dde3; background: #fff; padding: 16px; }
+      .iss-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+      .iss-rows > li { border: 1px solid #d9dde3; border-radius: 8px; padding: 8px; cursor: pointer; }
+      .iss-rows > li[data-selected='true'] { border-color: #2563eb; background: #eef4ff; }
+      .iss-open { border: 0; background: transparent; padding: 0; font: inherit; font-weight: 600; cursor: pointer; color: inherit; }
+      .iss-sub { display: block; font-size: 12px; color: #5b6470; margin-top: 2px; }
+      .iss-workspace-detail { padding: 24px; }
+      .iss-workspace-detail h1 { margin: 0 0 12px; font-size: 22px; }
+      .iss-body { background: #fff; border: 1px solid #d9dde3; border-radius: 10px; padding: 14px; max-width: 800px; }
+      .iss-actions { display: flex; gap: 8px; margin-top: 12px; }
+      .btn, button { border: 1px solid #c9ced6; background: #fff; border-radius: 8px; padding: 6px 12px; font: inherit; color: inherit; text-decoration: none; }
+      .iss-detail-skel { display: inline-block; width: 240px; height: 22px; border-radius: 6px; background: #e7eaee; }
+      [data-fx-status] { margin-top: 12px; color: #5b6470; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div class='iss-page iss-workspace' data-layout='list-detail'>
+      <aside class='iss-rail' role='region' aria-label='Issues list'>
+        <ul class='iss-rows' aria-label='Issues'>
+          <li data-selected='true' data-fx-option='41'>
+            <button class='iss-open' aria-current='true'>First issue</button>
+            <span class='iss-sub'><span class='iss-num'>#41</span> · GitHub · o/r</span>
+          </li>
+          <li data-selected='false' data-fx-option='42'>
+            <button class='iss-open'>Second issue</button>
+            <span class='iss-sub'><span class='iss-num'>#42</span> · GitHub · o/r</span>
+          </li>
+        </ul>
+      </aside>
+      <div class='iss-workspace-detail' role='region' aria-label='Issue details'>
+        <h1 data-page-title>First issue</h1>
+        <span class='iss-sub-meta'>#41 · GitHub · o/r</span>
+        <div class='iss-body' id='issue-body'><p>Synthetic issue body ISSUE-41.</p></div>
+        <div class='iss-actions' data-fx-actions>
+          <a class='btn' id='issue-link' href='https://github.com/o/r/issues/41'>Open on GitHub</a>
+          <button id='start-thread' type='button'>Start a thread</button>
+        </div>
+        <div class='iss-detail-skel' id='issue-skel' hidden aria-hidden='true'></div>
+        <div data-fx-status role='status' hidden></div>
+      </div>
+    </div>
+    <script>
+      (() => {
+        const params = new URLSearchParams(location.search);
+        const rawMode = params.get('mode');
+        const mode = rawMode === 'blank' || rawMode === 'labeled' || rawMode === 'empty' ? rawMode : 'broken';
+        const hold = params.get('hold') === '1';
+        const transientMs = Number(params.get('ms') || 500);
+        const rows = Array.from(document.querySelectorAll('[data-fx-option]'));
+        const rail = document.querySelector('.iss-rail');
+        const detail = document.querySelector('.iss-workspace-detail');
+        const title = detail.querySelector('[data-page-title]');
+        const meta = detail.querySelector('.iss-sub-meta');
+        const body = document.getElementById('issue-body');
+        const actions = detail.querySelector('[data-fx-actions]');
+        const skel = document.getElementById('issue-skel');
+        const status = detail.querySelector('[data-fx-status]');
+        const link = document.getElementById('issue-link');
+        const start = document.getElementById('start-thread');
+        const issues = {
+          '41': { title: 'First issue', body: 'Synthetic issue body ISSUE-41.' },
+          '42': { title: 'Second issue', body: 'Synthetic issue body ISSUE-42.' },
+        };
+        let pendingRelease = null;
+        let selected = '41';
+        let transient = false;
+        let finalised = true;
+        const renderHeader = (id) => {
+          title.textContent = issues[id].title;
+          meta.textContent = '#' + id + ' · GitHub · o/r';
+        };
+        const renderBody = (id) => {
+          body.replaceChildren();
+          const paragraph = document.createElement('p');
+          paragraph.textContent = issues[id].body;
+          body.append(paragraph);
+        };
+        const renderActions = (id) => {
+          link.setAttribute('href', 'https://github.com/o/r/issues/' + id);
+          actions.hidden = false;
+        };
+        const finish = (id) => {
+          skel.hidden = true;
+          renderHeader(id);
+          renderBody(id);
+          renderActions(id);
+          status.hidden = true;
+          status.textContent = '';
+          transient = false;
+          finalised = true;
+        };
+        const after = (id) => {
+          if (hold) {
+            pendingRelease = () => finish(id);
+            return;
+          }
+          setTimeout(() => finish(id), transientMs);
+        };
+        const choose = (id) => {
+          if (id === selected && finalised) return;
+          selected = id;
+          for (const row of rows) {
+            const on = row.getAttribute('data-fx-option') === id;
+            row.setAttribute('data-selected', on ? 'true' : 'false');
+            const button = row.querySelector('.iss-open');
+            if (on) button.setAttribute('aria-current', 'true');
+            else button.removeAttribute('aria-current');
+          }
+          finalised = false;
+          transient = true;
+          if (mode === 'broken') {
+            // Deliberate defect: the heading names the new selection while the visible body and
+            // the enabled action still belong to the previous issue.
+            renderHeader(id);
+            after(id);
+            return;
+          }
+          if (mode === 'blank') {
+            // Legitimate loading: skeleton panel, no heading (detail is the skeleton), no body or actions.
+            skel.hidden = false;
+            body.replaceChildren();
+            actions.hidden = true;
+            status.hidden = false;
+            status.textContent = 'Loading issue…';
+            after(id);
+            return;
+          }
+          // mode === 'labeled': legitimate loading that keeps the previous issue clearly labelled
+          // with its own heading and body while the newly selected row waits for its reply.
+          actions.hidden = true;
+          status.hidden = false;
+          status.textContent = 'Checking for updates…';
+          after(id);
+        };
+        if (mode === 'empty') {
+          rail.replaceChildren();
+          detail.replaceChildren();
+        } else {
+          for (const row of rows) row.addEventListener('click', () => choose(row.getAttribute('data-fx-option')));
+        }
+        window.__fixture = {
+          release() {
+            if (pendingRelease) {
+              const done = pendingRelease;
+              pendingRelease = null;
+              done();
+            }
+          },
+          state() {
+            return { selected, mode, hold, transientMs, transient, finalised };
+          },
+        };
+      })();
+    </script>
+  </body>
+</html>

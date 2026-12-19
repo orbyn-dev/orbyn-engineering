@@ -10,7 +10,9 @@ Phase 1 real-service spec.
 | `identityRule.ts` | Reference `identity` rule judge (the Rust engine owns the authoritative judgement) |
 | `fixtures.ts` | Real-service fixture data, synthetic item map, fixture digests, hand-authored fixture serving |
 | `fixtures/reviews.html` | Hand-authored Reviews-style page: `broken`, `blank`, `labeled`, `labeled-actions` modes |
+| `fixtures/issues.html` | Hand-authored Issues-style page (`broken`, `blank`, `labeled`, `empty`) for the Issues negative controls |
 | `fixtures/empty.html` | Empty-page negative control |
+| `issues-fixtures.spec.ts` | Hand-authored Issues fixture negative controls |
 | `reviews-identity.spec.ts` | Real Reviews + hand-authored fixture Playwright tests and evidence output |
 | `reviews-fixtures.spec.ts` | Hand-authored fixture controls (transient, legitimate loading, empty page) |
 | `counterexamples-runner.spec.ts` | Real service + browser runner over the clean Reviews page (positive control) |
@@ -28,7 +30,8 @@ variant-aware runner does not advertise it and refuses a variant request for it.
 ## Observer contract (`orbyn.counterexamples.frame-observer.v1`)
 
 Inject before the app's scripts, with a key map from raw DOM identifiers to the scenario's
-synthetic item keys:
+synthetic item keys and an optional `surface` (`reviews` by default, `issues` for the Issues
+list/detail DOM):
 
 ```ts
 await page.addInitScript(installFrameObserver, {
