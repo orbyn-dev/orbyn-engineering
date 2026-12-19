@@ -108,15 +108,32 @@ impl SkillLibraryFetcher for GitFetcher {
             .ok_or_else(|| fetch_error("the staging folder has no parent"))?;
         let target = staging.to_string_lossy().into_owned();
         let url = self.url.trim();
+        let clone = [
+            "-c",
+            "core.symlinks=true",
+            "clone",
+            "--quiet",
+            "--no-checkout",
+            "--",
+            url,
+            &target,
+        ];
+        git(parent, &clone)
+            .await
+            .map_err(|e| fetch_error(e.public_message()))?;
         git(
-            parent,
-            &["clone", "--quiet", "--no-checkout", "--", url, &target],
+            staging,
+            &[
+                "-c",
+                "core.symlinks=true",
+                "checkout",
+                "--quiet",
+                "--detach",
+                revision,
+            ],
         )
         .await
-        .map_err(|error| fetch_error(error.public_message()))?;
-        git(staging, &["checkout", "--quiet", "--detach", revision])
-            .await
-            .map_err(|error| fetch_error(error.public_message()))?;
+        .map_err(|e| fetch_error(e.public_message()))?;
         let head = git(staging, &["rev-parse", "HEAD"])
             .await
             .map_err(|error| fetch_error(error.public_message()))?;
