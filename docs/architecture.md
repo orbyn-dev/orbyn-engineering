@@ -1733,6 +1733,14 @@ its new project through both paths; the old plan is never exposed and history re
 tombstone revision. The Chief plan dock renders `ChiefPlanDock` directly (the static frontend
 view map was retired), so no route, wire, schema, query count or visual change is introduced.
 
+**Composer To-do pill.** Solo, Chief and Bot threads draw one floating To-do pill above the
+composer with the same compact status dots and done/active/pending/failed summary; zero items
+reserve no space. A Solo or Chief pill shows the latest provider `plan` snapshot while present
+(falling back to the thread's attached SessionPlan, never merging the two records), and a Bot
+pill shows that worker's own plan only. A completed provider plan clears when the next turn's
+user message arrives. The pill carries no policy, projection or action chrome: Chief workflow
+actions and bot run status render on their own surfaces next to it.
+
 **Crew decisions in Activity.** The assignment drawing connects a task to
 the bots that reported it. Those links imply no execution order. For a
 workspace Flow task the decision view reads the existing

@@ -9,6 +9,9 @@
   gap: 2px;
   margin: -2px 0 6px;
 }
+.crew-chief-plan-actions .crew-workflow-links {
+  margin: 0 0 4px;
+}
 .crew-todo-dock .crew-workflow-links {
   flex: none;
   margin: 0;
