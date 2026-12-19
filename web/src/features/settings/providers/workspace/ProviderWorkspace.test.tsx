@@ -108,6 +108,15 @@ describe("providers index", () => {
 });
 
 describe("selected harness", () => {
+  it("provider-host-os: names the host computer in the provider header copy", async () => {
+    mock.patchInfo({ platform: "windows" });
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "DeepSeek Harness");
+    expect(await screen.findByText("Bundled runtime · Orbyn-owned ACP profile · Local service on this Windows PC")).toBeVisible();
+    expect(screen.queryByText(/Local service on this Mac/)).toBeNull();
+  });
+
   it("provider-deepseek: bundled runtime, no Locate executable, five readiness steps, role capabilities and shared-record links", async () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);

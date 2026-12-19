@@ -1,6 +1,7 @@
 /** Shared data for Settings → Providers: the shared readiness record (W2's hook), model lists, usage and formatted facts. */
 import { useEffect, useRef, useState } from "react";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
+import { clientPlatform, isMacPlatform } from "../../../../lib/platform";
 import type { EngineControlMatrixEntry } from "../../../../generated/EngineControlMatrixEntry";
 import type { ProviderInstanceBinding } from "../../../../generated/ProviderInstanceBinding";
 import type { ProviderReadiness } from "../../../../generated/ProviderReadiness";
@@ -11,6 +12,22 @@ import { useAsync } from "../../../../lib/useAsync";
 import { effortOption } from "../../../../product/state/modelStore";
 import { sessionUnverified, useEngineCapabilities, useEngineReadiness } from "../../../../product/engines/readiness";
 import { api } from "../../api";
+
+const HOST_OS_TEXT: Record<string, string> = { macos: "this Mac", windows: "this Windows PC", linux: "this Linux machine" };
+
+function clientHostOs(): string {
+  const platform = clientPlatform();
+  return isMacPlatform(platform) ? "macos" : /win/i.test(platform) ? "windows" : /linux/i.test(platform) ? "linux" : "";
+}
+
+/** The computer running the service, as this page names it. */
+export function useHostOsText(): string {
+  const info = useAsync("environment-identity", (signal) => api.info(signal));
+  return HOST_OS_TEXT[info.data?.platform ?? ""] ?? HOST_OS_TEXT[clientHostOs()] ?? "this computer";
+}
+
+export const localServiceOnLabel = (os: string) => `Local service on ${os}`;
+export const localServiceHostLabel = (os: string) => `Local service · ${os}`;
 
 export type ReadinessRecord = ProviderReadiness;
 export type MatrixEntry = EngineControlMatrixEntry;

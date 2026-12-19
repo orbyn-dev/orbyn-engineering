@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
+import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
 import { GeneralSection } from "./GeneralSection";
 
@@ -9,6 +10,7 @@ let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
   window.location.hash = "";
+  useConnection.setState({ crewPreview: true });
 });
 
 const preferenceWrites = () =>
@@ -54,4 +56,12 @@ it("keeps the entered turns and shows the service's refusal on its row, and save
   const stored = mock.handle("POST", "/api/settings/preferences/query", { scope: {}, keys: ["crew_turn_budget"] });
   const rows = (stored.body as { rows: { key: string; value: unknown }[] }).rows;
   expect(rows.find((row) => row.key === "crew_turn_budget")?.value).toBe(0);
+});
+
+it("hides the crew turn budget while Crew Preview is off", async () => {
+  useConnection.setState({ crewPreview: false });
+  render(<GeneralSection />);
+  await userEvent.setup().click(screen.getByRole("button", { name: /^Advanced/ }));
+  expect(await screen.findByRole("spinbutton", { name: "Git fetch interval" })).toBeVisible();
+  expect(screen.queryByRole("spinbutton", { name: "Crew turn budget" })).toBeNull();
 });

@@ -11,6 +11,7 @@ import { Callout, Facts, Mark, SummaryStrip, TonePill } from "./providerReadines
 import {
   PRIORITY_PROVIDERS, STEP_LABELS, baseEngineFor, displayedActions, formatProbeTime, isCustomAdapter, readinessStagePlan,
   readinessStatus, shortenHome, stageOf, useReadiness, type ProviderOpenOptions, type ProviderTab, type ReadinessRecord,
+  localServiceHostLabel, useHostOsText,
 } from "./providerWorkspaceData";
 import type { ProviderInstanceRecord } from "../providerInstanceData";
 import type { InstanceStore } from "../ProviderInstances";
@@ -110,6 +111,7 @@ function SharedRecordPage({ engines, sharedId, headingRef, onOpenProvider, onOpe
   if (!candidate) candidate = PRIORITY_PROVIDERS.map((provider) => baseEngineFor(engines, provider.id)).find((engine): engine is EngineStatus => engine !== null) ?? null;
   if (!candidate) candidate = engines.find((engine) => !engine.instance_of) ?? null;
   const { record, checking, refresh } = useReadiness(candidate);
+  const localServiceHost = localServiceHostLabel(useHostOsText());
   const [rechecking, setRechecking] = useState(false);
   const recheck = async () => {
     if (!candidate) return;
@@ -200,7 +202,7 @@ function SharedRecordPage({ engines, sharedId, headingRef, onOpenProvider, onOpe
           <h3 className="pw-h">The record</h3>
           <Facts items={[
             ["Runtime source", record ? `${record.runtime.source}${record.runtime.version ? ` · ${record.runtime.version}` : ""}` : "Not read"],
-            ["Execution host", record ? (record.host === "local" ? "Local service · this Mac" : record.host) : "—"],
+            ["Execution host", record ? (record.host === "local" ? localServiceHost : record.host) : "—"],
             ["Profile", record?.profile ?? "Default"],
             ["Evidence", record ? `${record.evidence} · generation ${record.generation}` : "—"],
             ["First failing step", first ? STEP_LABELS[first] : record ? "none" : "—"],

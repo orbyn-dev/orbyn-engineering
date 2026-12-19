@@ -4,7 +4,7 @@ import { NativeButton } from "../../../../ui/native";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
 import {
   STEP_LABELS, authText, displayedActions, formatProbeTime, relativeFrom, shortenHome, stageOf,
-  type MatrixEntry, type ReadinessRecord, type StatusTone,
+  localServiceHostLabel, useHostOsText, type MatrixEntry, type ReadinessRecord, type StatusTone,
 } from "./providerWorkspaceData";
 import { Callout, Facts, ReadinessSteps, RoleCapabilities, SummaryStrip, TonePill } from "./providerReadinessUi";
 import { UpdateAction } from "../ProviderParts";
@@ -113,6 +113,7 @@ function LimitedRuntime({ engine, record, matrix, callbacks }: {
   engine: EngineStatus; record: ReadinessRecord; matrix: MatrixEntry | null; callbacks: RuntimeCallbacks;
 }) {
   const ready = !record.first_failing_step;
+  const localServiceHost = localServiceHostLabel(useHostOsText());
   const caps = record.role_capabilities;
   const hasReasoning = matrix !== null && matrix.reasoning.kind !== "none" && (matrix.reasoning.values?.length ?? 0) > 0;
   const declaredReadback = matrix === null ? "Unknown" : matrix.readback === "none" ? "None" : matrix.readback === "unconfirmed" ? "Unconfirmed" : hasReasoning ? "Confirmed" : "None";
@@ -159,7 +160,7 @@ function LimitedRuntime({ engine, record, matrix, callbacks }: {
         ["Protocol", engine.tier === "acp" ? "ACP" : engine.tier],
         ["Provider", "Custom / untested"],
         ["Executable", record.runtime.path ? `${shortenHome(record.runtime.path)} · chosen by you` : "Not reported"],
-        ["Execution host", record.host === "local" ? "Local service · this Mac" : record.host],
+        ["Execution host", record.host === "local" ? localServiceHost : record.host],
         ["Last probe", `${formatProbeTime(record.probed_at)}${relativeFrom(record.probed_at) ? ` · ${relativeFrom(record.probed_at)}` : ""}`],
       ]} />
       <Callout
@@ -180,6 +181,7 @@ function LimitedRuntime({ engine, record, matrix, callbacks }: {
 }
 
 export function RuntimeArea(props: RuntimeAreaProps) {
+  const localServiceHost = localServiceHostLabel(useHostOsText());
   const { engine, record, models, matrix, checking, error, offline, limited, status, ...callbacks } = props;
   const repair = record !== null && record.runtime.source === "bundled"
     && (record.first_failing_step === "runtime_installed" || record.first_failing_step === "runtime_reachable");
@@ -261,7 +263,7 @@ export function RuntimeArea(props: RuntimeAreaProps) {
         <RoleCapabilities engine={engine} record={record} ready={ready} limited={limited} />
         <Facts items={[
           ["Version", engine.version ?? record?.runtime.version ?? "Unknown"],
-          ["Execution host", record ? (record.host === "local" ? "Local service · this Mac" : record.host) : "Local service · this Mac"],
+          ["Execution host", record ? (record.host === "local" ? localServiceHost : record.host) : localServiceHost],
           ["Profile", engine.instance_of ? (record?.profile ?? engine.id) : record?.runtime.source === "bundled" ? "Orbyn-owned ACP profile, preserved across upgrades" : "Default profile"],
           ["Runtime source", record ? runtimeSourceText(record) : "Not read yet"],
           ["Last probe", record ? `${formatProbeTime(record.probed_at)}${relativeFrom(record.probed_at) ? ` · ${relativeFrom(record.probed_at)}` : ""} · ${evidenceText(record)}` : "Not read yet"],

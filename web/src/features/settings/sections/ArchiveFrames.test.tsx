@@ -25,7 +25,7 @@ it("s-x-archive-delete: Delete asks Delete “<title>”? with Cancel focused, s
   render(<ArchiveSection />);
   const group = await screen.findByRole("region", { name: fixtures.projects[0]?.name ?? "" });
   expect(within(group).getByText("Rename project dialog")).toBeVisible();
-  expect(within(group).getByText("6 Nov")).toBeVisible();
+  expect(within(group).getByText(new Date(2026, 10, 6, 9).toLocaleDateString([], { day: "numeric", month: "short" }))).toBeVisible();
   expect(within(group).getByRole("button", { name: "Unarchive" })).toBeVisible();
   await user.click(within(group).getByRole("button", { name: "Delete" }));
   const ask = await screen.findByRole("dialog", { name: "Delete “Rename project dialog”?" });

@@ -105,6 +105,7 @@ it("indexes Semantic VCS (sem) under maintenance by semantic and sem keywords", 
 it("auto-expands the Advanced disclosure in General when navigating from search to Crew turn budget", async () => {
   const user = userEvent.setup();
   installMockFetch();
+  useConnection.setState({ crewPreview: true });
   window.location.hash = "#/settings/general";
   function Harness() {
     const route = useRoute();
@@ -192,6 +193,9 @@ it("hides Crew settings search results in SettingsPage while Crew Preview is off
   }
   render(<Harness />);
   await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Max parallel bots");
+  expect(screen.getByRole("status")).toHaveTextContent("No settings found");
+  await user.clear(screen.getByRole("searchbox", { name: "Search settings" }));
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Crew turn budget");
   expect(screen.getByRole("status")).toHaveTextContent("No settings found");
 });
 

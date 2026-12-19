@@ -25,7 +25,7 @@ import { Mark, TonePill } from "./providerReadinessUi";
 import {
   LIMITED_TABS, PROVIDER_TABS, STEP_LABELS, displayedActions, familyOf, isCustomAdapter,
   readinessStatus, readinessStagePlan, shortenHome, useProviderUsage, useReadiness,
-  type ProviderTab, type ReadinessRecord,
+  useHostOsText, localServiceOnLabel, type ProviderTab, type ReadinessRecord,
 } from "./providerWorkspaceData";
 import type { ProviderInstanceRecord } from "../providerInstanceData";
 import type { InstanceStore } from "../ProviderInstances";
@@ -146,6 +146,7 @@ export function ProviderPage(props: ProviderPageProps) {
   const repair = record !== null && record.runtime.source === "bundled"
     && (record.first_failing_step === "runtime_installed" || record.first_failing_step === "runtime_reachable");
   const displayName = engine.name;
+  const localServiceOn = localServiceOnLabel(useHostOsText());
   const title = `${displayName}${repair ? " · Repair" : tab === "Runtime" ? "" : ` · ${AREA_TITLE[tab]}`}`;
   const tabs = limited ? LIMITED_TABS : PROVIDER_TABS;
   const usage = useProviderUsage(engine, tab === "Usage");
@@ -213,11 +214,11 @@ export function ProviderPage(props: ProviderPageProps) {
   if (limited) {
     subtitle = ["Custom ACP", `${engine.name === "Custom adapter" ? engine.id : engine.name}${version ? ` ${version}` : ""}`, "external", engine.support === "unknown" ? "untested" : engine.support].join(" · ");
   } else if (family === "deepseek") {
-    subtitle = "Bundled runtime · Orbyn-owned ACP profile · Local service on this Mac";
+    subtitle = `Bundled runtime · Orbyn-owned ACP profile · ${localServiceOn}`;
   } else if (family === "antigravity" && path) {
     subtitle = `External CLI · ${shortenHome(path)}${version ? ` · v${version}` : ""}`;
   } else {
-    subtitle = [runtimeKind, version ?? "version unknown", record && record.host !== "local" ? record.host : "Local service on this Mac"].join(" · ");
+    subtitle = [runtimeKind, version ?? "version unknown", record && record.host !== "local" ? record.host : localServiceOn].join(" · ");
   }
 
   const headerActions: ReactNode[] = [];
