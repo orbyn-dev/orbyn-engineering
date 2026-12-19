@@ -618,14 +618,14 @@ impl UpdateCenter {
         let dirty = identity.as_ref().is_some_and(|(_, dirty)| *dirty);
         let blocked_reason = if identity.is_none() {
             Some("Set up the workspace first.".to_owned())
-        } else if behind == 0 {
-            Some("The library is up to date.".to_owned())
         } else if dirty {
             Some("The library has local edits.".to_owned())
-        } else if ahead > 0 {
-            Some("The library has its own commits, so it cannot fast-forward.".to_owned())
         } else if runs_active {
             Some("Finish or stop active runs first.".to_owned())
+        } else if ahead > 0 {
+            Some("The library has its own commits, so it cannot fast-forward.".to_owned())
+        } else if behind == 0 {
+            Some("The library is up to date.".to_owned())
         } else {
             None
         };

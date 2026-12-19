@@ -31,6 +31,9 @@ pub use boundary::{
 use status::{STATUS_FRESH, STATUS_MAX_AGE, upstream_of};
 
 pub const DEFAULT_LIBRARY_URL: &str = "https://github.com/orbyn-dev/orbyn-fullstack-skills";
+/// The library's old GitHub path, still saved by older installs and their remotes.
+const LEGACY_LIBRARY_REPOSITORY: &str = "kinqsradio/orbyn-fullstack-skills";
+const LIBRARY_REPOSITORY: &str = "orbyn-dev/orbyn-fullstack-skills";
 pub(super) const STATE_KEY: &str = "workspace";
 pub(super) const INSTRUCTIONS: &[&str] = &[
     "AGENTS.md",
@@ -48,6 +51,12 @@ pub(super) const CLONE_SYMLINKS: &str = "core.symlinks=true";
 /// Maximum path arguments per Git invocation when verifying or restoring skill links,
 /// staying well below Windows command-line length limits.
 pub(super) const REPAIR_CHUNK_SIZE: usize = 64;
+
+/// Rewrites a URL that still names the library's old GitHub path.
+pub(super) fn migrate_library_url(url: &str) -> Option<String> {
+    let (before, after) = url.split_once(LEGACY_LIBRARY_REPOSITORY)?;
+    Some(format!("{before}{LIBRARY_REPOSITORY}{after}"))
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Rollback {
@@ -111,6 +120,8 @@ pub struct Workspace {
     /// Counts the changes to the library itself (setup, a fetch, an update, a rollback),
     /// for what shows its state, such as the update status.
     pub(super) library_changes: tokio::sync::watch::Sender<u64>,
+    /// Why the last snapshot upgrade attempt failed, cleared by a successful retry.
+    pub(super) snapshot_error: Mutex<Option<String>>,
 }
 
 pub(super) fn refused(message: impl Into<String>) -> CoreError {
@@ -124,6 +135,7 @@ impl Workspace {
         default_url: String,
         bundle: Option<PathBuf>,
     ) -> Result<Self> {
+        let default_url = migrate_library_url(&default_url).unwrap_or(default_url);
         let state = store
             .setting(STATE_KEY)?
             .and_then(|text| serde_json::from_str(&text).ok());
@@ -159,6 +171,7 @@ impl Workspace {
             installing: AtomicBool::new(false),
             status_reads: crate::util::swr::Swr::new(STATUS_FRESH, STATUS_MAX_AGE, 8),
             library_changes: tokio::sync::watch::channel(0).0,
+            snapshot_error: Mutex::new(None),
         })
     }
 
@@ -206,6 +219,29 @@ impl Workspace {
 
     pub fn subscribe_library(&self) -> tokio::sync::watch::Receiver<u64> {
         self.library_changes.subscribe()
+    }
+
+    /// The last failed snapshot upgrade, shown in Settings until an upgrade succeeds.
+    pub(super) fn snapshot_error(&self) -> Option<String> {
+        self.snapshot_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(super) fn record_snapshot_error(&self, error: Option<String>) {
+        let changed = {
+            let mut slot = self
+                .snapshot_error
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let changed = *slot != error;
+            *slot = error;
+            changed
+        };
+        if changed {
+            self.library_changed();
+        }
     }
 
     pub fn set_notify(&self, notify: &crate::util::swr::Notify) {

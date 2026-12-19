@@ -1505,12 +1505,17 @@ links, placeholders, vendored `upstream/` links, optional root docs and
 non-executing `PATH` helper-script probes stay diagnostics. Kept files are
 bounded across the whole revision (4 MiB
 per file, 20,000 tracked files and 128 MiB per library) and covered by per-file
-SHA-256 digests and a tree digest. A mismatched caller-pinned digest or a
-serialized manifest larger than the 8 MiB reopen limit refuses the refresh
-before publication. Concurrent refreshes of the same source, revision and pinned digest
+SHA-256 digests and a tree digest. A freshly fetched tree that mismatches a
+caller-pinned digest, or a serialized manifest larger than the 8 MiB reopen limit,
+refuses the refresh before publication; a cached revision whose digest no longer
+matches the pinned digest is rebuilt cleanly instead of blocking republication.
+Concurrent refreshes of the same source, revision and pinned digest
 share one download and one publication. The validated tree is published by one
 atomic rename under `<data>/skill-library/revisions/<revision>` with a manifest
-beside it; the current pointer is written atomically only after publication.
+beside it; a revision rebuilt from different content is published at a fresh
+`<data>/skill-library/revisions/<revision>@<suffix>` path so earlier generation
+paths stay immutable, and the current pointer records its root directory and the
+recent root directories, and is written atomically only after publication.
 Stale or partial staging folders and temporary pointers are removed on open and
 before a refresh, a damaged published revision is discarded and re-fetched, and
 a damaged current pointer promotes the first validated recent revision (rewriting
@@ -1549,25 +1554,38 @@ still referenced by a pin are kept on disk, though the old pins can no longer re
 their generation after the library was replaced.
 
 **Update and upgrade wiring.** The workspace's real library moves publish through
-the same overlay instead of bypassing it. `Workspace::update(true)` validates and
-publishes the fetched upstream commit before fast-forwarding, `upgrade_snapshot`
-validates and publishes the cloned commit before swapping the snapshot, and
-`rollback` validates and publishes its target before resetting the root. A rollback
+the same overlay instead of bypassing it. `Workspace::update(true)` first refuses
+when a run is active or a move is in progress, then holds that admission fence from
+before the overlay checkpoint through the fast-forward merge, validating and
+publishing the fetched upstream commit before moving the root. If writing the audit
+or the fast-forward merge fails, the previous
+overlay is restored while the root is still at the previous commit; when the merge
+reports an error after the root reached the target, the matching target overlay is
+kept and the error is reported; when the root is somewhere else, the overlay is
+cleared to the workspace fallback; a restored checkpoint whose root directory is
+missing also falls back to the workspace library. A refused active run publishes nothing.
+`upgrade_snapshot` validates and publishes the cloned commit before swapping the
+snapshot; a failed upgrade leaves the snapshot in place and records its error for
+Settings until a retry succeeds. A managed library whose saved URL or `origin`
+still names the old `kinqsradio/orbyn-fullstack-skills` GitHub path is migrated to
+`orbyn-dev/orbyn-fullstack-skills` at startup. Git fetches never prompt for
+credentials and are bounded by a timeout. `rollback` validates and publishes its
+target before resetting the root. A rollback
 publication failure leaves the root, the current pointer and the rollback state
 unchanged, so a retry is safe. A reset failure restores the previous overlay pointer
 when the root is still at the pre-rollback commit; otherwise it clears the overlay to
 the workspace fallback and reports an explanatory error, clearing rollback state when
 the root can no longer be retried. A reset that reports an error after the root
 reached the target keeps the matching target overlay and reports the reset error.
-Before a root move, the store keeps
-a private copy of the workspace library as generation 0, so pins made before the
+Before a root move, the store copies only the kept root files, the `skills/` tree
+and allowed host skill links (skipping sockets and any other link) into a private
+generation-0 copy on a blocking thread, so pins made before the
 first published revision keep their old files after the root moves. A bad or
 incomplete upstream tree is refused at validation: the root, the previous current
 revision and its pointer stay as they were, and the partial stage is cleaned by
-the normal staging recovery. When `update` refuses a fast-forward because a run is
-active, the validated revision has already been published, so new assignments read
-it while old pins and the live root stay on the previous generation until a later
-idle move; the root swap itself still refuses or waits for active runs. Setting up,
+the normal staging recovery. When `update` refuses because a run is active, the
+validated revision is not published and the root, current pointer and pins stay as
+they were. Setting up,
 adopting or resetting the workspace clears the overlay and reads the new workspace
 library.
 
