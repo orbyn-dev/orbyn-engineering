@@ -50,25 +50,17 @@ test("the app declares no bundle-wide entitlements file and keeps the hardened r
   assert.equal(config.bundle.macOS.hardenedRuntime, true, "the app keeps the default hardened runtime");
 });
 
-test("the release signer gives that plist to the host and the bundled DeepSeek node only", () => {
+test("the release signer gives that plist to the host only", () => {
   const signer = read("scripts", "sign-macos-release.sh");
   const entitled = signer.split("\n").filter((line) => line.includes("--entitlements"));
-  assert.equal(entitled.length, 2, "only the engine host and the bundled DeepSeek node are signed with an entitlements file");
+  assert.equal(entitled.length, 1, "only the engine host is signed with an entitlements file");
   // The whole command, so a line that names the plist without signing with it does not pass.
   const [, reference] =
     entitled.find((line) => line.includes('"$host"')).match(/^\s*sign_file --entitlements "\$\(dirname "\$0"\)\/([^"]+)" "\$host"$/) ?? [];
   assert.ok(reference, `the plist goes to the host in a sign_file call, not: ${entitled[0]}`);
   assert.equal(reference, "../engine-host/entitlements.plist", "the signer names the host's plist");
   assert.doesNotThrow(() => read("scripts", reference), "the plist the signer names exists");
-  assert.match(
-    signer,
-    /^deepseek_node="\$app\/Contents\/Resources\/deepseek\/node\/bin\/node"$/m,
-    "the bundled runtime's Node executable is the second entitled binary",
-  );
-  assert.ok(
-    entitled.some((line) => line.includes("sign_file --entitlements") && line.includes('"$deepseek_node"')),
-    `the bundled node is signed with the same plist: ${entitled.join(" | ")}`,
-  );
+  assert.ok(!signer.includes("Resources/deepseek"), "no bundled DeepSeek runtime is signed");
   assert.match(
     signer,
     /^host="\$app\/Contents\/MacOS\/orbyn-engine-host"$/m,
@@ -76,24 +68,46 @@ test("the release signer gives that plist to the host and the bundled DeepSeek n
   );
 });
 
-test("the release check allows the host and the bundled DeepSeek node exactly the keys its plist carries", () => {
+test("the release check allows the host exactly the keys its plist carries", () => {
   const check = read("scripts", "check-macos-entitlements.sh");
   const [, allowed] = check.match(/^host_allowed="([^"]*)"$/m) ?? [];
   assert.ok(allowed, "the check lists the host's allowed entitlements");
   assert.deepEqual(allowed.split(/\s+/).sort(), Object.keys(plistBooleans("engine-host", "entitlements.plist")).sort());
   // The guarded assignment, so moving the allowed set to another binary's branch fails here.
   assert.equal(
-    (check.match(/if \[ "\$name" = "orbyn-engine-host" \] \|\| \[ "\$file" = "\$deepseek_node" \]; then\s+allowed="\$host_allowed"/g) ?? []).length,
+    (check.match(/if \[ "\$name" = "orbyn-engine-host" \]; then\s+allowed="\$host_allowed"/g) ?? []).length,
     1,
-    "only the host and bundled node branch is allowed an entitlements set",
+    "only the host branch is allowed an entitlements set",
   );
-  assert.match(check, /^deepseek_node="\$app\/Contents\/Resources\/deepseek\/node\/bin\/node"$/m);
+  assert.ok(!check.includes("Resources/deepseek"), "no bundled DeepSeek runtime is checked");
   // Every assignment that mentions the host's set, so a second binary or a widened set fails here as well.
   assert.deepEqual(
     check.match(/allowed="[^"]*host_allowed[^"]*"/g) ?? [],
     ['allowed="$host_allowed"'],
     "only the host's branch is given the host's allowed set, unchanged",
   );
+});
+
+test("release packaging ships no bundled DeepSeek runtime", () => {
+  const config = JSON.parse(read("desktop", "src-tauri", "tauri.conf.json"));
+  assert.equal(config.bundle.resources["../../build/deepseek"], undefined);
+  const prepare = read("scripts", "prepare-bundle.mjs");
+  for (const word of ["build/deepseek", "deepseek-runtime", "ORBYN_REQUIRE_DEEPSEEK"]) {
+    assert.ok(!prepare.includes(word), `prepare-bundle.mjs still names ${word}`);
+  }
+  const pack = read("scripts", "pack-cli.mjs");
+  for (const word of ["deepseek", "ORBYN_REQUIRE_DEEPSEEK"]) {
+    assert.ok(!pack.includes(word), `pack-cli.mjs still names ${word}`);
+  }
+  const release = read(".github", "workflows", "release.yml");
+  for (const word of ["deepseek-runtime-build", "scripts/deepseek", "ORBYN_REQUIRE_DEEPSEEK", "DEEPSEEK_RUNTIME_DIR"]) {
+    assert.ok(!release.includes(word), `release.yml still names ${word}`);
+  }
+  const ci = read(".github", "workflows", "ci.yml");
+  assert.ok(!ci.includes("scripts/deepseek"), "ci.yml no longer runs the bundled runtime scripts");
+  for (const installer of ["install.sh", "install.ps1"]) {
+    assert.ok(!read("scripts", installer).includes("deepseek"), `${installer} still checks for a runtime`);
+  }
 });
 
 // The release wiring that must not ship (#2418). With the pinned Tauri CLI, `tauri build --bundles app,dmg` and a
