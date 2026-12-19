@@ -33,7 +33,7 @@ export function RuntimeExtras({ engine, store, onRecheck, onRemoved }: RuntimeEx
   const removable = instance !== undefined || engine.tier !== "native";
   return (
     <div className="pw-extras">
-      {!engine.installed && family !== "deepseek" ? (
+      {!engine.installed ? (
         <VendorInstall engine={engine} view={install} checking={false} onCheck={onRecheck} />
       ) : null}
       <InstallBanner engine={engine} view={install} />

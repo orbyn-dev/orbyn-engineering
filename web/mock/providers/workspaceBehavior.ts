@@ -95,7 +95,7 @@ function ensureState(ctx: MockContext): BehaviorState {
       state.accountDefaults.set(id, recordOf(provider, selection));
     }
   }
-  if (["providers", "providers-binding", "providers-repair", "providers-variant", "providers-config", "providers-config-conflict", "providers-usage-reported", "providers-antigravity-behavior", "providers-behavior", "providers-behavior-stale"].includes(ctx.scenario)) {
+  if (["providers", "providers-binding", "providers-deepseek-missing", "providers-variant", "providers-config", "providers-config-conflict", "providers-usage-reported", "providers-antigravity-behavior", "providers-behavior", "providers-behavior-stale"].includes(ctx.scenario)) {
     state.lastTurns.set("claude", { model: "sonnet-4.6", effort: "high" });
     if (ctx.scenario === "providers-behavior" || ctx.scenario === "providers-behavior-stale") state.lastTurns.set("deepseek", { model: "deepseek-chat", effort: "high" });
     if (ctx.scenario === "providers-antigravity-behavior") state.lastTurns.set("antigravity", { model: "antigravity-pro", effort: "high" });

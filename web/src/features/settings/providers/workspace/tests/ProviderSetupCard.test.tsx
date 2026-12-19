@@ -94,18 +94,18 @@ describe("recoverable setup card", () => {
     expect(mock).toBeTruthy();
   });
 
-  it("provider-setup-card: a bundled install failure offers Repair Orbyn + Recheck and opens the existing repair dialog", async () => {
+  it("provider-setup-card: a missing external DeepSeek CLI offers Locate executable + Recheck and opens the existing dialog", async () => {
     const user = userEvent.setup();
-    mock.reset("providers-repair");
+    mock.reset("providers-deepseek-missing");
     await useWorkspace.getState().refreshEngines();
     render(<ProvidersSection />);
-    const repair = await card("DeepSeek Harness");
-    await waitFor(() => expect(within(repair).getByText(/bundled DeepSeek runtime is missing/)).toBeVisible());
-    expect(within(repair).queryByText(/Installed:/)).toBeNull();
-    expect(within(repair).queryByRole("button", { name: "Locate executable" })).toBeNull();
-    await user.click(within(repair).getByRole("button", { name: "Repair Orbyn" }));
-    await waitFor(() => expect(screen.getByRole("dialog", { name: "Repair Orbyn" })).toBeVisible());
-    expect(screen.getByRole("heading", { name: /DeepSeek Harness · Repair/ })).toBeVisible();
+    const missing = await card("DeepSeek Harness");
+    await waitFor(() => expect(within(missing).getByText(/DeepSeek was not found/)).toBeVisible());
+    expect(within(missing).queryByText(/Installed:/)).toBeNull();
+    expect(within(missing).queryByRole("button", { name: "Repair Orbyn" })).toBeNull();
+    await user.click(within(missing).getByRole("button", { name: "Locate executable" }));
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Locate executable" })).toBeVisible());
+    expect(screen.getByRole("heading", { name: /DeepSeek Harness/ })).toBeVisible();
   });
 
   it("provider-setup-card: Locate executable opens the existing executable dialog from the card", async () => {

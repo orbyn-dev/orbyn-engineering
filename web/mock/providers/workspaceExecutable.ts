@@ -1,6 +1,6 @@
 /**
  * mock-fixture: W10 provider executable override (GET/PUT/DELETE /api/engines/{id}/executable).
- * Mirrors Core: external providers can pick a path; DeepSeek's bundled runtime is never overridable;
+ * Mirrors Core: external providers can pick a path;
  * a changed override is refused with 409 executable_conflict; a missing file is saved with validation.
  */
 import type { ProviderExecutableView } from "../../src/generated/ProviderExecutableView.ts";
@@ -14,12 +14,6 @@ interface ExecState {
 }
 
 const states = new WeakMap<MockContext, ExecState>();
-const bundledFamilies = new Set(["deepseek"]);
-
-function familyOf(ctx: MockContext, id: string): string {
-  return ctx.engines.find((entry) => entry.id === id)?.instance_of ?? id;
-}
-
 function ensureState(ctx: MockContext): ExecState {
   const kept = states.get(ctx);
   if (kept && kept.scenario === ctx.scenario) return kept;
@@ -50,12 +44,7 @@ function validationFor(path: string): { validation: ProviderExecutableView["vali
 function viewFor(ctx: MockContext, state: ExecState, engineId: string): ProviderExecutableView | MockResponse {
   const engine = ctx.engines.find((entry) => entry.id === engineId);
   if (!engine) return err(404, "not_found", `Engine ${engineId} was not found.`);
-  const family = familyOf(ctx, engineId);
-  const bundled = bundledFamilies.has(family);
   const override = state.overrides.get(engineId);
-  if (bundled) {
-    return { engine: engineId, runtime: { source: "bundled", ...(engine.version === null ? {} : { version: engine.version }) }, validation: "ok" };
-  }
   const chosen = override ?? engine.path ?? undefined;
   const validation = override ? validationFor(override) : (engine.installed ? { validation: "ok" as const } : { validation: "missing" as const, explanation: engine.problem ?? "The executable was not found." });
   return {
@@ -96,12 +85,10 @@ export function handleProviderExecutableRoutes(ctx: MockContext, method: string,
   if (seg[1] !== "engines" || !seg[2] || seg[3] !== "executable" || seg.length !== 4) return null;
   const engineId = seg[2];
   const state = ensureState(ctx);
-  const family = familyOf(ctx, engineId);
   if (method === "GET") {
     const view = viewFor(ctx, state, engineId);
     return "status" in view ? view : { status: 200, body: view };
   }
-  if (bundledFamilies.has(family)) return err(409, "bundled_runtime", "DeepSeek Harness runs from Orbyn's bundled runtime and cannot be pointed at another executable.");
   if (method === "PUT") {
     const engine = ctx.engines.find((entry) => entry.id === engineId);
     if (!engine) return err(404, "not_found", `Engine ${engineId} was not found.`);

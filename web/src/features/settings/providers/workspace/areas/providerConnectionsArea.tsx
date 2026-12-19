@@ -45,7 +45,7 @@ function backendOf(engine: EngineStatus, instance?: ProviderInstanceRecord | nul
     case "claude": return "Anthropic via Claude Code";
     case "codex": return "OpenAI via Codex";
     case "antigravity": return "Google via Antigravity";
-    case "deepseek": return "DeepSeek via Orbyn ACP profile";
+    case "deepseek": return "DeepSeek via ACP";
     case "opencode": return "OpenCode server";
     case "pi": return "Pi provider";
     default: return engine.tier === "acp" ? "ACP agent" : "Provider CLI";

@@ -178,7 +178,6 @@ export function readinessStepLabel(step: ReadinessStep | null | undefined): stri
 /** The recovery copy for the actions the service offered at the first failing step. */
 export function readinessActionHint(record: ProviderReadiness): string | null {
   const actions = record.actions ?? [];
-  if (actions.includes("repair")) return "Repair Orbyn from Settings > About and updates.";
   if (actions.includes("sign_in")) return "Sign in with the engine's own app or Settings > Providers.";
   if (actions.includes("locate_executable")) return "Locate the executable in Settings > Providers.";
   if (actions.includes("refresh_models")) return "Recheck asks the engine for its model list again.";
