@@ -298,7 +298,9 @@ pair is relevant, no comparison is created.
   comparisons; unit tests exercise the same contract with a controlled variant double. The real
   four-tree spec is opt-in (`ORBYN_COUNTEREXAMPLES_VARIANTS`) and demonstrates frontend variants
   over one shared backend in the shipped demo, or distinct backend binaries when the map names
-  them per slot.
+  them per slot. `.github/workflows/counterexamples-variants.yml` builds four clean variant trees
+  with `scripts/counterexamples/build_variants.py` and runs the real four-tree spec and the
+  Reality E2E on a schedule and on manual dispatch.
 - **Schedules and evidence.** The compared schedule is the scenario's `reversed replies`
   schedule by default (the known mismatch schedule) or an explicit `scheduleId`; a runner that
   offers only one generated schedule falls back to that schedule (recorded on the comparison). Every variant
@@ -414,7 +416,10 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
 - **Proof.** The opt-in `reality_e2e` test runs the real browser runner over four built trees, real
   candidate branches, real independent tests/migration/security commands, then the trusted source
   and importer. Set `ORBYN_COUNTEREXAMPLES_REAL_EVIDENCE` to the destination directory
-  for the generated JSON report. Controlled tests use a real Git repository
+  for the generated JSON report. The scheduled `.github/workflows/counterexamples-variants.yml`
+  runs it with `counterexamples-variants.spec.ts` over the builder's four trees; a missing
+  `REAL_REALITY_E2E_OK` marker or evidence file fails the run, so a skip cannot pass.
+  Controlled tests use a real Git repository
   with real worktrees, refs, merge commits and gate commands, but a deterministic frame double;
   they are reported separately and never as real browser execution.
 
@@ -481,7 +486,7 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   drives the real Reviews page for base, A, B and A + B. Each slot may name its own `orbynd`
   binary (`--<slot>-orbynd`), supporting backend-changing candidate variants; the shipped demo
   exercises four frontend variants and the opt-in spec asserts each version's configured binary
-  digest. Making the opt-in real spec part of default CI and the remaining items in issue #3502
+  digest. The real spec and `reality_e2e` run in scheduled CI; the remaining items in issue #3502
   are follow-ups. The runner is trusted person-configured code; scenario or repository prose is
   never executed.
 - **One known schedule per comparison.** The comparison replays the selected schedule (the
@@ -517,9 +522,9 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   measured comparison (with an optional person-configured gate profile); gate receipts stay
   Core-owned and no route can supply a score. It currently supports
   Reality runs with exactly two measured candidates, uses person-configured clean variant
-  worktrees rather than Reality-managed workspace leases, and the real four-tree spec is opt-in.
-  Making the real four-tree spec part of default CI and the remaining items in issue #3502 are
-  follow-ups. The composer lists scenarios, comparisons, runs and findings and lets a person
+  worktrees rather than Reality-managed workspace leases, and the real four-tree spec is opt-in
+  locally and in scheduled CI. The remaining items in issue #3502 are follow-ups. The composer
+  lists scenarios, comparisons, runs and findings and lets a person
   accept a draft and start or cancel a comparison; a comparison without a bound thread is shown
   in the composer list but not as a thread card. The calibration fixture remains selectable
   through the Person scenario route for demos and tests; it cannot be drafted by the Chief,
