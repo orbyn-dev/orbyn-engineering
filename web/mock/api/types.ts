@@ -167,6 +167,9 @@ export type Scenario =
   | "providers-executable-conflict"
   | "providers-role-defaults"
   | "providers-setup-recovery"
+  /** Crew Next-Gen: briefing/routines, compared or proposed Reality runs, feature health and the repair proposal Inbox row. */
+  | "crew-nextgen"
+  | "crew-nextgen-proposed"
   | `providers${"" | `-${string}`}`;
 
 export type Subscriber = (event: WireThreadEvent) => void;

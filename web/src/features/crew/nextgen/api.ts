@@ -1,6 +1,7 @@
 import { request } from "../../../api/client";
 import type { AlwaysOnObservation } from "../../../generated/AlwaysOnObservation";
 import type { AlwaysOnState } from "../../../generated/AlwaysOnState";
+import type { BindRealityComparisonRequest } from "../../../generated/BindRealityComparisonRequest";
 import type { BrowserTakeoverStatus } from "../../../generated/BrowserTakeoverStatus";
 import type { CreateRoleGrantRequest } from "../../../generated/CreateRoleGrantRequest";
 import type { CreateRoutineChainRequest } from "../../../generated/CreateRoutineChainRequest";
@@ -17,7 +18,8 @@ import type { CrewRoleWorkspace } from "../../../generated/CrewRoleWorkspace";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
 import type { CrewWorkerCheckpoint } from "../../../generated/CrewWorkerCheckpoint";
 import type { CrewWorkspacesState } from "../../../generated/CrewWorkspacesState";
-import type { RecordCandidateEvaluationRequest } from "../../../generated/RecordCandidateEvaluationRequest";
+import type { ImportRealityMeasurementsRequest } from "../../../generated/ImportRealityMeasurementsRequest";
+import type { RealityBindingSummary } from "../../../generated/RealityBindingSummary";
 import type { RegisterFeatureHealthRequest } from "../../../generated/RegisterFeatureHealthRequest";
 import type { ReleaseControlRequest } from "../../../generated/ReleaseControlRequest";
 import type { SetFallbackPolicyRequest } from "../../../generated/SetFallbackPolicyRequest";
@@ -133,13 +135,27 @@ export function startRealityRun(projectId: string, body: StartRealityRunRequest)
   return request<CrewRealityRun>("POST", `${projectBase(projectId)}/reality`, body);
 }
 
-export function evaluateRealityCandidate(
+export function getRealityRun(projectId: string, runId: string, signal?: AbortSignal): Promise<CrewRealityRun> {
+  const id = validatePathSegment(runId);
+  return request<CrewRealityRun>("GET", `${projectBase(projectId)}/reality/${id}`, undefined, signal);
+}
+
+export function bindRealityComparison(
   projectId: string,
   runId: string,
-  body: RecordCandidateEvaluationRequest,
+  body: BindRealityComparisonRequest,
+): Promise<RealityBindingSummary> {
+  const id = validatePathSegment(runId);
+  return request<RealityBindingSummary>("POST", `${projectBase(projectId)}/reality/${id}/bind`, body);
+}
+
+export function importRealityMeasurements(
+  projectId: string,
+  runId: string,
+  body: ImportRealityMeasurementsRequest,
 ): Promise<CrewRealityRun> {
   const id = validatePathSegment(runId);
-  return request<CrewRealityRun>("POST", `${projectBase(projectId)}/reality/${id}/evaluate`, body);
+  return request<CrewRealityRun>("POST", `${projectBase(projectId)}/reality/${id}/import`, body);
 }
 
 export function cancelRealityRun(projectId: string, runId: string): Promise<CrewRealityRun> {
@@ -211,8 +227,11 @@ export function crewNextGenApi(projectId: string) {
     teardownWorkspace: (workspaceId: string) => teardownWorkspace(projectId, workspaceId),
     getReality: (signal?: AbortSignal) => getReality(projectId, signal),
     startRealityRun: (body: StartRealityRunRequest) => startRealityRun(projectId, body),
-    evaluateRealityCandidate: (runId: string, body: RecordCandidateEvaluationRequest) =>
-      evaluateRealityCandidate(projectId, runId, body),
+    getRealityRun: (runId: string, signal?: AbortSignal) => getRealityRun(projectId, runId, signal),
+    bindRealityComparison: (runId: string, body: BindRealityComparisonRequest) =>
+      bindRealityComparison(projectId, runId, body),
+    importRealityMeasurements: (runId: string, body: ImportRealityMeasurementsRequest) =>
+      importRealityMeasurements(projectId, runId, body),
     cancelRealityRun: (runId: string) => cancelRealityRun(projectId, runId),
     getBriefing: (signal?: AbortSignal) => getBriefing(projectId, signal),
     createRoutineChain: (body: CreateRoutineChainRequest) => createRoutineChain(projectId, body),

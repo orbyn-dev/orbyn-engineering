@@ -28,7 +28,7 @@ import { boardCardState } from "../board.ts";
 import { createCapacityMock } from "../capacity.ts";
 import { createCodeModeMock } from "../codemode.ts";
 import { createCrewMock } from "../crew.ts";
-import { createCrewBriefMock } from "../crewBrief.ts";
+import { createCrewBriefMock, createCrewNextgenMock } from "../crewBrief.ts";
 import { createCrewChannelMock } from "../crewChannel.ts";
 import { createDeviceToolsMock } from "../deviceTools.ts";
 import { createEscapesMock } from "../escapes.ts";
@@ -161,6 +161,7 @@ export function createMockContext(options: MockOptions = {}) {
     // Wired below after `ctx` exists so closures see live `ctx.projects` / `ctx.threads`.
     explorerRoute: null as unknown as ReturnType<typeof createExplorerMock>,
     crewBriefMock: null as unknown as ReturnType<typeof createCrewBriefMock>,
+    crewNextgenMock: createCrewNextgenMock(),
     proposalsMock: null as unknown as ReturnType<typeof createSkillProposalsMock>,
     secretsMock: null as unknown as ReturnType<typeof createSecretsMock>,
 

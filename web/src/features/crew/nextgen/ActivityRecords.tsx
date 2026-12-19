@@ -7,7 +7,7 @@ import { AlwaysOnCard } from "./AlwaysOnCard";
 import { crewNextGenApi } from "./api";
 import { ContinuityCard } from "./ContinuityCard";
 import { FeatureHealthCard } from "./FeatureHealthCard";
-import { RealityCompareCard } from "./RealityCompareCard";
+import { RealityRecords } from "./RealityRecord";
 import { WorkspacesRecord, useWorkspaceTakeover } from "./WorkspacesRecord";
 import "./nextgen.css";
 
@@ -50,6 +50,7 @@ export function RecordSection<T extends { projectId: string }>({
 
   return (
     <details className="cng-record" onToggle={(event) => {
+      if (event.target !== event.currentTarget) return;
       setOpen(event.currentTarget.open);
       setData(null);
       setError(false);
@@ -133,11 +134,7 @@ export function ActivityRecords({ projectId }: { projectId: string }): JSX.Eleme
           onDismissObservation={(obs) => write(() => api.dismissObservation(obs.id))} />}
       </RecordSection>
       <RecordSection title="Compare evidence" projectId={projectId} load={reality}>
-        {(data, write, busy) => data.runs.length ? data.runs.map((run) => (
-          <RealityCompareCard key={run.id} run={run} disabled={busy}
-            onCancelRun={run.status === "running" || run.status === "proposed"
-              ? () => write(() => api.cancelRealityRun(run.id)) : undefined} />
-        )) : <p>No comparisons yet.</p>}
+        {(data, write, busy) => <RealityRecords projectId={projectId} data={data} write={write} busy={busy} />}
       </RecordSection>
       <RecordSection title="Feature health" projectId={projectId} load={maintenance}>
         {(state, write, busy) => <FeatureHealthCard state={state} disabled={busy}
