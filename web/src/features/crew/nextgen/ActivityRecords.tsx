@@ -1,5 +1,8 @@
 import { useEffect, useState, type JSX, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
+import { getCrewSettings, getProjectCrewProfile } from "../home/crewChannelApi";
+import type { CrewFallbackPolicy } from "../../../generated/CrewFallbackPolicy";
+import type { CrewContinuityState } from "../../../generated/CrewContinuityState";
 import { crewNextGenApi } from "./api";
 import { ContinuityCard } from "./ContinuityCard";
 import { FeatureHealthCard } from "./FeatureHealthCard";
@@ -69,7 +72,29 @@ export function RecordSection<T extends { projectId: string }>({
   );
 }
 
-const continuity = (id: string, signal: AbortSignal) => crewNextGenApi(id).getContinuity(signal);
+async function resolveFallbackBotId(projectId: string, policy?: CrewFallbackPolicy): Promise<string> {
+  if (policy?.botId) return policy.botId;
+  const profile = await getProjectCrewProfile(projectId);
+  const bot = profile.roster.find((entry) => entry.enabled && entry.id !== "chief")
+    ?? profile.roster.find((entry) => entry.enabled);
+  if (bot) return bot.id;
+  const global = await getCrewSettings();
+  const fallback = global.default_roster.find((entry) => entry.enabled && entry.id !== "chief")
+    ?? global.default_roster.find((entry) => entry.enabled);
+  if (fallback) return fallback.id;
+  throw new Error("No Crew bot is configured to hold a fallback policy.");
+}
+
+type ContinuityRecord = CrewContinuityState & { botIds: string[] };
+
+async function loadContinuity(projectId: string, signal: AbortSignal): Promise<ContinuityRecord> {
+  const state = await crewNextGenApi(projectId).getContinuity(signal);
+  const roster = await getProjectCrewProfile(projectId, signal)
+    .then((profile) => profile.roster.filter((bot) => bot.enabled).map((bot) => bot.id))
+    .catch(() => [] as string[]);
+  const botIds = [...new Set([...roster, ...state.policies.map((policy) => policy.botId)])];
+  return { ...state, botIds };
+}
 const workspaces = (id: string, signal: AbortSignal) => crewNextGenApi(id).getWorkspaces(signal);
 const reality = (id: string, signal: AbortSignal) => crewNextGenApi(id).getReality(signal);
 const maintenance = (id: string, signal: AbortSignal) => crewNextGenApi(id).getMaintenance(signal);
@@ -79,8 +104,17 @@ export function ActivityRecords({ projectId }: { projectId: string }): JSX.Eleme
   const api = crewNextGenApi(projectId);
   return (
     <section className="cng-records" aria-label="Crew records">
-      <RecordSection title="Continuity" projectId={projectId} load={continuity}>
-        {(state, write, busy) => <ContinuityCard state={state} disabled={busy}
+      <RecordSection title="Continuity" projectId={projectId} load={loadContinuity}>
+        {(state, write, busy) => <ContinuityCard state={state} bots={state.botIds} disabled={busy}
+          onSelectMode={(mode, policy, selectedBot) => write(async () => {
+            const botId = selectedBot ?? await resolveFallbackBotId(projectId, policy);
+            await api.setFallbackPolicy({
+              botId,
+              mode,
+              orderedTargets: policy?.orderedTargets ?? [],
+              requireCapabilityParity: policy?.requireCapabilityParity ?? true,
+            });
+          })}
           onResumeCheckpoint={(c) => write(() => api.resumeCheckpoint(c.id))}
           onAbandonCheckpoint={(c) => write(() => api.abandonCheckpoint(c.id))}
           onClearHold={(hold) => write(() => api.clearProviderHold(hold.id))} />}

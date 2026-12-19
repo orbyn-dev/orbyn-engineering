@@ -1,7 +1,7 @@
 mod resume;
 
 use orbyn_contracts::{
-    CheckpointStatus, CrewBotConfig, CrewBotRole, FallbackPolicyMode, FallbackTarget,
+    AgUiEvent, CheckpointStatus, CrewBotConfig, CrewBotRole, FallbackPolicyMode, FallbackTarget,
     ProjectCrewProfile, ProjectCrewProfileState, ProviderHoldReason, ReplaySafetyClass,
     ResumeDecision, SaveCheckpointRequest, SetFallbackPolicyRequest,
 };
@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use super::{InterruptionContext, TargetCapabilities};
 use crate::app::{Core, CoreConfig};
 use crate::error::CoreError;
-use crate::store::{MIGRATIONS, NewProject, NewThread, Store};
+use crate::store::{Admission, MIGRATIONS, NewProject, NewThread, Snapshot, Store};
 use crate::testing::TempDir;
 
 fn open_core(dir: &TempDir) -> (Core, String) {

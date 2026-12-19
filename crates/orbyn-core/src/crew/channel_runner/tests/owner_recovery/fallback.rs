@@ -149,10 +149,11 @@ async fn fallback_refuses_a_reduced_route_and_audits_the_effective_route() {
             },
         )
         .unwrap();
+    // Hold matching is case-insensitive, like continuity's is_target_held check.
     core.crew_record_provider_hold(
         &project.id,
-        "claude-s2",
-        "claude-big",
+        "CLAUDE-S2",
+        "CLAUDE-BIG",
         ProviderHoldReason::RateLimit,
         "2099-01-01T00:00:00Z",
     )

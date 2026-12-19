@@ -32,7 +32,10 @@ impl Core {
                     }
                     other => other.public_message(),
                 })?;
-        if !holds.iter().any(|h| h.provider == provider) {
+        if !holds
+            .iter()
+            .any(|h| h.provider.eq_ignore_ascii_case(provider))
+        {
             return Ok(());
         }
         let model = resolve_explicit_model(item.model.as_deref(), &bot.model);
@@ -45,7 +48,8 @@ impl Core {
         });
         let id = resolved.map(|m| &m.id).or(model.as_ref());
         let Some(hold) = holds.iter().find(|h| {
-            h.provider == provider && id.is_none_or(|id| h.model.eq_ignore_ascii_case(id))
+            h.provider.eq_ignore_ascii_case(provider)
+                && id.is_none_or(|id| h.model.eq_ignore_ascii_case(id))
         }) else {
             return Ok(());
         };

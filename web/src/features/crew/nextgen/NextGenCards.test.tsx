@@ -201,13 +201,19 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     expect(fallbackRadio).not.toBeChecked();
 
     await user.click(fallbackRadio);
-    expect(onSelectMode).toHaveBeenCalledWith("authorized_fallback", sampleContinuity.policies[0]);
+    expect(onSelectMode).toHaveBeenCalledWith("authorized_fallback", sampleContinuity.policies[0], "builder");
     await user.click(screen.getByRole("button", { name: "Resume" }));
     expect(onResume).toHaveBeenCalledWith(sampleContinuity.checkpoints[0]);
     await user.click(screen.getByRole("button", { name: "Abandon" }));
     expect(onAbandon).toHaveBeenCalledWith(sampleContinuity.checkpoints[0]);
     await user.click(screen.getByRole("button", { name: "Clear hold" }));
     expect(onClearHold).toHaveBeenCalledWith(sampleContinuity.activeHolds[0]);
+
+    await user.click(screen.getByRole("button", { name: "Inspect checkpoint" }));
+    expect(screen.getByText("Completed steps")).toBeVisible();
+    expect(screen.getByText("unit tests")).toBeVisible();
+    expect(screen.getByText("src/export.ts")).toBeVisible();
+    expect(screen.getByText("48/48 tests")).toBeVisible();
   });
 
   it("renders WorkspacesCard with expiring grants Revoke, Take/Release control, and SecretGuard active", async () => {
@@ -322,6 +328,46 @@ it("reads only the requested Activity record and hides it after project change",
   view.rerender(<ActivityRecords key="p2" projectId="p2" />);
   expect(screen.queryByText("Workspace theme persistence")).toBeNull();
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("wires Continuity fallback policy through ActivityRecords", async () => {
+  const user = userEvent.setup();
+  const request = vi.spyOn(client, "request").mockImplementation(async (method, path, body) => {
+    if (method === "GET" && path === "/api/crew/projects/p1/continuity") return sampleContinuity;
+    if (method === "GET" && path === "/api/crew/projects/p1/profile") {
+      return {
+        project_id: "p1",
+        roster: [
+          { id: "builder", enabled: true },
+          { id: "reviewer", enabled: true },
+        ],
+      } as never;
+    }
+    if (method === "POST" && path === "/api/crew/projects/p1/continuity/policy") {
+      return { ...sampleContinuity.policies[0], ...(body as object) };
+    }
+    throw new Error(`unexpected ${method} ${path}`);
+  });
+  render(<ActivityRecords projectId="p1" />);
+  await user.click(screen.getByText("Continuity"));
+  await screen.findByText("Continuity paused · PauseForOwner");
+  expect(screen.getByRole("combobox", { name: "Policy bot" })).toHaveValue("builder");
+  expect(screen.getByText("Per-bot policy · builder")).toBeVisible();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Policy bot" }), "reviewer");
+  expect(screen.getByRole("radio", { name: /Authorized fallback/ })).toBeDisabled();
+  expect(screen.getByText(/Ordered target selection is not designed yet/)).toBeVisible();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Policy bot" }), "builder");
+  await user.click(screen.getByRole("radio", { name: /Authorized fallback/ }));
+  await waitFor(() => expect(request).toHaveBeenCalledWith(
+    "POST",
+    "/api/crew/projects/p1/continuity/policy",
+    {
+      botId: "builder",
+      mode: "authorized_fallback",
+      orderedTargets: sampleContinuity.policies[0]!.orderedTargets,
+      requireCapabilityParity: true,
+    },
+  ));
 });
 
 it("loads the briefing only on expansion and drops it on collapse", async () => {
