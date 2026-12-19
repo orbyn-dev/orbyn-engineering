@@ -121,13 +121,30 @@ describe("Order 5 S2 run state card", () => {
     expect(screen.queryByRole("button", { name: "Continue Builder" })).toBeNull();
   });
 });
-  it("never claims the goal stays Active when no goal state is known", () => {
+  it("shows worker run state without claiming a goal stays Active when no goal state is known", () => {
     const { rerender } = render(<RunStateCard policy={finite()} workers={[pausedWorker()]} goalState={null} />);
-    expect(screen.queryByRole("status", { name: /Task paused at turn budget/ })).toBeNull();
+    const card = screen.getByRole("status", { name: "Task paused at turn budget" });
+    expect(card).toHaveAttribute("data-run-state", "turn-limit-paused");
     expect(screen.queryByText(/goal stays Active/i)).toBeNull();
+    expect(card).toHaveTextContent("No silent re-run.");
+    rerender(<RunStateCard policy={finite()} workers={[pausedWorker()]} goalState="none" />);
+    expect(screen.getByRole("status", { name: "Task paused at turn budget" })).not.toHaveTextContent(/goal stays Active/i);
     rerender(<RunStateCard policy={finite({ saved_policy: { mode: "finite", version: 2 }, fallback: true })} workers={[pausedWorker()]} goalState={null} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Running as Finite fallback");
+    expect(screen.getByRole("status", { name: "Task paused at turn budget while running as Finite fallback" })).not.toHaveTextContent(/goal stays Active/i);
     expect(screen.queryByText(/goal stays Active/i)).toBeNull();
+  });
+
+  it("renders the paused-at-budget and running Continuous cards on non-goal Team threads", () => {
+    const continuousPolicy = finite({ saved_policy: { mode: "continuous", version: 2 }, effective_policy: { mode: "continuous", version: 2 } });
+    const view = render(<RunStateCard policy={finite()} workers={[pausedWorker()]} goalState="none" onContinue={() => {}} />);
+    const card = screen.getByRole("status", { name: "Task paused at turn budget" });
+    expect(card).toHaveTextContent("Builder reached the 20-turn budget for this task.");
+    expect(card).not.toHaveTextContent(/goal stays Active/i);
+    expect(screen.getByRole("button", { name: "Continue Builder" })).toBeVisible();
+    const running: WorkerRunRead = { bot_id: "build", bot_name: "Builder", group: "running", status_label: "Working", turns_used: 24, policy: continuousPolicy };
+    view.rerender(<RunStateCard policy={continuousPolicy} workers={[running]} goalState="none" live />);
+    expect(screen.getByRole("status", { name: "Continuous run running" })).toBeVisible();
   });
   it("does not promote a pending plan item to Current step", () => {
     render(<RunStateCard policy={finite()} workers={[pausedWorker({ plan: [{ text: "Pending only", status: "pending" }] })]} goalState="active" />);
