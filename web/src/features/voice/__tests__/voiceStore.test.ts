@@ -71,6 +71,7 @@ describe("useVoiceStore", () => {
     vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
 
     useVoiceStore.setState({
+      voiceEnabled: true,
       computerUseEnabled: false,
       includeActiveWindow: false,
       activeWindow: {
@@ -216,8 +217,10 @@ describe("useVoiceStore", () => {
     });
 
     await useVoiceStore.getState().bootstrap();
-    expect(useVoiceStore.getState().voiceEnabled).toBe(true);
+    expect(useVoiceStore.getState().voiceEnabled).toBe(false);
+    expect(useVoiceStore.getState().modelReady).toBe(false);
     expect(useVoiceStore.getState().computerUseEnabled).toBe(false);
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
 
     let capturedCallback: ((event: unknown) => void) | undefined;
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
@@ -324,6 +327,7 @@ describe("useVoiceStore", () => {
       created_at: "2026-12-16T00:00:00Z",
     } as never);
 
+    useVoiceStore.setState({ voiceEnabled: true });
     const startPromise = useVoiceStore.getState().startListening("t-race");
     const stop1 = useVoiceStore.getState().stopListening({ send: true });
     const stop2 = useVoiceStore.getState().stopListening({ send: true });
@@ -371,6 +375,7 @@ describe("useVoiceStore", () => {
       ready: true,
       error: null,
     });
+    useVoiceStore.setState({ voiceEnabled: true });
     const httpStop = vi.spyOn(api, "voiceStop").mockResolvedValueOnce({
       stopped: true,
       session_id: "vs-http-1",
@@ -467,6 +472,7 @@ describe("useVoiceStore", () => {
     // Person-key gating blocks starting voice without desktop shell / preview.
     vi.stubGlobal("__ORBYN_PREVIEWS__", false);
     const startSpy = vi.spyOn(api, "voiceStart");
+    useVoiceStore.setState({ voiceEnabled: true });
     expect(await useVoiceStore.getState().startListening("t-gated")).toBe(false);
     expect(startSpy).not.toHaveBeenCalled();
     expect(useVoiceStore.getState().error).toBe("Open the desktop app to use Streaming Voice.");

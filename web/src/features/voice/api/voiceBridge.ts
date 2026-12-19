@@ -430,18 +430,18 @@ export async function loadVoiceBootstrapSnapshot(
   const status = statusResult.status === "fulfilled" ? statusResult.value : null;
   if (status) loaded = true;
 
-  const voiceEnabled = voiceConfig ? voiceConfig.enabled : true;
+  const voiceEnabled = voiceConfig ? voiceConfig.enabled : false;
   const computerUseEnabled = computerConfig ? computerConfig.enabled : false;
   const hotkey = voiceConfig?.hotkey?.trim() || DEFAULT_VOICE_HOTKEY;
 
   return {
     loaded,
     voiceEnabled,
-    floatingPillEnabled: voiceConfig ? voiceConfig.floating_pill : true,
+    floatingPillEnabled: voiceConfig ? voiceConfig.floating_pill : false,
     hotkey,
     computerUseEnabled,
     includeActiveWindowDefault: computerUseEnabled && (voiceConfig?.include_active_window_default ?? false),
-    modelReady: status ? status.ready : voiceEnabled,
+    modelReady: status ? status.ready : false,
     status,
   };
 }

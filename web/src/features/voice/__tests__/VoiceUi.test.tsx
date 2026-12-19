@@ -45,6 +45,7 @@ describe("Voice UI components", () => {
 
     useVoiceStore.setState({
       voiceEnabled: true,
+      modelReady: true,
       computerUseEnabled: false,
     });
 
@@ -106,6 +107,7 @@ describe("Voice UI components", () => {
 
     useVoiceStore.setState({
       voiceEnabled: true,
+      modelReady: true,
       floatingPillEnabled: true,
       pillOpen: true,
       phase: "listening",
@@ -170,7 +172,7 @@ describe("Voice UI components", () => {
     expect(useVoiceStore.getState().pillOpen).toBe(false);
   });
 
-  it("wires Option+Space global hotkey in VoiceRuntime", async () => {
+  it("wires Option+Space in-app hotkey in VoiceRuntime", async () => {
     vi.spyOn(api, "pluginsOverview").mockResolvedValue({
       plugins: [],
       computer_use: { enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true },
@@ -199,6 +201,7 @@ describe("Voice UI components", () => {
     });
 
     render(<VoiceRuntime />);
+    await vi.waitFor(() => expect(useVoiceStore.getState().modelReady).toBe(true));
 
     await act(async () => {
       fireEvent.keyDown(window, { code: "Space", key: " ", altKey: true });
@@ -209,10 +212,46 @@ describe("Voice UI components", () => {
     expect(startSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("ignores the Option+Space hotkey in VoiceRuntime when no ASR backend is ready", async () => {
+    vi.spyOn(api, "pluginsOverview").mockResolvedValue({
+      plugins: [],
+      computer_use: { enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true },
+      voice: {
+        enabled: true,
+        engine: "builtin_sherpa",
+        hotkey: "Option+Space",
+        floating_pill: true,
+        tts_replies: false,
+        include_active_window_default: false,
+      },
+    });
+    vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: false,
+      engine: "builtin_sherpa",
+      model_installed: false,
+      listening: false,
+      error: "The built-in speech recognizer is unavailable in this build.",
+    });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    const startSpy = vi.spyOn(api, "voiceStart");
+
+    render(<VoiceRuntime />);
+    await vi.waitFor(() => expect(useVoiceStore.getState().voiceEnabled).toBe(true));
+    expect(useVoiceStore.getState().modelReady).toBe(false);
+
+    await act(async () => {
+      fireEvent.keyDown(window, { code: "Space", key: " ", altKey: true });
+      await Promise.resolve();
+    });
+    expect(startSpy).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().pillOpen).toBe(false);
+  });
+
   it("keeps ComposerVoiceTray visible on is_final when floatingPillEnabled is false and allows Send or Dismiss", async () => {
     const user = userEvent.setup();
     useVoiceStore.setState({
       voiceEnabled: true,
+      modelReady: true,
       floatingPillEnabled: false,
       phase: "listening",
       activeSessionId: "vs-tray-1",
@@ -248,6 +287,7 @@ describe("Voice UI components", () => {
     const user = userEvent.setup();
     useVoiceStore.setState({
       voiceEnabled: true,
+      modelReady: true,
       floatingPillEnabled: true,
       pillOpen: true,
       phase: "thinking",
@@ -339,4 +379,37 @@ describe("Voice UI components", () => {
     expect(startSpy).toHaveBeenCalledTimes(1);
     expect(useVoiceStore.getState().pillOpen).toBe(true);
   });
+
+  it("hides composer and shell voice triggers when no ASR backend is ready", () => {
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      modelReady: false,
+      floatingPillEnabled: true,
+      pillOpen: true,
+      phase: "listening",
+    });
+    const view = render(
+      <>
+        <ComposerVoiceButton threadId="t-1" />
+        <FloatingVoicePill />
+        <ComposerVoiceTray threadId="t-1" />
+      </>,
+    );
+    expect(screen.queryByRole("button", { name: "Talk to Chief of Staff" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Chief of Staff Voice" })).toBeNull();
+
+    act(() => {
+      useVoiceStore.setState({ modelReady: true });
+    });
+    view.rerender(
+      <>
+        <ComposerVoiceButton threadId="t-1" />
+        <FloatingVoicePill />
+        <ComposerVoiceTray threadId="t-1" />
+      </>,
+    );
+    expect(screen.getByRole("button", { name: "Talk to Chief of Staff" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Chief of Staff Voice" })).toBeVisible();
+  });
+
 });

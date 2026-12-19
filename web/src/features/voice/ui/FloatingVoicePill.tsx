@@ -17,6 +17,7 @@ const PHASE_TITLE: Record<VoicePhase, string> = {
 /** Floating Chief of Staff Voice Pill mounted in the app shell. */
 export function FloatingVoicePill() {
   const voiceEnabled = useVoiceStore((state) => state.voiceEnabled);
+  const modelReady = useVoiceStore((state) => state.modelReady);
   const floatingPillEnabled = useVoiceStore((state) => state.floatingPillEnabled);
   const pillOpen = useVoiceStore((state) => state.pillOpen);
   const phase = useVoiceStore((state) => state.phase);
@@ -36,7 +37,7 @@ export function FloatingVoicePill() {
   const toggleIncludeActiveWindow = useVoiceStore((state) => state.toggleIncludeActiveWindow);
 
   const personAllowed = canSendPersonKey();
-  if (!voiceEnabled || !floatingPillEnabled || !personAllowed || (!pillOpen && phase === "idle")) {
+  if (!voiceEnabled || !modelReady || !floatingPillEnabled || !personAllowed || (!pillOpen && phase === "idle")) {
     return null;
   }
 

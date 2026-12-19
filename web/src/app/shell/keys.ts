@@ -152,6 +152,7 @@ export function useGlobalKeys(route: Route) {
       if (
         !event.repeat &&
         voiceState.voiceEnabled &&
+        voiceState.modelReady &&
         canSendPersonKey() &&
         matchesVoiceHotkey(event, voiceState.hotkey || DEFAULT_VOICE_HOTKEY)
       ) {

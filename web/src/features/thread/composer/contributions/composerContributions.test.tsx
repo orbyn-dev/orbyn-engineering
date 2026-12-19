@@ -8,6 +8,7 @@ import { useConnection } from "../../../../product/state/connection";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useVoiceStore } from "../../../voice";
 import { Composer } from "../Composer";
 import { COMPOSER_ACTION_CONTRIBUTIONS, ComposerActionContributions, type ComposerActionContributionProps } from "./composerActionContributions";
 
@@ -43,6 +44,8 @@ const flushEffects = async () => {
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", makeResizeObserver(1024));
+  useVoiceStore.getState().reset();
+  useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
   useConnection.setState({ crewPreview: false, remote: false });
   useUi.setState({ drafts: {}, stashes: {} });
   useWorkspace.setState({
@@ -59,6 +62,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setContributionSurfaceModeForTest(null);
+  useVoiceStore.getState().reset();
   useConnection.setState({ crewPreview: false, remote: false });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
