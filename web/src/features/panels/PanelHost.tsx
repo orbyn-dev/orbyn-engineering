@@ -232,8 +232,7 @@ export function PanelHost({
     }
     return set;
   }, [dirtyKey]);
-  // A read-only preview already says why it cannot be written in its banner and offers Open in Code in the editor, so the
-  // title row keeps only the checklist and worktree, never a second filename or Read-only label.
+  // Read-only previews say so once in their banner and offer Open in Code; drop the duplicate header filename and pill.
   const lockedTab = useEditorSessions((state) => (tab !== null && isFileTab(tab) ? isLocked(state.locked, thread.id, tab) : false));
   // Closed file tabs leave the order, so this includes every file folded into More tabs too.
   const folders = useMemo(() => fileTabFolders(order, repoName), [order, repoName]);
