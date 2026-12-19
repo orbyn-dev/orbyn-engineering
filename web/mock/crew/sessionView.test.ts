@@ -165,3 +165,24 @@ describe("job log mock", () => {
     expect(bots.bots.find((bot) => bot.bot_id === "build")?.last_summary).toBe("Stopped");
   });
 });
+
+describe("crew nextgen mock", () => {
+  it("serves briefing, reality, maintenance and the repair proposal Inbox item", () => {
+    api.reset("crew-nextgen");
+    const briefing = api.handle("GET", "/api/crew/projects/p-app/briefing");
+    expect(briefing.status).toBe(200);
+    expect(briefing.body).toMatchObject({ projectId: "p-app", pausedRoutineReceipts: [{ routineId: "rt-review" }] });
+    const reality = api.handle("GET", "/api/crew/projects/p-app/reality");
+    expect(reality.body).toMatchObject({ runs: [{ id: "run-compared", status: "no_winner" }] });
+    const maintenance = api.handle("GET", "/api/crew/projects/p-app/maintenance");
+    expect(maintenance.body).toMatchObject({ features: expect.arrayContaining([expect.objectContaining({ id: "feat-format", healthState: "at_risk" })]) });
+    const inbox = api.handle("GET", "/api/crew/needs-you");
+    expect(inbox.body).toMatchObject({ items: [expect.objectContaining({ kind: "repair_proposal", id: "prop-format" })] });
+  });
+  it("serves proposed runs and mutating actions", () => {
+    api.reset("crew-nextgen-proposed");
+    expect(api.handle("GET", "/api/crew/projects/p-app/reality").body).toMatchObject({ runs: [{ id: "run-proposed", status: "proposed" }] });
+    expect(api.handle("POST", "/api/crew/projects/p-app/maintenance/watcher", { enabled: false }).body).toMatchObject({ features: expect.arrayContaining([expect.objectContaining({ watcherEnabled: false })]) });
+    expect(api.handle("POST", "/api/crew/projects/p-app/routines/rt-review/approve", { sourceRevision: "a41c9e2" }).body).toMatchObject({ status: "completed" });
+  });
+});

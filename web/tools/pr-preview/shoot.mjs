@@ -111,7 +111,11 @@ async function fileDrag(page, step, drop) {
 async function run(page, step) {
   switch (step.do) {
     case "click":
-      await (step.within ? page.getByRole("region", { name: step.within }) : page).getByRole(step.role, { name: nameOf(step), exact: step.exact }).first().click();
+      if (!step.within && step.selector) {
+        await page.locator(step.selector, step.text ? { hasText: step.text } : {}).first().click();
+      } else {
+        await (step.within ? page.getByRole("region", { name: step.within }) : page).getByRole(step.role, { name: nameOf(step), exact: step.exact }).first().click();
+      }
       await page.waitForTimeout(400);
       return;
     case "hover":
