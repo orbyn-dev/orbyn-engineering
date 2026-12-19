@@ -1,62 +1,8 @@
-use std::path::Path;
-
 use orbyn_contracts::PermissionMode;
 use serde_json::json;
 
-use super::{ClaudeAccountOptions, claude, claude_with, muse};
+use super::muse;
 use crate::agents::driver::host::support::run_spec;
-
-#[test]
-fn claude_options_carry_model_effort_mode_mcp_and_context() {
-    let spec = run_spec();
-    let options = claude(&spec, Some(Path::new("/usr/local/bin/claude")));
-    let sdk = &options["sdk"];
-    assert_eq!(sdk["model"], "sonnet");
-    assert_eq!(sdk["effort"], "high");
-    assert_eq!(sdk["permissionMode"], "default");
-    assert_eq!(sdk["systemPrompt"]["snapshot"], false);
-    assert_eq!(
-        sdk["mcpServers"]["orbyn_engineering"],
-        json!({"type":"http","url":"http://127.0.0.1:1/mcp/x"})
-    );
-    assert_eq!(sdk["systemPrompt"]["append"], "context");
-    assert_eq!(options["claudePath"], "/usr/local/bin/claude");
-}
-
-#[test]
-fn nothing_ever_skips_asking() {
-    let mut spec = run_spec();
-    for mode in orbyn_contracts::PermissionMode::ALL.iter().copied() {
-        spec.mode = mode;
-        let expected = if mode == PermissionMode::Auto
-            && !crate::agents::driver::claude::parity::auto_mode::is_auto_mode_disabled(
-                &spec.cwd, None,
-            ) {
-            "auto"
-        } else {
-            "default"
-        };
-        assert_eq!(claude(&spec, None)["sdk"]["permissionMode"], expected);
-    }
-}
-
-#[test]
-fn absent_choices_are_left_out_and_extra_folders_are_the_library() {
-    let mut spec = run_spec();
-    spec.model = None;
-    spec.effort = None;
-    spec.mcp_url = None;
-    spec.context = "  ".into();
-    let options = claude(&spec, None);
-    let sdk = options["sdk"].as_object().unwrap();
-    for key in ["model", "effort", "mcpServers"] {
-        assert!(!sdk.contains_key(key), "{key} should be absent");
-    }
-    assert_eq!(sdk["systemPrompt"]["snapshot"], false);
-    assert!(sdk["systemPrompt"].get("append").is_none());
-    assert_eq!(sdk["additionalDirectories"], json!(["/workspace"]));
-    assert!(options.get("claudePath").is_none());
-}
 
 #[test]
 fn cursor_options_carry_model_mode_runtime_policy_and_mcp() {
@@ -190,93 +136,6 @@ fn opencode_options_carry_a_connections_server_url_only_when_declared() {
 }
 
 #[test]
-fn claude_options_carry_a_connections_env_over_the_account_defaults() {
-    let spec = run_spec();
-    let cfg = crate::testing::TempDir::new();
-    let env = vec![
-        ("PLAIN_SETTING".to_owned(), "plain-value".to_owned()),
-        (
-            "ANTHROPIC_BASE_URL".to_owned(),
-            "https://other.example".to_owned(),
-        ),
-    ];
-    let bound = vec![(
-        "ANTHROPIC_API_KEY".to_owned(),
-        "sk-instance-test".to_owned(),
-    )];
-    let options = claude_with(
-        &spec,
-        None,
-        false,
-        None,
-        ClaudeAccountOptions {
-            config_dir: Some(cfg.path()),
-            base_url: Some("https://router.example"),
-            router_token: Some("robot-token"),
-            extra_env: &env,
-            extra_secrets: &bound,
-        },
-    );
-    let sdk = &options["sdk"]["env"];
-    assert_eq!(
-        sdk["ANTHROPIC_API_KEY"], "sk-instance-test",
-        "the connection's own API key secret wins over the router's empty key"
-    );
-    assert_eq!(sdk["PLAIN_SETTING"], "plain-value");
-    assert_eq!(sdk["ANTHROPIC_AUTH_TOKEN"], "robot-token");
-    assert_eq!(
-        sdk["ANTHROPIC_BASE_URL"], "https://router.example",
-        "an environment endpoint cannot override the declared, credential-bound endpoint"
-    );
-
-    // Bound secrets are withheld from a confined run, while plain settings stay.
-    let work = cfg.path().join("work");
-    let data = cfg.path().join("data");
-    std::fs::create_dir_all(&work).unwrap();
-    std::fs::create_dir_all(&data).unwrap();
-    let mut confined = run_spec();
-    confined.confine =
-        Some(crate::host::confine::Confinement::new(&work, &data, &[], &[]).unwrap());
-    let secrets = vec![
-        (
-            "ANTHROPIC_API_KEY".to_owned(),
-            "sk-instance-secret".to_owned(),
-        ),
-        (
-            "ANTHROPIC_AUTH_TOKEN".to_owned(),
-            "sk-bound-token".to_owned(),
-        ),
-    ];
-    let options = claude_with(
-        &confined,
-        None,
-        false,
-        None,
-        ClaudeAccountOptions {
-            config_dir: Some(cfg.path()),
-            base_url: Some("https://router.example"),
-            router_token: Some("robot-token"),
-            extra_env: &env,
-            extra_secrets: &secrets,
-        },
-    );
-    let sdk = &options["sdk"]["env"];
-    assert_eq!(
-        sdk["PLAIN_SETTING"], "plain-value",
-        "plain env still passes"
-    );
-    assert_eq!(
-        sdk["ANTHROPIC_API_KEY"], "",
-        "the bound API key is withheld from a confined run: {sdk}"
-    );
-    assert!(
-        sdk.get("ANTHROPIC_AUTH_TOKEN").is_none(),
-        "no bound token reaches a confined run: {sdk}"
-    );
-    assert_eq!(sdk["ANTHROPIC_BASE_URL"], "https://router.example");
-}
-
-#[test]
 fn opencode_options_send_a_bound_server_password_only_with_a_declared_server_url() {
     let mut spec = run_spec();
     spec.mcp_url = None;
@@ -378,71 +237,6 @@ fn deepseek_acp_options_emit_permission_mode_env_model_effort_and_mcp_servers() 
 }
 
 #[test]
-fn claude_with_sets_config_dir_and_router_env_in_sdk_env() {
-    let dir = crate::testing::TempDir::new();
-    let cfg = dir.path().join("claude-work");
-    std::fs::create_dir_all(&cfg).unwrap();
-
-    let spec = run_spec();
-    let options = claude_with(
-        &spec,
-        None,
-        false,
-        None,
-        ClaudeAccountOptions {
-            config_dir: Some(&cfg),
-            base_url: Some("https://openrouter.ai/api"),
-            router_token: Some("sk-router-test"),
-            ..Default::default()
-        },
-    );
-    let sdk = &options["sdk"];
-    assert_eq!(
-        sdk["env"]["CLAUDE_CONFIG_DIR"],
-        cfg.to_string_lossy().as_ref()
-    );
-    assert_eq!(
-        sdk["env"]["ANTHROPIC_BASE_URL"],
-        "https://openrouter.ai/api"
-    );
-    assert_eq!(sdk["env"]["ANTHROPIC_API_KEY"], "");
-    assert_eq!(sdk["env"]["ANTHROPIC_AUTH_TOKEN"], "sk-router-test");
-    assert!(
-        !sdk["settings"].to_string().contains("sk-router-test"),
-        "router token must never be serialized into settings"
-    );
-
-    let work = dir.path().join("work");
-    let data = dir.path().join("data");
-    std::fs::create_dir_all(&work).unwrap();
-    std::fs::create_dir_all(&data).unwrap();
-    let mut confined_spec = run_spec();
-    confined_spec.confine =
-        Some(crate::host::confine::Confinement::new(&work, &data, &[], &[]).unwrap());
-    let confined = claude_with(
-        &confined_spec,
-        None,
-        false,
-        None,
-        ClaudeAccountOptions {
-            config_dir: Some(&cfg),
-            base_url: Some("https://openrouter.ai/api"),
-            router_token: Some("sk-router-test"),
-            ..Default::default()
-        },
-    );
-    assert_eq!(
-        confined["sdk"]["env"]["ANTHROPIC_BASE_URL"],
-        "https://openrouter.ai/api"
-    );
-    assert_eq!(confined["sdk"]["env"]["ANTHROPIC_API_KEY"], "");
-    assert!(
-        confined["sdk"]["env"].get("ANTHROPIC_AUTH_TOKEN").is_none(),
-        "confined runs must never receive ANTHROPIC_AUTH_TOKEN"
-    );
-}
-
-#[test]
 fn acp_options_forward_config_mode_for_kiro_agent_picker() {
     let known = crate::agents::engines::known::known_engine("kiro").unwrap();
     let mut custom = known.as_custom();
@@ -498,41 +292,6 @@ fn host_acp_agent_env_withholds_bound_secrets_from_a_confined_run() {
     let env = &unconfined["agent"]["env"];
     assert_eq!(env["ANTHROPIC_API_KEY"], "sk-bound");
     assert_eq!(env["ANTHROPIC_AUTH_TOKEN"], "token-bound");
-}
-
-#[test]
-fn a_legacy_plain_auth_token_is_withheld_from_a_confined_claude_run() {
-    let dir = crate::testing::TempDir::new();
-    let work = dir.path().join("work");
-    let data = dir.path().join("data");
-    std::fs::create_dir_all(&work).unwrap();
-    std::fs::create_dir_all(&data).unwrap();
-    let mut confined = run_spec();
-    confined.confine =
-        Some(crate::host::confine::Confinement::new(&work, &data, &[], &[]).unwrap());
-    let legacy = vec![
-        (
-            "ANTHROPIC_AUTH_TOKEN".to_owned(),
-            "legacy-plain-token".to_owned(),
-        ),
-        ("PLAIN_SETTING".to_owned(), "plain-value".to_owned()),
-    ];
-    let options = claude_with(
-        &confined,
-        None,
-        false,
-        None,
-        ClaudeAccountOptions {
-            extra_env: &legacy,
-            ..Default::default()
-        },
-    );
-    let env = &options["sdk"]["env"];
-    assert!(
-        env.get("ANTHROPIC_AUTH_TOKEN").is_none(),
-        "a legacy plain token is withheld from a confined worker: {env}"
-    );
-    assert_eq!(env["PLAIN_SETTING"], "plain-value");
 }
 
 #[test]
