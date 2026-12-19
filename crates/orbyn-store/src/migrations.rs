@@ -297,7 +297,6 @@ CREATE TABLE pull_guides (
     PRIMARY KEY (project_id, number)
 ) WITHOUT ROWID;
 "#;
-
 // A custom answer may carry files. They are kept beside the answer it belongs
 // to and are never sent to an engine that has no attachment field for them.
 const QUESTION_ATTACHMENTS: &str = "ALTER TABLE question_requests ADD COLUMN attachments TEXT;";
