@@ -1,4 +1,4 @@
-/** Settings → Providers → Runtime: readiness steps, role capabilities, runtime facts and the repair state (frames provider-deepseek, provider-deepseek-repair, provider-antigravity, provider-unknown, provider-narrow). */
+/** Settings → Providers → Runtime: readiness steps, role capabilities and runtime facts (frames provider-deepseek, provider-antigravity, provider-unknown, provider-narrow). */
 import { CopyCommand } from "../../../../ui/controls";
 import { NativeButton } from "../../../../ui/native";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
@@ -14,8 +14,6 @@ export interface RuntimeCallbacks {
   onRefreshModels(): void;
   onSignIn(): void;
   onLocate(): void;
-  onRepair(): void;
-  onCopyDiagnostics(): void;
   onAddProvider(): void;
   onOpenStates(): void;
   onOpenShared(): void;
@@ -35,7 +33,6 @@ export interface RuntimeAreaProps extends RuntimeCallbacks {
 }
 
 function runtimeSourceText(record: ReadinessRecord): string {
-  if (record.runtime.source === "bundled") return "Orbyn package (bundled)";
   if (record.runtime.source === "external") return "External executable";
   return "Unknown";
 }
@@ -55,57 +52,6 @@ function failingLabel(record: ReadinessRecord): string | null {
   const stage = stageOf(record, first);
   if (stage?.status === "unknown") return null;
   return STEP_LABELS[first];
-}
-
-/** The bundled runtime cannot start: Repair Orbyn, never an external installer or PATH runtime. */
-function RepairView({ engine, record, models, callbacks }: {
-  engine: EngineStatus; record: ReadinessRecord; models: EngineModels | null; callbacks: RuntimeCallbacks;
-}) {
-  const failing = failingLabel(record);
-  return (
-    <>
-      <SummaryStrip>
-        <span>Last good probe <b>{record.last_good_at ? formatProbeTime(record.last_good_at) : "None recorded"}</b></span>
-        <span>Last attempt <b>{formatProbeTime(record.probed_at)}</b></span>
-        {failing ? <span>Failing at <b>{failing}</b></span> : null}
-        <span>Evidence <b>{evidenceText(record)}</b></span>
-      </SummaryStrip>
-      <h3 className="pw-h">Readiness</h3>
-      <ReadinessSteps engine={engine} record={record} models={models} />
-      <Callout
-        title="DeepSeek Harness can’t start a session"
-        tone="alert"
-        role="alert"
-        actions={<>
-          <NativeButton size="sm" variant="primary" onClick={callbacks.onRepair}>Repair Orbyn</NativeButton>
-          <NativeButton size="sm" onClick={callbacks.onCopyDiagnostics}>Copy diagnostics</NativeButton>
-          <NativeButton size="sm" onClick={callbacks.onRecheck}>Recheck</NativeButton>
-        </>}
-      >
-        <p>The bundled runtime needs repair. Your drafts, sessions and Orbyn profile are kept. Other providers stay available for Chat, Chief of Staff and Crew.</p>
-      </Callout>
-      <h3 className="pw-h">What Repair Orbyn does</h3>
-      <ul className="pw-key-list">
-        <li>Restores the signed Orbyn runtime and validates its manifest before activation.</li>
-        <li>Keeps the Orbyn-owned ACP profile, saved sessions and unsent drafts.</li>
-        <li>Never runs an external installer, searches PATH, or falls back to a global DeepSeek CLI.</li>
-        <li>Leaves external installations and user data untouched.</li>
-        <li>Uses the app update or reinstall surface; this screen never runs an installer itself.</li>
-      </ul>
-      <Callout
-        title="Repair only. No Locate executable."
-        actions={<>
-          <NativeButton size="sm" onClick={callbacks.onOpenStates}>Readiness states</NativeButton>
-          <NativeButton size="sm" onClick={callbacks.onOpenShared}>Shared readiness record</NativeButton>
-        </>}
-      >
-        <p>
-          DeepSeek Harness is bundled, so path picking is not offered. A missing or altered runtime is an Orbyn repair,
-          not an engine installation. Other providers stay available while it is repaired.
-        </p>
-      </Callout>
-    </>
-  );
 }
 
 /** The truthful limited adapter: declared rows only, no controls it does not declare, no cost or usage claims. */
@@ -183,9 +129,6 @@ function LimitedRuntime({ engine, record, matrix, callbacks }: {
 export function RuntimeArea(props: RuntimeAreaProps) {
   const localServiceHost = localServiceHostLabel(useHostOsText());
   const { engine, record, models, matrix, checking, error, offline, limited, status, ...callbacks } = props;
-  const repair = record !== null && record.runtime.source === "bundled"
-    && (record.first_failing_step === "runtime_installed" || record.first_failing_step === "runtime_reachable");
-  if (repair && record) return <RepairView engine={engine} record={record} models={models} callbacks={callbacks} />;
   if (record && limited) return <LimitedRuntime engine={engine} record={record} matrix={matrix} callbacks={callbacks} />;
 
   const ready = record !== null && !record.first_failing_step;
@@ -235,7 +178,6 @@ export function RuntimeArea(props: RuntimeAreaProps) {
             if (action === "sign_in") return <NativeButton key={action} size="sm" variant="primary" onClick={callbacks.onSignIn}>Sign in</NativeButton>;
             if (action === "locate_executable") return <NativeButton key={action} size="sm" onClick={callbacks.onLocate}>Locate executable</NativeButton>;
             if (action === "refresh_models") return <NativeButton key={action} size="sm" onClick={callbacks.onRefreshModels}>Refresh models</NativeButton>;
-            if (action === "repair") return <NativeButton key={action} size="sm" variant="primary" onClick={callbacks.onRepair}>Repair Orbyn</NativeButton>;
             return null;
           })}
         </div>
@@ -264,7 +206,7 @@ export function RuntimeArea(props: RuntimeAreaProps) {
         <Facts items={[
           ["Version", engine.version ?? record?.runtime.version ?? "Unknown"],
           ["Execution host", record ? (record.host === "local" ? localServiceHost : record.host) : localServiceHost],
-          ["Profile", engine.instance_of ? (record?.profile ?? engine.id) : record?.runtime.source === "bundled" ? "Orbyn-owned ACP profile, preserved across upgrades" : "Default profile"],
+          ["Profile", engine.instance_of ? (record?.profile ?? engine.id) : "Default profile"],
           ["Runtime source", record ? runtimeSourceText(record) : "Not read yet"],
           ["Last probe", record ? `${formatProbeTime(record.probed_at)}${relativeFrom(record.probed_at) ? ` · ${relativeFrom(record.probed_at)}` : ""} · ${evidenceText(record)}` : "Not read yet"],
           ["Last good probe", record ? (record.last_good_at ? `${formatProbeTime(record.last_good_at)}${relativeFrom(record.last_good_at) ? ` · ${relativeFrom(record.last_good_at)}` : ""}` : "None recorded (set only by a live probe with no failed stage)") : "Not read yet"],

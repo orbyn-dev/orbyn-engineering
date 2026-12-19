@@ -37,7 +37,7 @@ export const PRIORITY_PROVIDERS = [
   { id: "codex", name: "Codex", kind: "External CLI" },
   { id: "claude", name: "Claude Code", kind: "External CLI" },
   { id: "pi", name: "Pi", kind: "External CLI" },
-  { id: "deepseek", name: "DeepSeek Harness", kind: "Bundled runtime" },
+  { id: "deepseek", name: "DeepSeek Harness", kind: "External CLI" },
   { id: "antigravity", name: "Antigravity", kind: "External CLI" },
   { id: "opencode", name: "OpenCode", kind: "External server" },
 ] as const;
@@ -321,14 +321,6 @@ export function useInstanceBinding(id: string | null, endpointKey: string) {
   );
 }
 
-export const readinessActionText: Record<ReadinessAction, string> = {
-  locate_executable: "Locate executable",
-  sign_in: "Sign in",
-  refresh_models: "Refresh models",
-  recheck: "Recheck",
-  repair: "Repair Orbyn",
-};
-
 export function stageOf(record: ReadinessRecord | null, step: ReadinessStep): ReadinessStage | null {
   return record?.stages.find((stage) => stage.step === step) ?? null;
 }
@@ -399,17 +391,16 @@ export function displayedActions(record: ReadinessRecord | null, engine: EngineS
     if (source === "external") actions.add("locate_executable");
     actions.add("recheck");
   }
-  if (source === "bundled") actions.delete("locate_executable");
   // External providers can pick a path whenever a step fails; a ready provider shows Locate in the Runtime callout.
   if (source === "external" && record.first_failing_step) actions.add("locate_executable");
   if (!engine?.sign_in_command && !["claude", "codex", "antigravity"].includes(engine ? familyOf(engine) : "")) {
     actions.delete("sign_in");
   }
-  return (["repair", "sign_in", "refresh_models", "locate_executable", "recheck"] as const).filter((action) => actions.has(action));
+  return (["sign_in", "refresh_models", "locate_executable", "recheck"] as const).filter((action) => actions.has(action));
 }
 
 export const SETUP_STEPS: readonly ReadinessStep[] = ["runtime_installed", "runtime_reachable", "authenticated"];
-export type SetupAction = "sign_in" | "locate_executable" | "repair";
+export type SetupAction = "sign_in" | "locate_executable";
 
 /** A provider whose first failing readiness step is install/executable/sign-in can be finished elsewhere and recovered by Recheck. */
 export function setupFailure(record: ReadinessRecord | null, engine: EngineStatus | null, limited: boolean): { step: ReadinessStep; action: SetupAction | null } | null {
@@ -418,14 +409,14 @@ export function setupFailure(record: ReadinessRecord | null, engine: EngineStatu
   if (!step || !SETUP_STEPS.includes(step)) return null;
   const acts = displayedActions(record, engine, limited);
   if (step === "authenticated") return { step, action: acts.includes("sign_in") ? "sign_in" : null };
-  return { step, action: acts.includes("repair") ? "repair" : acts.includes("locate_executable") ? "locate_executable" : null };
+  return { step, action: acts.includes("locate_executable") ? "locate_executable" : null };
 }
 
 export interface ProviderOpenOptions {
   tab?: ProviderTab;
   signIn?: boolean;
-  /** Opens the existing Locate executable or Repair Orbyn dialog on the provider page. */
-  dialog?: "locate" | "repair";
+  /** Opens the existing Locate executable dialog on the provider page. */
+  dialog?: "locate";
 }
 
 export { useEngineCapabilities };

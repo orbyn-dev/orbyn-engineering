@@ -148,7 +148,7 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
     const preview = isPreviewProvider(engine);
     const isDeepSeek = (engine.instance_of ?? engine.id) === "deepseek";
     const installHint = !engine.installed && isDeepSeek
-      ? (engine.install_command ?? "npm i -g @deepseek-ai/dsh")
+      ? (engine.install_command ?? "npm install -g --ignore-scripts @deepseek-ai/dsh")
       : null;
     const statusNode = <Status engine={engine} labelled={entry?.labels.includes("not_found") ?? false} entry={entry} />;
     const labelsNode = <Labels entry={entry} showsCantStart={engine.installed} />;

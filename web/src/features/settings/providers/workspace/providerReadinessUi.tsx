@@ -74,7 +74,6 @@ function readyDetail(step: ReadinessStep, engine: EngineStatus, record: Readines
   const version = record.runtime.version ?? engine.version;
   switch (step) {
     case "runtime_installed":
-      if (record.runtime.source === "bundled") return `Bundled runtime${version ? ` ${version}` : ""} is present.`;
       return `${executableLabel(engine, record)}${version ? ` ${version}` : ""} found.`;
     case "runtime_reachable":
       return "The installed runtime reported no problem.";

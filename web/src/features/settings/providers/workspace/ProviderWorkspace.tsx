@@ -80,14 +80,14 @@ function ReadinessStatesPage({ headingRef, onOpenProvider, onOpenShared, onIndex
         title="Recovery actions are offered at the failing step"
         actions={<>
           <NativeButton size="sm" variant="primary" onClick={onIndex}>Open providers</NativeButton>
-          <NativeButton size="sm" onClick={() => onOpenProvider("deepseek")}>DeepSeek repair</NativeButton>
+          <NativeButton size="sm" onClick={() => onOpenProvider("deepseek")}>DeepSeek failure</NativeButton>
           <NativeButton size="sm" onClick={() => onOpenProvider("antigravity")}>Antigravity failure</NativeButton>
           <NativeButton size="sm" onClick={() => onOpenShared()}>Shared record</NativeButton>
         </>}
       >
         <p>
-          Locate executable only for external providers. DeepSeek Harness offers Repair Orbyn and no path picker. Sign in, Refresh
-          models and Recheck appear where they fix the failure. Background discovery never sends paid model traffic.
+          Locate executable is offered for external providers, including DeepSeek Harness. Sign in, Refresh models and
+          Recheck appear where they fix the failure. Background discovery never sends paid model traffic.
         </p>
       </Callout>
     </div>
@@ -287,7 +287,7 @@ export function ProviderWorkspace({
   const [epoch, setEpoch] = useState(0);
   const [tab, setTab] = useState<ProviderTab>("Runtime");
   const [signInToken, setSignInToken] = useState(0);
-  const [openDialog, setOpenDialog] = useState<"locate" | "repair" | null>(null);
+  const [openDialog, setOpenDialog] = useState<"locate" | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const opener = useRef<Opener | null>(null);

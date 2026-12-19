@@ -205,9 +205,6 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
           {setup.action === "locate_executable" ? (
             <NativeButton size="sm" variant="primary" onClick={() => onOpen(engine.id, { tab: "Runtime", dialog: "locate" })}>Locate executable</NativeButton>
           ) : null}
-          {setup.action === "repair" ? (
-            <NativeButton size="sm" variant="primary" onClick={() => onOpen(engine.id, { tab: "Runtime", dialog: "repair" })}>Repair Orbyn</NativeButton>
-          ) : null}
           <NativeButton size="sm" busy={rechecking} onClick={() => void recheck()}>Recheck</NativeButton>
         </div>
         {failureNote}

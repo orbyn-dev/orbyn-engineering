@@ -6,7 +6,7 @@ export const providerFrames = {
   "provider-setup-card": { route: "#/settings/providers", scenario: "providers-setup-recovery", steps: [{ do: "wait", ms: 900 }] },
   "provider-setup-card-rechecked": { route: "#/settings/providers", scenario: "providers-setup-recovery", steps: [{ do: "wait", ms: 900 }, click("button", "Recheck", { exact: true }), { do: "wait", ms: 1400 }] },
   "provider-deepseek": { route: "#/settings/providers", scenario: "providers", steps: [click("button", "DeepSeek Harness")] },
-  "provider-deepseek-repair": { route: "#/settings/providers", scenario: "providers-repair", steps: [click("button", "DeepSeek Harness")] },
+  "provider-deepseek-missing": { route: "#/settings/providers", scenario: "providers-deepseek-missing", steps: [click("button", "DeepSeek Harness")] },
   "provider-antigravity": { route: "#/settings/providers", scenario: "providers", steps: [click("button", "Antigravity")] },
   "provider-codex": { route: "#/settings/providers", scenario: "providers", steps: [click("button", "Codex"), click("tab", "Models")] },
   "provider-claude": { route: "#/settings/providers", scenario: "providers", steps: [click("button", "Claude Code"), click("tab", "Behavior")] },

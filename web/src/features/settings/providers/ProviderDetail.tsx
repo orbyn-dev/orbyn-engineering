@@ -76,7 +76,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
   const issue = engine.start_issue?.message ? engine.start_issue.message.slice(0, 300) : null;
   const signIn = engine.sign_in_command && (engine.auth === "logged_out" || engine.tier === "acp");
   const deepseekInstallHint = !engine.installed && deepseek
-    ? (engine.install_command ?? install.installCommand ?? "npm i -g @deepseek-ai/dsh")
+    ? (engine.install_command ?? install.installCommand ?? "npm install -g --ignore-scripts @deepseek-ai/dsh")
     : null;
   return (
     <>
