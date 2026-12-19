@@ -42,6 +42,10 @@ pub(crate) fn record_launch(mode: &str, args: &[String]) {
 
             "dsh_permission_mode": std::env::var("DSH_PERMISSION_MODE").ok(),
 
+            "dsh_telemetry_disabled": std::env::var("DSH_TELEMETRY_DISABLED").ok(),
+
+            "deepseek_api_key_set": std::env::var("DEEPSEEK_API_KEY").is_ok_and(|value| !value.is_empty()),
+
             "dsh_home": std::env::var("DSH_HOME").ok(),
 
             "dsh_agents_home": std::env::var("DSH_AGENTS_HOME").ok(),

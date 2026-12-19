@@ -562,7 +562,7 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
         .unwrap()
         .to_owned();
     // fx asks through `acp --ask`, so it reports the Supervised, Auto and Full access matrix of `permission_modes::offered`.
-    // DeepSeek is not found on PATH at all: it runs only from Orbyn's bundled runtime (engine_deepseek_modes.rs).
+    // DeepSeek discovery, launch and missing-CLI guidance are covered by engine_deepseek_modes.rs.
     let fx_modes = json!(["supervised", "auto", "full_access"]);
     let every_mode = json!(["supervised", "auto_edits", "auto", "full_access"]);
     for (id, expected_args, expected_modes) in [
