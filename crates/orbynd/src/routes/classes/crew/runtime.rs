@@ -123,6 +123,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "Crew Workspaces: person key, local only, Preview, acquire epoch-gated human browser control",
     ),
     (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover/heartbeat",
+        "Crew Workspaces: person key, local only, Preview, renew the dead-man's-switch lease of an active human browser takeover",
+    ),
+    (
         "DELETE",
         "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
         "Crew Workspaces: person key, local only, Preview, release human browser control",

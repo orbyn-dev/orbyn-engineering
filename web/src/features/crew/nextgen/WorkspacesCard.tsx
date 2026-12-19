@@ -81,7 +81,7 @@ export function WorkspacesCard({
                 </div>
                 <span className="cng-mono">{formatWorkspaceLocation(ws)}</span>
                 <span className={ws.status === "paused_for_takeover" ? "cng-tag cng-tag-amber" : "cng-tag cng-tag-muted"}>
-                  {ws.status === "paused_for_takeover" ? "Paused for takeover" : `Active · ${ws.memoryBudgetMb} MB`}
+                  {ws.status === "paused_for_takeover" ? "Paused for takeover" : "Active"}
                 </span>
               </div>
             ))}

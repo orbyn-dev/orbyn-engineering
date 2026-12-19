@@ -1,10 +1,8 @@
 //! Independent Crew Workspaces, Browser Human Takeover & Expiring Role Grants (Phase 4).
 //!
-//! Each role workspace receives:
-//! - Isolated browser profile ID (for browser-using roles)
-//! - Isolated disposable DB/temp path under `<data_dir>/crew-workspaces/<project>/<run>/<id>/`
-//! - Non-colliding ephemeral port allocation
-//! - Explicit role memory budget (`Reviewer` stays read-only with optional `worktree_path`)
+//! Each non-reviewer role workspace receives an isolated browser profile directory under
+//! `<data_dir>/crew-workspaces/<project>/<run>/<id>/browser-profile`. Reviewer workspaces stay
+//! strictly read-only with an optional `worktree_path`.
 //!
 //! Teardown cleans up disposable state, drops in-memory takeover state, and revokes active
 //! role grants on cancellation.
@@ -17,8 +15,6 @@ pub mod takeover;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
-use std::net::TcpListener;
 use std::path::{Component, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -33,46 +29,11 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, now};
 
-const MIN_MEMORY_BUDGET_MB: u32 = 128;
-const MAX_MEMORY_BUDGET_MB: u32 = 16_384;
 const MAX_ID_CHARS: usize = 128;
 const MAX_PATH_CHARS: usize = 512;
 
-fn default_memory_budget_mb(role: WorkspaceRole) -> u32 {
-    match role {
-        WorkspaceRole::Frontend | WorkspaceRole::Backend | WorkspaceRole::Qa => 2048,
-        WorkspaceRole::Designer => 1536,
-        WorkspaceRole::Delivery => 1024,
-        WorkspaceRole::Reviewer => 512,
-    }
-}
-
 fn role_needs_browser_profile(role: WorkspaceRole) -> bool {
-    matches!(
-        role,
-        WorkspaceRole::Frontend
-            | WorkspaceRole::Designer
-            | WorkspaceRole::Qa
-            | WorkspaceRole::Delivery
-    )
-}
-
-fn allocate_ephemeral_port(used: &HashSet<u16>) -> Result<u16> {
-    for _ in 0..32 {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .map_err(|e| CoreError::Internal(format!("ephemeral port bind failed: {e}")))?;
-        let port = listener
-            .local_addr()
-            .map_err(|e| CoreError::Internal(format!("ephemeral port local_addr failed: {e}")))?
-            .port();
-        drop(listener);
-        if port > 0 && !used.contains(&port) {
-            return Ok(port);
-        }
-    }
-    Err(CoreError::Internal(
-        "could not allocate a unique ephemeral port.".into(),
-    ))
+    !matches!(role, WorkspaceRole::Reviewer)
 }
 
 fn now_ms() -> u64 {
@@ -80,6 +41,20 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+fn remove_workspace_dir(dir: &std::path::Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    while let Err(error) = std::fs::remove_dir_all(dir) {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            return;
+        }
+        if std::time::Instant::now() >= deadline {
+            tracing::warn!(%error, path = %dir.display(), "could not remove torn-down Crew workspace directory");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 fn validate_path_segment(value: &str, field: &str) -> Result<String> {
@@ -148,6 +123,18 @@ impl Core {
         Ok(dir)
     }
 
+    /// The isolated browser profile directory owned by one role workspace.
+    pub(super) fn workspace_browser_profile_dir(
+        &self,
+        project_id: &str,
+        run_id: &str,
+        workspace_id: &str,
+    ) -> Result<PathBuf> {
+        Ok(self
+            .workspace_dir(project_id, run_id, workspace_id)?
+            .join("browser-profile"))
+    }
+
     /// Provisions an isolated role workspace for `(project_id, run_id, role)`.
     pub fn provision_role_workspace(
         &self,
@@ -171,38 +158,17 @@ impl Core {
             }
             None => None,
         };
-        let memory_budget_mb = match req.memory_budget_mb {
-            Some(mb) => {
-                if !(MIN_MEMORY_BUDGET_MB..=MAX_MEMORY_BUDGET_MB).contains(&mb) {
-                    return Err(CoreError::Invalid(format!(
-                        "memoryBudgetMb must be between {MIN_MEMORY_BUDGET_MB} and {MAX_MEMORY_BUDGET_MB}."
-                    )));
-                }
-                mb
-            }
-            None => default_memory_budget_mb(req.role),
-        };
 
         let workspace_id = new_id();
-        let (ws_dir_to_create, browser_profile_id, isolated_db_path, ephemeral_port) =
-            if req.role == WorkspaceRole::Reviewer {
-                // Reviewer stays strictly read-only with optional worktree_path.
-                (None, None, None, None)
-            } else {
-                let used_ports = self.store.active_ephemeral_ports()?;
-                let port = allocate_ephemeral_port(&used_ports)?;
-                let ws_dir = self.workspace_dir(project_id, &run_id, &workspace_id)?;
-                let db_path = ws_dir
-                    .join("isolated.sqlite3")
-                    .to_string_lossy()
-                    .into_owned();
-                let profile_id = if role_needs_browser_profile(req.role) {
-                    Some(format!("crew-bp-{}-{}", req.role.as_str(), workspace_id))
-                } else {
-                    None
-                };
-                (Some(ws_dir), profile_id, Some(db_path), Some(port))
-            };
+        let (ws_dir_to_create, browser_profile_id) = if req.role == WorkspaceRole::Reviewer {
+            // Reviewer stays strictly read-only with optional worktree_path.
+            (None, None)
+        } else {
+            let ws_dir = self.workspace_dir(project_id, &run_id, &workspace_id)?;
+            let profile_id = role_needs_browser_profile(req.role)
+                .then(|| format!("crew-bp-{}-{}", req.role.as_str(), workspace_id));
+            (Some(ws_dir), profile_id)
+        };
 
         let workspace = CrewRoleWorkspace {
             id: workspace_id,
@@ -211,9 +177,6 @@ impl Core {
             role: req.role,
             worktree_path,
             browser_profile_id,
-            isolated_db_path,
-            ephemeral_port,
-            memory_budget_mb,
             status: RoleWorkspaceStatus::Active,
             created_at: now(),
             torn_down_at: None,
@@ -274,7 +237,7 @@ impl Core {
         if let Ok(ws_dir) = self.workspace_dir(project_id, &existing.run_id, &existing.id)
             && ws_dir.exists()
         {
-            let _ = std::fs::remove_dir_all(&ws_dir);
+            remove_workspace_dir(&ws_dir);
         }
 
         if revoke_grants {
@@ -296,6 +259,8 @@ impl Core {
         let mut workspaces = self.store.list_role_workspaces(project_id)?;
         let grants = self.store.list_role_grants(project_id)?;
         let ts_ms = now_ms();
+        // Dead-man's switch sweep: release silent viewer leases before reporting state.
+        let _released = self.crew.takeovers.sweep_silent(ts_ms);
         let mut takeovers = Vec::new();
         for ws in &mut workspaces {
             if ws.status == RoleWorkspaceStatus::TornDown {
@@ -347,6 +312,44 @@ impl Core {
                 .takeovers
                 .take_control(&workspace_id, &viewer_id, now_ms());
         Ok(TakeControlResponse { status, lease_id })
+    }
+
+    /// Renews the dead-man's switch for an active human browser takeover lease.
+    pub fn crew_heartbeat_workspace_control(
+        &self,
+        project_id: &str,
+        workspace_id: &str,
+        lease_id: &str,
+    ) -> Result<BrowserTakeoverStatus> {
+        self.workspaces_access(project_id)?;
+        let workspace_id = validate_path_segment(workspace_id, "workspaceId")?;
+        let lease_id = validate_short_id(lease_id, "leaseId")?;
+        let existing = self.store.get_role_workspace(project_id, &workspace_id)?;
+        if existing.status == RoleWorkspaceStatus::TornDown {
+            return Err(CoreError::WorkspaceRefused("workspace_torn_down".into()));
+        }
+        match self
+            .crew
+            .takeovers
+            .heartbeat(&workspace_id, &lease_id, now_ms())
+        {
+            Ok(status) => Ok(status),
+            Err(error) => {
+                if let CoreError::WorkspaceRefused(code) = &error
+                    && code.as_str() == "takeover_lease_expired"
+                    && existing.status == RoleWorkspaceStatus::PausedForTakeover
+                {
+                    let _ = self.store.update_role_workspace_status(
+                        project_id,
+                        &workspace_id,
+                        RoleWorkspaceStatus::Active,
+                        None,
+                        "system",
+                    );
+                }
+                Err(error)
+            }
+        }
     }
 
     /// Releases human browser control of a role workspace.

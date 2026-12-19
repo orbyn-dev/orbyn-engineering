@@ -1,5 +1,6 @@
 //! Bind a channel turn to the host's delegation record, never to MCP arguments.
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use orbyn_contracts::{CrewBotRole, RoleGrantScope};
@@ -13,6 +14,7 @@ pub(super) struct BoundWorkspace {
     role: WorkspaceRole,
     tabs: HashMap<String, u64>,
     mapped: bool,
+    browser_profile_dir: Option<PathBuf>,
 }
 
 pub(crate) struct WorkspaceGuard {
@@ -30,15 +32,16 @@ impl Drop for WorkspaceGuard {
             .runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&self.run);
-        if let Some(bound) = bound {
-            for tab in bound.tabs.into_keys() {
-                let _ = self.core.previews.close(&bound.thread, &tab);
-            }
+            .get(&self.run)
+            .map(|bound| (bound.project.clone(), bound.id.clone(), bound.mapped));
+        if let Some((project, id, mapped)) = bound {
+            // Close tabs and drop the run binding first: trust/preview gates may make
+            // teardown refuse before it can detach, and tabs must not survive that failure.
+            self.core.detach_workspace_browser(&self.run, &id);
             let _ = self.core.teardown_role_workspace_as(
-                &bound.project,
-                &bound.id,
-                bound.mapped && !self.completed,
+                &project,
+                &id,
+                mapped && !self.completed,
                 "system",
             );
         }
@@ -79,7 +82,9 @@ impl Core {
         };
         if let Some(bound) = bound {
             for tab in bound.tabs.into_keys() {
-                let _ = self.previews.close(&bound.thread, &tab);
+                if let Err(error) = self.previews.close(&bound.thread, &tab) {
+                    tracing::warn!(%error, tab = %tab, "could not close a Crew workspace preview tab");
+                }
             }
         }
     }
@@ -126,9 +131,13 @@ impl Core {
                 run_id: run.to_owned(),
                 role,
                 worktree_path,
-                memory_budget_mb: None,
             },
         )?;
+        let browser_profile_dir = workspace
+            .browser_profile_id
+            .as_ref()
+            .map(|_| self.workspace_browser_profile_dir(project, &workspace.run_id, &workspace.id))
+            .transpose()?;
         self.crew
             .takeovers
             .runs
@@ -143,6 +152,7 @@ impl Core {
                     role,
                     tabs: HashMap::new(),
                     mapped,
+                    browser_profile_dir,
                 },
             );
         Ok(Some(WorkspaceGuard {
@@ -181,9 +191,10 @@ impl Core {
                     ws.mapped && ws.project == project && ws.thread == thread,
                     ws.id.clone(),
                     ws.role,
+                    ws.browser_profile_dir.clone(),
                 )
             });
-        let Some((matches, id, role)) = bound else {
+        let Some((matches, id, role, browser_profile_dir)) = bound else {
             if self.is_channel_bot_thread(thread) {
                 return Err(denied("No live Crew workspace for this turn."));
             }
@@ -226,12 +237,15 @@ impl Core {
             run: run.to_owned(),
             role,
             scope,
+            browser_profile_dir,
+            tool: tool.to_owned(),
         };
         permit.recheck(self)?;
         Ok(Some(permit))
     }
 }
 
+#[allow(dead_code)]
 pub(crate) struct WorkspacePermit {
     app: &'static str,
     id: String,
@@ -240,9 +254,20 @@ pub(crate) struct WorkspacePermit {
     role: WorkspaceRole,
     scope: RoleGrantScope,
     epoch: u64,
+    browser_profile_dir: Option<PathBuf>,
+    tool: String,
 }
 
+#[allow(dead_code)]
 impl WorkspacePermit {
+    pub(crate) fn workspace_id(&self) -> &str {
+        &self.id
+    }
+
+    pub(crate) fn browser_profile_dir(&self) -> Option<PathBuf> {
+        self.browser_profile_dir.clone()
+    }
+
     pub(crate) fn recheck(&self, core: &Core) -> Result<()> {
         if !core.check_role_app_access(&self.project, self.role, self.app, self.scope, None)? {
             return Err(denied("Missing or expired Crew app grant."));
@@ -267,7 +292,25 @@ impl WorkspacePermit {
         {
             return Err(denied("Stale Crew browser command."));
         }
-        coordinator.can_eval_or_screenshot(&self.id).map_err(denied)
+        // Navigation and closing a tab stay available so a credential page can be left;
+        // every other browser operation is blocked while SecretGuard reports credentials in DOM.
+        if !matches!(
+            self.tool.as_str(),
+            "orbyn_preview_navigate" | "orbyn_preview_close"
+        ) {
+            coordinator
+                .can_eval_or_screenshot(&self.id)
+                .map_err(denied)?;
+        }
+        Ok(())
+    }
+
+    /// SecretGuard: blocks JS eval and screenshot operations while credentials are in the DOM.
+    pub(crate) fn check_secret_guard(&self, core: &Core) -> Result<()> {
+        core.crew
+            .takeovers
+            .can_eval_or_screenshot(&self.id)
+            .map_err(denied)
     }
 
     pub(crate) fn owns(&self, core: &Core, tab: &str) -> bool {

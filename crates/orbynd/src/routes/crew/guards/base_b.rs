@@ -304,6 +304,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "core crew_take_workspace_control: Preview, person transport, trusted project, epoch-gated in-memory browser human takeover, audited before status change; local only",
     ),
     (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover/heartbeat",
+        "core crew_heartbeat_workspace_control: Preview, person transport, trusted project, renews the epoch-gated browser human takeover dead-man's switch; local only",
+    ),
+    (
         "DELETE",
         "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
         "core crew_release_workspace_control: Preview, person transport, trusted project, releases epoch-gated browser human takeover, audited before status change; local only",

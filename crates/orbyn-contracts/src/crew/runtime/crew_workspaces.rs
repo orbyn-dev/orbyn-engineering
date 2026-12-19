@@ -135,13 +135,6 @@ pub struct CrewRoleWorkspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub browser_profile_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub isolated_db_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub ephemeral_port: Option<u16>,
-    pub memory_budget_mb: u32,
     pub status: RoleWorkspaceStatus,
     pub created_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,9 +151,6 @@ pub struct ProvisionRoleWorkspaceRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub worktree_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub memory_budget_mb: Option<u32>,
 }
 }
 
