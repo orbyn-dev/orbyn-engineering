@@ -25,7 +25,6 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::crew::briefing::kernel::register_kernel(builder)?;
         crate::conversation::plan_kernel::register_kernel(builder)?;
         crate::crew::maintenance::kernel::register_kernel(builder)?;
-        crate::crew::always_on::kernel::register_kernel(builder)?;
         crate::crew::roster_kernel::register_kernel(builder)?;
         crate::governance::computer::kernel::register_kernel(builder)?;
         crate::source_control::scm::watch_kernel::register_kernel(builder)?;
