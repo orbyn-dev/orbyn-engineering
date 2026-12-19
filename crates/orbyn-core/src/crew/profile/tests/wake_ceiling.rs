@@ -119,9 +119,9 @@ fn legacy_profile_reads_old_effective_cap_without_rewriting_and_first_save_pins_
     store.save_project_crew_profile(&legacy, "test").unwrap();
     assert!(!stored_json(&store, &project_id).contains("chief_wake_ceiling"));
 
-    // Reading returns the old effective cap without rewriting stored JSON.
+    // Reading preserves raw None while resolving the old effective cap without rewriting stored JSON.
     let read = crew_store.profile(&project_id).unwrap();
-    assert_eq!(read.chief_wake_ceiling, Some(40));
+    assert_eq!(read.chief_wake_ceiling, None);
     assert_eq!(read.turn_budget, 40);
     assert_eq!(read.effective_chief_wake_ceiling(), 40);
     assert!(!stored_json(&store, &project_id).contains("chief_wake_ceiling"));
@@ -160,7 +160,7 @@ fn legacy_zero_turn_budget_resolves_and_pins_twenty() {
     assert!(!stored_json(&store, &project_id).contains("chief_wake_ceiling"));
 
     let read = crew_store.profile(&project_id).unwrap();
-    assert_eq!(read.chief_wake_ceiling, Some(DEFAULT_CHIEF_WAKE_CEILING));
+    assert_eq!(read.chief_wake_ceiling, None);
     assert_eq!(read.effective_chief_wake_ceiling(), 20);
 
     legacy.state = ProjectCrewProfileState::Ready;
