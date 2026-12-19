@@ -94,7 +94,7 @@ export function WorkerRunDetail({
       <p className="cng-session-step"><b>Current step:</b> {currentStepOf(row.plan)}</p>
       <p className="cng-session-readings">
         Last activity {lastActivity} · Context {context} · Cumulative usage {cumulative}
-        <small>Worker-session readings; never parent or attempt totals.</small>
+        <small>Worker-session readings; never parent or attempt totals. This is never the cost of one attempt.</small>
       </p>
       {continueAllowed ? (
         <>
