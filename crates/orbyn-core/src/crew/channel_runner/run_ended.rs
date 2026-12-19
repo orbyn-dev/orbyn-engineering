@@ -98,8 +98,7 @@ impl Core {
             .goal_proofs
             .remove(&active.task_id);
         let goal_step = proof.is_some();
-        if !active.turn_budget_hit
-            && run_state == RunState::Completed
+        if run_state == RunState::Completed
             && let Some(proof) = proof
             && let Err(err) = self
                 .finish_goal_attempt(
@@ -122,8 +121,8 @@ impl Core {
                 (
                     "Stopped · turn budget".to_owned(),
                     Some(format!(
-                        "Turn budget ({}) reached. Reply \"continue\" to grant another turn window and resume.",
-                        active.turn_budget
+                        "Turn budget ({}) reached. Open {}'s conversation and choose Continue to grant another turn window and resume.",
+                        active.turn_budget, active.bot_name
                     )),
                 )
             } else if let Some(pause) = &stall_pause {

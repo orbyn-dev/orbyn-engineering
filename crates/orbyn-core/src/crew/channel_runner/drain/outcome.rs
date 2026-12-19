@@ -123,8 +123,8 @@ impl Core {
             );
         }
         let budget_msg = format!(
-            "Turn budget ({turn_budget}) reached for task '{}'. Reply \"continue\" to grant another turn window and resume.",
-            item.task_id
+            "Turn budget ({turn_budget}) reached for task '{}'. Open {}'s conversation and choose Continue to grant another turn window and resume.",
+            item.task_id, bot_cfg.name
         );
         let _ = self.crew.channels.pause_bot_task(
             thread_id,
