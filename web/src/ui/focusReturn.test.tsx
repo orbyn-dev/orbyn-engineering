@@ -277,6 +277,16 @@ it("closes a read-only popover on Tab and moves on", () => {
   expect(screen.getByRole("button", { name: "after" })).toHaveFocus();
 });
 
+it("dismisses a popover on a window resize and returns focus to its trigger", () => {
+  render(<Fields />);
+  const trigger = screen.getByRole("button", { name: "trigger" });
+  fireEvent.click(trigger);
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  fireEvent(window, new Event("resize"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(trigger).toHaveFocus();
+});
+
 it("cancels a pending afterOutsideClick timer so it cannot steal focus after unmount", () => {
   render(
     <main>
