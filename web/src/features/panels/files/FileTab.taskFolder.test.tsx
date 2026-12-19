@@ -12,6 +12,7 @@ import { SidebarNav } from "../../workspace/sidebar/SidebarChrome";
 import { api } from "../../../api/client";
 import { installMockFetch, setViewportWidth } from "../../../test-support";
 import { App } from "../../../app/App";
+import { WithFilePanel } from "../FilePanel";
 import { PanelHost } from "../PanelHost";
 import { FileTab } from "./FileTab";
 import { Viewer } from "./FileViewer";
@@ -135,6 +136,29 @@ it("dedupes a read-only preview and exposes Open in Code inside an active thread
   expect(openLocation).toHaveBeenCalledWith(expect.objectContaining({
     project_id: "p", worktreeId: "w-other", path: "src/a.ts", switch_to_ide: true,
   }));
+});
+
+it("gives the docked file aside its requested width token and movement marker", () => {
+  serve("p");
+  setViewportWidth(1160);
+  const tab = fileTabId({ kind: "thread", path: "notes.ts" });
+  useUi.setState({
+    ideIntegrated: false,
+    workspaceLayout: "console",
+    panelOpen: true,
+    panelTabOrder: [tab],
+    panelTab: tab,
+    panelWidth: 520,
+  });
+  const { container } = render(
+    <WithFilePanel>
+      <div>Page content</div>
+    </WithFilePanel>,
+  );
+  const aside = container.querySelector<HTMLElement>("aside.context")!;
+  expect(aside).toHaveAttribute("data-moves", "true");
+  expect(aside.style.width).toBe("520px");
+  expect(aside.style.getPropertyValue("--panel-request")).toBe("520px");
 });
 
 it("shows a Read-only banner for a permission read-only file", async () => {
