@@ -450,3 +450,44 @@ async fn core_stop_background_task_routes_through_claude_cli_or_returns_not_foun
         );
     }
 }
+
+#[tokio::test]
+async fn the_status_stream_wakes_for_a_run_error_and_the_sdk_flags_without_changing_state() {
+    use futures_util::StreamExt;
+    let dir = crate::testing::TempDir::new();
+    let mut config = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.engine_host = Some(HostConfig {
+        program: dir.path().join("missing-engine-host"),
+        cursor: true,
+        acp: false,
+        pi: false,
+        timings: Timings::default(),
+    });
+    let core = crate::Core::open(config).unwrap();
+    let pool = core.engines.cursor_host_pool().unwrap();
+    let mut stream = Box::pin(core.engines.host_status_stream());
+    let wait = Duration::from_secs(5);
+    macro_rules! next_cursor {
+        () => {{
+            let list = tokio::time::timeout(wait, stream.next())
+                .await
+                .unwrap()
+                .unwrap();
+            list.into_iter()
+                .find(|entry| entry.family == "cursor")
+                .unwrap()
+        }};
+    }
+    assert_eq!(next_cursor!().last_error_kind, None);
+    pool.note_run(Some(ErrorKind::SessionLost));
+    let failed = next_cursor!();
+    assert_eq!(failed.state, EngineHostState::NotStarted);
+    assert_eq!(
+        failed.last_error_kind,
+        Some(EngineHostRunError::SessionLost)
+    );
+    pool.note_sdk_missing();
+    assert!(next_cursor!().sdk_missing);
+    pool.note_sdk_present();
+    assert!(!next_cursor!().sdk_missing);
+}

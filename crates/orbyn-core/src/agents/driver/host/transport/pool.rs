@@ -251,19 +251,19 @@ impl Pool {
     /// A Rust driver now wraps this pool, so a run has a fallback that is not the host.
     pub fn mark_wrapped(&self) {
         self.wraps_driver.store(true, Ordering::Relaxed);
-        self.state.send_replace(self.state()); // wake the status stream
+        self.state.send_modify(|_| {}); // wake the status stream
     }
 
     /// The host answered that this build carries no SDK for the family.
     pub fn note_sdk_missing(&self) {
         self.sdk_missing.store(true, Ordering::Relaxed);
-        self.state.send_replace(self.state()); // wake the status stream
+        self.state.send_modify(|_| {}); // wake the status stream
     }
 
     /// A run got past the host's SDK load, so this build does carry the SDK.
     pub fn note_sdk_present(&self) {
         self.sdk_missing.store(false, Ordering::Relaxed);
-        self.state.send_replace(self.state()); // wake the status stream
+        self.state.send_modify(|_| {}); // wake the status stream
     }
 
     pub(in crate::agents::driver::host) fn is_sdk_missing(&self) -> bool {
@@ -277,7 +277,7 @@ impl Pool {
             .last_error
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = error;
-        self.state.send_replace(self.state()); // wake the status stream
+        self.state.send_modify(|_| {}); // wake the status stream
     }
 
     /// Records the session a run opened, so a catalog read can name it.
