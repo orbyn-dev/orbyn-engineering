@@ -1,6 +1,5 @@
 pub(in crate::crew) mod filters;
 pub(in crate::crew) mod gather;
-pub(crate) mod kernel;
 pub(in crate::crew) mod router;
 pub(in crate::crew) use orbyn_crew::routing::score;
 pub(in crate::crew) mod tier_settings;

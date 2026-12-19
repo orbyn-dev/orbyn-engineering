@@ -68,7 +68,7 @@
     "crates/orbyn-core/src/crew/flow/mod.rs": 719,
     "crates/orbyn-core/src/crew/futures/runtime.rs": 606,
     "crates/orbyn-core/src/crew/review/lanes.rs": 790,
-    "crates/orbyn-core/src/crew/session_view/notices.rs": 683,
+    "crates/orbyn-core/src/crew/session_view/notices.rs": 681,
     "crates/orbyn-core/src/crew/tests/areas/breaker.rs": 758,
     "crates/orbyn-core/src/crew/tests/areas/enforce.rs": 903,
     "crates/orbyn-core/src/crew/tests/areas/promotions.rs": 631,

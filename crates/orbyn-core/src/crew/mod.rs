@@ -33,8 +33,6 @@ mod ops;
 pub(crate) mod policy_read;
 
 pub(crate) use ops::channel_api::settle_after_restart;
-pub(crate) use routing::kernel as routing_kernel;
-pub(crate) use session_view::supervision_kernel;
 pub mod oracle;
 pub mod profile;
 pub mod reality;
