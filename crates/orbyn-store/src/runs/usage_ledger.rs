@@ -216,6 +216,7 @@ impl Store {
             ));
         }
         let created_at = now();
+        let cutoff = super::usage_retention::retention_cutoff(&created_at)?;
         let inserted = self.commit(|tx, _| {
             let changed = tx.execute(
                 "INSERT OR IGNORE INTO usage_requests (
@@ -271,6 +272,7 @@ impl Store {
             )?;
             if changed == 1 {
                 link_request_parents(tx, request)?;
+                super::usage_retention::prune_expired_on_record(tx, &cutoff)?;
             }
             Ok(changed == 1)
         })?;

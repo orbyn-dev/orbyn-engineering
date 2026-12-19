@@ -10,6 +10,9 @@ use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 
 use super::connect;
 use crate::error::{CoreError, Result};
+use crate::runs::usage_retention::{
+    MAX_USAGE_REQUEST_ROWS, prune_usage_requests_startup, retention_cutoff,
+};
 use crate::util::{now, unix_now};
 
 enum IntegrityProblem {
@@ -152,6 +155,8 @@ pub(crate) fn recover_after_restart(conn: &mut Connection) -> Result<()> {
          WHERE json_extract(record, '$.state') = 'running'",
         [&stamp],
     )?;
+    let cutoff = retention_cutoff(&stamp)?;
+    prune_usage_requests_startup(&tx, &cutoff, MAX_USAGE_REQUEST_ROWS)?;
     tx.commit()?;
     Ok(())
 }
