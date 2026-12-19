@@ -377,7 +377,7 @@ impl Core {
         let Some(descriptor) = TOOL_INFO_READS.run(key, read).await? else {
             return Err(CoreError::NotFound("tool".into()));
         };
-        self.project_app_tool_info(&descriptor, tool)
+        advertised_tool_info(&descriptor, tool)
     }
 
     /// Keeps the page's latest note for the thread's next turn, replacing any earlier

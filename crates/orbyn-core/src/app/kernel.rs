@@ -29,7 +29,6 @@ pub(super) fn build(kernel_reads: &[String]) -> Registry {
         crate::source_control::scm::step_watch_kernel::register_kernel(builder)?;
         crate::plugins::voice::kernel::register_kernel(builder)?;
         crate::conversation::automations::kernel::register_kernel(builder)?;
-        crate::tools::mcp::kernel::register_kernel(builder)?;
         crate::browser::preview::kernel::register_kernel(builder)?;
         crate::issues::kernel::register_kernel(builder)?;
         crate::crew::flow::kernel::register_kernel(builder)?;
@@ -46,7 +45,6 @@ pub(super) fn build_integrations(kernel_integrations: &[String]) -> IntegrationR
         crate::crew::supervision_kernel::INTEGRATION,
         crate::crew::routing_kernel::INTEGRATION,
         crate::plugins::voice::kernel::INTEGRATION,
-        crate::tools::mcp::kernel::APP_TOOL_INFO_INTEGRATION,
         crate::browser::preview::kernel::INTEGRATION,
         crate::governance::computer::kernel::POLICY_EVAL_INTEGRATION,
         crate::issues::kernel::INTEGRATION,
