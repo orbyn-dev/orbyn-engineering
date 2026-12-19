@@ -255,7 +255,7 @@ describe("ComparisonCard", () => {
     await user.click(within(card).getByRole("button", { name: "Accept both" }));
     expect(api.decideComparison).toHaveBeenLastCalledWith("c1", { digest: "d".repeat(64), choice: "acceptBoth" });
     expect((await within(card).findAllByText("Both valid")).length).toBeGreaterThan(0);
-    expect(within(card).getAllByText(/Both fixes stay valid/).length).toBeGreaterThan(0);
+    expect(within(card).getAllByText(/Both fixes are accepted on this comparison; no project rule was saved/).length).toBeGreaterThan(0);
     expect(within(card).queryByRole("button", { name: /Choose fix 2/ })).toBeNull();
   });
 
@@ -273,6 +273,54 @@ describe("ComparisonCard", () => {
     expect((await within(card).findAllByText("Dismissed")).length).toBeGreaterThan(0);
     expect(within(card).getByText(/No rule was recorded./)).toBeVisible();
     expect(within(card).queryByRole("button", { name: "Accept both" })).toBeNull();
+  });
+
+  it("replaces Play with frame steps under reduced motion", async () => {
+    const original = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: (query: string) => ({
+        matches: query.includes("prefers-reduced-motion"),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }),
+    });
+    try {
+      await open();
+      const card = screen.getByRole("article", { name: /Counterexample comparison/ });
+      const controls = within(card).getByRole("group", { name: "Replay controls" });
+      expect(within(controls).queryByRole("button", { name: /Play both/ })).toBeNull();
+      expect(within(controls).getByRole("button", { name: /Previous frame/ })).toBeVisible();
+      expect(within(controls).getByRole("button", { name: /Next frame/ })).toBeVisible();
+    } finally {
+      Object.defineProperty(window, "matchMedia", { writable: true, value: original });
+    }
+  });
+
+  it("labels a decided comparison whose revision changed as needing replay", async () => {
+    api.comparison.mockResolvedValue(
+      makeView(
+        {
+          state: "decided",
+          answer: { choice: "chooseFix2", decidedAt: "2026-12-16T01:05:00Z", ruleDecisionId: "decision-1", ruleSummary: "Saved rule." },
+        },
+        {
+          stale: true,
+          staleReason: "The checkout revision changed after this comparison.",
+          canChoose: false,
+          canAcceptBoth: false,
+          canDefer: false,
+          canDismiss: false,
+        },
+      ),
+    );
+    await open();
+    const card = screen.getByRole("article", { name: /Counterexample comparison/ });
+    expect(within(card).getByText(/The checkout revision changed after this comparison./)).toBeVisible();
+    expect(within(card).getByText(/The old replay stays readable and is labelled as needing replay./)).toBeVisible();
+    expect(within(card).getByText("Needs replay")).toBeVisible();
+    expect(within(card).getAllByText(/Rule saved/).length).toBeGreaterThan(0);
   });
 
   it("stale evidence blocks choosing while decide later and dismiss remain available", async () => {
