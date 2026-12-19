@@ -41,7 +41,7 @@ at once.
 | Check | Run | Baseline |
 | --- | --- | --- |
 | Web import direction, tiers, feature front doors, import cycles, file size (600 lines TypeScript, 1500 CSS) | `npm run check` in `web` (`scripts/arch-check.mjs`, plus the ESLint import rules) | `web/scripts/arch-baseline.json` (direction, tier and file size only; front doors, file cycles and feature cycles are always errors) |
-| Rust: no new `.rs` file over 1500 lines; `orbynd` gains no `Command::new("git")` and no new core `store` references; group-import direction for `crew`/`agents`/`conversation`/`plugins` and the thin `desktop/src-tauri` shell boundary (no product crates, SQLite or git spawns) | `python3 scripts/check_rust_arch.py` (CI "Cheap checks") | `scripts/rust-arch-baseline.json` |
+| Rust: no new `.rs` file over 1500 lines; `orbynd` gains no `Command::new("git")` and no new core `store` references; group-import direction for `crew`/`agents`/`conversation`/`plugins` and the thin `desktop/src-tauri` shell boundary (no backend product crates except `orbyn_voice`, no SQLite or git spawns) | `python3 scripts/check_rust_arch.py` (CI "Cheap checks") | `scripts/rust-arch-baseline.json` |
 | Unused exports (report only, not in `check`) | `npm run arch:report` in `web` (knip) | none |
 
 A unit that fixes violations or moves a baselined file runs `npm run arch:update`
@@ -119,7 +119,7 @@ The backend (B) and web (W) tracks can run in parallel.
 ### Status
 
 - Backend Modularization (`M0–M4`): done. Broke the 6 upward domain-group edges into
-  `orbyn-util` and `redaction`, extended `FORBIDDEN_GROUP_IMPORTS` to `crew`/`agents`/`conversation`/`plugins` and added the `desktop/src-tauri` thin-shell boundary (no product crates, SQLite or git spawns)
+  `orbyn-util` and `redaction`, extended `FORBIDDEN_GROUP_IMPORTS` to `crew`/`agents`/`conversation`/`plugins` and added the `desktop/src-tauri` thin-shell boundary (no backend product crates except `orbyn_voice`, no SQLite or git spawns)
   in `scripts/check_rust_arch.py`, split oversized backend files so 0 `.rs` files exceed
   1,500 lines (`long_files` baseline empty) and 0 backend folders exceed 15 flat files,
   extracted 5 workspace crates (`orbyn-redaction`, `orbyn-devices`, `orbyn-scm`,

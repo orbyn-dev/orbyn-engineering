@@ -21,7 +21,7 @@ Rules (the baseline may only shrink):
   * inside crates/orbyn-core/src/, FORBIDDEN_GROUP_IMPORTS blocks a group from importing
     the domain groups it must not depend on (redaction, the leaf groups, crew, agents,
     conversation and plugins); the thin desktop shell under desktop/src-tauri/src/ may
-    not import product crates or SQLite, nor spawn git;
+    not import backend product crates except orbyn_voice, or SQLite, nor spawn git;
   * a baselined item that no longer exists (file gone or under the limit, reference
     removed) fails, so re-run `--update` and the baseline shrinks. A file that shrinks
     but stays long only prints a notice.
@@ -356,7 +356,7 @@ def compare(current, baseline):
         )
     for rel, refs in current.get("desktop_boundary", {}).items():
         failures.append(
-            f"{rel} breaks the thin desktop shell boundary: {', '.join(refs)} (desktop/src-tauri talks to orbynd; it imports no product crate or SQLite and spawns no git)"
+            f"{rel} breaks the thin desktop shell boundary: {', '.join(refs)} (desktop/src-tauri talks to orbynd; it imports no backend product crate except orbyn_voice, no SQLite, and spawns no git)"
         )
     return failures, notices
 
