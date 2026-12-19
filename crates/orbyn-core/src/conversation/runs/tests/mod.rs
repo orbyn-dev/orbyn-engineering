@@ -17,6 +17,7 @@ mod usage_ledger;
 mod channel_bot;
 mod isolation_and_masking;
 mod lifecycle;
+mod native_skill_read;
 mod recovery_and_models;
 mod scope_hints;
 mod silence;
@@ -313,6 +314,64 @@ async fn fixture_family(id: &str, family: &str, script: Script) -> Fixture {
         None,
     )
     .await
+}
+
+struct BoundFixture {
+    core: Arc<Core>,
+    thread: String,
+    _dir: TempDir,
+}
+
+/// Like fixture_steering_for, but keeps an Arc<Core> so the run manager can bind the
+/// Crew group (needed by event-side Crew telemetry such as native skill reads).
+async fn fixture_bound(script: Script, capabilities: EngineCapabilities) -> BoundFixture {
+    let dir = TempDir::new();
+    let root = crate::testing::library(&dir.path().join("library"));
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.update_timeout = Duration::from_secs(30);
+    let core = Arc::new(Core::open(config).unwrap());
+    core.engines.register(Arc::new(ScriptDriver {
+        id: "script".into(),
+        family: "script".into(),
+        script,
+        capabilities,
+        warms: false,
+        update_script: "echo updated".into(),
+        probes: Default::default(),
+        start_failure: None,
+        steer_log: None,
+    }));
+    core.workspace
+        .setup(orbyn_contracts::WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    core.runs.ensure_crew_bound(&core);
+    let project = core.new_project("project", false, None).await.unwrap();
+    core.store.trust_project(&project.id, "t").unwrap();
+    let thread = core
+        .create_thread(CreateThread {
+            project_id: Some(project.id),
+            engine: "script".into(),
+            model: None,
+            title: None,
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: std::collections::BTreeMap::new(),
+            branch_name_seed: None,
+        })
+        .await
+        .unwrap();
+    BoundFixture {
+        _dir: dir,
+        core,
+        thread: thread.id,
+    }
 }
 
 fn set_supervised(f: &Fixture) {

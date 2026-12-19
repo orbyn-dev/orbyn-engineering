@@ -22,7 +22,7 @@ mod skill_ledger;
 
 mod evidence;
 mod format;
-mod telemetry;
+pub(crate) mod telemetry;
 mod verify_link;
 
 pub use self::{format::format_decision_context, verify_link::skill_verification_checks};

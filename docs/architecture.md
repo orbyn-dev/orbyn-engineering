@@ -5241,9 +5241,12 @@ unrelated checks, skips and execution errors leave the lifecycle unchanged.
 Trusted answer-key authors can obtain reviewed skill check IDs and descriptions
 from `crew::decisions::skill_verification_checks`. The worker sees guidance only.
 Successful MCP `skill_load` calls
-record a `verified_mcp` entry. The native observation API accepts confirmed `SKILL.md` reads under `.claude/skills/`,
-`.agents/skills/` or `skills-local/` record `verified_fs` (`Core::note_native_skill_read`)
-with the `SKILL.md` SHA-256 in `crew_run_skill_ledger`. A native engine without a
+record a `verified_mcp` entry. Successful file-read tool events (such as Claude's
+`Read`) on native skill-root engines naming a `SKILL.md` under `.claude/skills/`,
+`.agents/skills/` or `skills-local/` record `verified_fs` through
+`Core::note_native_skill_read` with the `SKILL.md` SHA-256 in
+`crew_run_skill_ledger`; failed or denied tool results, file contents and permission prompts never record a
+read. A native engine without a
 trusted read receipt stays unknown. File presence and permission prompts are insufficient.
 Checks keyed as `skill-<name>-<one-based obligation index>` on the reporting worker
 must cover all recorded obligations of a single skill revision before gates transition

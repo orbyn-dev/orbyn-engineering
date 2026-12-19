@@ -17,6 +17,40 @@ use crate::tools::local_skills::{AREA_DIR, MAX_SKILL_BYTES};
 use crate::util::{canonicalize, new_id, now, sha256_hex};
 
 impl Core {
+    /// Records a native `SKILL.md` read observed in a file-read tool event whose arguments
+    /// name the path. Only read-like tools are accepted; the path must pass the same
+    /// containment and regular-file checks as [`Self::note_native_skill_read`].
+    pub(crate) fn note_native_skill_read_tool(
+        &self,
+        run_id: &str,
+        project_id: &str,
+        checkout: &Path,
+        tool_name: &str,
+        args: &str,
+    ) -> Result<bool> {
+        if !is_native_file_read_tool(tool_name) {
+            return Ok(false);
+        }
+        let Some(raw) = native_file_read_path(args) else {
+            return Ok(false);
+        };
+        let candidates = if raw.is_absolute() {
+            vec![raw]
+        } else {
+            let mut candidates = vec![checkout.join(&raw)];
+            if let Ok(root) = self.workspace.root() {
+                candidates.push(root.join(&raw));
+            }
+            candidates
+        };
+        for path in candidates {
+            if self.note_native_skill_read(run_id, project_id, &path)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Records a verified filesystem read (`verified_fs`) when an engine reads a native
     /// `SKILL.md` under `.claude/skills/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`,
     /// or `skills-local/<name>/SKILL.md`. Enforces trusted-project access, rejects symlinks
@@ -202,6 +236,37 @@ impl Core {
         }
         Ok(recorded)
     }
+}
+
+/// True for engine tool names that read one file from disk.
+pub(crate) fn is_native_file_read_tool(tool_name: &str) -> bool {
+    matches!(
+        tool_name.trim().to_ascii_lowercase().as_str(),
+        "read" | "read_file" | "file_read" | "view_file"
+    )
+}
+
+/// Extracts the path an engine's file-read tool was called with from its JSON arguments.
+pub(crate) fn native_file_read_path(args: &str) -> Option<PathBuf> {
+    fn path_from_value(value: &serde_json::Value) -> Option<&str> {
+        let object = value.as_object()?;
+        for key in ["file_path", "filePath", "path", "target_file"] {
+            if let Some(path) = object.get(key).and_then(serde_json::Value::as_str)
+                && !path.trim().is_empty()
+            {
+                return Some(path.trim());
+            }
+        }
+        for key in ["input", "arguments"] {
+            if let Some(path) = object.get(key).and_then(path_from_value) {
+                return Some(path);
+            }
+        }
+        None
+    }
+
+    let value: serde_json::Value = serde_json::from_str(args).ok()?;
+    path_from_value(&value).map(PathBuf::from)
 }
 
 /// Extracts `<name>` if `path` points to `.claude/skills/<name>/SKILL.md`,
