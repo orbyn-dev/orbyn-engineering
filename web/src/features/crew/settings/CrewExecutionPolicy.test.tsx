@@ -392,4 +392,48 @@ describe("Settings › Crew execution policy (Pass 641)", () => {
     expect(screen.queryByRole("button", { name: "Reset to global defaults" })).toBeNull();
     expect(screen.getByText("Using global defaults for Atlas")).toBeVisible();
   });
+
+  it("Reset on a Finite project requires CrewContinuousConfirm and keeps the project when cancelled", async () => {
+    const user = userEvent.setup();
+    seedProject();
+    await openProject(user);
+    const serverDefault = toWireProjectProfile(buildDefaultProjectProfile("p-app", GLOBAL, "unconfigured"), GLOBAL);
+    const del = vi.spyOn(channel, "deleteProjectCrewProfile").mockResolvedValue(serverDefault);
+    await user.click(screen.getByRole("button", { name: "Reset to global defaults" }));
+    let dialog = screen.getByRole("dialog", { name: "Turn on continuous execution?" });
+    expect(del).not.toHaveBeenCalled();
+    expect(useCrewProfiles.getState().projects["p-app"]?.useGlobalDefaults).toBe(false);
+    expect(screen.getByRole("radio", { name: /^Finite/ })).toBeChecked();
+    await user.click(within(dialog).getByRole("button", { name: "Keep Finite" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Turn on continuous execution?" })).toBeNull());
+    expect(del).not.toHaveBeenCalled();
+    expect(useCrewProfiles.getState().projects["p-app"]?.useGlobalDefaults).toBe(false);
+    expect(screen.getByRole("radio", { name: /^Finite/ })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Reset to global defaults" }));
+    dialog = screen.getByRole("dialog", { name: "Turn on continuous execution?" });
+    await user.click(within(dialog).getByRole("button", { name: "Turn on Continuous" }));
+    await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+    expect(useCrewProfiles.getState().projects["p-app"]?.useGlobalDefaults).toBe(true);
+    expect(useCrewProfiles.getState().projects["p-app"]?.executionPolicy).toEqual({ version: 1, mode: "continuous" });
+  });
+
+  it("Reset on a legacy override requires confirmation and preserves legacy limits until confirmed", async () => {
+    const user = userEvent.setup();
+    seedLegacyProject(40);
+    await openProject(user);
+    expect(useCrewProfiles.getState().projects["p-app"]?.useGlobalDefaults).toBe(false);
+    expect(screen.getByText("Existing project · legacy limits")).toBeVisible();
+    const serverDefault = toWireProjectProfile(buildDefaultProjectProfile("p-app", GLOBAL, "unconfigured"), GLOBAL);
+    const del = vi.spyOn(channel, "deleteProjectCrewProfile").mockResolvedValue(serverDefault);
+    await user.click(screen.getByRole("button", { name: "Reset to global defaults" }));
+    const dialog = screen.getByRole("dialog", { name: "Turn on continuous execution?" });
+    expect(del).not.toHaveBeenCalled();
+    expect(useCrewProfiles.getState().projects["p-app"]?.executionPolicy).toBeUndefined();
+    await user.click(within(dialog).getByRole("button", { name: "Keep Finite" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Turn on continuous execution?" })).toBeNull());
+    expect(del).not.toHaveBeenCalled();
+    expect(useCrewProfiles.getState().projects["p-app"]?.useGlobalDefaults).toBe(false);
+    expect(useCrewProfiles.getState().projects["p-app"]?.executionPolicy).toBeUndefined();
+    expect(screen.getByText("Existing project · legacy limits")).toBeVisible();
+  });
 });

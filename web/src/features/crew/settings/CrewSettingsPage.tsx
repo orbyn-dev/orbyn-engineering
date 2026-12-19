@@ -85,7 +85,7 @@ export function CrewSettingsPage() {
   const projectsList = useMemo(() => (rawProjects ?? []).filter((project) => !project.library && !project.scratch), [rawProjects]);
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
-  const [confirmingContinuous, setConfirmingContinuous] = useState(false);
+  const [continuousConfirm, setContinuousConfirm] = useState<"policy" | "reset" | null>(null);
   const [loaded, setLoaded] = useState(false);
   const selectedProject = useMemo(() => projectsList.find((project) => project.id === selectedProjectId) ?? null, [projectsList, selectedProjectId]);
   const isProjectScope = selectedProject !== null;
@@ -311,14 +311,14 @@ export function CrewSettingsPage() {
             value={isProjectScope ? selectedProject.id : ""}
             onChange={(value) => {
               setSelectedProjectId(value);
-              setConfirmingContinuous(false);
+              setContinuousConfirm(null);
             }}
           />
           <StatusPill tone={scopeBadgeTone} label={scopeBadgeText} />
         </div>
         <div className="crew-scope-right">
           {isProjectScope && hasProjectOverride && !policyUnsupported ? (
-            <NativeButton variant="secondary" size="sm" onClick={() => resetProjectToDefaults(selectedProject.id)}>Reset to global defaults</NativeButton>
+            <NativeButton variant="secondary" size="sm" onClick={() => (policyMode === "finite" ? setContinuousConfirm("reset") : resetProjectToDefaults(selectedProject.id))}>Reset to global defaults</NativeButton>
           ) : (
             <span className="crew-scope-helper">{isProjectScope ? `Saved for ${selectedProject?.name ?? ""} only` : "Choose a specific project to edit a per-project override"}</span>
           )}
@@ -342,7 +342,7 @@ export function CrewSettingsPage() {
             if (!policyUnsupported && policyMode !== "finite") patchScopedProject({ executionPolicy: finiteExecutionPolicy() });
           }}
           onContinuous={() => {
-            if (!policyUnsupported && policyMode !== "continuous") setConfirmingContinuous(true);
+            if (!policyUnsupported && policyMode !== "continuous") setContinuousConfirm("policy");
           }}
           onCeilingChange={(next) => patchScopedProject({ chiefWakeCeiling: Math.max(1, Math.round(next)) })}
           onTurnLimitChange={(next) => patchScopedProject({ turnLimit: next })}
@@ -580,13 +580,14 @@ export function CrewSettingsPage() {
         </div>
       </CrewAdvancedGroup>
 
-      {confirmingContinuous && selectedProject ? (
+      {continuousConfirm && selectedProject ? (
         <CrewContinuousConfirm
           turnLimit={activeTurnLimit}
           wakeCeiling={wakeCeiling}
-          onClose={() => setConfirmingContinuous(false)}
+          onClose={() => setContinuousConfirm(null)}
           onConfirm={async () => {
-            patchScopedProject({ executionPolicy: continuousExecutionPolicy() });
+            if (continuousConfirm === "reset") resetProjectToDefaults(selectedProject.id);
+            else patchScopedProject({ executionPolicy: continuousExecutionPolicy() });
           }}
         />
       ) : null}
