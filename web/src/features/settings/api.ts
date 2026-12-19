@@ -45,6 +45,11 @@ export function listProviders(signal?: AbortSignal) {
   return request<ProviderList>("GET", "/api/providers", undefined, signal);
 }
 
+/** One account's model list with hidden models kept, so Settings can show their names. */
+export function listEngineModelsIncludingHidden(engine: string, signal?: AbortSignal) {
+  return api.models(engine, signal, false, true);
+}
+
 /** Every enabled engine with its text-generator models and the choice for this scope. */
 export function listTextGenerators(project: string | null, signal?: AbortSignal) {
   return request<TextGenerators>("GET", project === null ? "/api/text-generators" : `/api/text-generators?project=${q(project)}`, undefined, signal);

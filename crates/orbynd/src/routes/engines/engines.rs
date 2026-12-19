@@ -145,14 +145,14 @@ async fn engine_tools(
             .await?,
     ))
 }
-
 async fn engine_models(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult<impl IntoResponse> {
     let refresh = query.get("refresh").is_some_and(|value| value == "true");
-    Ok(Json(state.core.engine_models(&id, refresh).await?))
+    let include = query.get("include_hidden").is_some_and(|v| v == "true");
+    Ok(Json(state.core.all_models(&id, refresh, include).await?))
 }
 
 /// One account's saved favourite model IDs; empty means none saved. This read does not ask the
