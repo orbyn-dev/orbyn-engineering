@@ -58,6 +58,86 @@ fn paused_request(child: &str, task: &str, remaining_tasks: Vec<String>) -> Save
     }
 }
 #[test]
+fn checkpoint_fields_are_real_and_resume_enqueues_the_interrupted_bot_task() {
+    let (core, _dir, project_id, parent, child) = channel_fixture();
+    core.store
+        .append_thread_event(
+            &child,
+            &AgUiEvent::ActivitySnapshot {
+                message_id: "plan".into(),
+                activity_type: "plan".into(),
+                content: serde_json::json!([
+                    {"title": "Inspect the issue", "status": "completed"},
+                    {"title": "Write the fix", "status": "in_progress"},
+                    {"title": "Run the tests", "status": "completed"}
+                ]),
+                replace: None,
+            },
+        )
+        .unwrap();
+    let run = core
+        .store
+        .admit_run(Admission {
+            thread_id: &child,
+            prompt: "work",
+            actor: "tester",
+        })
+        .unwrap();
+    core.store.mark_starting(&run.id).unwrap();
+    core.store.mark_running(&run.id).unwrap();
+    core.store
+        .record_change(
+            &run.id,
+            "src/export.rs",
+            Snapshot::Stored(b"one".to_vec()),
+            false,
+            (100, 1_000_000),
+        )
+        .unwrap();
+    core.store
+        .record_change(
+            &run.id,
+            "src/export.rs",
+            Snapshot::Stored(b"two".to_vec()),
+            true,
+            (100, 1_000_000),
+        )
+        .unwrap();
+    core.save_interrupted_bot(
+        &project_id,
+        "builder",
+        "task-1",
+        &child,
+        &run.id,
+        Some("2099-01-01T00:00:00Z".into()),
+    )
+    .unwrap();
+    let state = core.crew_continuity_state(&project_id).unwrap();
+    let saved = &state.checkpoints[0];
+    assert_eq!(
+        saved.completed_steps,
+        vec!["Inspect the issue", "Run the tests"]
+    );
+    assert_eq!(saved.changed_files, vec!["src/export.rs"]);
+    assert!(saved.verified_evidence.is_empty());
+    let resumed = core
+        .crew_resume_worker_checkpoint(&project_id, &saved.id)
+        .unwrap();
+    assert_eq!(resumed.status, CheckpointStatus::Resumed);
+    let queued = core.store.list_crew_bot_queue_items().unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].task_id, "task-1");
+    assert_eq!(queued[0].thread_id, parent);
+    assert_eq!(queued[0].bot_id, "builder");
+    assert!(queued[0].prompt.contains("checkpoint"));
+    let again = core
+        .crew_resume_worker_checkpoint(&project_id, &saved.id)
+        .unwrap();
+    assert_eq!(again.status, CheckpointStatus::Resumed);
+    assert_eq!(core.store.list_crew_bot_queue_items().unwrap().len(), 1);
+}
+
+#[test]
 fn concurrent_resume_enqueues_once() {
     let (core, _dir, project_id, parent, child) = channel_fixture();
     let cp = core

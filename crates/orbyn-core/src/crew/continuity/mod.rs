@@ -27,6 +27,7 @@ use crate::crew::guard::find_secret;
 use crate::error::{CoreError, Result};
 use crate::util::{now, parse_time, unix_now};
 
+mod progress;
 mod restart;
 mod resume;
 mod worker;
