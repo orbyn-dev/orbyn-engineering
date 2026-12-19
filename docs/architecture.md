@@ -5231,7 +5231,8 @@ rule never dispatches work or grants permission.
 **Decision continuity and skill read-proof.** A trusted project can store
 versioned engineering decisions in SQLite (migration 122: `crew_decisions`,
 `crew_decision_versions`, `crew_decision_scopes`, `crew_decision_evidence`,
-and `crew_run_skill_ledger`), exposed under
+and `crew_run_skill_ledger`; migration 153 adds `crew_decision_task_seen`),
+exposed under
 `/api/crew/projects/{id}/decisions`. Reads are local; recording, superseding,
 attaching revision-bound evidence and hard deletion are `Person` routes that
 check project trust and write an append-only audit row (`crew.decisions.*`)
@@ -5253,8 +5254,14 @@ keys when `sem` is unavailable), deduplicates once per `(task, version)`, surfac
 both sides of any incompatible conflict without silent tie-breaking, treats
 evidence from a different revision as `unknown`, and wraps injected facts in
 `<crew-decision trust="data">` so stored prose never executes commands or
-grants permissions. Planning batches decision/version/scope/evidence reads and
-offloads `RepoStackProfile` manifest scans off async worker threads. On a clean, unchanged revision, only a unique protected answer-key
+grants permissions. Planning persists each task's delivered version IDs in
+`crew_decision_task_seen` so a match is injected once per task across turns and
+restarts, passes the checkout's HEAD commit as the candidate revision, and
+reports a matched rule without verified evidence on that revision as unknown,
+transitioning `recorded`/`applicable`/`revalidated -> challenged` with an
+audited `crew.decisions.challenge` row before mutating. Planning batches
+decision/version/scope/evidence reads and offloads `RepoStackProfile` manifest
+scans off async worker threads. On a clean, unchanged revision, only a unique protected answer-key
 test named `decision-<version ID>` can link its own pass or failure to that version
 via `Core::record_verification_decision_evidence`. Scope matches, general reviews,
 unrelated checks, skips and execution errors leave the lifecycle unchanged.

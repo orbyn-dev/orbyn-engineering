@@ -39,8 +39,16 @@ impl Core {
         prompt: &str,
         selected: &[String],
     ) -> Option<String> {
+        let revision = super::planning_context::checkout_revision_for_test(&thread.cwd);
         let stack = RepoStackProfile::detect_cached(std::path::Path::new(&thread.cwd));
-        self.crew_turn_context_inner(thread, prompt, selected, &[], Some(&stack))
+        self.crew_turn_context_inner(
+            thread,
+            prompt,
+            selected,
+            &[],
+            revision.as_deref(),
+            Some(&stack),
+        )
     }
 
     fn crew_turn_context_inner(
@@ -49,6 +57,7 @@ impl Core {
         prompt: &str,
         selected: &[String],
         impacted_symbols: &[String],
+        current_revision: Option<&str>,
         stack: Option<&RepoStackProfile>,
     ) -> Option<String> {
         let mut context = self.chief_of_staff_context(thread);
@@ -59,8 +68,9 @@ impl Core {
         }
         // The registry is populated before a new or reused child starts. Never use
         // a persisted child's previous assignment or infer a role from its title.
-        let (role, paths, task) = if has_chief_context {
-            (None, Vec::new(), prompt)
+        let (role, paths, task, task_key) = if has_chief_context {
+            let task_key = super::planning_context::chief_task_key(thread, prompt);
+            (None, Vec::new(), prompt, task_key)
         } else {
             let runs = self
                 .crew
@@ -76,7 +86,8 @@ impl Core {
             super::worker_brief::note_stale_brief(self, &mut context, run, prompt);
             let paths = run.owned_paths.iter().take(32).cloned().collect();
             let (_, task) = prompt.split_once("\n\nTask:\n")?;
-            (Some(run.role), paths, task)
+            let task_key = super::planning_context::channel_task_key(thread, run.task_id.as_str());
+            (Some(run.role), paths, task, task_key)
         };
         if self
             .store
@@ -105,17 +116,18 @@ impl Core {
                 }
             }
 
-            let mut seen_versions = HashSet::new();
+            let mut seen_versions = self.planning_seen_versions(&thread.project_id, &task_key);
             let input = DecisionResolutionInput {
                 project_id: &thread.project_id,
                 task_text: task,
                 owned_paths: &combined_paths,
                 impacted_symbols,
-                current_revision: None,
+                current_revision,
             };
             match self.resolve_decisions_for_task(&input, &mut seen_versions) {
                 Ok(resolution) => {
-                    if let Some(section) = format_decision_context(&resolution, None) {
+                    self.record_decisions(thread, &task_key, &resolution, current_revision);
+                    if let Some(section) = format_decision_context(&resolution, current_revision) {
                         let text = context.get_or_insert_with(String::new);
                         text.push('\n');
                         text.push_str(&section);

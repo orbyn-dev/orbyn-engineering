@@ -380,3 +380,151 @@ fn note_native_skill_read_rejects_untrusted_symlinks_traversal_and_out_of_root()
         .unwrap();
     assert_eq!(audit_count, 1);
 }
+#[tokio::test]
+async fn planning_persists_task_dedup_uses_head_and_challenges_stale_rules() {
+    use crate::crew::channel_runner::ActiveChannelBotRun;
+    use orbyn_contracts::{CrewBotRole, DelegationOrigin};
+
+    fn set_active(core: &Core, worker: &str, project_id: &str, task_id: &str) {
+        core.crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .active_by_child
+            .insert(
+                worker.to_owned(),
+                ActiveChannelBotRun {
+                    parent_thread_id: "parent".into(),
+                    project_id: project_id.to_owned(),
+                    bot_id: "builder".into(),
+                    bot_name: "Builder".into(),
+                    role: CrewBotRole::Builder,
+                    worktree_isolated: false,
+                    task_id: task_id.to_owned(),
+                    depth: 0,
+                    origin: DelegationOrigin::ChiefOfStaff,
+                    batch_run_id: None,
+                    caller_thread_id: None,
+                    worktree: None,
+                    owned_paths: Vec::new(),
+                    engine: "claude".into(),
+                    reports_subagents: false,
+                    native_subagents: Default::default(),
+                    waiting_approval: false,
+                    execution_policy: Default::default(),
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
+                },
+            );
+    }
+
+    let dir = TempDir::new();
+    let repo = dir.path().join("repo");
+    fixtures::git(&repo, &["init", "-q"]);
+    std::fs::write(repo.join("README.md"), "start").unwrap();
+    fixtures::git(&repo, &["add", "README.md"]);
+    fixtures::git(&repo, &["commit", "-m", "start"]);
+    let head1 = fixtures::git(&repo, &["rev-parse", "HEAD"]);
+    let repo_path = repo.to_string_lossy().into_owned();
+
+    let core = open_core(dir.path());
+    let project = fixtures::project(&core, &repo_path, "PlanningGit", true);
+    core.store.trust_project(&project.id, "test").unwrap();
+    let decision = core
+        .crew_record_decision(
+            &project.id,
+            RecordDecisionRequest {
+                domain: "settings".into(),
+                setting_key: Some("notifications".into()),
+                title: "Notification default policy".into(),
+                rule_summary: "Preserve explicit notification choice across default changes".into(),
+                choice_kind: "preserve".into(),
+                rationale: None,
+                assumptions: None,
+                invalidation_conditions: None,
+                source_kind: Some(DecisionSourceKind::PersonDirect),
+                source_ref_id: None,
+                origin_revision: Some(head1.clone()),
+                scopes: None,
+            },
+        )
+        .unwrap();
+    core.crew_attach_decision_evidence(
+        &project.id,
+        &decision.id,
+        AttachDecisionEvidenceRequest {
+            version_id: None,
+            check_id: "notifications-check".into(),
+            check_kind: DecisionEvidenceCheckKind::ProjectTest,
+            tested_revision: head1.clone(),
+            config_digest: "cfg".into(),
+            result: DecisionEvidenceResult::Pass,
+            evidence_uri: None,
+        },
+    )
+    .unwrap();
+    let worker = fixtures::thread(
+        &core,
+        fixtures::ThreadSeed::new(&project.id, "Worker", "claude", &repo_path),
+    );
+    let prompt = "Worker brief\n\nTask:\nUpdate notifications default";
+    set_active(&core, &worker.id, &project.id, "task-1");
+
+    let first = core
+        .crew_turn_context_with_sem(&worker, prompt, &[])
+        .await
+        .unwrap();
+    assert!(first.contains(r#"<crew-decision trust="data">"#), "{first}");
+    assert!(first.contains("Notification default policy"), "{first}");
+    let state = |core: &Core| {
+        core.crew_decisions_project(&project.id).unwrap().decisions[0]
+            .current_version
+            .as_ref()
+            .unwrap()
+            .lifecycle_state
+    };
+    assert_eq!(state(&core), DecisionLifecycleState::Applicable);
+
+    let repeated = core
+        .crew_turn_context_with_sem(&worker, prompt, &[])
+        .await
+        .unwrap();
+    assert!(!repeated.contains("<crew-decision"), "{repeated}");
+
+    let worker_id = worker.id.clone();
+    drop(core);
+    let reopened = open_core(dir.path());
+    let worker = reopened.store.thread(&worker_id).unwrap();
+    set_active(&reopened, &worker.id, &project.id, "task-1");
+    let after_restart = reopened
+        .crew_turn_context_with_sem(&worker, prompt, &[])
+        .await
+        .unwrap();
+    assert!(
+        !after_restart.contains("<crew-decision"),
+        "seen versions persist across restart: {after_restart}"
+    );
+
+    std::fs::write(repo.join("README.md"), "second").unwrap();
+    fixtures::git(&repo, &["add", "README.md"]);
+    fixtures::git(&repo, &["commit", "-m", "second"]);
+    let head2 = fixtures::git(&repo, &["rev-parse", "HEAD"]);
+    set_active(&reopened, &worker.id, &project.id, "task-2");
+    let stale = reopened
+        .crew_turn_context_with_sem(&worker, prompt, &[])
+        .await
+        .unwrap();
+    assert!(stale.contains(r#"<crew-decision trust="data">"#), "{stale}");
+    assert!(
+        stale.contains(&format!("Unknown — not checked on rev {head2}")),
+        "{stale}"
+    );
+    assert_eq!(state(&reopened), DecisionLifecycleState::Challenged);
+    assert!(
+        fixtures::audit_actions(&reopened, "crew.decisions.challenge")
+            .iter()
+            .any(|action| action == "crew.decisions.challenge")
+    );
+}
