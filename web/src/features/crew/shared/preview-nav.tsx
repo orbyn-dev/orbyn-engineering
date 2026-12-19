@@ -27,8 +27,8 @@ function previewHref(place: CrewPlace): string {
     case "oracle-report":
       return "#/preview/crew/oracle-report";
     case "backtest":
-      // The page itself is an app page; the Preview has no frame of it.
-      return "#/settings/crew/backtest";
+      // The live backtest page is retired; the Preview Settings link returns to the sample settings frame.
+      return "#/preview/crew/backtest-settings";
     case "estimate":
       return "#/preview/crew/backtest-estimate";
     case "report":
