@@ -1188,11 +1188,8 @@ engine's answer has a place for files: Codex takes a list of strings per questio
 id, Claude's `AskUserQuestion` takes one string per question, and an ACP agent asks
 no questions, only permissions answered with an option. So the typed answer reaches
 the engine and the files stay in the record.
-The SDK host maps Claude MCP elicitations to questions (form requests) and permissions
-(URL requests). The Claude CLI path does not yet bridge those control requests: it
-answers every MCP elicitation explicitly with `decline` so the server never waits, and this
-known parity gap remains before the SDK path is removed. Claude's own tools and
-`AskUserQuestion` still use the MCP gate above.
+Claude's CLI control channel answers every MCP elicitation explicitly with `decline` so the
+server never waits. Claude's own tools and `AskUserQuestion` still use the MCP gate above.
 
 Question Markdown uses a question-only remote-image link policy: a remote media
 URL becomes an ordinary link without mounting an image or video. General message

@@ -16,7 +16,6 @@ use crate::agents::driver::{
 use crate::error::{CoreError, Result};
 
 mod catalog;
-mod claude;
 mod engine_driver;
 pub(crate) use crate::agents::deepseek::compaction;
 pub(in crate::agents::driver::host) use catalog::refused;
