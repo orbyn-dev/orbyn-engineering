@@ -27,7 +27,8 @@ describe("Order 5 S2 direct stopped labels", () => {
     expect(note).toHaveAttribute("data-stop-caveat", "true");
     expect(note).toHaveTextContent("Stopped · Changes kept");
     expect(note).toHaveTextContent("Stop label: Stopped · Stopped by you");
-    expect(note).toHaveTextContent("shown while live; after reload a bare Stopped is not distinguishable without a closed cause");
+    expect(note).toHaveTextContent("shown during the live session; after reload, a generic Stopped label is shown unless a specific stop cause was saved");
+    expect(note).not.toHaveTextContent(/live copy|closed cause|bare Stopped/);
     expect(note).toHaveTextContent("Stop ended the active run; recorded changes, checks and receipts are kept.");
     expect(note).toHaveTextContent("Policy: Continuous, no turn limit");
     expect(note).not.toHaveTextContent("design-ahead read projection");
@@ -41,7 +42,7 @@ describe("Order 5 S2 direct stopped labels", () => {
     render(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Retired" stopCode="stopped" policy={continuous()} />);
     const note = screen.getByRole("status", { name: "Stopped bot" });
     expect(note).toHaveAttribute("data-stop-label", "stopped");
-    expect(note).toHaveTextContent("Stop label: Stopped (after reload a bare Stopped is not distinguishable without a closed cause)");
+    expect(note).toHaveTextContent("Stop label: Stopped (after reload, a generic Stopped label is shown unless a specific stop cause was saved)");
     expect(note).not.toHaveTextContent("Stopped by you");
     expect(note).toHaveTextContent("Context Unknown");
     expect(note).toHaveTextContent("Cumulative usage Unknown");
@@ -74,7 +75,7 @@ describe("Order 5 S2 direct stopped labels", () => {
     expect(note).toHaveTextContent("Stop label: Failed");
     expect(note).toHaveTextContent("The run ended with Failed; recorded changes, checks and receipts are kept.");
     expect(note).not.toHaveTextContent("Stop ended the active run");
-    expect(note).not.toHaveTextContent("after reload a bare Stopped");
+    expect(note).not.toHaveTextContent("after reload");
   });
 });
   it("real direct-bot payload: live observation overrides the generic stopped code and survives only while live", () => {
@@ -82,14 +83,14 @@ describe("Order 5 S2 direct stopped labels", () => {
     const { container, unmount } = render(<DirectStopNotice threadId="t1" botId="u2" botState="retired" statusLabel="Stopped" stopCode="stopped" policy={continuous()} />);
     const liveNote = screen.getByRole("status", { name: "Stopped bot" });
     expect(liveNote).toHaveAttribute("data-stop-label", "stopped");
-    expect(liveNote).toHaveTextContent("Stop label: Stopped · Stopped by you (shown while live; after reload a bare Stopped is not distinguishable without a closed cause)");
+    expect(liveNote).toHaveTextContent("Stop label: Stopped · Stopped by you (shown during the live session; after reload, a generic Stopped label is shown unless a specific stop cause was saved)");
     expect(auditA11y(container)).toEqual([]);
     unmount();
     // After reload (no live observation) the same real payload is generic Stopped + reload caveat.
     clearLiveHumanStopsForTest();
     render(<DirectStopNotice threadId="t1" botId="u2" botState="retired" statusLabel="Stopped" stopCode="stopped" policy={continuous()} />);
     const reload = screen.getByRole("status", { name: "Stopped bot" });
-    expect(reload).toHaveTextContent("Stop label: Stopped (after reload a bare Stopped is not distinguishable without a closed cause)");
+    expect(reload).toHaveTextContent("Stop label: Stopped (after reload, a generic Stopped label is shown unless a specific stop cause was saved)");
     expect(reload).not.toHaveTextContent("Stopped by you");
   });
   it("does not apply a live human label while the bot is running; a later automatic stop without live is not human", () => {
@@ -100,7 +101,7 @@ describe("Order 5 S2 direct stopped labels", () => {
     clearLiveHumanStop("t1", "u2");
     rerender(<DirectStopNotice threadId="t1" botId="u2" botState="retired" statusLabel="Stopped" stopCode="stopped" policy={continuous()} />);
     const auto = screen.getByRole("status", { name: "Stopped bot" });
-    expect(auto).toHaveTextContent("Stop label: Stopped (after reload a bare Stopped is not distinguishable without a closed cause)");
+    expect(auto).toHaveTextContent("Stop label: Stopped (after reload, a generic Stopped label is shown unless a specific stop cause was saved)");
     expect(auto).not.toHaveTextContent("Stopped by you");
   });
 describe("Order 5 S2 cancelled run row", () => {
@@ -111,7 +112,7 @@ describe("Order 5 S2 cancelled run row", () => {
     const row = screen.getByRole("status", { name: "Stopped run · Changes kept" });
     expect(row).toHaveAttribute("data-run-state", "stopped-changes-kept");
     expect(row).toHaveTextContent("Stopped · Changes kept");
-    expect(row).toHaveTextContent("Stop label: Stopped (after reload a bare Stopped is not distinguishable without a closed cause)");
+    expect(row).toHaveTextContent("Stop label: Stopped (after reload, a generic Stopped label is shown unless a specific stop cause was saved)");
     expect(row).toHaveTextContent("Stop ended the active run; recorded changes, checks and receipts are kept.");
     expect(row).toHaveTextContent("Builder stopped before verification. The local edits are still in your checkout. Nothing is marked verified.");
     expect(row).toHaveTextContent("Policy: Continuous · no turn limit");
@@ -124,7 +125,7 @@ describe("Order 5 S2 cancelled run row", () => {
   it("uses the live human-stop label when observed and keeps the caveat", () => {
     render(<StoppedRunCard policy={continuous()} targetName="U2" liveHumanStop />);
     const row = screen.getByRole("status", { name: "Stopped run · Changes kept" });
-    expect(row).toHaveTextContent("Stop label: Stopped · Stopped by you (live; after reload a bare Stopped is not distinguishable without a closed cause).");
+    expect(row).toHaveTextContent("Stop label: Stopped · Stopped by you (shown during the live session; after reload, a generic Stopped label is shown unless a specific stop cause was saved).");
     expect(row).toHaveTextContent("U2 stopped before verification.");
   });
   it("uses closed stopped_by_you without a live caveat, and generic Stopped otherwise", () => {
@@ -134,7 +135,7 @@ describe("Order 5 S2 cancelled run row", () => {
     expect(closed).not.toHaveTextContent("after reload");
     rerender(<StoppedRunCard policy={continuous()} stopCode="stopped" />);
     const generic = screen.getByRole("status", { name: "Stopped run · Changes kept" });
-    expect(generic).toHaveTextContent("Stop label: Stopped (after reload a bare Stopped is not distinguishable without a closed cause).");
+    expect(generic).toHaveTextContent("Stop label: Stopped (after reload, a generic Stopped label is shown unless a specific stop cause was saved).");
   });
   it("passes the a11y audit", () => {
     const { container } = render(<StoppedRunCard policy={continuous()} onReviewChanges={() => {}} onViewChecks={() => {}} />);

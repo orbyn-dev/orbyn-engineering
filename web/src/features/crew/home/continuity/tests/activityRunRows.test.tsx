@@ -200,7 +200,11 @@ describe("Order 5 S2 PR C run rows model", () => {
     expect(legend).toHaveTextContent("Stop labels and goal pause reasons");
     expect(legend).toHaveTextContent("Worker stop labels reflect the recorded cause when available.");
     expect(legend).toHaveTextContent("Goal pause reasons show the recorded pause summary when present. A recognized cause also shows its label (Wake ceiling reached, No progress after corrective turn, Invalid plan, Attempt budget exhausted, Stale wait, or Missing wake condition), and a stall pause shows its matching stop label.");
-    expect(legend).toHaveTextContent("Worker paused at the turn limit; goal stays Active; Continue resets the turn counter for an explicit new turn window; no silent re-run.");
+    expect(legend).toHaveTextContent("Worker paused at the turn limit; the goal stays Active unless paused or stopped separately; Continue resets the turn counter for an explicit new turn window; no silent re-run.");
+    expect(legend).toHaveTextContent("Restart interrupted");
+    expect(legend).toHaveTextContent("Worker was interrupted by an app restart and automatic resume is paused; a person must resume it.");
+    expect(legend).toHaveTextContent("Failed");
+    expect(legend).toHaveTextContent("Worker failed; recorded changes, checks and receipts are kept; no automatic retry or replacement.");
     expect(legend).not.toHaveTextContent(/Partial legend|E1|E2|design-ahead|SessionWorker|task_turns_used|turns_used \+ step_count|paused_for_owner|retry_exhausted/);
     legendLink.addEventListener("click", (event) => event.preventDefault());
     legendLink.click();

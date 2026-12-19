@@ -8,6 +8,8 @@ import {
   ACTIVITY_RUN_LEGEND_INTRO,
   ACTIVITY_RUN_LEGEND_LABEL,
   CONTINUE_RESUME_COPY,
+  STOP_RELOAD_CAVEAT,
+  STOP_RELOAD_LIVE_CAVEAT,
   cancelledRunStopView,
   continueCopy,
   currentStepOf,
@@ -133,8 +135,9 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     // Real direct-bot stop: P0 code `stopped` + a live observation -> the live human label wins.
     const liveOverStopped = stopLabelOf("stopped", { liveHumanStop: true });
     expect(liveOverStopped).toMatchObject({ label: "Stopped · Stopped by you", liveHumanStop: true, code: "stopped" });
-    expect(liveOverStopped.caveat).toContain("live copy");
+    expect(liveOverStopped.caveat).toContain("live session");
     expect(liveOverStopped.caveat).toContain("after reload");
+    expect(liveOverStopped.caveat).not.toMatch(/live copy|closed cause|bare Stopped/);
     expect(stopLabelOf("stopped")).toMatchObject({ label: "Stopped", liveHumanStop: false, caveat: null });
     // A specific closed code still wins over a live observation.
     expect(stopLabelOf("turn_budget", { liveHumanStop: true })).toMatchObject({ label: "Stopped · turn budget", liveHumanStop: false });
@@ -171,9 +174,16 @@ describe("Order 5 S2 continuityCopy mappings", () => {
       "Stopped · unacknowledged stall",
       "Stopped · write outcome unknown",
       "Stopped · stalled",
+      "Restart interrupted",
+      "Failed",
       "Goal paused",
     ]);
     expect(ACTIVITY_RUN_LEGEND_INTRO).toContain("Stopped · Stopped by you");
+    // The goal stays Active only while it is actually active; it can be paused or stopped separately.
+    const turnBudget = ACTIVITY_RUN_LEGEND_ENTRIES.find((entry) => entry.label === "Stopped · turn budget");
+    expect(turnBudget?.note).toContain("goal stays Active unless paused or stopped separately");
+    expect(ACTIVITY_RUN_LEGEND_ENTRIES.find((entry) => entry.label === "Restart interrupted")?.note).toContain("automatic resume is paused");
+    expect(ACTIVITY_RUN_LEGEND_ENTRIES.find((entry) => entry.label === "Failed")?.note).toContain("no automatic retry or replacement");
     // Must list the shipped goal pause labels from policy_read.rs and never claim deferred ones are shipped.
     for (const shippedLabel of [
       "Wake ceiling reached",
@@ -301,6 +311,9 @@ describe("Order 5 S2 continuityCopy mappings", () => {
       "not joined in this slice",
       "disjoint; zero counts",
       "turns_used + step_count",
+      "live copy",
+      "closed cause",
+      "bare Stopped",
     ];
     const samples = [
       ACTIVITY_RUN_LEGEND_LABEL,
@@ -309,6 +322,10 @@ describe("Order 5 S2 continuityCopy mappings", () => {
       ACTIVITY_RUN_LEGEND_GOAL,
       ...ACTIVITY_RUN_LEGEND_ENTRIES.flatMap((entry) => [entry.label, entry.note]),
       CONTINUE_RESUME_COPY,
+      STOP_RELOAD_CAVEAT,
+      STOP_RELOAD_LIVE_CAVEAT,
+      stopLabelOf("stopped", { liveHumanStop: true }).caveat ?? "",
+      stopLabelOf(null, { liveHumanStop: true }).caveat ?? "",
       policyView(finitePolicy()).chip,
       policyView(finitePolicy()).policyLine,
       policyView(finitePolicy({ fallback: true, saved_policy: { mode: "finite", version: 2 } })).fallbackAlert?.body ?? "",
