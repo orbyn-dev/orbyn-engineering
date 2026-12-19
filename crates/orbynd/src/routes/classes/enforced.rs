@@ -128,6 +128,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ),
     ("DELETE", "/api/crew/projects/{id}/futures/{experiment}"),
     ("POST", "/api/crew/projects/{id}/counterexamples/scenarios"),
+    ("POST", "/api/crew/projects/{id}/counterexamples/retention"),
     (
         "POST",
         "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",

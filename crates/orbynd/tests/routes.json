@@ -524,6 +524,7 @@
     ["POST","/api/crew/projects/{id}/counterexamples/findings/{finding}/assign","person"],
     ["POST","/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss","person"],
     ["POST","/api/crew/projects/{id}/counterexamples/findings/{finding}/verify","person"],
+    ["POST","/api/crew/projects/{id}/counterexamples/retention","person"],
     ["POST","/api/crew/projects/{id}/counterexamples/runs/{run}/cancel","person"],
     ["POST","/api/crew/projects/{id}/counterexamples/scenarios","person"],
     ["POST","/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/accept","person"],

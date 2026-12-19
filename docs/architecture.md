@@ -5433,7 +5433,9 @@ run with no finding, a terminal finding or a settled comparison not bound to Rea
 `.../comparisons/{comparison}`), all audited;
 active findings, live runs, open comparisons and Reality-bound comparisons are refused deletion.
 Bounded tables auto-prune the oldest terminal row in the insert transaction instead of wedging at
-a cap. The full contract is in
+a cap. A Person `POST /api/crew/projects/{id}/counterexamples/retention` trims the oldest
+terminal rows to optional per-list caps with `dryRun` and per-row audit rows, refusing when
+protected rows alone exceed a cap. The full contract is in
 [docs/counterexamples.md](counterexamples.md).
 
 **Counterexamples → Reality measurements.** Migration 133 adds immutable Reality bindings and

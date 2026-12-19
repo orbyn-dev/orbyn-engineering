@@ -30,7 +30,7 @@ See the [workspace architecture](architecture.md#workspace) for the storage and 
 | --- | --- |
 | `orbyn-contracts::crew::counterexamples` | Closed wire types for scenarios, runs, findings, comparisons, runner protocol (including the variant request) and the project view. Generated TS lives in `web/src/generated/`. |
 | `orbyn-crew::counterexamples` | Pure, IO-free validation, bounded schedule generation, frame-rule judging, shrinking, four-version classification, relevant pair selection and decision-needed detection. No subprocess, no browser, no store. |
-| `orbyn-store` (migration 132; Next-Gen is 128–131, Counterexamples 132–133, and the reconciled usage/selection stack 134–138) | `crew_counterexample_scenarios`, `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`; one checked transition per transaction; run settlement, finding creation and finding events commit together, comparison settlement and its card event commit together, and a repair-task stop commits with the finding transition; startup marks lost running runs and comparisons inconclusive; bounded tables auto-prune terminal rows and expose audited DELETE routes. |
+| `orbyn-store` (migration 132; Next-Gen is 128–131, Counterexamples 132–133, and the reconciled usage/selection stack 134–138) | `crew_counterexample_scenarios`, `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`; one checked transition per transaction; run settlement, finding creation and finding events commit together, comparison settlement and its card event commit together, and a repair-task stop commits with the finding transition; startup marks lost running runs and comparisons inconclusive; bounded tables auto-prune terminal rows, expose audited DELETE routes and a person-owned retention sweep. |
 | `orbyn-core::crew::counterexamples` | Scenario validation and digests, runner boundary and capability verification, run lifecycle, judging, shrink orchestration, findings, repair routing, planning context and draft/dispatch tools, four-version comparison orchestration and person answers. |
 | `orbynd` routes | Transport only: `/api/crew/projects/{id}/counterexamples...`. Reads are Local; mutations are Person routes behind Crew Preview and the local-device gate. |
 | Web | Native inline finding, replay and decision controls in the Crew/Chief conversation; no new dashboard. |
@@ -251,7 +251,11 @@ seeded into a user's app.
   .../comparisons/{comparison}/decide` and `POST .../comparisons/{comparison}/cancel`.
   Person DELETE routes remove a scenario family, a finished run with no finding, a terminal
   finding or a settled comparison (`DELETE .../scenarios/{scenario}`, `.../runs/{run}`,
-  `.../findings/{finding}`, `.../comparisons/{comparison}`), each audited. At a table cap the
+  `.../findings/{finding}`, `.../comparisons/{comparison}`), each audited. The Person
+  `POST .../retention` sweep trims the oldest terminal rows to optional per-list caps
+  (`scenarios`, `runs`, `findings`, `comparisons`) with `dryRun`, auditing each removed row
+  as `crew.counterexamples.<kind>.retention`; it refuses when protected rows alone exceed a cap,
+  and a dry run writes nothing. At a table cap the
   insert prunes the oldest terminal row
   (superseded/draft/retired scenario not referenced by an active finding, finished unreferenced
   run, terminal finding, settled unbound comparison) in the same transaction instead of refusing

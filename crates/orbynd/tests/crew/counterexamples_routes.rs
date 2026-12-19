@@ -126,3 +126,27 @@ async fn calibration_fixture_comparison_is_refused_through_the_http_route() {
         assert_eq!(body["code"], "not_found", "{method} {suffix}: {body}");
     }
 }
+
+#[tokio::test]
+async fn retention_route_returns_a_dry_run_report_and_refuses_unknown_fields() {
+    let dir = TempDir::new();
+    let service = Service::start(
+        &dir.path().join("data"),
+        Options {
+            env: vec![("ORBYN_CREW_PREVIEW".to_owned(), "1".to_owned())],
+            ..Options::default()
+        },
+    );
+    let folder = dir.path().join("project");
+    std::fs::create_dir_all(&folder).unwrap();
+    let project = service.project(&folder, true).await;
+    let path = format!("/api/crew/projects/{project}/counterexamples/retention");
+    let (status, report) = service
+        .send(&path, json!({ "scenarios": 5, "dryRun": true }))
+        .await;
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["dryRun"], json!(true));
+    assert_eq!(report["removedScenarios"], json!(0));
+    let (status, reply) = service.send(&path, json!({ "bogus": 1 })).await;
+    assert_eq!(status, 400, "{reply}");
+}

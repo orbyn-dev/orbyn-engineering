@@ -146,6 +146,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/continuity/holds/{hold_id}",
     ),
     ("POST", "/api/crew/projects/{id}/counterexamples/scenarios"),
+    ("POST", "/api/crew/projects/{id}/counterexamples/retention"),
     (
         "POST",
         "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
