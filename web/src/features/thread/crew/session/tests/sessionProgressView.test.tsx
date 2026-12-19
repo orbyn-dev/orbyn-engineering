@@ -116,10 +116,9 @@ describe("Session progress and stats (S10/S4)", () => {
     installFetch(() => view);
     renderPanel();
 
-    const sessionStats = await statGroup("Session statistics");
-    expect(sessionStats).toHaveAttribute("data-session-stats-state", "absent");
-    expect(within(sessionStats).getAllByText("Unknown")).toHaveLength(5);
-    expect(sessionStats.textContent).not.toMatch(/0%|~0 tok\/s|(^|\s)0(\s|$)/);
+    // All-Unknown session stats are hidden instead of showing a five-cell Unknown wall.
+    expect(screen.queryByRole("group", { name: "Session statistics" })).toBeNull();
+    expect(screen.queryByText("Session stats")).toBeNull();
 
     const workersSection = await screen.findByRole("region", { name: "Workers" });
     const detail = await workerDetail(workersSection, 0);

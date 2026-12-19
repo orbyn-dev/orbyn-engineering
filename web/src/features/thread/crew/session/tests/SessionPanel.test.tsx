@@ -153,7 +153,7 @@ describe("SessionPanel", () => {
     const sections = screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"));
     // Primary sections at top level; diagnostic sections grouped inside Technical details disclosure.
     expect(sections.slice(0, 6)).toEqual(["Workers", "Shared tasks", "Background jobs", "Monitoring notices", "Deliverables", "Environment"]);
-    expect(document.querySelector("details.session-tech-details > summary")).toHaveTextContent("Technical details");
+    expect(document.querySelector("details.crew-sp-details > summary")).toHaveTextContent("Details");
     // A pre-R4 payload carries no questions field: no Questions section is drawn, and none is claimed.
     expect(sections).not.toContain("Questions");
     // A pre-R9 payload carries no deliverables field: the section says Unavailable and claims no files.

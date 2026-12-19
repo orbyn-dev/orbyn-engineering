@@ -105,7 +105,8 @@ describe("Deliverables in the session panel", () => {
   });
 
   it("shows truthful empty and unavailable deliverables states with the guarantee only when known", async () => {
-    const base = sampleView();
+    // A Team thread (one shared task) so the Team Session sections, including Deliverables, are drawn.
+    const base = sampleView({ shared_tasks: [task()] });
     let current: ThreadSessionView = { ...base, deliverables: [] };
     installFetch((url, method) => {
       if (url === "/api/crew/threads/lead/session" && method === "GET") return new Response(JSON.stringify(current), { status: 200 });
