@@ -1,4 +1,4 @@
-import { Activity, BarChart3, BookOpen, Brain, CircleDot, Clock, GitPullRequest, Inbox, Puzzle, ShieldAlert, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { Activity, BarChart3, BookOpen, Brain, CircleDot, Clock, FileSearch, GitPullRequest, Inbox, Puzzle, ShieldAlert, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { orderContributions, resolveContributionSurfaceMode, validateContributionEntries, type ContributionEntry } from "../../../../product/contributions/registry";
 import type { Route } from "../../../../product/state/route";
@@ -36,6 +36,7 @@ export const PALETTE_COMMAND_CONTRIBUTIONS: readonly PaletteCommandContribution[
     cmd("cmd.reviews", 60, { key: "reviews", group: "Commands", label: "Reviews", meta: "Pull requests and code reviews", search: "reviews pull requests prs", icon: <GitPullRequest size={16} aria-hidden />, route: { name: "pulls" } }),
     cmd("cmd.issues", 70, { key: "issues", group: "Commands", label: "Issues", meta: "Connected tracker issues", search: "issues tracker tickets", icon: <CircleDot size={16} aria-hidden />, route: { name: "issues" } }),
     cmd("cmd.gate", 80, { key: "gate", group: "Commands", label: "Review gate", meta: "Merge gate checks and decisions", search: "review gate merge checks", icon: <ShieldCheck size={16} aria-hidden />, route: { name: "gate" } }),
+    cmd("cmd.inspect", 85, { key: "inspect", group: "Commands", label: "Inspect", meta: "Local build metadata inspector", search: "inspect artifact build metadata local file", icon: <FileSearch size={16} aria-hidden />, route: { name: "inspect" } }),
     cmd("cmd.security-review", 90, { key: "security-review", group: "Commands", label: "Security review", meta: "Security findings and reports", search: "security review findings audit", icon: <ShieldAlert size={16} aria-hidden />, route: { name: "security-review" } }),
     cmd("crew.team", 100, { key: "crew:team", group: "Crew", label: "Crew · Team", meta: "Your project bot team", search: "crew bots team chief of staff builder reviewer researcher", icon: <Users size={16} aria-hidden />, route: { name: "crew", tab: "team" } }, crewOnly),
     cmd("crew.activity", 110, { key: "crew:activity", group: "Crew", label: "Crew · Activity", meta: "Active runs and delegations", search: "crew activity runs delegations", icon: <Activity size={16} aria-hidden />, route: { name: "crew", tab: "activity" } }, crewOnly),
