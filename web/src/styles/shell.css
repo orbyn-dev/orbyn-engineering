@@ -171,6 +171,12 @@
 .shell[data-nav="hidden"] .main {
   border-left: 0;
 }
+/* Settings draws its own sidebar inside the page, so the page spans the whole window under the bar. */
+.shell[data-settings]:not([data-layout="phone"]) .main {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  border-left: 0;
+}
 /* Holds the routed page without changing how it lays out in .main. */
 .main-view {
   display: contents;

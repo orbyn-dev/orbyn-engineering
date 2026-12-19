@@ -33,7 +33,8 @@
     var(--color-background) calc(var(--sidebar-w) + 1px)
   );
 }
-:root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) .sidebar {
+:root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) .sidebar,
+:root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) .settings-side {
   padding-top: 4px;
 }
 :root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) > .drawer-scrim {

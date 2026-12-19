@@ -66,7 +66,11 @@ export function runShellCommand(command: string, route: Route): boolean {
   }
   switch (command) {
     case "sidebar.toggle": {
-      if (route.name === "settings") return false;
+      if (route.name === "settings") {
+        if (window.innerWidth <= 640) return false;
+        ui.toggleSidebar();
+        return true;
+      }
       const width = layoutForWidth(window.innerWidth);
       if (useFocusView.getState().active) {
         useFocusView.getState().leave();

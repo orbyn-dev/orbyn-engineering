@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 /**
  * The window's layout, by width (Engineer Designs, "Window widths and layouts"):
@@ -79,6 +79,16 @@ const snapshot = (): LayoutWidth => {
 /** Reads the layout live. The side panel docks only on wide and xwide; see `isWide`. */
 export function useLayoutWidth(): LayoutWidth {
   return useSyncExternalStore(subscribe, snapshot);
+}
+
+/** A viewport media query, kept live across window resizes. */
+export function useMediaQuery(query: string): boolean {
+  const subscribeQuery = useCallback((notify: () => void) => {
+    const list = window.matchMedia(query);
+    list.addEventListener("change", notify);
+    return () => list.removeEventListener("change", notify);
+  }, [query]);
+  return useSyncExternalStore(subscribeQuery, () => window.matchMedia(query).matches, () => false);
 }
 
 /** Sidebar, thread and side panel all docked. */

@@ -27,7 +27,7 @@ import { Loading } from "../../product/ui/states";
 import { Toasts } from "../../product/ui/Toasts";
 import { usePanelMotionRoot } from "../../product/panels/panelAnimations";
 import { useTaskRunNotifications } from "../taskNotifications";
-import { useLayoutWidth } from "../../lib/useLayout";
+import { useLayoutWidth, useMediaQuery } from "../../lib/useLayout";
 import { closeSettings, goToHash, routeHref, useRoute } from "../../product/state/route";
 import { IdeWorkspace, useIdeMode } from "../../features/ide";
 import { ComputerControlBar } from "../../features/computer";
@@ -116,6 +116,7 @@ export function Shell() {
   }, [integratedIde]);
   const collapsed = useUi((state) => state.sidebarCollapsed);
   const sidebarWidth = useSidebarWidth();
+  const settingsWide = useMediaQuery("(min-width: 641px)");
   const behindSettings = useRef<PageRoute>({ name: "home" });
   const main = useRef<HTMLElement>(null);
   const routeKey = routeHref(route);
@@ -189,6 +190,7 @@ export function Shell() {
     return () => observer.disconnect();
   }, [overlay]);
   const settingsVisible = overlay && !inspecting;
+  const settingsSidebarShown = settingsVisible && settingsWide && !collapsed;
   const ownsNavigation = !(settingsVisible || integratedIde || nativeCode || focused);
   const docked = !navDrawer && !phone;
   const showNav = ownsNavigation && (docked ? !collapsed : drawerOpen);
@@ -241,7 +243,8 @@ export function Shell() {
     <NeedsYouShared>
     <div
       className="shell"
-      data-nav={showNav && docked ? "shown" : "hidden"}
+      data-nav={(settingsVisible ? settingsSidebarShown : showNav && docked) ? "shown" : "hidden"}
+      data-settings={settingsVisible ? "true" : undefined}
       data-nav-mode={navDrawer ? "drawer" : undefined}
       data-drawer={overlaid ? "open" : undefined}
       data-layout={layout}
@@ -256,7 +259,7 @@ export function Shell() {
       }}>
         Skip to content
       </a>
-      <TitleBar layout={layout} navShown={showNav} drawerNav={navDrawer} code={integratedIde} settings={settingsVisible} />
+      <TitleBar layout={layout} navShown={settingsVisible ? settingsSidebarShown : showNav} drawerNav={navDrawer} code={integratedIde} settings={settingsVisible} />
       {navDrawer && overlaid ? <div className="drawer-scrim" aria-hidden onClick={dismissDrawer} /> : null}
       {navMounted ? (
         navDrawer ? (

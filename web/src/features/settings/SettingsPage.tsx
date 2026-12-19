@@ -15,6 +15,8 @@ import { SettingsPanelList } from "./nav/SettingsPanelList";
 import { destinations, groups } from "./nav/settingsGroups";
 import { SettingsSubPageContext, SUBPAGES } from "./subPage";
 import { routeHref, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
+import { SidebarRail } from "../../product/shell/SidebarRail";
+import { useUi } from "../../product/state/ui";
 import { NativeButton } from "../../ui/native";
 import { useAccountGate } from "../account";
 import { useCrewFlag } from "../crew";
@@ -96,6 +98,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   const ref = useRef<HTMLElement | null>(null);
   const [measure, narrow] = useNarrowPage();
   const setRef = useCallback((element: HTMLElement | null) => { ref.current = element; return measure(element); }, [measure]);
+  const collapsed = useUi((state) => state.sidebarCollapsed);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
@@ -264,12 +267,13 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     <section
       ref={setRef}
       className="settings-page"
+      data-sidebar-collapsed={collapsed ? "true" : undefined}
       role="region"
       aria-label="Settings"
     >
       <div className="settings-side">
         <NativeButton className="preferences-back" size="sm" variant="ghost" onClick={onClose}
-          icon={<ArrowLeft size={16} strokeWidth={1.5} aria-hidden />}>Back</NativeButton>
+          icon={<ArrowLeft size={16} strokeWidth={1.5} aria-hidden />}>Return to workspace</NativeButton>
         <div className="settings-search">
           <Search size={16} strokeWidth={1.5} aria-hidden />
           <input
@@ -345,6 +349,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             hrefOf={(entry) => routeHref(sectionRoute(entry))} onOpen={() => { setQuery(""); setTarget(null); }} />}
         </nav>
       </div>
+      {!collapsed && !narrow ? <SidebarRail /> : null}
       <div className="settings-main">
         {/* The page owns the only h1; its sections start at h2. */}
         <h1 className="sr-only" tabIndex={-1} data-page-title>{open ? SUBPAGES[open].label : labels[current]}</h1>
