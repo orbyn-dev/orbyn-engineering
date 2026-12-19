@@ -10,7 +10,8 @@ import { useEditorSessions } from "../editor/editorSessions";
 import { useExplorer } from "../../workspace";
 import { SidebarNav } from "../../workspace/sidebar/SidebarChrome";
 import { api } from "../../../api/client";
-import { installMockFetch } from "../../../test-support";
+import { installMockFetch, setViewportWidth } from "../../../test-support";
+import { App } from "../../../app/App";
 import { PanelHost } from "../PanelHost";
 import { FileTab } from "./FileTab";
 import { Viewer } from "./FileViewer";
@@ -214,4 +215,36 @@ it("hides the duplicate file title and Read-only pill while a preview tab is loc
 it("labels the sidebar return link for a project view", () => {
   render(<SidebarNav route={{ name: "pulls" }} returnTo={{ name: "project", projectId: "p-app" }} />);
   expect(screen.getByRole("link", { name: "Back to project" })).toHaveAttribute("href", "#/projects/p-app");
+});
+
+it("puts a visible Exit Focus control in the title bar and returns focus to the composer", async () => {
+  useWorkspace.setState(useWorkspace.getInitialState(), true);
+  installMockFetch();
+  setViewportWidth(1160);
+  window.location.hash = "#/threads/t-done";
+  useUi.getState().setPrefs({ welcomeDone: true });
+  useUi.setState({ panelOpen: false, terminalOpen: false });
+  const user = userEvent.setup();
+  render(<App />);
+  await screen.findByRole("textbox", { name: /^Message/ }, { timeout: 8000 });
+  await user.click(await screen.findByRole("button", { name: "Search chats" }, { timeout: 8000 }));
+  await user.click(await screen.findByRole("button", { name: /^Focus view/ }));
+  expect(screen.queryByRole("navigation", { name: "Workspace" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Exit Focus" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Exit Focus" }));
+  expect(screen.getByRole("navigation", { name: "Workspace" })).toBeVisible();
+  expect(screen.getByRole("textbox", { name: /^Message/ })).toHaveFocus();
+});
+
+it("keeps Search reachable from the title bar on a narrow window", async () => {
+  useWorkspace.setState(useWorkspace.getInitialState(), true);
+  installMockFetch();
+  setViewportWidth(375);
+  window.location.hash = "#/threads/t-done";
+  useUi.getState().setPrefs({ welcomeDone: true });
+  render(<App />);
+  const search = await screen.findByRole("button", { name: "Search chats" }, { timeout: 8000 });
+  expect(search).toBeVisible();
+  await userEvent.click(search);
+  expect(await screen.findByRole("dialog", { name: "Search chats" })).toBeVisible();
 });
