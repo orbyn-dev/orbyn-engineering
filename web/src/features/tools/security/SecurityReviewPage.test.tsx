@@ -389,4 +389,19 @@ describe("SecurityReviewPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Lookup service unavailable.");
     expect(screen.queryByText("That report was not found in a trusted project.")).toBeNull();
   });
+
+  it.each([401, 403])("R9: surfaces a %i access-loss error for a deep-linked report instead of loading forever", async (status) => {
+    vi.spyOn(securityApi, "listReports").mockResolvedValue([]);
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview());
+    vi.spyOn(securityApi, "getReport").mockRejectedValue(
+      new ApiFailure(status === 401 ? "unauthorized" : "forbidden", "Access denied.", status),
+    );
+
+    window.location.hash = "#/security-review/rep-denied";
+    render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+
+    expect(await screen.findByText("Access denied.")).toBeInTheDocument();
+    expect(screen.queryByText("Opening report")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Private security review" })).toBeInTheDocument();
+  });
 });

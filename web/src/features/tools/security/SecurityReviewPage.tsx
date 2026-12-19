@@ -128,13 +128,13 @@ export function SecurityReviewPage({
     setSeverityFilter("all");
     setDispositionFilter("all");
     setReportError(null);
-    setRouteError(null);
     setView("start");
   }, []);
 
   // Clear all private state on project switch or when project trust is revoked.
   useEffect(() => {
     clearPrivateState();
+    setRouteError(null);
   }, [selectedProjectId, selectedProject?.trusted, clearPrivateState]);
 
   // Load report history when a trusted project is selected.
@@ -225,6 +225,7 @@ export function SecurityReviewPage({
           if (controller.signal.aborted) return;
           if (isAccessLoss(error)) {
             clearPrivateState();
+            setRouteError(errorMessage(error));
             return;
           }
           if (!(error instanceof ApiFailure) || error.status !== 404) {

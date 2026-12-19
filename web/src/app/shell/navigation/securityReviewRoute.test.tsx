@@ -153,4 +153,19 @@ describe("SecurityReviewPage on the app route", () => {
     expect(getReport).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("Private security review")).toBeNull();
   });
+
+  it.each([401, 403])("shows a %i access-loss error for a deep-linked report instead of spinning", async (status) => {
+    vi.spyOn(securityApi, "getReport").mockRejectedValue(
+      new ApiFailure(status === 401 ? "unauthorized" : "forbidden", "Access denied.", status),
+    );
+    vi.spyOn(securityApi, "listReports").mockResolvedValue([]);
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview());
+
+    window.location.hash = `#/security-review/${status}-report`;
+    render(<App />);
+
+    expect(await screen.findByText("Access denied.")).toBeInTheDocument();
+    expect(screen.queryByText("Opening report")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Private security review" })).toBeInTheDocument();
+  });
 });
