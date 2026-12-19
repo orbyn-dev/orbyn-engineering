@@ -31,10 +31,19 @@ async fn bounded_timer_pauses_one_failure_episode_at_grace_without_sleeping_for_
         "the grace timer should pause the unresolved failure episode"
     );
     assert_eq!(requests(&f).len(), 1, "the timer never sends a second ask");
-    assert_eq!(goal(&f).attempts.len(), 1);
-    let (label, _, cause) = pause_record(&f).expect("pause record");
-    assert_eq!(label, "Stopped · repeated failure");
-    assert_eq!(cause, "repeated_failure");
+    let paused = goal(&f);
+    assert_eq!(paused.attempts.len(), 1);
+    assert!(
+        !f.core
+            .crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .stall_episodes
+            .contains_key(TASK)
+    );
+    let evidence = paused.attempts[0].evidence.as_deref().unwrap_or_default();
+    assert!(evidence.contains("repeated_failure"), "{evidence}");
 }
 
 #[tokio::test(start_paused = true)]

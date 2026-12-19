@@ -31,15 +31,26 @@ async fn bounded_grace_timer_pauses_one_e2_failure_episode_without_real_sleep() 
     tokio::time::advance(Duration::from_secs(grace + 1)).await;
     assert!(
         wait_until(100, Duration::from_millis(1), || {
-            pause_record(&f).map(|_| ())
+            (bot(&f).state == BotSessionState::Paused).then_some(())
         })
         .await
         .is_some(),
         "the grace timer should pause the unresolved non-goal failure episode"
     );
-    let (label, summary, cause) = pause_record(&f).expect("pause record");
-    assert_eq!(cause, "repeated_failure");
-    assert_eq!(label, "Stopped · repeated failure");
+    assert!(
+        !f.core
+            .crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .stall_episodes
+            .contains_key(&f.task),
+        "no-live-run fallback cleans up stall_episodes"
+    );
+    let state = bot(&f);
+    assert_eq!(state.state, BotSessionState::Paused);
+    assert_eq!(state.status_label, "Stopped · repeated failure");
+    let summary = state.last_error.unwrap_or_default();
     assert!(
         summary
             .contains("stall pause: repeated_failure; kind=repeated_failure; tool=Bash; count=3"),
@@ -50,9 +61,6 @@ async fn bounded_grace_timer_pauses_one_e2_failure_episode_without_real_sleep() 
         "no raw tool arguments in the pause summary"
     );
     assert_eq!(requests(&f).len(), 1, "the timer never sends a second ask");
-    let state = bot(&f);
-    assert_eq!(state.state, BotSessionState::Paused);
-    assert_eq!(state.status_label, "Stopped · repeated failure");
     assert!(
         f.core.store.crew_goal(&f.parent).unwrap().is_none(),
         "no goal fabricated"
@@ -122,4 +130,31 @@ async fn human_stop_cancels_the_pending_e2_bounded_timer() {
     assert!(!evaluate(&f.core, &f.worker, unix_now() + 10_000).await);
     assert_eq!(requests(&f).len(), 1);
     f.core.runs.shutdown().await;
+}
+
+/// `schedule_timer` holds only `Weak<Core>` + `store.epoch()` so dropping `Core` is never blocked
+/// by a pending grace timer.
+#[tokio::test(start_paused = true)]
+async fn schedule_timer_captures_weak_core_and_does_not_leak_arc() {
+    let f = channel_fixture(DelegationOrigin::ChiefOfStaff, "running").await;
+    three_failures(&f, "weak", "{\"cmd\":\"false\"}");
+    let before = std::sync::Arc::strong_count(&f.core);
+    assert!(!evaluate(&f.core, &f.worker, unix_now()).await);
+    assert_eq!(
+        std::sync::Arc::strong_count(&f.core),
+        before,
+        "schedule_timer must hold Weak<Core>, not Arc<Core>"
+    );
+    let weak = std::sync::Arc::downgrade(&f.core);
+    let grace = f.core.config.crew_quiet_secs.clamp(1, 300) as u64;
+    f.core.runs.shutdown().await;
+    drop(f);
+    assert!(
+        weak.upgrade().is_none(),
+        "Core must drop even with a pending stall grace timer"
+    );
+    tokio::time::advance(Duration::from_secs(grace + 1)).await;
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
 }

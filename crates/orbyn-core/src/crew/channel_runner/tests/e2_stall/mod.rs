@@ -304,11 +304,17 @@ async fn non_goal_repeated_failure_asks_once_and_pauses_once_without_retry() {
             .active_by_child
             .contains_key(&f.worker)
     );
-    let (label, summary, cause) = pause_record(&f).expect("pause record");
-    assert_eq!(
-        (label.as_str(), cause.as_str()),
-        ("Stopped · repeated failure", "repeated_failure")
+    assert!(
+        !f.core
+            .crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .stall_episodes
+            .contains_key(&f.task),
+        "no-live-run fallback cleans up stall_episodes"
     );
+    let summary = state.last_summary.unwrap_or_default();
     assert!(summary.contains("repeated_failure") && !summary.contains(secret));
     assert!(!evaluate(&f.core, &f.worker, unix_now() + 10_000).await);
     assert_eq!(requests(&f).len(), 1);
@@ -339,7 +345,15 @@ async fn non_goal_quiet_stall_asks_then_pauses_and_ack_closes_without_pause() {
             .contains("unacknowledged_stall")
     );
     assert!(f.core.store.crew_goal(&f.parent).unwrap().is_none());
-    assert_eq!(pause_record(&f).expect("pause").2, "unacknowledged_stall");
+    assert!(
+        !f.core
+            .crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .stall_episodes
+            .contains_key(&f.task)
+    );
 
     let acked = channel_fixture(DelegationOrigin::ChiefOfStaff, "running").await;
     plan_progress(&acked);
@@ -376,7 +390,16 @@ async fn non_goal_third_episode_pauses_and_restart_is_fail_open_and_adopts_row()
         "third unresolved episode pauses instead of asking"
     );
     assert_eq!(bot(&f).state, BotSessionState::Paused);
-    assert_eq!(pause_record(&f).expect("pause").2, "repeated_failure");
+    assert_eq!(bot(&f).status_label, "Stopped · repeated failure");
+    assert!(
+        !f.core
+            .crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .stall_episodes
+            .contains_key(&f.task)
+    );
 
     let restarted = channel_fixture(DelegationOrigin::ChiefOfStaff, "running").await;
     for n in 0..8 {

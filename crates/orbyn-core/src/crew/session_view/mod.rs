@@ -228,16 +228,18 @@ impl Core {
                     if existing.checkpoint.is_none() {
                         existing.checkpoint = checkpoints.get(&attempt.task_id).cloned();
                     }
-                    // A goal attempt may carry the human-stop evidence while the channel label
-                    // is only the generic Stopped; upgrade only from a real recorded fact.
-                    let attempt_stop = worker_stop_code(
-                        &existing.status_label,
-                        Some(attempt),
-                        worker_stall_cause(self, Some(&attempt.task_id)),
-                        false,
-                    );
-                    if attempt_stop.is_some() {
-                        existing.stop_code = attempt_stop;
+                    if existing.task_id.as_deref() == Some(attempt.task_id.as_str()) {
+                        // A goal attempt may carry the human-stop evidence while the channel label
+                        // is only the generic Stopped; upgrade only from a real recorded fact.
+                        let attempt_stop = worker_stop_code(
+                            &existing.status_label,
+                            Some(attempt),
+                            worker_stall_cause(self, Some(&attempt.task_id)),
+                            false,
+                        );
+                        if attempt_stop.is_some() {
+                            existing.stop_code = attempt_stop;
+                        }
                     }
                     continue;
                 }
