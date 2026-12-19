@@ -27,12 +27,36 @@ pub(crate) const QUERY_KEY: &str = "crew.briefing.read.v1";
 pub(crate) struct BriefingReader<'a> {
     store: &'a Store,
     scope: RequestScope<'a>,
+    #[cfg(test)]
+    read_hook: Option<Box<dyn Fn(&'static str) + Send + Sync>>,
 }
 
 impl<'a> BriefingReader<'a> {
     pub(crate) fn for_project(store: &'a Store, project_id: &'a str) -> Result<Self> {
         let scope = RequestScope::project(project_id)?;
-        Ok(Self { store, scope })
+        Ok(Self {
+            store,
+            scope,
+            #[cfg(test)]
+            read_hook: None,
+        })
+    }
+
+    /// Test seam: observes each record group as it is read, so a test can cancel the call
+    /// between two of `load_snapshot`'s reads deterministically.
+    #[cfg(test)]
+    pub(super) fn set_read_hook_for_test(
+        &mut self,
+        hook: impl Fn(&'static str) + Send + Sync + 'static,
+    ) {
+        self.read_hook = Some(Box::new(hook));
+    }
+
+    fn after_read(&self, _group: &'static str) {
+        #[cfg(test)]
+        if let Some(hook) = &self.read_hook {
+            hook(_group);
+        }
     }
 
     pub(crate) fn project_id(&self) -> &'a str {
@@ -55,37 +79,51 @@ impl<'a> BriefingReader<'a> {
     }
 
     fn decisions(&self) -> Result<Vec<CrewDecision>> {
-        self.store.list_decisions(self.project_id())
+        let decisions = self.store.list_decisions(self.project_id())?;
+        self.after_read("decisions");
+        Ok(decisions)
     }
 
     fn checkpoints(&self) -> Result<Vec<CrewWorkerCheckpoint>> {
-        self.store.list_crew_worker_checkpoints(self.project_id())
+        let checkpoints = self.store.list_crew_worker_checkpoints(self.project_id())?;
+        self.after_read("checkpoints");
+        Ok(checkpoints)
     }
 
     fn observations(&self) -> Result<Vec<AlwaysOnObservation>> {
-        self.store.list_always_on_observations(self.project_id())
+        let observations = self.store.list_always_on_observations(self.project_id())?;
+        self.after_read("observations");
+        Ok(observations)
     }
 
     fn features(&self) -> Result<Vec<CrewFeatureHealth>> {
-        self.store.list_crew_feature_health(self.project_id())
+        let features = self.store.list_crew_feature_health(self.project_id())?;
+        self.after_read("features");
+        Ok(features)
     }
 
     fn routines(&self) -> Result<Vec<CrewRoutineChain>> {
-        self.store.list_crew_routine_chains(self.project_id())
+        let routines = self.store.list_crew_routine_chains(self.project_id())?;
+        self.after_read("routines");
+        Ok(routines)
     }
 
     fn paused_receipts(&self) -> Result<Vec<CrewRoutineReceipt>> {
-        self.store.list_crew_routine_receipts_by_status(
+        let receipts = self.store.list_crew_routine_receipts_by_status(
             self.project_id(),
             RoutineReceiptStatus::PausedForApproval,
-        )
+        )?;
+        self.after_read("paused_receipts");
+        Ok(receipts)
     }
 
     fn dispatched_receipts(&self) -> Result<Vec<CrewRoutineReceipt>> {
-        self.store.list_crew_routine_receipts_by_status(
+        let receipts = self.store.list_crew_routine_receipts_by_status(
             self.project_id(),
             RoutineReceiptStatus::Dispatched,
-        )
+        )?;
+        self.after_read("dispatched_receipts");
+        Ok(receipts)
     }
 }
 
