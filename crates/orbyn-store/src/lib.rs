@@ -134,6 +134,8 @@ pub struct Store {
     /// Counts local changes that queued an account field, to wake the sync worker.
     pub(crate) account_changes: tokio::sync::watch::Sender<u64>,
     pub(crate) upgrade: Option<orbyn_contracts::DatabaseUpgrade>,
+    /// Name of a corrupt database moved aside when this start created a fresh one.
+    pub(crate) quarantined: Option<String>,
     /// One lock per Crew task being cancelled, so two cancels of a task run one after the other.
     pub(crate) cancels:
         Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,

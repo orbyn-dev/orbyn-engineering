@@ -168,8 +168,8 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
         sql!("crew_planning/checkpoints/crew_checkpoint_requests_all_channel.sql"),
     ),
     (143, sql!("crew_background/crew_dispatch_intents.sql")),
+    (144, sql!("store_hardening_indexes.sql")),
 ];
-
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
 CREATE TABLE engine_installs (

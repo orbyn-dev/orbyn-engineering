@@ -40,7 +40,10 @@ fn fresh_database_records_main_128_to_133_and_usage_134_to_140() {
     let path = dir.path().join("fresh.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
     let versions = recorded_versions(&store);
-    assert_eq!(versions.last(), Some(&143));
+    assert_eq!(
+        versions.last(),
+        migrations::MIGRATIONS.last().map(|(version, _)| version)
+    );
     assert!(versions.contains(&127), "prior migrations apply");
     for version in 128..=143 {
         assert!(
@@ -227,7 +230,10 @@ fn usage_134_to_140_reapplies_over_main_ledger_and_reopens() {
                 "attempt {attempt}: migration {version} must stay recorded"
             );
         }
-        assert_eq!(versions.last(), Some(&143));
+        assert_eq!(
+            versions.last(),
+            migrations::MIGRATIONS.last().map(|(version, _)| version)
+        );
         for table in [
             "usage_requests",
             "run_usage_context",
@@ -292,7 +298,10 @@ fn usage_tables_beside_main_ledger_without_132_apply_132_to_140() {
             "migration {version} is recorded after reopen"
         );
     }
-    assert_eq!(versions.last(), Some(&143));
+    assert_eq!(
+        versions.last(),
+        migrations::MIGRATIONS.last().map(|(version, _)| version)
+    );
     assert!(has_table(&reopened.reader(), "usage_requests"));
     assert!(has_table(&reopened.reader(), "crew_workflows"));
     for table in COUNTEREXAMPLE_TABLES {

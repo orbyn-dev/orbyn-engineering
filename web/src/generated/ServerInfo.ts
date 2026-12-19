@@ -22,6 +22,11 @@ environment_icon?: string,
  */
 database_upgrade?: DatabaseUpgrade, 
 /**
+ * Name of the old database file when this start quarantined a corrupt one
+ * (`PRAGMA quick_check(1)` failed) and created a fresh database beside it.
+ */
+database_quarantine?: string, 
+/**
  * `true` when this service runs with Crew Preview on (`ORBYN_CREW_PREVIEW`, on by default; `=0` or `=false`
  * opts out). Absent means off. It is read-only here: the flag is set by the service's own start, never by a request.
  */

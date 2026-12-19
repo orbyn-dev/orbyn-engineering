@@ -67,6 +67,7 @@ async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
         channel: Some(orbyn_core::settings::environment::release_channel()),
         environment_icon: state.core.environment_icon().ok().flatten(),
         database_upgrade: state.core.database_upgrade(),
+        database_quarantine: state.core.database_quarantine(),
         crew_preview: state.core.config.crew_preview.then_some(true),
         stream: Some(super::stream_mux::VERSION),
     })

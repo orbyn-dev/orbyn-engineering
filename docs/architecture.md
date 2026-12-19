@@ -6405,8 +6405,15 @@ forward-only, applied in a transaction at startup, and recorded in
 `schema_migrations`. Every migration recorded after checksum tracking stores the SHA-256
 of its SQL (LF-normalized) beside its version; legacy rows keep a NULL checksum and are
 not verified. A recorded checksum that no longer matches this build's SQL, or names an
-unknown migration, refuses the open before any migration runs. A database from a newer
-version is refused, not opened. A start
+unknown migration, refuses the open before any migration runs. `PRAGMA quick_check(1)`
+runs on every open before migrating; a database that fails is moved aside with its
+WAL/SHM sidecars to `<db>.corrupt-<unix-time>` and a fresh database starts in its place;
+`/api/info` exposes that file name as `database_quarantine` for diagnostics; the current
+web UI does not surface it automatically. To recover it manually, stop Orbyn, remove the
+fresh database and its `-wal`/`-shm` files, and rename the quarantined file and its
+sidecars back to the original name. The store logs a warning with the quarantined path. Restart recovery sweeps one immediate
+transaction and each matches an index from migration 144 instead of scanning JSON
+columns. A database from a newer version is refused, not opened. A start
 that moves an existing database forward reports `database_upgrade: {from, to}` in
 `/api/info`, and the web shows one toast per upgrade; a database this start created
 reports nothing. Orbyn has no older thread database to import (A54), so this forward

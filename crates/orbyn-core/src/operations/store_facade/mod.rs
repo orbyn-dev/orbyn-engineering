@@ -38,6 +38,10 @@ impl Core {
         self.store.upgrade()
     }
 
+    pub fn database_quarantine(&self) -> Option<String> {
+        self.store.quarantined_database().map(str::to_owned)
+    }
+
     pub fn store_epoch(&self) -> &str {
         self.store.epoch()
     }

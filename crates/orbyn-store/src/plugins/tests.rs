@@ -49,9 +49,11 @@ fn migration_142_and_143_upgrade_from_133_preserving_existing_rows_and_passes_he
     drop(conn);
 
     let store = Store::open(&path, "epoch-141").unwrap();
-    let upgrade = store.upgrade().expect("expected upgrade from 133 to 143");
+    let upgrade = store
+        .upgrade()
+        .expect("expected upgrade from 133 to the latest schema");
     assert_eq!(upgrade.from, 133);
-    assert_eq!(upgrade.to, 143);
+    assert_eq!(upgrade.to, MIGRATIONS.last().unwrap().0);
     store.quick_health_check().unwrap();
 
     assert_eq!(store.project("proj-1").unwrap().name, "repo");

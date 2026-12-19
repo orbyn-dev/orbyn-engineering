@@ -23,14 +23,7 @@ impl Store {
     /// Runs `PRAGMA quick_check(1)` on the SQLite database to verify structural integrity.
     pub fn quick_health_check(&self) -> Result<()> {
         let conn = self.reader();
-        let status: String = conn.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
-        if status.eq_ignore_ascii_case("ok") {
-            Ok(())
-        } else {
-            Err(CoreError::Internal(format!(
-                "SQLite integrity check failed: {status}"
-            )))
-        }
+        crate::db::integrity::check_integrity(&conn)
     }
 
     pub fn list_crew_worker_checkpoints(
