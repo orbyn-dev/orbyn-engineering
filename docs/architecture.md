@@ -5308,7 +5308,10 @@ sequence found within budget and repeats it from fresh state; only a repeatable 
 finding. Run settlement, finding creation and finding events commit in one transaction. One active finding covers a scenario version (rerunning it does not reset repair
 attempts; verified or dismissed findings allow a new record); one repair owner and a different
 independent verifier are required, verification needs a passing run finished after the
-assignment, and a failed-verification attempt limit escalates to the person. Evidence is redacted
+assignment, and a failed-verification attempt limit escalates to the person. A repeatable finding
+in a Ready project automatically selects one repair owner (a Builder writer first) and a different
+independent verifier (a Reviewer first), dispatches the owner through Crew delegation and records
+the task on the assignment. Evidence is redacted
 by default and the scenario retired or revised mid-run makes that run stale. A repeatable
 failure records the redacted observed frames of its first failing fresh repeat for the inline
 replay; a pass records none. In a Chief thread the finding is a persisted

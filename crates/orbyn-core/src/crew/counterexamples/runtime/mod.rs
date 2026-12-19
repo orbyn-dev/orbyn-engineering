@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use orbyn_contracts::{
     AgUiEvent, CounterexampleFinding, CounterexampleRun, CounterexampleRunReport,
-    CounterexampleScenario, RunStatus, RunnerIdentity, ScenarioRunStart, ScenarioStatus,
+    CounterexampleScenario, FindingState, RunStatus, RunnerIdentity, ScenarioRunStart,
+    ScenarioStatus,
 };
 use orbyn_crew::counterexamples::{
     Budget as EngineBudget, ScenarioSpec as EngineSpec, Schedule, generate_schedules,
@@ -261,7 +262,7 @@ impl Core {
     /// Persists the replay outcome only while the run is still running; a cancellation wins.
     /// A scenario change or revoked trust makes the run stale, never a pass or a finding.
     async fn counterexample_settle(
-        &self,
+        self: &Arc<Self>,
         run: &CounterexampleRun,
         scenario: &CounterexampleScenario,
         outcome: ReplayOutcome,
@@ -346,6 +347,27 @@ impl Core {
                 .store
                 .counterexample_interrupt_run(&run.project_id, &run.id);
             return Err(error);
+        }
+        // A newly created finding gets one automatic repair owner and a different independent
+        // verifier. Re-running a scenario version that already has an active finding writes no
+        // new finding, so its attempts and assignment stay untouched.
+        if let Ok(Some(created)) = self
+            .store
+            .counterexample_finding_for_run(&run.project_id, &run.id)
+            && created.state == FindingState::Open
+            && created.assignment.is_none()
+        {
+            let core = self.clone();
+            let project = created.project_id;
+            let finding_id = created.id;
+            tokio::spawn(async move {
+                if let Err(error) = core
+                    .counterexample_auto_dispatch_finding(&project, &finding_id)
+                    .await
+                {
+                    tracing::debug!(%error, finding = %finding_id, "automatic Counterexample repair was not dispatched");
+                }
+            });
         }
         Ok(())
     }

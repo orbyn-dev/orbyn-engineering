@@ -289,7 +289,8 @@ impl Core {
     /// failing increments attempts and escalates at the bounded limit instead of looping. When a
     /// repair task was dispatched for the finding, escalation moves that task to `needs_person`
     /// (so the existing needs-you list shows it); otherwise the finding's Chief thread is woken
-    /// with a short note. The finding is never re-dispatched automatically.
+    /// with a short note. Below the bounded limit, a failed verification redispatches the same
+    /// owner; at the limit, nothing is re-dispatched and the escalation asks a person to decide.
     pub fn crew_counterexample_verify_finding(
         self: &Arc<Self>,
         project: &str,
