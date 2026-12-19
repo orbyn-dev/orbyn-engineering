@@ -9,7 +9,8 @@ it("serves DeepSeek's real npm install guidance and upstream vendor page when ds
     install_command: "npm install -g --ignore-scripts @deepseek-ai/dsh",
     vendor_page: { url: "https://github.com/deepseek-ai/deepseek-harness", domain: "github.com" },
   });
-  expect(api.handle("GET", "/api/providers").body.install_commands.deepseek).toBe(
+  const providers = api.handle("GET", "/api/providers").body as { install_commands?: Record<string, string> };
+  expect(providers.install_commands?.deepseek).toBe(
     "npm install -g --ignore-scripts @deepseek-ai/dsh",
   );
 });
