@@ -12,7 +12,10 @@
 pub use crate::store::crew_routines::{dag, is_in_quiet_hours};
 mod observations;
 
-use orbyn_contracts::{CreateRoutineChainRequest, CrewRoutineChain, RoutineTriggerOutcome};
+use orbyn_contracts::{
+    CreateRoutineChainRequest, CrewRoutineChain, CrewRoutineReceipt, RoutineReceiptStatus,
+    RoutineTriggerOutcome,
+};
 use serde_json::json;
 
 use crate::app::Core;
@@ -208,5 +211,88 @@ impl Core {
                 cutoff_ts: &cutoff_ts,
                 retention_secs: RECEIPT_RETENTION_SECS,
             })
+    }
+
+    /// Explicitly approves a paused routine receipt: dispatches its bounded action with
+    /// person authority, records Completed/Failed, then continues linked downstream steps
+    /// without bypassing their own quiet-hours or approval gates.
+    pub fn approve_crew_routine_chain(
+        &self,
+        project_id: &str,
+        routine_id: &str,
+        source_revision: &str,
+    ) -> Result<CrewRoutineReceipt> {
+        self.routines_access(project_id)?;
+        let revision = validate_safe_text(source_revision, MAX_REVISION_CHARS, "source_revision")?;
+        let receipt = self
+            .store
+            .get_crew_routine_receipt(project_id, routine_id, &revision)?
+            .ok_or_else(|| CoreError::NotFound("routine_receipt".into()))?;
+        if receipt.status != RoutineReceiptStatus::PausedForApproval {
+            return Err(CoreError::Invalid(format!(
+                "routine receipt is {}, not paused_for_approval.",
+                receipt.status.as_str()
+            )));
+        }
+        let routines = self.list_crew_routine_chains(project_id)?;
+        let chain = routines
+            .iter()
+            .find(|routine| routine.id == routine_id)
+            .ok_or_else(|| CoreError::NotFound("routine_chain".into()))?;
+        if !chain.enabled {
+            return Err(CoreError::Invalid("routine chain is disabled.".into()));
+        }
+        let hour = (unix_now().rem_euclid(86400) / 3600) as u8;
+        let outcome = self.trigger_routine_chain(
+            project_id,
+            routine_id,
+            &revision,
+            receipt.hop_count,
+            hour,
+            true,
+        )?;
+        if outcome != RoutineTriggerOutcome::Dispatched {
+            return Err(CoreError::Invalid(format!(
+                "routine approval did not dispatch ({outcome:?})."
+            )));
+        }
+        let ts = now();
+        let status = match self.execute_routine_action(
+            project_id,
+            chain,
+            &revision,
+            receipt.hop_count,
+            "person",
+        ) {
+            Ok(status) => status,
+            Err(error) => {
+                let _ = self.store.complete_crew_routine_receipt(
+                    project_id,
+                    routine_id,
+                    &revision,
+                    RoutineReceiptStatus::Failed,
+                    "person",
+                    &ts,
+                );
+                return Err(error);
+            }
+        };
+        let completed = self.store.complete_crew_routine_receipt(
+            project_id, routine_id, &revision, status, "person", &ts,
+        )?;
+        if status != RoutineReceiptStatus::Completed {
+            return Ok(completed);
+        }
+        if let Some(next_id) = chain.next_routine_id.as_deref() {
+            self.dispatch_routine_chain_from(
+                project_id,
+                &routines,
+                next_id,
+                &revision,
+                receipt.hop_count.saturating_add(1),
+                hour,
+            )?;
+        }
+        Ok(completed)
     }
 }

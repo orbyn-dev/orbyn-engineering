@@ -124,6 +124,17 @@ fn hop_limit_dedup_quiet_hours_and_approval_gate_enforced() {
             .unwrap(),
         RoutineTriggerOutcome::SkippedQuietHours
     );
+    // The same revision dispatches once quiet hours end; the skip is not a 7-day dedup receipt.
+    assert_eq!(
+        core.trigger_routine_chain(&project_id, &check_routine.id, "rev-quiet", 0, 14, false)
+            .unwrap(),
+        RoutineTriggerOutcome::Dispatched
+    );
+    assert_eq!(
+        core.trigger_routine_chain(&project_id, &check_routine.id, "rev-quiet", 0, 14, false)
+            .unwrap(),
+        RoutineTriggerOutcome::AlreadyProcessed
+    );
 
     // Normal daytime hour (14:00 UTC) -> Dispatched.
     assert_eq!(
@@ -242,12 +253,12 @@ fn observation_feeds_the_briefing_once_and_respects_the_approval_boundary() {
     let correction = register(
         "Prepare patch",
         RoutineActionKind::PrepareCorrection,
-        Some(final_step.id),
+        Some(final_step.id.clone()),
     );
     register(
         "Verify feature",
         RoutineActionKind::RevalidateFeature,
-        Some(correction.id),
+        Some(correction.id.clone()),
     );
     for revision in ["rev-1", "rev-1", "rev-2"] {
         core.record_always_on_observation(
@@ -276,6 +287,6 @@ fn observation_feeds_the_briefing_once_and_respects_the_approval_boundary() {
         2
     );
     let actions = briefing.recommended_next_actions.join(" ");
-    assert!(actions.contains("Verify feature"));
+    assert!(actions.contains("Resolve 2 blocker"));
     assert!(!actions.contains("Review patch"));
 }
