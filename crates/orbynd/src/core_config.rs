@@ -110,7 +110,7 @@ pub(crate) fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConf
     config.code_mode = env_flag_default_on("ORBYN_CODE_MODE");
     config.issues = env_flag_default_on("ORBYN_ISSUES");
     config.multi_repo = env_flag_default_on("ORBYN_MULTI_REPO");
-    apply_kernel_env(&mut config);
+    apply_kernel_env(&mut config)?;
     (
         config.crew_merge_required_checks,
         config.crew_merge_watch_interval,
