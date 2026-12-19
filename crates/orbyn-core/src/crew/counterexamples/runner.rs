@@ -19,6 +19,18 @@ const MAX_CAPABILITIES_BYTES: usize = 256 * 1024;
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_STDERR_BYTES: usize = 64 * 1024;
 pub(crate) const CAPABILITIES_TIMEOUT: Duration = Duration::from_secs(15);
+/// Grace after SIGTERM so the runner can stop its own child tree and remove its temp folder
+/// before the owned process tree is killed outright.
+const TERMINATE_GRACE: Duration = Duration::from_secs(3);
+
+/// Removes the core-owned temp root on every exit path, including a killed wrapper.
+struct TempRoot(PathBuf);
+
+impl Drop for TempRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 /// Where the approved runner executable is. Person-configured; `None` means Counterexamples
 /// cannot execute and reports unavailable, never a pass.
@@ -117,6 +129,17 @@ impl ProcessRunner {
         }
         let mut command = tokio::process::Command::new(&self.config.program);
         crate::host::child_env::for_tool(command.as_std_mut());
+        let temp_root = std::env::temp_dir().join(format!(
+            "orbyn-counterexample-core-{}",
+            crate::util::new_id()
+        ));
+        std::fs::create_dir_all(&temp_root).map_err(|error| {
+            failed(format!(
+                "Could not create the Counterexamples temp folder: {error}."
+            ))
+        })?;
+        let _temp_root = TempRoot(temp_root.clone());
+        command.env("ORBYN_COUNTEREXAMPLE_TEMP_ROOT", &temp_root);
         command.args(&self.config.args);
         if capabilities {
             command.arg("--capabilities");
@@ -129,17 +152,22 @@ impl ProcessRunner {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut child = command.spawn().map_err(|error| {
+        // ManagedChild owns the whole runner process tree (process group on Unix, job object on
+        // Windows). A timeout, cancellation or dropped future ends nested Playwright/Chromium
+        // processes as well as the wrapper, never only the direct child.
+        let mut child = crate::host::process::ManagedChild::spawn(command).map_err(|error| {
             failed(format!(
                 "Could not start the Counterexamples runner: {error}."
             ))
         })?;
-        let stdin = child.stdin.take();
+        let stdin = child.child_mut().stdin.take();
         let stdout = child
+            .child_mut()
             .stdout
             .take()
             .ok_or_else(|| failed("The Counterexamples runner has no output pipe."))?;
         let stderr = child
+            .child_mut()
             .stderr
             .take()
             .ok_or_else(|| failed("The Counterexamples runner has no error pipe."))?;
@@ -169,24 +197,40 @@ impl ProcessRunner {
             _ = wait_cancelled(cancel.as_mut()) => Waited::Cancelled,
         };
         let status = match waited {
-            Waited::Exit(Ok(status)) => status,
+            Waited::Exit(Ok(status)) => {
+                // End any descendant still holding an output pipe after the leader exited.
+                drop(child);
+                status
+            }
             Waited::Exit(Err(error)) => {
-                let _ = child.start_kill();
+                child.terminate();
+                drop(child);
+                out.abort();
+                err.abort();
+                write.abort();
                 return Err(failed(format!(
                     "The Counterexamples runner could not be waited on: {error}."
                 )));
             }
             Waited::Timeout => {
-                let _ = child.start_kill();
-                let _ = child.wait().await;
+                child.terminate();
+                let _ = tokio::time::timeout(TERMINATE_GRACE, child.wait()).await;
+                drop(child);
+                out.abort();
+                err.abort();
+                write.abort();
                 return Err(RunnerFailure {
                     reason: "The Counterexamples replay exceeded its time limit.".into(),
                     timed_out: true,
                 });
             }
             Waited::Cancelled => {
-                let _ = child.start_kill();
-                let _ = child.wait().await;
+                child.terminate();
+                let _ = tokio::time::timeout(TERMINATE_GRACE, child.wait()).await;
+                drop(child);
+                out.abort();
+                err.abort();
+                write.abort();
                 return Err(failed("The replay was cancelled."));
             }
         };

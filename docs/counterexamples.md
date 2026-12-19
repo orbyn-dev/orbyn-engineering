@@ -74,6 +74,10 @@ route; a scenario never promotes itself.
 Execution is gated on an explicitly configured runner, never a default: `ORBYN_COUNTEREXAMPLES_RUNNER`
 names a program (JSON `{program, args, cwd}` or a bare path). The program runs out of process with
 a scrubbed environment and bounded time and output. No local Rust build fallback exists.
+The runner runs in its own process tree (process group on Unix, job object on Windows), so timeout
+or cancellation stops nested browser processes as well as the wrapper; the core owns and removes
+the runner temp root on every exit path, including a wrapper killed on Windows, and the browser
+runner tears down its nested Playwright group and removes its own temp folder on signal/timeout.
 
 - Capability probe: `program args... --capabilities` prints a `RunnerCapabilities` JSON object
   (name, version, digest, fixtures with digests, max schedules, replay budget).
@@ -88,8 +92,8 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
   anything else makes the run inconclusive. Raw observer samples, DOM or repository prose are never
   persisted in a report, finding or thread event. Runner failure diagnostics are folded to one line,
   redacted with the display redactor and capped at 240 characters before they may appear in an
-  inconclusive run or comparison error; raw stderr is never stored verbatim, and the thread fallback
-  for an inconclusive comparison is a fixed public sentence.
+  inconclusive run or comparison error, including a fresh-repeat error; raw stderr is never stored
+  verbatim, and the thread fallback for an inconclusive comparison is a fixed public sentence.
 - Trust anchor: the runner and fixture digests bind the runner identity and fixture format, not the
   fixture's source code. The person-configured executable path is the trust boundary (there is no
   default runner), and the browser runner's digest covers its wrapper, observer and harness files;
