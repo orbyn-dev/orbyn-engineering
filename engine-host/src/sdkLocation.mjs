@@ -1,4 +1,4 @@
-// Where the host loads the Claude and Cursor SDKs from. They are dependencies shipped as a `node_modules` folder beside the
+// Where the host loads the Cursor SDK from. It is a dependency shipped as a `node_modules` folder beside the
 // host (engine-host/scripts/prepare-sdks.mjs, docs/sdk-default-plan.md step 4), because the single executable cannot hold their
 // native files. Order: an override env var, then `sdk/node_modules/<pkg>` beside the executable, then `../Resources/sdk/...`
 // (the macOS app bundle: Contents/MacOS/<host> next to Contents/Resources), else the bare package name (development).

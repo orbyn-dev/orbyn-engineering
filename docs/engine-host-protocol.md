@@ -1,11 +1,12 @@
 # Engine host protocol
 
 The wire contract between the Rust core and `orbyn-engine-host`, the signed Node SEA binary that runs
-engine SDKs and libraries (Claude Agent SDK, Cursor SDK, OpenCode, Muse, ACP, Codex and Pi).
+engine SDKs and libraries (Cursor SDK, OpenCode, Muse, ACP, Codex and Pi). Claude is not a host family: it runs only
+through the Rust CLI driver, and the Claude Agent SDK is not a dependency.
 The Rust `HostDriver{family}` implements `EngineDriver` against this document; the host implements
 the other side. Neither side reads the other's code.
 
-Status: slices 1 and 2 of the Rust side are built (spawn and handshake, runs, steer, cancel, restarts, status; then permissions, questions, stop, restart and the spawn secret); the Claude family is default-on (`ORBYN_ENGINE_HOST_CLAUDE=0` opts out), the Cursor, ACP and Pi families are behind their own flags (`=1`) and the Codex family is registered without one; the Rust side of Pi is wired behind `ORBYN_ENGINE_HOST_PI=1` (see the Pi family below). The shape follows the
+Status: slices 1 and 2 of the Rust side are built (spawn and handshake, runs, steer, cancel, restarts, status; then permissions, questions, stop, restart and the spawn secret); the Cursor, ACP and Pi families are behind their own flags (`=1`) and the Codex family is registered without one; the Rust side of Pi is wired behind `ORBYN_ENGINE_HOST_PI=1` (see the Pi family below). The shape follows the
 worker protocol of T3 Code's Cursor provider (MIT, `CursorAgentSdkWorkerProtocol.ts`), with three
 changes: a version handshake, `permission`/`question` frames so policy stays in Rust, and
 per-run confinement inputs supplied by Rust.
@@ -13,7 +14,7 @@ per-run confinement inputs supplied by Rust.
 ## Ground rules
 
 1. **Policy stays in Rust.** The host never decides whether a tool may run. Every engine permission
-   request (Claude `canUseTool`, ACP `request_permission`, Codex approval) becomes a `permission`
+   request (ACP `request_permission`, Codex approval, Cursor or Muse approval) becomes a `permission`
    frame that the core answers through `ApprovalGate` (write scope, plan mode, Autopilot review,
    rules, Person routes). A host that cannot ask refuses the tool.
 2. **The host holds no credentials of its own.** It receives only the environment the core
@@ -23,7 +24,7 @@ per-run confinement inputs supplied by Rust.
    the prompt's own turn, no-reply) are applied by the host adapter for its family and by the core
    on top; the transport adds no new way to end a run.
 4. **One process per family** (per instance where the SDK reads process-global environment, such as
-   `CLAUDE_CONFIG_DIR`). Cursor is pooled in one host. Idle hosts are stopped by the core, which owns the idle timeout and never stops a host that still has an open `background` event; the host keeps no timer of its own.
+   a process-global SDK environment). Cursor is pooled in one host. Idle hosts are stopped by the core, which owns the idle timeout and never stops a host that still has an open `background` event; the host keeps no timer of its own.
 
 ## Transport
 
@@ -39,16 +40,16 @@ A frame over 8 MiB is a protocol error. Large payloads (file contents, diffs) tr
 The core starts the host as `orbyn-engine-host <family> [flags]` and the host speaks first:
 
 ```json
-{"type":"hello","protocol":1,"host":"0.1.0","family":"claude","sdk":{"name":"@anthropic-ai/claude-agent-sdk","version":"0.3.321"},"capabilities":["steer","fork","models","usage","readHistory","readSubagent","rollback","stopTask","background"]}
+{"type":"hello","protocol":1,"host":"0.1.0","family":"cursor","sdk":{"name":"@cursor/sdk","version":"1.5.5"},"capabilities":["steer","models","usage","stopTask"]}
 ```
 
 The core answers with the one request it may send before `ready`:
 
 ```json
-{"id":1,"type":"init","protocol":1,"instance":"claude-default","logLevel":"info"}
+{"id":1,"type":"init","protocol":1,"instance":"cursor-default","logLevel":"info"}
 ```
 
-The host replies `{"type":"response","id":1,"ok":true,"result":{"ready":true}}`. A family that can check its SDK adds `"sdkMissing": true|false` (Claude and Cursor); the field is optional and an older host leaves it out.
+The host replies `{"type":"response","id":1,"ok":true,"result":{"ready":true}}`. A family that can check its SDK adds `"sdkMissing": true|false` (Cursor); the field is optional and an older host leaves it out.
 
 - `protocol` is an integer; a different number is a hard mismatch. The core refuses the host,
   fails nothing that is running (nothing is), and reports "The engine host does not match this app
@@ -109,19 +110,19 @@ Unknown request types get `ok:false` with `error.name = "UnsupportedRequest"`.
 - `delta.update` is the engine's own event, passed through unmodified (the SDK message). The core
   maps it to timeline events in `HostDriver{family}`, exactly as the CLI drivers map their stream JSON
   today. The host does not translate, which keeps replay transcripts byte-comparable with T3's.
-- A `question` frame is the engine asking the person something (Claude's `AskUserQuestion`); `input` is the engine's own, untouched. It blocks like a `permission` (no host timeout, refused on cancel or run end) and is answered by `respond` with `answers`. A `question` is never auto-answered by policy.
+- A `question` frame is the engine asking the person something (Codex's `item/tool/requestUserInput`, OpenCode's question form); `input` is the engine's own, untouched. It blocks like a `permission` (no host timeout, refused on cancel or run end) and is answered by `respond` with `answers`. A `question` is never auto-answered by policy.
 - A `permission` frame blocks the tool until `respond`. If the run is cancelled or the host's run
   ends first, the host resolves the pending SDK callback with a refusal and forgets the id; a late
   `respond` for an unknown id is ignored and counted in `log`, and the core drops its open approval for
   that `requestId`.
-  In the real Claude SDK, cancelling a run while a `permission` or `question` is open ends it as `runDone`
+  Cancelling a run while a `permission` or `question` is open ends it as `runDone`
   `ok:false` with kind `engine`; the core that sent the cancel does not record that as a failure.
 - The core answers a `permission` through `ApprovalGate` and a `question` through `QuestionDesk`; the person, a rule, plan mode, the write scope and Autopilot decide, never the host. Orbyn's own MCP tools (`mcp__orbyn_engineering__*`) govern themselves and are allowed without asking, as on the CLI path. A `question` with nothing to show is answered `deny` and never asked. Only one answer is ever sent for a request id: an answer that comes after the run ended, was cancelled or lost its host is dropped, and so is every ask still open when the host crashes.
 - `permission.tool` and `permission.input` are the engine's own, passed through untouched: the host
   adds no field to them and drops none (`requestId` and `sendId` live on the frame, outside `input`),
   because the core binds an approval to every request field but a short bookkeeping list. ACP option
   kinds are sent as received in `options`; the host never invents one. `respond` `allow` always reaches
-  the engine in its once-only form (Claude: allow with no `updatedPermissions`; ACP: `allow_once`); if
+  the engine in its once-only form (ACP: `allow_once`; other families: the engine's own once-only answer); if
   the engine offered only an always-allow option the host answers `deny`. The core never grants a
   session-wide allow. There is no host-side timeout on a pending `permission` (a person may take
   minutes), and `ping` keeps answering while one is pending. A `permission` pending at a host crash is
@@ -137,9 +138,9 @@ Unknown request types get `ok:false` with `error.name = "UnsupportedRequest"`.
 - `runDone` `result.usage` may also be present on a `cancelled` or `failed` result (the tokens spent before the end); the core treats it as optional on every `reason`.
 - `background` frames report shells, subagents and workflows the engine started, so rule 1 of the
   run-end contract can hold or report them. Families declare optional v1-compatible capability flags in `hello.capabilities`:
-  - `backgroundReport`: the family emits `background` `started`/`ended` frames (`opencode`, `claude`, `codex`; absent on `cursor`, `pi`, `acp`).
-  - `backgroundHold`: the family defers `closeSession` teardown while background tasks remain open for that session (`opencode`; absent on `claude`, `codex`, `cursor`, `pi`, `acp`).
-  - `stopTask`: the family accepts `stopTask` requests to stop a running background task (`opencode`, `claude`; absent on `codex`, `cursor`, `pi`, `acp`).
+- `backgroundReport`: the family emits `background` `started`/`ended` frames (`opencode`, `codex`; absent on `cursor`, `pi`, `acp`).
+- `backgroundHold`: the family defers `closeSession` teardown while background tasks remain open for that session (`opencode`; absent on `codex`, `cursor`, `pi`, `acp`).
+- `stopTask`: the family accepts `stopTask` requests to stop a running background task (`opencode`; absent on `codex`, `cursor`, `pi`, `acp`).
   When a family lacks `backgroundHold` (or when a host exits/crashes with open tasks), the core synthesizes `background.task.ended` with `state: "failed"` so no background task disappears silently.
 - `log` is for protocol-level events the core stores as run diagnostics (T3's `protocolLog`). Never
   put prompt text or tokens in `log`; the host redacts before sending.
@@ -222,7 +223,7 @@ Not run against a real Codex turn: every behaviour above comes from replayed T3 
 ## ACP family
 
 Family `acp` (`src/families/acp.mjs`) speaks the Agent Client Protocol, newline JSON-RPC 2.0 on stdio, to one agent
-process per open session. Capabilities: `steer`, `models` and `listSessions`. The Rust side maps every engine the native ACP driver serves through this family by default when `ORBYN_ENGINE_HOST` is set (`ORBYN_ENGINE_HOST_ACP=0` or `=false` opts out, matching Claude's default-on behavior); with the flag off those engines keep the
+process per open session. Capabilities: `steer`, `models` and `listSessions`. The Rust side maps every engine the native ACP driver serves through this family by default when `ORBYN_ENGINE_HOST` is set (`ORBYN_ENGINE_HOST_ACP=0` or `=false` opts out, matching the other default-on families); with the flag off those engines keep the
 Rust driver. The per-agent quirks and Kiro's launch/session knowledge
 are a plain-JavaScript port of T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc., commit
 `9168ca73d02003557725430b515b44e1551544af`): `provider-acp-registry`'s droid/omp/kimi flavours and
@@ -307,63 +308,6 @@ are a plain-JavaScript port of T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc., c
 - **Not supported by this family** (no capability): `fork` as a request (a Kiro turn fork is the `open` `fork` operation),
   `stopTask`, `background`, `rollback`, `readHistory`, a `usage` request, `probe`, and ACP `session/resume` for agents
   advertising neither `loadSession` nor `sessionCapabilities.resume`. Kiro's cloud-config call and `[STEERING ...]` note are filtered out (`src/families/kiroFilters.mjs`); its native session list/delete is not ported.
-
-## Claude family
-
-Family `claude` (`src/families/claude.mjs`) runs `query()` of `@anthropic-ai/claude-agent-sdk` over the person's own
-`claude`. Capabilities: `steer`, `fork`, `models`, `usage`, `readHistory`, `readSubagent`, `rollback`, `stopTask`,
-`background` and `backgroundReport` (`backgroundHold` is absent; `closeSession` emits `background` `ended` with `status: "killed"` for any still-open tasks).
-
-- **`rollback`** is allowed only when no run is open. The host closes the live query, sets `resume` to the current engine
-  session id and `resumeSessionAt` to the uuid of the last top-level `assistant` message (one with no
-  `parent_tool_use_id`) of the target turn; the next `send` builds a query with `resumeSessionAt`, so the engine resumes
-  after that message. An unknown turn, or a session with no engine session yet, answers `{ok:false}`. The engine session
-  id may change on the resumed query and is reported by a `session` frame as today.
-- **`readHistory`** calls the SDK's `getSessionMessages(engineSessionId, {dir: cwd})` and returns its messages unchanged.
-  A session with no engine session yet is `NoEngineSession`; an SDK without the function is `UnsupportedRequest`.
-- **`readSubagent`** calls `getSubagentMessages(engineSessionId, agentId, {dir: cwd, limit?})` and returns its messages
-  unchanged. `agentId` must be 1 to 128 letters, digits, underscores or hyphens; `limit` must be a positive integer no
-  greater than 5000; anything else is `InvalidRequest` (`kind: "invalid_request"`).
-- Both readers fail with `HistoryTooLarge` (`kind: "host"`, "This conversation is too large to read in one piece.")
-  when the messages' JSON exceeds the same 6 MiB budget as the OpenCode family's `readHistory`.
-
-None of these three requests has run against the real SDK or a real `claude`; they are tested against a fake SDK only.
-
-### Native Claude rewind: `open` with `resumeAt`
-
-The host keeps no rewind state. `rollback` cannot serve a rewind across runs (it needs the live host session and its in-memory
-turn heads, and the core opens a new host session for every run), so the core does not use it. A rewind works through `open`:
-
-- `open` with `operation: "resume"` accepts an optional `resumeAt`, the uuid of a **top-level assistant message** of the
-  engine session (one with no `parent_tool_use_id`). The host reads the session with `getSessionMessages(engineSessionId,
-  {dir: cwd})` and checks the uuid is there; it then passes it as `resumeSessionAt` on the first query of that host session only.
-- `resumeAt` with any other operation, a value that is not a uuid, a uuid the session does not hold or one that belongs to a
-  sub-agent fails `open` with `kind: "invalid_request"`; an SDK without `getSessionMessages` answers `UnsupportedRequest`.
-- The core chooses the uuid itself. The host's `turnId` is its own counter (`turn-<sendId>`), not a value in the session
-  file, so the core keeps the prompt's `messageId` as the run's engine turn on this path. `HostDriver::revert_session`
-  reads the session JSONL from the Claude history root by the session id the store holds (`CLAUDE_CONFIG_DIR`, else
-  `~/.claude`), finds the top-level user message whose uuid is that prompt id, and walks its `parentUuid` chain to the
-  nearest top-level assistant ancestor. Subagent messages (`isSidechain` or a parent tool use) and tool-result user
-  messages are skipped. A prompt with no `parentUuid` field, or a chain that leaves the file before an assistant, falls
-  back to the last top-level assistant before the prompt in file order; a chain that reaches the root with no assistant
-  names no point.
-- It remembers the uuid in the host pool for that engine session with no expiry: the core hides the rewound messages
-  immediately, so the engine must roll them back on the thread's next send, however late it comes. The next run's
-  `open` takes it once, for `operation: "resume"` only, and a create or another family never carries it. A create, a
-  resume of a different session, a thread whose session id changed, or a new rewind on the same session drops or
-  replaces the waiting point. A failed `open` or the run's `session` frame leaves nothing for a later run.
-- The point lives in memory only. A service restart between the rewind and the next send loses it, so that run
-  resumes with the engine's full history; the thread view and the `thread.rewound` event still say the rewind was
-  native, because it was when it happened. This is a known limit, not a rollback.
-- With no earlier top-level assistant message, a missing, unreadable or changed session file, an unknown prompt uuid, a
-  file that is not a regular file or is over the read cap, or any error, `revert_session` fails and the rewind leaves the
-  handoff as before. Runs stored before this change (their engine turn is the synthetic host id) fall back the same way.
-
-Tested against a fake SDK only; not yet against a real `claude`. The core side is built and tested against the stand-in
-host, and a real rewind was observed on 22 November 2026 on the packaged service (build 2be1fb834, SDK path, signed-in `claude`, no tools): after a rewind through the second run, a third run knew only the first run's code word, twice. Not checked: `restore_files`, a rewind to the first run, threads older than the host.
-
-`readSubagent` is announced and gated in the core (`GATED`), but the core has no method that sends it yet. It gets one after the
-beta, with a subagent transcript panel.
 
 ## Pi family
 
@@ -509,14 +453,12 @@ bookkeeping and its own checks. No entry carries an environment, arguments, a ke
 - `restart?`: while the state is `restarting`, `{attempt, limit, next_try_seconds}`. `attempt` is the restart being waited for, `limit` is the pool's `max_restarts` (five by
   default), and `next_try_seconds` counts to the next try (at least 1). Absent in every other state.
 - `stops_in_window?`: for a `cant_start` family, the restarts inside the pool's restart window: the count that reaches the five-in-five rule. Absent in every other state.
-- **Warm start.** The "Start the next turn early" setting (`warm_next_turn`) works for a host-wrapped Claude only while the person's Claude path is the CLI: the wrapped driver then forwards `can_warm`, `warm_key`, `start_warm` and `adopt_run`, read for each call from the same setting a run reads. On the SDK path nothing is warmed, and a process that was warmed before the setting changed is ended unused when the next run goes the SDK way.
+- **Warm start.** The "Start the next turn early" setting (`warm_next_turn`) works for CLI drivers such as Claude's; host-wrapped families do not warm a separate process. A run always starts its own host turn.
 - `has_driver?`: true when a CLI driver is wrapped for the family, not that it is reachable. Nothing falls back to it: a run on a
-  wrapped family (Claude, Cursor or ACP) whose host cannot start fails with `engine_unavailable` and the host's reason, and the CLI
-  driver runs only when the person chose the Claude CLI path (`claude_engine_path` is `cli`) or the family is not host-wrapped
-  (Codex and OpenCode). Claude is wrapped today; Cursor and ACP are when their flags are on. Absent when nothing is wrapped.
+  host-wrapped family whose host cannot start fails with `engine_unavailable` and the host's reason. Absent when nothing is wrapped.
 - `sdk_missing?`: true when the host answered a run with its fixed sentence that the family's SDK is not available in this build. The pool keeps it until a later turn gets
   past the SDK load, which clears it. The host also checks when it starts: its answer to `init` carries `sdkMissing` (true when it could not load the family's SDK, false when it
-  could) for the Claude and Cursor families, which sets or clears the flag before any run. The probe is one import, bounded at 3 seconds, and its answer is left out when it fails
+  could) for the Cursor family, which sets or clears the flag before any run. The probe is one import, bounded at 3 seconds, and its answer is left out when it fails
   to answer in time or the family has no SDK; a host that leaves the field out changes nothing. Both are the host's own loader, so the core still does not read the SDK folder.
 
 **Planned (not built).** Names are proposals:
@@ -566,8 +508,7 @@ them) carries:
 }
 ```
 
-- `argvPrefix` is prepended to the engine process's command. For Claude the host passes it through
-  the SDK's `spawnClaudeCodeProcess` hook; for a family with no spawn hook the whole host is started
+- `argvPrefix` is prepended to the engine process's command. For a family with an in-process SDK the whole host is started
   under the prefix (Cursor).
 - `env` is the complete allowlist. The host builds the engine's environment from it and from nothing
   else. A key the host adds itself (`NODE_OPTIONS`, proxies) is reported in `log` before the engine starts, never after.
@@ -588,11 +529,10 @@ them) carries:
   cause chain nine deep. It drives the `HostDriver` tests in `crates/orbynd/tests/`.
 - Real-SDK behaviour is pinned by replay transcripts adapted from T3's provider-testing harness
   (MIT, keep its notice); a transcript runs without network or login.
-- Except for the real Claude SDK rewind observed on 22 November 2026 on the packaged service (build `2be1fb834`, noted under `open` with `resumeAt` above), the protocol paths here are tested against fake SDKs and replay transcripts; Claude's remaining paths and the other families await real-engine verification.
+- The protocol paths here are tested against fake SDKs and replay transcripts; real-engine verification continues for the other families.
 
 ## Not in this document
 
 - Which families ship, and when (the sprint plan owns that).
-- Credential opt-in and the Anthropic and Cursor terms gates; the Claude SDK path is the default (`ORBYN_ENGINE_HOST_CLAUDE=0` opts out)
-  with the CLI driver selectable.
+- Credential opt-in and the Cursor terms gate.
 - The UI frames for host status and errors (the Designer owns them).

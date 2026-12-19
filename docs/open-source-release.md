@@ -1,6 +1,6 @@
 # Open-source release checklist
 
-For the owner. The Claude and Cursor SDKs may be used on the condition that Orbyn Engineering is open source for public use
+For the owner. The Cursor SDK may be used on the condition that Orbyn Engineering is open source for public use
 (docs/sdk-default-plan.md). **The licence is the owner's choice**; this lists what has to be true, with what the repository shows
 today. Nothing here is a legal opinion.
 
@@ -32,5 +32,5 @@ Public product-line documentation lives at [orbyn-doc](https://github.com/orbyn-
 6. **Trademark and names.** Decide the policy for the Orbyn name and logo separately from the code licence.
 7. **Project files.** `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` current; issue and PR templates public-safe.
 8. **Release gate.** None from the licence: the SDK permissions are already granted (owner, 2026-11-22). Follow plan steps 3 to 6.
-9. **Written permissions.** The owner keeps the Anthropic and Cursor permissions; they are not copied into the repository.
+9. **Written permissions.** The owner keeps the Cursor permission; it is not copied into the repository.
    Re-read their conditions before the first public release and note the date here.

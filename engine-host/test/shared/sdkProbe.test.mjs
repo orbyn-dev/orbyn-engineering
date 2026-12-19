@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
-import { claudeFamily } from "../../src/families/claude.mjs";
 import { cursorFamily } from "../../src/families/cursor.mjs";
 import { decodeFrame } from "../../src/frame.mjs";
 import { runHost } from "../../src/host.mjs";
@@ -26,16 +25,6 @@ async function initAnswer(family) {
   }
   throw new Error("init was not answered");
 }
-
-test("init says the SDK is missing when the Claude family cannot load it", async () => {
-  const family = claudeFamily({ loadSdk: () => Promise.reject(new Error("no such package")) });
-  assert.deepEqual(await initAnswer(family), { ready: true, sdkMissing: true });
-});
-
-test("init says the SDK is present when the Claude family loads it", async () => {
-  const family = claudeFamily({ loadSdk: async () => ({ query() {} }) });
-  assert.deepEqual(await initAnswer(family), { ready: true, sdkMissing: false });
-});
 
 test("init says the SDK is missing for the Cursor family too", async () => {
   const family = cursorFamily({ loadSdk: () => Promise.reject(new Error("no such package")), env: {} });
