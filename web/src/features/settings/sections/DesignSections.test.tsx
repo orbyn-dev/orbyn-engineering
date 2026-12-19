@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -14,6 +14,7 @@ import { detailsMenuItems } from "../../../product/ui/details";
 import { installMockFetch } from "../../../test-support";
 import { DRAFT_KEY } from "../../../product/state/draftStore";
 import { wireWrites } from "../../../wire.test-support";
+import { preferenceWrites } from "../rows/preferenceWrites.test-support";
 
 let mock: MockApi;
 beforeEach(() => {
@@ -99,6 +100,16 @@ it("s-about: lists the five About rows the design draws, and the orbyn.dev link,
   expect(screen.getByText("Open-source licences")).toBeVisible();
   expect(screen.getByText("Website, documentation and release notes")).toBeVisible();
   expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "https://orbyn.dev");
+});
+
+it("sets when app updates install from About", async () => {
+  const user = userEvent.setup();
+  render(<AboutSection />);
+  const group = await screen.findByRole("radiogroup", { name: "Install app updates" });
+  expect(within(group).getByRole("radio", { name: "Notify me" })).toBeChecked();
+  await user.click(within(group).getByRole("radio", { name: "Off" }));
+  await waitFor(() => expect(preferenceWrites().some((write) => write.edits.app_update_mode?.op === "set"
+    && write.edits.app_update_mode.value === "off")).toBe(true));
 });
 
 it("says an app update is downloaded on the About card and offers Later and Restart to update", async () => {
@@ -221,7 +232,7 @@ it("starts triage by opening a draft holding the playbook, and sends nothing", a
   await user.click(screen.getByRole("button", { name: "Start triage" }));
   await vi.waitFor(() => expect(useUi.getState().drafts[DRAFT_KEY]).toBe("Triage this install."));
   expect(window.location.hash).toContain("new");
-  expect(wireWrites()).toEqual([]);
+  expect(wireWrites().filter((call) => !call.path.endsWith("/preferences/query"))).toEqual([]);
 });
 
 it("says why triage couldn't start and opens no draft", async () => {
@@ -269,5 +280,5 @@ it("s-x-about-triage-error: when triage can't start, a toast says why with the s
   await user.click(await screen.findByRole("button", { name: "Start triage" }));
   await vi.waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Couldn't start triage: The playbook is missing."]));
   expect(useUi.getState().drafts[DRAFT_KEY]).toBeUndefined();
-  expect(wireWrites()).toEqual([]);
+  expect(wireWrites().filter((call) => !call.path.endsWith("/preferences/query"))).toEqual([]);
 });

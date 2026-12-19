@@ -7,8 +7,11 @@ import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { wireWrites } from "../../../wire.test-support";
 import { BrowserProfilesSection } from "./BrowserProfiles";
+import { preferenceWrites } from "../rows/preferenceWrites.test-support";
 
 const profile = (id: string, name: string, in_use = false): BrowserProfile => ({ id, name, in_use });
+/** Browser mutations, excluding the preference reads the preview rows issue on mount. */
+const mutations = () => wireWrites().filter((call) => !call.path.endsWith("/preferences/query"));
 const internal = "Orbyn hit an internal error. Check the service log.";
 let mock: MockApi;
 
@@ -25,6 +28,21 @@ beforeEach(() => {
 });
 
 describe("Settings › Browser", () => {
+  it("sets the appearance and zoom new Browser tabs start with", async () => {
+    const user = userEvent.setup();
+    render(<BrowserProfilesSection />);
+    const appearance = await screen.findByRole("radiogroup", { name: "Preview appearance" });
+    await user.click(within(appearance).getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(preferenceWrites().some((write) => write.edits.preview_appearance?.op === "set"
+      && write.edits.preview_appearance.value === "dark")).toBe(true));
+    const zoom = screen.getByRole("spinbutton", { name: "Preview zoom" });
+    await user.clear(zoom);
+    await user.type(zoom, "1.5");
+    await user.tab();
+    await waitFor(() => expect(preferenceWrites().some((write) => write.edits.preview_zoom?.op === "set"
+      && write.edits.preview_zoom.value === 1.5)).toBe(true));
+  });
+
   it("lists each profile with whether a tab has it open, and offers Rename, Clear and Delete", async () => {
     render(<BrowserProfilesSection />);
     const table = await screen.findByRole("table", { name: "Browser profiles" });
@@ -68,7 +86,7 @@ describe("Settings › Browser", () => {
     const create = screen.getByRole("button", { name: "Create" });
     await user.dblClick(create);
     await waitFor(() => expect(screen.getByText("Research")).toBeVisible());
-    expect(wireWrites()).toEqual([{ method: "POST", path: "/api/browser-profiles", body: { name: "Research" } }]);
+    expect(mutations()).toEqual([{ method: "POST", path: "/api/browser-profiles", body: { name: "Research" } }]);
     expect(screen.queryByRole("textbox", { name: "Profile name" })).toBeNull();
   });
 
@@ -87,7 +105,7 @@ describe("Settings › Browser", () => {
     await user.type(field, "Short");
     await user.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByText("Short")).toBeVisible();
-    expect(wireWrites().map((write) => write.body)).toEqual([{ name: "x".repeat(70) }, { name: "Short" }]);
+    expect(mutations().map((write) => write.body)).toEqual([{ name: "x".repeat(70) }, { name: "Short" }]);
   });
 
   it("renames a profile with one write on Save, then says so in a toast and the list", async () => {
@@ -102,7 +120,7 @@ describe("Settings › Browser", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByText("Home")).toBeVisible());
     expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Renamed the profile Work to Home."]);
-    expect(wireWrites()).toEqual([{ method: "POST", path: "/api/browser-profiles/p1/rename", body: { name: "Home" } }]);
+    expect(mutations()).toEqual([{ method: "POST", path: "/api/browser-profiles/p1/rename", body: { name: "Home" } }]);
     expect(screen.queryByText("Work")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -113,7 +131,7 @@ describe("Settings › Browser", () => {
     await user.click(await screen.findByRole("button", { name: "Rename Work…" }));
     await user.click(within(await screen.findByRole("dialog", { name: "Rename the profile Work?" })).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(wireWrites()).toEqual([]);
+    expect(mutations()).toEqual([]);
     expect(useUi.getState().toasts).toEqual([]);
 
     await user.click(screen.getByRole("button", { name: "Rename Work…" }));
@@ -123,7 +141,7 @@ describe("Settings › Browser", () => {
     await user.type(field, "Work  ");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(wireWrites()).toEqual([]);
+    expect(mutations()).toEqual([]);
     expect(useUi.getState().toasts).toEqual([]);
     expect(screen.getByText("Work")).toBeVisible();
   });
@@ -159,7 +177,7 @@ describe("Settings › Browser", () => {
     await user.type(field, "Home");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByText("Home")).toBeVisible());
-    expect(wireWrites().map((write) => write.body)).toEqual([{ name: "x".repeat(70) }, { name: "Home" }]);
+    expect(mutations().map((write) => write.body)).toEqual([{ name: "x".repeat(70) }, { name: "Home" }]);
   });
 
   it("cancels a new profile without a write", async () => {
@@ -168,7 +186,7 @@ describe("Settings › Browser", () => {
     await user.click(await screen.findByRole("button", { name: "New profile" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("textbox", { name: "Profile name" })).toBeNull();
-    expect(wireWrites()).toEqual([]);
+    expect(mutations()).toEqual([]);
   });
 
   it("asks before clearing, with Cancel as the safe default, then clears once and says so in a toast", async () => {
@@ -180,7 +198,7 @@ describe("Settings › Browser", () => {
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     await user.click(within(dialog).getByRole("button", { name: "Clear profile" }));
     await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Cleared the profile Work."]));
-    expect(wireWrites()).toEqual([{ method: "POST", path: "/api/browser-profiles/p1/clear" }]);
+    expect(mutations()).toEqual([{ method: "POST", path: "/api/browser-profiles/p1/clear" }]);
     expect(screen.getByText("Work")).toBeVisible();
   });
 
@@ -189,10 +207,10 @@ describe("Settings › Browser", () => {
     render(<BrowserProfilesSection />);
     await user.click(await screen.findByRole("button", { name: "Delete Staging…" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete the profile Staging?" });
-    expect(wireWrites()).toEqual([]);
+    expect(mutations()).toEqual([]);
     await user.click(within(dialog).getByRole("button", { name: "Delete profile" }));
     await waitFor(() => expect(screen.queryByText("Staging")).toBeNull());
-    expect(wireWrites()).toEqual([{ method: "DELETE", path: "/api/browser-profiles/p3" }]);
+    expect(mutations()).toEqual([{ method: "DELETE", path: "/api/browser-profiles/p3" }]);
   });
 
   it("shows the service's answer for a profile open in a tab as a banner above the list and removes nothing", async () => {
@@ -218,8 +236,8 @@ describe("Settings › Browser", () => {
     expect(document.querySelector("img")).toBeNull();
     await user.click(screen.getByRole("button", { name: /^Clear .*…$/ }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear profile" }));
-    await waitFor(() => expect(wireWrites()).toHaveLength(1));
-    expect(wireWrites()[0]?.path).toBe("/api/browser-profiles/a%2Fb%3Fc/clear");
+    await waitFor(() => expect(mutations()).toHaveLength(1));
+    expect(mutations()[0]?.path).toBe("/api/browser-profiles/a%2Fb%3Fc/clear");
   });
 
   it("ignores list entries that are not profiles", async () => {
