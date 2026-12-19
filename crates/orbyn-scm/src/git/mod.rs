@@ -17,7 +17,7 @@ pub use diff_parse::{patch_chunk_is_for, per_file_patch_byte_exact, split_git_pa
 pub use exec::{
     checkout_root, command, git, git_byte_exact, git_byte_exact_capped, git_hardened,
     git_hardened_capped, git_hardened_output_capped, git_raw, git_user, git_version,
-    primary_checkout, reads_attributes_from_source, text,
+    head_commit_blocking, primary_checkout, reads_attributes_from_source, text,
 };
 pub use snapshot::{
     branch_diff, commit_diff, diff, diff_between, is_revision, recent_commits, restore_worktree,

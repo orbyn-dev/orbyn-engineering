@@ -67,9 +67,30 @@ impl Core {
         project: &str,
         thread: Option<&str>,
     ) -> Result<String> {
+        let Some(root) = self.scenario_checkout_root(project, thread)? else {
+            return Ok("runner".into());
+        };
+        let bytes =
+            git_hardened_capped(&root, &["rev-parse", "--verify", "HEAD^{commit}"], 128).await?;
+        let sha = String::from_utf8_lossy(&bytes).trim().to_owned();
+        if sha.is_empty() {
+            return Err(CoreError::Git(
+                "The checkout has no readable HEAD revision.".into(),
+            ));
+        }
+        Ok(sha)
+    }
+
+    /// The checkout root whose revision a run or comparison binds, or `None` for a non-Git
+    /// project. A Git read error fails closed instead of recording a placeholder revision.
+    pub(crate) fn scenario_checkout_root(
+        &self,
+        project: &str,
+        thread: Option<&str>,
+    ) -> Result<Option<std::path::PathBuf>> {
         let owner = self.store.project(project)?;
         if !owner.is_git {
-            return Ok("runner".into());
+            return Ok(None);
         }
         let mut root = std::path::PathBuf::from(&owner.path);
         if let Some(thread_id) = thread {
@@ -78,13 +99,7 @@ impl Core {
                 root = std::path::PathBuf::from(worktree.path);
             }
         }
-        match git_hardened_capped(&root, &["rev-parse", "--verify", "HEAD^{commit}"], 128).await {
-            Ok(bytes) => {
-                let sha = String::from_utf8_lossy(&bytes).trim().to_owned();
-                Ok(if sha.is_empty() { "runner".into() } else { sha })
-            }
-            Err(_) => Ok("runner".into()),
-        }
+        Ok(Some(root))
     }
 
     /// Admits one bounded exploration run for the current scenario version and returns it while

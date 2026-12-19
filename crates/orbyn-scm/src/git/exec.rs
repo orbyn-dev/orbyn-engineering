@@ -321,8 +321,9 @@ pub async fn git_user(cwd: &Path, args: &[&str], timeout: std::time::Duration) -
 
 /// Builds a Git process for `cwd`. Every Git Orbyn runs starts here, so its
 /// environment, streams and drop behaviour are set once.
-pub fn command(cwd: &Path) -> Command {
-    let mut command = Command::new("git");
+/// Applies the shared Git environment to a command: non-interactive, no repository overrides
+/// from the service environment, null stdin and piped output, with the tool child environment.
+fn configure_git_command(cwd: &Path, command: &mut std::process::Command) {
     command
         .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -334,9 +335,40 @@ pub fn command(cwd: &Path) -> Command {
         .env_remove("GIT_INDEX_FILE")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .stderr(Stdio::piped());
+}
+
+/// Blocking HEAD read for a caller that must recheck inside a synchronous database transaction.
+/// It shares the hardened Git environment with [`command`], without waiting on a runtime.
+pub fn head_commit_blocking(cwd: &Path) -> Result<String> {
+    let mut command = std::process::Command::new("git");
+    configure_git_command(cwd, &mut command);
+    orbyn_host::child_env::for_tool(&mut command);
+    command
+        .args(SAFE_CONFIG)
+        .args(["rev-parse", "--verify", "HEAD^{commit}"]);
+    let output = command
+        .output()
+        .map_err(|error| CoreError::Git(format!("Could not run git: {error}")))?;
+    if !output.status.success() {
+        return Err(CoreError::Git(
+            "The checkout revision could not be read.".into(),
+        ));
+    }
+    let sha = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if sha.is_empty() {
+        return Err(CoreError::Git(
+            "The checkout has no readable HEAD revision.".into(),
+        ));
+    }
+    Ok(sha)
+}
+
+pub fn command(cwd: &Path) -> Command {
+    let mut command = Command::new("git");
+    configure_git_command(cwd, command.as_std_mut());
     orbyn_host::child_env::for_tool(command.as_std_mut());
+    command.kill_on_drop(true);
     command
 }
 
