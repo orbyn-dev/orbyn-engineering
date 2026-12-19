@@ -8,8 +8,8 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import * as channel from "../crewChannelApi";
 import { CrewProjectSetup } from "../CrewProjectSetup";
-import { toWireGlobalSettings, toWireProjectProfile } from "../crewProfileCodec";
-import { DEFAULT_CREW_GLOBAL, DEFAULT_CREW_ROLES, useCrewProfiles } from "../crewProfileStore";
+import { fromWireProjectProfile, roleTypeUpdatePatch, toWireBot, toWireGlobalSettings, toWireProjectProfile } from "../crewProfileCodec";
+import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, DEFAULT_CREW_ROLES, useCrewProfiles } from "../crewProfileStore";
 
 const project: Project = {
   id: "p-spec",
@@ -99,6 +99,11 @@ describe("CrewProjectSetup Chief of Staff restoration", () => {
       checks: ["cargo test", "npm run lint"],
     };
     const wireProfile = toWireProjectProfile(profile, globalWithCustomChief);
+    wireProfile.detected_stack = ["rust", "typescript"];
+    const builder = wireProfile.roster.find((bot) => bot.role === "builder")!;
+    builder.face_shape = "squircle";
+    builder.face_color = "#4F8EF7";
+    builder.skill_profile = "build-skills";
     mock.crewChannel.handle("PUT", "/api/crew/projects/p-spec/profile", wireProfile);
 
     const putSpy = vi.spyOn(channel, "putProjectCrewProfile");
@@ -129,6 +134,7 @@ describe("CrewProjectSetup Chief of Staff restoration", () => {
     expect(payload.work_mode).toBe("parallel");
     expect(payload.max_parallel_bots).toBe(2);
     expect(payload.checks).toEqual(["cargo test", "npm run lint"]);
+    expect.soft(payload.detected_stack).toEqual(["rust", "typescript"]);
     expect(payload.roster.filter((bot) => bot.id === "chief")).toHaveLength(1);
     expect(payload.roster).toContainEqual(expect.objectContaining({
       id: "chief",
@@ -141,18 +147,30 @@ describe("CrewProjectSetup Chief of Staff restoration", () => {
       worktree_isolated: false,
       enabled: true,
     }));
-    for (const original of wireProfile.roster) {
-      expect(payload.roster).toContainEqual(expect.objectContaining({
-        id: original.id,
-        name: original.name,
-        role: original.role,
-        provider: original.provider,
-        model: original.model,
-        effort: original.effort,
-        worktree_isolated: original.worktree_isolated,
-        enabled: original.enabled,
-      }));
-    }
+    expect(payload.roster.filter((bot) => bot.id !== "chief")).toEqual(wireProfile.roster);
+  });
+
+  it.each([
+    { face_shape: "squircle" as const },
+    { face_color: "#4F8EF7" },
+    { skill_profile: "build-skills" },
+  ])("retains a project role override when only its metadata differs from defaults: %j", (override) => {
+    const inherited = buildDefaultProjectProfile("p-spec", DEFAULT_CREW_GLOBAL, "ready");
+    const wire = toWireProjectProfile(inherited, DEFAULT_CREW_GLOBAL);
+    expect(fromWireProjectProfile(wire, DEFAULT_CREW_GLOBAL).useGlobalDefaults).toBe(true);
+    Object.assign(wire.roster.find((bot) => bot.role === "builder")!, override);
+    expect(fromWireProjectProfile(wire, DEFAULT_CREW_GLOBAL).useGlobalDefaults).toBe(false);
+  });
+
+  it("uses the new role's face defaults when changing role type without losing its skill profile", () => {
+    const wire = toWireProjectProfile(specialistProfile(), DEFAULT_CREW_GLOBAL);
+    wire.roster = [{ ...wire.roster[0]!, id: "specialist", role: "custom", face_shape: "diamond",
+      face_color: "#A855F7", skill_profile: "build-skills" }];
+    const specialist = fromWireProjectProfile(wire, DEFAULT_CREW_GLOBAL).roles[0]!;
+    const edited = { ...specialist, ...roleTypeUpdatePatch(specialist, "qa") };
+    expect(toWireBot(edited)).toMatchObject({
+      role: "tester", face_shape: "pill", face_color: "teal", skill_profile: "build-skills",
+    });
   });
 
   it("discards unconfirmed Chief addition on Cancel and omits Chief of Staff when the reserved chief ID already exists", async () => {
