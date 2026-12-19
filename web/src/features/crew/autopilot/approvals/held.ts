@@ -5,7 +5,7 @@
 // need none. Nothing here keeps a nonce, and nothing asks again after a refusal: the person clicks again.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConnection } from "../../../../product/state/connection";
-import { useAsync, toFailure } from "../../../../lib/useAsync";
+import { sameJson, useAsync, toFailure } from "../../../../lib/useAsync";
 import { NETWORK_ERROR } from "../../../../api/client";
 import { askPresence, canAskPresence, PresenceFailure } from "../../../../api/shell";
 import type { AutopilotHeld } from "../../../../generated/AutopilotHeld";
@@ -118,10 +118,21 @@ export interface HoldControl {
 
 type Outcome = "done" | "closed" | "failed";
 
+/** Timing fields age with the clock; without them an unchanged hold list keeps the same state and rows. */
+function sameHeldList(previous: AutopilotHeldList, next: AutopilotHeldList): boolean {
+  const stable = (list: AutopilotHeldList) => ({
+    hold_secs: list.hold_secs,
+    approval_secs: list.approval_secs,
+    items: list.items.map(({ age_secs: _age, expires_in_secs: _expires, ...item }) => item),
+  });
+  return sameJson(stable(previous), stable(next));
+}
+
 export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false) {
   const read = useAsync<AutopilotHeldList>(
     "crew-held",
     (signal, context) => fetchHeld(signal, { force: context.force }),
+    { equal: sameHeldList },
   );
   const { reload, refreshQuietly } = read;
   const desktop = useDesktopApp();
