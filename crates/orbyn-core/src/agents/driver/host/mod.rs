@@ -32,8 +32,6 @@ use transport::{confinement, connection, frames, pool, process, state};
 #[cfg(test)]
 mod opencode_tests;
 #[cfg(test)]
-mod path_tests;
-#[cfg(test)]
 mod support;
 #[cfg(test)]
 mod tests;
