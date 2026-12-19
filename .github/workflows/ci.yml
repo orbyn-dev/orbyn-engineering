@@ -1,11 +1,17 @@
 name: CI
-run-name: CI • ${{ inputs.mode == 'diagnose-web' && 'diagnose-web (diagnostic only)' || inputs.mode || 'full' }} requested • ${{ github.ref_name }}
+run-name: CI • ${{ github.event_name == 'workflow_dispatch' && format('{0} requested', inputs.mode == 'diagnose-web' && 'diagnose-web (diagnostic only)' || inputs.mode || 'full') || github.event_name }} • ${{ github.ref_name }}
 
-# Option A CI split: this heavy workflow runs on manual `workflow_dispatch` only — e.g. from
-# the GitHub Actions UI or `gh workflow run ci.yml --ref <branch>` — defaulting to the full multi-OS
-# suite (Rust on Linux/macOS/Windows, Web, Engine host, E2E, desktop builds, and packaged smoke).
+# Automated code-checking CI:
+# - `pull_request`: runs light/affected scope via `scripts/ci/ci_scope.py` (`Cheap checks`,
+#   `Rust (linux)`, `Web`, `Engine host`, `Desktop lint` for `desktop/src-tauri/`, and `E2E`
+#   when `web/e2e` or CSS/web E2E surfaces change). Add the `full-ci` label for the full
+#   multi-OS suite.
+# - `push` to `main`: runs the full multi-OS suite (Rust on Linux/macOS/Windows, Web, Engine
+#   host, E2E, desktop builds, and packaged smoke) so `.github/workflows/main-red.yml`
+#   tracks regressions on `main`.
+# - `workflow_dispatch`: supports `mode` (`full`, `affected`, `diagnose-web`).
 #
-# Fast PR checks run automatically on every pull request in separate lightweight workflows:
+# Companion fast PR workflows:
 #   - Title (`.github/workflows/pr-title.yml`)
 #   - Commit trailers (`.github/workflows/pr-commit-trailers.yml`)
 #   - PR AI usage (`.github/workflows/pr-ai-usage.yml`)
@@ -14,10 +20,14 @@ run-name: CI • ${{ inputs.mode == 'diagnose-web' && 'diagnose-web (diagnostic 
 #   - Contributor licence agreement (`.github/workflows/cla.yml`)
 #
 # The ruleset on main requires one code-owner approval and no status checks, so no check
-# name below gates a merge; the aggregate names below are kept intact for manual full runs
-# (`scripts/check_ci_required_names.py`). If a merge turns main red, the person who merged
+# name below gates a merge; each aggregate check name is kept intact by
+# `scripts/check_ci_required_names.py`. If a merge turns main red, the person who merged
 # it fixes or reverts it.
 on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
       mode:
@@ -32,10 +42,11 @@ on:
 permissions:
   contents: read
 
-# Keep explicit full runs independent of scoped requests at the same revision.
+# A new push to a pull request cancels its older run; labeling other than full-ci stays separate.
+# Runs on main and manual dispatches never cancel.
 concurrency:
-  group: ci-${{ github.sha }}-${{ inputs.mode || 'full' }}
-  cancel-in-progress: false
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}{1}', github.event.pull_request.number, (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && format('-label-{0}', github.run_id) || '') || (github.event_name == 'workflow_dispatch' && format('{0}-{1}', github.sha, inputs.mode || 'full') || github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Aggregates require successful selected jobs. Only out-of-scope jobs may skip.
@@ -63,6 +74,8 @@ jobs:
       - id: scope
         env:
           MODE: ${{ inputs.mode }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: python3 scripts/ci/ci_scope.py
 
   # Format, types and lint, in about a minute and a half. The Linux Rust and Web jobs no longer
