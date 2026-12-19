@@ -7,7 +7,6 @@ use serde_json::Value;
 
 use crate::agents::driver::EngineEvent;
 use crate::agents::driver::acp::UpdateMapper;
-use crate::agents::driver::claude::SdkMapper;
 
 pub(in crate::agents::driver::host) mod cursor_delta;
 pub(in crate::agents::driver::host) mod muse_delta;
@@ -20,8 +19,6 @@ use opencode_delta::OpenCodeMapper;
 use pi_delta::PiMapper;
 
 pub enum DeltaMapper {
-    /// The Claude Agent SDK's messages, mapped as the CLI driver maps stream-json.
-    Claude(Box<SdkMapper>),
     /// ACP's `session/update` object, mapped by the Rust ACP driver's own mapper.
     Acp(UpdateMapper),
     /// The Cursor SDK's `InteractionUpdate` object.
@@ -41,7 +38,6 @@ impl DeltaMapper {
     /// The mapping for a family, or `None` for one this app cannot map yet (the run is refused).
     pub fn for_family(family: &str) -> Option<Self> {
         match family {
-            "claude" => Some(Self::Claude(Box::default())),
             "acp" => Some(Self::Acp(UpdateMapper::default())),
             "cursor" => Some(Self::Cursor(CursorMapper::default())),
             "muse" => Some(Self::Muse(MuseMapper::default())),
@@ -55,7 +51,6 @@ impl DeltaMapper {
 
     pub fn map(&mut self, update: &Value) -> Vec<EngineEvent> {
         match self {
-            Self::Claude(mapper) => mapper.map(update),
             Self::Acp(mapper) => mapper.on_update(update),
             Self::Cursor(mapper) => mapper.map(update),
             Self::Muse(mapper) => mapper.map(update),
@@ -106,7 +101,8 @@ impl DeltaMapper {
             Self::Muse(mapper) => mapper.note_result_usage(usage),
             Self::Pi(mapper) => mapper.note_result_usage(usage),
             Self::OpenCode(mapper) => mapper.note_result_usage(usage),
-            _ => {}
+            #[cfg(test)]
+            Self::Fake { .. } => {}
         }
     }
 
@@ -121,7 +117,6 @@ impl DeltaMapper {
     /// What closes when the run ends.
     pub fn finish(&mut self) -> Vec<EngineEvent> {
         match self {
-            Self::Claude(mapper) => mapper.finish(),
             Self::Acp(mapper) => mapper.close(),
             Self::Cursor(mapper) => mapper.finish(),
             Self::Muse(mapper) => mapper.finish(),
