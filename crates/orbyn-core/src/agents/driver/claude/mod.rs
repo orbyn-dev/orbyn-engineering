@@ -14,7 +14,6 @@ pub(crate) mod parity;
 mod plan;
 mod probe;
 mod protocol;
-mod sdk;
 mod session;
 pub(crate) mod settings;
 mod usage;
@@ -25,7 +24,6 @@ pub use args::{capability_args, console_args, run_args, session_cwd};
 pub use catalog::parse_capabilities;
 pub(crate) use mcp::McpListed;
 pub(crate) use protocol::prompt_uuid;
-pub(crate) use sdk::SdkMapper;
 #[cfg(test)]
 pub(crate) use workflows::has_live_task_for_test as protocol_has_live_task_for_test;
 pub(crate) use workflows::stop_background_task;
