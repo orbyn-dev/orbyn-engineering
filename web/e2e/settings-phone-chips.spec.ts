@@ -72,6 +72,8 @@ test("desktop settings navigation remains vertical", async ({ page }) => {
   const nav = page.getByRole("navigation", { name: "Settings sections" });
   await expect(nav.getByRole("link").first()).toBeVisible();
   expect(await nav.evaluate((element) => getComputedStyle(element).flexDirection)).toBe("column");
+  expect(await nav.evaluate((element) => getComputedStyle(element).scrollbarWidth)).toBe("none");
+  expect(await page.locator(".settings-side").evaluate((element) => getComputedStyle(element).overflowY)).toBe("hidden");
 });
 
 test("the wide panel draws its headings and rows at the designed sizes, and keeps the open page in view", async ({ page }) => {
@@ -81,7 +83,7 @@ test("the wide panel draws its headings and rows at the designed sizes, and keep
   const nav = page.getByRole("navigation", { name: "Settings sections" });
   const open = nav.getByRole("link", { name: "Labs" });
   await expect(open).toHaveAttribute("aria-current", "page");
-  // The list is taller than this window, so it scrolls itself while Back and Search stay put.
+  // The list is taller than this window, so it scrolls itself while Return to workspace and Search stay put.
   await expect(open).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("searchbox", { name: "Search settings" })).toBeInViewport({ ratio: 1 });
   const drawn = await nav.evaluate((element) => {
@@ -95,5 +97,5 @@ test("the wide panel draws its headings and rows at the designed sizes, and keep
       heading: getComputedStyle(element.querySelector(".settings-group")!).fontSize,
     };
   });
-  expect(drawn).toEqual({ panel: 248, rows: ['{"height":29,"font":"14px"}'], clipped: [], icon: 16, heading: "12px" });
+  expect(drawn).toEqual({ panel: 260, rows: ['{"height":32,"font":"13px"}'], clipped: [], icon: 16, heading: "12px" });
 });

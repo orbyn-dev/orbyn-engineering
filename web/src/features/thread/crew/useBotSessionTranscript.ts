@@ -7,6 +7,7 @@ import { arrangeTimeline, runningTools, type TimelineEntry } from "../../../prod
 import type { MessageItem, PlanStep, RunSpan, ThreadItem, ThreadLog, ToolHeartbeat, ToolItem } from "../../../product/timeline/types";
 import { refreshNeedsYou } from "../../crew";
 import { api } from "../api";
+import { latestLivePlan } from "./todos/livePlan";
 import {
   isBotActiveState,
   type BotToolCallItem,
@@ -94,7 +95,6 @@ function setCachedEvidence(workerThreadId: string, events: WireThreadEvent[]): v
 
 const NO_TOOLS: ToolItem[] = [];
 const NO_FALLBACK_TOOLS: BotToolCallItem[] = [];
-const NO_PLAN_STEPS: readonly PlanStep[] = [];
 
 function getCachedTranscript(workerThreadId: string): ThreadLog | undefined {
   const cached = transcriptCache.get(workerThreadId);
@@ -451,14 +451,8 @@ export function useBotSessionTranscript(
   }, [bot.last_error, timelineItems]);
 
   // The latest reported worker plan is this bot's own to-do list; it is never merged with the
-  // Chief's plan or the shared task board.
-  const planSteps = useMemo<readonly PlanStep[]>(() => {
-    for (let index = log.items.length - 1; index >= 0; index -= 1) {
-      const item = log.items[index];
-      if (item?.kind === "plan") return item.steps;
-    }
-    return NO_PLAN_STEPS;
-  }, [log.items]);
+  // Chief's plan or the shared task board. A completed snapshot clears on the next turn.
+  const planSteps = useMemo<readonly PlanStep[]>(() => latestLivePlan(log.items), [log.items]);
 
   const lastAssistantText = useMemo(() => {
     for (let index = timelineItems.length - 1; index >= 0; index -= 1) {

@@ -118,9 +118,12 @@ describe("BotSessionPanel execution view", () => {
     const panel = screen.getByRole("region", { name: "Builder bot session" });
     const user = userEvent.setup();
     // The worker's own list starts collapsed with the ten-item summary.
-    const todoHead = await within(panel).findByRole("button", { name: /To-dos · 3 complete · 1 in progress · 6 pending/ });
+    const todoHead = await within(panel).findByRole("button", { name: /To-dos · 3 done · 1 active · 6 pending/ });
     expect(todoHead).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("list", { name: "To-dos in source order" })).toBeNull();
+    // Policy/run status lives outside the clean To-do pill.
+    expect(todoHead.closest(".crew-todo-pill")).not.toHaveTextContent(/Policy|Projection/);
+    expect(within(panel).getByText(/Policy:/)).toBeInTheDocument();
     await user.click(todoHead);
     const list = screen.getByRole("list", { name: "To-dos in source order" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(10);
@@ -207,8 +210,8 @@ describe("BotSessionPanel execution view", () => {
       handlers?.onEvents([wire(1, { type: "ACTIVITY_SNAPSHOT", messageId: "plan-1", activityType: "plan", content: { steps }, replace: null })]);
     });
     // The session-view worker plan wins over the transcript's ten-item plan activity.
-    expect(await screen.findByRole("button", { name: /To-dos · 1 complete · 1 pending/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /3 complete · 1 in progress · 6 pending/ })).toBeNull();
+    expect(await screen.findByRole("button", { name: /To-dos · 1 done · 1 pending/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /3 done · 1 active · 6 pending/ })).toBeNull();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Toggle session details" }));
     await waitFor(() => expect(screen.getByText("Attempt")).toBeInTheDocument());
@@ -236,5 +239,71 @@ describe("BotSessionPanel execution view", () => {
     expect(within(questionsPanel).queryByText("Include the migration note?")).toBeNull();
     expect(within(questionsPanel).getByText("Worker thread worker-t-1")).toBeInTheDocument();
     expect(within(questionsPanel).getByText("Task task-build-1")).toBeInTheDocument();
+  });
+
+  it("moves run status out of the pill and switches it expanded from the Bot pill", async () => {
+    const finitePolicy = {
+      saved_policy: { mode: "finite", version: 1 },
+      effective_policy: { mode: "finite", version: 1 },
+      fallback: false,
+      turn_budget: 20,
+      chief_wake_ceiling: 4,
+    };
+    const pausedView = {
+      ...sessionView,
+      policy: finitePolicy,
+      workers: [{
+        ...sessionView.workers[0],
+        group: "waiting",
+        status_label: "Paused",
+        stop_code: "turn_budget",
+        turns_used: 20,
+        policy: finitePolicy,
+        plan: [
+          { text: "Read the dialog code and keyboard fixture", status: "completed" },
+          { text: "Add the focus trap to the settings dialog", status: "in_progress" },
+          { text: "Verify Escape returns focus to the trigger", status: "pending" },
+        ],
+      }],
+    };
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "/api/crew/threads/thread-main/session") return new Response(JSON.stringify(pausedView), { status: 200 });
+      return base(input, init);
+    }));
+    vi.spyOn(sse, "followThread").mockImplementation((_id, captured) => {
+      captured.onStatus("live");
+      return () => undefined;
+    });
+    vi.spyOn(api, "thread").mockResolvedValue({
+      id: "worker-t-1", project_id: "proj-1", title: "Builder worker", engine: "claude", model: "sonnet-4-6",
+      cwd: "/repo", worktree: null, skill_profile: null, scratch: false,
+      created_at: new Date(2026, 11, 16, 10, 0).toISOString(), updated_at: new Date(2026, 11, 16, 10, 5).toISOString(),
+      active_run: null, last_run_state: "completed",
+    } as Thread);
+    const onStop = vi.fn();
+    const pausedBot = { ...bot, state: "paused" as const, status_label: "Paused" };
+    render(<BotSessionPanel bot={pausedBot} threadId="thread-main" projectId="proj-1" onStop={onStop} />);
+    const panel = screen.getByRole("region", { name: "Builder bot session" });
+    const pill = await within(panel).findByRole("button", { name: "To-dos · 1 done · 1 active · 1 pending" });
+    const runStatus = within(panel).getByRole("region", { name: "Run status" });
+    expect(pill.closest(".crew-todo-pill")).not.toContainElement(runStatus);
+    expect(runStatus).toHaveClass("crew-run-status");
+    expect(within(runStatus).getByText(/Policy:/)).toBeInTheDocument();
+    const runBlock = runStatus.querySelector(".cng-todo-run") as HTMLElement;
+    expect(runBlock).toHaveAttribute("data-todo-run", "collapsed");
+    expect(within(runStatus).queryByRole("button", { name: "Continue Builder" })).toBeNull();
+    expect(within(runStatus).queryByRole("button", { name: "Stop Builder" })).toBeNull();
+
+    const user = userEvent.setup();
+    await user.click(pill);
+    expect(pill).toHaveAttribute("aria-expanded", "true");
+    expect(runBlock).toHaveAttribute("data-todo-run", "expanded");
+    expect(within(runStatus).getByRole("button", { name: "Continue Builder" })).toBeVisible();
+    const stop = within(runStatus).getByRole("button", { name: "Stop Builder" });
+    expect(stop).toBeVisible();
+    await user.click(stop);
+    expect(onStop).toHaveBeenCalledWith("builder");
   });
 });

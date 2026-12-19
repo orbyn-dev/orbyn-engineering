@@ -1,148 +1,177 @@
-/* To-do docks above the Chief and bot composers (crew-todos-* frames). */
+/* Unified composer-tucked To-do pill across Solo, Chief and Bot threads (todo-pill-* frames). */
 
 .crew-chief-plan {
-  --chat-inset: clamp(16px, 4cqi, 36px);
   width: 100%;
-  padding: 0 calc(var(--details-reserve, 0px) + var(--chat-inset)) 0 var(--chat-inset);
+  min-width: 0;
+  padding: 0;
+  container-type: inline-size;
 }
-.crew-chief-plan > .crew-todo-dock {
-  max-width: var(--reading-w);
-  margin: 0 auto 6px;
+.crew-chief-plan-actions {
+  width: min(calc(100% - 88px), calc(var(--reading-w, 760px) - 32px));
+  margin: 0 auto;
 }
-
-.crew-todo-dock {
+.crew-todo-host,
+.crew-run-status-host {
   flex: none;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  margin: 0 0 6px;
+  width: 100%;
   min-width: 0;
+  container-type: inline-size;
+}
+.crew-todo-pill {
+  box-sizing: border-box;
+  flex: none;
   overflow: hidden;
-}
-.crew-todo-dock[data-has-failed] {
-  border-color: var(--color-dangerBorder, var(--color-border));
-}
-.crew-todo-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  min-height: 30px;
-}
-.crew-todo-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 200px;
+  width: min(calc(100% - 88px), calc(var(--reading-w, 760px) - 32px));
   min-width: 0;
-  min-height: 30px;
-  padding: 4px 10px;
+  margin: 0 auto 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-composer);
+}
+.crew-todo-pill .crew-todo-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 12px;
+}
+.crew-todo-pill .crew-todo-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  min-height: 24px;
   border: 0;
   background: transparent;
   color: inherit;
-  font: inherit;
-  font-size: 12px;
   text-align: left;
+  font-size: 13px;
   cursor: pointer;
 }
-.crew-todo-head:hover { background: var(--color-rowHover); }
-.crew-todo-head:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-.crew-todo-head b { font-weight: 600; color: var(--color-text); flex: none; }
-.crew-todo-summary {
+.crew-todo-pill .crew-todo-head:focus-visible {
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+.crew-todo-pill .crew-todo-head:hover {
+  background: transparent;
+}
+.crew-todo-pill .crew-todo-lead {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  flex: none;
+  place-items: center;
   color: var(--color-muted);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
+}
+.crew-todo-pill .crew-todo-title {
+  flex: none;
+  font-size: 13px;
+  line-height: 24px;
+  font-weight: 550;
+  color: var(--color-text);
+}
+.crew-todo-pill .crew-todo-progress {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--color-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crew-todo-pill .crew-todo-chev {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--color-muted);
+}
+.crew-todo-pill .crew-todo-list {
+  display: flex;
+  border-top: 0;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0 0 2px;
+  list-style: none;
+  max-height: 180px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.crew-todo-pill .crew-todo-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-text);
+}
+.crew-todo-pill .crew-todo-item[data-status="done"] .crew-todo-content {
+  color: var(--color-muted);
+}
+.crew-todo-pill .crew-todo-glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+.crew-todo-pill .crew-todo-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: block;
+}
+.crew-todo-pill .crew-todo-dot.done {
+  background: var(--color-green);
+}
+.crew-todo-pill .crew-todo-dot.ongoing {
+  background: var(--color-blue);
+  box-shadow: 0 0 0 3px var(--color-hover);
+}
+.crew-todo-pill .crew-todo-dot.idle {
+  background: transparent;
+  border: 1.5px solid var(--color-muted);
+}
+.crew-todo-pill .crew-todo-dot.failed {
+  background: var(--color-danger);
+}
+.crew-todo-pill .crew-todo-content {
+  min-width: 0;
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.crew-run-status {
+  box-sizing: border-box;
+  overflow: hidden;
+  width: min(calc(100% - 88px), calc(var(--reading-w, 760px) - 32px));
   min-width: 0;
-  flex: 1;
-}
-.crew-todo-dock[data-has-failed] .crew-todo-summary {
-  color: var(--color-danger);
-  font-weight: 500;
-}
-.crew-todo-dock[data-has-active] .crew-todo-summary {
-  color: var(--color-blue);
-}
-.crew-todo-head .chev { color: var(--color-muted); font-size: 11px; flex: none; }
-.crew-todo-list {
-  list-style: none;
-  margin: 0;
-  padding: 4px 10px 8px;
-  border-top: 1px solid var(--color-border);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: min(200px, 30vh);
-  overflow-y: auto;
-}
-.crew-todo-list li {
-  display: grid;
-  grid-template-columns: 82px minmax(0, 1fr);
-  gap: 8px;
-  align-items: baseline;
-  font-size: 12px;
-  min-width: 0;
-}
-.crew-todo-state {
-  font-size: 10.5px;
-  font-weight: 500;
-  color: var(--color-muted);
-  white-space: nowrap;
-}
-.crew-todo-state.completed { color: var(--color-green); }
-.crew-todo-state.in_progress { color: var(--color-blue); }
-.crew-todo-state.failed { color: var(--color-danger); }
-.crew-todo-state.stopped { color: var(--color-warnText); }
-.crew-todo-main {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-.crew-todo-row-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 6px;
-  min-width: 0;
-}
-.crew-todo-text { color: var(--color-text); overflow-wrap: anywhere; min-width: 0; }
-.crew-todo-owner {
-  flex: none;
-  padding: 0 5px;
+  margin: 0 auto 6px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-sunken);
-  color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  line-height: 16px;
+  border-radius: 14px;
+  background: var(--color-surface);
+  color: var(--color-text);
 }
-.crew-todo-detail-btn {
-  flex: none;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  padding: 0 4px;
-  min-height: 20px;
-  color: var(--color-muted);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
+.crew-run-status .cng-todo-run {
+  padding: 8px 12px;
 }
-.crew-todo-detail-btn:hover { color: var(--color-text); background: var(--color-rowHover); }
-.crew-todo-detail-btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
-.crew-todo-detail {
-  margin: 0;
-  padding: 4px 7px;
-  border-radius: var(--radius-sm);
-  background: var(--color-sunken);
-  color: var(--color-textSoft);
-  font-size: 11.5px;
-  line-height: 1.4;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+
+@container (max-width: 520px) {
+  .crew-todo-pill,
+  .crew-chief-plan-actions,
+  .crew-run-status {
+    width: calc(100% - 40px);
+  }
 }
 
 .crew-pane-stats {
@@ -162,10 +191,3 @@
 .crew-pane-stats a { color: var(--color-blue); text-decoration: none; }
 .crew-pane-stats a:hover { text-decoration: underline; }
 .crew-pane-stats .crew-stat-note { color: var(--color-muted); flex-basis: 100%; }
-
-@media (max-width: 599px) {
-  .crew-chief-plan { padding: 0 8px; }
-}
-@media (max-width: 560px) {
-  .crew-todo-list li { grid-template-columns: minmax(0, 1fr); gap: 1px; }
-}

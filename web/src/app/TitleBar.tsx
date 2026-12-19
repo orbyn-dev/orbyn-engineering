@@ -8,7 +8,7 @@ import { attentionRank, EnvironmentIdentity } from "../features/workspace";
 import { useAsync } from "../lib/useAsync";
 import { commandShortcut, formatShortcut, useCommand } from "../product/shell/shortcuts";
 import { togglePhoneSidebar, toggleSidebarDrawer } from "../product/shell/sidebarDrawer";
-import type { LayoutWidth } from "../lib/useLayout";
+import { useMediaQuery, type LayoutWidth } from "../lib/useLayout";
 import { useUi } from "../product/state/ui";
 import { Logo } from "../product/ui/Logo";
 import { useWaitingThreadIds } from "../product/state/waitingThreads";
@@ -117,6 +117,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   const phone = layout === "phone";
   const small = layout === "small";
   const useDrawer = drawerNav ?? small;
+  const settingsWide = useMediaQuery("(min-width: 641px)");
   const frame = useWindowFrame();
   const lights = frame === "lights";
   const controls = frame === "controls";
@@ -138,7 +139,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   useEffect(() => {
     const active = document.activeElement;
     const stranded =
-      !active || active === document.body || (active instanceof Element && active.closest(".sidebar") !== null);
+      !active || active === document.body || (active instanceof Element && active.closest(".sidebar, .settings-side") !== null);
     if (wasShown.current && !shown && stranded) {
       document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus();
     }
@@ -160,6 +161,11 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   const end = useRef<HTMLSpanElement>(null);
   useBarEndWidth(end);
   const toggleNavigation = () => {
+    if (settings) {
+      if (!settingsWide) return;
+      toggleSidebar();
+      return;
+    }
     if (focusView.active) {
       focusView.leave();
       if (!phone && !useDrawer && !useUi.getState().sidebarCollapsed) return;
@@ -186,14 +192,14 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   return (
     <header className="titlebar"
       aria-label="Window bar"
-      data-nav={shown && !useDrawer ? "shown" : "hidden"}
+      data-nav={(settings ? shown : shown && !useDrawer) ? "shown" : "hidden"}
       data-bar={row ? "row" : "float"}
       data-lights={lights || undefined}
       data-frame={controls ? "windows" : undefined}
     >
       <div ref={dragLayer} className="titlebar-drag" aria-hidden />
       {lights ? <span className="titlebar-lights" aria-hidden /> : null}
-      {!code && !settings ? (
+      {!code && (!settings || settingsWide) ? (
         <>
           <button type="button" className="tbi" aria-label={sidebarLabel} title={sidebarTitle}
             aria-expanded={shown} data-sidebar-toggle

@@ -449,8 +449,132 @@ fn setup_prober_inherits_default_face_style_and_preserves_roster_face_styles() {
         &HashMap::new(),
         &defaults,
     );
-    assert_eq!(proposal.profile.roster.len(), 3);
+    assert_eq!(proposal.profile.roster.len(), 4);
     for bot in &proposal.profile.roster {
         assert_eq!(bot.face_style, BotFaceStyle::CapBaby);
     }
+}
+
+#[test]
+fn fallback_proposal_includes_one_enabled_chief_and_preserves_custom_and_disabled_defaults() {
+    let statuses = vec![
+        fake_engine("claude", true, AuthState::LoggedIn, true),
+        fake_engine("codex", true, AuthState::LoggedIn, true),
+    ];
+
+    // 1. Empty default_roster proposes one enabled Chief with an available provider.
+    let fallback = SetupProber::probe_with_statuses(
+        "proj-chief-fallback",
+        None,
+        &statuses,
+        &CrewGlobalSettings::default(),
+    );
+    let chiefs: Vec<_> = fallback
+        .profile
+        .roster
+        .iter()
+        .filter(|b| b.id == "chief")
+        .collect();
+    assert_eq!(chiefs.len(), 1);
+    assert_eq!(chiefs[0].role, CrewBotRole::Architect);
+    assert!(chiefs[0].enabled);
+    assert!(!chiefs[0].worktree_isolated);
+    assert_eq!(chiefs[0].provider, "claude");
+
+    // 2. Deliberate specialist-only default_roster and disabled entries are preserved untouched.
+    let custom_defaults = CrewGlobalSettings {
+        default_roster: vec![
+            CrewBotConfig {
+                id: "chief".to_owned(),
+                name: "Chief of Staff".to_owned(),
+                role: CrewBotRole::Architect,
+                face_shape: BotFaceShape::Diamond,
+                face_style: Default::default(),
+                face_color: "#F59E0B".to_owned(),
+                provider: "offline-provider".to_owned(),
+                model: "custom-model".to_owned(),
+                effort: BotEffort::Low,
+                worktree_isolated: false,
+                enabled: false,
+                skill_profile: None,
+            },
+            CrewBotConfig {
+                id: "builder".to_owned(),
+                name: "Builder".to_owned(),
+                role: CrewBotRole::Builder,
+                face_shape: BotFaceShape::Squircle,
+                face_style: Default::default(),
+                face_color: "#4F8EF7".to_owned(),
+                provider: "codex".to_owned(),
+                model: "default".to_owned(),
+                effort: BotEffort::High,
+                worktree_isolated: true,
+                enabled: true,
+                skill_profile: None,
+            },
+        ],
+        ..CrewGlobalSettings::default()
+    };
+    let custom = SetupProber::probe_with_statuses("proj-custom", None, &statuses, &custom_defaults);
+    assert_eq!(custom.profile.roster.len(), 2);
+    assert!(!custom.profile.roster[0].enabled);
+    assert_eq!(custom.profile.roster[0].provider, "offline-provider");
+    assert_eq!(custom.profile.roster[0].model, "custom-model");
+    assert_eq!(custom.profile.roster[1].provider, "codex");
+
+    // 3. Specialist-only custom defaults do not inject Chief.
+    let specialist_only = CrewGlobalSettings {
+        default_roster: vec![custom_defaults.default_roster[1].clone()],
+        ..CrewGlobalSettings::default()
+    };
+    let proposed_specialist =
+        SetupProber::probe_with_statuses("proj-spec", None, &statuses, &specialist_only);
+    assert_eq!(proposed_specialist.profile.roster.len(), 1);
+    assert!(
+        !proposed_specialist
+            .profile
+            .roster
+            .iter()
+            .any(|b| b.id == "chief")
+    );
+
+    // 4. An existing roster with an enabled Chief keeps exactly one Chief and its choices.
+    let existing_with_chief = CrewGlobalSettings {
+        default_roster: vec![
+            CrewBotConfig {
+                id: "chief".to_owned(),
+                name: "Custom Chief".to_owned(),
+                role: CrewBotRole::Architect,
+                face_shape: BotFaceShape::Diamond,
+                face_style: Default::default(),
+                face_color: "#F59E0B".to_owned(),
+                provider: "claude".to_owned(),
+                model: "custom-chief-model".to_owned(),
+                effort: BotEffort::High,
+                worktree_isolated: false,
+                enabled: true,
+                skill_profile: None,
+            },
+            custom_defaults.default_roster[1].clone(),
+        ],
+        ..CrewGlobalSettings::default()
+    };
+    let kept = SetupProber::probe_with_statuses(
+        "proj-existing-chief",
+        None,
+        &statuses,
+        &existing_with_chief,
+    );
+    let kept_chiefs: Vec<_> = kept
+        .profile
+        .roster
+        .iter()
+        .filter(|b| b.id == "chief")
+        .collect();
+    assert_eq!(kept_chiefs.len(), 1);
+    assert_eq!(kept_chiefs[0].name, "Custom Chief");
+    assert_eq!(kept_chiefs[0].provider, "claude");
+    assert_eq!(kept_chiefs[0].model, "custom-chief-model");
+    assert_eq!(kept_chiefs[0].effort, BotEffort::High);
+    assert!(kept_chiefs[0].enabled);
 }

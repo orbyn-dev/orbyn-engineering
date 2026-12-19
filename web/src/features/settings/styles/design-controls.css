@@ -88,7 +88,7 @@
   position: absolute;
   z-index: 7;
   top: 56px;
-  left: calc(var(--settings-side-w, 216px) - 4px);
+  left: calc(var(--sidebar-w, 260px) - 4px);
   width: 340px;
   max-width: calc(100% - 16px);
   max-height: calc(100% - var(--titlebar-h) - 64px);
@@ -404,4 +404,3 @@
   flex-wrap: wrap;
   gap: 10px;
 }
-

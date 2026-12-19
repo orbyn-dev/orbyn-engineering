@@ -2,8 +2,6 @@ import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
 import { Button } from "../../../../../ui/controls";
 import { formatCount, shortClock } from "../sessionFormat";
 import {
-  PROJECTION_CHIP,
-  PROJECTION_NOTE,
   continueCopy,
   currentStepOf,
   policyView,
@@ -15,7 +13,7 @@ import "../../continuity/continuity.css";
 import "./runDetail.css";
 
 /**
- * Pass 642 session/worker detail additions: Policy + saved-limit/projection chips, stop label, turns,
+ * Pass 642 session/worker detail additions: Policy + saved-limit chip, stop label, turns,
  * Current step, Last activity, Context, Cumulative usage and Continue (eligible session only).
  * Existing stats/durable progress remain owned by WorkerProgressStats; missing readings stay Unknown.
  */
@@ -52,7 +50,7 @@ export function WorkerRunDetail({
   const cont = continueCopy(name, budgetKnown, { goalActive, savedVersion: pv.savedVersion });
   const continueEligible = Boolean(worker.worker_thread_id) && row.group !== "settled";
   // Design shows Continue only for paused-at-budget / stopped-by-you / generic stopped rows; Failed and
-  // E1/E2 exhausted/stalled rows stay explicit-stop only (no Continue).
+  // exhausted/stalled rows stay explicit-stop only (no Continue).
   const continueAllowed = observedStop && (pausedAtBudget || stop.label === "Stopped" || stop.label === "Stopped · Stopped by you");
   const lastActivity = shortClock(row.lastActivityAt ?? row.lastKnownAt) ?? "Unknown";
   const context = row.contextPercent !== null ? row.contextPercent + "%" : "Unknown";
@@ -71,7 +69,6 @@ export function WorkerRunDetail({
       <p className="cng-session-policy">
         <b>Policy:</b> {pv.known ? pv.policyLine.replace(/^Policy: /, "") : "Unknown"}
         {pv.savedLimitChip ? <span className="cng-chip">{pv.savedLimitChip}</span> : null}
-        <span className="cng-chip">{PROJECTION_CHIP}</span>
       </p>
       {pausedAtBudget ? (
         <p className="cng-session-pills">
@@ -110,7 +107,6 @@ export function WorkerRunDetail({
           </div>
         </>
       ) : null}
-      {fallback || pausedAtBudget || held ? <p className="cng-session-projection">{PROJECTION_NOTE}</p> : null}
     </div>
   );
 }

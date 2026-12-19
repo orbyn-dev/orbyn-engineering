@@ -328,6 +328,9 @@ describe("Chief plan dock mount", () => {
     expect(await screen.findByRole("button", { name: "Workflows" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save as workflow" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^To-dos/ })).toBeInTheDocument();
+    const pill = screen.getByRole("region", { name: "To-dos" });
+    expect(within(pill).queryByRole("button", { name: "Workflows" })).toBeNull();
+    expect(within(pill).queryByRole("button", { name: "Save as workflow" })).toBeNull();
     view.unmount();
 
     useWorkspace.setState({ threads: {} });

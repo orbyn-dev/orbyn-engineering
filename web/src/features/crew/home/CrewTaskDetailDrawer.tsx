@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type JSX } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { FlowCell } from "../../../generated/FlowCell";
 import type { FlowStage } from "../../../generated/FlowStage";
@@ -11,6 +11,7 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button, IconButton } from "../../../ui/controls";
 import { BotFace, type BotFaceStyle, type BotRole as CanonicalBotRole } from "../bot-faces";
 import { toCanonicalBotRole } from "./botRole";
+import { ReviewConsents } from "../flow/live/ReviewConsent";
 import { taskFinal } from "../flow/live/model";
 import { useFlowTask } from "../flow/live/useFlow";
 import { ConfirmWrite, WriteStatus } from "../writes/TaskWrite";
@@ -59,7 +60,8 @@ function plainStatusForDetail(detail: FlowTaskDetail): PlainStatusKey {
   if (
     row.state === "needs_person" ||
     you?.review_state === "waiting" ||
-    row.cells.some((cell) => cell.state === "needs_you" || cell.state === "review_waiting")
+    row.cells.some((cell) => cell.state === "needs_you" || cell.state === "review_waiting") ||
+    detail.review_consents?.some((consent) => consent.state === "waiting")
   ) {
     return "waiting";
   }
@@ -136,6 +138,7 @@ export function CrewTaskDetailDrawer({
 }: CrewTaskDetailDrawerProps): JSX.Element | null {
   const enabled = Boolean(taskId);
   const read = useFlowTask(taskId ?? "", enabled);
+  const detail = read.data;
   const botAnimations = useCrewProfiles((state) => state.global.botAnimations);
   const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
   const globalRoles = useCrewProfiles((state) => state.global.roles);
@@ -147,8 +150,10 @@ export function CrewTaskDetailDrawer({
   const [confirmRetry, setConfirmRetry] = useState(false);
 
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
   const restoreTargetRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
+  const consentReloadRef = useRef(false);
 
   const restoreFocus = useCallback(() => {
     const target = restoreTargetRef.current;
@@ -161,6 +166,7 @@ export function CrewTaskDetailDrawer({
 
   const handleClose = useCallback(() => {
     setConfirmRetry(false);
+    consentReloadRef.current = false;
     restoreFocus();
     onClose();
   }, [onClose, restoreFocus]);
@@ -178,10 +184,19 @@ export function CrewTaskDetailDrawer({
       return;
     }
     setConfirmRetry(false);
+    consentReloadRef.current = false;
     if (wasOpenRef.current) {
       restoreFocus();
     }
   }, [taskId, triggerEl, restoreFocus]);
+
+  useLayoutEffect(() => {
+    if (!consentReloadRef.current) return;
+    consentReloadRef.current = false;
+    if (taskId && !drawerRef.current?.contains(document.activeElement)) {
+      closeBtnRef.current?.focus();
+    }
+  }, [taskId, detail, read.status]);
 
   useEffect(() => {
     return () => {
@@ -205,7 +220,6 @@ export function CrewTaskDetailDrawer({
 
   if (!taskId) return null;
 
-  const detail = read.data;
   const missing =
     read.status === "error" &&
     read.error instanceof ApiFailure &&
@@ -273,6 +287,12 @@ export function CrewTaskDetailDrawer({
     onReload?.();
   };
 
+  const handleConsentChanged = () => {
+    // The answered card unmounts once the reload lands; rescue focus into the drawer if it drops.
+    consentReloadRef.current = true;
+    triggerReload();
+  };
+
   return (
     <div
       className="ch-drawer-backdrop"
@@ -281,6 +301,7 @@ export function CrewTaskDetailDrawer({
       }}
     >
       <aside
+        ref={drawerRef}
         className="ch-drawer"
         role="dialog"
         aria-modal="true"
@@ -354,6 +375,11 @@ export function CrewTaskDetailDrawer({
                   <span>{notice}</span>
                 </div>
               ) : null}
+
+              <ReviewConsents
+                consents={detail.review_consents}
+                onChanged={handleConsentChanged}
+              />
 
               {meaningfulCells.length > 0 ? (
                 <section className="ch-drawer-section" aria-label="Progress">

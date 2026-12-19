@@ -11,16 +11,35 @@ import { settingsLabel } from "../settingsSearch";
 import "./repositoryAccess.css";
 
 type Folder = Pick<Project, "id" | "name" | "trusted" | "is_git">;
-type Props = { project?: Folder; offline: boolean; scanning: boolean; forgejoOff?: boolean };
+type Props = {
+  project?: Folder;
+  projects?: Folder[];
+  onSelectProject?(id: string): void;
+  offline: boolean;
+  scanning: boolean;
+  forgejoOff?: boolean;
+};
 
-/** Host sign-in is machine-wide. This check belongs only to the selected checkout. */
-export function RepositoryAccess({ project, offline, scanning, forgejoOff = false }: Props) {
+/** Host sign-in is machine-wide. This check belongs to the selected project/checkout. */
+export function RepositoryAccess({ project, projects, onSelectProject, offline, scanning, forgejoOff = false }: Props) {
   if (!project) return null;
   const title = settingsLabel("source-control-repository-access");
   return (
     <section aria-label={title}>
       <div className="set-hosts-head"><b>{title}</b></div>
       <div className="set-repo-access">
+        {projects && projects.length > 1 && onSelectProject ? (
+          <div>
+            <label>Project
+              <NativeSelect
+                ariaLabel="Project"
+                value={project.id}
+                options={projects.map((item) => ({ value: item.id, label: item.name }))}
+                onChange={onSelectProject}
+              />
+            </label>
+          </div>
+        ) : null}
         {!canSendPersonKey() ? <div>Open the desktop app to check repository access.</div>
           : offline ? <div>Reconnect to check repository access.</div>
           : !project.trusted ? <div>Trust this project before checking repository access.</div>

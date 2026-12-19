@@ -236,7 +236,10 @@ explicit user overrides in the draft composer (`engine`, `model`, `effort`,
 only when keeping Chief's model. Chief selection grants no permissions. Existing
 threads retain their selections. Scratch, unconfigured and stale-profile threads
 allow Solo thread creation and conversation with the user's chosen engine, while
-Team delegation still requires a Ready profile.
+Team delegation still requires a Ready profile. A Ready profile without a Chief
+entry allows Solo creation only; an explicitly disabled Chief, or a failed or
+invalid profile read, stays blocked until the person restores Chief of Staff in
+the project setup.
 
 Issue and pull request conversations use the same Chief selection. Scheduled
 tasks, webhook deliveries and review guide generation keep their own engine and
@@ -1729,6 +1732,14 @@ unchanged and is never retried. A moved thread returns the store's empty tombsto
 its new project through both paths; the old plan is never exposed and history returns only that
 tombstone revision. The Chief plan dock renders `ChiefPlanDock` directly (the static frontend
 view map was retired), so no route, wire, schema, query count or visual change is introduced.
+
+**Composer To-do pill.** Solo, Chief and Bot threads draw one floating To-do pill above the
+composer with the same compact status dots and done/active/pending/failed summary; zero items
+reserve no space. A Solo or Chief pill shows the latest provider `plan` snapshot while present
+(falling back to the thread's attached SessionPlan, never merging the two records), and a Bot
+pill shows that worker's own plan only. A completed provider plan clears when the next turn's
+user message arrives. The pill carries no policy, projection or action chrome: Chief workflow
+actions and bot run status render on their own surfaces next to it.
 
 **Crew decisions in Activity.** The assignment drawing connects a task to
 the bots that reported it. Those links imply no execution order. For a

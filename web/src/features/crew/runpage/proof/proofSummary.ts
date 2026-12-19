@@ -2,7 +2,7 @@
 //
 // Built only from existing reads and the explicit verify response: no contract change, no new
 // ledger/table, no server call here. Scenario/input/grant freshness and the local incomplete
-// report are deferred (design-ahead); this model never claims them. Green appears only when the
+// report are not evaluated; this model never claims them. Green appears only when the
 // proof is Fresh on the pull request's current head AND this device verified it.
 import type { FlowRunPage } from "../../../../generated/FlowRunPage";
 import type { FlowTaskDetail } from "../../../../generated/FlowTaskDetail";
@@ -273,12 +273,12 @@ export function proofSummary(input: ProofSummaryInput): ProofSummary {
       : "rp-muted";
   const signedText = verified
     ? green
-      ? `Run proof: Verified on this device (signed_at ${signedDisplay ?? "this device"})`
+      ? `Run proof: Verified on this device (signed at ${signedDisplay ?? "this device"})`
       : !final
-        ? `Run proof: Verified on this device (signed_at ${signedDisplay ?? "this device"}); the task is not final`
+        ? `Run proof: Verified on this device (signed at ${signedDisplay ?? "this device"}); the task is not final`
         : state === "fresh"
-          ? `Run proof: Verified on this device (signed_at ${signedDisplay ?? "this device"}); ${claimFailed ? "the recorded checks did not pass" : "no checks were recorded"}`
-          : `Run proof signed on this device (signed_at ${signedDisplay ?? "this device"}); historical only, not verified for the current head`
+          ? `Run proof: Verified on this device (signed at ${signedDisplay ?? "this device"}); ${claimFailed ? "the recorded checks did not pass" : "no checks were recorded"}`
+          : `Run proof signed on this device (signed at ${signedDisplay ?? "this device"}); historical only, not verified for the current head`
     : verifyState === "mismatch"
       ? "Proof does not match"
       : verifyState === "unsigned"
@@ -305,7 +305,7 @@ export function proofSummary(input: ProofSummaryInput): ProofSummary {
   const goalAcceptance = cleanText(input.goalAcceptance ?? "", 200);
   const briefPurpose = cleanText(detail.brief?.purpose ?? "", 240);
   const digest = shortDigest(input.briefDigest);
-  const scenarioNote = "design-ahead read-only projection (not evaluated in this slice)";
+  const scenarioNote = "Not evaluated";
 
   const headForClaim = receiptShort ?? "Unknown";
   const claimBase = `${total} ${total === 1 ? "check" : "checks"} · ${laneCount} reviewer ${laneCount === 1 ? "lane" : "lanes"}`;
@@ -357,9 +357,9 @@ export function proofSummary(input: ProofSummaryInput): ProofSummary {
   const bannerBody =
     state === "fresh"
       ? green
-        ? `Run proof: Verified on this device (signed_at ${signedDisplay ?? "this device"}); signed only for the final work task.`
+        ? `Run proof: Verified on this device (signed at ${signedDisplay ?? "this device"}); signed only for the final work task.`
         : verified
-          ? `Run proof: Verified on this device (signed_at ${signedDisplay ?? "this device"}); ${claimFailed ? "the recorded checks did not pass" : "no checks were recorded"}. A verified receipt is not a pass claim.`
+          ? `Run proof: Verified on this device (signed at ${signedDisplay ?? "this device"}); ${claimFailed ? "the recorded checks did not pass" : "no checks were recorded"}. A verified receipt is not a pass claim.`
           : claimFailed
             ? "The recorded checks did not pass. Verify on this device signs the final work task’s result; a failed receipt is never a pass."
             : claimStatus === "no-checks"
@@ -374,14 +374,14 @@ export function proofSummary(input: ProofSummaryInput): ProofSummary {
 
   const freshnessTitle =
     state === "fresh"
-      ? `Fresh · current head ${receiptShort} matches the proof head; scenario/input/grant freshness is a design-ahead read-only projection; task ${final ? "final" : "not final"}`
+      ? `Fresh · current head ${receiptShort} matches the proof head; task ${final ? "final" : "not final"}`
       : state === "stale"
         ? `Stale · head moved`
         : "Unknown · current head unread";
   const freshnessNote =
     state === "stale"
-      ? `Current head ${nowShort} differs from the receipt’s ${receiptShort}; stale. A missing/unreadable current head shows Unknown — never Fresh. Scenario/input/grant and other input-read freshness are design-ahead, not evaluated in this slice.`
-      : `Current head read from the pull request: ${nowShort ?? "Unknown"}. A missing/unreadable current head shows Unknown — never Fresh. Changing the head invalidates freshness; scenario/input/grant and other input-read freshness are design-ahead, not evaluated in this slice.`;
+      ? `Current head ${nowShort} differs from the receipt’s ${receiptShort}; stale. A missing or unreadable current head shows Unknown — never Fresh. Scenario, input, and grant freshness are not evaluated here.`
+      : `Current head read from the pull request: ${nowShort ?? "Unknown"}. A missing or unreadable current head shows Unknown — never Fresh. Changing the head invalidates freshness; scenario, input, and grant freshness are not evaluated here.`;
 
   const proofAt = validProofAt(run?.pull?.proof?.at);
   const recordedText = proofAt === null ? "Run proof recording: Not recorded" : `Run proof recorded ${proofAt} · local only · original receipts immutable`;
@@ -437,8 +437,8 @@ export function proofSummary(input: ProofSummaryInput): ProofSummary {
     cleanText: "Not recorded",
     environmentText: "Not recorded for this check",
     commitNote:
-      "Ordinary task Evidence records commit, command, outcome, log hash and artifacts; it does not record a tree id, clean flag or environment digest. Comparison RunnerTree fields (commit, tree, tree_digest, clean, workspace, binary_digest, ui_digest) are not joined in this slice; if a comparison record exists, those fields come only from that record. Not recorded is never inferred or filled with a passing value.",
-    bindText: `Run proof binds commit ${receiptShort ?? "Unknown"} + brief_digest + evidence IDs.`,
+      "Task evidence records the commit, command, outcome, log hash and artifacts; it does not record a tree ID, clean flag or environment digest. If a separate comparison record exists, those fields come only from that record. Not recorded is never inferred or filled with a passing value.",
+    bindText: `Run proof binds commit ${receiptShort ?? "Unknown"}, brief digest, and evidence IDs.`,
     bannerTone,
     bannerTitle,
     bannerBody,
@@ -448,10 +448,9 @@ export function proofSummary(input: ProofSummaryInput): ProofSummary {
     recordedAt: proofAt,
     recordedText,
     sourcesText:
-      "Sources: immutable check Evidence rows, verification and review gates, the device-signed run proof (final work task only: brief_digest + result + commit + evidence IDs; signed_at), and existing goal/PR reads. Scenario/input/grant freshness and the local incomplete report are deferred; no new ledger or table; local only, nothing uploaded.",
+      "Sources: immutable check evidence, verification and review gates, the device-signed run proof (final work task only: brief digest, result, commit, evidence IDs, and signing time), and pull request state. Stored locally only; nothing is uploaded.",
     activityHref,
     checksHref: "#rp-checks",
     pullUrl,
   };
 }
-
