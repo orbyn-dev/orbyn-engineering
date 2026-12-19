@@ -15,7 +15,7 @@ use crate::agents::driver::EngineDescriptor;
 #[cfg(unix)]
 use crate::agents::driver::{EngineEvent, EngineOutcome, RunKind, RunSpec};
 use crate::agents::engines::factory::codex::{CODEX_FACTORY_ID, CODEX_FAMILY, CodexDriverFactory};
-use crate::agents::engines::factory::{DriverFactory, parse_kernel_drivers};
+use crate::agents::engines::factory::{DriverFactory, KernelDriverSelector};
 use crate::credentials::{Credentials, DEV_SERVICE, InstanceSecrets, MemoryBackend};
 use crate::settings::preferences::EXECUTABLE_OVERRIDES;
 use crate::store::scoped_settings::SettingWrite;
@@ -25,12 +25,17 @@ pub(super) fn secrets(service: &str) -> InstanceSecrets {
     InstanceSecrets::new(Arc::new(MemoryBackend::default()), service)
 }
 
-fn build_manager(dir: &TempDir, sel: &str, prog: &str, sec: InstanceSecrets) -> EngineManager {
+fn build_manager(
+    dir: &TempDir,
+    sel: KernelDriverSelector,
+    prog: &str,
+    sec: InstanceSecrets,
+) -> EngineManager {
     let cfg = EngineConfig {
         codex_program: prog.to_owned(),
         cache_dir: Some(dir.path().join("model-cache")),
         lookup_latest: false,
-        kernel_drivers: parse_kernel_drivers(Some(sel)),
+        kernel_drivers: sel,
         ..EngineConfig::default()
     };
     EngineManager::new(
@@ -121,7 +126,7 @@ fn codex_factory_metadata_and_legacy_bypass() {
     assert_eq!(CodexDriverFactory.family(), CODEX_FAMILY);
 
     let (d1, d2) = (TempDir::new(), TempDir::new());
-    let legacy = build_manager(&d1, "legacy", "codex", secrets("g2-l"));
+    let legacy = build_manager(&d1, KernelDriverSelector::Legacy, "codex", secrets("g2-l"));
     assert!(!legacy.driver_registry().is_active_for("codex"));
     assert!(legacy.driver_registry().active_families().is_empty());
     // Legacy returns the cached Arc without invoking CodexDriverFactory.
@@ -130,7 +135,12 @@ fn codex_factory_metadata_and_legacy_bypass() {
         &legacy.driver("codex").unwrap()
     ));
 
-    let reg = build_manager(&d2, "registered", "codex", secrets("g2-r"));
+    let reg = build_manager(
+        &d2,
+        KernelDriverSelector::RegisteredAll,
+        "codex",
+        secrets("g2-r"),
+    );
     assert!(reg.driver_registry().is_active_for("codex"));
     let active = reg.driver_registry().active_families();
     assert!(active.starts_with(&["claude", "codex", "cursor"]) && active.contains(&"custom"));
@@ -140,8 +150,18 @@ fn codex_factory_metadata_and_legacy_bypass() {
 fn codex_factory_matches_legacy_descriptor_overrides_and_listing() {
     let (dl, df) = (TempDir::new(), TempDir::new());
     let missing = dl.path().join("no-codex").to_string_lossy().into_owned();
-    let legacy = build_manager(&dl, "legacy", &missing, secrets("g2-pl"));
-    let factory = build_manager(&df, "codex", &missing, secrets("g2-pf"));
+    let legacy = build_manager(
+        &dl,
+        KernelDriverSelector::Legacy,
+        &missing,
+        secrets("g2-pl"),
+    );
+    let factory = build_manager(
+        &df,
+        KernelDriverSelector::Only(vec!["codex".into()]),
+        &missing,
+        secrets("g2-pf"),
+    );
 
     let (lb, fb) = (
         legacy.driver("codex").unwrap(),
@@ -234,7 +254,10 @@ async fn codex_factory_instance_propagates_base_url_env_and_bound_secrets() {
     };
     let json_list = serde_json::to_string(&[inst]).unwrap();
 
-    for sel in ["legacy", "codex"] {
+    for sel in [
+        KernelDriverSelector::Legacy,
+        KernelDriverSelector::Only(vec!["codex".into()]),
+    ] {
         let _ = std::fs::remove_file(&capture);
         let root = TempDir::new();
         let mgr = build_manager(&root, sel, &script, sec.clone());
@@ -284,7 +307,12 @@ async fn codex_factory_usage_accounting_and_pinned_session_rollback_cancellation
 done"#,
     );
 
-    let mgr = build_manager(&dir, "codex", &script, secrets("g2-s"));
+    let mgr = build_manager(
+        &dir,
+        KernelDriverSelector::Only(vec!["codex".into()]),
+        &script,
+        secrets("g2-s"),
+    );
     assert!(mgr.driver_registry().is_active_for("codex"));
 
     // 1. Factory driver completes a run and reports usage accounting.

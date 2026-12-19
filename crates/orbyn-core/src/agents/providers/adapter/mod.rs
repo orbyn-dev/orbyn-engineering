@@ -13,7 +13,6 @@ use orbyn_contracts::{
     RuntimeSource,
 };
 
-use crate::agents::engines::factory::{KernelDriverSelector, parse_kernel_drivers};
 use crate::agents::providers::readiness;
 use crate::agents::usage::provider_usage::{ParsedUsage, Provider, parse_usage};
 use crate::error::{CoreError, Result};
@@ -29,24 +28,12 @@ pub enum KernelProviderSelector {
 }
 
 impl KernelProviderSelector {
-    pub fn from_env() -> Self {
-        parse_kernel_providers(std::env::var("ORBYN_KERNEL_PROVIDERS").ok().as_deref())
-    }
     pub fn selects(&self, family: &str) -> bool {
         match self {
             Self::Legacy => false,
             Self::RegisteredAll => true,
             Self::Only(families) => families.iter().any(|item| item == family),
         }
-    }
-}
-
-/// Parses `ORBYN_KERNEL_PROVIDERS` with the same grammar as `ORBYN_KERNEL_DRIVERS`.
-pub fn parse_kernel_providers(raw: Option<&str>) -> KernelProviderSelector {
-    match parse_kernel_drivers(raw) {
-        KernelDriverSelector::Legacy => KernelProviderSelector::Legacy,
-        KernelDriverSelector::RegisteredAll => KernelProviderSelector::RegisteredAll,
-        KernelDriverSelector::Only(families) => KernelProviderSelector::Only(families),
     }
 }
 
@@ -120,6 +107,7 @@ impl ProviderAdapterBuilder {
         ProviderAdapterRegistry {
             selector,
             legacy_forced: AtomicBool::new(false),
+            shut_down: AtomicBool::new(false),
             by_family: self.by_family,
         }
     }
@@ -128,6 +116,7 @@ impl ProviderAdapterBuilder {
 pub struct ProviderAdapterRegistry {
     selector: KernelProviderSelector,
     legacy_forced: AtomicBool,
+    shut_down: AtomicBool,
     by_family: HashMap<&'static str, Arc<dyn ProviderAdapter>>,
 }
 
@@ -147,8 +136,16 @@ impl ProviderAdapterRegistry {
     pub fn force_legacy(&self) {
         self.legacy_forced.store(true, Ordering::Release);
     }
+    pub fn shutdown(&self) {
+        self.legacy_forced.store(true, Ordering::Release);
+        self.shut_down.store(true, Ordering::Release);
+    }
+    pub fn is_shutdown(&self) -> bool {
+        self.shut_down.load(Ordering::Acquire)
+    }
     pub fn is_active_for(&self, family: &str) -> bool {
         !self.is_legacy_forced()
+            && !self.is_shutdown()
             && self.selector.selects(family)
             && self.by_family.contains_key(family)
     }

@@ -14,12 +14,18 @@ use super::*;
 use crate::agents::driver::host::{HostConfig, Timings};
 #[cfg(unix)]
 use crate::agents::driver::{EngineEvent, EngineOutcome};
-use crate::agents::engines::factory::{DriverFactory, claude, cursor, parse_kernel_drivers};
+use crate::agents::engines::factory::{DriverFactory, KernelDriverSelector, claude, cursor};
 use crate::credentials::{Credentials, DEV_SERVICE, InstanceSecrets, MemoryBackend};
 use crate::settings::preferences::EXECUTABLE_OVERRIDES;
 use crate::testing::TempDir;
 
-fn mgr(dir: &TempDir, sel: &str, prog: &str, hosted: bool, sec: InstanceSecrets) -> EngineManager {
+fn mgr(
+    dir: &TempDir,
+    sel: KernelDriverSelector,
+    prog: &str,
+    hosted: bool,
+    sec: InstanceSecrets,
+) -> EngineManager {
     let engine_host = hosted.then(|| HostConfig {
         program: PathBuf::from("nonexistent-engine-host"),
         cursor: true,
@@ -32,7 +38,7 @@ fn mgr(dir: &TempDir, sel: &str, prog: &str, hosted: bool, sec: InstanceSecrets)
         cache_dir: Some(dir.path().join("model-cache")),
         lookup_latest: false,
         engine_host,
-        kernel_drivers: parse_kernel_drivers(Some(sel)),
+        kernel_drivers: sel,
         ..EngineConfig::default()
     };
     let store = Arc::new(Store::open(&dir.path().join("s.sqlite3"), "test").unwrap());
@@ -64,9 +70,27 @@ fn claude_cursor_parity_selective_listing_and_shadowing() {
     let sec = secrets("g2b-parity");
     for (host, inst) in [(false, false), (false, true), (true, false)] {
         let (dl, dp, dr) = (TempDir::new(), TempDir::new(), TempDir::new());
-        let leg = mgr(&dl, "legacy", "claude", host, sec.clone());
-        let pair = mgr(&dp, "claude,cursor", "claude", host, sec.clone());
-        let reg = mgr(&dr, "registered", "claude", host, sec.clone());
+        let leg = mgr(
+            &dl,
+            KernelDriverSelector::Legacy,
+            "claude",
+            host,
+            sec.clone(),
+        );
+        let pair = mgr(
+            &dp,
+            KernelDriverSelector::Only(vec!["claude".into(), "cursor".into()]),
+            "claude",
+            host,
+            sec.clone(),
+        );
+        let reg = mgr(
+            &dr,
+            KernelDriverSelector::RegisteredAll,
+            "claude",
+            host,
+            sec.clone(),
+        );
         for id in ["claude", "cursor"] {
             let ld = leg.driver(id).unwrap().descriptor();
             same_desc(&ld, &pair.driver(id).unwrap().descriptor());
@@ -80,7 +104,13 @@ fn claude_cursor_parity_selective_listing_and_shadowing() {
         }
     }
     let (d1, d2, d3) = (TempDir::new(), TempDir::new(), TempDir::new());
-    let only = mgr(&d1, "claude", "claude", true, sec.clone());
+    let only = mgr(
+        &d1,
+        KernelDriverSelector::Only(vec!["claude".into()]),
+        "claude",
+        true,
+        sec.clone(),
+    );
     assert!(only.driver_registry().is_active_for("claude"));
     assert!(
         !only.host().unwrap().runs_on_host("claude"),
@@ -92,12 +122,24 @@ fn claude_cursor_parity_selective_listing_and_shadowing() {
         let (a, b) = (only.driver(id).unwrap(), only.driver(id).unwrap());
         assert!(Arc::ptr_eq(&a, &b));
     }
-    let ov_mgr = mgr(&d2, "cursor", "claude", false, sec.clone());
+    let ov_mgr = mgr(
+        &d2,
+        KernelDriverSelector::Only(vec!["cursor".into()]),
+        "claude",
+        false,
+        sec.clone(),
+    );
     let ov = r#"{"cursor":"/opt/c"}"#.to_owned();
     save_pref(&ov_mgr, EXECUTABLE_OVERRIDES, ov);
     let ov_ids = ids_of(&ov_mgr, false);
     assert_eq!(ov_ids.iter().filter(|id| *id == "cursor").count(), 1);
-    let sh_mgr = mgr(&d3, "cursor", "claude", false, sec);
+    let sh_mgr = mgr(
+        &d3,
+        KernelDriverSelector::Only(vec!["cursor".into()]),
+        "claude",
+        false,
+        sec,
+    );
     let row = CustomEngine {
         id: "cursor".into(),
         name: "My Cursor".into(),
@@ -154,7 +196,13 @@ async fn claude_factory_env_path_usage_cancel_and_pinned_rollback() {
         environment: BTreeMap::from([("PLAIN_VAR".into(), "plain-val".into())]),
         ..ProviderInstance::default()
     };
-    let m = mgr(&dir, "claude", &prog, true, sec);
+    let m = mgr(
+        &dir,
+        KernelDriverSelector::Only(vec!["claude".into()]),
+        &prog,
+        true,
+        sec,
+    );
     let json = serde_json::to_string(&[inst]).unwrap();
     save_pref(&m, "provider_instances", json);
     let (tx, mut rx) = tokio::sync::mpsc::channel(32);

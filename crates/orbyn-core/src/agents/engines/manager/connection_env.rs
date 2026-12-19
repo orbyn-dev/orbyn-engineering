@@ -84,7 +84,7 @@ impl EngineManager {
 mod tests {
     use std::sync::Arc;
 
-    use crate::agents::engines::factory::parse_kernel_drivers;
+    use crate::agents::engines::factory::KernelDriverSelector;
     use crate::credentials::InstanceSecrets;
     use orbyn_contracts::{AuthState, CustomEngine, EngineTier, ProviderInstance};
 
@@ -172,7 +172,10 @@ mod tests {
 
     #[tokio::test]
     async fn deepseek_instance_env_and_bound_key_reach_legacy_and_registered_factories() {
-        for sel in ["legacy", "registered"] {
+        for sel in [
+            KernelDriverSelector::Legacy,
+            KernelDriverSelector::RegisteredAll,
+        ] {
             let dir = TempDir::new();
             let memory = Arc::new(MemoryBackend::default());
             let creds = Credentials::new(memory.clone(), DEV_SERVICE);
@@ -240,7 +243,7 @@ mod tests {
                 reqwest::Client::new(),
                 EngineConfig {
                     lookup_latest: false,
-                    kernel_drivers: parse_kernel_drivers(Some(sel)),
+                    kernel_drivers: sel,
                     ..EngineConfig::default()
                 },
             )
@@ -252,9 +255,9 @@ mod tests {
                 assert_eq!(
                     probe.auth,
                     Some(AuthState::LoggedIn),
-                    "{sel} {id} must receive its named env or bound DEEPSEEK_API_KEY"
+                    "{id} must receive its named env or bound DEEPSEEK_API_KEY"
                 );
-                assert!(probe.path.is_some(), "{sel} {id} resolves its program");
+                assert!(probe.path.is_some(), "{id} resolves its program");
             }
         }
     }
