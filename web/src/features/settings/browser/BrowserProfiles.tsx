@@ -29,7 +29,7 @@ export function BrowserProfilesSection() {
           ] },
         { key: "preview_zoom", title: settingsLabel("browser-preview-zoom"),
           description: "Zoom for new Browser tabs, from 0.25 to 3 times.",
-          render: (value, save, control) => <NumberWithUnit value={value} unit="×" label={settingsLabel("browser-preview-zoom")} save={save} disabled={control.disabled} min={0.25} max={3} /> },
+          render: (value, save, control) => <NumberWithUnit value={value} unit="×" label={settingsLabel("browser-preview-zoom")} save={save} disabled={control.disabled} min={0.25} max={3} decimal /> },
       ] }]} />
       <BrowserProfilesPanel headingId={searchId} />
     </>

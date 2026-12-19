@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { readKeybindings, resetKeybinding, saveKeybinding } from "../api";
 import { inDesktopApp } from "../api";
 import type { KeybindingViewRule } from "../../../generated/KeybindingViewRule";
@@ -61,6 +61,8 @@ export function KeybindingsSection() {
   const view = useAsync("keybindings", load, { keep: true });
   const [filter, setFilter] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
+  const captureRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => { if (editing) captureRef.current?.focus(); }, [editing]);
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; rule: KeybindingViewRule } | null>(null);
   const pushToast = useUi((state) => state.pushToast);
@@ -192,7 +194,8 @@ export function KeybindingsSection() {
                       <span role="cell" title={rule.command}>{commandLabel(rule.command)}</span>
                       <span role="cell" className="t3" title={rule.when ?? undefined}>{whenPhrase(rule.when)}</span>
                       <span role="cell">
-                        {editing === id ? <button type="button" className="btn btn-small" onKeyDown={(event) => capture(event, rule.command, rule.when)} ref={(element) => element?.focus()}>Press keys…</button>
+                        {editing === id ? <button type="button" className="btn btn-small" ref={captureRef}
+                          onKeyDown={(event) => capture(event, rule.command, rule.when)} onBlur={() => setEditing(null)}>Press keys…</button>
                           : off ? <span className="kb-shortcut"><span className="t3">Not set</span><small className="t3">Default: {formatShortcut(rule.key)}</small></span>
                           : <span className="kb-shortcut">
                               <span className="keycaps" aria-label={formatShortcut(rule.key)}>{keyCaps(rule.key).map((cap, at) => <span key={at} className={clash ? "kc warn" : "kc"} aria-hidden>{cap}</span>)}</span>

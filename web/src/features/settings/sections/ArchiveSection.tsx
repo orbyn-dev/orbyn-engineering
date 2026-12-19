@@ -15,20 +15,26 @@ export function ArchiveGroupHead({ name, removed }: { name: string; removed: boo
 
 export function ArchiveSection() {
   const projects = useVisibleProjects();
+  const allProjects = useWorkspace((state) => state.projects.data);
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Thread | null>(null);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
     const abort = new AbortController();
     api.archivedThreads(abort.signal).then(
-      (list) => setThreads(list.sort((a, b) => b.updated_at.localeCompare(a.updated_at))),
+      (list) => {
+        if (abort.signal.aborted) return;
+        setThreads(list.sort((a, b) => b.updated_at.localeCompare(a.updated_at)));
+        setError(null);
+      },
       (failure: unknown) => {
         if (!abort.signal.aborted) setError(toFailure(failure).message);
       },
     );
     return () => abort.abort();
-  }, []);
+  }, [reload]);
   const remove = async (thread: Thread) => {
     await api.deleteThread(thread.id);
     setThreads(current => current?.filter(entry => entry.id !== thread.id) ?? null);
@@ -47,9 +53,18 @@ export function ArchiveSection() {
       setRestoring(null);
     }
   };
-  // The sidebar's order first, then the projects that were removed, each under the name it had.
+  // The sidebar's order first, then archived threads from projects the lists leave out, then removed projects.
+  const visibleIds = new Set(projects?.map((project) => project.id) ?? []);
+  const nameOf = (id: string) => projects?.find((project) => project.id === id)?.name
+    ?? allProjects?.find((project) => project.id === id)?.name ?? id;
   const groups = threads === null || !projects ? [] : [
     ...projects.map((project) => ({ key: project.id, name: project.name, removed: false, owned: threads.filter((thread) => !thread.project_removed && thread.project_id === project.id) })),
+    ...[...new Set(threads.filter((thread) => !thread.project_removed && !visibleIds.has(thread.project_id)).map((thread) => thread.project_id))].map((id) => ({
+      key: id,
+      name: nameOf(id),
+      removed: false,
+      owned: threads.filter((thread) => !thread.project_removed && thread.project_id === id),
+    })),
     ...[...new Set(threads.filter((thread) => thread.project_removed).map((thread) => thread.project_id))].map((id) => {
       const owned = threads.filter((thread) => thread.project_removed && thread.project_id === id);
       return { key: id, name: owned[0]?.removed_project_name ?? id, removed: true, owned };
@@ -60,9 +75,12 @@ export function ArchiveSection() {
       {error ? (
         <p className="field-error" role="alert">
           {error}
+          {threads === null ? (
+            <NativeButton size="sm" onClick={() => { setError(null); setReload((count) => count + 1); }}>Retry</NativeButton>
+          ) : null}
         </p>
       ) : null}
-      {error && !threads ? null : !threads || !projects ? (
+      {error && threads === null ? null : !threads || !projects ? (
         <Loading label="Loading archived threads" rows={3} />
       ) : groups.length === 0 ? (
         <div className="archive-empty">
@@ -81,7 +99,7 @@ export function ArchiveSection() {
                     {group.owned.map((thread) => (
                       <div key={thread.id} role="row" className="set-tr">
                       <span role="cell">{thread.title}</span>
-                      <span role="cell" className="t3">{new Date(thread.updated_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>
+                      <span role="cell" className="t3">{new Date(thread.updated_at).toLocaleDateString([], { day: "numeric", month: "short" })}</span>
                       <span role="cell" className="row-actions">
                         {group.removed ? (
                           <span title="Add the project back to unarchive">

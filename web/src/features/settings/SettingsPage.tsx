@@ -180,7 +180,8 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
       if (permission.id === "accessibility" || permission.id === "screen_recording") available.add(permission.id);
     }
     return searchSettings(query, shell.data?.attached === true, available, info.data?.platform === "macos")
-      .filter((item) => (item.section !== "account" || accountOn) && (item.section !== "crew" || crewOn));
+      .filter((item) => (item.section !== "account" || accountOn) && (item.section !== "crew" || crewOn)
+        && (item.id !== "general-crew-turn-budget" || crewOn));
   }, [query, shell.data, info.data, accountOn, crewOn]);
 
   // An address that names a row on the open page: reveal it, and ring it until the next click or key.

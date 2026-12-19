@@ -6,6 +6,7 @@ import type { EngineStatus, JsonValue, ModelInfo } from "../../../api/types";
 import type { ProjectScopesQuery } from "../../../generated/ProjectScopesQuery";
 import type { ScopedPreferencesChange } from "../../../generated/ScopedPreferencesChange";
 import type { ScopedPreferencesResult } from "../../../generated/ScopedPreferencesResult";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { holdFetch, wireWrites } from "../../../wire.test-support";
@@ -124,6 +125,14 @@ it("does not write on read and resets only captured tuple overrides", async () =
   await user.click(screen.getByRole("button", { name: "Reset model defaults" }));
   await waitFor(() => expect(saves()).toHaveLength(1));
   expect(saves()[0]?.edits).toEqual(every({ op: "reset_overrides", project_ids: ["p-app", "p-site"] }));
+});
+
+it("reads the project defaults again when another screen bumps the preferences revision", async () => {
+  render(<ProjectModelDefaults query={checkout} />);
+  await screen.findByRole("button", { name: "old" });
+  saveFor("p-app", { default_engine: "codex", default_model: "chosen", default_effort: "", default_model_options: {} });
+  act(() => useUi.getState().bumpPreferencesRevision());
+  expect(await screen.findByRole("button", { name: "chosen" })).toBeVisible();
 });
 
 it("shows Mixed for checkouts that differ and writes nothing on read", async () => {

@@ -98,6 +98,17 @@ it("ignores modifier-only presses and cancels Escape without saving", async () =
   expect(keybindingSaves()).toHaveLength(0);
 });
 
+it("focuses capture once and cancels it when focus leaves the row", async () => {
+  mock.setKeybindings(initial);
+  render(<KeybindingsSection />);
+  fireEvent.click(await screen.findByRole("button", { name: "Change shortcut for Toggle sidebar" }));
+  const capture = screen.getByRole("button", { name: "Press keys…" });
+  expect(capture).toHaveFocus();
+  fireEvent.blur(capture);
+  expect(screen.queryByRole("button", { name: "Press keys…" })).toBeNull();
+  expect(keybindingSaves()).toHaveLength(0);
+});
+
 it("names a clash in plain words, with the context as a phrase", async () => {
   mock.setKeybindings({
     ...initial,

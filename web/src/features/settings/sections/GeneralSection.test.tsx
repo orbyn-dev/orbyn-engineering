@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import type { EngineStatus, Project } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { NumberWithUnit } from "./GeneralSection";
+import { BaseDirectory, NumberWithUnit } from "./GeneralSection";
 import { WelcomeStepsRows } from "./WelcomeStepsRows";
 
 function field(value: unknown, save = vi.fn()) {
@@ -58,6 +58,41 @@ it("clamps a value above the max it is given", async () => {
   await user.tab();
   expect(input).toHaveValue(120);
   expect(save).toHaveBeenCalledWith(120);
+});
+
+it("rejects a fractional whole-number value and returns to the stored value", async () => {
+  const user = userEvent.setup();
+  const { save, input } = field(5);
+  await user.clear(input);
+  await user.type(input, "1.5");
+  await user.tab();
+  expect(input).toHaveValue(5);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("follows a value that changes asynchronously and a reverted save", () => {
+  const save = vi.fn();
+  const view = render(<NumberWithUnit value={5} unit="minutes" label="Git fetch interval" save={save} disabled={false} />);
+  const input = screen.getByRole("spinbutton", { name: "Git fetch interval" });
+  view.rerender(<NumberWithUnit value={12} unit="minutes" label="Git fetch interval" save={save} disabled={false} />);
+  expect(input).toHaveValue(12);
+  view.rerender(<NumberWithUnit value={5} unit="minutes" label="Git fetch interval" save={save} disabled={false} />);
+  expect(input).toHaveValue(5);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("keeps the base directory draft in step with async values and saves a changed draft on blur", async () => {
+  const user = userEvent.setup();
+  const save = vi.fn();
+  const view = render(<BaseDirectory value="/one" save={save} disabled={false} />);
+  const input = screen.getByRole("textbox", { name: "Base directory" });
+  expect(input).toHaveValue("/one");
+  view.rerender(<BaseDirectory value="/two" save={save} disabled={false} />);
+  expect(input).toHaveValue("/two");
+  await user.clear(input);
+  await user.type(input, "/three");
+  await user.tab();
+  expect(save).toHaveBeenCalledWith("/three");
 });
 
 it("hides WelcomeStepsRows once every onboarding step is finished", () => {
