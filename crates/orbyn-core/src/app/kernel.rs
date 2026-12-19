@@ -40,8 +40,6 @@ pub(super) fn build_integrations(kernel_integrations: &[String]) -> IntegrationR
     let mut registry =
         IntegrationRegistry::new(KernelIntegrationSelector::from_keys(kernel_integrations));
     for descriptor in [
-        crate::crew::supervision_kernel::INTEGRATION,
-        crate::crew::routing_kernel::INTEGRATION,
         crate::plugins::voice::kernel::INTEGRATION,
         crate::browser::preview::kernel::INTEGRATION,
         crate::governance::computer::kernel::POLICY_EVAL_INTEGRATION,
