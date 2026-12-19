@@ -2,9 +2,8 @@ name: Real-spec smoke
 # A handful of real-service Playwright specs against a built orbynd, so a break in how the specs start
 # the service or the dev server (a Vite upgrade that refuses a second dev server, #2417) turns a pull
 # request red instead of main. Not a required check and not part of ci.yml: nothing in branch protection
-# waits for it. The full browser suite stays on main, the nightly run and the `full-ci` label — all three
-# in `ci.yml`, which is disabled on GitHub (#2186), so none of them fires and nothing runs the full suite
-# in the meantime. That is true again once `ci.yml` is enabled.
+# waits for it. The full browser suite stays on main, the `full-ci` label and manual CI, all in `ci.yml`.
+# This workflow is disabled on GitHub; enabling it restores the fast smoke on web and core changes.
 on:
   push:
     branches: [main]

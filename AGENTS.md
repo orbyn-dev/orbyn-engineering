@@ -67,9 +67,9 @@ cd web && npm run check && npm test
 both commands above never build or test it: run `cargo test` in `desktop/src-tauri` too
 when you change the shell ([desktop/README.md](desktop/README.md#testing)).
 
-Pull requests automatically run `CI` (light/affected scope, or full with `full-ci`),
-`Title`, `Commit trailers`, `PR AI usage`, `Arch guardrails`, `Real-spec smoke`
-(informational), and `Contributor licence agreement`. Pushes to `main` and
+Pull requests automatically run `CI` (light/affected scope, or full with `full-ci` or
+paths outside the light allowlist), `Title`, `Commit trailers`, `PR AI usage`,
+`Arch guardrails`, and `Contributor licence agreement`. Pushes to `main` and
 [manual CI](CONTRIBUTING.md#manual-ci) (`workflow_dispatch`, default `mode=full`) run
 the full multi-OS suite, and `Main red` tracks failures on `main`. Check for an
 equivalent run first. Use `mode=affected` only for bounded, low-risk changes. Use
@@ -87,7 +87,8 @@ revision and jobs that ran. Diagnostic results never replace full verification.
   `CARGO_TARGET_DIR` ([why](CONTRIBUTING.md#keep-cargo-artifacts-private-to-each-worktree)).
 - Merge by merge commit, never squash, after running local checks and the
   UI screenshots check. Full `CI` runs on pushes to `main`, `full-ci` pull requests,
-  and manual `workflow_dispatch`. Never weaken a check or merge red
+  pull requests changing paths outside the light allowlist, and manual `workflow_dispatch`.
+  Never weaken a check or merge red
   ([protected main](CONTRIBUTING.md#protected-main)).
 - Commit `web/src/generated` in the same commit as every contract change.
 - No agent or tool attribution in commits, titles or branch names. AI use goes only

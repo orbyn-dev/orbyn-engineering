@@ -161,6 +161,18 @@ class ScopeTest(unittest.TestCase):
         self.commit(".nvmrc")
         self.assertTrue(self.scope("", "refs/pull/42/merge", "pull_request", base4)["full"])
 
+    def test_docs_scope_excludes_test_read_crew_doc_and_gitattributes(self):
+        base = self.git("rev-parse", "HEAD")
+        self.commit("docs/crew.md")
+        crew_doc = self.scope(mode="", ref="refs/pull/42/merge", event_name="pull_request", pr_base_sha=base)
+        self.assertFalse(crew_doc["full"])
+        self.assertEqual(self.true_lanes(crew_doc), {"rust"})
+
+        base2 = self.git("rev-parse", "HEAD")
+        self.commit(".gitattributes")
+        attributes = self.scope(mode="", ref="refs/pull/42/merge", event_name="pull_request", pr_base_sha=base2)
+        self.assertTrue(attributes["full"])
+
 
 if __name__ == "__main__":
     unittest.main()

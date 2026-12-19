@@ -257,30 +257,29 @@ change the Tauri shell, run `cargo test` in `desktop/src-tauri` too, after stagi
 
 On pull requests the automatic workflows include
 [CI](.github/workflows/ci.yml) (light/affected scope, or full multi-OS suite with the
-`full-ci` label),
+`full-ci` label or when a changed path is outside the light allowlist),
 [UI screenshots](.github/workflows/pr-ui-evidence.yml),
 [Title](.github/workflows/pr-title.yml),
 [Commit trailers](.github/workflows/pr-commit-trailers.yml),
 [PR AI usage](.github/workflows/pr-ai-usage.yml),
-[Arch guardrails](.github/workflows/arch-guardrails.yml),
-[Real-spec smoke](.github/workflows/real-smoke.yml) (informational), and
+[Arch guardrails](.github/workflows/arch-guardrails.yml), and
 [Contributor licence agreement](.github/workflows/cla.yml). On pushes to `main`, `ci.yml`
-runs the full multi-OS suite while [Main red](.github/workflows/main-red.yml) tracks
-failures and [CI retry](.github/workflows/ci-retry.yml) reruns macOS desktop flakes once.
+runs the full multi-OS suite while [Main red](.github/workflows/main-red.yml) tracks failures.
 
 `real-smoke.yml` skips test-only paths (`!**/*_tests.rs`, `!**/tests/**`, `!**/*.test.ts`,
 `!**/*.test.tsx`), links with `lld`, uses a dedicated `real-smoke` `rust-cache` warmed on
-`main`, and caches Playwright's Chromium headless shell. Six
-optional workflows remain disabled on GitHub: `ui-preview.yml`, `labeler.yml`,
-`account-e2e.yml`, `ci-timing.yml`, `opengrep.yml`, and
-`ui-preview-cleanup.yml`. If a merge turns main red, the person who merged it fixes or
-reverts it in the same working session. Never weaken a check or merge red.
+`main`, and caches Playwright's Chromium headless shell. Nine optional workflows remain
+disabled on GitHub: `ui-preview.yml`, `ui-preview-cleanup.yml`, `labeler.yml`,
+`account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`, `opengrep.yml`, `real-smoke.yml`,
+and `soak.yml`. If a merge turns main red, the person who merged it fixes or reverts it in
+the same working session. Never weaken a check or merge red.
 
 ### Manual CI
 
 [CI](.github/workflows/ci.yml) runs automatically on pull requests (light/affected scope
-via `scripts/ci/ci_scope.py`, or the full suite with the `full-ci` label) and on pushes
-to `main` (the full multi-OS suite), and also supports manual dispatch. On a light pull
+via `scripts/ci/ci_scope.py`, or the full suite with the `full-ci` label or when a changed
+path is outside the light allowlist) and on pushes to `main` (the full multi-OS suite), and
+also supports manual dispatch. On a light pull
 request, `ci_scope.py` selects `Rust (linux)` for Rust/`scripts/` changes, `Desktop lint (macos-15)`
 for `desktop/src-tauri/`, `Web` for `web/`, `Engine host` for `engine-host/`, and `E2E`
 for `web/e2e/` (excluding `perf-baseline`) or CSS/web E2E surfaces, while skipping multi-OS
@@ -359,12 +358,13 @@ Optional Rust tools (none required; every command above works without them):
 included. Force pushes and deleting the branch are blocked.
 
 - The UI screenshots check skips nonvisual work. On pull requests, `ci.yml` (light/affected
-  scope, or full with the `full-ci` label), `pr-title.yml`, `pr-commit-trailers.yml`,
-  `pr-ai-usage.yml`, `arch-guardrails.yml`, `real-smoke.yml` (informational), and `cla.yml`
-  run automatically. On pushes to `main`, `ci.yml` runs the full suite while `main-red.yml`
-  tracks failures and `ci-retry.yml` retries macOS desktop flakes once. Six optional
-  workflows (`ui-preview.yml`, `labeler.yml`, `account-e2e.yml`, `ci-timing.yml`,
-  `opengrep.yml`, `ui-preview-cleanup.yml`) remain disabled on GitHub.
+  scope, or full with the `full-ci` label or paths outside the light allowlist),
+  `pr-ui-evidence.yml`, `pr-title.yml`, `pr-commit-trailers.yml`, `pr-ai-usage.yml`,
+  `arch-guardrails.yml`, and `cla.yml` run automatically. On pushes to `main`, `ci.yml`
+  runs the full suite while `main-red.yml` tracks failures. Nine optional workflows
+  (`ui-preview.yml`, `ui-preview-cleanup.yml`, `labeler.yml`, `account-e2e.yml`,
+  `ci-retry.yml`, `ci-timing.yml`, `opengrep.yml`, `real-smoke.yml`, `soak.yml`) remain
+  disabled on GitHub.
 - One approval from a code owner is required, and a new push dismisses it. Open
   review conversations must be resolved.
 - Only merge commits are allowed.

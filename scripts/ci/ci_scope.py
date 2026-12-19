@@ -16,7 +16,7 @@ DESKTOP = [
 MAC_ONLY = [DESKTOP[0]]
 
 DOCS_FILES = frozenset({
-    "LICENSE", ".gitignore", ".gitattributes", ".git-blame-ignore-revs",
+    "LICENSE", ".gitignore", ".git-blame-ignore-revs",
     ".github/pull_request_template.md", ".github/CODEOWNERS", ".github/FUNDING.yml",
     ".github/labeler.yml", ".github/labels.json", ".github/dependabot.yml",
 })
@@ -63,7 +63,7 @@ def affected(raw):
 
 
 def _is_docs_path(path):
-    if path.startswith("docs/crew/protocol/"):
+    if path == "docs/crew.md" or path.startswith("docs/crew/protocol/"):
         return False
     return path in DOCS_FILES or path.startswith(DOCS_PREFIXES) or ("/" not in path and path.endswith(".md"))
 
@@ -84,7 +84,7 @@ def pr_lanes(raw):
             continue
         if path.startswith(".github/workflows/"):
             lanes.update(("rust", "web", "engine_host"))
-        elif path.startswith("docs/crew/protocol/"):
+        elif path == "docs/crew.md" or path.startswith("docs/crew/protocol/"):
             lanes.add("rust")
         elif path.startswith("desktop/src-tauri/"):
             lanes.add("rust")

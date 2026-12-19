@@ -147,16 +147,16 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
 cd web && npm run check && npm test
 ```
 
-Six fast workflows run automatically on pull requests: `Arch guardrails`
-(`arch-guardrails.yml`), `Real-spec smoke` (`real-smoke.yml`, informational),
-`Title` (`pr-title.yml`), `Commit trailers` (`pr-commit-trailers.yml`),
-`PR AI usage` (`pr-ai-usage.yml`) and `Contributor licence agreement` (`cla.yml`).
-`CI` (`ci.yml`) and `Release` (`release.yml`) run on manual `workflow_dispatch`;
-`CodeQL` and `Dependabot` are also active, while eight optional workflows remain
-disabled on GitHub (`ui-preview.yml`, `ui-preview-cleanup.yml`, `account-e2e.yml`,
-`ci-retry.yml`, `ci-timing.yml`, `labeler.yml`, `main-red.yml`, `opengrep.yml`).
-`main` takes changes only through pull requests with one code-owner approval. See
-[CONTRIBUTING.md](CONTRIBUTING.md#protected-main).
+Automatic pull-request workflows include `CI` (`ci.yml`; light/affected scope, or full with
+`full-ci` or paths outside the light allowlist), `Arch guardrails` (`arch-guardrails.yml`),
+`UI screenshots` (`pr-ui-evidence.yml`), `Title` (`pr-title.yml`), `Commit trailers`
+(`pr-commit-trailers.yml`), `PR AI usage` (`pr-ai-usage.yml`) and `Contributor licence
+agreement` (`cla.yml`). On pushes to `main`, `CI` runs the full suite and `Main red`
+(`main-red.yml`) tracks failures; `Release` (`release.yml`), `CodeQL` and `Dependabot` are
+active. Nine optional workflows remain disabled on GitHub (`ui-preview.yml`,
+`ui-preview-cleanup.yml`, `labeler.yml`, `account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`,
+`opengrep.yml`, `real-smoke.yml`, `soak.yml`). `main` takes changes only through pull
+requests with one code-owner approval. See [CONTRIBUTING.md](CONTRIBUTING.md#protected-main).
 
 ## Contributing
 
