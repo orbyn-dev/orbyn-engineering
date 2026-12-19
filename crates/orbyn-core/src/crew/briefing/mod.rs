@@ -83,6 +83,7 @@ impl Core {
             project_id,
             RoutineReceiptStatus::PausedForApproval,
         )?;
+        let paused_routine_receipts = paused_receipts.clone();
 
         let mut verified_outcomes = Vec::new();
         let mut unresolved_blockers = Vec::new();
@@ -363,6 +364,7 @@ impl Core {
             paused_checkpoints,
             recommended_next_actions: next_actions.into_iter().collect(),
             routines,
+            paused_routine_receipts: Some(paused_routine_receipts),
             generated_at: now(),
         })
     }

@@ -263,8 +263,8 @@ impl Core {
                     latency_p95_ms: g.latency_p95_ms,
                     memory_peak_mb: g.memory_peak_mb,
                     migration_compatible: g.migration,
-                    offline_compatible: g.offline.unwrap_or(false),
-                    accessibility_passed: g.accessibility.unwrap_or(false),
+                    offline_compatible: g.offline,
+                    accessibility_passed: g.accessibility,
                     security_passed: g.security,
                     evidence_uri: Some(&uri),
                     measured_commit: Some(&c.commit),
@@ -411,6 +411,101 @@ mod tests {
             core.import_reality_measurements(&project, &run.id, "comparison", &batch)
                 .await
                 .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn unmeasured_optional_gates_stay_unknown_and_do_not_fail_passing_candidates() {
+        let (dir, core, project) = core_with_project(true);
+        let root = dir.path();
+        let rev = |name: &str| {
+            String::from_utf8(git(root, &["rev-parse", name]).stdout)
+                .unwrap()
+                .trim()
+                .to_owned()
+        };
+        run_git(root, &["init", "-b", "main"]);
+        run_git(root, &["config", "user.name", "Reality fixture"]);
+        run_git(root, &["config", "user.email", "test@example.invalid"]);
+        run_git(root, &["commit", "--allow-empty", "-m", "base"]);
+        let mut request = sample_run_request(Default::default());
+        request.base_revision = rev("HEAD");
+        request.fixture_digest = "f".repeat(64);
+        for spec in &request.candidates {
+            run_git(root, &["checkout", "-b", &spec.worktree_branch, "main"]);
+            std::fs::write(root.join("fixture"), &spec.label).unwrap();
+            run_git(root, &["add", "fixture"]);
+            run_git(root, &["commit", "-m", "candidate"]);
+        }
+        run_git(root, &["checkout", "main"]);
+        let run = core
+            .create_reality_run(&project, request, "person")
+            .unwrap();
+        let candidates = run
+            .candidates
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let commit = rev(&row.worktree_branch);
+                let tree = rev(&format!("{commit}^{{tree}}"));
+                CandidateMeasurement {
+                    candidate_id: row.id.clone(),
+                    isolated_workspace_id: format!("w-{index}"),
+                    commit: commit.clone(),
+                    tree: tree.clone(),
+                    clean: true,
+                    attempts: 4,
+                    repeats: 3,
+                    failures: 0,
+                    gates: IndependentGates {
+                        commit,
+                        tree,
+                        digest: "b".repeat(64),
+                        tests: true,
+                        migration: true,
+                        security: true,
+                        offline: None,
+                        accessibility: None,
+                        latency_p95_ms: Some(25 + u32::try_from(index).unwrap() * 20),
+                        memory_peak_mb: Some(64),
+                        metrics: BTreeMap::new(),
+                    },
+                }
+            })
+            .collect();
+        let batch = Measurements {
+            project: project.clone(),
+            comparison: "optional-gates".into(),
+            run_id: run.id.clone(),
+            initiated_by: run.created_by.clone(),
+            base_revision: run.base_revision.clone(),
+            fixture_digest: run.fixture_digest.clone(),
+            digest: "a".repeat(64),
+            elapsed_ms: 100,
+            spend_cents: 0,
+            candidates,
+        };
+        let compared = core
+            .import_reality_measurements(&project, &run.id, "optional-gates", &batch)
+            .await
+            .unwrap();
+        assert_eq!(compared.status, RealityRunStatus::Compared);
+        assert!(
+            compared
+                .candidates
+                .iter()
+                .all(|candidate| candidate.status == RealityCandidateStatus::Passed)
+        );
+        assert!(
+            compared
+                .candidates
+                .iter()
+                .all(|candidate| candidate.offline_compatible.is_none()
+                    && candidate.accessibility_passed.is_none())
+        );
+        assert_eq!(
+            compared.winning_candidate_id,
+            Some(run.candidates[0].id.clone())
         );
     }
 }

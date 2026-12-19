@@ -56,6 +56,7 @@ const sampleBriefing: CrewReturnBriefing = {
       actionKind: "prepare_linked_pr", requiresApproval: true, enabled: true, createdBy: "person", createdAt: TS, updatedAt: TS,
     },
   ],
+  pausedRoutineReceipts: [{ routineId: "rt-1", projectId: "p1", sourceRevision: "rev-1", hopCount: 0, status: "paused_for_approval", recordedAt: TS }],
   generatedAt: "2026-12-14T06:20:00Z",
 };
 
@@ -189,7 +190,7 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     expect(screen.getByText("Routine chain paused · Approval needed")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Approve next step" }));
-    expect(onApprove).toHaveBeenCalledWith(sampleBriefing.routines[0]);
+    expect(onApprove).toHaveBeenCalledWith(sampleBriefing.routines[0], sampleBriefing.pausedRoutineReceipts?.[0]);
     await user.click(screen.getByRole("button", { name: "Stop routine" }));
     expect(onStop).toHaveBeenCalledWith(sampleBriefing.routines[0]);
   });

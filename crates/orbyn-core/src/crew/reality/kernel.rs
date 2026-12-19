@@ -61,8 +61,8 @@ mod tests {
             c.functional_passed = true;
             c.existing_tests_passed = true;
             c.migration_compatible = true;
-            c.offline_compatible = true;
-            c.accessibility_passed = true;
+            c.offline_compatible = Some(true);
+            c.accessibility_passed = Some(true);
             c.security_passed = true;
             c.latency_p95_ms = Some(lat);
             c.memory_peak_mb = Some(mem);
