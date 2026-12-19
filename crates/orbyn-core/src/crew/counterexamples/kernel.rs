@@ -78,6 +78,7 @@ mod tests {
             actions: vec![],
             loading: false,
             completed: true,
+            mutation_boundary: false,
         };
         CounterexampleRunReport {
             schedules_planned: 2,

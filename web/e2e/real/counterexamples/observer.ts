@@ -42,6 +42,8 @@ export interface CounterexampleSample {
   actions: string[];
   loading: boolean;
   completed: boolean;
+  /** Present when the sample was taken at a DOM-mutation boundary. */
+  mutationBoundary?: boolean;
 }
 
 /** One violating frame: the primary kind first, plus every kind seen on that frame. */
@@ -438,6 +440,7 @@ export function installFrameObserver(config?: ObserverConfig): void {
       actions,
       loading,
       completed,
+      ...(boundary === "mutation" ? { mutationBoundary: true } : {}),
     };
     const sample: CounterexampleSample = { seq, tMs: elapsed(), phase: phaseOf(core), ...core };
     seq += 1;
@@ -538,6 +541,12 @@ export function installFrameObserver(config?: ObserverConfig): void {
   };
   window.__orbynFrameObserver = api;
   begin();
+}
+
+/** Copies each sampled frame with `mutationBoundary` set from the observer's recorded seqs. */
+export function attachMutationBoundaries<T extends { seq: number; mutationBoundary?: boolean }>(samples: readonly T[], boundaries: readonly number[]): T[] {
+  const set = new Set(boundaries);
+  return samples.map((sample) => ({ ...sample, mutationBoundary: sample.mutationBoundary === true || set.has(sample.seq) }));
 }
 
 async function requireObserver(page: Page): Promise<void> {

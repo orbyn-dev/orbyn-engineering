@@ -96,7 +96,9 @@ runner tears down its nested Playwright group and removes its own temp folder on
   A runner that is missing, unverified, fails, times out or reports another fixture cannot yield a
   pass: the run is inconclusive.
 - Samples are closed to the scenario: every `selected`, `detail`, `body` and action target must be
-  one of the scenario's item keys and every phase must be a known frame phase. A runner that reports
+  one of the scenario's item keys and every phase must be a known frame phase. Each sample carries
+  `mutationBoundary` when the observer took it at a DOM-mutation boundary, so the evidence keeps
+  whether a transient mismatch was seen at a frame boundary or only in mutation samples. A runner that reports
   anything else makes the run inconclusive. Raw observer samples, DOM or repository prose are never
   persisted in a report, finding or thread event. Runner failure diagnostics are folded to one line,
   redacted with the display redactor and capped at 240 characters before they may appear in an
@@ -179,7 +181,8 @@ seeded into a user's app.
   sequence, repeat count and confidence (`repeatable`, `unstable`, `inconclusive`).
 - A repeatable failure also records the observed, redacted frames of the first failing fresh
   repeat in `ReducedFailure.timeline` (bounded), so the inline replay plays recorded states rather
-  than invented ones; a pass keeps no timeline. The finding's violation, earliest frame, summary,
+  than invented ones; a pass keeps no timeline. Samples retain their `mutationBoundary` flag in the
+  report, finding and replay evidence. The finding's violation, earliest frame, summary,
   timeline and reduced steps all come from that same fresh-repeat observation.
 - A finding is created only for a failing run. Its identity is the scenario version and digest, not
   a run: rerunning the same scenario version while a finding is open, assigned, verifying or

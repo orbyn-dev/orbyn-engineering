@@ -7,4 +7,9 @@
  * clearly labeled with its own heading and no enabled actions; it passes only when no
  * mismatched content is shown. A blank panel must reach the requested content to pass.
  */
-export type CounterexampleSample = { seq: number, tMs: number, phase: string, selected?: string, detail?: string, body?: string, actions: Array<string>, loading: boolean, completed: boolean, };
+export type CounterexampleSample = { seq: number, tMs: number, phase: string, selected?: string, detail?: string, body?: string, actions: Array<string>, loading: boolean, completed: boolean, 
+/**
+ * True when the observer took this frame at a DOM-mutation boundary rather than an
+ * animation-frame boundary; persisted with the sample as evidence provenance.
+ */
+mutationBoundary?: boolean, };

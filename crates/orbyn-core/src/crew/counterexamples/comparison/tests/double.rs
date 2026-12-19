@@ -410,5 +410,6 @@ fn hostile_samples() -> Vec<CounterexampleSample> {
         actions: vec!["raw repository prose".into()],
         loading: false,
         completed: true,
+        mutation_boundary: false,
     }]
 }

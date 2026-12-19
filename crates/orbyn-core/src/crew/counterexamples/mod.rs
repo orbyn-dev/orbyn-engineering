@@ -11,6 +11,9 @@ mod automation;
 #[cfg(test)]
 #[path = "automation/tests.rs"]
 mod automation_tests;
+#[cfg(test)]
+#[path = "automation/verification_tests.rs"]
+mod automation_verification_tests;
 mod comparison;
 mod context;
 #[cfg(test)]

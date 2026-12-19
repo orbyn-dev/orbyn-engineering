@@ -423,6 +423,7 @@ fn frames(request: &RunnerRequest, pass: bool) -> Vec<CounterexampleSample> {
         actions: Vec::new(),
         loading: true,
         completed: false,
+        mutation_boundary: false,
     };
     let end = CounterexampleSample {
         seq: 1,
@@ -434,6 +435,7 @@ fn frames(request: &RunnerRequest, pass: bool) -> Vec<CounterexampleSample> {
         actions: Vec::new(),
         loading: false,
         completed: pass,
+        mutation_boundary: false,
     };
     vec![loading, end]
 }

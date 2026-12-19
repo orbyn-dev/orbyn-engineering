@@ -124,6 +124,7 @@ pub(crate) fn engine_sample(sample: &CounterexampleSample) -> EngineSample {
         actions: sample.actions.clone(),
         loading: sample.loading,
         completed: sample.completed,
+        mutation_boundary: sample.mutation_boundary,
     }
 }
 
@@ -138,6 +139,7 @@ pub(crate) fn wire_sample(sample: &EngineSample) -> CounterexampleSample {
         actions: sample.actions.clone(),
         loading: sample.loading,
         completed: sample.completed,
+        mutation_boundary: sample.mutation_boundary,
     }
 }
 

@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { startProject } from "../../real/service";
-import { installFrameObserver, resetFrameObserver, stopFrameObserver } from "../../real/counterexamples/observer";
+import { attachMutationBoundaries, installFrameObserver, resetFrameObserver, stopFrameObserver } from "../../real/counterexamples/observer";
 import { REVIEWS_CALIBRATION_FIXTURE_DIGEST, REVIEWS_FIXTURE_DIGEST, serveReviewsFixture } from "../../real/counterexamples/fixtures";
 import { runChiefInheritanceSchedule, runInboxDraftSchedule, runIssuesSchedule } from "./runner-surfaces";
 
@@ -84,6 +84,7 @@ export interface RunnerSample {
   actions: string[];
   loading: boolean;
   completed: boolean;
+  mutationBoundary?: boolean;
 }
 
 export interface RunnerResponse {
@@ -327,7 +328,7 @@ export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Pr
     await idle();
     await page.waitForTimeout(150);
     const observed = await stopFrameObserver(page);
-    const samples = observed.samples as RunnerSample[];
+    const samples = attachMutationBoundaries(observed.samples, observed.meta.mutationBoundaries) as RunnerSample[];
     const completed = samples.some((sample) => sample.completed);
     if (!completed && (arrivals.get(target.key) ?? 0) === 0) {
       return failure(payload, "The requested item's controlled reply never arrived.", Date.now() - startedAt);
@@ -414,7 +415,7 @@ async function runCalibrationSchedule(page: Page, payload: RunnerPayload): Promi
     // Let the 500 ms transient finish and the page settle, so a completed frame is sampled too.
     await page.waitForTimeout(Math.max(0, Math.min(CALIBRATION_SETTLE_MS, deadline - Date.now())));
     const observed = await stopFrameObserver(page);
-    const samples = observed.samples as RunnerSample[];
+    const samples = attachMutationBoundaries(observed.samples, observed.meta.mutationBoundaries) as RunnerSample[];
     return {
       ok: true,
       runner,

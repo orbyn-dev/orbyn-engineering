@@ -41,6 +41,10 @@ pub struct Sample {
     pub actions: Vec<String>,
     pub loading: bool,
     pub completed: bool,
+    /// True when the observer sampled this frame at a DOM-mutation boundary rather than a
+    /// frame boundary; the sample keeps the distinction for evidence labelling.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mutation_boundary: bool,
 }
 
 impl Sample {
@@ -55,6 +59,7 @@ impl Sample {
             actions: Vec::new(),
             loading: false,
             completed: false,
+            mutation_boundary: false,
         }
     }
 
@@ -85,6 +90,11 @@ impl Sample {
 
     pub fn completed(mut self) -> Self {
         self.completed = true;
+        self
+    }
+
+    pub fn mutation_boundary(mut self) -> Self {
+        self.mutation_boundary = true;
         self
     }
 }
