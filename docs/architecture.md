@@ -1313,7 +1313,10 @@ uncached input, output, cache read, cache write, reasoning with an explicit incl
 an inclusive prompt count. A request key deduplicates repeated terminal frames, reconnects and the
 same request imported again; cumulative snapshots collapse to the latest reading per session and
 attempt; replacement corrections supersede the row they name without rewriting it; retries are
-new requests. Context-occupancy readings (`used`/`size`) are stored as context and never add
+new requests. Retention is bounded: rows older than 90 days by `created_at` are pruned in bounded
+batches on write, in one bounded batch per startup open, and by explicit prune; explicit
+prune keeps at most 50,000 newest rows, and repeated startup opens remove over-cap backlog
+one bounded batch at a time. Context-occupancy readings (`used`/`size`) are stored as context and never add
 billable evidence. Provider adapters normalize OpenAI-compatible Chat Completions and Responses,
 Anthropic (the cache-write duration breakdown does not add a second write), DeepSeek (hit and miss
 split the prompt; an absent hit counter stays unknown), Codex `ThreadTokenUsage` totals and last
