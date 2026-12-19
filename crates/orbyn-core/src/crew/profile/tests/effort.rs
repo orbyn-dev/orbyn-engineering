@@ -207,7 +207,14 @@ fn probe_with_models_proposes_default_effort_for_opencode_without_effort_levels(
         &HashMap::new(),
         &CrewGlobalSettings::default(),
     );
-    assert_eq!(fallback_proposal.profile.roster.len(), 3);
+    assert_eq!(fallback_proposal.profile.roster.len(), 4);
+    assert!(
+        fallback_proposal
+            .profile
+            .roster
+            .iter()
+            .any(|b| b.id == "chief" && b.enabled)
+    );
     for bot in &fallback_proposal.profile.roster {
         assert_eq!(bot.provider, "opencode");
         assert_eq!(bot.model, "opencode/big-pickle");
