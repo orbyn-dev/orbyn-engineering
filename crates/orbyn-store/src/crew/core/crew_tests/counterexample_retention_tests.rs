@@ -1,6 +1,8 @@
 //! Counterexamples retention: table caps auto-prune terminal rows instead of wedging the
-//! project.
-use orbyn_contracts::{CounterexampleFinding, CounterexampleRun, CounterexampleScenario};
+//! project, and explicit person-owned deletion routes remove records with an audit row.
+use orbyn_contracts::{
+    CounterexampleFinding, CounterexampleRun, CounterexampleScenario, FindingState,
+};
 use rusqlite::params;
 use serde_json::json;
 
@@ -233,6 +235,78 @@ fn table_caps_prune_terminal_rows_and_keep_the_newest_records() {
         "crew.counterexamples.scenario.prune",
         "crew.counterexamples.run.prune",
         "crew.counterexamples.finding.prune",
+    ] {
+        assert!(audit.iter().any(|row| row.action == action), "{action}");
+    }
+}
+
+#[test]
+fn explicit_deletes_refuse_live_or_active_rows_and_audit_removal() {
+    let (dir, store) = open();
+    let project = add_project(&store, &dir);
+    store
+        .counterexample_add_scenario(&scenario(&project, "scn-a", 1, "active", 1), None)
+        .unwrap();
+    store
+        .counterexample_add_scenario(
+            &scenario(&project, "scn-a", 2, "active", 2),
+            Some((1, "scn-a-1-digest")),
+        )
+        .unwrap();
+    let mut open = finding(&project, "find-open", "open", 3);
+    open.scenario_id = "scn-a".into();
+    store.counterexample_insert_finding(&open).unwrap();
+    assert!(matches!(
+        store.counterexample_delete_finding(&project, "find-open"),
+        Err(CoreError::Invalid(_))
+    ));
+    assert!(matches!(
+        store.counterexample_delete_scenario(&project, "scn-a"),
+        Err(CoreError::Invalid(_))
+    ));
+    store
+        .counterexample_transition_finding(&project, "find-open", "dismiss", |row| {
+            row.state = FindingState::Dismissed;
+            Ok(())
+        })
+        .unwrap();
+    store
+        .counterexample_delete_scenario(&project, "scn-a")
+        .unwrap();
+    assert!(matches!(
+        store.counterexample_scenario(&project, "scn-a", None),
+        Err(CoreError::NotFound(_))
+    ));
+    store
+        .counterexample_delete_finding(&project, "find-open")
+        .unwrap();
+    store
+        .counterexample_insert_finding(&finding(&project, "find-dismissed", "dismissed", 4))
+        .unwrap();
+    store
+        .counterexample_delete_finding(&project, "find-dismissed")
+        .unwrap();
+    store
+        .counterexample_insert_run(&run(&project, "run-live", "running", 5))
+        .unwrap();
+    assert!(matches!(
+        store.counterexample_delete_run(&project, "run-live"),
+        Err(CoreError::Invalid(_))
+    ));
+    store
+        .counterexample_transition_run(&project, "run-live", "cancel", |row| {
+            row.status = orbyn_contracts::RunStatus::Cancelled;
+            Ok(())
+        })
+        .unwrap();
+    store
+        .counterexample_delete_run(&project, "run-live")
+        .unwrap();
+    let audit = store.list_audit(None, 200).unwrap();
+    for action in [
+        "crew.counterexamples.scenario.delete",
+        "crew.counterexamples.finding.delete",
+        "crew.counterexamples.run.delete",
     ] {
         assert!(audit.iter().any(|row| row.action == action), "{action}");
     }

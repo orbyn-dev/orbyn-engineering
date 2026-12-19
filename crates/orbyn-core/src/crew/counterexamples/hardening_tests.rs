@@ -4,6 +4,7 @@ use orbyn_contracts::{FindingDecision, FindingState, FindingVerdict};
 use super::test_support::{
     crew_task, finding, repair_assignment, save_team_profile, stub_core, trusted_project,
 };
+use crate::error::CoreError;
 use crate::testing::TempDir;
 
 #[tokio::test]
@@ -67,4 +68,26 @@ async fn dismissing_an_escalated_finding_stops_its_linked_waiting_task() {
             .iter()
             .all(|item| item.id != task_id)
     );
+}
+
+#[tokio::test]
+async fn a_person_deletes_a_dismissed_finding_and_not_a_missing_one() {
+    let dir = TempDir::new();
+    let core = stub_core(&dir);
+    let (project, thread) = trusted_project(&core, &dir, "delete-finding");
+    let row = finding(
+        &project,
+        Some(&thread.id),
+        FindingState::Dismissed,
+        Some(repair_assignment("builder", "reviewer", None)),
+        0,
+        "find-delete",
+    );
+    core.store.counterexample_insert_finding(&row).unwrap();
+    core.crew_counterexample_delete_finding(&project, "find-delete")
+        .unwrap();
+    assert!(matches!(
+        core.crew_counterexample_delete_finding(&project, "find-delete"),
+        Err(CoreError::NotFound(_))
+    ));
 }

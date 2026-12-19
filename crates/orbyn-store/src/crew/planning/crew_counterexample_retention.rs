@@ -1,9 +1,14 @@
-//! Counterexamples retention: bounded tables that cannot wedge a project.
-//! Expired terminal rows are pruned inside the same transaction that makes room for a new row;
-//! active findings, live runs, running comparisons and Reality-bound comparisons are never pruned.
+//! Counterexamples retention: bounded tables that cannot wedge a project, plus explicit
+//! person-owned DELETE cleanup. Expired terminal rows are pruned inside the same transaction that
+//! makes room for a new row; active findings, live runs, running comparisons and Reality-bound
+//! comparisons are never pruned.
+use orbyn_contracts::{FindingState, RunStatus};
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use super::crew_counterexamples::audit;
+use super::Store;
+use super::crew_counterexample_comparisons::comparison_record;
+use super::crew_counterexample_findings::finding_record;
+use super::crew_counterexamples::{audit, check, run_record};
 use crate::error::{CoreError, Result};
 
 pub(super) const MAX_SCENARIO_ROWS: i64 = 200;
@@ -164,5 +169,143 @@ pub(super) fn make_room_for_comparison(tx: &Transaction<'_>, project: &str) -> R
             params![project, id],
         )?;
         audit(tx, project, "comparison.prune", &id)?;
+    }
+}
+
+fn active_finding_for_scenario(
+    tx: &Transaction<'_>,
+    project: &str,
+    scenario: &str,
+) -> Result<bool> {
+    let count: i64 = tx.query_row(
+        "SELECT count(*) FROM crew_counterexample_findings
+         WHERE project_id=?1 AND json_extract(record, '$.scenarioId')=?2
+           AND json_extract(record, '$.state') IN ('open','assigned','verifying','escalated')",
+        params![project, scenario],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}
+
+impl Store {
+    /// A person removes a scenario family and all its versions. An active finding bound to the
+    /// scenario must be dismissed or verified first; recorded runs stay as evidence.
+    pub fn counterexample_delete_scenario(&self, project: &str, id: &str) -> Result<()> {
+        self.commit(|tx, _| {
+            check(tx, project)?;
+            super::crew_counterexamples::latest_scenario(tx, project, id)?;
+            if active_finding_for_scenario(tx, project, id)? {
+                return Err(CoreError::Invalid(
+                    "Dismiss or verify the active finding before deleting its scenario.".into(),
+                ));
+            }
+            tx.execute(
+                "DELETE FROM crew_counterexample_scenarios WHERE project_id=?1 AND id=?2",
+                params![project, id],
+            )?;
+            audit(tx, project, "scenario.delete", id)?;
+            Ok(())
+        })
+    }
+
+    /// A person removes one finished run. A live run must be cancelled, and a finding-bearing
+    /// run keeps its record until that finding is removed.
+    pub fn counterexample_delete_run(&self, project: &str, id: &str) -> Result<()> {
+        self.commit(|tx, _| {
+            check(tx, project)?;
+            let run = run_record(tx, project, id)?;
+            if matches!(run.status, RunStatus::Proposed | RunStatus::Running) {
+                return Err(CoreError::Invalid(
+                    "Cancel the running Counterexample before deleting it.".into(),
+                ));
+            }
+            let referenced: i64 = tx.query_row(
+                "SELECT count(*) FROM crew_counterexample_findings WHERE project_id=?1 AND run_id=?2",
+                params![project, id],
+                |row| row.get(0),
+            )?;
+            if referenced > 0 {
+                return Err(CoreError::Invalid(
+                    "Delete the finding that references this run before deleting the run.".into(),
+                ));
+            }
+            tx.execute(
+                "DELETE FROM crew_counterexample_runs WHERE project_id=?1 AND id=?2",
+                params![project, id],
+            )?;
+            audit(tx, project, "run.delete", id)?;
+            Ok(())
+        })
+    }
+
+    /// A person removes one terminal finding. An active finding is dismissed or verified first.
+    pub fn counterexample_delete_finding(&self, project: &str, id: &str) -> Result<()> {
+        self.commit(|tx, _| {
+            check(tx, project)?;
+            let finding = finding_record(tx, project, id)?;
+            if !matches!(
+                finding.state,
+                FindingState::Dismissed
+                    | FindingState::Verified
+                    | FindingState::Stale
+                    | FindingState::PreExisting
+            ) {
+                return Err(CoreError::Invalid(
+                    "Dismiss or verify the finding before deleting it.".into(),
+                ));
+            }
+            tx.execute(
+                "DELETE FROM crew_counterexample_findings WHERE project_id=?1 AND id=?2",
+                params![project, id],
+            )?;
+            audit(tx, project, "finding.delete", id)?;
+            Ok(())
+        })
+    }
+
+    /// A person removes one settled comparison and its gate receipts. A running comparison must
+    /// be cancelled first; a comparison bound to Reality is protected evidence.
+    pub fn counterexample_delete_comparison(&self, project: &str, id: &str) -> Result<()> {
+        self.commit(|tx, _| {
+            check(tx, project)?;
+            let record = comparison_record(tx, project, id)?;
+            match record.state {
+                orbyn_contracts::ComparisonState::Running => {
+                    return Err(CoreError::Invalid(
+                        "Cancel the running comparison before deleting it.".into(),
+                    ));
+                }
+                orbyn_contracts::ComparisonState::AwaitingDecision
+                | orbyn_contracts::ComparisonState::Deferred => {
+                    return Err(CoreError::Invalid(
+                        "Answer or dismiss the open comparison question before deleting it."
+                            .into(),
+                    ));
+                }
+                _ => {}
+            }
+            let bound: i64 = tx.query_row(
+                "SELECT count(*) FROM crew_counterexample_reality_bindings
+                 WHERE project_id=?1 AND comparison_id=?2",
+                params![project, id],
+                |row| row.get(0),
+            )?;
+            if bound > 0 {
+                return Err(CoreError::Invalid(
+                    "A comparison bound to Reality is kept as evidence and cannot be deleted."
+                        .into(),
+                ));
+            }
+            tx.execute(
+                "DELETE FROM crew_counterexample_gate_receipts WHERE project_id=?1 AND comparison_id=?2",
+                params![project, id],
+            )?;
+            tx.execute(
+                "DELETE FROM crew_counterexample_comparisons WHERE project_id=?1 AND id=?2",
+                params![project, id],
+            )?;
+            audit(tx, project, "comparison.delete", id)?;
+            Ok(())
+        })
     }
 }

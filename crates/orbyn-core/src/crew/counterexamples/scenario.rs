@@ -449,4 +449,11 @@ impl Core {
             ScenarioStatus::Retired,
         )
     }
+
+    /// A person removes a scenario family and all its versions. A bound active finding must be
+    /// dismissed or verified first; recorded evidence stays as it was.
+    pub fn crew_counterexample_delete_scenario(&self, project: &str, id: &str) -> Result<()> {
+        self.counterexample_access(project)?;
+        self.store.counterexample_delete_scenario(project, id)
+    }
 }

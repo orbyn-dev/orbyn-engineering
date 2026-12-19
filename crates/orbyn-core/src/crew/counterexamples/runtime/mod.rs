@@ -344,6 +344,12 @@ impl Core {
         self.store.counterexample_run(project, id)
     }
 
+    /// A person removes one finished run that no finding references.
+    pub fn crew_counterexample_delete_run(&self, project: &str, id: &str) -> Result<()> {
+        self.counterexample_access(project)?;
+        self.store.counterexample_delete_run(project, id)
+    }
+
     /// Cancels a live run and signals its runner process. A finished run cannot be cancelled and
     /// a late result cannot overwrite the cancellation.
     pub fn crew_counterexample_cancel(

@@ -78,7 +78,7 @@ pub(super) fn latest_scenario(
     parse(record)
 }
 
-fn run_record(conn: &Connection, project: &str, id: &str) -> Result<CounterexampleRun> {
+pub(super) fn run_record(conn: &Connection, project: &str, id: &str) -> Result<CounterexampleRun> {
     let record: String = conn
         .query_row(
             "SELECT record FROM crew_counterexample_runs WHERE project_id=?1 AND id=?2",
