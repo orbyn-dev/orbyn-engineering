@@ -125,7 +125,7 @@ fn opencode_options_carry_model_effort_mcp_disabled_skills_and_compaction() {
             "model": "anthropic/claude-sonnet-4",
             "effort": "high",
             "mcpUrl": "http://127.0.0.1:1/mcp/x",
-            "disableBackgroundCompaction": true,
+            "disableBackgroundCompaction": false,
         })
     );
     assert!(options.get("disabledSkills").is_none());
@@ -133,12 +133,23 @@ fn opencode_options_carry_model_effort_mcp_disabled_skills_and_compaction() {
     spec.options
         .insert("disabledSkills".into(), "skill-a, skill-b".into());
     spec.options
-        .insert("disableBackgroundCompaction".into(), "false".into());
+        .insert("disableBackgroundCompaction".into(), "true".into());
     spec.mcp_url = None;
+    let enabled = super::opencode(&spec, &crate::agents::driver::InstanceEnv::default());
+    assert_eq!(enabled["disabledSkills"], json!(["skill-a", "skill-b"]));
+    assert_eq!(enabled["disableBackgroundCompaction"], true);
+    assert!(enabled.get("mcpUrl").is_none());
+
+    // Channel bots / Crew workers must never disable background compaction even if opted in.
+    spec.crew_task = Some("task-crew-1".into());
+    let crew_bot = super::opencode(&spec, &crate::agents::driver::InstanceEnv::default());
+    assert_eq!(crew_bot["disableBackgroundCompaction"], false);
+
+    spec.crew_task = None;
+    spec.options
+        .insert("disableBackgroundCompaction".into(), "false".into());
     let custom = super::opencode(&spec, &crate::agents::driver::InstanceEnv::default());
-    assert_eq!(custom["disabledSkills"], json!(["skill-a", "skill-b"]));
     assert_eq!(custom["disableBackgroundCompaction"], false);
-    assert!(custom.get("mcpUrl").is_none());
 }
 
 #[test]

@@ -883,16 +883,21 @@ inside environment variables is not detected as an endpoint change.
 **Compaction route declaration (Order 3 Slice 1).** Each engine route declares one compaction
 owner (`native_auto`, `host_triggered` or `unsupported`) and version through
 `EngineDriver::compaction_route()`: Claude (`claude-cli`), Codex (`codex-app-server`), Pi
-(`pi-compaction`), Cursor (`cursor-sdk`), Muse (`muse-compaction`) and DeepSeek
-(`deepseek-dsh-log-v4`) are native-auto; Kiro (`kiro-extension`) is host-triggered; `fx`,
+(`pi-compaction`), Cursor (`cursor-sdk`), Muse (`muse-compaction`), DeepSeek
+(`deepseek-dsh-log-v4`) and Antigravity (`antigravity-acp`) are native-auto; Kiro
+(`kiro-extension`) is host-triggered; `fx`,
 Agui/Terminal engines and any unknown custom Native tier are unsupported (a custom Native driver
 may override `compaction_route()` to declare its own); other ACP agents and OpenCode are
 negotiated through the engine's advertised `compact` command, with an unsupported effective owner
 until one is advertised. OpenCode reads the engine host's read-only
 `supportsDisableBackgroundCompaction` and `serverVersion` from the `open` reply: with the
-capability (server 2.3.1 or later) the host owns compaction because the default run options
-disable background auto; without it the provider stays native-auto; before the first open the
-route is undecided/unsupported. The composer shows Orbyn's `compact` only for routes that
+capability (server 2.3.1 or later) the declared route is host-triggered; without it the provider
+stays native-auto; before the first open the route is undecided/unsupported. OpenCode run options
+keep native background compaction on by default and never disable it for Crew workers, so
+compaction stays available when host-triggered compaction is off or blocked (channel bots); only
+an explicit `disableBackgroundCompaction` opt-in on a non-Crew run turns background auto off.
+DeepSeek and Antigravity compact natively and add manual support only when `compact` is
+advertised. The composer shows Orbyn's `compact` only for routes that
 statically offer it, and shows negotiated routes only through engine-advertised commands; a
 statically unsupported route never appears compact-capable. Admission refuses `/compact` for a
 statically unsupported route and records it; negotiated ACP agents still report unsupported

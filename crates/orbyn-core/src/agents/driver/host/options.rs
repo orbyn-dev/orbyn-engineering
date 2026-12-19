@@ -253,7 +253,7 @@ pub fn muse(spec: &RunSpec, env: &InstanceEnv) -> Value {
     Value::Object(options)
 }
 /// OpenCode: model, effort, the run's MCP endpoint, optional `disabledSkills`,
-/// and `disableBackgroundCompaction` (on by default unless explicitly set to `false`/`0`).
+/// and `disableBackgroundCompaction` (off by default and always off for Crew workers).
 pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
     let mut options = Map::new();
     // A connection that declares a server URL attaches to that running server; an unbound
@@ -324,15 +324,13 @@ pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
             options.insert("disabledSkills".into(), json!(skills));
         }
     }
-    let disable_bg_compaction = spec
-        .options
-        .get("disableBackgroundCompaction")
-        .or_else(|| spec.options.get("disable_background_compaction"))
-        .is_none_or(|value| !matches!(value.as_str(), "0" | "false"));
-    options.insert(
-        "disableBackgroundCompaction".into(),
-        json!(disable_bg_compaction),
-    );
+    let opt = &spec.options;
+    let disable_bg = spec.crew_task.is_none()
+        && opt
+            .get("disableBackgroundCompaction")
+            .or_else(|| opt.get("disable_background_compaction"))
+            .is_some_and(|value| matches!(value.as_str(), "1" | "true"));
+    options.insert("disableBackgroundCompaction".into(), json!(disable_bg));
     Value::Object(options)
 }
 /// Base Pi `open` options without per-run selection or MCP extension fields, used when
