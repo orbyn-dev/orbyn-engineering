@@ -4,7 +4,9 @@
 
 use orbyn_contracts::{CustomEngine, EngineTier, PermissionMode};
 
+pub use super::bundled::is_bundled;
 use super::instances::LOCAL_ACP_DRIVER;
+use super::is_builtin_engine;
 use crate::error::{CoreError, Result};
 
 /// One CLI and how to reach it. `args` is its ACP mode; Muse Code has none and runs
@@ -23,8 +25,6 @@ pub struct KnownEngine {
     /// whose resolved file lies inside one of these is not this engine.
     pub not_from: &'static [&'static str],
 }
-
-pub use super::bundled::is_bundled;
 
 pub const KNOWN_ENGINES: &[KnownEngine] = &[
     KnownEngine {
@@ -74,16 +74,16 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
     },
     KnownEngine {
         id: "deepseek",
-        name: "DeepSeek",
-        // Logical names only: the bundled runtime in agents::deepseek is started
-        // through its own Node executable, never through PATH or a global CLI.
+        name: "DeepSeek Harness",
+        // External `dsh` CLI, discovered on PATH like every other known engine.
         programs: &["dsh"],
         args: &["--profile", "acp"],
-        // Safe baseline permission mode for read-only probes, `models_result`, `run_one_shot`,
-        // and `sessions::perform` so an ambient `danger-full-access` never leaks.
-        env: &[("DSH_PERMISSION_MODE", "workspace-write")],
-        // DeepSeek Harness `PermissionPresetService` maps `workspace-write` (`workspace-write` + `ask`)
-        // vs `danger-full-access` (`danger-full-access` + `never`); per-run `mode_env` selects the mode.
+        // Baseline permission mode (never leak `danger-full-access`) + disable telemetry.
+        env: &[
+            ("DSH_PERMISSION_MODE", "workspace-write"),
+            ("DSH_TELEMETRY_DISABLED", "1"),
+        ],
+        // `PermissionPresetService`: workspace-write+ask vs danger-full-access+never.
         asks: true,
         not_from: &[],
     },
@@ -257,24 +257,21 @@ impl KnownEngine {
     }
 
     pub fn is_installed(&self) -> bool {
-        !is_bundled(self.id) && self.programs.iter().any(|program| self.found(program))
+        self.programs.iter().any(|program| self.found(program))
     }
 
     /// Found on this machine, and not another CLI that shares the name.
     fn found(&self, program: &str) -> bool {
-        !is_bundled(self.id)
-            && crate::host::process::resolve(program)
-                .is_some_and(|command| !self.is_other(&command))
+        crate::host::process::resolve(program).is_some_and(|command| !self.is_other(&command))
     }
 
     /// The same check against a given PATH, so a test never changes the process's own.
     #[cfg(test)]
     pub(crate) fn found_in(&self, search: &std::ffi::OsStr) -> bool {
-        !is_bundled(self.id)
-            && self.programs.iter().any(|program| {
-                crate::host::process::resolve_in(program, search)
-                    .is_some_and(|command| !self.is_other(&command))
-            })
+        self.programs.iter().any(|program| {
+            crate::host::process::resolve_in(program, search)
+                .is_some_and(|command| !self.is_other(&command))
+        })
     }
 
     #[cfg(test)]
@@ -401,7 +398,7 @@ pub fn npm_package(_id: &str) -> Option<&'static str> {
     None
 }
 
-/// DeepSeek ships with Orbyn; its repair is reinstalling Orbyn, never npm.
+/// DeepSeek is an external npm CLI; its install plan and vendor page live with the other external engines.
 pub fn manual_hint(_id: &str) -> Option<&'static str> {
     None
 }
@@ -445,10 +442,7 @@ pub fn prepare_custom_engine(engine: &mut CustomEngine) -> Result<()> {
             "That engine id is reserved for local ACP instances.".into(),
         ));
     }
-    if matches!(engine.id.as_str(), "claude" | "codex")
-        || is_bundled(&engine.id)
-        || engine.tier == EngineTier::Native
-    {
+    if is_builtin_engine(&engine.id) || engine.tier == EngineTier::Native {
         return Err(CoreError::Invalid("That engine is built in.".into()));
     }
     if engine.id == "pi" {
@@ -595,25 +589,24 @@ mod tests {
         assert!(deepseek.asks);
         assert_eq!(deepseek.programs, ["dsh"]);
         assert_eq!(deepseek.args, ["--profile", "acp"]);
-        assert_eq!(deepseek.env, [("DSH_PERMISSION_MODE", "workspace-write")]);
-        for mode in [
+        let expected_env = [
+            ("DSH_PERMISSION_MODE", "workspace-write"),
+            ("DSH_TELEMETRY_DISABLED", "1"),
+        ];
+        assert_eq!(deepseek.env, expected_env);
+        let ro = [
             PermissionMode::Supervised,
             PermissionMode::AutoEdits,
             PermissionMode::Auto,
             PermissionMode::NoApprovals,
-        ] {
-            assert_eq!(
-                mode_env("deepseek", mode),
-                [("DSH_PERMISSION_MODE", "workspace-write")],
-                "{mode:?}"
-            );
+        ];
+        for mode in ro {
+            assert_eq!(mode_env("deepseek", mode), [expected_env[0]], "{mode:?}");
         }
-        assert_eq!(
-            mode_env("deepseek", PermissionMode::FullAccess),
-            [("DSH_PERMISSION_MODE", "danger-full-access")]
-        );
+        let full = mode_env("deepseek", PermissionMode::FullAccess);
+        assert_eq!(full, [("DSH_PERMISSION_MODE", "danger-full-access")]);
         assert!(mode_env("fx", PermissionMode::FullAccess).is_empty());
-        // No npm package, installer or manual npm hint: DeepSeek ships inside Orbyn.
+        // External CLI install guidance lives in install.rs and vendor_pages.rs, not a manual npm hint.
         assert!(npm_package("deepseek").is_none());
         assert!(npm_package("fx").is_none());
         assert!(manual_hint("deepseek").is_none());

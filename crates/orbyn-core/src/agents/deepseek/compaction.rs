@@ -34,8 +34,6 @@ use tokio::sync::mpsc;
 use crate::agents::driver::EngineEvent;
 use crate::agents::driver::host::HostAcpAgent;
 
-use super::runtime::Bundled;
-
 mod usage;
 pub(crate) use usage::TurnUsage;
 use usage::turn_usage;
@@ -149,8 +147,8 @@ fn read_session_log_status(dsh_home: &Path, cwd: &Path, session_id: &str) -> Log
     }
 }
 
-/// Wraps a run's event channel. Every event is forwarded unchanged; for a bundled
-/// DeepSeek run the DSH session log is read when the engine names its session (to
+/// Wraps a run's event channel. Every event is forwarded unchanged; for a DeepSeek
+/// run the DSH session log is read when the engine names its session (to
 /// record the starting seq) and again at Finished, and each compaction written during
 /// this run is emitted as context.compacted before Finished reaches the run store.
 /// Only compactions from this run are emitted; older rows are skipped by seq.
@@ -240,31 +238,36 @@ pub(crate) fn watch(
     sender
 }
 
-/// Wraps a run's events only for a ready bundled DeepSeek runtime; every other
-/// driver's channel passes through unchanged.
-pub(crate) fn watch_bundled(
-    bundled: Option<&Bundled>,
+/// Wraps a run's event channel for any DeepSeek ACP run:
+/// an external DeepSeek run resolves
+/// `launch_env["DSH_HOME"]` -> ambient `DSH_HOME` -> `~/.dsh`.
+pub(crate) fn watch_acp(
+    family: &str,
+    launch_env: &[(String, String)],
     events: mpsc::Sender<EngineEvent>,
     cwd: &Path,
 ) -> mpsc::Sender<EngineEvent> {
-    match bundled {
-        Some(Bundled::Ready(launch)) => watch(events, launch.dsh_home.clone(), cwd.to_path_buf()),
-        _ => events,
+    if family != "deepseek" {
+        return events;
     }
+    let Some(home) = super::auth::resolve_dsh_home(launch_env) else {
+        return events;
+    };
+    watch(events, home, cwd.to_path_buf())
 }
 
-/// The hosted-path counterpart: DeepSeek's hosted ACP agent carries DSH_HOME in its
-/// launch environment; every other family passes through unchanged.
+/// The hosted-path counterpart: DeepSeek's hosted ACP agent resolves `DSH_HOME`
+/// from its launch environment, ambient `DSH_HOME`, or `~/.dsh`; every other
+/// family passes through unchanged.
 pub(crate) fn watch_hosted(
     agent: Option<&HostAcpAgent>,
     events: mpsc::Sender<EngineEvent>,
     cwd: &Path,
 ) -> mpsc::Sender<EngineEvent> {
-    let Some(home) = agent
-        .filter(|agent| agent.id == "deepseek")
-        .and_then(|agent| agent.env.iter().find(|(name, _)| name == "DSH_HOME"))
-        .map(|(_, home)| PathBuf::from(home.as_str()))
-    else {
+    let Some(agent) = agent.filter(|agent| agent.id == "deepseek") else {
+        return events;
+    };
+    let Some(home) = super::auth::resolve_dsh_home(&agent.env) else {
         return events;
     };
     watch(events, home, cwd.to_path_buf())

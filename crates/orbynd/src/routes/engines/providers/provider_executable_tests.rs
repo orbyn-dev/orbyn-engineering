@@ -252,7 +252,7 @@ async fn a_connection_override_wins_over_its_base_and_clearing_falls_back_to_it(
 }
 
 #[tokio::test]
-async fn deepseek_refuses_an_override_and_writes_are_local_person_only() {
+async fn deepseek_accepts_an_override_and_writes_are_local_person_only() {
     let s = serve("guards", false).await;
     let path = s.abs("some-dsh");
     let (code, body, raw) = s
@@ -263,8 +263,11 @@ async fn deepseek_refuses_an_override_and_writes_are_local_person_only() {
             true,
         )
         .await;
-    assert_eq!(code, 409, "{raw}");
-    assert_eq!(body["code"], "bundled_runtime");
+    assert_eq!(code, 200, "{raw}");
+    assert_eq!(body["engine"], "deepseek");
+    assert_eq!(body["runtime"]["source"], "external");
+    assert_eq!(body["override_path"], path);
+    assert_eq!(body["validation"], "missing");
     let (code, body, raw) = s
         .call(
             "PUT",

@@ -9,7 +9,6 @@ use orbyn_contracts::AgUiEvent;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::super::runtime::{Bundled, Launch};
 use super::*;
 use crate::agents::driver::host::HostAcpAgent;
 use crate::agents::driver::{EngineEvent, EngineOutcome};
@@ -433,21 +432,6 @@ async fn watch_emits_nothing_without_a_session_event() {
     assert!(compacted_values(&events).is_empty());
 }
 
-fn launch_at(home: &Path) -> Launch {
-    Launch {
-        runtime_dir: home.to_path_buf(),
-        node: home.join("node"),
-        entry: home.join("entry.js"),
-        version: "0.3.0-rc.4".to_owned(),
-        profile: "acp".to_owned(),
-        dsh_home: home.to_path_buf(),
-        profile_dir: home.join("profiles/acp"),
-        overlay: home.join("privacy.patch.yml"),
-        args: Vec::new(),
-        env: Vec::new(),
-    }
-}
-
 async fn run_once(
     proxy: mpsc::Sender<EngineEvent>,
     mut rx: mpsc::Receiver<EngineEvent>,
@@ -474,18 +458,18 @@ async fn run_once(
 }
 
 #[tokio::test]
-async fn bundled_and_hosted_hooks_wrap_only_the_deepseek_agent() {
+async fn external_and_hosted_hooks_wrap_only_the_deepseek_agent() {
     let temp = TempDir::new();
     let home = temp.path().join("dsh-home");
     let cwd = PathBuf::from(CWD);
     write_log(&home, &cwd, SESSION, &[header(SESSION)], true);
     let appended = vec![header(SESSION), summary_row(10, "comp", false, &[1, 2], 55)];
 
-    // Native hook: a ready bundled launch wraps the run's events.
+    // External ACP DeepSeek run resolves DSH_HOME from launch_env.
     let (tx, rx) = mpsc::channel(64);
-    let bundled = Bundled::Ready(Box::new(launch_at(&home)));
+    let launch_env = vec![("DSH_HOME".to_owned(), home.to_string_lossy().into_owned())];
     let events = run_once(
-        watch_bundled(Some(&bundled), tx, &cwd),
+        watch_acp("deepseek", &launch_env, tx, &cwd),
         rx,
         &home,
         &cwd,
@@ -495,6 +479,18 @@ async fn bundled_and_hosted_hooks_wrap_only_the_deepseek_agent() {
     let customs = compacted_values(&events);
     assert_eq!(customs.len(), 1);
     assert_eq!(customs[0]["coveredItems"], 2);
+
+    // Non-DeepSeek external ACP family is untouched.
+    let (tx, rx) = mpsc::channel(64);
+    let events = run_once(
+        watch_acp("codex", &launch_env, tx, &cwd),
+        rx,
+        &home,
+        &cwd,
+        &appended,
+    )
+    .await;
+    assert!(compacted_values(&events).is_empty());
 
     // Hosted hook: the DeepSeek agent with DSH_HOME is wrapped, another family is not.
     let deepseek = HostAcpAgent::new(
@@ -534,25 +530,5 @@ async fn bundled_and_hosted_hooks_wrap_only_the_deepseek_agent() {
     assert!(
         compacted_values(&events).is_empty(),
         "non-DeepSeek hosted agents are untouched"
-    );
-
-    // An unavailable runtime is untouched too.
-    let (tx, rx) = mpsc::channel(64);
-    let unavailable = Bundled::Unavailable {
-        problem: "missing".to_owned(),
-    };
-    let events = run_once(
-        watch_bundled(Some(&unavailable), tx, &cwd),
-        rx,
-        &home,
-        &cwd,
-        &appended,
-    )
-    .await;
-    assert!(compacted_values(&events).is_empty());
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, EngineEvent::Finished(_)))
     );
 }
