@@ -12,8 +12,9 @@ judges every frame; the runner never decides a pass, finding or policy.
 - The core normally starts it with stdin as a `RunnerRequest` JSON and reads one
   `RunnerResponse` from stdout.
 - `--variants <file>` opts into four-version comparisons. With a valid map the runner reports
-  `supportsVariants: true`, advertises only `reviewsSwitchIdentity` (the static calibration fixture
-  cannot attest four trees), and refuses any variant request without a matching variant target.
+  `supportsVariants: true`, advertises the real `reviewsSwitchIdentity` and `issuesSwitchIdentity`
+  fixtures (the static calibration fixture cannot attest four trees), and refuses any variant
+  request without a matching variant target.
 - A runner digest pin is set in the runner configuration JSON passed to the service, for example
   `{"program":"/opt/node/bin/node","args":[".../runner.mjs"],"cwd":"/path/to/web","digest":"<sha256>"}`;
   `--capabilities` reports the digest and a pin mismatch makes the core report the runner

@@ -6,7 +6,7 @@ import { useAsync } from "../../../lib/useAsync";
 import type { CounterexampleFindingItem } from "../../../product/timeline/types";
 import { Button } from "../../../ui/controls";
 import { counterexamplesApi } from "./api";
-import { fixtureName } from "./comparisonText";
+import { fixtureName, surfaceFor, type SurfaceCopy } from "./comparisonText";
 import "./counterexamples.css";
 
 const PLAY_MS = 500;
@@ -51,19 +51,6 @@ function describeFrame(frame: CounterexampleSample, labels: Map<string, string>)
   }
   if (!detail && !body) return "Nothing is shown yet.";
   return `The header names ${detail ?? "nothing"} and the body belongs to ${body ?? "nothing"}.`;
-}
-
-interface SurfaceCopy {
-  open: string;
-  body: string;
-  empty: string;
-}
-
-function surfaceFor(fixture: string | null | undefined): SurfaceCopy {
-  if (fixture === "issuesSwitchIdentity") {
-    return { open: "Open Issues", body: "Synthetic issue body", empty: "No issue shown" };
-  }
-  return { open: "Open Reviews", body: "Synthetic review body", empty: "No review shown" };
 }
 
 function describeSteps(steps: readonly { kind: string; item?: string }[], labels: Map<string, string>, surface: SurfaceCopy): string {

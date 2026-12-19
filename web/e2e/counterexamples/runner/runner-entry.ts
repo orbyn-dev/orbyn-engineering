@@ -2,6 +2,7 @@ import type { Page, Route } from "@playwright/test";
 import { startProject } from "../../real/service";
 import { installFrameObserver, resetFrameObserver, stopFrameObserver } from "../../real/counterexamples/observer";
 import { REVIEWS_CALIBRATION_FIXTURE_DIGEST, REVIEWS_FIXTURE_DIGEST, serveReviewsFixture } from "../../real/counterexamples/fixtures";
+import { runIssuesSchedule } from "./runner-surfaces";
 
 export interface RunnerIdentity {
   name: string;
@@ -157,8 +158,11 @@ export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Pr
   const startedAt = Date.now();
   const { request, runner } = payload;
   const fixtureDigest = fixtureDigestFor(request.fixture);
+  if (request.fixture === "issuesSwitchIdentity") {
+    return runIssuesSchedule(page, payload);
+  }
   if (request.fixture !== REVIEWS_FIXTURE) {
-    return failure(payload, "This runner observes the reviews.switch-identity fixture only.");
+    return failure(payload, "This runner observes only the allowlisted fixtures.");
   }
   if (!fixtureDigest) return failure(payload, "The fixture digest is unknown to this runner.");
   if (request.items.length < 2 || request.items.length > 4) {

@@ -13,6 +13,7 @@ Phase 1 real-service spec.
 | `fixtures/issues.html` | Hand-authored Issues-style page (`broken`, `blank`, `labeled`, `empty`) for the Issues negative controls |
 | `fixtures/empty.html` | Empty-page negative control |
 | `issues-fixtures.spec.ts` | Hand-authored Issues fixture negative controls |
+| `counterexamples-issues.spec.ts` | Real Issues page + browser runner positive control |
 | `reviews-identity.spec.ts` | Real Reviews + hand-authored fixture Playwright tests and evidence output |
 | `reviews-fixtures.spec.ts` | Hand-authored fixture controls (transient, legitimate loading, empty page) |
 | `counterexamples-runner.spec.ts` | Real service + browser runner over the clean Reviews page (positive control) |
