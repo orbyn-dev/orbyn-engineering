@@ -10,7 +10,7 @@ use std::sync::Arc;
 use orbyn_contracts::{
     AssignRepairRequest, CounterexampleFinding, CounterexampleRun, CounterexampleRunReport,
     CounterexampleSample, CounterexampleScenario, FindingDecision, FindingState, FindingVerdict,
-    RepairAssignment, RunStatus, ViolationKind,
+    FindingVerification, RepairAssignment, RunStatus, ViolationKind,
 };
 
 use super::context::data_text;
@@ -151,6 +151,7 @@ pub fn finding_from_run(
         earliest,
         reduced: Some(reduced.clone()),
         assignment: None,
+        verification: None,
         attempts: 0,
         source_revision: run.revision.clone(),
         thread_id: run.thread_id.clone(),
@@ -273,6 +274,8 @@ impl Core {
                     owner_bot_id: owner.clone(),
                     verifier_bot_id: Some(verifier.clone()),
                     task_id: None,
+                    verifier_task_id: None,
+                    verification_started: false,
                     note: note.clone(),
                     assigned_at: now(),
                 });
@@ -306,13 +309,23 @@ impl Core {
                         "The finding changed. Reopen it before verifying.".into(),
                     ));
                 }
-                let assignment = finding.assignment.as_ref().ok_or_else(|| {
-                    CoreError::Invalid("Assign a repair owner and verifier before verifying.".into())
-                })?;
-                let verifier = assignment.verifier_bot_id.as_deref().ok_or_else(|| {
-                    CoreError::Invalid("Name an independent verifier before verifying.".into())
-                })?;
-                if verifier == assignment.owner_bot_id {
+                let (owner_id, verifier, verifier_task_id, assignment_at) = {
+                    let assignment = finding.assignment.as_ref().ok_or_else(|| {
+                        CoreError::Invalid(
+                            "Assign a repair owner and verifier before verifying.".into(),
+                        )
+                    })?;
+                    let verifier = assignment.verifier_bot_id.clone().ok_or_else(|| {
+                        CoreError::Invalid("Name an independent verifier before verifying.".into())
+                    })?;
+                    (
+                        assignment.owner_bot_id.clone(),
+                        verifier,
+                        assignment.verifier_task_id.clone(),
+                        assignment.assigned_at.clone(),
+                    )
+                };
+                if verifier == owner_id {
                     return Err(CoreError::Invalid(
                         "The repair owner cannot verify its own repair.".into(),
                     ));
@@ -332,23 +345,52 @@ impl Core {
                         )
                     })?;
                     let run = self.store.counterexample_run(project, run_id)?;
-                    let assignment_at = assignment.assigned_at.as_str();
-                    let finished_at = run.finished_at.as_deref().unwrap_or(run.created_at.as_str());
-                    if run.status != RunStatus::Passed
-                        || run.scenario_id != finding.scenario_id
-                        || run.scenario_version != finding.scenario_version
-                        || run.digest != finding.scenario_digest
-                        || run.id == finding.run_id
-                        || run_finished_before(finished_at, assignment_at)
-                    {
+                    let passing_run = |run: &CounterexampleRun| {
+                        run.status == RunStatus::Passed
+                            && run.scenario_id == finding.scenario_id
+                            && run.scenario_version == finding.scenario_version
+                            && run.digest == finding.scenario_digest
+                            && run.id != finding.run_id
+                            && !run_finished_before(
+                                run.finished_at.as_deref().unwrap_or(&run.created_at),
+                                &assignment_at,
+                            )
+                    };
+                    if !passing_run(&run) {
                         return Err(CoreError::Invalid(
                             "A passing verification needs a passing run of the same scenario version, finished after the repair was assigned.".into(),
                         ));
                     }
+                    let mut variation_run_id = None;
+                    if let Some(variation_id) = body.variation_run_id.as_deref() {
+                        let variation = self.store.counterexample_run(project, variation_id)?;
+                        if variation.id == run.id || !passing_run(&variation) {
+                            return Err(CoreError::Invalid(
+                                "The unseen-variation check needs a second passing run of the same scenario version, finished after the repair was assigned.".into(),
+                            ));
+                        }
+                        variation_run_id = Some(variation_id.to_owned());
+                    }
                     finding.state = FindingState::Verified;
+                    finding.verification = Some(FindingVerification {
+                        verifier_bot_id: verifier.clone(),
+                        task_id: verifier_task_id.clone(),
+                        run_id: Some(run_id.to_owned()),
+                        variation_run_id,
+                        passed: true,
+                        recorded_at: now(),
+                    });
                     finding.updated_at = now();
                 } else {
                     finding.attempts = finding.attempts.saturating_add(1);
+                    finding.verification = Some(FindingVerification {
+                        verifier_bot_id: verifier.clone(),
+                        task_id: verifier_task_id.clone(),
+                        run_id: body.run_id.clone(),
+                        variation_run_id: body.variation_run_id.clone(),
+                        passed: false,
+                        recorded_at: now(),
+                    });
                     if finding.attempts >= MAX_FAILED_REPAIRS {
                         if finding.state != FindingState::Escalated {
                             just_escalated = true;
@@ -376,7 +418,10 @@ impl Core {
     /// `needs_person` so the existing needs-you inbox lists it, or wake the finding's Chief thread
     /// when the repair was a channel-delegated bot task (not a Crew task row) or none was linked.
     /// Nothing is re-dispatched and no policy is written.
-    fn escalate_counterexample_finding(self: &Arc<Self>, finding: &CounterexampleFinding) {
+    pub(crate) fn escalate_counterexample_finding(
+        self: &Arc<Self>,
+        finding: &CounterexampleFinding,
+    ) {
         let reason = format!(
             "Counterexample '{}' still failed verification after {} repairs. Automatic work stopped; a person decides whether to try another owner, take over or retire the scenario.",
             data_text(&finding.title, 120),

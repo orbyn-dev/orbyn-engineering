@@ -45,10 +45,43 @@ pub struct RepairAssignment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub task_id: Option<String>,
+    /// The independent verifier task queued for the current repair cycle, when one was dispatched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub verifier_task_id: Option<String>,
+    /// True once the automated verification run for the current verifier task was claimed, so a
+    /// repeated task-settled signal cannot start a second check.
+    #[serde(default)]
+    pub verification_started: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub note: Option<String>,
     pub assigned_at: String,
+}
+}
+
+wire! {
+/// The independent verifier's recorded check of one repair cycle. A passing verdict needs a
+/// passing run of the same scenario version and a passing run of an unseen timing variation,
+/// both finished after the repair was assigned.
+#[serde(rename_all = "camelCase")]
+pub struct FindingVerification {
+    /// The independent verifier bot that owned this check.
+    pub verifier_bot_id: String,
+    /// The verifier bot task that was dispatched for this check, when one was queued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub task_id: Option<String>,
+    /// The run of the unchanged scenario version, when one finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub run_id: Option<String>,
+    /// The run of the unseen timing variation over the same scenario version, when one finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub variation_run_id: Option<String>,
+    pub passed: bool,
+    pub recorded_at: String,
 }
 }
 
@@ -79,6 +112,10 @@ pub struct CounterexampleFinding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub assignment: Option<RepairAssignment>,
+    /// The latest independent verification check recorded for this finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub verification: Option<FindingVerification>,
     /// Failed repair cycles observed for this finding; the loop guard escalates at the configured limit.
     pub attempts: u32,
     pub source_revision: String,
@@ -124,6 +161,10 @@ pub struct FindingVerdict {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub run_id: Option<String>,
+    /// Optional unseen-variation run that also passed (or failed); validated when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub variation_run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub note: Option<String>,

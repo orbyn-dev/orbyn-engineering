@@ -12,4 +12,13 @@ verifierBotId?: string,
 /**
  * The Crew task created for the repair, when one was linked.
  */
-taskId?: string, note?: string, assignedAt: string, };
+taskId?: string, 
+/**
+ * The independent verifier task queued for the current repair cycle, when one was dispatched.
+ */
+verifierTaskId?: string, 
+/**
+ * True once the automated verification run for the current verifier task was claimed, so a
+ * repeated task-settled signal cannot start a second check.
+ */
+verificationStarted: boolean, note?: string, assignedAt: string, };

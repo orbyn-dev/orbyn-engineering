@@ -25,6 +25,7 @@ fn verify(digest: &str) -> FindingVerdict {
         digest: digest.to_owned(),
         passed: false,
         run_id: None,
+        variation_run_id: None,
         note: None,
     }
 }

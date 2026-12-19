@@ -2,19 +2,23 @@
 //! engine (for the delegation path), trusted projects, team profiles, bindings and findings.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use orbyn_contracts::{
     AgUiEvent, AuthState, BotEffort, BotFaceShape, Confidence, CounterexampleFinding,
-    CounterexampleFixture, CrewBotConfig, CrewBotRole, CrewId, CrewMember, CrewThreadMode,
-    CrewTimestamp, CrewToken, CrewWorkMode, EngineCapabilities, EngineTier, FindingState,
-    ModelInfo, PermissionMode, ProjectCrewProfile, ProjectCrewProfileState, RepairAssignment,
-    ScenarioCache, ScenarioDraft, ScenarioItem, ScenarioRule, ScenarioSpec, ScenarioStep, Thread,
-    ViolationKind,
+    CounterexampleFixture, CounterexampleSample, CrewBotConfig, CrewBotRole, CrewId, CrewMember,
+    CrewThreadMode, CrewTimestamp, CrewToken, CrewWorkMode, EngineCapabilities, EngineTier,
+    FindingState, ModelInfo, PermissionMode, ProjectCrewProfile, ProjectCrewProfileState,
+    RepairAssignment, RunnerCapabilities, RunnerFixture, RunnerIdentity, RunnerRequest,
+    RunnerResponse, ScenarioCache, ScenarioDraft, ScenarioItem, ScenarioRule, ScenarioSpec,
+    ScenarioStep, Thread, ViolationKind,
 };
 use serde_json::json;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
+use super::{RunnerFailure, ScenarioRunner, fixture_digest};
 use crate::CoreConfig;
 use crate::agents::driver::{
     EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog, RunHandle, RunSpec,
@@ -227,6 +231,8 @@ pub(super) fn repair_assignment(
         owner_bot_id: owner.into(),
         verifier_bot_id: Some(verifier.into()),
         task_id: task_id.map(str::to_owned),
+        verifier_task_id: None,
+        verification_started: false,
         note: None,
         assigned_at: "2026-12-16T00:00:00Z".into(),
     }
@@ -256,6 +262,7 @@ pub(super) fn finding(
         summary: "The detail header named #42 while the visible body belonged to #41.".into(),
         earliest: None,
         reduced: None,
+        verification: None,
         assignment,
         attempts,
         source_revision: "abc123".into(),
@@ -350,4 +357,137 @@ pub(super) fn crew_task(core: &Arc<Core>, lead_thread: &str, outcome: &str) -> S
         .begin_crew_verification(&task.id, "run-repair", None)
         .unwrap();
     task.id
+}
+
+#[derive(Debug)]
+pub(super) struct VerifyRunner {
+    pass: AtomicBool,
+    fail_unseen: AtomicBool,
+    digest: String,
+}
+
+impl VerifyRunner {
+    pub(super) fn new(pass: bool, digest: &str) -> Arc<Self> {
+        Arc::new(Self {
+            pass: AtomicBool::new(pass),
+            fail_unseen: AtomicBool::new(false),
+            digest: digest.to_owned(),
+        })
+    }
+
+    pub(super) fn set_pass(&self, pass: bool) {
+        self.pass.store(pass, Ordering::SeqCst);
+    }
+
+    pub(super) fn set_fail_unseen(&self, fail: bool) {
+        self.fail_unseen.store(fail, Ordering::SeqCst);
+    }
+
+    fn identity(&self) -> RunnerIdentity {
+        RunnerIdentity {
+            name: "verify-runner".into(),
+            version: "1".into(),
+            digest: self.digest.clone(),
+        }
+    }
+}
+
+fn target_of(request: &RunnerRequest) -> String {
+    request
+        .schedule
+        .steps
+        .iter()
+        .rev()
+        .find_map(|step| match step {
+            ScenarioStep::Select { item } => Some(item.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| request.items[0].key.clone())
+}
+
+fn frames(request: &RunnerRequest, pass: bool) -> Vec<CounterexampleSample> {
+    let target = target_of(request);
+    let other = request
+        .items
+        .iter()
+        .map(|item| item.key.clone())
+        .find(|key| key != &target)
+        .unwrap_or_else(|| target.clone());
+    let loading = CounterexampleSample {
+        seq: 0,
+        t_ms: 0,
+        phase: "loading".into(),
+        selected: Some(target.clone()),
+        detail: None,
+        body: None,
+        actions: Vec::new(),
+        loading: true,
+        completed: false,
+    };
+    let end = CounterexampleSample {
+        seq: 1,
+        t_ms: 16,
+        phase: if pass { "settled" } else { "switching" }.into(),
+        selected: Some(target.clone()),
+        detail: Some(target.clone()),
+        body: Some(if pass { target.clone() } else { other }),
+        actions: Vec::new(),
+        loading: false,
+        completed: pass,
+    };
+    vec![loading, end]
+}
+
+#[async_trait]
+impl ScenarioRunner for VerifyRunner {
+    async fn capabilities(&self) -> std::result::Result<RunnerCapabilities, RunnerFailure> {
+        let fixtures = [
+            CounterexampleFixture::ReviewsSwitchIdentity,
+            CounterexampleFixture::ReviewsSwitchIdentityFixture,
+            CounterexampleFixture::InboxDraftPreservation,
+            CounterexampleFixture::ChiefModelInheritance,
+        ]
+        .into_iter()
+        .map(|fixture| RunnerFixture {
+            fixture,
+            version: "1".into(),
+            digest: fixture_digest(fixture).into(),
+        })
+        .collect();
+        Ok(RunnerCapabilities {
+            name: "verify-runner".into(),
+            version: "1".into(),
+            digest: self.digest.clone(),
+            fixtures,
+            max_schedules: 2,
+            budget_ms: 120_000,
+            supports_variants: false,
+        })
+    }
+
+    async fn run(
+        &self,
+        request: &RunnerRequest,
+        _timeout: Duration,
+        _cancel: watch::Receiver<bool>,
+    ) -> std::result::Result<RunnerResponse, RunnerFailure> {
+        let mut pass = self.pass.load(Ordering::SeqCst);
+        if pass
+            && self.fail_unseen.load(Ordering::SeqCst)
+            && request.schedule.label == "unseen variation"
+        {
+            pass = false;
+        }
+        Ok(RunnerResponse {
+            ok: true,
+            runner: self.identity(),
+            fixture: request.fixture,
+            fixture_digest: fixture_digest(request.fixture).into(),
+            error: None,
+            completed: true,
+            samples: frames(request, pass),
+            duration_ms: 12,
+            observed_tree: None,
+        })
+    }
 }
