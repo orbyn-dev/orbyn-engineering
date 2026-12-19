@@ -5234,7 +5234,8 @@ keys when `sem` is unavailable), deduplicates once per `(task, version)`, surfac
 both sides of any incompatible conflict without silent tie-breaking, treats
 evidence from a different revision as `unknown`, and wraps injected facts in
 `<crew-decision trust="data">` so stored prose never executes commands or
-grants permissions. On a clean, unchanged revision, only a unique protected answer-key
+grants permissions. Planning batches decision/version/scope/evidence reads and
+offloads `RepoStackProfile` manifest scans off async worker threads. On a clean, unchanged revision, only a unique protected answer-key
 test named `decision-<version ID>` can link its own pass or failure to that version
 via `Core::record_verification_decision_evidence`. Scope matches, general reviews,
 unrelated checks, skips and execution errors leave the lifecycle unchanged.

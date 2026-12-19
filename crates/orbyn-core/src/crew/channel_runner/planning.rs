@@ -1,7 +1,6 @@
 //! Per-turn advice for a ready Team lead or its active worker. Only fixed checks
 //! and bounded model observations enter engine context. Nothing here approves work.
 use std::collections::{BTreeSet, HashSet};
-use std::path::Path;
 
 use orbyn_contracts::{ChangeStatus, CrewBotRole, FuturesFixture, FuturesOperation, Thread};
 
@@ -11,21 +10,6 @@ use crate::crew::futures::{changed_obligations, obligations, paradox, scenarios}
 use crate::crew::skills::{RepoStackProfile, SkillSelectionInput, select_skill_obligations};
 
 impl Core {
-    pub(crate) async fn crew_ctx(
-        core: Option<&Self>,
-        thread: &Thread,
-        prompt: &str,
-        selected: &[String],
-    ) -> Option<String> {
-        match core {
-            Some(core) => {
-                core.crew_turn_context_with_sem(thread, prompt, selected)
-                    .await
-            }
-            None => None,
-        }
-    }
-
     pub(super) fn find_reusable_bot_child(
         &self,
         parent: &Thread,
@@ -94,7 +78,8 @@ impl Core {
         } else {
             Vec::new()
         };
-        self.crew_turn_context_inner(thread, prompt, selected, &impacted_symbols)
+        let stack = super::planning_context::detect_stack(&thread.cwd).await;
+        self.crew_turn_context_inner(thread, prompt, selected, &impacted_symbols, stack.as_ref())
     }
 
     #[cfg(test)]
@@ -104,7 +89,8 @@ impl Core {
         prompt: &str,
         selected: &[String],
     ) -> Option<String> {
-        self.crew_turn_context_inner(thread, prompt, selected, &[])
+        let stack = RepoStackProfile::detect_cached(std::path::Path::new(&thread.cwd));
+        self.crew_turn_context_inner(thread, prompt, selected, &[], Some(&stack))
     }
 
     fn crew_turn_context_inner(
@@ -113,6 +99,7 @@ impl Core {
         prompt: &str,
         selected: &[String],
         impacted_symbols: &[String],
+        stack: Option<&RepoStackProfile>,
     ) -> Option<String> {
         let mut context = self.chief_of_staff_context(thread);
         let has_chief_context = context.is_some();
@@ -199,7 +186,7 @@ impl Core {
                 text.push('\n');
                 text.push_str(&section);
             }
-            let stack = RepoStackProfile::detect_cached(Path::new(&thread.cwd));
+            let stack = stack.cloned().unwrap_or_default();
             if let Some(advice) =
                 advice_with_stack(task, role, &paths, &diff_paths, Some(&stack), selected)
             {
