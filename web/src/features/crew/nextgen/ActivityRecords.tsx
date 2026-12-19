@@ -7,10 +7,10 @@ import { crewNextGenApi } from "./api";
 import { ContinuityCard } from "./ContinuityCard";
 import { FeatureHealthCard } from "./FeatureHealthCard";
 import { RealityCompareCard } from "./RealityCompareCard";
-import { WorkspacesCard } from "./WorkspacesCard";
+import { WorkspacesRecord, useWorkspaceTakeover } from "./WorkspacesRecord";
 import "./nextgen.css";
 
-type Write = (action: () => Promise<unknown>) => void;
+type Write = (action: () => Promise<unknown>) => Promise<boolean>;
 
 export function RecordSection<T extends { projectId: string }>({
   title, projectId, load, children,
@@ -40,9 +40,10 @@ export function RecordSection<T extends { projectId: string }>({
 
   const write: Write = (action) => {
     setPending((count) => count + 1);
-    void action().catch(() => setError(true)).finally(() => {
-      setPending((count) => count - 1);
-    });
+    return action()
+      .then(() => { setError(false); return true; })
+      .catch(() => { setError(true); return false; })
+      .finally(() => { setPending((count) => count - 1); });
   };
 
   return (
@@ -102,6 +103,7 @@ const maintenance = (id: string, signal: AbortSignal) => crewNextGenApi(id).getM
 // Keep the Activity list mounted and fetch each project record only when opened.
 export function ActivityRecords({ projectId }: { projectId: string }): JSX.Element {
   const api = crewNextGenApi(projectId);
+  const takeover = useWorkspaceTakeover(projectId);
   return (
     <section className="cng-records" aria-label="Crew records">
       <RecordSection title="Continuity" projectId={projectId} load={loadContinuity}>
@@ -120,8 +122,8 @@ export function ActivityRecords({ projectId }: { projectId: string }): JSX.Eleme
           onClearHold={(hold) => write(() => api.clearProviderHold(hold.id))} />}
       </RecordSection>
       <RecordSection title="Workspace access" projectId={projectId} load={workspaces}>
-        {(state, write, busy) => <WorkspacesCard state={state} disabled={busy}
-          onRevokeGrant={(grant) => write(() => api.revokeRoleGrant(grant.id))} />}
+        {(state, write, busy) => <WorkspacesRecord projectId={projectId} state={state}
+          write={write} busy={busy} takeover={takeover} />}
       </RecordSection>
       <RecordSection title="Compare evidence" projectId={projectId} load={reality}>
         {(data, write, busy) => data.runs.length ? data.runs.map((run) => (
