@@ -1,6 +1,6 @@
-//! Live run usage: the turn pump records request-level rows for engine events, so a run has the
-//! same identity, canonical counters and cost evidence as an imported request. The driver is the
-//! scripted in-process one; payloads are fixtures and no provider is contacted.
+//! Request identity, counters and cost evidence from scripted runs without provider calls.
+
+mod acp;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};

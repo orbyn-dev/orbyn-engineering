@@ -21,7 +21,18 @@ pub struct CumulativeTokens {
 
 impl Store {
     pub fn record_usage(&self, run_id: &str, usage: &ThreadUsage) -> Result<()> {
+        self.record_usage_with_summary(run_id, usage, None)
+    }
+
+    /// Keep the live thread reading and its optional, distinct run total in one write.
+    pub fn record_usage_with_summary(
+        &self,
+        run_id: &str,
+        usage: &ThreadUsage,
+        summary: Option<&ThreadUsage>,
+    ) -> Result<()> {
         let text = serde_json::to_string(usage)?;
+        let summary = summary.map(serde_json::to_string).transpose()?;
         self.commit(|tx, _| {
             let guard = guard_active(tx, &self.epoch, run_id)?;
             tx.execute(
@@ -30,7 +41,7 @@ impl Store {
             )?;
             tx.execute(
                 "UPDATE runs SET usage = ?2 WHERE id = ?1",
-                params![run_id, text],
+                params![run_id, summary.as_deref().unwrap_or(&text)],
             )?;
             Ok(())
         })
