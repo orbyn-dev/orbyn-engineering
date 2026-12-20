@@ -59,7 +59,7 @@ it("reads Issues 3 with several, in the order they were linked, across trackers,
 });
 
 it("unlinks from this thread with one write and leaves the issue alone", async () => {
-  const mock = createIssuesMock({ links: { "thread-1": [refOf("412"), refOf("ORB-87")] } });
+  const mock = createIssuesMock({ links: { "thread-1": [refOf("ORB-87"), refOf("412")] } });
   setIssuesApi(mock);
   const user = userEvent.setup();
   render(<IssueChip thread={thread} />);
@@ -67,6 +67,7 @@ it("unlinks from this thread with one write and leaves the issue alone", async (
   await user.click(await screen.findByRole("button", { name: "Unlink #412" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Unlink #412" })).toBeNull());
   expect(mock.writes).toEqual(["unlink:thread-1:412"]);
+  expect(screen.getByRole("button", { name: /^ORB-87 / })).toHaveFocus();
 });
 
 it("links an issue found by number, words or link, and links nothing until Link is pressed", async () => {

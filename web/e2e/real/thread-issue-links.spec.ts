@@ -334,4 +334,13 @@ test("the chip's own form links a second issue through the real find route", asy
   await expect(list).toContainText("2 linked issues");
   await expect(list.getByRole("button", { name: "#7 Retry the queue" })).toBeVisible();
   await expect(list.getByRole("button", { name: "#12 Tidy the docs" })).toBeVisible();
+
+  // Removing the focused row must leave the surviving issue reachable without reopening the list.
+  await expect(list.getByRole("button", { name: "#7 Retry the queue" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(list.getByRole("button", { name: "Unlink #7" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(chip(page)).toContainText("#12");
+  await expect(list.getByRole("button", { name: "#12 Tidy the docs" })).toBeFocused();
+  expect((await links())[threadId]!.map((ref) => ref.key)).toEqual(["12"]);
 });

@@ -22,12 +22,17 @@ function Row({ thread, issue, phone, onOpen, onUnlinked }: { thread: Thread; iss
   const [busy, setBusy] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const unlink = async () => {
+  const unlink = async (from: HTMLButtonElement) => {
     if (busy) return;
+    const row = from.closest(".iss-prow");
+    const adjacent = row?.nextElementSibling?.querySelector<HTMLElement>(".iss-prow-open")
+      ?? row?.previousElementSibling?.querySelector<HTMLElement>(".iss-prow-open");
     setBusy(true);
     try {
       await issuesApi().unlink(thread.id, issue);
       await onUnlinked();
+      // A disabled or removed Unlink button loses focus. Respect any move made while the write was pending.
+      if (document.activeElement === from || document.activeElement === document.body) adjacent?.focus();
     } catch (failure) {
       setBusy(false);
       pushToast(`Couldn't do that. ${toFailure(failure).message}`);
@@ -53,7 +58,7 @@ function Row({ thread, issue, phone, onOpen, onUnlinked }: { thread: Thread; iss
           {issue.labels.slice(0, 3).map((label, at) => <span key={`${at}:${label.name}`} className="iss-label">{label.name}</span>)}
         </span>
       </button>
-      <button type="button" className="iss-unlink" aria-label={`Unlink ${issue.display_key}`} disabled={busy} onClick={() => void unlink()}>Unlink</button>
+      <button type="button" className="iss-unlink" aria-label={`Unlink ${issue.display_key}`} disabled={busy} onClick={(event) => void unlink(event.currentTarget)}>Unlink</button>
     </div>
   );
 }
