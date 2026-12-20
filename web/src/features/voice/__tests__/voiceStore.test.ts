@@ -143,6 +143,7 @@ describe("useVoiceStore", () => {
     );
 
     useVoiceStore.setState({
+      voiceEnabled: true,
       phase: "listening",
       activeSessionId: "vs-4",
       activeThreadId: "t-42",
@@ -186,6 +187,7 @@ describe("useVoiceStore", () => {
 
     window.location.hash = "#/";
     useVoiceStore.setState({
+      voiceEnabled: true,
       phase: "listening",
       activeSessionId: "vs-5",
       activeThreadId: null,
@@ -277,6 +279,7 @@ describe("useVoiceStore", () => {
     const startRunSpy = vi.spyOn(api, "startRun");
 
     useVoiceStore.setState({
+      voiceEnabled: true,
       phase: "listening",
       activeSessionId: "vs-routed",
       activeThreadId: "t-routed",

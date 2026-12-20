@@ -400,12 +400,22 @@ impl Core {
         transcript: &FinalTranscript,
         active_window: Option<ActiveWindowContext>,
     ) -> Result<Option<Run>> {
+        if !self.voice_config()?.enabled {
+            return Err(CoreError::Invalid(
+                "Streaming Voice is disabled in settings.".into(),
+            ));
+        }
         let router = VoiceTranscriptRouter::new();
         let Some(payload) = router.route(transcript, active_window) else {
             return Ok(None);
         };
         self.check_turn(thread_id, &ModelSelection::default())
             .await?;
+        if !self.voice_config()?.enabled {
+            return Err(CoreError::Invalid(
+                "Streaming Voice is disabled in settings.".into(),
+            ));
+        }
         let run = self.runs.admit(thread_id, &payload.prompt, "user")?;
         Ok(Some(run))
     }

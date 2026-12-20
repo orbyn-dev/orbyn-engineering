@@ -337,6 +337,12 @@ async fn route_voice_transcript_admits_turns_with_and_without_active_window() {
     let prompts = Arc::new(Mutex::new(Vec::new()));
     let (_dir, core, thread_id) = core_with_thread(Arc::clone(&prompts)).await;
 
+    core.set_voice_config(VoiceConfig {
+        enabled: true,
+        ..VoiceConfig::default()
+    })
+    .unwrap();
+
     // Computer Use remains off throughout.
     assert!(!core.computer_use_config().unwrap().enabled);
 
@@ -415,4 +421,150 @@ async fn route_voice_transcript_admits_turns_with_and_without_active_window() {
     assert!(seen[1].contains("window=\"cargo test\""));
     assert!(seen[1].ends_with("\n\nexplain this error"));
     assert!(!seen[1].contains("computer_"));
+}
+
+struct ContinuousSilentAudio {
+    stopped: Arc<AtomicBool>,
+}
+
+impl AudioSource for ContinuousSilentAudio {
+    fn sample_rate_hz(&self) -> u32 {
+        orbyn_voice::TARGET_SAMPLE_RATE_HZ
+    }
+
+    fn read_chunk(
+        &mut self,
+        max_samples: usize,
+    ) -> orbyn_voice::VoiceResult<Option<orbyn_voice::AudioFrame>> {
+        if self.stopped.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        Ok(Some(orbyn_voice::AudioFrame {
+            samples: vec![0.0; max_samples.max(160)],
+            sample_rate_hz: orbyn_voice::TARGET_SAMPLE_RATE_HZ,
+            timestamp_ms: 0,
+        }))
+    }
+
+    fn stop(&mut self) {
+        self.stopped.store(true, Ordering::SeqCst);
+    }
+}
+
+#[tokio::test]
+async fn disabling_streaming_voice_stops_active_capture_via_toggle_and_set_config() {
+    let dir = TempDir::new();
+    let mut core_cfg = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    core_cfg.engines.lookup_latest = false;
+    let core = Core::open(core_cfg).unwrap();
+
+    let enabled_cfg = core
+        .set_voice_config(VoiceConfig {
+            enabled: true,
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+
+    // 1. Disabling via toggle_plugin("streaming_voice", enabled: false) stops live capture.
+    let audio_stopped_toggle = Arc::new(AtomicBool::new(false));
+    core.voice
+        .start_with_runtime(
+            &enabled_cfg,
+            VoiceStartRequest::default(),
+            Box::new(ContinuousSilentAudio {
+                stopped: Arc::clone(&audio_stopped_toggle),
+            }),
+            Box::new(FakeAsrBackend::with_transcript("ignored")),
+            Box::new(EnergyVad::new(0.05, 320)),
+            None,
+        )
+        .expect("start voice before toggle disable");
+    assert!(core.voice_status().unwrap().listening);
+
+    let toggled = core
+        .toggle_plugin(
+            "streaming_voice",
+            PluginToggleRequest {
+                enabled: false,
+                config: None,
+            },
+        )
+        .unwrap();
+    assert!(!toggled.enabled);
+    assert!(!core.voice_status().unwrap().listening);
+    assert!(!core.stop_voice().stopped);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !audio_stopped_toggle.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("toggle_plugin(false) must cancel and stop active audio source");
+
+    // 2. Disabling via set_voice_config(enabled: false) also stops live capture.
+    let enabled_cfg = core
+        .set_voice_config(VoiceConfig {
+            enabled: true,
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+    let audio_stopped_cfg = Arc::new(AtomicBool::new(false));
+    core.voice
+        .start_with_runtime(
+            &enabled_cfg,
+            VoiceStartRequest::default(),
+            Box::new(ContinuousSilentAudio {
+                stopped: Arc::clone(&audio_stopped_cfg),
+            }),
+            Box::new(FakeAsrBackend::with_transcript("ignored")),
+            Box::new(EnergyVad::new(0.05, 320)),
+            None,
+        )
+        .expect("start voice before set_voice_config disable");
+    assert!(core.voice_status().unwrap().listening);
+
+    let saved = core
+        .set_voice_config(VoiceConfig {
+            enabled: false,
+            ..enabled_cfg
+        })
+        .unwrap();
+    assert!(!saved.enabled);
+    assert!(!core.voice_status().unwrap().listening);
+    assert!(!core.stop_voice().stopped);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !audio_stopped_cfg.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("set_voice_config(enabled: false) must cancel and stop active audio source");
+}
+
+#[tokio::test]
+async fn route_voice_transcript_refuses_when_streaming_voice_is_disabled() {
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let (_dir, core, thread_id) = core_with_thread(Arc::clone(&prompts)).await;
+
+    assert!(!core.voice_config().unwrap().enabled);
+
+    let transcript = FinalTranscript {
+        session_id: "vs-disabled".into(),
+        text: "run tests now".into(),
+        duration_ms: 480,
+        engine: PipelineEngineKind::Fake,
+        locale: "en-US".into(),
+    };
+    let err = core
+        .route_voice_transcript(&thread_id, &transcript, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CoreError::Invalid(_)));
+    assert!(
+        prompts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    );
 }
