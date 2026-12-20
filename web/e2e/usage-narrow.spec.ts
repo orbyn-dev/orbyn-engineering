@@ -106,7 +106,7 @@ async function usageFrames(page: Page) {
     if (!(scroller instanceof HTMLElement) || !(main instanceof HTMLElement)) throw new Error("no page scroller");
     return {
       body: { ...rect(body), paddingLeft: parseFloat(getComputedStyle(body).paddingLeft), paddingRight: parseFloat(getComputedStyle(body).paddingRight) },
-      children: [...body.children].map((child) => ({ kind: (child as HTMLElement).className.trim().split(/\s+/)[0] ?? "", ...rect(child) })),
+      children: [...body.children].map((child) => ({ kind: child.getAttribute("aria-label") ?? child.querySelector("h2")?.textContent ?? "", ...rect(child) })),
       main: { scrollWidth: main.scrollWidth, clientWidth: main.clientWidth },
       scroller: { scrollWidth: scroller.scrollWidth, clientWidth: scroller.clientWidth },
     };
@@ -119,9 +119,15 @@ function expectNoSidewaysScroll(frames: { main: { scrollWidth: number; clientWid
   expect(frames.scroller.scrollWidth - frames.scroller.clientWidth, ".usage-scroll scrolls sideways").toBeLessThanOrEqual(1);
 }
 
-/** Every top frame stays inside the body's content box, 24px apart (12px before the detail line). */
-function expectFrameLayout(frames: { body: { left: number; right: number; paddingLeft: number; paddingRight: number }; children: FrameBox[] }, padding: number) {
-  expect(frames.children.length, "usage frames").toBeGreaterThanOrEqual(3);
+/** Every top frame stays inside the body's content box, 24px apart. */
+function expectFrameLayout(frames: { body: { left: number; right: number; paddingLeft: number; paddingRight: number }; children: FrameBox[] }, metric: "Tokens" | "Cost", devices: boolean) {
+  const padding = 16;
+  expect(frames.children.map((child) => child.kind)).toEqual([
+    metric === "Tokens" ? "Daily processed tokens" : "Daily estimated cost",
+    ...(devices ? ["Connected computers"] : []),
+    ...(metric === "Cost" ? ["Cost split"] : []),
+    "Breakdown",
+  ]);
   expect(Math.abs(frames.body.paddingLeft - padding), "body left padding").toBeLessThanOrEqual(0.5);
   expect(Math.abs(frames.body.paddingRight - padding), "body right padding").toBeLessThanOrEqual(0.5);
   const left = frames.body.left + frames.body.paddingLeft;
@@ -134,46 +140,54 @@ function expectFrameLayout(frames: { body: { left: number; right: number; paddin
     const previous = frames.children[at - 1]!;
     const child = frames.children[at]!;
     const gap = child.top - previous.bottom;
-    const declared = child.kind === "usage-note" ? 12 : 24;
+    const declared = 24;
     expect(Math.abs(gap - declared), "gap before " + child.kind).toBeLessThanOrEqual(1);
   }
 }
 
-/** The three figures share one row, one width and a divider between adjacent figures. */
-async function expectTiles(page: Page) {
-  const tiles = await page.evaluate(() => {
-    const grid = document.querySelector(".usage-tiles");
-    if (!(grid instanceof HTMLElement)) throw new Error("no .usage-tiles");
-    return {
-      gap: parseFloat(getComputedStyle(grid).columnGap),
-      boxes: [...grid.children].map((child) => {
-        const box = child.getBoundingClientRect();
-        return { top: box.top, left: box.left, right: box.right, width: box.width, divider: getComputedStyle(child).borderLeftWidth };
-      }),
-    };
-  });
-  expect(tiles.boxes).toHaveLength(3);
-  expect(tiles.gap).toBe(0);
-  expect(tiles.boxes.map((tile) => tile.divider)).toEqual(["0px", "1px", "1px"]);
-  expect(new Set(tiles.boxes.map((box) => Math.round(box.top))).size, "one tile row").toBe(1);
-  for (let at = 1; at < tiles.boxes.length; at += 1) {
-    expect(Math.abs(tiles.boxes[at]!.left - tiles.boxes[at - 1]!.right), "tile gap").toBeLessThanOrEqual(1);
-    expect(Math.abs(tiles.boxes[at]!.width - tiles.boxes[0]!.width), "tile widths").toBeLessThanOrEqual(1);
+/** Both mobile readings use two columns. Cost has one fewer figure for this currency. */
+async function expectReading(page: Page, metric: "Tokens" | "Cost") {
+  const totals = page.getByRole("region", { name: "Totals" });
+  const labels = metric === "Tokens" ? ["Total tokens", "Input", "Output", "Cache hit"] : ["Estimated", "Reported", "Unpriced"];
+  await expect(totals.locator("small")).toHaveText(labels);
+  await expect(totals.locator("b")).toHaveText(labels.map(() => /\S/));
+  const boxes = await totals.locator(".usage-reading-card").evaluateAll((cards) => cards.map((card) => {
+    const { top, bottom, left, right, width } = card.getBoundingClientRect();
+    return { top, bottom, left, right, width, overflow: card.scrollWidth - card.clientWidth };
+  }));
+  expect(boxes).toHaveLength(labels.length);
+  for (const [index, box] of boxes.entries()) {
+    expect(box.overflow, labels[index]).toBeLessThanOrEqual(1);
+    expect(box.width).toBeGreaterThan(0);
+    expect(Math.abs(box.width - boxes[0]!.width)).toBeLessThanOrEqual(1);
+    if (index % 2) {
+      expect(Math.abs(box.top - boxes[index - 1]!.top)).toBeLessThanOrEqual(1);
+      expect(box.left - boxes[index - 1]!.right).toBeCloseTo(10, 0);
+    }
+    if (index >= 2) expect(box.top - boxes[index - 2]!.bottom).toBeCloseTo(10, 0);
   }
+
+  const chart = page.getByRole("img", { name: metric === "Tokens" ? "Daily processed tokens by engine" : "Daily estimated cost by engine" });
+  await expect(chart).toBeVisible();
+  const plot = await page.locator(".usage-plot").boundingBox();
+  const summary = await page.locator(".usage-summary").boundingBox();
+  expect(summary!.y, "providers sit under the chart").toBeGreaterThanOrEqual(plot!.y + plot!.height - 1);
+  expect((await chart.boundingBox())!.width).toBeLessThanOrEqual(plot!.width + 1);
+  await expectTableScroller(page);
 }
 
 /** The wide model table scrolls inside .usage-table and never widens the page. */
+function modelScroller(page: Page) {
+  return page.locator("div.usage-table").filter({ has: page.getByRole("columnheader", { name: "Model", exact: true }) });
+}
+
 async function expectTableScroller(page: Page) {
-  const table = await page.evaluate(() => {
-    const scroller = document.querySelector(".usage-table");
-    if (!(scroller instanceof HTMLElement)) throw new Error("no .usage-table");
+  const table = await modelScroller(page).evaluate((scroller) => {
     return { clientWidth: scroller.clientWidth, scrollWidth: scroller.scrollWidth, overflowX: getComputedStyle(scroller).overflowX };
   });
   expect(["auto", "scroll"]).toContain(table.overflowX);
   expect(table.scrollWidth, "model table is wider than the phone").toBeGreaterThan(table.clientWidth);
-  const reachable = await page.evaluate(() => {
-    const scroller = document.querySelector(".usage-table");
-    if (!(scroller instanceof HTMLElement)) throw new Error("no .usage-table");
+  const reachable = await modelScroller(page).evaluate((scroller) => {
     scroller.scrollLeft = scroller.scrollWidth;
     const box = scroller.getBoundingClientRect();
     const last = scroller.querySelector("th:last-child");
@@ -226,27 +240,17 @@ for (const width of [320, 390]) {
 
     const frames = await usageFrames(page);
     expectNoSidewaysScroll(frames);
-    expectFrameLayout(frames, 16);
-    await expectTiles(page);
-    await expectTableScroller(page);
-
-    // The chart and the providers stack, not sit side by side, at a phone width.
-    const stacked = await page.evaluate(() => {
-      const plot = document.querySelector(".usage-plot")?.getBoundingClientRect();
-      const summary = document.querySelector(".usage-summary")?.getBoundingClientRect();
-      const chart = document.querySelector(".usage-chart svg")?.getBoundingClientRect();
-      return { plotBottom: plot?.bottom ?? 0, summaryTop: summary?.top ?? 0, chartWidth: chart?.width ?? 0 };
-    });
-    expect(stacked.summaryTop, "providers sit under the chart").toBeGreaterThanOrEqual(stacked.plotBottom - 1);
-    expect(stacked.chartWidth, "chart fits the phone").toBeGreaterThan(0);
+    expectFrameLayout(frames, "Tokens", true);
+    await expectReading(page, "Tokens");
 
     // The cost frame adds its split and tier figures and still fits.
-    await page.getByRole("radio", { name: "Cost" }).click();
+    await page.getByRole("tab", { name: "Cost" }).click();
     await expect(page.getByRole("heading", { name: "Cost by token type" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Cost by tier" })).toBeVisible();
     const cost = await usageFrames(page);
     expectNoSidewaysScroll(cost);
-    expectFrameLayout(cost, 16);
+    expectFrameLayout(cost, "Cost", true);
+    await expectReading(page, "Cost");
   });
 }
 
@@ -255,7 +259,7 @@ for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 800 });
     await page.route("**/api/usage?**", (route) => route.fulfill({ json: denseReport() }));
     await openUsage(page);
-    await expect(page.locator(".usage-table tbody tr")).toHaveCount(6);
+    await expect(modelScroller(page).locator("tbody tr")).toHaveCount(6);
     await expect(page.getByRole("button", { name: /^Set price for claude-opus-4-5/ })).toBeVisible();
     await page.getByRole("button", { name: "Details" }).click();
     await expect(page.getByLabel("Scan details")).toContainText("Gemini CLI: no history on this computer.");
@@ -265,16 +269,16 @@ for (const width of [320, 390]) {
 
     const frames = await usageFrames(page);
     expectNoSidewaysScroll(frames);
-    expectFrameLayout(frames, 16);
-    await expectTiles(page);
-    await expectTableScroller(page);
+    expectFrameLayout(frames, "Tokens", false);
+    await expectReading(page, "Tokens");
 
     // The cost frame is denser still: split, tiers, the same table. It fits too.
-    await page.getByRole("radio", { name: "Cost" }).click();
+    await page.getByRole("tab", { name: "Cost" }).click();
     await expect(page.getByRole("heading", { name: "Cost by token type" })).toBeVisible();
     const cost = await usageFrames(page);
     expectNoSidewaysScroll(cost);
-    expectFrameLayout(cost, 16);
+    expectFrameLayout(cost, "Cost", false);
+    await expectReading(page, "Cost");
     expect(cost.children.length, "cost frame adds a section").toBeGreaterThan(frames.children.length);
   });
 }
@@ -304,7 +308,7 @@ test("the first usage read shows its loading state and heading spinner while it 
   await expect(page.getByText("Reading your history…")).toHaveCount(0);
   const loaded = await usageFrames(page);
   expectNoSidewaysScroll(loaded);
-  expectFrameLayout(loaded, 16);
+  expectFrameLayout(loaded, "Tokens", true);
 });
 
 for (const width of [640, 390, 320]) {
