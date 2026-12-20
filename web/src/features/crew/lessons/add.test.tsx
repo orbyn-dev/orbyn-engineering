@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useConnection } from "../../../product/state/connection";
 import { takeAdded } from "./saved";
 import { LessonAddPage } from "./LessonAddPage";
 import { lesson, project, stubFetch, writes, type Answer, type Call, type Write } from "./support";
@@ -13,6 +14,7 @@ const notFound = { status: 404, body: { code: "not_found", message: "No such rou
 
 beforeEach(() => {
   window.location.hash = "";
+  useConnection.setState({ crewPreview: true });
   takeAdded("les-new");
   calls = [];
   answers = {
@@ -29,10 +31,10 @@ const field = () => screen.findByRole("textbox", { name: "Lesson text" });
 
 describe("adding a lesson by hand", () => {
   it("draws nothing and reads no lessons route while Crew Preview is off", async () => {
-    answers.preview = { status: 404, body: notFound.body };
+    useConnection.setState({ crewPreview: false });
     const { container } = open();
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(false);
     expect(calls.some(({ url }) => url.includes("/api/crew/lessons"))).toBe(false);
   });
 
@@ -166,7 +168,6 @@ describe("adding a lesson by hand", () => {
 
   it("draws nothing for a repository the route names but the project list does not show", async () => {
     const { container } = render(<LessonAddPage repo="p-nowhere" />);
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
     expect(container).toBeEmptyDOMElement();
     expect(screen.queryByRole("textbox", { name: "Lesson text" })).toBeNull();
   });

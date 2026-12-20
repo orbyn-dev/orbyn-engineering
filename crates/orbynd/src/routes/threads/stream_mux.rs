@@ -1,8 +1,5 @@
 //! One stream per window (`GET /api/stream`), with the topics subscribed by plain POSTs (docs/architecture.md, "One stream per window").
-//!
-//! A browser allows six HTTP/1.1 connections per origin, shared by every window, and each window held one long-lived stream per
-//! topic. Here a window holds one, and each topic is fed by the same source its separate route reads (`routes/stream.rs`,
-//! `routes/explorer.rs`), so a topic sends exactly what the old route sends. The old routes stay. Local class, like them: reads only.
+//! Each shared topic uses the same source as its standalone Local route to avoid exhausting browser connections.
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -15,16 +12,24 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post};
 use futures_util::{Stream, StreamExt, stream};
+use orbyn_core::account::{APPROVAL_POLL, APPROVAL_REQUESTS_POLL};
 use orbyn_core::{Core, CoreError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use super::engines::redacted;
 use super::explorer::{explorer_lease, watch_pairs};
 use super::stream::{engine_update_stream, environment_stream, follower, shell_stream};
+use super::usage::scan_progress_stream;
 use crate::http::mux::{Body, Hub, Out};
-use crate::http::{ApiJson, ApiResult, AppState};
+use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
+
+#[path = "stream_mux/account.rs"]
+mod account;
+#[path = "stream_mux/voice.rs"]
+mod voice;
 
 /// The version `GET /api/info` advertises as `stream`.
 pub const VERSION: u8 = 1;
@@ -52,6 +57,11 @@ enum Topic {
     Shell,
     ShellAuxiliary,
     EngineUpdates,
+    UsageScan,
+    Voice,
+    EngineHost,
+    AccountApproval,
+    AccountApprovals,
     Thread(String),
     CrewChannel(String),
     Explorer(String),
@@ -71,6 +81,11 @@ impl Topic {
             "shell" => Ok(Self::Shell),
             "shell-auxiliary" => Ok(Self::ShellAuxiliary),
             "engine-updates" => Ok(Self::EngineUpdates),
+            "usage-scan" => Ok(Self::UsageScan),
+            "voice" => Ok(Self::Voice),
+            "engine-host" => Ok(Self::EngineHost),
+            "account-approval" => Ok(Self::AccountApproval),
+            "account-approvals" => Ok(Self::AccountApprovals),
             _ => match raw.split_once(':') {
                 Some(("thread", id)) if !id.is_empty() && id.len() <= 128 => {
                     Ok(Self::Thread(id.to_owned()))
@@ -181,6 +196,16 @@ async fn subscribe(
     let hub = state.access.streams.clone();
     let tx = hub.sender(&id, &principal)?;
     let topic = Topic::parse(&body.topic)?;
+    let local = matches!(
+        topic,
+        Topic::AccountApproval | Topic::AccountApprovals | Topic::Voice
+    );
+    if state.remote && local {
+        return Err(ApiFailure::forbidden(
+            "local_only",
+            "Do this from the computer the app runs on.",
+        ));
+    }
     let task = start(
         state.core.clone(),
         hub.clone(),
@@ -264,6 +289,7 @@ async fn start(
         }));
     }
     Ok(match topic {
+        Topic::Voice => voice::start(core, hub, id, tx, key)?,
         Topic::Thread(thread) => {
             core.thread(&thread)?;
             let newest = core.thread_latest_seq(&thread)?;
@@ -368,6 +394,49 @@ async fn start(
             // The stream ended because this client fell behind a step it may have needed: it forgets what it showed.
             put(&hub, &id, &tx, control(&key, "resync", None)).await;
         }),
+        Topic::UsageScan => tokio::spawn(async move {
+            let mut progress = Box::pin(scan_progress_stream(&core));
+            while let Some(next) = progress.next().await {
+                let Some(out) = event(&key, None, &next) else {
+                    continue;
+                };
+                if !put(&hub, &id, &tx, out).await {
+                    return;
+                }
+            }
+        }),
+        Topic::EngineHost => {
+            let core = Arc::clone(&core);
+            tokio::spawn(async move {
+                let fresh = core.engines.host_status_stream();
+                let mut statuses = Box::pin(fresh.map(move |list| {
+                    list.into_iter()
+                        .map(|status| redacted(&core, status))
+                        .collect::<Vec<_>>()
+                }));
+                while let Some(next) = statuses.next().await {
+                    let Some(out) = event(&key, None, &next) else {
+                        continue;
+                    };
+                    if !put(&hub, &id, &tx, out).await {
+                        return;
+                    }
+                }
+            })
+        }
+        Topic::AccountApproval => {
+            let initial = core.account.poll_approval().await?;
+            let frames = Box::pin(core.account.approval_stream(initial, APPROVAL_POLL));
+            tokio::spawn(account::follow(hub, id, tx, key, frames))
+        }
+        Topic::AccountApprovals => {
+            let initial = core.account.approval_requests().await?;
+            let frames = Box::pin(
+                core.account
+                    .approval_requests_stream(initial, APPROVAL_REQUESTS_POLL),
+            );
+            tokio::spawn(account::follow(hub, id, tx, key, frames))
+        }
         Topic::Explorer(pairs) => {
             let (ready, watches) = explorer_lease(&core, &pairs).await?;
             tokio::spawn(async move {

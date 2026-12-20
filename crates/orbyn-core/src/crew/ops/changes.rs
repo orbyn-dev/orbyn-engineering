@@ -115,12 +115,23 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss",
     ),
     ("POST", "/api/crew/projects/{id}/routines"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/routines/{routine_id}/approve",
+    ),
+    ("POST", "/api/crew/projects/{id}/routines/{routine_id}/link"),
     ("DELETE", "/api/crew/projects/{id}/routines/{routine_id}"),
     ("POST", "/api/crew/projects/{id}/maintenance/features"),
     (
         "POST",
         "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher",
     ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/features/{feature_id}/repair",
+    ),
+    ("POST", "/api/crew/projects/{id}/maintenance/watcher"),
+    ("POST", "/api/crew/projects/{id}/maintenance/design-frames"),
     ("POST", "/api/crew/projects/{id}/continuity/policy"),
     (
         "POST",
@@ -135,6 +146,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/continuity/holds/{hold_id}",
     ),
     ("POST", "/api/crew/projects/{id}/counterexamples/scenarios"),
+    ("POST", "/api/crew/projects/{id}/counterexamples/retention"),
     (
         "POST",
         "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
@@ -152,8 +164,16 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/run",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/runs/{run}",
     ),
     (
         "POST",
@@ -168,12 +188,24 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/counterexamples/comparisons",
     ),
     (
         "POST",
         "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/cancel",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
     ),
     ("POST", "/api/crew/projects/{id}/decisions"),
     (
@@ -186,7 +218,8 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ),
     ("DELETE", "/api/crew/projects/{id}/decisions/{decision_id}"),
     ("POST", "/api/crew/projects/{id}/reality"),
-    ("POST", "/api/crew/projects/{id}/reality/{run_id}/evaluate"),
+    ("POST", "/api/crew/projects/{id}/reality/{run_id}/bind"),
+    ("POST", "/api/crew/projects/{id}/reality/{run_id}/import"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/cancel"),
     ("POST", "/api/crew/projects/{id}/workspaces/grants"),
     (
@@ -196,6 +229,10 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     (
         "POST",
         "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover/heartbeat",
     ),
     (
         "DELETE",
@@ -344,6 +381,7 @@ pub const READS: &[(&str, &str)] = &[
         "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
     ),
     ("GET", "/api/crew/projects/{id}/reality"),
+    ("GET", "/api/crew/projects/{id}/reality/{run_id}"),
     ("GET", "/api/crew/projects/{id}/workspaces"),
     ("GET", "/api/crew/projects/{id}/workflows"),
     ("GET", "/api/crew/threads/{id}/bots"),

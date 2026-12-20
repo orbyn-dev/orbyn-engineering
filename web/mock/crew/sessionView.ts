@@ -2,8 +2,10 @@
 // POST /session/deliverables (+ /remove), and the Local job-log read. Fixtures are invented for
 // the app's mock scenarios; nothing here is recorded service data.
 import type { CrewJobLog } from "../../src/generated/CrewJobLog.ts";
+import type { CrewPolicyRead } from "../../src/generated/CrewPolicyRead.ts";
 import type { SessionDeliverable } from "../../src/generated/SessionDeliverable.ts";
 import type { SessionJob } from "../../src/generated/SessionJob.ts";
+import type { SessionWorker } from "../../src/generated/SessionWorker.ts";
 import type { Thread } from "../../src/generated/Thread.ts";
 import type { ThreadSessionView } from "../../src/generated/ThreadSessionView.ts";
 import { genericView } from "./sessionViewGeneric.ts";
@@ -37,11 +39,48 @@ function exactSourceJobs(): SessionJob[] {
 }
 
 function viewOf(thread: Thread, ctx: CrewSessionMockContext): ThreadSessionView {
+  if (ctx.scenario === "crew-continuity") {
+    const continuity = continuityView(thread, ctx);
+    if (continuity) return continuity;
+  }
   const base = isInvoiceThread(thread, ctx.scenario) ? invoiceView(thread, ctx) : genericView(thread, ctx);
   const withG11 = g11ViewOf(ctx.scenario, base, ctx.now);
   const withExplain = ctx.scenario === "crew-explain-delegated-work" ? delegatedWorkExplainView(withG11) : withG11;
   // Synthetic-exact source fixture: t-done carries 10 plan steps + 8 shared tasks + these 12 jobs.
   return ctx.scenario === "crew-exact-source" && thread.id === "t-done" ? { ...withExplain, background_jobs: exactSourceJobs() } : withExplain;
+}
+
+/** Capture fixture: a non-goal Team thread with paused/stopped siblings and a past-window Continuous run. */
+function continuityView(thread: Thread, ctx: CrewSessionMockContext): ThreadSessionView | null {
+  const base = genericView(thread, ctx);
+  const template = base.workers.find((worker) => worker.bot_id === "build") ?? base.workers[0];
+  if (!template) return null;
+  const finite: CrewPolicyRead = {
+    saved_policy: { version: 1, mode: "finite" }, effective_policy: { version: 1, mode: "finite" },
+    fallback: false, turn_budget: 20, chief_wake_ceiling: 20,
+  };
+  const continuous: CrewPolicyRead = {
+    saved_policy: { version: 1, mode: "continuous" }, effective_policy: { version: 1, mode: "continuous" },
+    fallback: false, turn_budget: 20, chief_wake_ceiling: 20,
+  };
+  const worker = (over: Partial<SessionWorker>): SessionWorker => ({
+    ...template, worker_thread_id: "w-build", task_id: "task-build", bot_id: "build", bot_name: "Builder", role: "builder",
+    group: "settled", status_label: "Stopped", last_activity_at: ctx.now, queue_depth: 0, source: "channel",
+    attempt_id: "task-build", plan: [], ...over,
+  });
+  if (thread.id === "t-tools-live") {
+    return { ...base, policy: finite, workers: [
+      worker({ group: "settled", status_label: "Stopped", stop_code: "stopped" }),
+      worker({ worker_thread_id: "w-qa", task_id: "task-qa", bot_id: "qa", bot_name: "QA", role: "tester", group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20, policy: finite }),
+      worker({ worker_thread_id: "w-review", task_id: "task-review", bot_id: "review", bot_name: "Reviewer", role: "reviewer", stop_code: "stopped" }),
+    ] };
+  }
+  if (thread.id === "t-approval") {
+    return { ...base, policy: continuous, workers: [
+      worker({ worker_thread_id: "w-build", task_id: "task-build", group: "running", status_label: "Working", turns_used: 24, policy: continuous }),
+    ] };
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------

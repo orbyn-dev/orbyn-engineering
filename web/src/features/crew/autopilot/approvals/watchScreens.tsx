@@ -5,7 +5,7 @@ import { useVisibleProjects, useWorkspace } from "../../../../product/state/work
 import { useAsync } from "../../../../lib/useAsync";
 import { Frame } from "../../shared/Frame";
 import { crewApi } from "./api";
-import { useCrewPreview } from "./useCrew";
+import { useCrewFlag } from "../../flow/live/useCrewFlag";
 import { Chip } from "./parts";
 import { WatchChanges } from "./WatchPanel";
 import type { WatchFrameId } from "./watchNames";
@@ -62,7 +62,7 @@ function WatchHistoryRead({ project }: { project: string }) {
 }
 
 function WatchHistory() {
-  const on = useCrewPreview();
+  const on = useCrewFlag();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);

@@ -1,8 +1,18 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
-import { PROJECTION_NOTE } from "../../../../crew";
 import { RunStateCard, type WorkerRunRead } from "../RunStateCard";
+import { StoppedRunCard } from "../StoppedRunCard";
+import { DirectStopNotice } from "../DirectStopNotice";
+import { WorkerRunDetail } from "../../session/progress/WorkerRunDetail";
+import { TodoRunStatus } from "../../todos/TodoRunStatus";
+import { DelegatedWorkSection } from "../../completion/delegatedWork";
+import { ActivityRunRows } from "../../../../crew/home/continuity/ActivityRunRows";
+import { buildActivityRunRows } from "../../../../crew/home/continuity/activityRunRowsModel";
+import { RunProofDetail } from "../../../../crew/runpage/proof/RunProofDetail";
+import { runPage, taskDetail } from "../../../../crew/runpage/fixture";
+import { buildWorkerRows } from "../../session/sessionRows";
+import type { SessionWorker } from "../../../../../generated/SessionWorker";
 import { auditA11y } from "../../../../crew/shared/a11yAudit.test-support";
 import { StopTaskDialog, type StopRequest } from "../StopTaskDialog";
 const finite = (over: Partial<CrewPolicyRead> = {}): CrewPolicyRead => ({
@@ -45,14 +55,14 @@ describe("Order 5 S2 run state card", () => {
     expect(card).toHaveTextContent("Add the focus trap to the settings dialog");
     expect(card).toHaveTextContent("12 of 20 audit rows written · recorded");
     expect(card).toHaveTextContent("20 of 20");
-    expect(card).toHaveTextContent("effective window (turns_used + step_count − 1); pauses at step 21");
+    expect(card).toHaveTextContent("pauses at turn 21");
     expect(card).toHaveTextContent("5,800,000 tokens");
     expect(card).toHaveTextContent("worker session · never parent total");
     expect(card).toHaveTextContent("51%");
     expect(card).toHaveTextContent("No silent re-run. The goal stays Active.");
     expect(card).toHaveTextContent("The saved turn limit (20 turns) is preserved.");
-    expect(card).toHaveTextContent("Continue Builder resets this task’s turn window (turns_used) and gives another 20-turn window explicitly. If it hits the budget again, it pauses for you.");
-    expect(card).toHaveTextContent(PROJECTION_NOTE);
+    expect(card).toHaveTextContent("Continue Builder resets this task’s turn counter and gives another 20-turn window explicitly. If it reaches the turn limit again, it pauses for you.");
+    expect(card).not.toHaveTextContent(/design-ahead read projection|SessionWorker|turns_used/i);
     expect(screen.queryByText(/Verified on this device/i)).toBeNull();
     expect(screen.queryByText(/Run proof: Verified/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Continue Builder" }));
@@ -111,13 +121,30 @@ describe("Order 5 S2 run state card", () => {
     expect(screen.queryByRole("button", { name: "Continue Builder" })).toBeNull();
   });
 });
-  it("never claims the goal stays Active when no goal state is known", () => {
+  it("shows worker run state without claiming a goal stays Active when no goal state is known", () => {
     const { rerender } = render(<RunStateCard policy={finite()} workers={[pausedWorker()]} goalState={null} />);
-    expect(screen.queryByRole("status", { name: /Task paused at turn budget/ })).toBeNull();
+    const card = screen.getByRole("status", { name: "Task paused at turn budget" });
+    expect(card).toHaveAttribute("data-run-state", "turn-limit-paused");
     expect(screen.queryByText(/goal stays Active/i)).toBeNull();
+    expect(card).toHaveTextContent("No silent re-run.");
+    rerender(<RunStateCard policy={finite()} workers={[pausedWorker()]} goalState="none" />);
+    expect(screen.getByRole("status", { name: "Task paused at turn budget" })).not.toHaveTextContent(/goal stays Active/i);
     rerender(<RunStateCard policy={finite({ saved_policy: { mode: "finite", version: 2 }, fallback: true })} workers={[pausedWorker()]} goalState={null} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Running as Finite fallback");
+    expect(screen.getByRole("status", { name: "Task paused at turn budget while running as Finite fallback" })).not.toHaveTextContent(/goal stays Active/i);
     expect(screen.queryByText(/goal stays Active/i)).toBeNull();
+  });
+
+  it("renders the paused-at-budget and running Continuous cards on non-goal Team threads", () => {
+    const continuousPolicy = finite({ saved_policy: { mode: "continuous", version: 2 }, effective_policy: { mode: "continuous", version: 2 } });
+    const view = render(<RunStateCard policy={finite()} workers={[pausedWorker()]} goalState="none" onContinue={() => {}} />);
+    const card = screen.getByRole("status", { name: "Task paused at turn budget" });
+    expect(card).toHaveTextContent("Builder reached the 20-turn budget for this task.");
+    expect(card).not.toHaveTextContent(/goal stays Active/i);
+    expect(screen.getByRole("button", { name: "Continue Builder" })).toBeVisible();
+    const running: WorkerRunRead = { bot_id: "build", bot_name: "Builder", group: "running", status_label: "Working", turns_used: 24, policy: continuousPolicy };
+    view.rerender(<RunStateCard policy={continuousPolicy} workers={[running]} goalState="none" live />);
+    expect(screen.getByRole("status", { name: "Continuous run running" })).toBeVisible();
   });
   it("does not promote a pending plan item to Current step", () => {
     render(<RunStateCard policy={finite()} workers={[pausedWorker({ plan: [{ text: "Pending only", status: "pending" }] })]} goalState="active" />);
@@ -219,6 +246,7 @@ describe("Order 5 S2 stop confirmation", () => {
     const dialog = screen.getByRole("dialog", { name: "Stop this task?" });
     expect(dialog).toHaveTextContent("Stop ends the active run; recorded changes, checks and receipts are kept. Queued messages, if any, stay editable.");
     expect(dialog).toHaveTextContent("Keep working is the focused/default action. Stop is always available; Escape or Cancel returns without stopping, and nothing is cancelled before you confirm.");
+    expect(dialog).not.toHaveTextContent(/design-ahead|SessionWorker|CrewGoal|read projection/i);
     expect(screen.getByRole("button", { name: "Keep working" })).toHaveFocus();
     expect(screen.getByRole("button", { name: "Stop task" })).toBeVisible();
     expect(run).not.toHaveBeenCalled();
@@ -258,5 +286,57 @@ describe("Order 5 S2 stop confirmation", () => {
   it("renders nothing without a pending request", () => {
     const { container } = render(<StopTaskDialog request={null} onClose={() => {}} />);
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("rendered UI jargon regression (#3794)", () => {
+  it("never renders forbidden internal jargon strings across continuity, completion, activity, and proof surfaces", () => {
+    const forbidden = [
+      "design-ahead read projection",
+      "SessionWorker",
+      "task_turns_used",
+      "not joined in this slice",
+      "disjoint; zero counts",
+      "live copy",
+      "closed cause",
+      "bare Stopped",
+    ];
+    const sw: SessionWorker = {
+      bot_id: "build",
+      bot_name: "Builder",
+      role: "builder",
+      group: "waiting",
+      status_label: "Paused",
+      queue_depth: 0,
+      source: "channel",
+      worker_thread_id: "w-build",
+      turns_used: 20,
+      stop_code: "turn_budget",
+      policy: finite(),
+    };
+    const row = buildWorkerRows([sw], [], Date.parse("2026-12-14T10:50:00Z"))[0]!;
+    const activityRows = buildActivityRunRows("p-app", [{
+      threadId: "t-1",
+      policy: finite(),
+      goal: { state: "paused", summary: "Paused for review." } as never,
+      workers: [sw],
+    }]);
+    const view = render(
+      <div>
+        <RunStateCard policy={finite()} workers={[pausedWorker()]} goalState="active" onContinue={() => {}} onStop={() => {}} />
+        <StopTaskDialog request={{ name: "Builder", run: async () => undefined }} onClose={() => {}} />
+        <StoppedRunCard policy={finite()} stopCode="stopped" />
+        <DirectStopNotice threadId="t1" botId="build" statusLabel="Stopped" stopCode="stopped" policy={finite()} />
+        <WorkerRunDetail row={row} sessionPolicy={finite()} goalActive onContinue={() => {}} />
+        <TodoRunStatus expanded name="Builder" worker={sw} policy={finite()} goalActive onContinue={() => {}} onStop={() => {}} />
+        <DelegatedWorkSection view={{ delegated_work: { state: "work_remaining", running_workers: 1 } }} />
+        <ActivityRunRows rows={activityRows} projectId="p-app" />
+        <RunProofDetail detail={taskDetail()} run={runPage()} taskId="task-redirect" currentHead={taskDetail().row.id} briefDigest="2a9c1b2c" />
+      </div>,
+    );
+    const text = view.container.textContent ?? "";
+    for (const phrase of forbidden) {
+      expect(text).not.toContain(phrase);
+    }
   });
 });

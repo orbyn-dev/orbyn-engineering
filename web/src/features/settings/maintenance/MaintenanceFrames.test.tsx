@@ -2,11 +2,19 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
+import { useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
+import { SettingsPage } from "../SettingsPage";
 import { MaintenanceSection } from "./Maintenance";
 import { TelemetryGroup } from "./Telemetry";
+
+function RoutedSettings() {
+  const route = useRoute();
+  const section = route.name === "settings" ? route.section ?? "general" : "general";
+  return <SettingsPage section={section} onClose={() => undefined} />;
+}
 
 /** Settings > Maintenance as the Engineer designs draw it (frames s-x-maint-otel, s-x-maint-diag-copied). */
 let mock: MockApi;
@@ -37,8 +45,8 @@ it("s-x-maint-otel: OpenTelemetry export names its three endpoints with Test, te
   const user = userEvent.setup();
   render(<SettingsScopeProvider section="maintenance"><TelemetryGroup /></SettingsScopeProvider>);
   expect(await screen.findByRole("form", { name: "OpenTelemetry export" })).toBeVisible();
-  expect(screen.getByText(/^Send traces, metrics, and logs to an OTLP HTTP receiver\./)).toBeVisible();
-  expect(screen.getByText(/Restart to apply; env vars override\.$/)).toBeVisible();
+  expect(screen.getByText(/^OTLP endpoints affect all projects in this environment\./)).toBeVisible();
+  expect(screen.getByText(/Restart the server to apply changes\. Environment variables take precedence\.$/)).toBeVisible();
   for (const [name, signal] of [["Traces", "traces"], ["Metrics", "metrics"], ["Logs", "logs"]] as const) {
     expect(screen.getByRole("textbox", { name: `${name} endpoint` })).toHaveAttribute("placeholder", `http://localhost:4318/v1/${signal}`);
   }
@@ -90,4 +98,36 @@ it("s-maintenance: Maintenance keeps App updates, Storage & cleanup, and Danger 
   expect(semToggle).toHaveAttribute("aria-expanded", "false");
   document.getElementById("maintenance-sem-status")?.dispatchEvent(new Event("reveal-setting", { bubbles: true }));
   await waitFor(() => expect(semToggle).toHaveAttribute("aria-expanded", "true"));
+});
+
+it("keeps Retention, CrewDiskGuard, and TelemetryForm visible and enabled when navigating from a selected project", async () => {
+  const user = userEvent.setup();
+  window.location.hash = "#/settings/maintenance?project=mock%3Ap-app&checkout=p-app";
+  render(<SettingsScopeProvider section="maintenance"><MaintenanceSection /></SettingsScopeProvider>);
+  expect(await screen.findByRole("heading", { name: "Retention" })).toBeVisible();
+  expect(screen.getByRole("spinbutton", { name: "Delete old browser artifacts in days" })).toBeEnabled();
+  expect(screen.getByRole("spinbutton", { name: "Delete old rotated logs in days" })).toBeEnabled();
+  expect(await screen.findByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeEnabled();
+
+  await user.click(screen.getByRole("button", { name: "OpenTelemetry export" }));
+  expect(await screen.findByRole("form", { name: "OpenTelemetry export" })).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Traces endpoint" })).toBeEnabled();
+  expect(screen.getByText(/OTLP endpoints affect all projects in this environment\./)).toBeVisible();
+  expect(screen.queryByText(/Choose one environment to configure its telemetry exports/)).toBeNull();
+});
+
+it("ignores the project selection after navigating from Projects to Maintenance", async () => {
+  const user = userEvent.setup();
+  mock.reset("default");
+  window.location.hash = "#/settings/projects?project=mock%3Ap-app&checkout=p-app";
+  render(<RoutedSettings />);
+  expect(await screen.findByRole("button", { name: "Project scope: orbyn-engineering-app" })).toBeEnabled();
+  await user.click(within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("link", { name: "Maintenance" }));
+  expect(await screen.findByRole("heading", { name: "Retention" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^Project scope:/ })).toBeNull();
+  expect(screen.getByRole("spinbutton", { name: "Delete old browser artifacts in days" })).toBeEnabled();
+  expect(await screen.findByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "OpenTelemetry export" }));
+  expect(await screen.findByRole("form", { name: "OpenTelemetry export" })).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Traces endpoint" })).toBeEnabled();
 });

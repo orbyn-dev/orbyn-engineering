@@ -54,12 +54,23 @@ setup() {
   (
     cd "$tmp/work" || exit 1
     git config user.email t@example.com; git config user.name t
-    mkdir -p .githooks scripts crates/x web/src/generated engine-host/src docs
+    mkdir -p .githooks scripts scripts/counterexamples crates/x web/src/generated engine-host/src docs
     cp "$here/.githooks/pre-push" .githooks/pre-push
     for s in test_check_rust_arch check_rust_arch test_check_ci_required_names check_ci_required_names \
              test_ci_timing test_main_red; do
       printf 'import os, sys\nsys.exit(int(os.environ.get("STUB_PY_FAIL") == "%s"))\n' "$s" > "scripts/$s.py"
     done
+    cat > scripts/counterexamples/test_gate.py <<'EOF'
+import os, unittest
+class GateTest(unittest.TestCase):
+    def test_gate(self):
+        with open(os.environ["STUB_LOG"], "a") as log:
+            log.write("unittest counterexamples\n")
+        if os.environ.get("STUB_COUNTEREXAMPLES_FAIL") == "1":
+            self.fail("counterexamples gate failed")
+if __name__ == "__main__":
+    unittest.main()
+EOF
     echo base > crates/x/lib.rs; echo base > web/src/a.ts; echo base > web/src/generated/Device.ts; echo base > engine-host/src/a.mjs; echo base > engine-host/entitlements.plist; echo base > docs/a.md
     git add -A; git commit -q -m base
     git remote add origin "$tmp/origin.git"
@@ -68,7 +79,7 @@ setup() {
     git checkout -q -b feat
   )
   : > "$STUB_LOG"
-  unset STUB_FMT_FAIL STUB_NPM_FAIL STUB_NODE_FAIL STUB_PY_FAIL STUB_CONTRACTS_FAIL STUB_STALE
+  unset STUB_FMT_FAIL STUB_NPM_FAIL STUB_NODE_FAIL STUB_PY_FAIL STUB_CONTRACTS_FAIL STUB_STALE STUB_COUNTEREXAMPLES_FAIL
 }
 
 # Commits a change to one file on the feature branch and runs the hook as git push would.
@@ -97,6 +108,7 @@ assert "runs only the contracts test, no other test, build or clippy" test "$(gr
 assert "required-names check ran" has "check_ci_required_names" "$tmp/out"
 assert "ci timing tests ran" has "python3 scripts/test_ci_timing.py" "$tmp/out"
 assert "main red tests ran" has "python3 scripts/test_main_red.py" "$tmp/out"
+assert "counterexamples gate unit tests ran" has "unittest counterexamples" "$STUB_LOG"
 assert "scripts node:test files ran" has "node --test scripts/host-plan.test.mjs scripts/node-host-check.test.mjs scripts/smoke-app-install.test.mjs" "$STUB_LOG"
 
 setup
@@ -118,6 +130,11 @@ setup
 STUB_PY_FAIL=test_main_red run_hook scripts/x.py; code=$?
 assert "main red test failure blocks" test "$code" -ne 0
 assert "main red test failure is named" has "FAILED: python3 scripts/test_main_red.py" "$tmp/out"
+
+setup
+STUB_COUNTEREXAMPLES_FAIL=1 run_hook crates/x/lib.rs; code=$?
+assert "counterexamples gate failure blocks" test "$code" -ne 0
+assert "counterexamples gate failure is named" has "FAILED: python3 -m unittest discover -s scripts/counterexamples -p" "$tmp/out"
 
 setup
 STUB_NODE_FAIL=1 run_hook scripts/x.py; code=$?

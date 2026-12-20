@@ -61,6 +61,11 @@ pub struct CounterexampleSample {
     pub actions: Vec<String>,
     pub loading: bool,
     pub completed: bool,
+    /// True when the observer took this frame at a DOM-mutation boundary rather than an
+    /// animation-frame boundary; persisted with the sample as evidence provenance.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub mutation_boundary: bool,
 }
 }
 

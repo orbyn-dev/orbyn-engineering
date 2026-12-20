@@ -2,4 +2,4 @@
 import type { RoleWorkspaceStatus } from "./RoleWorkspaceStatus";
 import type { WorkspaceRole } from "./WorkspaceRole";
 
-export type CrewRoleWorkspace = { id: string, projectId: string, runId: string, role: WorkspaceRole, worktreePath?: string, browserProfileId?: string, isolatedDbPath?: string, ephemeralPort?: number, memoryBudgetMb: number, status: RoleWorkspaceStatus, createdAt: string, tornDownAt?: string, };
+export type CrewRoleWorkspace = { id: string, projectId: string, runId: string, role: WorkspaceRole, worktreePath?: string, browserProfileId?: string, status: RoleWorkspaceStatus, createdAt: string, tornDownAt?: string, };

@@ -35,11 +35,11 @@ import { libraryReady, startService, type Service } from "./service";
  *   `state: "stopped"`, and `CrewTaskDetailDrawer` (`#/crew/activity?task=...`) plus the Run/Artifacts APIs (including the `log` artifact hash) reflect it.
  *
  * The unconfigured case (no `licences.allowed` -> `skipped` / `needs_person`) is covered in `crew-needs-you-mac.spec.ts`.
- * Crew workers run on macOS only, so this spec skips elsewhere.
+ * Crew workers need macOS sandbox-exec or Linux Landlock/bwrap, so this spec skips on unsupported platforms.
  */
 
 test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "A crew worker runs on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const WINDOW = { width: 1500, height: 1000 };
 const PAGE_READY = 30_000;
@@ -255,7 +255,7 @@ async function verifyTaskScreens(
   task: string,
   opts: {
     outcome: string;
-    statusLabel: "Done" | "Failed";
+    statusLabel: "Done" | "Stopped";
     progressStep: string;
     progressText: string;
     gateNotice: string | null;
@@ -271,7 +271,7 @@ async function verifyTaskScreens(
     await expect(drawer).toBeVisible({ timeout: PAGE_READY });
   }
   await expect(drawer).toContainText(opts.outcome, { timeout: PAGE_READY });
-  await expect(drawer).toContainText(opts.statusLabel, { timeout: PAGE_READY });
+  await expect(drawer.locator("header").getByText(opts.statusLabel, { exact: true })).toBeVisible({ timeout: PAGE_READY });
   await expect(drawer.locator("code")).toHaveText(task);
   const progress = drawer.getByRole("region", { name: "Progress" });
   await expect(progress).toBeVisible();
@@ -486,7 +486,7 @@ test("licence_scan fails when a disallowed or unknown licence appears and report
 
   await verifyTaskScreens(page, task, {
     outcome,
-    statusLabel: "Failed",
+    statusLabel: "Stopped",
     progressStep: "Build",
     progressText: "Failed",
     gateNotice: "1 of 1 checks did not pass.",

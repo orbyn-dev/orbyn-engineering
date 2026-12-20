@@ -45,28 +45,18 @@ impl Core {
     }
 
     pub fn crew_flow_run(&self, id: &str) -> Result<wire::FlowRunPage> {
-        if !self.kernel_read_selected(super::kernel::FLOW_RUN_QUERY_KEY) {
-            return self.crew_flow_run_original(id);
-        }
-        self.crew_preview_only()?;
-        let r = super::kernel::FlowRunReader::for_device(&self.store);
-        static FB: std::sync::Once = std::sync::Once::new();
-        self.invoke_or_original::<super::kernel::FlowRunReadQuery>(r, id.to_owned(), &FB, || {
-            self.crew_flow_run_original(id)
-        })
+        self.crew_flow_run_original(id)
     }
 
     pub(crate) fn crew_flow_run_original(&self, id: &str) -> Result<wire::FlowRunPage> {
         self.crew_preview_only()?;
-        Self::flow_run_from_store(&self.store, id, None)
+        Self::flow_run_from_store(&self.store, id)
     }
 
     pub(super) fn flow_run_from_store(
         store: &crate::store::Store,
         id: &str,
-        cancel: Option<crate::plugins::kernel::CallCancel<'_>>,
     ) -> Result<wire::FlowRunPage> {
-        super::kernel::check_cancel(cancel)?;
         valid_id(id)?;
         let Some(task) = store.crew_task(id)? else {
             return Err(CoreError::NotFound("task".into()));
@@ -91,7 +81,6 @@ impl Core {
 
         // The checks, commit and not-verified lines are one round: the latest checks gate of the build now under way (the
         // latest fix when it has one, else the task), and the result that round wrote. Never every evidence row of the task.
-        super::kernel::check_cancel(cancel)?;
         let (round_task, round_state, round_evidence, round_gate) =
             Self::run_page_round(store, &facts)?;
         let results = store.crew_results(&round_task)?;
@@ -197,7 +186,6 @@ impl Core {
             .map(|branch| branch.as_str().to_owned());
 
         // Only the forge intent says Orbyn opened a pull request for this task: no match by branch name or title.
-        super::kernel::check_cancel(cancel)?;
         let mut pull = store.crew_forge_merge(&facts.task.id)?.map(|forge| {
             let url = shown_url(&forge, &scrub);
             pull_of(&forge, url, branch.as_deref(), commit.as_deref())

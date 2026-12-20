@@ -7,6 +7,7 @@ import type { EngineStatus, Project } from "../../api/types";
 import { installMockFetch } from "../../test-support";
 import { wireWrites } from "../../wire.test-support";
 import { holdEach } from "../../wire.held.test-support";
+import { useModelStore } from "../../product/state/modelStore";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { api, ApiFailure } from "../../api/client";
@@ -25,7 +26,7 @@ beforeEach(() => {
   mock = installMockFetch();
   const model = (id: string, label: string) => ({ id, label, description: null, is_default: false, custom: false, options: [] });
   mock.setEngineModels("codex", { favorites: [], engine: "codex", source: "engine", checked_at: "fixture", error: null, fallback: false, options: [], agents: [], output_styles: [],
-    models: [model("remembered", "Remembered"), model("explicit", "Explicit"), model("late-default", "Late default"), model("project-model", "Project model")] });
+    models: [model("remembered", "Remembered"), model("explicit", "Explicit"), model("default", "Provider default"), model("late-default", "Late default"), model("project-model", "Project model")] });
   useWorkspace.setState({
     projects: { data: [{ id: "p-app", name: "Fixture", trusted: true, is_git: true, path: "/fixture/a" } as Project], loading: false, error: null },
     engines: { data: [{ id: "codex", name: "Codex", auth: "logged_in", installed: true, capabilities: { managed: true } } as EngineStatus], loading: false, error: null },
@@ -46,21 +47,23 @@ it("sends the project default from the real draft handler instead of the remembe
   expect(runs()[0]?.body).toEqual({ prompt: "Fixture prompt" });
 });
 
-it("keeps an explicit draft model when defaults arrive later, then sends that explicit model", async () => {
-  saveDefaults("late-default");
-  const held = holdEach("GET", "/api/preferences?project_id=p-app");
-  render(<DraftView projectId="p-app" />);
-  const user = userEvent.setup();
-  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-  await user.click(screen.getByRole("button", { name: "Remembered" }));
-  await user.click(within(await screen.findByRole("dialog", { name: "Choose a model" })).getByRole("option", { name: /Explicit/ }));
-  await act(async () => held[0]!.release());
-  await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
-  expect(screen.getByRole("button", { name: "Explicit" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Send" }));
-  await waitFor(() => expect(created()).toHaveLength(1));
-  expect(created()[0]?.body).toMatchObject({ model: "explicit" });
-});
+it.each([["explicit", "Explicit"], ["default", "Provider default"]])(
+  "keeps the explicit %s model when project defaults arrive later", async (id, label) => {
+    saveDefaults("late-default");
+    const held = holdEach("GET", "/api/preferences?project_id=p-app");
+    render(<DraftView projectId="p-app" />);
+    const user = userEvent.setup();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Remembered" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Choose a model" })).getByRole("option", { name: label }));
+    await act(async () => held[0]!.release());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    expect(screen.getByRole("button", { name: label })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(created()).toHaveLength(1));
+    expect(created()[0]?.body).toMatchObject({ model: id });
+  },
+);
 
 it("keeps a missing configured provider blocked until the person explicitly chooses a replacement", async () => {
   saveDefaults("missing-model", "removed-provider");
@@ -169,4 +172,27 @@ it("recovers a first send after a full reload without replaying or pretending lo
   } finally {
     act(() => useDraftStore.setState(useDraftStore.getInitialState(), true));
   }
+});
+
+it.each(["", "default"])("forwards a deliberate provider effort reset (%j) without a Chief", async (resetId) => {
+  const models = [{
+    id: "project-model", label: "Project model", description: null, is_default: true, custom: false,
+    options: [{ id: "effort", label: "Effort", values: [
+      { id: resetId, label: "Provider default", default: true },
+      { id: "high", label: "High", default: false },
+    ] }],
+  }];
+  const catalog = { engine: "codex", source: "engine" as const, checked_at: "fixture", error: null, fallback: false, models, favorites: [], options: [], agents: [], output_styles: [] };
+  mock.setEngineModels("codex", catalog);
+  useModelStore.setState({ byEngine: { codex: catalog }, loading: {}, errors: {} });
+  mock.handle("PUT", "/api/projects/p-app/preferences", { values: {
+    default_engine: "codex", default_model: "project-model", default_effort: "high", disabled_engines: [],
+  } });
+  const user = userEvent.setup();
+  render(<DraftView projectId="p-app" />);
+  await user.click(await screen.findByRole("button", { name: "Effort: High" }));
+  await user.click(screen.getByRole("menuitemradio", { name: /Provider default/ }));
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(created()).toHaveLength(1));
+  expect(created()[0]?.body).toMatchObject({ model: "project-model", effort: resetId });
 });

@@ -202,3 +202,152 @@ async fn a_second_scan_starts_every_engine_from_zero() {
     release_tx.send(()).unwrap();
     second.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn the_progress_stream_announces_a_scan_start_and_end_once() {
+    use futures_util::StreamExt;
+
+    let dir = crate::testing::TempDir::new();
+    let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = Mutex::new(release_rx);
+    let center = Arc::new(
+        UsageCenter::new(dir.path())
+            .unwrap()
+            .with_scan_hold(Arc::new(move || {
+                held_tx.send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            })),
+    );
+    let mut stream = Box::pin(center.scan_progress_stream());
+    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!first.running);
+
+    let settings = crate::store::default_settings();
+    let report = {
+        let center = center.clone();
+        tokio::spawn(async move { center.report(None, &settings, None).await })
+    };
+    tokio::task::spawn_blocking(move || held_rx.recv().unwrap())
+        .await
+        .unwrap();
+    let started = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(started.running);
+    assert_eq!(started.engines.len(), 6);
+
+    release_tx.send(()).unwrap();
+    report.await.unwrap().unwrap();
+    let finished = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let next = stream
+                .next()
+                .await
+                .expect("progress stream ends only when dropped");
+            if !next.running {
+                return next;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!finished.running);
+    // The settled answer is not repeated while nothing changes.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), stream.next())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn the_progress_stream_sends_mid_scan_counts_and_skips_equal_snapshots() {
+    use futures_util::StreamExt;
+
+    let dir = crate::testing::TempDir::new();
+    let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = Mutex::new(release_rx);
+    let center = Arc::new(
+        UsageCenter::new(dir.path())
+            .unwrap()
+            .with_scan_hold(Arc::new(move || {
+                held_tx.send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            })),
+    );
+    let mut stream = Box::pin(center.scan_progress_stream());
+    let initial = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!initial.running);
+
+    let settings = crate::store::default_settings();
+    let report = {
+        let center = center.clone();
+        tokio::spawn(async move { center.report(None, &settings, None).await })
+    };
+    tokio::task::spawn_blocking(move || held_rx.recv().unwrap())
+        .await
+        .unwrap();
+    let started = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(started.running);
+
+    // Counts move while the scan is parked; each changed result is sent once.
+    center.progress[0].set_total(3);
+    let listed = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(listed.running);
+    assert_eq!(
+        (listed.engines[0].files_done, listed.engines[0].files_total),
+        (0, 3)
+    );
+    center.progress[0].file_done();
+    let counted = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            counted.engines[0].files_done,
+            counted.engines[0].files_total
+        ),
+        (1, 3)
+    );
+    // A wake with an unchanged answer sends nothing.
+    center
+        .progress_changes
+        .send_modify(|version| *version = version.wrapping_add(1));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), stream.next())
+            .await
+            .is_err()
+    );
+
+    release_tx.send(()).unwrap();
+    report.await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let next = stream
+                .next()
+                .await
+                .expect("progress stream ends only when dropped");
+            if !next.running {
+                return;
+            }
+        }
+    })
+    .await
+    .unwrap();
+}

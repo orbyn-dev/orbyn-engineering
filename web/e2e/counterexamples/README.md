@@ -55,8 +55,17 @@ With no runner configured, the core reports the runner unavailable and never rec
   transient, so selecting `#42` briefly shows its heading over `#41`'s body and enabled actions,
   then settles correctly. Reply holds and cache are ignored. It is test scaffolding, not a
   production app; the clean real page above is the positive control.
-- `issues.switch-identity.v1` — reserved, not yet observed by this runner; the capability list does
-  not advertise it, so an Issues scenario is refused instead of passing.
+- `issues.switch-identity.v1` — observed against the real Issues page. Two to four synthetic items
+  become open issues on the stand-in GitHub tracker; the schedule selects rows, detail holds delay
+  each item's read, and the observer reads the selected issue row, detail heading, body marker,
+  enabled actions and loading state with the same frame contract. `issues-fixtures.spec.ts` holds
+  the negative controls (broken/labeled/empty hand-authored Issues page);
+  `counterexamples-issues.spec.ts` is the positive control.
+- `inbox.draft-preservation.v1` and `chief.model-inheritance.v1` — code-owned hand-authored P6 pages
+  served without a service (two fixed synthetic items mapped by index, like the calibration
+  fixture). They demonstrate the strict `preservation` and `inheritance` rules with
+  `p6-fixtures.spec.ts` negative controls and `counterexamples-p6.spec.ts` positive runs, bounded
+  to two schedules and 30 seconds.
 
 ## End-to-end proof
 

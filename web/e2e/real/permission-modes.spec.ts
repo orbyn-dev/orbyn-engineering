@@ -115,7 +115,8 @@ async function openThreadPage(page: Page, threadId: string): Promise<void> {
 }
 
 async function readOfferedPermissionLabels(page: Page): Promise<string[]> {
-  const trigger = page.getByRole("button", { name: /^Permissions: / });
+  await page.getByRole("button", { name: "Composer actions" }).click();
+  const trigger = page.getByRole("menuitem", { name: /^Permissions: / });
   await expect(trigger).toBeVisible();
   await trigger.click();
   const group = page.getByRole("group", { name: "Permissions" });
@@ -205,9 +206,10 @@ test("saved unsupported mode displays Supervised and switching draft engine from
   expect(patched.lifecycle?.permission_mode).toBe("auto");
 
   await openThreadPage(page, savedAutoThread.id);
-  const trigger = page.getByRole("button", { name: "Permissions: Supervised", exact: true });
+  await page.getByRole("button", { name: "Composer actions" }).click();
+  const trigger = page.getByRole("menuitem", { name: "Permissions: Supervised", exact: true });
   await expect(trigger).toBeVisible();
-  await expect(trigger).toHaveText("Supervised");
+  await expect(trigger).toContainText("Supervised");
   // Displaying Supervised does not overwrite the thread's stored mode.
   const reloaded = await service.api<ThreadRow>("GET", `/api/threads/${savedAutoThread.id}`);
   expect(reloaded.lifecycle?.permission_mode).toBe("auto");
@@ -310,7 +312,7 @@ test("notice-acknowledged omp thread saved as supervised refuses run start and s
   const card = page.getByRole("group", { name: "Oh My Pi can’t start in Supervised mode" });
   await expect(card).toBeVisible();
   await expect(card).toContainText("Orbyn cannot ask before Oh My Pi acts. It can’t run where approvals are required.");
-  await expect(card).toContainText("Running without approvals applies to this thread only. Orbyn does not remember it.");
+  await expect(card).toContainText("Applies to this thread only.");
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await expect(box).toHaveValue("hello omp once");
 

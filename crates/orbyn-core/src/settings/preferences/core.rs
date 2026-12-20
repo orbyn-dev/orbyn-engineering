@@ -266,6 +266,16 @@ impl Core {
         id: &str,
         refresh: bool,
     ) -> Result<orbyn_contracts::EngineModels> {
+        self.all_models(id, refresh, false).await
+    }
+
+    /// The same list with the person's hidden models kept when asked, for Settings to name them.
+    pub async fn all_models(
+        &self,
+        id: &str,
+        refresh: bool,
+        include_hidden: bool,
+    ) -> Result<orbyn_contracts::EngineModels> {
         let mut models = self.engines.models(id, refresh).await?;
         let list = |key: &str| -> Result<Vec<Value>> {
             Ok(self
@@ -295,10 +305,12 @@ impl Core {
             }
         }
         let named = |model: &str| json!(format!("{id}:{model}"));
-        let hidden = list("hidden_models")?;
-        models
-            .models
-            .retain(|model| !hidden.contains(&named(&model.id)));
+        if !include_hidden {
+            let hidden = list("hidden_models")?;
+            models
+                .models
+                .retain(|model| !hidden.contains(&named(&model.id)));
+        }
         let order = list("model_order")?;
         models.models.sort_by_key(|model| {
             order

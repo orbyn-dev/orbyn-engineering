@@ -142,6 +142,64 @@ export function useCustomModels(engine: EngineStatus) {
   };
 }
 
+/** Models the picker hides and the order it lists them in, as the service preferences every catalog read applies. */
+export function useModelListPreferences() {
+  const preferences = useAsync("model-list-preferences", (signal) =>
+    queryPreferences({ scope: {}, keys: ["hidden_models", "model_order"] }, signal),
+  { keep: true });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const rows = preferences.data?.rows ?? [];
+  const row = (key: string) => rows.find((entry) => entry.key === key);
+  const strings = (key: string) => {
+    const value = row(key)?.value;
+    return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+  };
+  const hidden = strings("hidden_models");
+  const order = strings("model_order");
+  const unavailable = preferences.status !== "ready" || preferences.refreshing || !preferences.data
+    || !row("hidden_models") || !row("model_order");
+  const save = async (key: "hidden_models" | "model_order", next: string[]): Promise<boolean> => {
+    const current = row(key);
+    if (unavailable || pending.current || !preferences.data || !current) return false;
+    pending.current = true;
+    setBusy(true);
+    setError(null);
+    const previous = preferences.data;
+    preferences.setData({
+      ...previous,
+      rows: previous.rows.map((entry) => (entry.key === key ? { ...entry, value: next } : entry)),
+    });
+    try {
+      const changed = await updatePreferences({
+        scope: {}, membership_version: previous.catalog.version,
+        if_match: { [key]: current.revision }, edits: { [key]: { op: "set", value: next } },
+      });
+      useUi.getState().bumpPreferencesRevision();
+      const changedRows = new Map(changed.rows.map((entry) => [entry.key, entry]));
+      preferences.setData({ ...previous, ...changed, rows: previous.rows.map((entry) => changedRows.get(entry.key) ?? entry) });
+      return true;
+    } catch (failure) {
+      preferences.setData(previous);
+      const reason = toFailure(failure);
+      setError(reason.message);
+      if (reason.status === 409) preferences.reload();
+      return false;
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+  return {
+    hidden, order, error: error ?? preferences.error?.message ?? null,
+    disabled: unavailable || busy,
+    retry: preferences.status === "error" ? preferences.reload : null,
+    setHidden: (next: string[]) => save("hidden_models", next),
+    setOrder: (next: string[]) => save("model_order", next),
+  };
+}
+
 /** Codex is the only driver with a feedback route; an instance runs the same one. */
 export function hasFeedback(engine: EngineStatus) {
   return engine.id === "codex" || engine.instance_of === "codex";
@@ -207,4 +265,3 @@ export function FeedbackAction({ engine }: { engine: EngineStatus }) {
     </>
   );
 }
-

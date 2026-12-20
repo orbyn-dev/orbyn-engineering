@@ -10,14 +10,14 @@ import { useCommand } from "../../product/shell/shortcuts";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { markReachable, markUnreachable, useConnectionKind } from "../../product/state/connection";
 import { routeHref } from "../../product/state/route";
-import { useThreadLogs, useThreadStream } from "../../product/state/threadLogs";
+import { useThreadLogs } from "../../product/state/threadLogs";
 import { SESSION_TAB, useUi } from "../../product/state/ui";
 import { engineById, useWorkspace } from "../../product/state/workspace";
 import { StarterPrompts } from "../../product/ui/StarterPrompts";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
-import { CrewSummaryCard, useBotSessionFocus } from "../crew";
+import { CrewSummaryCard, useBotSessionFocus, useCrewFlag } from "../crew";
 import { FamilyPanel } from "../family";
 import { DetailsPanel } from "./details/DetailsPanel";
 import { SideThreadActions } from "./view/SideChatPanel";
@@ -108,7 +108,6 @@ export function ThreadView({ id }: { id: string }) {
     (state) => (state.logs[id]?.items.length ?? 0) > 0 || (state.prompts[id]?.length ?? 0) > 0,
   );
   const motion = usePanelMotion();
-  useThreadStream(id, thread ? (thread.active_run?.id ?? null) : undefined);
   // The thread's own stream is the app's live signal for the service: it only fails to connect when
   // the service, or the network under it, does not answer.
   useEffect(() => {
@@ -237,6 +236,7 @@ export function ThreadView({ id }: { id: string }) {
     useUi.getState().setPanelNarrow(phone);
   }, [phone]);
   const focused = useFocusView((state) => state.threadId === id);
+  const crewPreview = useCrewFlag();
   const panelOpen = panelPref && !focused;
   const wasFocused = useRef(false);
   useLayoutEffect(() => {
@@ -249,17 +249,10 @@ export function ThreadView({ id }: { id: string }) {
     wasFocused.current = focused;
   }, [focused, panelPref, maximized]);
   const effectivePanelOpen = panelOpen && !ideIntegrated;
-  const panelTriggerRef = useRef<"session" | "panel">(panelTab === SESSION_TAB ? "session" : "panel");
-  const panelReturnTarget = () => {
-    if (panelTriggerRef.current === "session") {
-      const sessionTrigger = document.querySelector<HTMLElement>("[data-crew-session-trigger]");
-      if (sessionTrigger) return sessionTrigger;
-    }
-    return document.querySelector<HTMLElement>("[data-panel-toggle]");
-  };
-  // Close the overlay or thread-scoped session panel on Escape, returning focus to whichever trigger opened it.
+  const panelReturnTarget = () => document.querySelector<HTMLElement>("[data-panel-toggle]");
+  // Close the open panel on Escape (docked, overlay, sheet or maximized), returning focus to its trigger.
   useEscapeClose(
-    effectivePanelOpen && !maximized && (panelTab === SESSION_TAB || overlays),
+    effectivePanelOpen,
     () => setPanelOpen(false),
     panelReturnTarget,
   );
@@ -341,27 +334,17 @@ export function ThreadView({ id }: { id: string }) {
           detailsShown={panelOpen && panelTab === "activity"}
           panelShown={panelOpen && !phone}
           ideIntegrated={ideIntegrated}
-          onToggleDetails={() => { if (focused) useFocusView.getState().leave(); panelTriggerRef.current = "panel"; openActivityDetails(thread.id); }}
+          onToggleDetails={() => { if (focused) useFocusView.getState().leave(); openActivityDetails(thread.id); }}
           onTogglePanel={() => {
             if (focused) useFocusView.getState().leave();
-            if (!panelOpen) panelTriggerRef.current = "panel";
-            setPanelOpen(!panelOpen);
-          }}
-          onToggleSession={() => {
-            if (focused) useFocusView.getState().leave();
-            if (panelOpen && panelTab === SESSION_TAB && !maximized) {
-              setPanelOpen(false);
-            } else {
-              panelTriggerRef.current = "session";
-              openPanelTab(SESSION_TAB);
-            }
+            if (panelOpen) { setPanelOpen(false); return; }
+            if (crewPreview && panelTab === null) openPanelTab(SESSION_TAB);
+            else setPanelOpen(true);
           }}
           onToggleTerminal={() => {
             if (focused) useFocusView.getState().leave();
-            panelTriggerRef.current = "panel";
             useUi.getState().togglePanel("terminal");
           }}
-          sessionShown={panelOpen && panelTab === SESSION_TAB}
           bots={crewChannel.bots}
         />
         {thread.lifecycle?.relation === "side" ? <SideThreadActions key={id} side={thread} /> : null}
@@ -388,7 +371,6 @@ export function ThreadView({ id }: { id: string }) {
               readUpTo={lastVisit}
               onOpenSession={() => {
                 if (focused) useFocusView.getState().leave();
-                panelTriggerRef.current = "session";
                 openPanelTab(SESSION_TAB);
               }}
               header={
@@ -408,7 +390,6 @@ export function ThreadView({ id }: { id: string }) {
                     handoff={crewChannel.handoff}
                     selectedBotId={botPanelTabs.activeBotId}
                     onSelectBot={(botId) => {
-                      panelTriggerRef.current = "panel";
                       botPanelTabs.openBotTab(botId);
                     }}
                     onStopAll={requestStopAll}
@@ -482,7 +463,6 @@ export function ThreadView({ id }: { id: string }) {
           <TerminalBar
             threadId={id}
             onOpen={() => {
-              panelTriggerRef.current = "panel";
               openPanelTab("terminal");
             }}
           />

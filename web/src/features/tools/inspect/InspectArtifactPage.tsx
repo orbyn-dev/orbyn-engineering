@@ -20,6 +20,7 @@ import {
 } from "react";
 import { ApiFailure } from "../../../api/client";
 import { isAbortError } from "../../../lib/useAsync";
+import { NarrowBack } from "../../../product/ui/states";
 import { Button, Pill, type PillTone } from "../../../ui/controls";
 import {
   hasDesktopBridge,
@@ -319,9 +320,12 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
 
         <header className="inspect-header">
           <div className="inspect-heading-group">
-            <h1 id="inspect-artifact-heading" className="inspect-title">
-              Inspect artifact
-            </h1>
+            <div className="inspect-title-row">
+              <NarrowBack />
+              <h1 id="inspect-artifact-heading" className="inspect-title">
+                Inspect artifact
+              </h1>
+            </div>
             <p className="inspect-subtitle">
               Choose one local build. Orbyn reads its metadata on this device.
             </p>

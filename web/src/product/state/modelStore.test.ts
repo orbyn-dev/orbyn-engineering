@@ -3,7 +3,9 @@ import type { EngineModels, ModelInfo } from "../../api/types";
 import type { MockApi } from "../../../mock/api";
 import { installMockFetch } from "../../test-support";
 import { holdFetch, wire } from "../../wire.test-support";
-import { useModelStore, arrangeModels, effortOption, effortSelectedValue, effortValue, resolveModel, searchRows, shortModelName } from "./modelStore";
+import { useModelStore, arrangeModels, effortOption, effortSelectedValue, effortValue, migrateLegacyModelPrefs, resolveModel, searchRows, shortModelName } from "./modelStore";
+import { PREFS_KEY } from "./ui/defaults";
+import { LEGACY_MODEL_PREFS_KEY, pendingLegacyModelPrefs, savedPrefs } from "./ui/savedPrefs";
 
 const model = (id: string, over: Partial<ModelInfo> = {}): ModelInfo => ({
   id,
@@ -238,5 +240,50 @@ describe("the lists the service answers", () => {
 
     const overridden = resolveModel(catalog, "deepseek-chat");
     expect(effortOption(overridden)?.values.map((v) => v.id)).toEqual(["low", "max"]);
+  });
+});
+
+describe("legacy model visibility migration", () => {
+  const stored = (mock: MockApi) => {
+    const read = mock.handle("POST", "/api/settings/preferences/query", { scope: {}, keys: ["hidden_models", "model_order"] }).body as { rows: { key: string; value: unknown }[] };
+    return Object.fromEntries(read.rows.map((row) => [row.key, row.value]));
+  };
+  const seedLegacy = (modelHidden: unknown, modelOrder?: unknown) => {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ modelHidden, ...(modelOrder === undefined ? {} : { modelOrder }) }));
+    savedPrefs();
+  };
+
+  beforeEach(() => { localStorage.clear(); });
+
+  it("moves legacy browser-local hidden and ordered models into service preferences once", async () => {
+    seedLegacy(["codex:old", "codex:old"], ["codex:old"]);
+    expect(pendingLegacyModelPrefs()).toEqual({ hidden: ["codex:old"], order: ["codex:old"] });
+    expect(localStorage.getItem(PREFS_KEY)).not.toContain("modelHidden");
+    const mock = installMockFetch();
+    mock.handle("PUT", "/api/preferences", { values: { hidden_models: ["codex:existing"], model_order: [] } });
+    await migrateLegacyModelPrefs();
+    expect(stored(mock)).toEqual({ hidden_models: ["codex:existing", "codex:old"], model_order: ["codex:old"] });
+    expect(pendingLegacyModelPrefs()).toBeNull();
+    expect(localStorage.getItem(LEGACY_MODEL_PREFS_KEY)).toBeNull();
+  });
+
+  it("keeps a service order that is already set and clears the legacy copy", async () => {
+    seedLegacy([], ["codex:old-order"]);
+    const mock = installMockFetch();
+    mock.handle("PUT", "/api/preferences", { values: { hidden_models: [], model_order: ["codex:kept"] } });
+    await migrateLegacyModelPrefs();
+    expect(stored(mock)).toEqual({ hidden_models: [], model_order: ["codex:kept"] });
+    expect(pendingLegacyModelPrefs()).toBeNull();
+  });
+
+  it("keeps legacy values when the service refuses the write so a later load can retry", async () => {
+    seedLegacy(["codex:old"]);
+    const mock = installMockFetch();
+    mock.fail("/api/settings/preferences", 1, 500, "internal", "The service is unavailable.", "PUT");
+    await expect(migrateLegacyModelPrefs()).rejects.toThrow();
+    expect(pendingLegacyModelPrefs()).toEqual({ hidden: ["codex:old"], order: [] });
+    await migrateLegacyModelPrefs();
+    expect(pendingLegacyModelPrefs()).toBeNull();
+    expect(stored(mock).hidden_models).toEqual(["codex:old"]);
   });
 });

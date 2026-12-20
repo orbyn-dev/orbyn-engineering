@@ -128,6 +128,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ),
     ("DELETE", "/api/crew/projects/{id}/futures/{experiment}"),
     ("POST", "/api/crew/projects/{id}/counterexamples/scenarios"),
+    ("POST", "/api/crew/projects/{id}/counterexamples/retention"),
     (
         "POST",
         "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
@@ -145,8 +146,16 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/run",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/runs/{run}",
     ),
     (
         "POST",
@@ -161,12 +170,24 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/counterexamples/comparisons",
     ),
     (
         "POST",
         "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/cancel",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
     ),
     ("POST", "/api/crew/projects/{id}/decisions"),
     (
@@ -183,6 +204,11 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss",
     ),
     ("POST", "/api/crew/projects/{id}/routines"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/routines/{routine_id}/approve",
+    ),
+    ("POST", "/api/crew/projects/{id}/routines/{routine_id}/link"),
     ("DELETE", "/api/crew/projects/{id}/routines/{routine_id}"),
     ("DELETE", "/api/crew/projects/{id}/workflows/{workflow_id}"),
     ("POST", "/api/crew/projects/{id}/maintenance/features"),
@@ -190,6 +216,12 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher",
     ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/features/{feature_id}/repair",
+    ),
+    ("POST", "/api/crew/projects/{id}/maintenance/watcher"),
+    ("POST", "/api/crew/projects/{id}/maintenance/design-frames"),
     ("POST", "/api/crew/projects/{id}/continuity/policy"),
     (
         "POST",
@@ -204,7 +236,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/continuity/holds/{hold_id}",
     ),
     ("POST", "/api/crew/projects/{id}/reality"),
-    ("POST", "/api/crew/projects/{id}/reality/{run_id}/evaluate"),
+    ("POST", "/api/crew/projects/{id}/reality/{run_id}/bind"),
+    ("POST", "/api/crew/projects/{id}/reality/{run_id}/import"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/cancel"),
     ("POST", "/api/crew/projects/{id}/workspaces/grants"),
     (
@@ -214,6 +247,10 @@ pub const ENFORCED: &[(&str, &str)] = &[
     (
         "POST",
         "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover/heartbeat",
     ),
     (
         "DELETE",
@@ -342,6 +379,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("PUT", "/api/settings/engine-credentials/{engine}/key"),
     ("POST", "/api/settings/engine-credentials/{engine}/retry"),
     ("DELETE", "/api/settings/engine-credentials/{engine}/key"),
+    ("PUT", "/api/usage/billing/org/{provider}"),
+    ("DELETE", "/api/usage/billing/org/{provider}"),
     ("PUT", "/api/settings/provider-instances/{id}/secrets/{key}"),
     ("PUT", "/api/settings/provider-instances/{id}/endpoint"),
     ("POST", "/api/settings/provider-instances/{id}/rebind"),

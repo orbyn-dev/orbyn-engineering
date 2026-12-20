@@ -78,6 +78,31 @@ pub struct RunSpec {
     pub attachments: Vec<PathBuf>,
 }
 
+impl RunSpec {
+    /// Internal run-option key marking a channel-bot child run. Drivers read it only through
+    /// [`RunSpec::is_channel_bot`]; it is never forwarded as an engine config option.
+    pub(crate) const CHANNEL_BOT_OPTION: &'static str = "orbyn:channel_bot";
+
+    /// Marks a channel-bot child run's options without touching the model-option choices.
+    pub(crate) fn channel_bot_options(
+        mut options: std::collections::BTreeMap<String, String>,
+        channel_bot: bool,
+    ) -> std::collections::BTreeMap<String, String> {
+        if channel_bot {
+            options.insert(Self::CHANNEL_BOT_OPTION.to_owned(), "1".to_owned());
+        }
+        options
+    }
+
+    /// True for a channel-bot child run (a Crew bot dispatched through the channel router,
+    /// which has no formal `crew_task` row).
+    pub fn is_channel_bot(&self) -> bool {
+        self.options
+            .get(Self::CHANNEL_BOT_OPTION)
+            .is_some_and(|value| value == "1")
+    }
+}
+
 /// A separate, ephemeral approval turn. It has no checkout, session, attachments,
 /// MCP binding or tools. Budgets distinguish the provider's output cap and
 /// estimated-spend stop from post-usage acceptance limits. Neither total input

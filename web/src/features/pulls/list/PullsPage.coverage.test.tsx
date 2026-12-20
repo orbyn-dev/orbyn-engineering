@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pullsApi } from "../../../api/pulls";
 import { ApiFailure } from "../../../api/client";
@@ -8,6 +8,7 @@ import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { setViewportWidth } from "../../../test-support";
+import { useProjectRepoPulls } from "./useProjectRepoPulls";
 import { PullsPage } from "./PullsPage";
 
 const entry = (number: number, over: Record<string, unknown> = {}): PullListEntry =>
@@ -240,8 +241,8 @@ describe("what a row does", () => {
     render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("button", { name: "Close #7" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Close #7?")).toBeInTheDocument();
-    expect(within(dialog).getByText(/Pull 7 is closed without merging/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Close #7 without merging?")).toBeInTheDocument();
+    expect(within(dialog).getByText("“Pull 7” can be reopened later.")).toBeInTheDocument();
     expect(action).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Close pull request" }));
     await settle();
@@ -324,6 +325,31 @@ describe("closing several at once", () => {
     expect(screen.queryByText(/selected/)).toBeNull();
   });
 
+  it("blocks a duplicate Close and keeps a newer selection when the first close finishes", async () => {
+    two();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const close = vi.spyOn(pullsApi, "closeMany").mockImplementation(async () => {
+      await held;
+      return [{ number: 1, ok: true, message: null }];
+    });
+    render(<PullsPage initialView="table" />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select #1" }));
+    const button = screen.getByRole("button", { name: "Close selected" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select #3" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select #1" }));
+    expect(screen.getByRole("button", { name: "Close selected" })).toBeDisabled();
+    await act(async () => release());
+    expect(screen.getByRole("checkbox", { name: "Select #1" })).toBeChecked();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("checkbox", { name: "Select #3" })).toBeChecked();
+    expect(close).toHaveBeenCalledWith("p", [1]);
+    expect(screen.getByRole("button", { name: "Close selected" })).toBeEnabled();
+  });
+
   it("names the pull requests the service could not close", async () => {
     two();
     vi.spyOn(pullsApi, "closeMany").mockResolvedValue([{ number: 1, ok: true }, { number: 2, ok: false }] as never);
@@ -333,6 +359,13 @@ describe("closing several at once", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close selected" }));
     await settle();
     expect(toasts()).toContain("Couldn't close #2");
+    expect(screen.getByRole("checkbox", { name: "Select #1" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select #2" })).toBeChecked();
+    vi.mocked(pullsApi.closeMany).mockResolvedValueOnce([{ number: 2, ok: true, message: null }]);
+    fireEvent.click(screen.getByRole("button", { name: "Close selected" }));
+    await settle();
+    expect(pullsApi.closeMany).toHaveBeenLastCalledWith("p", [2]);
+    expect(screen.queryByRole("button", { name: "Close selected" })).toBeNull();
   });
 
   it("keeps the selection and says so when the request itself fails", async () => {
@@ -391,6 +424,42 @@ describe("the details the list asks for", () => {
 });
 
 describe("the refresh button", () => {
+  it.each(["success", "failure"])("keeps an unrelated repository’s delayed %s when refreshing the selected list", async outcome => {
+    const repos = ["p", "b"].map(id => ({
+      id, name: id, path: "/" + id, primary: id === "p", trusted: true, is_git: true,
+      has_remote: true, branch: "main", branches: ["main"], clone: null,
+    }));
+    let releaseB!: () => void;
+    let releaseOldA!: () => void;
+    const heldB = new Promise<void>(resolve => { releaseB = resolve; });
+    const oldA = new Promise<void>(resolve => { releaseOldA = resolve; });
+    const read = vi.spyOn(pullsApi, "projectPulls")
+      .mockResolvedValueOnce([entry(1).pull])
+      .mockImplementationOnce(async () => {
+        await heldB;
+        if (outcome === "failure") throw new ApiFailure("bad_gateway", "Repository B offline", 502);
+        return [entry(2).pull];
+      })
+      .mockImplementationOnce(async () => { await oldA; return [entry(3).pull]; })
+      .mockResolvedValueOnce([entry(4).pull]);
+    const { result, rerender } = renderHook((selectedRepoId: string | null) =>
+      useProjectRepoPulls({ projectId: "p", repos, states: ["open"], query: "", selectedRepoId }),
+    { initialProps: null as string | null });
+    await settle();
+    expect(result.current.pulls.map(row => row.pull.number)).toEqual([1]);
+    expect(result.current.loadingRepos).toBe(1);
+    rerender("p");
+    act(() => result.current.reload());
+    await act(async () => result.current.reloadNow());
+    await act(async () => { releaseOldA(); releaseB(); });
+    expect(result.current.pulls.map(row => row.pull.number)).toEqual([4]);
+    rerender("b");
+    expect(result.current.loading).toBe(false);
+    if (outcome === "failure") expect(result.current.repoErrors.b).toBe("Repository B offline");
+    else expect(result.current.pulls.map(row => row.pull.number)).toEqual([2]);
+    expect(read.mock.calls.map(call => call[3])).toEqual([undefined, "b", undefined, undefined]);
+  });
+
   it("reads again when Refresh is pressed on the phone layout too", async () => {
     setViewportWidth(500);
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1)));

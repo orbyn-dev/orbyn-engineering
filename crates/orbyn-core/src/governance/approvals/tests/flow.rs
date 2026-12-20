@@ -1,6 +1,27 @@
 use super::*;
 
 #[tokio::test]
+async fn a_withdrawn_request_expires_without_waiting_for_a_person() {
+    let f = fixture();
+    let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(30)));
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let waiting = {
+        let (gate, scope, cancel) = (gate.clone(), f.scope.clone(), cancel.clone());
+        tokio::spawn(async move {
+            gate.request_with_wait(&scope, ask(), Some(&cancel), |_| {})
+                .await
+        })
+    };
+    let approval = next_pending(&f.store, &f.scope.thread_id).await;
+    cancel.cancel();
+    assert!(!waiting.await.unwrap().is_allowed());
+    assert_eq!(
+        f.store.approval(&approval.id).unwrap().state,
+        ApprovalState::Expired
+    );
+}
+
+#[tokio::test]
 async fn write_outside_the_checkout_is_denied_even_with_an_allow_rule() {
     let mut f = fixture();
     let dir = TempDir::new();
@@ -317,7 +338,7 @@ async fn request_with_wait_only_notifies_when_a_human_approval_is_held() {
     f.scope.mode = PermissionMode::FullAccess;
     let seen = transitions.clone();
     let verdict = gate
-        .request_with_wait(&f.scope, ask(), move |w| seen.lock().unwrap().push(w))
+        .request_with_wait(&f.scope, ask(), None, move |w| seen.lock().unwrap().push(w))
         .await;
     assert_eq!(verdict, Verdict::Allow);
     assert!(transitions.lock().unwrap().is_empty());
@@ -327,7 +348,7 @@ async fn request_with_wait_only_notifies_when_a_human_approval_is_held() {
     rule(&f.store, PolicyEffect::Deny);
     let seen = transitions.clone();
     let verdict = gate
-        .request_with_wait(&f.scope, ask(), move |w| seen.lock().unwrap().push(w))
+        .request_with_wait(&f.scope, ask(), None, move |w| seen.lock().unwrap().push(w))
         .await;
     assert!(matches!(verdict, Verdict::Deny(_)));
     assert!(transitions.lock().unwrap().is_empty());
@@ -341,7 +362,9 @@ async fn request_with_wait_only_notifies_when_a_human_approval_is_held() {
     let scope_task = f2.scope.clone();
     let waiting = tokio::spawn(async move {
         gate_task
-            .request_with_wait(&scope_task, ask(), move |w| seen2.lock().unwrap().push(w))
+            .request_with_wait(&scope_task, ask(), None, move |w| {
+                seen2.lock().unwrap().push(w)
+            })
             .await
     });
     let approval = next_pending(&f2.store, &f2.scope.thread_id).await;

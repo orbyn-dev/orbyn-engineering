@@ -1,6 +1,6 @@
 import type {
   VoiceConfig,
-  VoiceStartResponse,
+  VoiceEngineKind,
   VoiceStatus,
   VoiceStopResponse,
   VoiceTranscriptEvent,
@@ -15,24 +15,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export function voiceUnavailableMessage(engine: VoiceEngineKind): string {
+  return engine === "os_native"
+    ? "OS speech recognition is unavailable in this build."
+    : "The built-in speech recognizer is unavailable in this build.";
+}
+
 export function createVoicePluginMock(getVoiceConfig: () => VoiceConfig) {
-  let voiceListening = false;
-  let voiceSessionId: string | null = null;
-  let voiceSessionSeq = 0;
   let lastTranscript: string | null = null;
   const voiceSubscribers = new Set<(frame: VoiceStreamFrame) => void>();
 
   function voiceSnapshot(): VoiceStatus {
     const voice = getVoiceConfig();
     return {
-      ready: voice.enabled,
+      ready: false,
       engine: voice.engine,
-      model_installed: true,
+      model_installed: false,
       model_name:
         voice.engine === "os_native"
           ? "os-native-speech"
           : "sherpa-onnx-streaming-zipformer-en",
-      listening: voiceListening,
+      listening: false,
+      error: voiceUnavailableMessage(voice.engine),
     };
   }
 
@@ -55,9 +59,6 @@ export function createVoicePluginMock(getVoiceConfig: () => VoiceConfig) {
   }
 
   function reset(): void {
-    voiceListening = false;
-    voiceSessionId = null;
-    voiceSessionSeq = 0;
     lastTranscript = null;
   }
 
@@ -66,43 +67,17 @@ export function createVoicePluginMock(getVoiceConfig: () => VoiceConfig) {
       return err(400, "invalid_input", "Invalid voice start request.");
     }
     const voice = getVoiceConfig();
-    const session_id = `vs-${++voiceSessionSeq}`;
-    voiceSessionId = session_id;
-    voiceListening = true;
-    emitVoiceStatus(voiceSnapshot());
-    const activeAppId =
-      isRecord(body) && typeof body.active_app_id === "string" ? body.active_app_id : undefined;
-    const activeWindowId =
-      isRecord(body) && typeof body.active_window_id === "string"
-        ? body.active_window_id
-        : undefined;
-    emitVoiceTranscript({
-      session_id,
-      text: "",
-      is_final: false,
-      vad_active: false,
-      ...(activeAppId ? { active_app_id: activeAppId } : {}),
-      ...(activeWindowId ? { active_window_id: activeWindowId } : {}),
-    });
-    const response: VoiceStartResponse = {
-      session_id,
-      listening: true,
-      engine: voice.engine,
-      ready: voice.enabled,
-      error: voice.enabled ? null : "Streaming Voice is disabled.",
-    };
-    return { status: 200, body: response };
+    if (!voice.enabled) {
+      return err(400, "invalid_input", "Streaming Voice is disabled in settings.");
+    }
+    return err(400, "invalid_input", voiceUnavailableMessage(voice.engine));
   }
 
   function handleStop(): MockResponse {
-    const stopped = voiceListening || voiceSessionId !== null;
-    const session_id = voiceSessionId;
-    voiceListening = false;
-    voiceSessionId = null;
     emitVoiceStatus(voiceSnapshot());
     const response: VoiceStopResponse = {
-      stopped,
-      session_id,
+      stopped: false,
+      session_id: null,
       last_transcript: lastTranscript,
     };
     return { status: 200, body: response };

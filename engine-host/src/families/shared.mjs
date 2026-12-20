@@ -64,16 +64,39 @@ export function mergeOptionEnv(env, additions, { skipKeys, makeError } = {}) {
   if (additions === undefined) return added;
   const fail = (message) =>
     makeError ? makeError("InvalidEnv", message, "invalid_request") : Object.assign(new Error(message), { name: "InvalidEnv", kind: "invalid_request" });
-  if (typeof additions !== "object" || additions === null || Array.isArray(additions)) {
-    throw fail("options.env must be an object of strings.");
-  }
-  for (const [name, value] of Object.entries(additions)) {
+  for (const [name, value] of optionEnvEntries(additions, fail)) {
     if (typeof value !== "string") throw fail("options.env values must be strings.");
     if (skipKeys?.has(name.toUpperCase())) continue;
     if (env[name] !== value) added.push(name);
     env[name] = value;
   }
   return added;
+}
+
+const ENV_KEY_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const ENDPOINT_ENV_KEYS = new Set(["ANTHROPIC_BASE_URL", "ANTHROPIC_API_URL", "OPENAI_BASE_URL", "OPENAI_API_BASE", "OPENCODE_SERVER_URL"]);
+const ENDPOINT_ENV_SUFFIXES = ["_BASE_URL", "_API_URL", "_API_BASE", "_ENDPOINT", "_BACKEND_URL"];
+
+export function isEndpointEnvKey(name) {
+  const upper = name.toUpperCase();
+  return ENDPOINT_ENV_KEYS.has(upper) || ENDPOINT_ENV_SUFFIXES.some((suffix) => upper.endsWith(suffix));
+}
+
+export function stripEndpointEnv(additions) {
+  if (additions === undefined || typeof additions !== "object" || additions === null || Array.isArray(additions)) return additions;
+  return Object.fromEntries(Object.entries(additions).filter(([name]) => !isEndpointEnvKey(name)));
+}
+
+function optionEnvEntries(additions, fail) {
+  if (typeof additions !== "object" || additions === null || Array.isArray(additions)) {
+    throw fail("options.env must be an object of strings.");
+  }
+  return Object.entries(additions)
+    .map(([name, value]) => {
+      if (!ENV_KEY_NAME.test(name)) throw fail("options.env keys must be valid environment variable names.");
+      return [name, value];
+    })
+    .filter(([name]) => !isEndpointEnvKey(name));
 }
 
 /**
@@ -84,11 +107,8 @@ export function optionEnvDigest(additions, { skipKeys, makeError } = {}) {
   if (additions === undefined) return undefined;
   const fail = (message) =>
     makeError ? makeError("InvalidEnv", message, "invalid_request") : Object.assign(new Error(message), { name: "InvalidEnv", kind: "invalid_request" });
-  if (typeof additions !== "object" || additions === null || Array.isArray(additions)) {
-    throw fail("options.env must be an object of strings.");
-  }
   const entries = [];
-  for (const [k, v] of Object.entries(additions)) {
+  for (const [k, v] of optionEnvEntries(additions, fail)) {
     if (typeof v !== "string") throw fail("options.env values must be strings.");
     if (skipKeys?.has(k.toUpperCase())) continue;
     entries.push([k, v]);

@@ -9,6 +9,7 @@ export const preferenceCatalog: Record<string, JsonValue> = {
   response_streaming_mode: "paragraph",
   enable_provider_update_checks: true,
   continue_threads_after_update: true,
+  context_recovery_host_trigger: false,
   enable_agent_browser_access: true,
   preview_zoom: 1,
   preview_appearance: "system",
@@ -53,7 +54,6 @@ export const preferenceCatalog: Record<string, JsonValue> = {
   review_guide_instructions: "",
   review_guide_model: "",
   pull_request_merge_method: "",
-  compact_idle_threads: false,
   idle_compaction: "never",
   snooze_limited_threads: false,
   auto_resume_limited_threads: false,
@@ -77,11 +77,11 @@ export const preferenceCatalog: Record<string, JsonValue> = {
   crew_turn_budget: 0,
   crew_min_free_gb: 5,
   crew_backtest_settings: {},
-  claude_engine_path: "sdk",
 };
 
 export const projectPreferenceKeys: ReadonlySet<string> = new Set([
   "continue_threads_after_update",
+  "context_recovery_host_trigger",
   "enable_agent_browser_access",
   "enable_agent_device_access",
   "auto_settle_after_days",

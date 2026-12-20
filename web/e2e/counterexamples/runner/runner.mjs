@@ -13,13 +13,15 @@
 // Variant builds (base/A/B/combined) are person-configured with `--variants <path>`; see
 // docs/counterexamples.md. Without a valid variant map this runner observes only the current
 // tree and advertises supportsVariants:false, so the core refuses comparisons through it.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
+import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath } from "node:url";
+import { createProcessTree, removeTempDirectory } from "./runner-process.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(HERE, "../../..");
@@ -28,19 +30,28 @@ const VERSION = "0.2.0";
 const SLOTS = ["base", "a", "b", "combined"];
 const ALL_FIXTURES = [
   { fixture: "reviewsSwitchIdentity", version: "1", digest: "18374e65d693c93ddc12b80305a3aeaaa7b76b80e1fb0949a0cb9a169f201bb6" },
+  { fixture: "issuesSwitchIdentity", version: "1", digest: "20afcb4564fb99d156a386dab89973fa74000ad32beef061637f70b715a110f6" },
   // Code-owned calibration fixture: the hand-authored broken Reviews page (not a production app).
   { fixture: "reviewsSwitchIdentityFixture", version: "1", digest: "e09a5af287802e6207365cbae5e22db918de42a7ae9006ec3ae83d05dcae79ea" },
+  // Code-owned P6 fixture pages: Inbox -> Chat draft preservation and Chief model/effort inheritance.
+  { fixture: "inboxDraftPreservation", version: "1", digest: "b29c7d656f7e27cbe055133205f203a2d69c4fb05ecc50802ca5b4444ec9695c" },
+  { fixture: "chiefModelInheritance", version: "1", digest: "2309e72f689d350b316316f832a3a3c78198a4a19da433028f15ac8a0acc3b87" },
 ];
 const DIGEST_FILES = [
   "runner.mjs",
+  "runner-process.mjs",
   "runner.counterexamples.ts",
   "runner-entry.ts",
+  "runner-surfaces.ts",
   "runner.config.ts",
   "../../real/counterexamples/observer.ts",
   "../../real/counterexamples/fixtures.ts",
   // The hand-authored fixture pages are part of the observed page, so editing them changes the
   // runner identity; the code-owned fixture name/format digest stays as declared in FIXTURES.
   "../../real/counterexamples/fixtures/reviews.html",
+  "../../real/counterexamples/fixtures/issues.html",
+  "../../real/counterexamples/fixtures/inbox-draft.html",
+  "../../real/counterexamples/fixtures/chief-inherit.html",
   "../../real/counterexamples/fixtures/empty.html",
   "../../real/service.ts",
 ];
@@ -96,6 +107,17 @@ function buildStamp(ui) {
   }
 }
 
+const validBuilder = (builder) =>
+  typeof builder === "string" && builder.trim().length > 0 && builder.length <= 200 &&
+  ![...builder].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
+
+function stampProblem(stamp, state) {
+  if (!stamp || typeof stamp !== "object") return "missing";
+  if (!validBuilder(stamp.builder)) return "builder";
+  if (stamp.treeDigest !== state.treeDigest || stamp.tree !== state.tree || stamp.commit !== state.commit) return "mismatch";
+  return null;
+}
+
 function loadVariants() {
   const variantsPath = argValue("--variants");
   if (!variantsPath) return { targets: null, digest: "no-variants", error: null };
@@ -125,7 +147,10 @@ function loadVariants() {
       if (!existsSync(binary)) throw new Error(`missing binary for ${slot}`);
       if (!existsSync(join(ui, "index.html"))) throw new Error(`missing built UI for ${slot}`);
       const stamp = buildStamp(ui);
-      if (!stamp || stamp.treeDigest !== state.treeDigest) throw new Error(`build does not match tree for ${slot}`);
+      const problem = stampProblem(stamp, state);
+      if (problem === "missing") throw new Error(`missing build stamp for ${slot}`);
+      if (problem === "builder") throw new Error(`missing builder in the build stamp for ${slot}`);
+      if (problem === "mismatch") throw new Error(`build does not match tree for ${slot}`);
       if (entry.commit !== undefined) {
         if (typeof entry.commit !== "string" || entry.commit.trim() !== state.commit) {
           throw new Error(`commit does not match the tree for ${slot}`);
@@ -151,9 +176,10 @@ function loadVariants() {
 const variants = loadVariants();
 // A variant-aware runner cannot attest the single static calibration page as four trees, so it
 // does not advertise that fixture; a comparison on it is refused by the core before any run.
+const STATIC_FIXTURES = new Set(["reviewsSwitchIdentityFixture", "inboxDraftPreservation", "chiefModelInheritance"]);
 const FIXTURES =
   variants.targets !== null
-    ? ALL_FIXTURES.filter((one) => one.fixture !== "reviewsSwitchIdentityFixture")
+    ? ALL_FIXTURES.filter((one) => !STATIC_FIXTURES.has(one.fixture))
     : ALL_FIXTURES;
 
 function runnerDigest() {
@@ -221,7 +247,10 @@ function inspectVariant(slot, variant) {
     return { error: "The candidate tree changed after it was configured." };
   }
   const stamp = buildStamp(target.ui);
-  if (!stamp || stamp.treeDigest !== state.treeDigest) {
+  const problem = stampProblem(stamp, state);
+  if (problem === "missing") return { error: "The candidate build is missing its stamp." };
+  if (problem === "builder") return { error: "The candidate build stamp is missing its builder." };
+  if (problem === "mismatch") {
     return { error: "The candidate build does not match its current tree." };
   }
   let workspace;
@@ -258,6 +287,7 @@ function inspectVariant(slot, variant) {
       workspace,
       binaryDigest,
       uiDigest,
+      buildStamp: { builder: stamp.builder, treeDigest: stamp.treeDigest, tree: stamp.tree, commit: stamp.commit },
     },
     target,
   };
@@ -279,73 +309,181 @@ if (request.variant) {
     ui: inspected.target.ui,
   };
 }
-const dir = mkdtempSync(join(tmpdir(), "orbyn-counterexample-runner-"));
-const requestFile = join(dir, "request.json");
-const responseFile = join(dir, "response.json");
-writeFileSync(requestFile, JSON.stringify({ request, runner, ...(variantTarget ? { variantTarget } : {}) }));
-const cli = resolve(WEB, "node_modules/@playwright/test/cli.js");
-const config = resolve(HERE, "runner.config.ts");
-const spec = resolve(HERE, "runner.counterexamples.ts");
-const started = Date.now();
-// The browser shell needs the harness's unpacked NSS/NSPR libraries on Linux boxes without them
-// (the same directory output/real-spec-remote.sh puts on LD_LIBRARY_PATH); the service's child
-// environment is scrubbed, so the runner adds it explicitly when it exists.
-// The service starts the runner with a temporary HOME, so the login home from the user database
-// is checked as well as HOME.
-const homes = [process.env.HOME, userInfo().homedir, homedir()].filter(Boolean);
-const pwlibs =
-  homes
-    .map((home) => resolve(home, "orbyn-pwlibs/root/usr/lib/x86_64-linux-gnu"))
-    .find((dir) => existsSync(dir)) ?? "";
-const testEnv = { ...process.env };
-if (process.platform === "linux" && pwlibs) {
-  testEnv.LD_LIBRARY_PATH = [process.env.LD_LIBRARY_PATH, pwlibs].filter(Boolean).join(":");
+let tempDir = null;
+let browserTree = null;
+let shuttingDown = false;
+
+function killBrowserTree(signal) {
+  browserTree?.signal(signal);
 }
-const result = spawnSync(process.execPath, [cli, "test", "--config", config, spec], {
-  cwd: WEB,
-  env: {
-    ...testEnv,
-    PLAYWRIGHT_BROWSERS_PATH: "0",
-    COUNTEREXAMPLE_REQUEST_FILE: requestFile,
-    COUNTEREXAMPLE_RESPONSE_FILE: responseFile,
-    COUNTEREXAMPLE_TIMEOUT_MS: String(timeoutMs),
-  },
-  encoding: "utf8",
-  timeout: timeoutMs + 45000,
-  maxBuffer: 32 * 1024 * 1024,
-});
-let response = null;
-if (existsSync(responseFile)) {
+
+async function cleanupTemp() {
+  if (!tempDir) return true;
+  const dir = tempDir;
+  if (await removeTempDirectory(dir)) tempDir = null;
+  return tempDir === null;
+}
+
+async function shutdown(code) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  killBrowserTree("SIGTERM");
+  // Give the nested Playwright group a brief moment to stop, then force the rest, remove the
+  // temp folder with retries and leave.
+  await new Promise((resolveWait) => setTimeout(resolveWait, 150));
+  killBrowserTree("SIGKILL");
+  browserTree?.stop();
+  browserTree = null;
+  await cleanupTemp();
+  process.exit(code);
+}
+
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
   try {
-    response = JSON.parse(readFileSync(responseFile, "utf8"));
+    process.on(signal, () => shutdown(1));
   } catch {
-    response = null;
+    // Some signals do not exist on every platform.
   }
 }
-if (!response) {
-  const detail = `${result.stderr ?? ""} ${result.stdout ?? ""}`.trim().slice(-400);
-  const why = result.error ? result.error.message : `exit ${result.status ?? "timeout"}`;
-  response = failure(`The browser runner did not answer (${why}). ${detail}`);
+
+function runBrowser(cli, config, spec, env, timeout) {
+  return new Promise((resolvePromise) => {
+    let settled = false;
+    let hardKill = null;
+    let timer = null;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (hardKill) clearTimeout(hardKill);
+      // The Playwright leader can exit before a detached Chromium child; end every tracked
+      // process and group before forgetting it.
+      killBrowserTree("SIGKILL");
+      browserTree?.stop();
+      browserTree = null;
+      resolvePromise(result);
+    };
+    const child = spawn(process.execPath, [cli, "test", "--config", config, spec], {
+      cwd: WEB,
+      env,
+      detached: process.platform !== "win32",
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    browserTree = child.pid ? createProcessTree(child.pid) : null;
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    const maxBuffer = 32 * 1024 * 1024;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      if (stdout.length < maxBuffer) stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < maxBuffer) stderr += chunk;
+    });
+    timer = setTimeout(() => {
+      timedOut = true;
+      killBrowserTree("SIGTERM");
+      hardKill = setTimeout(() => killBrowserTree("SIGKILL"), 2500);
+    }, timeout);
+    child.on("error", (error) => {
+      finish({ status: null, signal: null, stdout, stderr, error, timedOut });
+    });
+    child.on("close", (code, signal) => {
+      finish({ status: code, signal, stdout, stderr, error: null, timedOut });
+    });
+  });
+}
+
+let response = null;
+const started = Date.now();
+try {
+  const tempRoot = process.env.ORBYN_COUNTEREXAMPLE_TEMP_ROOT;
+  tempDir = tempRoot
+    ? mkdtempSync(join(tempRoot, "run-"))
+    : mkdtempSync(join(tmpdir(), "orbyn-counterexample-runner-"));
+  const dir = tempDir;
+  const requestFile = join(dir, "request.json");
+  const responseFile = join(dir, "response.json");
+  writeFileSync(requestFile, JSON.stringify({ request, runner, ...(variantTarget ? { variantTarget } : {}) }));
+  const cli = resolve(WEB, "node_modules/@playwright/test/cli.js");
+  const config = resolve(HERE, "runner.config.ts");
+  const spec = resolve(HERE, "runner.counterexamples.ts");
+  // The browser shell needs the harness's unpacked NSS/NSPR libraries on Linux boxes without them
+  // (the same directory output/real-spec-remote.sh puts on LD_LIBRARY_PATH); the service's child
+  // environment is scrubbed, so the runner adds it explicitly when it exists.
+  // The service starts the runner with a temporary HOME, so the login home from the user database
+  // is checked as well as HOME.
+  const homes = [process.env.HOME, userInfo().homedir, homedir()].filter(Boolean);
+  const pwlibs =
+    homes
+      .map((home) => resolve(home, "orbyn-pwlibs/root/usr/lib/x86_64-linux-gnu"))
+      .find((dir) => existsSync(dir)) ?? "";
+  const testEnv = { ...process.env };
+  if (process.platform === "linux" && pwlibs) {
+    testEnv.LD_LIBRARY_PATH = [process.env.LD_LIBRARY_PATH, pwlibs].filter(Boolean).join(":");
+  }
+  const result = await runBrowser(
+    cli,
+    config,
+    spec,
+    {
+      ...testEnv,
+      PLAYWRIGHT_BROWSERS_PATH: "0",
+      COUNTEREXAMPLE_REQUEST_FILE: requestFile,
+      COUNTEREXAMPLE_RESPONSE_FILE: responseFile,
+      COUNTEREXAMPLE_TIMEOUT_MS: String(timeoutMs),
+    },
+    timeoutMs + 45000,
+  );
+  if (existsSync(responseFile)) {
+    try {
+      response = JSON.parse(readFileSync(responseFile, "utf8"));
+    } catch {
+      response = null;
+    }
+  }
+  if (!response) {
+    const detail = `${result.stderr ?? ""} ${result.stdout ?? ""}`.trim().slice(-400);
+    const why = result.error
+      ? result.error.message
+      : result.timedOut
+        ? "timeout"
+        : result.signal
+          ? `signal ${result.signal}`
+          : `exit ${result.status ?? "unknown"}`;
+    response = failure(`The browser runner did not answer (${why}). ${detail}`);
+    response.durationMs = Date.now() - started;
+  }
+  if (variant) {
+    const after = inspectVariant(request.variant.slot, request.variant);
+    if (after.error) {
+      response = failure(`The candidate tree changed while the variant was observed: ${after.error}`);
+      response.durationMs = Date.now() - started;
+    } else if (
+      after.tree.commit !== variant.commit ||
+      after.tree.tree !== variant.tree ||
+      after.tree.treeDigest !== variant.treeDigest ||
+      after.tree.workspace !== variant.workspace ||
+      after.tree.binaryDigest !== variant.binaryDigest ||
+      after.tree.uiDigest !== variant.uiDigest ||
+      JSON.stringify(after.tree.buildStamp) !== JSON.stringify(variant.buildStamp)
+    ) {
+      response = failure("The candidate build changed while the variant was observed.");
+      response.durationMs = Date.now() - started;
+    } else {
+      response = { ...response, observedTree: variant };
+    }
+  }
+} catch (error) {
+  response = failure(`The browser runner failed: ${String(error?.message ?? error)}`);
   response.durationMs = Date.now() - started;
+} finally {
+  killBrowserTree("SIGKILL");
+  browserTree?.stop();
+  browserTree = null;
+  await cleanupTemp();
 }
-if (variant) {
-  const after = inspectVariant(request.variant.slot, request.variant);
-  if (after.error) {
-    response = failure(`The candidate tree changed while the variant was observed: ${after.error}`);
-    response.durationMs = Date.now() - started;
-  } else if (
-    after.tree.commit !== variant.commit ||
-    after.tree.tree !== variant.tree ||
-    after.tree.treeDigest !== variant.treeDigest ||
-    after.tree.workspace !== variant.workspace ||
-    after.tree.binaryDigest !== variant.binaryDigest ||
-    after.tree.uiDigest !== variant.uiDigest
-  ) {
-    response = failure("The candidate build changed while the variant was observed.");
-    response.durationMs = Date.now() - started;
-  } else {
-    response = { ...response, observedTree: variant };
-  }
-}
-rmSync(dir, { recursive: true, force: true });
 answer(response);

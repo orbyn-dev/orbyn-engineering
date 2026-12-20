@@ -14,6 +14,7 @@ import type { TerminalAnswerYesNo } from "../../generated/TerminalAnswerYesNo";
 import type { TerminalAttentionAnswer } from "../../generated/TerminalAttentionAnswer";
 import type { TerminalAttentionOpen } from "../../generated/TerminalAttentionOpen";
 import type { ThreadSetup } from "../../generated/ThreadSetup";
+import type { ThreadTurnTotals } from "../../generated/ThreadTurnTotals";
 import type { WorkflowScript } from "../../generated/WorkflowScript";
 import type { WorkflowStop } from "../../generated/WorkflowStop";
 import type {
@@ -70,9 +71,14 @@ export const threadEndpoints = {
       confirmed: true,
     }),
   /** An MCP App's latest note for the model, sent with the thread's next turn. */
+  pendingMcpAppContext: (threadId: string) =>
+    request<{ pending: { render_id: string; note_id: string } | null }>("GET", `/api/threads/${q(threadId)}/mcp-app-context`),
   mcpAppContext: (threadId: string, renderId: string, text: string) =>
-    request<void>("PUT", `/api/threads/${q(threadId)}/mcp-apps/${q(renderId)}/context`, { text }),
-  clearMcpAppContext: (threadId: string) => request<void>("DELETE", `/api/threads/${q(threadId)}/mcp-app-context`),
+    request<{ render_id: string; note_id: string }>("PUT", `/api/threads/${q(threadId)}/mcp-apps/${q(renderId)}/context`, { receipt_text: text }),
+  clearFrameContext: (threadId: string, renderId: string, noteId: string) =>
+    request<void>("PUT", `/api/threads/${q(threadId)}/mcp-apps/${q(renderId)}/context`, { receipt_text: "", note_id: noteId }),
+  clearMcpAppContext: (threadId: string, renderId: string, noteId: string) =>
+    request<void>("DELETE", `/api/threads/${q(threadId)}/mcp-app-context?render_id=${q(renderId)}&note_id=${q(noteId)}`),
   queue: (threadId: string, signal?: AbortSignal) =>
     request<QueuedMessage[]>("GET", `/api/threads/${q(threadId)}/queue`, undefined, signal),
   enqueue: (threadId: string, prompt: string, attachmentIds: string[]) =>
@@ -210,6 +216,9 @@ export const threadEndpoints = {
     request<ResolvedThreadPath>("POST", `/api/threads/${q(threadId)}/paths/resolve`, body, signal),
   checkpoints: (threadId: string, signal?: AbortSignal) =>
     request<Checkpoint[]>("GET", `/api/threads/${q(threadId)}/checkpoints`, undefined, signal),
+  /** One lightweight read of each turn's added/removed lines and changed files across the thread's trusted repositories. */
+  turnTotals: (threadId: string, signal?: AbortSignal) =>
+    request<ThreadTurnTotals[]>("GET", `/api/threads/${q(threadId)}/turn-totals`, undefined, signal),
   runChanges: (threadId: string, runId: string, signal?: AbortSignal) =>
     request<RunChanges>("GET", `/api/threads/${q(threadId)}/runs/${q(runId)}/changes`, undefined, signal),
   rewindThread: (threadId: string, runId: string, restoreFiles: boolean) =>

@@ -14,8 +14,7 @@ use tokio::sync::Notify;
 use super::super::wait_until;
 use super::support::{
     ReplayPlan, active_snapshot, bot_results, consecutive_wakes, effective_turns,
-    has_pending_batches, lead_binding, ledger_rows, parent_texts, setup, wake_prompts,
-    worker_thread,
+    has_pending_batches, lead_binding, ledger_rows, parent_texts, setup, worker_thread,
 };
 use crate::store::Admission;
 
@@ -133,7 +132,9 @@ async fn a_productive_long_task_pauses_at_the_twenty_step_window_and_continue_re
     assert_eq!(paused.status_label, "Stopped · turn budget");
     let pause_error = paused.last_error.clone().unwrap_or_default();
     assert!(
-        pause_error.contains("Turn budget (20) reached") && pause_error.contains("continue"),
+        pause_error.contains("Turn budget (20) reached")
+            && pause_error.contains("Builder's conversation")
+            && pause_error.contains("Continue"),
         "{pause_error}"
     );
     assert!(
@@ -164,7 +165,7 @@ async fn a_productive_long_task_pauses_at_the_twenty_step_window_and_continue_re
         1
     );
 
-    // The parent received the outcome event, but an all-Stopped batch produces no auto-wake.
+    // An all-Stopped batch still wakes the Chief with the settled result.
     let results = bot_results(&s.core, &s.lead_id);
     assert_eq!(results.len(), 1, "{results:?}");
     assert_eq!(results[0]["status"], "Stopped");
@@ -176,10 +177,21 @@ async fn a_productive_long_task_pauses_at_the_twenty_step_window_and_continue_re
             .is_some_and(|error| error.contains("Turn budget (20) reached")),
         "{results:?}"
     );
-    assert_eq!(consecutive_wakes(&s.core, &s.lead_id), 0);
-    assert!(!has_pending_batches(&s.core, &s.lead_id));
-    assert!(wake_prompts(&s.core, &s.lead_id).is_empty());
-    assert!(s.core.store.list_queue(&s.lead_id).unwrap().is_empty());
+    wait_until(2400, Duration::from_millis(10), || {
+        let wake_prompt = s.runs.lock().unwrap().iter().any(|(thread, _, prompt)| {
+            thread == &s.lead_id
+                && prompt.contains("<crew-bot-results")
+                && prompt.contains(&task_id)
+                && prompt.contains("status=Stopped")
+        });
+        (consecutive_wakes(&s.core, &s.lead_id) == 1
+            && !has_pending_batches(&s.core, &s.lead_id)
+            && s.core.store.list_queue(&s.lead_id).unwrap().is_empty()
+            && wake_prompt)
+            .then_some(())
+    })
+    .await
+    .expect("all-Stopped batch enqueues one wake note");
     assert!(
         s.core.store.crew_goal(&s.lead_id).unwrap().is_none(),
         "a non-goal channel task records no goal proof or verification receipt"
@@ -194,7 +206,7 @@ async fn a_productive_long_task_pauses_at_the_twenty_step_window_and_continue_re
         "the parent transcript carries the outcome assistant message: {parent_messages:?}"
     );
     println!(
-        "TRACE_A hit_at_step_21 step_count=21 turns_used=1 effective=21 hit=true run_state=Cancelled bot_state=Paused status_label=Stopped · turn budget billable=21 wakes=0 pending_batches=false parent_assistant_message=true error={pause_error}"
+        "TRACE_A hit_at_step_21 step_count=21 turns_used=1 effective=21 hit=true run_state=Cancelled bot_state=Paused status_label=Stopped · turn budget billable=21 wakes=1 pending_batches=false parent_assistant_message=true error={pause_error}"
     );
 
     // Read-only check of the other composer: a person's `continue` in the main/human composer
@@ -354,7 +366,6 @@ async fn a_productive_long_task_pauses_at_the_twenty_step_window_and_continue_re
         s.core.crew.channels.task_turns_used(&s.lead_id, &task_id),
         1
     );
-    assert_eq!(consecutive_wakes(&s.core, &s.lead_id), 0);
     println!(
         "TRACE_A second_window step_count=20 turns_used=1 effective=20 hit=false billable=20 run_state=Completed bot_state=Dormant status_label=Done task_turns_used=1"
     );

@@ -224,11 +224,11 @@ test("redact-settings-narrow: secrets rows, formats, and pattern columns adapt c
       await expectFitsInside(line, 768);
     }
 
-    // 640 px (<= 640): settings nav becomes a horizontal strip, pattern table drops Type/Applies to, and Add a pattern stacks .secrets-two.
+    // 640 px (<= 640): the Settings sidebar sits behind the narrow drawer bar, the pattern table drops Type/Applies to, and Add a pattern stacks .secrets-two.
     await page.setViewportSize({ width: 640, height: 900 });
     await noPageHorizontalOverflow(page);
     expect(await page.locator(".settings-page").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(1);
-    expect(await page.locator(".settings-nav").evaluate((el) => getComputedStyle(el).flexDirection)).toBe("row");
+    await expect(page.locator(".settings-narrow-bar")).toBeVisible();
     await expect(table.getByRole("columnheader", { name: "Type" })).toBeHidden();
     await expect(table.getByRole("columnheader", { name: "Applies to" })).toBeHidden();
     await expectFitsInside(table, 640);
@@ -236,11 +236,11 @@ test("redact-settings-narrow: secrets rows, formats, and pattern columns adapt c
       await expectFitsInside(line, 640);
     }
 
-    // 520 px (<= 640): stacked settings nav + pattern table without Type/Applies to, and Add a pattern stacks .secrets-two.
+    // 520 px (<= 640): the narrow drawer bar stays, the pattern table has no Type/Applies to, and Add a pattern stacks .secrets-two.
     await page.setViewportSize({ width: 520, height: 900 });
     await noPageHorizontalOverflow(page);
     expect(await page.locator(".settings-page").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(1);
-    expect(await page.locator(".settings-nav").evaluate((el) => getComputedStyle(el).flexDirection)).toBe("row");
+    await expect(page.locator(".settings-narrow-bar")).toBeVisible();
     await expect(table.getByRole("columnheader", { name: "Type" })).toBeHidden();
     await expect(table.getByRole("columnheader", { name: "Applies to" })).toBeHidden();
     await expectFitsInside(table, 520);
@@ -399,12 +399,12 @@ test("details-popover-narrow: opens in the overlay Thread context panel with wra
     await expectWithinBox(el, popBox);
   }
 
-  // Below 600 px the phone closes the desktop panel; reopening Details uses the full-screen sheet with Back to thread.
+  // Below 600 px the phone closes the desktop panel; reopening Details uses the full-screen sheet with Close in the strip.
   await page.setViewportSize({ width: 500, height: 844 });
   await expect(panel).toHaveCount(0);
   const sheetCard = await openDetails(page);
   await expect(panel).toHaveAttribute("data-mode", "sheet");
-  await expect(panel.locator(".drawer-head").getByRole("button", { name: "Back to thread", exact: true })).toBeVisible();
+  await expect(panel.locator(".ctx-strip").getByRole("button", { name: "Close side panel", exact: true })).toBeVisible();
   await expect(panel.locator(".details-grab")).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "Thread details" })).toHaveCount(0);
   await expect(sheetCard).toBeVisible();

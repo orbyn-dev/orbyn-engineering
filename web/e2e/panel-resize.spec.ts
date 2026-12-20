@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { tabMenuAction } from "./support/workspacePanel";
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
@@ -88,7 +89,11 @@ for (const reducedMotion of ["reduce", "no-preference"] as const) {
     await expect.poll(() => edge.evaluate(el => Math.abs(Number(el.getAttribute("aria-valuenow")) -
       el.parentElement!.getBoundingClientRect().width))).toBeLessThan(1);
     expect(await page.locator(".thread-main").evaluate(el => el.clientWidth)).toBeGreaterThanOrEqual(360);
-    await page.getByRole("button", { name: "Maximise panel" }).click();
+    // The strip has no pointers when it is empty: open a tab so the right-click tab menu, and its Maximise panel action, exist.
+    await page.getByRole("button", { name: "Open a tab" }).click();
+    await page.getByRole("menuitem", { name: /^Changes/ }).click();
+    await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
+    await tabMenuAction(page, "Maximise panel");
     await expect(page.locator(".thread-main")).toBeHidden();
     await page.keyboard.press("Escape");
     await expect(toggle).toBeFocused();

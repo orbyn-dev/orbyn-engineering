@@ -1,9 +1,10 @@
 import { Maximize2, Minimize2, Pencil, Plus, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TerminalInfo } from "../../../generated/TerminalInfo";
 import { toFailure } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
-import { checkoutApi, forgetPersonKey, personKeyProtocols, type CheckoutApi, type CodeRoot } from "../api";
+import { forgetPersonKey, personKeyProtocols, type CheckoutApi, type CodeRoot } from "../api";
+import { rootKey, sessionFor, type CodeSession } from "../session/codeSession";
 import "./CodeTerminal.css";
 
 interface Props {
@@ -13,20 +14,27 @@ interface Props {
 }
 
 export function CodeTerminal({ root, ...props }: Props) {
-  const { projectId, repoId, worktreeId, revision } = root;
-  const api = useMemo(() => checkoutApi({ projectId, repoId, worktreeId, revision }), [projectId, repoId, worktreeId, revision]);
-  return <Sessions key={JSON.stringify([projectId, repoId, worktreeId, revision])} api={api} {...props} />;
+  return <Sessions key={rootKey(root)} session={sessionFor(root)} {...props} />;
 }
 
-function Sessions({ api, onClose, readOnly }: Omit<Props, "root"> & { api: CheckoutApi }) {
+function Sessions({ session, onClose, readOnly }: Omit<Props, "root"> & { session: CodeSession }) {
+  const { api, store } = session;
   const [rows, setRows] = useState<TerminalInfo[]>([]);
-  const [id, select] = useState("");
+  const [id, select] = useState(() => store.getState().terminalId);
   const [mode, setMode] = useState<"normal" | "rename" | "stop">("normal");
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [expanded, expand] = useState(false);
   const [reload, refresh] = useState(0);
   const current = rows.find((item) => item.id === id) ?? rows[0];
+
+  // Remember only a selection confirmed by this checkout's list. A late response
+  // after unmount must not change a newer selection in the same checkout.
+  const activeId = current?.id;
+  useEffect(() => {
+    if (!activeId && (busy || error)) return;
+    if (store.getState().terminalId !== activeId) store.setState({ terminalId: activeId });
+  }, [store, activeId, busy, error]);
 
   useEffect(() => {
     const controller = new AbortController();

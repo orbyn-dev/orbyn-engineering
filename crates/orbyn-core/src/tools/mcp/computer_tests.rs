@@ -16,6 +16,7 @@ use super::{INVALID_PARAMS, METHOD_NOT_FOUND, McpBinding, McpService};
 use crate::conversation::questions::QuestionDesk;
 use crate::governance::approvals::{ApprovalGate, RunScope};
 use crate::governance::computer::{ComputerConfig, ComputerGateway, LocalBackend};
+use crate::host::shell::ShellBridge;
 use crate::project::workspace::Workspace;
 use crate::store::{Admission, NewProject, NewThread, Store};
 use crate::testing::TempDir;
@@ -157,10 +158,23 @@ fn world() -> World {
     }
 
     let driver = sample_driver();
-    let backend = Arc::new(LocalBackend::with_driver(
-        ComputerConfig::default(),
-        driver.clone(),
-    ));
+    let shell = Arc::new(ShellBridge::default());
+    let (lines, mut sent) = tokio::sync::mpsc::unbounded_channel();
+    shell.attach(lines);
+    let responder = shell.clone();
+    tokio::spawn(async move {
+        while let Some(line) = sent.recv().await {
+            if let Some(id) = line.get("request_id").and_then(Value::as_str) {
+                responder.on_line(
+                    &json!({"type":"computer_overlay_answer","request_id":id,"ok":true})
+                        .to_string(),
+                );
+            }
+        }
+    });
+    let backend = Arc::new(
+        LocalBackend::with_driver(ComputerConfig::default(), driver.clone()).with_shell(shell),
+    );
     let gate = Arc::new(ApprovalGate::new(store.clone(), Duration::from_secs(5)));
     let gateway = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
     let questions = Arc::new(QuestionDesk::new(store.clone(), Duration::from_secs(5)));
@@ -311,7 +325,7 @@ fn desktop_schema_documents_the_clipboard_restore_tradeoff() {
 }
 
 #[tokio::test]
-async fn guide_only_allows_observe_hides_unavailable_overlay_tools_and_blocks_mutating_tools() {
+async fn guide_only_allows_observe_annotate_stop_and_blocks_mutating_tools() {
     let w = world();
     set_mode(&w, ComputerMode::GuideOnly);
 
@@ -320,6 +334,9 @@ async fn guide_only_allows_observe_hides_unavailable_overlay_tools_and_blocks_mu
         vec![
             "computer_list_apps",
             "computer_observe_window",
+            "computer_annotate",
+            "computer_clear_overlay",
+            "computer_stop",
             "computer_browser_text",
             "computer_browser_screenshot",
         ]
@@ -388,28 +405,28 @@ async fn guide_only_allows_observe_hides_unavailable_overlay_tools_and_blocks_mu
             .is_some()
     );
 
-    // Overlay tools are hidden from tools/list and refuse calls before any approval prompt.
-    for (tool, args) in [
-        (
-            "computer_annotate",
-            json!({ "command": { "kind": "clear" } }),
-        ),
-        ("computer_clear_overlay", json!({})),
-        ("computer_stop", json!({})),
+    for cmd in [
+        json!({ "kind": "mark", "rect": { "x": 10.0, "y": 20.0, "width": 100.0, "height": 40.0 }, "label": "Click" }),
+        json!({ "kind": "arrow", "from": { "x": 5.0, "y": 5.0 }, "to": { "x": 50.0, "y": 50.0 } }),
+        json!({ "kind": "landmarks", "items": [{ "id": 1, "rect": { "x": 10.0, "y": 20.0, "width": 100.0, "height": 40.0 }, "label": "Submit" }] }),
     ] {
-        let res = call_tool(&w, tool, args).await;
-        assert_eq!(res["error"]["code"], METHOD_NOT_FOUND, "{tool}: {res}");
-        assert!(
-            res["error"]["message"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("unavailable"),
-            "{tool}: {res}"
+        let res = parse_tool_payload(
+            &call_tool(&w, "computer_annotate", json!({ "command": cmd })).await,
         );
+        assert_eq!(res["data"]["overlay"], true);
     }
+
+    let clear = parse_tool_payload(&call_tool(&w, "computer_clear_overlay", json!({})).await);
+    assert_eq!(clear["data"]["overlay"], true);
+    assert_eq!(clear["data"]["command"]["kind"], "clear");
+
+    let stop = parse_tool_payload(&call_tool(&w, "computer_stop", json!({})).await);
+    assert_eq!(stop["data"]["stopped"], true);
+    assert_eq!(stop["data"]["command"]["kind"], "clear");
+
     assert!(
         w.store.pending_for_thread(&w.thread_id).unwrap().is_empty(),
-        "hidden overlay tools must not request approval"
+        "overlay tools in Guide-only mode need no approval"
     );
 }
 
@@ -423,6 +440,9 @@ async fn controlled_enforces_consent_blocks_protected_and_executes_native_action
         vec![
             "computer_list_apps",
             "computer_observe_window",
+            "computer_annotate",
+            "computer_clear_overlay",
+            "computer_stop",
             "computer_browser_text",
             "computer_browser_screenshot",
             "computer_ax_action",

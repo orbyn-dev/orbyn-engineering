@@ -172,9 +172,11 @@ function configFor(ctx: MockContext, state: ProviderStateMock, id: string): Prov
   let view: ProviderConfigView;
   if (family === "codex") view = { ...codexConfig(id), ...(instance ? { connection: instance.id, path: "~/.codex-work/config.toml" } : {}) };
   else if (family === "claude") view = { ...claudeConfig(id), ...(instance ? { connection: instance.id, path: "~/.claude-work/settings.json" } : {}) };
-  else if (family === "deepseek") view = unsupported(id, "DeepSeek Harness runs from Orbyn's bundled runtime and keeps an Orbyn-owned profile. Orbyn does not edit it as a native configuration file.", false);
   else if (family === "opencode") view = unsupported(id, "OpenCode keeps its configuration in its own JSON profile. Orbyn does not edit it; reopen OpenCode's configuration instead.", true, "~/.config/opencode/opencode.json");
-  else view = unsupported(id, `Orbyn does not edit ${instance?.name ?? id}'s configuration yet. Use the provider's own configuration instead.`, true, "Open the provider's own settings or configuration file, then recheck.");
+  else {
+    const name = ctx.engines.find((entry) => entry.id === id)?.name ?? instance?.name ?? id;
+    view = unsupported(id, `Orbyn does not edit ${name}'s configuration yet. Use the provider's own configuration instead.`, true, "Open the provider's own settings or configuration file, then recheck.");
+  }
   view = { ...view, ...(instance ? { connection: instance.id } : {}) };
   const snapshot = state.snapshots.get(id);
   if (snapshot && snapshot.generationAfter !== view.generation) state.snapshots.delete(id);

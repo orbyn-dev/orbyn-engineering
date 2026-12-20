@@ -1,7 +1,8 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { LiveEscapeSettings } from "./LiveEscapeSettings";
+import { useConnection } from "../../../../product/state/connection";
 import { detail, log, possible, posts, project, stubFetch, type Answer, type Call } from "./support";
 
 const defaults = { report_days: 60, follow_up_days: 14, min_merges: 10, rate_multiple: 2, stored: false };
@@ -11,6 +12,7 @@ let answers: { preview: Answer; projects: Answer; log: Answer; logConfirmed: Ans
 
 beforeEach(() => {
   calls = [];
+  useConnection.setState({ crewPreview: true });
   answers = {
     preview: { status: 200, body: { enabled: true } },
     projects: { status: 200, body: [project] },
@@ -82,16 +84,10 @@ describe("the escape constants on the real thresholds read", () => {
   });
 
   it("draws nothing and reads no escape route while Crew Preview is off", async () => {
-    answers.preview = { status: 404, body: { code: "not_found", message: "Not found" } };
+    useConnection.setState({ crewPreview: false });
     const { container } = render(<LiveEscapeSettings />);
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
-    // The preview call was answered 404: let its response settle and the screen react before asserting, so a screen that drew anyway fails here.
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
     expect(container).toBeEmptyDOMElement();
+    expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(false);
     expect(calls.some(({ url }) => url.includes("/api/crew/escapes"))).toBe(false);
   });
 });

@@ -45,6 +45,8 @@ async fn a_diff_reads_only_the_repository_its_scope_names() {
 
 #[tokio::test]
 async fn a_diff_of_an_untrusted_repository_is_refused() {
+    use crate::source_control::git;
+
     let dir = TempDir::new();
     let core = core(&dir, true).await;
     let (main, other) = two_repos(&dir);
@@ -72,6 +74,34 @@ async fn a_diff_of_an_untrusted_repository_is_refused() {
     assert!(
         core.thread_diff(&thread).await.is_ok(),
         "the trusted primary still reads"
+    );
+    // Turn totals sum only the trusted repository and name the untrusted one as skipped.
+    let index = dir.path().join("checkpoint-index");
+    let start = git::snapshot(&main, None, &index).await.unwrap();
+    std::fs::write(main.join("trusted.txt"), "trusted\n").unwrap();
+    let end = git::snapshot(&main, None, &index).await.unwrap();
+    core.store
+        .add_repository_checkpoint(&thread, "run", &project, &start)
+        .unwrap();
+    core.store
+        .finish_repository_checkpoint("run", &project, &end)
+        .unwrap();
+    core.store.add_checkpoint(&thread, "run", &start).unwrap();
+    core.store.finish_checkpoint("run", &end).unwrap();
+    let totals = core.thread_turn_totals(&thread).await.unwrap();
+    assert_eq!(totals.len(), 1);
+    assert_eq!((totals[0].files, totals[0].skipped), (1, 1));
+    // A thread whose repositories are all untrusted has no readable totals.
+    let only_untrusted = multi_thread(&core, &project, &[(&added.id, "other", &other)]);
+    core.store
+        .add_checkpoint(&only_untrusted, "run-untrusted", &start)
+        .unwrap();
+    core.store.finish_checkpoint("run-untrusted", &end).unwrap();
+    assert!(
+        core.thread_turn_totals(&only_untrusted)
+            .await
+            .unwrap()
+            .is_empty()
     );
 }
 
@@ -126,6 +156,12 @@ async fn a_turn_diff_reads_the_checkpoint_in_the_repository_its_scope_names() {
         .finish_repository_checkpoint("run-second", &other_id, &second_end)
         .unwrap();
     core.store
+        .add_repository_checkpoint(&thread, "run-second", &project, &primary_start)
+        .unwrap();
+    core.store
+        .finish_repository_checkpoint("run-second", &project, &primary_end)
+        .unwrap();
+    core.store
         .add_checkpoint(&thread, "run-second", &primary_start)
         .unwrap();
     core.store
@@ -135,6 +171,25 @@ async fn a_turn_diff_reads_the_checkpoint_in_the_repository_its_scope_names() {
         .await
         .unwrap();
     assert_eq!(diff_paths(&files), ["second.txt"]);
+    // Turn totals sum every trusted repository's checkpoint for the run. A repository with no checkpoint
+    // for that run is named as skipped instead of counting as no changes.
+    let totals = core.thread_turn_totals(&thread).await.unwrap();
+    let totals_for = |run: &str| totals.iter().find(|row| row.run_id == run).unwrap();
+    let primary = totals_for("run-primary");
+    assert_eq!(
+        (
+            primary.files,
+            primary.skipped,
+            primary.added,
+            primary.removed
+        ),
+        (1, 1, 1, 0)
+    );
+    let both = totals_for("run-second");
+    assert_eq!(
+        (both.files, both.skipped, both.added, both.removed),
+        (2, 0, 2, 0)
+    );
 }
 
 /// A run with a checkpoint in each of a two-repository thread's worktrees, taken before either one changed.

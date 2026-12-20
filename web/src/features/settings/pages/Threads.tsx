@@ -30,38 +30,59 @@ const lengthText = (minutes: number) =>
   minutes % 60 === 0 ? `${minutes / 60} ${minutes === 60 ? "hour" : "hours"}` : `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
 
 /** The choices a thread's Snooze menu offers, in this order. */
-function SnoozePresets({ presets, save }: { presets: SnoozePreset[]; save(next: SnoozePreset[]): void }) {
+function SnoozePresets({ presets, save, disabled, onSwitchGlobal }: {
+  presets: SnoozePreset[];
+  save(next: SnoozePreset[]): Promise<boolean>;
+  disabled?: boolean;
+  onSwitchGlobal?: () => void;
+}) {
   const [label, setLabel] = useState("");
   const [minutes, setMinutes] = useState("");
-  const valid = label.trim() !== "" && Number(minutes) > 0 && Number(minutes) <= MAX_MINUTES;
+  const [saving, setSaving] = useState(false);
+  const minutesNumber = Number(minutes);
+  const valid = label.trim() !== "" && minutes.trim() !== "" && Number.isInteger(minutesNumber)
+    && minutesNumber > 0 && minutesNumber <= MAX_MINUTES;
   return (
     <>
       <p className="set-grp">Snooze presets</p>
-      <SettingGroup>
-        {presets.map((preset) => (
-          <SettingRow key={preset.label} title={preset.label}>
-            <span className="t3">{lengthText(preset.minutes)}</span>
-            <Button small tone="quiet" aria-label={`Remove ${preset.label}`} onClick={() => save(presets.filter((entry) => entry !== preset))}>
-              Remove
-            </Button>
-          </SettingRow>
-        ))}
-      </SettingGroup>
-      <div className="set-add" aria-label={settingsLabel("threads-add-a-preset")} id="threads-add-a-preset" tabIndex={-1}>
-        <input aria-label="Preset name" placeholder="Name" value={label} onChange={(event) => setLabel(event.target.value)} />
-        <input aria-label="Preset minutes" type="number" min="1" placeholder="Minutes" value={minutes} onChange={(event) => setMinutes(event.target.value)} />
-        <Button
-          small
-          disabled={!valid || presets.length >= MAX_PRESETS}
-          onClick={() => {
-            save([...presets, { label: label.trim(), minutes: Number(minutes) }]);
-            setLabel("");
-            setMinutes("");
-          }}
-        >
-          Add
-        </Button>
-      </div>
+      {disabled ? (
+        <p className="setting-line-desc">
+          Applies to this device. Switch to All projects to edit snooze presets.
+          {onSwitchGlobal ? <>{" "}<Button small tone="quiet" onClick={onSwitchGlobal}>Switch to All projects</Button></> : null}
+        </p>
+      ) : null}
+      <fieldset className="preference-control" disabled={disabled || saving}>
+        <SettingGroup>
+          {presets.map((preset, index) => (
+            <SettingRow key={`${index}:${preset.label}:${preset.minutes}`} title={preset.label}>
+              <span className="t3">{lengthText(preset.minutes)}</span>
+              <Button small tone="quiet" aria-label={`Remove ${preset.label}`} onClick={() => save(presets.filter((entry) => entry !== preset))}>
+                Remove
+              </Button>
+            </SettingRow>
+          ))}
+        </SettingGroup>
+        <div className="set-add" aria-label={settingsLabel("threads-add-a-preset")} id="threads-add-a-preset" tabIndex={-1}>
+          <input aria-label="Preset name" placeholder="Name" value={label} onChange={(event) => setLabel(event.target.value)} />
+          <input aria-label="Preset minutes" type="number" min="1" step="1" placeholder="Minutes" value={minutes} onChange={(event) => setMinutes(event.target.value)} />
+          <Button
+            small
+            disabled={!valid || presets.length >= MAX_PRESETS}
+            onClick={() => {
+              if (!valid || saving) return;
+              setSaving(true);
+              void save([...presets, { label: label.trim(), minutes: minutesNumber }]).then((saved) => {
+                if (saved) {
+                  setLabel("");
+                  setMinutes("");
+                }
+              }).finally(() => setSaving(false));
+            }}
+          >
+            Add
+          </Button>
+        </div>
+      </fieldset>
     </>
   );
 }
@@ -74,10 +95,14 @@ export function ThreadsSection() {
   const setPrefs = useUi((state) => state.setPrefs);
   const projectScoped = scope?.active && scope.query.selection && scope.query.selection.kind !== "all_projects";
 
-  const save = (change: (current: ServerSettings) => ServerSettings) => {
+  const save = (change: (current: ServerSettings) => ServerSettings): Promise<boolean> => {
     setError(null);
-    api.updateSettings(change).then(settings.setData, (failure: unknown) => {
+    return api.updateSettings(change).then((next) => {
+      settings.setData(next);
+      return true;
+    }, (failure: unknown) => {
       setError(toFailure(failure).message);
+      return false;
     });
   };
 
@@ -113,13 +138,18 @@ export function ThreadsSection() {
           description: "Agents can open pages and click in the Browser panel" },
         { key: "continue_threads_after_update", title: settingsLabel("threads-continue-after-update"),
           description: "Resume threads the update interrupted" },
+        { key: "context_recovery_host_trigger", title: settingsLabel("threads-recover-context"),
+          description: "Compact a finished thread automatically when the host finds its context nearly full" },
         { key: "project_title_instructions", title: settingsLabel("threads-title-instructions"),
           description: "How a thread’s name is written", multiline: true },
       ] }]} />
       <TextGenerators />
-      <fieldset className="preference-control" disabled={Boolean(projectScoped)}>
-        <SnoozePresets presets={data.snooze_presets} save={(snooze_presets) => save((current) => ({ ...current, snooze_presets }))} />
-      </fieldset>
+      <SnoozePresets
+        presets={data.snooze_presets}
+        disabled={Boolean(projectScoped)}
+        onSwitchGlobal={scope ? () => scope.select(undefined) : undefined}
+        save={(snooze_presets) => save((current) => ({ ...current, snooze_presets }))}
+      />
       {error ? (
         <p className="field-error" role="alert">
           {error}

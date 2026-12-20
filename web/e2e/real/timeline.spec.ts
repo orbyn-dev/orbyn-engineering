@@ -331,6 +331,7 @@ test("rich Markdown renders: table, math, diagram, links, image and details", as
   await expect(page.locator(".md table th").nth(1)).toHaveCSS("text-align", "right");
   await expect(page.getByText("Inline math $e^{i\\pi} + 1 = 0$", { exact: false })).toBeVisible();
   await page.goto(`${service.page}#/settings/chat`);
+  await page.getByRole("button", { name: "More chat & links", exact: true }).click();
   await page.getByRole("switch", { name: "Render maths" }).check();
   await page.goBack();
   await expect(page.locator(".katex").first()).toBeVisible();
@@ -435,6 +436,7 @@ test("changed files list per turn and open the diff; a delegated thread runs on 
 test("a large turn opens Changes when asked to, and another thread's finish is announced", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 800 });
   await page.goto(`${service.page}#/settings/chat`);
+  await page.getByRole("button", { name: "More chat & links", exact: true }).click();
   await page.getByRole("switch", { name: "Open Changes after large turns" }).check();
   await page.keyboard.press("Escape");
   await page.goto(`${service.page}#/new/${projectId}`);

@@ -1,6 +1,7 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CounterexampleComparisonView } from "../../../generated/CounterexampleComparisonView";
 import type { CounterexampleProject } from "../../../generated/CounterexampleProject";
 import { useConnection } from "../../../product/state/connection";
 import { counterexamplesApi } from "./api";
@@ -51,7 +52,46 @@ const ready: CounterexampleProject = {
   comparisons: [],
 };
 
-const api = { list: vi.fn(), startRun: vi.fn(), cancelRun: vi.fn() };
+const variantReady: CounterexampleProject = {
+  ...ready,
+  runner: {
+    ...ready.runner,
+    capabilities: { ...ready.runner.capabilities!, supportsVariants: true },
+  },
+};
+
+function comparisonView(overrides: Record<string, unknown> = {}): CounterexampleComparisonView {
+  return {
+    comparison: {
+      id: "c1",
+      projectId: "p1",
+      scenarioId: "s1",
+      scenarioVersion: 1,
+      title: "Switching reviews keeps the detail",
+      state: "running",
+      versions: [],
+      candidates: [],
+      classificationReason: undefined,
+      error: undefined,
+      answer: undefined,
+      ...overrides,
+    },
+    stale: false,
+    canChoose: false,
+    canAcceptBoth: false,
+    canDefer: false,
+    canDismiss: false,
+  } as unknown as CounterexampleComparisonView;
+}
+
+const api = {
+  list: vi.fn(),
+  startRun: vi.fn(),
+  cancelRun: vi.fn(),
+  acceptScenario: vi.fn(),
+  compareStart: vi.fn(),
+  cancelComparison: vi.fn(),
+};
 
 beforeEach(() => {
   vi.restoreAllMocks();
@@ -59,6 +99,9 @@ beforeEach(() => {
   api.list.mockReset();
   api.startRun.mockReset();
   api.cancelRun.mockReset();
+  api.acceptScenario.mockReset();
+  api.compareStart.mockReset();
+  api.cancelComparison.mockReset();
   vi.mocked(counterexamplesApi).mockReturnValue(api as unknown as ReturnType<typeof counterexamplesApi>);
 });
 afterEach(() => {
@@ -127,5 +170,86 @@ describe("Counterexamples composer action", () => {
     expect(stop).toBeEnabled();
     await user.click(stop);
     expect(api.cancelRun).toHaveBeenCalledWith("r1");
+  });
+
+  it("accepts a draft scenario with its digest", async () => {
+    const draft = { ...scenario, id: "s2", status: "draft" as const };
+    api.list.mockResolvedValueOnce({ ...ready, scenarios: [draft] }).mockResolvedValue({ ...ready, scenarios: [{ ...draft, status: "active" as const }] });
+    api.acceptScenario.mockResolvedValue({ ...scenario, id: "s2" });
+    const user = await open();
+    const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
+    await user.click(await within(dialog).findByRole("button", { name: "Accept" }));
+    expect(api.acceptScenario).toHaveBeenCalledWith("s2", { digest: draft.digest });
+    expect(await within(dialog).findByRole("button", { name: "Run" })).toBeEnabled();
+  });
+
+  it("lists comparisons, stops a running one and starts a comparison from active candidates", async () => {
+    const running = comparisonView();
+    const stopped = comparisonView({ state: "inconclusive", error: "The comparison was cancelled." });
+    api.list.mockResolvedValueOnce({ ...variantReady, comparisons: [running] }).mockResolvedValue({ ...variantReady, comparisons: [stopped] });
+    api.cancelComparison.mockResolvedValue(stopped);
+    const user = await open();
+    const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
+    const comparisons = await within(dialog).findByRole("region", { name: "Comparisons" });
+    expect(within(comparisons).getByText("Switching reviews keeps the detail")).toBeVisible();
+    expect(within(comparisons).getByText("Comparing…")).toBeVisible();
+    await user.click(within(comparisons).getByRole("button", { name: "Stop" }));
+    expect(api.cancelComparison).toHaveBeenCalledWith("c1");
+    expect(await within(comparisons).findByText("Inconclusive")).toBeVisible();
+  });
+
+  it("starts a variant comparison with two candidate forms and the scenario digest", async () => {
+    api.list.mockResolvedValue(variantReady);
+    api.compareStart.mockResolvedValue(comparisonView());
+    const user = await open();
+    const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
+    const comparisons = await within(dialog).findByRole("region", { name: "Comparisons" });
+    expect(within(comparisons).getByText(/No comparisons yet/)).toBeVisible();
+    const labels = within(comparisons).getAllByLabelText("Label");
+    const revisions = within(comparisons).getAllByLabelText("Frozen revision");
+    const paths = within(comparisons).getAllByLabelText("Repository paths");
+    const behaviors = within(comparisons).getAllByLabelText("Behavior scopes");
+    await user.type(labels[0]!, "Blank while loading");
+    await user.type(revisions[0]!, "aaaaaaa");
+    await user.type(paths[0]!, "web/src/a.ts");
+    await user.type(behaviors[0]!, "reviews.identity");
+    await user.type(labels[1]!, "Keep #41, labelled");
+    await user.type(revisions[1]!, "bbbbbbb");
+    await user.type(paths[1]!, "web/src/b.ts");
+    await user.type(behaviors[1]!, "reviews.identity");
+    await user.click(within(comparisons).getByRole("button", { name: "Start comparison" }));
+    expect(api.compareStart).toHaveBeenCalledWith({
+      scenarioId: "s1",
+      digest: scenario.digest,
+      candidates: [
+        { id: "candidate-a", label: "Blank while loading", paths: ["web/src/a.ts"], behaviors: ["reviews.identity"], revision: "aaaaaaa" },
+        { id: "candidate-b", label: "Keep #41, labelled", paths: ["web/src/b.ts"], behaviors: ["reviews.identity"], revision: "bbbbbbb" },
+      ],
+      threadId: "t1",
+    });
+  });
+
+  it("labels only the live scenario as Running while another active scenario stays Run", async () => {
+    const second = { ...scenario, id: "s2", title: "Second scenario" };
+    const running = {
+      id: "r1",
+      projectId: "p1",
+      scenarioId: "s1",
+      scenarioVersion: 1,
+      digest: scenario.digest,
+      fixture: "reviewsSwitchIdentity" as const,
+      fixtureDigest: scenario.fixtureDigest,
+      revision: "runner",
+      status: "running" as const,
+      createdAt: "2026-12-16T01:00:00Z",
+      updatedAt: "2026-12-16T01:00:00Z",
+    };
+    api.list.mockResolvedValue({ ...ready, scenarios: [scenario, second], runs: [running] });
+    await open();
+    const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
+    expect(await within(dialog).findByRole("button", { name: "Running" })).toBeDisabled();
+    const runs = within(dialog).getAllByRole("button", { name: "Run" });
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toBeDisabled();
   });
 });

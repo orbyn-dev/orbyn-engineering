@@ -5,7 +5,6 @@
 //! first message; issue text going in travels as a field value, never as an argument.
 
 mod connect;
-pub(crate) mod kernel;
 mod read;
 mod shared;
 mod write;
@@ -58,7 +57,5 @@ use {
     std::sync::{Arc, Mutex},
 };
 
-#[cfg(test)]
-mod kernel_tests;
 #[cfg(test)]
 mod tests;

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
+import { setViewportWidth } from "../../../test-support";
 import * as inspectApi from "./inspectApi";
 import type { ArtifactInspection } from "./inspectApi";
 import { InspectArtifactPage } from "./InspectArtifactPage";
@@ -35,6 +36,18 @@ afterEach(() => {
 });
 
 describe("InspectArtifactPage", () => {
+  it("shows NarrowBack on a phone layout and omits it on desktop", () => {
+    setViewportWidth(1200);
+    const desktop = render(<InspectArtifactPage />);
+    expect(screen.queryByRole("link", { name: "Back to threads" })).toBeNull();
+    desktop.unmount();
+
+    setViewportWidth(390);
+    render(<InspectArtifactPage />);
+    expect(screen.getByRole("link", { name: "Back to threads" })).toHaveAttribute("href", "#/");
+    setViewportWidth(1200);
+  });
+
   it("I1: shows size, arm64 architecture, unverified signing label, and offers no launch action", async () => {
     const user = userEvent.setup();
     vi.spyOn(inspectApi, "inspectArtifact").mockResolvedValueOnce(makeInspection());

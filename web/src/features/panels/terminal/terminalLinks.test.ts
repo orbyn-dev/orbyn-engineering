@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
-import { findFileLinks, findLinks, findTerminalLinks } from "./terminalLinks";
+import { Terminal, type ILink } from "@xterm/xterm";
+import { describe, expect, it, vi } from "vitest";
+import { findFileLinks, findLinks, findTerminalLinks, linkProvider } from "./terminalLinks";
 
 describe("findLinks", () => {
   it("finds each address and leaves the sentence's punctuation out", () => {
@@ -55,5 +56,56 @@ describe("findTerminalLinks", () => {
       { kind: "url", url: "http://localhost:5173/x", start: 5, end: 28 },
       { kind: "file", path: "src/app.ts", line: null, column: null, start: 33, end: 43 },
     ]);
+  });
+});
+
+describe("linkProvider", () => {
+  async function output(text: string, cols = 8) {
+    const terminal = new Terminal({ cols, rows: 10 });
+    await new Promise<void>((resolve) => terminal.write(text, resolve));
+    const activate = vi.fn();
+    const provider = linkProvider(terminal, activate);
+    const links = (row: number) => {
+      let result: ILink[] = [];
+      provider.provideLinks(row, (found) => { result = found ?? []; });
+      return result;
+    };
+    return { links, activate, terminal };
+  }
+
+  it("opens the same complete path from either row with cell-correct coordinates", async () => {
+    const { links, activate, terminal } = await output("界 e\u0301 /a/b:3:2");
+    for (const row of [1, 2]) {
+      const [link] = links(row);
+      if (!link) throw new Error("Expected a wrapped file link");
+      expect(link.range).toEqual({ start: { x: 6, y: 1 }, end: { x: 5, y: 2 } });
+      link.activate({} as MouseEvent, link.text);
+      expect(activate).toHaveBeenLastCalledWith(expect.objectContaining({ path: "/a/b", line: 3, column: 2 }));
+    }
+    terminal.dispose();
+  });
+
+  it("keeps URL continuations separate from files and respects hard breaks and spaces", async () => {
+    const { links, terminal } = await output("https://a.co/b\r\n./a.txt ./b.txt");
+    expect(links(2).map((link) => link.text)).toEqual(["https://a.co/b"]);
+    expect(links(3).map((link) => link.text)).toEqual(["./a.txt"]);
+    expect(links(4).map((link) => link.text)).toEqual(["./b.txt"]);
+    terminal.dispose();
+  });
+
+  it("skips wrap padding and covers both columns of a wide final character", async () => {
+    const { links, terminal } = await output("/123456界");
+    expect(links(2)[0]).toMatchObject({
+      text: "/123456界",
+      range: { start: { x: 1, y: 1 }, end: { x: 2, y: 2 } },
+    });
+    terminal.dispose();
+  });
+
+  it("never offers fragments from oversized logical lines", async () => {
+    const { links, terminal } = await output("/foo/bar".repeat(600));
+    expect(links(1)).toEqual([]);
+    expect(links(600)).toEqual([]);
+    terminal.dispose();
   });
 });

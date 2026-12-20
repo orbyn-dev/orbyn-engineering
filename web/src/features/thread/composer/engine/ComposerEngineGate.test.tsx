@@ -138,7 +138,8 @@ describe("a refused mode", () => {
     expect(screen.getByRole("button", { name: "Choose another engine" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     expect(field()).toHaveValue("Run the tests.");
-    expect(screen.getByRole("button", { name: "Permissions: Supervised" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    expect(screen.getByRole("menuitem", { name: "Permissions: Supervised" })).toBeDisabled();
   });
 
   it("names Auto edits the way the frame does", async () => {
@@ -227,11 +228,12 @@ describe("a refused mode", () => {
 describe("the one mode", () => {
   it("reads No approvals (Cursor), cannot be opened, and says why", async () => {
     setup();
-    const pick = screen.getByRole("button", { name: "Permissions: No approvals (Cursor)" });
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    const pick = screen.getByRole("menuitem", { name: "Permissions: No approvals (Cursor)" });
     expect(pick).toBeDisabled();
     expect(pick).toHaveAttribute("title", "Cursor does not ask before acting, so this thread has one mode.");
     await userEvent.click(pick);
-    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByRole("menu", { name: "Composer options" })).toBeNull();
   });
 });
 
@@ -247,10 +249,13 @@ const readCss = (rel: string) => readFileSync(join(process.cwd(), rel), "utf8").
 function expectUnmanagedComposerChrome() {
   expect(contextRow()).toHaveTextContent("Unmanaged");
   expect(contextRow()).toHaveTextContent("Orbyn cannot ask before Kiro acts.");
-  const modelButton = screen.getByRole("button", { name: "Auto" });
+  fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+  const modelButton = screen.getByRole("menuitem", { name: /^Model/ });
+  expect(modelButton).toHaveTextContent("Auto");
   expect(within(modelButton).getByText("Unmanaged")).toBeVisible();
   expect(screen.queryByRole("button", { name: /^Profile:/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Permissions:/ })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: /^Permissions:/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
 }
 
 function expectNarrowNoticeCss() {
@@ -296,7 +301,7 @@ describe("another engine Orbyn cannot gate", () => {
     expect(contextRow()).toHaveTextContent("Orbyn cannot ask before Kiro acts.");
     const label = contextRow()?.querySelector(".unmanaged-label");
     expect(label).toHaveAttribute("title", "Orbyn cannot ask before Kiro acts.");
-    expect(screen.queryByRole("button", { name: /^Permissions:/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /^Permissions:/, hidden: true })).toBeNull();
   });
 
   it("draws a refused mode with Orbyn's words if the service ever sends one", async () => {
@@ -325,7 +330,8 @@ describe("an engine that falls back instead", () => {
         showContext
       />,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Permissions: Supervised" }));
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Permissions: Supervised" }));
     expect(screen.queryByRole("menuitemradio", { name: "Auto-accept edits" })).toBeNull();
     await act(async () => undefined);
     expect(document.querySelector(".access-refused")).toBeNull();

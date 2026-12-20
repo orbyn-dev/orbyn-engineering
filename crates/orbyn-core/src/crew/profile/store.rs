@@ -92,6 +92,9 @@ impl ProjectCrewStore {
                 );
                 let changed = profile.state != prev_state || profile.stale_reasons != prev_reasons;
                 if changed {
+                    if profile.chief_wake_ceiling.is_none() {
+                        profile.chief_wake_ceiling = Some(profile.effective_chief_wake_ceiling());
+                    }
                     profile.updated_at = rfc3339(unix_now());
                 }
                 Ok((profile, changed))
@@ -157,9 +160,10 @@ impl ProjectCrewStore {
                 proposal.profile.work_mode = current.work_mode;
                 proposal.profile.default_thread_mode = current.default_thread_mode;
                 // Re-probing keeps the pinned or migrated consecutive Chief wake ceiling.
-                proposal.profile.chief_wake_ceiling = current.chief_wake_ceiling;
-                // Re-probing keeps the effective execution policy: continuous stays continuous,
-                // an explicit finite policy stays finite, and a legacy record is pinned finite.
+                proposal.profile.chief_wake_ceiling = Some(current.effective_chief_wake_ceiling());
+                // Re-probing keeps the effective execution policy: continuous (including the new
+                // profile default) stays continuous, an explicit finite policy stays finite, and a
+                // legacy record without the field is pinned finite.
                 proposal.profile.execution_policy = Some(current.effective_execution_policy());
                 let next = proposal.profile.clone();
                 proposal_out = Some(proposal);
@@ -252,7 +256,7 @@ impl ProjectCrewStore {
                 // pinned on the stored profile; supplying one replaces it and must be positive.
                 // Zero is never a sentinel.
                 profile.chief_wake_ceiling = match profile.chief_wake_ceiling {
-                    None => current.chief_wake_ceiling,
+                    None => Some(current.effective_chief_wake_ceiling()),
                     Some(0) => {
                         return Err(CoreError::Invalid(
                             "chief_wake_ceiling must be at least 1".into(),
@@ -262,10 +266,11 @@ impl ProjectCrewStore {
                 };
                 // A supplied execution policy must be one this build understands: version 1 with
                 // a known finite/continuous mode. Unknown versions or modes are refused on save
-                // rather than silently treated as finite or continuous. A legacy client that
-                // omits the field keeps the stored policy (legacy reads are finite; explicit
-                // finite or continuous stay, and a stored future/unknown policy stays as stored
-                // for newer builds); a new profile that omits it pins finite v1.
+                // rather than silently treated as finite or continuous. A client that omits the
+                // field keeps the stored/current policy: a legacy record stays finite (old-client
+                // omitted save on legacy), explicit finite stays finite, continuous stays
+                // continuous, a stored future/unknown policy stays as stored for newer builds,
+                // and only a brand-new profile (unconfigured default) inherits continuous v1.
                 if let Some(policy) = &profile.execution_policy {
                     if policy.version != EXECUTION_POLICY_VERSION {
                         return Err(CoreError::Invalid(format!(

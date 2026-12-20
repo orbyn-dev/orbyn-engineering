@@ -123,8 +123,8 @@ impl Core {
             );
         }
         let budget_msg = format!(
-            "Turn budget ({turn_budget}) reached for task '{}'. Reply \"continue\" to grant another turn window and resume.",
-            item.task_id
+            "Turn budget ({turn_budget}) reached for task '{}'. Open {}'s conversation and choose Continue to grant another turn window and resume.",
+            item.task_id, bot_cfg.name
         );
         let _ = self.crew.channels.pause_bot_task(
             thread_id,
@@ -205,7 +205,16 @@ impl Core {
             reg.helper_caller_by_task.remove(task_id)
         };
         let mut should_rekick = false;
-        if let Ok(snap) = self.crew.bot_drain.abort_acquiring(thread_id, bot_id) {
+        if let Ok(snap) = self
+            .crew
+            .bot_drain
+            .abort_acquiring(thread_id, bot_id)
+            .or_else(|_| {
+                self.crew
+                    .bot_drain
+                    .settle_interrupted_turn(thread_id, bot_id, true)
+            })
+        {
             should_rekick = snap.state == BotSessionState::Queued
                 || !self
                     .crew
@@ -260,7 +269,7 @@ impl Core {
 
     #[allow(clippy::too_many_arguments)]
     pub(in crate::crew::channel_runner) fn post_bot_outcome_to_parent(
-        &self,
+        self: &Arc<Self>,
         parent_thread_id: &str,
         bot_id: &str,
         bot_name: &str,
@@ -347,5 +356,8 @@ impl Core {
                 );
             }
         }
+        // A task linked to a Counterexamples finding advances the bounded repair and independent
+        // verification loop; every other task is ignored by the lookup.
+        self.counterexample_task_settled(task_id);
     }
 }

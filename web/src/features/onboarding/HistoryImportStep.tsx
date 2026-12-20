@@ -98,7 +98,7 @@ export function HistoryImportStep({
         </h2>
         <p className="welcome-quiet">
           {scanFailed
-            ? "Orbyn couldn’t look for past sessions just now. Scan again, or finish and look later in Settings › Providers."
+            ? "Couldn’t scan past sessions. Try again now or later in Settings › Providers."
             : "No past agent sessions found. Check later in Settings › Providers."}
         </p>
         <div className="welcome-wizard-actions">
@@ -155,17 +155,16 @@ export function HistoryImportStep({
   return (
     <>
       <h2 id="welcome-title" ref={heading} tabIndex={-1}>
-        Bringing in your agent history
+        Agent history
       </h2>
       <p className="welcome-quiet" aria-live="polite">
-        Importing {total} {total === 1 ? "session" : "sessions"} as threads. You can keep using Orbyn while this runs.
+        {complete ? (failed > 0 ? "Import finished with errors" : "Import complete") : "Importing sessions as threads. You can keep working."}
       </p>
       <div className="welcome-import-prog">
         <span className="welcome-import-bar" role="progressbar" aria-label="Import progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
           <i style={{ transform: `scaleX(${percent / 100})` }} />
         </span>
         <small>
-          <span>{complete ? (failed > 0 ? "Done, with some left" : "Done") : "Importing…"}</span>
           <span>
             {settled} of {total}
           </span>
@@ -173,7 +172,7 @@ export function HistoryImportStep({
       </div>
       {failed > 0 ? (
         <p className="welcome-import-failed" role="status">
-          {failed} {failed === 1 ? "session" : "sessions"} couldn't be imported. You can try them again in Settings › Providers.
+          {failed} {failed === 1 ? "session" : "sessions"} couldn't be imported. Retry in Settings › Providers.
         </p>
       ) : null}
       <div className="welcome-wizard-actions">
@@ -181,12 +180,15 @@ export function HistoryImportStep({
           Back
         </NativeButton>
         <span className="welcome-actions-end">
-          <NativeButton size="sm" variant="ghost" onClick={onFinish}>
-            Run in background
+          {/* Keep the active button mounted so keyboard focus survives completion. */}
+          <NativeButton size="sm" variant={complete ? "primary" : "ghost"} onClick={onFinish}>
+            {complete ? "Finish" : "Run in background"}
           </NativeButton>
-          <NativeButton size="sm" variant="primary" disabled={!complete} onClick={onFinish}>
-            Finish
-          </NativeButton>
+          {!complete ? (
+            <NativeButton size="sm" variant="primary" disabled>
+              Finish
+            </NativeButton>
+          ) : null}
         </span>
       </div>
     </>

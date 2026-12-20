@@ -35,8 +35,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use orbyn_contracts::{
     AgUiEvent, AuthState, BotEffort, BotFaceShape, BotSessionState, CrewBotConfig, CrewBotRole,
-    CrewThreadMode, CrewWorkMode, EngineCapabilities, EngineTier, ModelInfo, PermissionMode,
-    ProjectCrewProfile, ProjectCrewProfileState,
+    CrewExecutionPolicy, CrewThreadMode, CrewWorkMode, EngineCapabilities, EngineTier, ModelInfo,
+    PermissionMode, ProjectCrewProfile, ProjectCrewProfileState,
 };
 use tokio::sync::mpsc;
 
@@ -157,7 +157,9 @@ pub(super) fn test_profile(project_id: &str, bot: CrewBotConfig) -> ProjectCrewP
         max_parallel_bots: 4,
         turn_budget: 20,
         chief_wake_ceiling: None,
-        execution_policy: None,
+        // Test fixture models explicit finite channel behavior; new-profile default continuous
+        // is covered in profile/execution_policy tests.
+        execution_policy: Some(CrewExecutionPolicy::default()),
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),

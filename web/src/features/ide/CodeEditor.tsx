@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { basicSetup } from "codemirror";
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type ChangeSet, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { indentWithTab } from "@codemirror/commands";
 import { gotoLine, openSearchPanel } from "@codemirror/search";
@@ -42,6 +42,20 @@ const mode = new Compartment();
 const language = new Compartment();
 const listener = new Compartment();
 const readMode = (locked: boolean) => [EditorState.readOnly.of(locked), EditorView.editable.of(!locked)];
+
+/** The edited text carved from the previous string and the transaction's changes, never serializing the whole CodeMirror tree. */
+function applyChanges(previous: string, update: { changes: ChangeSet; startState: EditorState; state: EditorState }): string {
+  const { doc: before, lineBreak } = { doc: update.startState.doc, lineBreak: update.state.lineBreak };
+  const crlf = lineBreak === "\r\n";
+  const offset = (position: number) => (crlf ? position + before.lineAt(position).number - 1 : position);
+  let next = "";
+  let at = 0;
+  update.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    next += previous.slice(at, offset(fromA)) + inserted.sliceString(0, inserted.length, lineBreak);
+    at = offset(toA);
+  });
+  return next + previous.slice(at);
+}
 
 type Props = {
   focusRequest?: FocusRequest;
@@ -98,7 +112,7 @@ export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Prop
     }
     view.dispatch({ effects: listener.reconfigure(EditorView.updateListener.of(update => {
       if (update.docChanged) {
-        editorText.current = update.state.sliceDoc();
+        editorText.current = applyChanges(editorText.current, update);
         session.update(path, { text: editorText.current, pinned: true });
       }
       if (view.hasFocus && (update.selectionSet || update.focusChanged || update.docChanged)) report();

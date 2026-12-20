@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ApiFailure,
   securityApi,
   type SecurityReviewFinding,
   type SecurityReviewPreview,
@@ -79,6 +80,7 @@ function makeReport(overrides: Partial<SecurityReviewReport> = {}): SecurityRevi
 
 afterEach(() => {
   vi.restoreAllMocks();
+  window.location.hash = "";
 });
 
 describe("SecurityReviewPage", () => {
@@ -314,5 +316,92 @@ describe("SecurityReviewPage", () => {
     await user.click(screen.getByRole("option", { name: "beta" }));
     expect(await screen.findByLabelText("src/beta.ts")).toBeInTheDocument();
     expect(screen.queryByLabelText("src/a.ts")).toBeNull();
+  });
+
+  it("R6: opens a deep-linked report and finding, resolves another project, and keeps the address in sync", async () => {
+    const finding = makeFinding({ id: "find-route", title: "Deep-linked finding" });
+    const report = makeReport({ id: "rep-route", findings: [finding] });
+    vi.spyOn(securityApi, "listReports").mockImplementation(async (projectId) =>
+      projectId === "proj-beta"
+        ? [{
+            id: report.id,
+            project_id: "proj-beta",
+            reviewed_head_sha: report.reviewed_head_sha,
+            status: report.status,
+            created_at: report.created_at,
+            finding_count: 1,
+            stale: false,
+          }]
+        : [],
+    );
+    const getReport = vi.spyOn(securityApi, "getReport").mockImplementation(async (projectId, reportId) => {
+      if (projectId !== "proj-beta" || reportId !== report.id) {
+        throw new ApiFailure("not_found", "Report not found.", 404);
+      }
+      return { ...report, project_id: "proj-beta", project_name: "beta" };
+    });
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview({ project_id: "proj-beta", project_name: "beta" }));
+
+    window.location.hash = `#/security-review/${report.id}/findings/${finding.id}`;
+    render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+
+    expect(await screen.findByText("Deep-linked finding")).toBeInTheDocument();
+    expect(getReport).toHaveBeenCalledWith("proj-beta", report.id, expect.any(AbortSignal));
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Back to report" }));
+    expect(window.location.hash).toBe(`#/security-review/${report.id}`);
+    expect(await screen.findByRole("button", { name: /Deep-linked finding/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Deep-linked finding/ }));
+    expect(window.location.hash).toBe(`#/security-review/${report.id}/findings/${finding.id}`);
+  });
+
+  it("R7: reports a missing deep-linked report without showing a private report", async () => {
+    vi.spyOn(securityApi, "listReports").mockResolvedValue([]);
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview());
+    const getReport = vi.spyOn(securityApi, "getReport").mockRejectedValue(
+      new ApiFailure("not_found", "Report not found.", 404),
+    );
+
+    window.location.hash = "#/security-review/missing-report";
+    render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("That report was not found in a trusted project.");
+    expect(getReport).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Request private review" })).toBeInTheDocument();
+  });
+
+  it("R8: distinguishes a cross-project lookup failure from a missing report", async () => {
+    vi.spyOn(securityApi, "listReports").mockImplementation(async (projectId) => {
+      if (projectId === "proj-beta") {
+        throw new ApiFailure("internal", "Lookup service unavailable.", 500);
+      }
+      return [];
+    });
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview());
+    vi.spyOn(securityApi, "getReport").mockRejectedValue(
+      new ApiFailure("not_found", "Report not found.", 404),
+    );
+
+    window.location.hash = "#/security-review/missing-report";
+    render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Lookup service unavailable.");
+    expect(screen.queryByText("That report was not found in a trusted project.")).toBeNull();
+  });
+
+  it.each([401, 403])("R9: surfaces a %i access-loss error for a deep-linked report instead of loading forever", async (status) => {
+    vi.spyOn(securityApi, "listReports").mockResolvedValue([]);
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview());
+    vi.spyOn(securityApi, "getReport").mockRejectedValue(
+      new ApiFailure(status === 401 ? "unauthorized" : "forbidden", "Access denied.", status),
+    );
+
+    window.location.hash = "#/security-review/rep-denied";
+    render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+
+    expect(await screen.findByText("Access denied.")).toBeInTheDocument();
+    expect(screen.queryByText("Opening report")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Private security review" })).toBeInTheDocument();
   });
 });

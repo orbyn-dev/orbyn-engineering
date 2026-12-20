@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
+use crate::PermissionMode;
+
 wire! {
 pub struct TaskSchedule {
     /// `interval`, `fixed_time`, `webhook` or `after_thread`.
@@ -67,6 +69,14 @@ pub struct ScheduledTask {
     /// `{{body.a.b}}` and `{{headers.x}}` read a webhook request.
     pub prompt: String,
     pub engine: String,
+    /// The model new threads start on; absent follows the project defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
+    /// The permission mode new threads start in; absent uses the project's normal mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub permission_mode: Option<PermissionMode>,
     pub schedule: TaskSchedule,
     pub enabled: bool,
     pub signature: Option<WebhookSignature>,
@@ -104,6 +114,12 @@ pub struct UpsertTask {
     pub name: String,
     pub prompt: String,
     pub engine: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub permission_mode: Option<PermissionMode>,
     pub schedule: TaskSchedule,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -263,6 +279,8 @@ mod tests {
             name: "Nightly".into(),
             prompt: "check".into(),
             engine: "claude".into(),
+            model: None,
+            permission_mode: None,
             schedule: schedule(),
             signature: None,
             secret: Some("SECRET-signing-value".into()),

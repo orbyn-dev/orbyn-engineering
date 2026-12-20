@@ -67,11 +67,6 @@ pub(super) fn service_process(args: &[String]) -> Outcome<Process> {
             {
                 command.arg("--library-bundle").arg(root.join("library"));
             }
-            // Release packages stage the bundled DeepSeek runtime beside the UI. Passing the
-            // folder even when incomplete lets the service report Repair Orbyn.
-            if std::env::var_os("ORBYN_DEEPSEEK_RUNTIME").is_none() {
-                command.env("ORBYN_DEEPSEEK_RUNTIME", root.join("deepseek"));
-            }
         }
     }
     command.args(args);

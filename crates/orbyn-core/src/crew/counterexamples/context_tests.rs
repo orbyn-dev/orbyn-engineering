@@ -75,9 +75,12 @@ fn finding(
             owner_bot_id: owner.into(),
             verifier_bot_id: Some(verifier.into()),
             task_id: None,
+            verifier_task_id: None,
+            verification_started: false,
             note: None,
             assigned_at: "2026-12-16T00:00:00Z".into(),
         }),
+        verification: None,
         attempts: 0,
         source_revision: "abc123".into(),
         thread_id: Some("thread-1".into()),
@@ -305,6 +308,30 @@ fn entries_are_bounded_and_long_text_is_truncated() {
     assert!(!out.contains("[find-08]"), "{out}");
     assert!(out.chars().count() < 8200, "{}", out.chars().count());
     assert_eq!(out.matches("</crew-counterexample>").count(), 1);
+}
+
+#[test]
+fn duplicate_finding_ids_compare_parsed_timestamps_not_ascii_strings() {
+    let mut whole_second = finding("find-same", FindingState::Open, None, "Older", "older");
+    whole_second.updated_at = "2026-12-16T00:00:00Z".into();
+    let mut fractional = finding(
+        "find-same",
+        FindingState::Open,
+        None,
+        "Newer fractional",
+        "newer",
+    );
+    // Lexically `...00.5Z` sorts before `...00Z`, but 00:00:00.5 is later than 00:00:00.
+    fractional.updated_at = "2026-12-16T00:00:00.5Z".into();
+    for inputs in [
+        vec![whole_second.clone(), fractional.clone()],
+        vec![fractional.clone(), whole_second.clone()],
+    ] {
+        let out = format_counterexample_context(&[], &inputs);
+        assert!(out.contains("Newer fractional"), "{out}");
+        assert!(!out.contains("Older"), "{out}");
+        assert_eq!(out.matches("[find-same]").count(), 1, "{out}");
+    }
 }
 
 #[tokio::test]

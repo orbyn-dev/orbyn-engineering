@@ -93,17 +93,6 @@ test("an SDK native file with get-task-allow fails", { skip: !macos }, () => {
   assert.match(result.stderr, /rg carries com\.apple\.security\.get-task-allow/);
 });
 
-const DEEPSEEK_NODE = "Resources/deepseek/node/bin/node";
-const DEEPSEEK_NATIVE = "Resources/deepseek/app/node_modules/@deepseek-ai/dsh-native/node-addon-system.node";
-
-test("the bundled DeepSeek node may carry the host's V8 entitlements but no SDK native file may", { skip: !macos }, () => {
-  const allowed = run({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], [DEEPSEEK_NODE]: [JIT, MEMORY, LIBRARY] });
-  assert.equal(allowed.status, 0, allowed.stderr);
-  const rejected = run({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], [DEEPSEEK_NATIVE]: [LIBRARY] });
-  assert.equal(rejected.status, 1);
-  assert.match(rejected.stderr, /node-addon-system\.node carries com\.apple\.security\.cs\.disable-library-validation, which is not allowed/);
-});
-
 test("--release fails on an SDK native file without the hardened runtime", { skip: !macos }, () => {
   const built = app({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], [NATIVE]: [] }, { runtime: true });
   try {

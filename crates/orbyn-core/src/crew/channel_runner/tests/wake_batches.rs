@@ -440,3 +440,129 @@ async fn wake_batches_persist_across_core_restart_and_prune_interrupted_parent_r
 
     core2.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn channel_task_turns_and_launch_snapshots_persist_across_restart() {
+    use crate::crew::channel_runner::LastLaunchTurns;
+    use orbyn_contracts::CrewExecutionPolicy;
+
+    let dir = TempDir::new();
+    let data_dir = dir.path().join("data");
+    let make_config = || {
+        let mut config = CoreConfig::new(data_dir.clone(), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        config.crew_confine_workers = false;
+        config
+    };
+    let core1 = Arc::new(Core::open(make_config()).unwrap());
+    let project = core1
+        .store
+        .add_project(NewProject {
+            path: "/project",
+            name: "project",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let thread = core1
+        .store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "chief".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: "/project".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    assert_eq!(
+        core1
+            .crew
+            .channels
+            .record_task_turn_started(&thread.id, "task-persist"),
+        1
+    );
+    assert_eq!(
+        core1
+            .crew
+            .channels
+            .record_task_turn_started(&thread.id, "task-persist"),
+        2
+    );
+    // Concurrent starts across tasks must serialize full-map snapshots and never revert a key.
+    let channels = core1.crew.channels.clone();
+    let thread_id = thread.id.clone();
+    std::thread::scope(|scope| {
+        for worker in 0..8 {
+            let channels = channels.clone();
+            let thread_id = thread_id.clone();
+            scope.spawn(move || {
+                for n in 0..25 {
+                    let task = if (worker + n) % 2 == 0 {
+                        "task-persist"
+                    } else {
+                        "task-other"
+                    };
+                    channels.record_task_turn_started(&thread_id, task);
+                }
+            });
+        }
+    });
+    assert_eq!(channels.task_turns_used(&thread.id, "task-persist"), 102);
+    assert_eq!(channels.task_turns_used(&thread.id, "task-other"), 100);
+    core1
+        .crew
+        .channel_runs
+        .lock()
+        .unwrap()
+        .retain_last_launch_turns(
+            "task-persist",
+            LastLaunchTurns {
+                execution_policy: CrewExecutionPolicy::default(),
+                turn_budget: 20,
+                turns_used: 2,
+                turn_budget_hit: false,
+            },
+        );
+    drop(channels);
+    core1.runs.shutdown().await;
+    drop(core1);
+
+    let core2 = Arc::new(Core::open(make_config()).unwrap());
+    assert_eq!(
+        core2
+            .crew
+            .channels
+            .task_turns_used(&thread.id, "task-persist"),
+        102,
+        "the task turn window counter survives a restart"
+    );
+    assert_eq!(
+        core2
+            .crew
+            .channels
+            .task_turns_used(&thread.id, "task-other"),
+        100,
+        "concurrent task snapshots do not revert each other across restart"
+    );
+    let snapshot = core2
+        .crew
+        .channel_runs
+        .lock()
+        .unwrap()
+        .last_launch_turns("task-persist")
+        .expect("the bounded last-launch snapshot survives a restart");
+    assert_eq!(snapshot.turn_budget, 20);
+    assert_eq!(snapshot.turns_used, 2);
+    assert!(!snapshot.turn_budget_hit);
+    core2.runs.shutdown().await;
+}

@@ -83,34 +83,41 @@ function InlineMedia({ source, alt, fallback }: { source: string; alt: string; f
   return <MarkdownMedia source={source} alt={alt} fallback={fallback} />;
 }
 
-function renderNodes(nodes: InlineNode[], keyPrefix = "", insideInteractive = false): ReactNode[] {
+type InlineMode = "normal" | "nested" | "preview";
+
+function renderNodes(nodes: InlineNode[], keyPrefix = "", mode: InlineMode = "normal"): ReactNode[] {
   return nodes.map((node, index) => {
     const key = `${keyPrefix}${index}`;
+    if (mode === "preview") {
+      if (node.type === "image") return node.alt || "Image";
+      if (node.type === "link") return renderNodes(node.children, key, "preview");
+      if (node.type === "math") return `$${node.source}$`;
+    }
     switch (node.type) {
       case "text":
         return node.text;
       case "break":
         return <br key={key} />;
       case "code":
-        return <InlineCodeNode key={key} text={node.text} insideInteractive={insideInteractive} />;
+        return <InlineCodeNode key={key} text={node.text} insideInteractive={mode !== "normal"} />;
       case "strong":
-        return <strong key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</strong>;
+        return <strong key={key}>{renderNodes(node.children, `${key}-`, mode)}</strong>;
       case "em":
-        return <em key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</em>;
+        return <em key={key}>{renderNodes(node.children, `${key}-`, mode)}</em>;
       case "del":
-        return <del key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</del>;
+        return <del key={key}>{renderNodes(node.children, `${key}-`, mode)}</del>;
       case "sup":
-        return <sup key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</sup>;
+        return <sup key={key}>{renderNodes(node.children, `${key}-`, mode)}</sup>;
       case "sub":
-        return <sub key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</sub>;
+        return <sub key={key}>{renderNodes(node.children, `${key}-`, mode)}</sub>;
       case "kbd":
-        return <kbd key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</kbd>;
+        return <kbd key={key}>{renderNodes(node.children, `${key}-`, mode)}</kbd>;
       case "math":
         return <InlineMath key={key} source={node.source} />;
       case "image":
         return <InlineMedia key={key} source={node.src} alt={node.alt} fallback={node.fallback} />;
       case "link": {
-        const children = renderNodes(node.children, `${key}-`, true);
+        const children = renderNodes(node.children, `${key}-`, "nested");
         return node.htmlOnly
           ? <ExternalLink key={key} href={node.href}>{children}</ExternalLink>
           : (
@@ -118,7 +125,7 @@ function renderNodes(nodes: InlineNode[], keyPrefix = "", insideInteractive = fa
               key={key}
               rawHref={node.href}
               fallback={node.fallback}
-              insideInteractive={insideInteractive}
+              insideInteractive={mode !== "normal"}
             >
               {children}
             </MarkdownLinkNode>
@@ -128,14 +135,14 @@ function renderNodes(nodes: InlineNode[], keyPrefix = "", insideInteractive = fa
   });
 }
 
-function renderInline(text: string, keyPrefix = "", fromHtml = false, insideInteractive = false): ReactNode[] {
-  return renderNodes(parseInline(text, fromHtml), keyPrefix, insideInteractive);
+function renderInline(text: string, keyPrefix = "", fromHtml = false, mode: InlineMode = "normal"): ReactNode[] {
+  return renderNodes(parseInline(text, fromHtml), keyPrefix, mode);
 }
 
-function withBreaks(text: string, fromHtml = false): ReactNode[] {
+function withBreaks(text: string, fromHtml = false, preview = false): ReactNode[] {
   const parts = text.split("\n");
   return parts.flatMap((part, at) => {
-    const nodes = renderInline(part, `l${at}-`, fromHtml);
+    const nodes = renderInline(part, `l${at}-`, fromHtml, preview ? "preview" : "normal");
     return at < parts.length - 1 ? [...nodes, <br key={`br${at}`} />] : nodes;
   });
 }
@@ -150,7 +157,7 @@ function Details({ block, path }: { block: Extract<Block, { type: "details" }>; 
       summary={
         <>
           <ChevronRight size={14} className="chev" aria-hidden />
-          <span className="trace-label">{renderInline(block.summary, "", Boolean(block.fromHtml), true)}</span>
+          <span className="trace-label">{renderInline(block.summary, "", Boolean(block.fromHtml), "nested")}</span>
         </>
       }
     >
@@ -211,14 +218,20 @@ function Table({ block }: { block: Extract<Block, { type: "table" }> }) {
   );
 }
 
-function renderBlock(block: Block, key: number, path: string): ReactNode {
+function renderBlock(block: Block, key: number, path: string, preview = false): ReactNode {
+  if (preview) {
+    if (block.type === "code") return <pre key={key}><code>{block.text}</code></pre>;
+    if (block.type === "math") return <p key={key}>{block.source}</p>;
+    if (block.type === "details") return <p key={key}>{inlineText(block.summary, Boolean(block.fromHtml))}</p>;
+    if (block.type === "table") return <pre key={key}>{tableText(block)}</pre>;
+  }
   switch (block.type) {
     case "heading": {
       const Tag = `h${block.level + 1}` as "h2" | "h3" | "h4" | "h5";
-      return <Tag key={key} dir="auto">{renderInline(block.text, "", Boolean(block.fromHtml))}</Tag>;
+      return <Tag key={key} dir="auto">{renderInline(block.text, "", Boolean(block.fromHtml), preview ? "preview" : "normal")}</Tag>;
     }
     case "paragraph":
-      return <p key={key} dir="auto">{withBreaks(block.text, Boolean(block.fromHtml))}</p>;
+      return <p key={key} dir="auto">{withBreaks(block.text, Boolean(block.fromHtml), preview)}</p>;
     case "code":
       return block.lang === "mermaid" ? (
         <Mermaid key={key} code={block.text} />
@@ -228,7 +241,7 @@ function renderBlock(block: Block, key: number, path: string): ReactNode {
     case "quote":
       return (
         <blockquote key={key} dir="auto">
-          {block.blocks.map((child, childIndex) => renderBlock(child, childIndex, `${path}-${childIndex}`))}
+          {block.blocks.map((child, childIndex) => renderBlock(child, childIndex, `${path}-${childIndex}`, preview))}
         </blockquote>
       );
     case "math":
@@ -238,7 +251,8 @@ function renderBlock(block: Block, key: number, path: string): ReactNode {
     case "list": {
       const children = block.items.map((item, at) => {
         const done = block.tasks[at];
-        const rendered = item.map((child, childIndex) => renderBlock(child, childIndex, `${path}-${at}-${childIndex}`));
+        const rendered = item.map((child, childIndex) => renderBlock(child, childIndex, `${path}-${at}-${childIndex}`, preview));
+        if (preview && done != null) return <li key={at} dir="auto" className="md-task">{done ? "☑" : "☐"} {rendered}</li>;
         return done === null || done === undefined ? (
           <li key={at} dir="auto">{rendered}</li>
         ) : (
@@ -324,6 +338,12 @@ const MarkdownBlock = memo(
   },
   (prev, next) => prev.path === next.path && blocksEqual(prev.block, next.block),
 );
+
+/** Cached, unverified text may describe links or media, but must never activate them. */
+export function MarkdownPreview({ text }: { text: string }) {
+  const blocks = useMemo(() => createBlockParser()(text), [text]);
+  return <div className="md">{blocks.map((block, at) => renderBlock(block, at, String(at), true))}</div>;
+}
 
 export function Markdown({ text, projectId = null, remoteImages = "render", repoId }: { text: string; projectId?: string | null; remoteImages?: "render" | "link"; /** The repository whose file is drawn: its relative media and links are that repository's, never the thread's folder's. */ repoId?: string }) {
   const [parse] = useState(createBlockParser);

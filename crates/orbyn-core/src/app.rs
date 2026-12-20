@@ -113,8 +113,6 @@ pub struct Core {
     /// Compiled Kernel registry (pilot): registered read queries activated lazily on first use;
     /// the original implementations remain the fallback (`app::kernel`).
     pub(crate) kernel: crate::plugins::kernel::Registry,
-    /// Compiled Kernel integration adapter registry (default-off `Legacy`, rollback-safe).
-    pub(crate) integrations: Arc<crate::plugins::kernel::IntegrationRegistry>,
     /// Code Mode: the live and finished script runs (`tools::mcp::code`).
     pub(crate) code_runs: crate::tools::mcp::code::CodeRuns,
     /// Issue trackers: the keychain tokens, the sources and a short read cache (`issues`).
@@ -123,6 +121,8 @@ pub struct Core {
     pub(crate) repos: crate::repos::RepoDesk,
     /// Engine API keys, kept in the OS keychain only (`credentials`).
     pub(crate) credentials: crate::credentials::Credentials,
+    /// Optional organization billing admin API keys, stored under their own keychain service.
+    pub(crate) org_billing_credentials: crate::credentials::Credentials,
     /// Option B Antigravity profile isolation, 4-method auth, and managed runtime.
     pub antigravity: Arc<crate::agents::antigravity::AntigravityManager>,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
@@ -136,17 +136,29 @@ pub struct Core {
 impl Core {
     /// Opens the data directory, takes its owner lock and fences dead owners.
     pub fn open(config: CoreConfig) -> Result<Self> {
-        let backend: Arc<dyn ComputerBackend> = Arc::new(LocalBackend::new(ComputerConfig {
-            desktop_program: config.desktop_program.clone(),
-            browser_path: config.browser_path.clone(),
-            profile_dir: config.data_dir.join("browser-profile"),
-            headless: config.browser_headless,
-            in_process_gpu: config.browser_in_process_gpu,
-        }));
-        Self::open_with(config, backend)
+        let shell = Arc::new(ShellBridge::default());
+        let backend: Arc<dyn ComputerBackend> = Arc::new(
+            LocalBackend::new(ComputerConfig {
+                desktop_program: config.desktop_program.clone(),
+                browser_path: config.browser_path.clone(),
+                profile_dir: config.data_dir.join("browser-profile"),
+                headless: config.browser_headless,
+                in_process_gpu: config.browser_in_process_gpu,
+            })
+            .with_shell(shell.clone()),
+        );
+        Self::open_with_parts(config, backend, shell)
     }
 
     pub fn open_with(config: CoreConfig, backend: Arc<dyn ComputerBackend>) -> Result<Self> {
+        Self::open_with_parts(config, backend, Arc::new(ShellBridge::default()))
+    }
+
+    fn open_with_parts(
+        config: CoreConfig,
+        backend: Arc<dyn ComputerBackend>,
+        shell: Arc<ShellBridge>,
+    ) -> Result<Self> {
         std::fs::create_dir_all(&config.data_dir)?;
         restrict_data_dir(&config.data_dir);
         let lock = take_owner_lock(&config.data_dir)?;
@@ -199,11 +211,7 @@ impl Core {
             workspace.clone(),
             config.data_dir.clone(),
         ));
-        let integrations = Arc::new(kernel::build_integrations(&config.kernel_integrations));
-        let computer = Arc::new(
-            ComputerGateway::new(store.clone(), gate.clone(), backend)
-                .with_integrations(integrations.clone()),
-        );
+        let computer = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
         let voice = Arc::new(crate::plugins::voice::VoiceService::new(&config.data_dir));
         let mcp = Arc::new(McpService::new(
             gate.clone(),
@@ -304,7 +312,7 @@ impl Core {
             code_terminals: Arc::default(),
             setups,
             updates,
-            shell: Arc::new(ShellBridge::default()),
+            shell,
             ide: IdeState::from_env(),
             attention: Arc::default(),
             presence: crate::host::presence::PresenceBook::default(),
@@ -359,11 +367,11 @@ impl Core {
             workspace_restores: tokio::sync::Mutex::new(()),
             crew,
             kernel,
-            integrations,
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
             issues: crate::issues::IssueDesk::new(Self::issue_credentials()),
             repos: crate::repos::RepoDesk::default(),
             credentials,
+            org_billing_credentials: Self::issue_credentials(),
             antigravity,
             env_sets: Self::issue_env_sets(),
             environment_theme_tx,

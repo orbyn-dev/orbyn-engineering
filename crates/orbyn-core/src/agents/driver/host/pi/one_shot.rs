@@ -64,6 +64,7 @@ fn map_error(error: RequestError) -> CoreError {
 }
 
 /// Runs a single-turn, tool-free `one_shot` text generation through the Pi engine host.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::agents::driver::host) async fn one_shot(
     pool: &Arc<Pool>,
     program: &str,
@@ -72,6 +73,7 @@ pub(in crate::agents::driver::host) async fn one_shot(
     model: Option<&str>,
     effort: Option<&str>,
     cwd: Option<&Path>,
+    env: &std::collections::BTreeMap<String, String>,
 ) -> Result<String> {
     if !args.is_empty() {
         crate::agents::engines::pi_args::check(args)?;
@@ -101,6 +103,7 @@ pub(in crate::agents::driver::host) async fn one_shot(
     if let Some(effort) = effort.map(str::trim).filter(|e| !e.is_empty()) {
         fields.insert("effort".into(), json!(effort));
     }
+    super::super::options::insert_env_options(&mut fields, env.clone());
     let reply = connection
         .request("one_shot", Value::Object(fields))
         .await

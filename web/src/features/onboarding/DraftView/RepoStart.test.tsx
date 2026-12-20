@@ -74,6 +74,18 @@ it("opens the repository dialog with the composer's own engine and permission, a
   expect(repos.starts).toEqual([{ engine: "claude", model: "opus", permission_mode: "supervised" }]);
 });
 
+it("passes an explicit empty effort reset through repository creation", async () => {
+  const repos = createReposMock();
+  setReposApi(repos);
+  render(<RepoStart project={{ id: "p1", name: "orbyn" }} engines={[claude]} engine={claude} model="opus"
+    effort="" overridden access="supervised" onModel={vi.fn()} onAccess={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  await user.click(await screen.findByRole("button", { name: "Start in 2 repositories" }));
+  await waitFor(() => expect(repos.starts).toHaveLength(1));
+  expect(repos.starts[0]).toMatchObject({ engine: "claude", model: "opus", effort: "" });
+});
+
 it("hands a picked engine back to the composer and the next start uses it", async () => {
   const onModel = vi.fn();
   const repos = createReposMock();

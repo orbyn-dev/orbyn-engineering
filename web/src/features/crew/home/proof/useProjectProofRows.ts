@@ -24,7 +24,7 @@ export function useProjectProofRows(
   items: readonly ActivityItem[],
   enabled = true,
 ): ProjectProofRows {
-  const taskIds = useMemo(() => {
+  const idsKey = useMemo(() => {
     const seen = new Set<string>();
     const ids: string[] = [];
     for (const item of items) {
@@ -33,21 +33,21 @@ export function useProjectProofRows(
       ids.push(item.taskId);
       if (ids.length >= MAX_PROOF_CANDIDATES) break;
     }
-    return ids;
+    return JSON.stringify(ids);
   }, [items]);
-  const idsKey = taskIds.join(",");
   const [state, setState] = useState<ProjectProofRows>({ rows: [], loading: false });
 
   useEffect(() => {
-    if (!enabled || !projectId || idsKey === "") {
+    if (!enabled || !projectId || idsKey === "[]") {
       setState({ rows: [], loading: false });
       return;
     }
+    const taskIds = JSON.parse(idsKey) as string[];
     const controller = new AbortController();
     const { signal } = controller;
     setState({ rows: [], loading: true });
     void (async () => {
-      const found = await Promise.all(idsKey.split(",").map(async (taskId): Promise<ProofCandidate | null> => {
+      const found = await Promise.all(taskIds.map(async (taskId): Promise<ProofCandidate | null> => {
         try {
           const run = await flowApi.run(taskId, signal);
           const pullNumber = run.pull?.number;

@@ -281,12 +281,12 @@ export function NeedsList({ items, unscopedAt, requestId, narrow, handlers, labe
   );
 }
 
-/** Nothing waiting: the inbox says so and what Crew is doing instead. */
-export function NeedsEmpty({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
+/** A live Inbox can offer an action without a second line of text. */
+export function NeedsEmpty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="ny-state" role="status">
       <b>{title}</b>
-      <p>{children}</p>
+      {children != null ? <p>{children}</p> : null}
       {action}
     </div>
   );

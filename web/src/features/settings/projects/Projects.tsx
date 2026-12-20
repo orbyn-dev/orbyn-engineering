@@ -8,6 +8,7 @@ import type { ProjectScopeCheckout } from "../../../generated/ProjectScopeChecko
 import type { ProjectScopesQuery } from "../../../generated/ProjectScopesQuery";
 import { toFailure } from "../../../lib/useAsync";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { ConfirmFacts } from "../rows/ConfirmFacts";
@@ -23,6 +24,7 @@ import { FallbackModel, ProjectModelDefaults } from "./ProjectModelDefaults";
 import { RepositoriesSection } from "../../repos";
 
 const short = (revision: string | null) => revision?.slice(0, 8) ?? "Unknown";
+const UP_TO_DATE_REASON = "The library is up to date.";
 
 const WINDOWS_SYMLINKS_ADVICE =
   /\s*On Windows, enable Developer Mode and set core\.symlinks to true, then clone again\./;
@@ -45,15 +47,60 @@ export function FallbackNotice() {
 
 export function Library({ library }: { library: LibraryStatus }) {
   const updates = useWorkspace((state) => state.updates.data);
+  const putManaged = useWorkspace((state) => state.putManaged);
+  const putUpdates = useWorkspace((state) => state.putUpdates);
   const refreshManaged = useWorkspace((state) => state.refreshManaged);
   const refreshUpdates = useWorkspace((state) => state.refreshUpdates);
+  const offline = useConnection((state) => state.offline);
   const [dialog, setDialog] = useState<"update" | "rollback" | null>(null);
-  const blocked =
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const updateBlocked =
     updates?.library.blocked_reason ??
     (library.dirty ? "The library has local changes. Commit or discard them first." : null);
-  const canUpdate = blocked === null && library.behind > 0;
-  const refresh = () => Promise.all([refreshManaged({ force: true }), refreshUpdates({ force: true })]).then(() => undefined);
+  const rollbackBlocked =
+    (updates?.library.blocked_reason && updates.library.blocked_reason !== UP_TO_DATE_REASON
+      ? updates.library.blocked_reason
+      : null) ??
+    (library.dirty ? "The library has local changes. Commit or discard them first." : null);
+  const canUpdate = updateBlocked === null && library.behind > 0;
+  const canRollback = rollbackBlocked === null && !!library.previous_revision;
+  const unbundled = library.snapshot && library.revision === "unbundled";
+  const snapshotReason = unbundled
+    ? null
+    : "This is the bundled snapshot. Check for updates to replace it with a live library.";
+  const snapshotFailure = unbundled
+    ? "Couldn’t download the skill library."
+    : "Couldn’t upgrade the bundled library.";
   const problem = library.problem ? libraryProblemText(library.problem) : null;
+  // R31 reports the missing app channel here, even when the library check succeeded.
+  const failed = library.snapshot
+    ? [checkError, library.snapshot_error]
+    : [checkError, updates?.error === "This build has no update channel." ? null : updates?.error];
+  const error = failed.find(
+    (value): value is string => typeof value === "string" && value.length > 0,
+  ) ?? null;
+  const statusReason = library.snapshot
+    ? snapshotReason
+    : (rollbackBlocked ?? updateBlocked ?? (library.behind === 0 ? UP_TO_DATE_REASON : null));
+  const refresh = () => Promise.all([refreshManaged({ force: true }), refreshUpdates({ force: true })]).then(() => undefined);
+  const check = async () => {
+    if (checking) return;
+    setChecking(true);
+    setCheckError(null);
+    try {
+      if (library.snapshot) {
+        putManaged(await api.setupWorkspace({}));
+      } else {
+        putUpdates(await api.checkUpdates());
+      }
+    } catch (failure) {
+      setCheckError(toFailure(failure).message);
+    } finally {
+      await Promise.all([refreshManaged({ force: true }), refreshUpdates({ force: true })]);
+      setChecking(false);
+    }
+  };
 
   return (
     <div className="set-library-block">
@@ -61,6 +108,20 @@ export function Library({ library }: { library: LibraryStatus }) {
         <p className="banner banner-warn">
           <TriangleAlert size={16} aria-hidden />
           {problem}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="banner banner-warn" role="alert">
+          <TriangleAlert size={16} aria-hidden />
+          <span>
+            {library.snapshot ? snapshotFailure : "Couldn’t check for updates."}{" "}
+            {error}
+          </span>
+          {!unbundled ? (
+            <Button small busy={checking} disabled={offline || checking} onClick={() => void check()}>
+              Retry
+            </Button>
+          ) : null}
         </p>
       ) : null}
       <dl className="facts facts-block">
@@ -71,52 +132,67 @@ export function Library({ library }: { library: LibraryStatus }) {
           </dd>
         </div>
         <div>
-          <dt>Revision</dt>
+          <dt>{unbundled ? "Status" : "Revision"}</dt>
           <dd>
-            <code>{short(library.revision)}</code>
+            {unbundled ? "Not installed" : <code>{short(library.revision)}</code>}
           </dd>
         </div>
-        <div>
-          <dt>Branch</dt>
-          <dd>{library.branch ?? "Detached"}</dd>
-        </div>
-        <div>
-          <dt>Changes</dt>
-          <dd>
-            {library.dirty ? (
-              <StatusPill
-                tone="waiting"
-                label={library.dirty_files.length === 1 ? "1 modified file" : `${library.dirty_files.length} modified files`}
-              />
-            ) : (
-              "None"
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>Remote</dt>
-          <dd>
-            {library.ahead} ahead, {library.behind} behind
-          </dd>
-        </div>
+        {!unbundled ? (
+          <div>
+            <dt>Branch</dt>
+            <dd>{library.branch ?? "Detached"}</dd>
+          </div>
+        ) : null}
+        {!unbundled || library.dirty ? (
+          <div>
+            <dt>Changes</dt>
+            <dd>
+              {library.dirty ? (
+                <StatusPill
+                  tone="waiting"
+                  label={library.dirty_files.length === 1 ? "1 modified file" : `${library.dirty_files.length} modified files`}
+                />
+              ) : (
+                "None"
+              )}
+            </dd>
+          </div>
+        ) : null}
+        {!unbundled ? (
+          <div>
+            <dt>Remote</dt>
+            <dd>
+              {library.ahead} ahead, {library.behind} behind
+            </dd>
+          </div>
+        ) : null}
       </dl>
       <div className="form-actions">
-        <Button tone="primary" small disabled={!canUpdate} onClick={() => setDialog("update")}>
-          Review update
-        </Button>
         <Button
+          tone={library.snapshot ? "primary" : "secondary"}
           small
-          disabled={blocked !== null || !library.previous_revision}
-          onClick={() => setDialog("rollback")}
+          busy={checking}
+          disabled={offline || checking}
+          onClick={() => void check()}
         >
-          Roll back
+          {unbundled ? (error ? "Retry" : "Download library") : "Check for updates"}
         </Button>
+        {!unbundled || canUpdate ? (
+          <Button tone="primary" small disabled={!canUpdate} onClick={() => setDialog("update")}>
+            Review update
+          </Button>
+        ) : null}
+        {!unbundled || canRollback ? (
+          <Button
+            small
+            disabled={!canRollback}
+            onClick={() => setDialog("rollback")}
+          >
+            Roll back
+          </Button>
+        ) : null}
       </div>
-      {blocked ? (
-        <p className="update-reason">{blocked}</p>
-      ) : library.behind === 0 ? (
-        <p className="update-reason">The library is up to date.</p>
-      ) : null}
+      {statusReason ? <p className="update-reason">{statusReason}</p> : null}
       {dialog === "update" ? (
         <ConfirmDialog
           title="Update the library?"

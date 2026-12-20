@@ -302,8 +302,22 @@ fn result_extracts_max_positive_context_window_from_model_usage() {
     )));
 }
 
+fn context_argument(spec: &RunSpec) -> (&'static str, String) {
+    if cfg!(windows) {
+        (
+            "--append-system-prompt-file",
+            spec.run_dir
+                .join(super::super::args::CONTEXT_FILE)
+                .to_string_lossy()
+                .into_owned(),
+        )
+    } else {
+        ("--append-system-prompt", spec.context.clone())
+    }
+}
+
 #[test]
-fn goal_turns_preserve_context_via_append_system_prompt_on_claude_cli() {
+fn every_run_kind_preserves_context_via_append_system_prompt_on_claude_cli() {
     use crate::agents::driver::GoalAction;
 
     let mut goal = spec();
@@ -316,30 +330,58 @@ fn goal_turns_preserve_context_via_append_system_prompt_on_claude_cli() {
         .into_iter()
         .map(|arg| arg.into_string().unwrap())
         .collect();
+    let (flag, expected) = context_argument(&goal);
     let idx = args
         .iter()
-        .position(|arg| arg == "--append-system-prompt")
-        .expect("Goal turn must pass --append-system-prompt with spec.context");
-    assert_eq!(args[idx + 1], goal.context);
+        .position(|arg| arg == flag)
+        .expect("Goal turn must pass context");
+    assert_eq!(args[idx + 1], expected);
 
-    // Ordinary turns carry context in stdin prompt and must not add --append-system-prompt.
+    // Ordinary turns use the same system-prompt channel as SDK turns, leaving stdin bare.
     let mut turn = goal.clone();
     turn.kind = RunKind::Turn;
-    let turn_args = run_args(&turn, Path::new("/tmp/mcp.json"));
-    assert!(!turn_args.iter().any(|arg| arg == "--append-system-prompt"));
+    let turn_args: Vec<String> = run_args(&turn, Path::new("/tmp/mcp.json"))
+        .into_iter()
+        .map(|arg| arg.into_string().unwrap())
+        .collect();
+    let idx = turn_args
+        .iter()
+        .position(|arg| arg == flag)
+        .expect("Turn must pass context");
+    assert_eq!(turn_args[idx + 1], expected);
 
-    // Compaction and empty context must not add --append-system-prompt.
+    // Compaction uses the same channel; empty context never adds a flag.
     let mut compact = goal.clone();
     compact.kind = RunKind::Compact;
-    let compact_args = run_args(&compact, Path::new("/tmp/mcp.json"));
-    assert!(
-        !compact_args
-            .iter()
-            .any(|arg| arg == "--append-system-prompt")
-    );
+    let compact_args: Vec<String> = run_args(&compact, Path::new("/tmp/mcp.json"))
+        .into_iter()
+        .map(|arg| arg.into_string().unwrap())
+        .collect();
+    let idx = compact_args
+        .iter()
+        .position(|arg| arg == flag)
+        .expect("Compaction must pass context");
+    assert_eq!(compact_args[idx + 1], expected);
 
+    for args in [&args, &turn_args, &compact_args] {
+        let other = if cfg!(windows) {
+            "--append-system-prompt"
+        } else {
+            "--append-system-prompt-file"
+        };
+        assert!(!args.iter().any(|arg| arg == other));
+        let snapshot = args
+            .iter()
+            .position(|arg| arg == "--system-prompt-snapshot")
+            .expect("every run disables Claude's system-prompt snapshot");
+        assert_eq!(args[snapshot + 1], "off");
+    }
     let mut blank_goal = goal;
     blank_goal.context = "   ".into();
     let blank_args = run_args(&blank_goal, Path::new("/tmp/mcp.json"));
-    assert!(!blank_args.iter().any(|arg| arg == "--append-system-prompt"));
+    assert!(
+        !blank_args
+            .iter()
+            .any(|arg| arg == "--append-system-prompt" || arg == "--append-system-prompt-file")
+    );
 }

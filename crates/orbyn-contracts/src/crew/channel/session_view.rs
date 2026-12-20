@@ -10,7 +10,7 @@ use super::session_context_restore::SessionContextRestore;
 
 mod delegated;
 pub use self::delegated::SessionDelegatedWork;
-use super::session_monitoring::SessionMonitoringRecord;
+use super::session_monitoring::{SessionMonitoringRecord, SessionWakeSuppressed};
 use super::session_plan_recovery::SessionPlanRecovery;
 use super::session_skill_inventory::SessionSkillInventory;
 use super::session_stats::{SessionDurableProgress, SessionStats};
@@ -57,12 +57,14 @@ pub struct ThreadSessionView {
     pub shared_tasks: Vec<SessionTask>,
     pub background_jobs: Vec<SessionJob>,
     pub notices: Vec<SessionNotice>,
-    /// Chief monitoring notice delivery and clearance records from service-written `crew.monitoring`
-    /// events on this thread, oldest first (bounded). Empty for threads that never delivered one;
-    /// this is the Chief-visible record of what reached its run context and what later resolved.
+    /// Chief monitoring delivery/clearance records from `crew.monitoring` events, oldest first (bounded).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub monitoring: Option<Vec<SessionMonitoringRecord>>,
+    /// Skipped CI-recheck records from `crew.wake_suppressed` events, oldest first (at most 20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub wake_suppressed: Option<Vec<SessionWakeSuppressed>>,
     /// The selected thread's latest valid service-written `skill.inventory` change, metadata only:
     /// `origin:name` identities, omitted counts and completeness; never a skill body or description.
     /// Workers keep their own pins and normally have no such event.

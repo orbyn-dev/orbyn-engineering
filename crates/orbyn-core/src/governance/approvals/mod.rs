@@ -244,7 +244,7 @@ impl Drop for PendingGuard<'_> {
 mod device_tests;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod persistence_tests {

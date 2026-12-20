@@ -135,6 +135,39 @@ test("textgen-project-own-narrow: a project's own text generator row keeps its t
   await page.goto("/#/settings/threads?project=mock:p-app&checkout=p-app", { waitUntil: "domcontentloaded" });
 
   await expect(page.getByRole("heading", { name: "Text generators" })).toBeVisible();
+  const picker = page.getByRole("group", { name: "Provider and model picker" });
+  const provider = picker.getByRole("button", { name: "Text generator provider" });
+  const model = picker.getByRole("button", { name: "Text generator model" });
+  await expect(provider).toHaveText("Codex");
+  await expect(model).toHaveText("GPT-5.2 Codex");
+  await picker.scrollIntoViewIfNeeded();
+  const pickerBox = await boxOf(picker);
+  expectInsideWindow(pickerBox, "unified picker");
+  const providerBox = await boxOf(provider);
+  const modelBox = await boxOf(model);
+  expectInside(providerBox, pickerBox, "provider");
+  expectInside(modelBox, pickerBox, "model");
+  expect(modelBox.x >= providerBox.x + providerBox.width - 1 || modelBox.y >= providerBox.y + providerBox.height - 1,
+    "provider and model do not overlap").toBe(true);
+  for (const button of [provider, model]) {
+    expect(await button.locator(".native-select-value").evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      "the selected value is readable").toBe(true);
+  }
+  await model.click();
+  const choices = page.getByRole("listbox", { name: "Text generator model" });
+  await expect(choices.getByRole("option", { name: "Automatic" })).toBeVisible();
+  await expect(choices.getByRole("option", { name: "GPT-5.2 Codex", exact: true, selected: true })).toBeVisible();
+  await expect(choices.getByRole("option", { name: /GPT-5.2 Codex Max/ })).toBeVisible();
+  expectInsideWindow(await boxOf(choices), "unified model choices");
+  await expectNoPageScroll(page);
+  await page.keyboard.press("Escape");
+  await expect(choices).toBeHidden();
+
+  // Project attribution lives on the individual override, behind a collapsed disclosure.
+  const overrides = page.getByRole("button", { name: "Per-provider overrides" });
+  await expect(overrides).toHaveAttribute("aria-expanded", "false");
+  await overrides.click();
+  await expect(overrides).toHaveAttribute("aria-expanded", "true");
   const row = page.locator(".text-generators .setting-line").filter({ has: page.locator(".setting-line-title", { hasText: /^Codex$/ }) });
   await expect(row).toBeVisible();
   const icon = row.getByRole("img", { name: "Set for this project" });

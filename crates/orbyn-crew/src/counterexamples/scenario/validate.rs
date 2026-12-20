@@ -67,6 +67,9 @@ impl ScenarioSpec {
     /// minimum shape. Exploration uses this so every generated schedule still
     /// expresses the rule; reduction uses the looser structural check.
     pub fn validate_steps(&self, steps: &[ScenarioStep]) -> Result<(), ScenarioError> {
+        if !self.fixture.rule_matches(self.rule) {
+            return Err(ScenarioError::RuleFixtureMismatch);
+        }
         let keys: Vec<&str> = self.items.iter().map(|item| item.key.trim()).collect();
         validate_step_shape(steps, &keys)?;
         let selects: Vec<&str> = steps
@@ -103,6 +106,11 @@ impl ScenarioSpec {
                     || !waits.iter().any(|wait| selects.contains(wait))
                 {
                     return Err(ScenarioError::CompletionNeedsWait);
+                }
+            }
+            Rule::Preservation | Rule::Inheritance => {
+                if selects.len() != 1 || !waits.iter().any(|wait| selects.contains(wait)) {
+                    return Err(ScenarioError::RuleNeedsSelectionAndWait);
                 }
             }
         }

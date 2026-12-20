@@ -11,6 +11,7 @@ import { Callout, Facts, Mark, SummaryStrip, TonePill } from "./providerReadines
 import {
   PRIORITY_PROVIDERS, STEP_LABELS, baseEngineFor, displayedActions, formatProbeTime, isCustomAdapter, readinessStagePlan,
   readinessStatus, shortenHome, stageOf, useReadiness, type ProviderOpenOptions, type ProviderTab, type ReadinessRecord,
+  localServiceHostLabel, useHostOsText,
 } from "./providerWorkspaceData";
 import type { ProviderInstanceRecord } from "../providerInstanceData";
 import type { InstanceStore } from "../ProviderInstances";
@@ -45,7 +46,7 @@ const READINESS_STATES: { title: string; tone?: "warn" | "alert" | "ok"; status:
   { title: "Stale or offline", tone: "warn", status: "Offline · last known", body: "Showing the result from 11:58. Values may have changed. Keep the last known state and timestamp; do not replace them with zeros or a generic warning.", step: "First failing step: unknown while offline.", action: "Recheck" },
   { title: "Expired session", tone: "alert", status: "Sign in", body: "Session expired at 10:42. Sign in again, then Recheck. Later steps stay Not checked. A reinstall is not offered for an authentication failure.", step: "First failing step: Authenticated.", action: "Sign in · Recheck" },
   { title: "No models", tone: "warn", status: "No models", body: "Signed in, but the provider returned no model list. If it declares a working default, show the default as unverified rather than an empty list. A missing model list is different from a provider with no usable model.", step: "First failing step: Model available.", action: "Refresh models · Recheck" },
-  { title: "Incompatible executable", tone: "alert", status: "Incompatible", body: "An installed version older than the supported range is explained with alternatives; Orbyn never silently switches paths. Locate executable is offered for external providers only; a bundled runtime offers Repair Orbyn.", step: "First failing step: Installed.", action: "Locate executable · Recheck" },
+  { title: "Incompatible executable", tone: "alert", status: "Incompatible", body: "An installed version older than the supported range is explained with alternatives; Orbyn never silently switches paths. Locate executable is offered for external providers, including DeepSeek Harness.", step: "First failing step: Installed.", action: "Locate executable · Recheck" },
   { title: "Checking · one probe", status: "Checking", body: "One probe is in flight. The last result and timestamp stay visible; no zeros are inferred. Settings, Crew setup and the chat picker share the probe, and late responses for a previous account are discarded.", step: "First failing step: pending.", action: "Recheck (disabled while checking)" },
   { title: "Chat works, role limited", tone: "warn", status: "Role limited", body: "A working chat model can still be unsuitable for a role. Capabilities are labelled individually: follow-up, steer, stop, resume and skills. A role is offered only the verified capabilities.", step: "First failing step: none; one role capability is unavailable.", action: "Open role capabilities" },
 ];
@@ -79,14 +80,14 @@ function ReadinessStatesPage({ headingRef, onOpenProvider, onOpenShared, onIndex
         title="Recovery actions are offered at the failing step"
         actions={<>
           <NativeButton size="sm" variant="primary" onClick={onIndex}>Open providers</NativeButton>
-          <NativeButton size="sm" onClick={() => onOpenProvider("deepseek")}>DeepSeek repair</NativeButton>
+          <NativeButton size="sm" onClick={() => onOpenProvider("deepseek")}>DeepSeek failure</NativeButton>
           <NativeButton size="sm" onClick={() => onOpenProvider("antigravity")}>Antigravity failure</NativeButton>
           <NativeButton size="sm" onClick={() => onOpenShared()}>Shared record</NativeButton>
         </>}
       >
         <p>
-          Locate executable only for external providers. DeepSeek Harness offers Repair Orbyn and no path picker. Sign in, Refresh
-          models and Recheck appear where they fix the failure. Background discovery never sends paid model traffic.
+          Locate executable is offered for external providers, including DeepSeek Harness. Sign in, Refresh models and
+          Recheck appear where they fix the failure. Background discovery never sends paid model traffic.
         </p>
       </Callout>
     </div>
@@ -110,6 +111,7 @@ function SharedRecordPage({ engines, sharedId, headingRef, onOpenProvider, onOpe
   if (!candidate) candidate = PRIORITY_PROVIDERS.map((provider) => baseEngineFor(engines, provider.id)).find((engine): engine is EngineStatus => engine !== null) ?? null;
   if (!candidate) candidate = engines.find((engine) => !engine.instance_of) ?? null;
   const { record, checking, refresh } = useReadiness(candidate);
+  const localServiceHost = localServiceHostLabel(useHostOsText());
   const [rechecking, setRechecking] = useState(false);
   const recheck = async () => {
     if (!candidate) return;
@@ -200,7 +202,7 @@ function SharedRecordPage({ engines, sharedId, headingRef, onOpenProvider, onOpe
           <h3 className="pw-h">The record</h3>
           <Facts items={[
             ["Runtime source", record ? `${record.runtime.source}${record.runtime.version ? ` · ${record.runtime.version}` : ""}` : "Not read"],
-            ["Execution host", record ? (record.host === "local" ? "Local service · this Mac" : record.host) : "—"],
+            ["Execution host", record ? (record.host === "local" ? localServiceHost : record.host) : "—"],
             ["Profile", record?.profile ?? "Default"],
             ["Evidence", record ? `${record.evidence} · generation ${record.generation}` : "—"],
             ["First failing step", first ? STEP_LABELS[first] : record ? "none" : "—"],
@@ -285,7 +287,7 @@ export function ProviderWorkspace({
   const [epoch, setEpoch] = useState(0);
   const [tab, setTab] = useState<ProviderTab>("Runtime");
   const [signInToken, setSignInToken] = useState(0);
-  const [openDialog, setOpenDialog] = useState<"locate" | "repair" | null>(null);
+  const [openDialog, setOpenDialog] = useState<"locate" | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const opener = useRef<Opener | null>(null);
@@ -396,7 +398,8 @@ export function ProviderWorkspace({
       <ProviderIndex
         engines={engines}
         catalog={catalog}
-        instances={instances}
+        store={store}
+        onEditInstance={onEditInstance}
         offline={offline}
         checking={checking}
         epoch={epoch}

@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { EngineStatus, JsonValue } from "../../../api/types";
 import type { ScopedPreferencesChange } from "../../../generated/ScopedPreferencesChange";
@@ -284,7 +284,78 @@ describe("provider pages", () => {
 
 describe("local ACP command removal", () => {
   const localAcpEntry = { id: "acp_custom", driver: "_local_acp", name: "Custom ACP", enabled: true, program: "/opt/custom-acp" };
-  const seedLocalAcp = async () => {
+  it("manages a parentless local command in the index even after turning it off", async () => {
+    const user = userEvent.setup();
+    seedPreference(mock, "provider_instances", [...entries(), localAcpEntry]);
+    await report([...engines(), engine({ id: "acp_custom", name: "Custom ACP", tier: "acp", instance_of: "_local_acp" })]);
+    render(<ProvidersSection />);
+    const index = within(await settled());
+    const row = within((await index.findByText("via ACP")).closest("tr")!);
+    expect(row.getByText("Custom ACP")).toBeVisible();
+    expect((await row.findByText("Limited")).closest(".pw-pill")).toBeVisible();
+    expect(row.queryByRole("button", { name: "Open Custom ACP" })).toBeNull();
+    expect(index.queryByRole("button", { name: /Edit .*Work/ })).toBeNull();
+    const toggle = row.getByRole("switch", { name: "Use Custom ACP" });
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(inUseWrites()).toEqual([["acp_custom"]]);
+    await user.click(row.getByRole("button", { name: "Edit Custom ACP" }));
+    expect(await screen.findByRole("textbox", { name: "Executable" })).toHaveValue(localAcpEntry.program);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(instanceWrites()).toEqual([]);
+  });
+
+  it.each([true, false])("derives command use from mixed project lists (off in both projects = %s)", async (bothOff) => {
+    seedPreference(mock, "provider_instances", [localAcpEntry]);
+    await report([engine({ id: "acp_custom", name: "Custom ACP", tier: "acp", instance_of: "_local_acp" })]);
+    const handle = mock.handle.bind(mock);
+    vi.spyOn(mock, "handle").mockImplementation((method, url, body, confirm) => {
+      const result = handle(method, url, body, confirm);
+      if (url === "/api/settings/preferences/query") {
+        const row = (result.body as ScopedPreferencesResult).rows.find((entry) => entry.key === "disabled_engines");
+        if (row) {
+          row.value = null;
+          row.mixed = true;
+          row.members = [["acp_custom"], bothOff ? ["acp_custom", "claude"] : ["claude"]].map((value, index) => ({
+            project_id: String(index), name: String(index), view: { ...row.environment, value },
+          }));
+        }
+      }
+      return result;
+    });
+    render(<ProvidersSection />);
+    const row = within((await within(await settled()).findByText("via ACP")).closest("tr")!);
+    if (bothOff) {
+      const toggle = await row.findByRole("switch", { name: "Use Custom ACP" });
+      expect(toggle).not.toBeChecked();
+      expect(toggle).toBeDisabled();
+    } else {
+      expect(await row.findByText("Mixed")).toBeVisible();
+      expect(row.queryByRole("switch")).toBeNull();
+    }
+    expect(inUseWrites()).toEqual([]);
+  });
+
+  it("keeps a disabled command editable and removable without claiming a runtime", async () => {
+    const user = userEvent.setup();
+    const peers = entries();
+    seedPreference(mock, "provider_instances", [...peers, { ...localAcpEntry, enabled: false }]);
+    await report([]);
+    render(<ProvidersSection />);
+    const row = within((await within(await settled()).findByText("via ACP")).closest("tr")!);
+    expect(row.getByText("Disabled")).toBeVisible();
+    expect(row.queryByRole("switch")).toBeNull();
+    expect(row.getByRole("button", { name: "Edit Custom ACP" })).toBeEnabled();
+    await user.click(row.getByRole("button", { name: "Remove Custom ACP" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Custom ACP?" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(entries()).toEqual(peers));
+    expect(instanceWrites()).toHaveLength(1);
+  });
+
+  const seedLocalAcp = async (parentless = false) => {
     seedPreference(mock, "provider_instances", [
       { id: "work", driver: "claude", name: "Work", enabled: false, forward: "mine", program: "/opt/work" },
       localAcpEntry,
@@ -292,7 +363,7 @@ describe("local ACP command removal", () => {
     ]);
     await report([
       ...engines(),
-      engine({ id: "acp_custom", name: "Custom ACP", tier: "acp", path: "/opt/custom-acp" }),
+      engine({ id: "acp_custom", name: "Custom ACP", tier: "acp", path: "/opt/custom-acp", instance_of: parentless ? "_local_acp" : undefined }),
     ]);
   };
 
@@ -352,16 +423,16 @@ describe("local ACP command removal", () => {
     expect(screen.getByRole("dialog", { name: "Remove Custom ACP?" })).toBeVisible();
   });
 
-  it("disables Remove with an explanation when a thread is running on the _local_acp engine", async () => {
+  it.each(["index", "connections"])("guards Remove for a running local ACP command in %s", async (surface) => {
     const user = userEvent.setup();
-    await seedLocalAcp();
+    await seedLocalAcp(surface === "index");
     useWorkspace.setState({
       threads: { t1: { id: "t1", title: "Debug build", engine: "acp_custom", active_run: { id: "r1" } } as never },
     });
     let unmount: (() => void) | undefined;
     try {
       ({ unmount } = render(<ProvidersSection />));
-      await openAccounts(user, "Custom ACP");
+      if (surface === "connections") await openAccounts(user, "Custom ACP");
       await screen.findByRole("switch", { name: "Use Custom ACP" });
       const remove = await screen.findByRole("button", { name: "Remove Custom ACP" });
       expect(remove).toBeDisabled();

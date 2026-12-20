@@ -4,10 +4,6 @@
 mod control;
 pub(crate) mod direct;
 mod roster;
-pub(crate) mod roster_kernel;
-
-#[cfg(test)]
-mod roster_kernel_tests;
 
 pub(crate) use direct::settle_after_restart;
 

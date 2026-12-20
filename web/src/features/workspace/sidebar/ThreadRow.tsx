@@ -244,11 +244,15 @@ export const ThreadRow = memo(function ThreadRow({
   const pinned = Boolean(lifecycle?.pinned_at);
   const unread = lifecycle?.unread === true;
   const status = useRowStatus(thread);
-  const chiefFaceStyle = useCrewProfiles((state) =>
-    resolveConfiguredFaceStyle(state.global, state.projects[thread.project_id], "chief_of_staff"),
-  );
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const projectProfile = useCrewProfiles((state) => state.projects[thread.project_id]);
+  const primary = bots.find((bot) => bot.state === "working" || bot.state === "waiting" || bot.state === "failed") ?? bots[0];
+  const teammateRole = primary?.role ?? "chief_of_staff";
+  const teammateName = primary?.name ?? "Chief of Staff";
+  const faceStyle = primary?.faceStyle ?? resolveConfiguredFaceStyle(globalProfile, projectProfile, teammateRole, primary?.id);
   const hasBots = bots.length > 0;
   const chiefState = deriveChiefState(thread, bots);
+  const faceState = primary?.state ?? chiefState;
   const delegatedStatus =
     hasBots && (chiefState === "waiting" || chiefState === "failed") && chiefState !== mapThreadToBotState(thread)
       ? chiefState === "waiting"
@@ -451,7 +455,7 @@ export const ThreadRow = memo(function ThreadRow({
     >
       <a
         ref={rowEl}
-        className="thread-row"
+        className="thread-row teammate-row"
         title={details}
         aria-describedby={detailsId}
         data-unread={unread || undefined}
@@ -524,9 +528,12 @@ export const ThreadRow = memo(function ThreadRow({
         }}
       >
         <span className="sb-bot-face" aria-hidden="true">
-          <BotFace role="chief_of_staff" faceStyle={chiefFaceStyle} size={16} state={chiefState} halo={false} />
+          <BotFace role={teammateRole} faceStyle={faceStyle} size={28} state={faceState} halo={false} color={primary?.color} />
         </span>
-        {title}
+        <span className="thread-row-body">
+          {title}
+          <span className="thread-row-name">{teammateName}</span>
+        </span>
         {wokeMark}
         {pinMark}
         {unmanaged ? (

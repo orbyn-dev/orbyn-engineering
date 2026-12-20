@@ -25,7 +25,6 @@ use crate::store::crew_reality::{
 use crate::util::{new_id, now};
 
 pub use crate::store::crew_reality::evaluate;
-pub(crate) mod kernel;
 pub mod measured;
 #[cfg(test)]
 mod tests;
@@ -42,6 +41,16 @@ const MAX_METRIC_KEY_CHARS: usize = 80;
 const MAX_METRICS: usize = 32;
 const MAX_TIME_BUDGET_SECS: u32 = 86_400;
 const MAX_SPEND_BUDGET_CENTS: u32 = 100_000;
+
+impl Core {
+    /// Compares frozen candidate metrics without writing to storage or accepting/merging a branch.
+    pub fn compare_reality_candidates(
+        &self,
+        run: &CrewRealityRun,
+    ) -> crate::store::crew_reality::evaluate::ComparisonOutcome {
+        evaluate::compare_candidates(run)
+    }
+}
 
 fn validate_safe_text(text: &str, max_chars: usize, field: &str) -> Result<String> {
     let trimmed = text.trim();
@@ -177,6 +186,12 @@ impl Core {
         self.store.list_reality_runs(project_id)
     }
 
+    /// Reads one Reality run for candidate inspection in a trusted project.
+    pub fn reality_run(&self, project_id: &str, run_id: &str) -> Result<CrewRealityRun> {
+        self.reality_access(project_id)?;
+        self.store.get_reality_run(project_id, run_id)
+    }
+
     pub fn create_reality_run(
         &self,
         project_id: &str,
@@ -306,8 +321,8 @@ impl Core {
                 latency_p95_ms: req.latency_p95_ms,
                 memory_peak_mb: req.memory_peak_mb,
                 migration_compatible: req.migration_compatible,
-                offline_compatible: req.offline_compatible,
-                accessibility_passed: req.accessibility_passed,
+                offline_compatible: Some(req.offline_compatible),
+                accessibility_passed: Some(req.accessibility_passed),
                 security_passed: req.security_passed,
                 evidence_uri: evidence_uri.as_deref(),
                 measured_commit: None,

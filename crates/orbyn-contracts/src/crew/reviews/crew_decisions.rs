@@ -109,6 +109,9 @@ pub enum DecisionSourceKind {
     TeamDecision,
     AdrImport,
     PersonDirect,
+    /// A person's answer to a Counterexamples four-version comparison question; source_ref_id
+    /// names the comparison and origin_revision binds the compared revision.
+    CounterexampleComparison,
 }
 }
 
@@ -119,6 +122,7 @@ impl DecisionSourceKind {
             Self::TeamDecision => "team_decision",
             Self::AdrImport => "adr_import",
             Self::PersonDirect => "person_direct",
+            Self::CounterexampleComparison => "counterexample_comparison",
         }
     }
 
@@ -128,6 +132,7 @@ impl DecisionSourceKind {
             "team_decision" => Some(Self::TeamDecision),
             "adr_import" => Some(Self::AdrImport),
             "person_direct" => Some(Self::PersonDirect),
+            "counterexample_comparison" => Some(Self::CounterexampleComparison),
             _ => None,
         }
     }
@@ -140,6 +145,9 @@ pub enum DecisionEvidenceCheckKind {
     ReviewVerdict,
     DesignCheck,
     WatchObservation,
+    /// A recorded four-version Counterexamples comparison paired replay bound to its compared
+    /// revision and comparison digest.
+    CounterexampleComparison,
 }
 }
 
@@ -151,6 +159,7 @@ impl DecisionEvidenceCheckKind {
             Self::ReviewVerdict => "review_verdict",
             Self::DesignCheck => "design_check",
             Self::WatchObservation => "watch_observation",
+            Self::CounterexampleComparison => "counterexample_comparison",
         }
     }
 
@@ -161,6 +170,7 @@ impl DecisionEvidenceCheckKind {
             "review_verdict" => Some(Self::ReviewVerdict),
             "design_check" => Some(Self::DesignCheck),
             "watch_observation" => Some(Self::WatchObservation),
+            "counterexample_comparison" => Some(Self::CounterexampleComparison),
             _ => None,
         }
     }

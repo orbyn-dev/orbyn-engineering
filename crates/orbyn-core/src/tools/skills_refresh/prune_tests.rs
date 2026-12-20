@@ -81,6 +81,7 @@ async fn pruning_keeps_current_recent_retained_and_pinned_revisions() {
     let store = SkillLibraryStore::open(&data);
     store
         .retain_workspace_generation(&old, Some("old-revision"))
+        .await
         .unwrap();
     let retained = store.root_for_generation(0).unwrap();
     assert!(retained.join("skills/how/SKILL.md").is_file());
@@ -281,4 +282,156 @@ async fn corrupt_current_promotes_first_valid_recent_revision_on_open() {
     let fallback = SkillLibraryStore::open(&data);
     assert!(fallback.current().is_none() && fallback.generation() == 0);
     assert!(revisions(&dir).is_empty());
+}
+
+#[tokio::test]
+async fn retain_workspace_generation_copies_only_kept_library_paths_and_skips_caches() {
+    let dir = TempDir::new();
+    #[cfg(unix)]
+    let old = {
+        let root = PathBuf::from(format!("/tmp/orbyn-retain-{}", crate::util::new_id()));
+        let _ = std::fs::remove_dir_all(&root);
+        library(&root)
+    };
+    #[cfg(not(unix))]
+    let old = source_library(&dir, "old");
+    std::fs::create_dir_all(old.join("cache")).unwrap();
+    std::fs::write(old.join("cache/huge.bin"), b"ignored").unwrap();
+    #[cfg(unix)]
+    let _sock = {
+        use std::os::unix::fs::symlink;
+        use std::os::unix::net::UnixListener;
+        symlink("/etc/passwd", old.join("bad-link")).unwrap();
+        symlink("../../../outside", old.join(".claude/skills/escape")).unwrap();
+        symlink("../../skills/missing", old.join(".claude/skills/missing")).unwrap();
+        UnixListener::bind(old.join("dev.sock")).unwrap()
+    };
+    let store = SkillLibraryStore::open(&dir.path().join("data"));
+    store
+        .retain_workspace_generation(&old, Some("old-rev"))
+        .await
+        .unwrap();
+    let retained = store.root_for_generation(0).unwrap();
+    assert!(retained.join("AGENTS.md").is_file() && retained.join("skills/how/SKILL.md").is_file());
+    for gone in [
+        "cache",
+        "dev.sock",
+        "bad-link",
+        ".claude/skills/escape",
+        ".claude/skills/missing",
+    ] {
+        assert!(!retained.join(gone).exists(), "{gone}");
+    }
+    #[cfg(unix)]
+    assert!(
+        std::fs::symlink_metadata(retained.join(".claude/skills/how"))
+            .is_ok_and(|m| m.file_type().is_symlink())
+    );
+    #[cfg(unix)]
+    let _ = std::fs::remove_dir_all(&old);
+}
+
+#[tokio::test]
+async fn a_rebuilt_fresh_root_survives_later_publication_and_reopen() {
+    let dir = TempDir::new();
+    let data = dir.path().join("data");
+    let store = SkillLibraryStore::open(&data);
+    let source = source_library(&dir, "source");
+    publish(&store, &source, "rev-rebuild").await;
+    let rebuilt_source = source_library(&dir, "rebuilt");
+    std::fs::write(
+        rebuilt_source.join("skills/how/SKILL.md"),
+        "---\nname: how\ndescription: \"Trace behavior\"\n---\n\n# how\n\nUpdated.\n",
+    )
+    .unwrap();
+    let updated = skill_library_digest(&rebuilt_source).unwrap();
+    store
+        .refresh(
+            SkillLibraryRefresh::directory(&rebuilt_source, "rev-rebuild")
+                .with_expected_digest(&updated),
+        )
+        .await
+        .unwrap();
+    let fresh = store.current().unwrap().root;
+    let fresh_dir = fresh.file_name().unwrap().to_string_lossy().into_owned();
+    assert_ne!(fresh, cache(&dir).join(REVISIONS_DIR).join("rev-rebuild"));
+    let next = source_library(&dir, "next");
+    publish(&store, &next, "rev-two").await;
+    assert!(
+        fresh.join("skills/how/SKILL.md").is_file(),
+        "a checkpoint root must survive pruning"
+    );
+    let raw = std::fs::read(cache(&dir).join(CURRENT_FILE)).unwrap();
+    let pointer: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(pointer["recent"], serde_json::json!([fresh_dir.clone()]));
+    drop(store);
+    let reopened = SkillLibraryStore::open(&data);
+    assert_eq!(reopened.current().unwrap().revision, "rev-two");
+    assert!(fresh.join("skills/how/SKILL.md").is_file());
+    assert!(revisions(&dir).contains(&fresh_dir));
+}
+
+#[tokio::test]
+async fn an_unsafe_persisted_root_falls_back_to_a_recent_revision() {
+    let dir = TempDir::new();
+    let data = dir.path().join("data");
+    let store = SkillLibraryStore::open(&data);
+    let first = source_library(&dir, "first");
+    publish(&store, &first, "rev-one").await;
+    let second = source_library(&dir, "second");
+    publish(&store, &second, "rev-two").await;
+    drop(store);
+    let path = cache(&dir).join(CURRENT_FILE);
+    let mut pointer: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    pointer["root"] = serde_json::json!("../rev-two");
+    std::fs::write(&path, serde_json::to_vec_pretty(&pointer).unwrap()).unwrap();
+    let reopened = SkillLibraryStore::open(&data);
+    let current = reopened.current().unwrap();
+    assert_eq!(current.revision, "rev-one");
+    assert!(current.root.join("skills/how/SKILL.md").is_file());
+}
+
+#[tokio::test]
+async fn restoring_an_old_checkpoint_keeps_newer_generations_and_pins() {
+    let dir = TempDir::new();
+    let old = source_library(&dir, "old");
+    let store = SkillLibraryStore::open(&dir.path().join("data"));
+    publish(&store, &old, "rev-1").await;
+    let checkpoint = store.checkpoint();
+    let next = source_library(&dir, "next");
+    publish(&store, &next, "rev-2").await;
+    store.pin_generation(2);
+    let pinned = store.root_for_generation(2).unwrap();
+    store.restore_overlay(checkpoint).unwrap();
+    assert_eq!(store.current().unwrap().revision, "rev-1");
+    assert_eq!(store.generation(), 3);
+    assert_eq!(
+        store.root_for_generation(2).as_deref(),
+        Some(pinned.as_path())
+    );
+    store.pin_generation(3);
+    assert!(
+        store
+            .root_for_generation(3)
+            .unwrap()
+            .join("skills/how/SKILL.md")
+            .is_file()
+    );
+}
+
+#[tokio::test]
+async fn restoring_a_checkpoint_with_a_missing_root_falls_back_to_the_workspace() {
+    let dir = TempDir::new();
+    let store = SkillLibraryStore::open(&dir.path().join("data"));
+    let old = source_library(&dir, "old");
+    publish(&store, &old, "rev-1").await;
+    let checkpoint = store.checkpoint();
+    let missing = checkpoint.current.as_ref().unwrap().root.clone();
+    let next = source_library(&dir, "next");
+    publish(&store, &next, "rev-2").await;
+    std::fs::remove_dir_all(&missing).unwrap();
+    store.restore_overlay(checkpoint).unwrap();
+    assert!(store.current().is_none());
+    assert!(!cache(&dir).join(CURRENT_FILE).exists());
 }

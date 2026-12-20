@@ -575,3 +575,7 @@
 .pw-mcp-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }
 .pw-mcp-actions { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; margin-left: auto; }
 .pw-mcp-form { margin-top: 0.5rem; }
+
+/* Model visibility and order controls in the Models table. */
+.pw-model-order { white-space: nowrap; }
+.pw-hidden-models { margin-top: 1rem; }

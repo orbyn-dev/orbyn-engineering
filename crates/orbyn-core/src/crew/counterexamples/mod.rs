@@ -7,6 +7,13 @@
 //! simulation as a passing browser test, and never lets a stale, cancelled or interrupted run
 //! become a pass. Futures stays synthetic and separate.
 
+mod automation;
+#[cfg(test)]
+#[path = "automation/tests.rs"]
+mod automation_tests;
+#[cfg(test)]
+#[path = "automation/verification_tests.rs"]
+mod automation_verification_tests;
 mod comparison;
 mod context;
 #[cfg(test)]
@@ -14,11 +21,17 @@ mod context_tests;
 #[cfg(test)]
 mod draft_tool_tests;
 mod finding;
-pub(crate) mod kernel;
+#[cfg(test)]
+mod hardening_tests;
+#[cfg(test)]
+#[path = "automation/p6_budget_tests.rs"]
+mod p6_budget_tests;
 pub mod reality;
 #[cfg(test)]
 mod repair_tests;
 pub mod runner;
+#[cfg(test)]
+mod runner_pin_tests;
 mod runtime;
 #[cfg(test)]
 mod runtime_tests;
@@ -42,7 +55,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{CounterexampleProject, CounterexampleRunnerStatus, RunnerCapabilities};
+use orbyn_contracts::{
+    CounterexampleFinding, CounterexampleProject, CounterexampleRetentionReport,
+    CounterexampleRetentionRequest, CounterexampleRun, CounterexampleRunReport,
+    CounterexampleRunnerStatus, CounterexampleScenario, RunnerCapabilities,
+};
 
 use crate::app::Core;
 use crate::error::Result;
@@ -50,10 +67,23 @@ use crate::error::Result;
 /// How long a verified capability list is reused. A runner restart or update is re-probed after this.
 const CAPABILITIES_TTL: Duration = Duration::from_secs(30);
 
+impl Core {
+    /// Proposes a counterexample finding for a finished run without writing to storage.
+    pub fn propose_counterexample_finding(
+        &self,
+        scenario: &CounterexampleScenario,
+        run: &CounterexampleRun,
+        report: &CounterexampleRunReport,
+    ) -> Option<CounterexampleFinding> {
+        finding_from_run(scenario, run, report)
+    }
+}
+
 /// Counterexamples runtime state: the approved runner, cached capabilities and per-run cancellation.
 #[derive(Default)]
 pub(crate) struct CounterexamplesRuntime {
     runner: Mutex<Option<Arc<dyn ScenarioRunner>>>,
+    pinned_digest: Mutex<Option<String>>,
     cancels: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
     capabilities: tokio::sync::Mutex<Option<(Instant, Result<RunnerCapabilities, String>)>>,
     /// Serialises one repair dispatch per core so two calls cannot both pass the unlinked check.
@@ -76,12 +106,19 @@ impl std::fmt::Debug for CounterexamplesRuntime {
 impl CounterexamplesRuntime {
     /// Installs the person-configured runner. `None` leaves execution unavailable.
     pub(crate) fn configure(&self, config: Option<CounterexampleRunnerConfig>) {
+        let pinned = config
+            .as_ref()
+            .and_then(CounterexampleRunnerConfig::pinned_digest);
         let runner =
             config.map(|config| Arc::new(ProcessRunner::new(config)) as Arc<dyn ScenarioRunner>);
         *self
             .runner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = runner;
+        *self
+            .pinned_digest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = pinned;
         if let Ok(mut cache) = self.capabilities.try_lock() {
             *cache = None;
         }
@@ -98,6 +135,13 @@ impl CounterexamplesRuntime {
 
     pub(crate) fn runner(&self) -> Option<Arc<dyn ScenarioRunner>> {
         self.runner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn pinned_digest(&self) -> Option<String> {
+        self.pinned_digest
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
@@ -180,7 +224,12 @@ impl Core {
             }
         }
         let result = match runner.capabilities().await {
-            Ok(capabilities) => Ok(capabilities),
+            Ok(capabilities) => match self.crew.counterexamples.pinned_digest() {
+                Some(pinned) if !pinned.eq_ignore_ascii_case(&capabilities.digest) => Err(
+                    "The Counterexamples runner does not match the pinned runner digest.".into(),
+                ),
+                _ => Ok(capabilities),
+            },
             Err(failure) => Err(failure.reason),
         };
         {
@@ -219,6 +268,17 @@ impl Core {
                 .comparison_views(self.store.counterexample_comparisons(project)?)
                 .await,
         })
+    }
+
+    /// A person trims the bounded Counterexamples tables to explicit per-list caps. Only the
+    /// oldest terminal rows are removed; a dry run reports counts without deleting or auditing.
+    pub fn crew_counterexample_retention(
+        &self,
+        project: &str,
+        request: CounterexampleRetentionRequest,
+    ) -> Result<CounterexampleRetentionReport> {
+        self.counterexample_access(project)?;
+        self.store.counterexample_retention(project, &request)
     }
 
     #[cfg(any(test, feature = "test-support"))]

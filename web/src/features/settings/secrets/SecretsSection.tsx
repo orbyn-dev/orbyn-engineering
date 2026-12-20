@@ -1,5 +1,5 @@
 import { Lock, MoreHorizontal, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { RedactionFormat } from "../../../generated/RedactionFormat";
 import type { RedactionPattern } from "../../../generated/RedactionPattern";
 import type { RedactionSettings } from "../../../generated/RedactionSettings";
@@ -31,6 +31,19 @@ const lookLike = (format: RedactionFormat) =>
 
 
 const appliesTo = (pattern: RedactionPattern) => (pattern.applies_to === "anywhere" ? "Anywhere" : "Environment values");
+
+/** A disclosure that opens when settings search reveals a row inside it. */
+function RevealDetails({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const open = () => { node.open = true; };
+    node.addEventListener("reveal-setting", open);
+    return () => node.removeEventListener("reveal-setting", open);
+  }, []);
+  return <details ref={ref} className="secrets-disclosure">{children}</details>;
+}
 
 /** Settings › Secrets: where values are hidden, the formats Orbyn recognises and the person's own patterns. */
 export function SecretsSection() {
@@ -144,7 +157,7 @@ export function SecretsSection() {
         </div>
       </SettingGroup>
 
-      <details className="secrets-disclosure">
+      <RevealDetails>
         <summary>Built-in formats ({enabledFormats} on)</summary>
         <SettingGroup title="Recognised formats" description="They apply to terminal blocks and to what agents read. Crew uses every format whatever is set here.">
           {settings.formats.map((format) => (
@@ -158,14 +171,14 @@ export function SecretsSection() {
             </SettingRow>
           ))}
         </SettingGroup>
-      </details>
+      </RevealDetails>
 
-      <details className="secrets-disclosure">
+      <RevealDetails>
         <summary>Recent redaction log</summary>
         <SettingGroup title="Redaction ledger" description="Recent Crew ledger and settings redaction records. Values stay masked with no reveal control.">
           <RedactionLedger showLockBadge={false} title={null} />
         </SettingGroup>
-      </details>
+      </RevealDetails>
 
       <Presence>
         {menu ? (

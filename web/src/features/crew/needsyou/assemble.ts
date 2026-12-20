@@ -176,6 +176,31 @@ export function manualCheckItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     }));
 }
 
+/** The service's own sentence for a bounded repair proposal, when its item carries none. */
+export const REPAIR_PROPOSAL = "A watched feature has a bounded repair proposal waiting.";
+
+/**
+ * A watched feature with an open bounded repair proposal (`repair_proposal`): one row with the feature name, the
+ * proposal's reason and Open feature health, which goes to the project's Activity tab. Not dismissible: the proposal
+ * closes when passing revalidation restores the feature.
+ */
+export function repairProposalItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
+  return read.items.map((item) => ({
+    id: "repair:" + item.id,
+    kind: "repair" as const,
+    title: nameOf(item) ?? "A watched feature",
+    risk: null,
+    undo: null,
+    from: "Feature health",
+    cost: item.reason?.trim() || REPAIR_PROPOSAL,
+    since: time(item.since),
+    ...shared(item),
+    actions: [{ key: "open" as const, label: "View feature health", primary: true }],
+    ref: item.id,
+    ...(item.project_id ? { project: item.project_id } : {}),
+  }));
+}
+
 /** How long a terminal has been silent, in the frames' words: "38 s", "1 min", "2 h". */
 export function silenceWords(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000));

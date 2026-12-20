@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const EXTERNAL_SDKS = ["@anthropic-ai/claude-agent-sdk", "@cursor/sdk"];
+export const EXTERNAL_SDKS = ["@cursor/sdk"];
 
 /**
  * Builds the `bun build` argument list for a standalone `orbyn-engine-host` executable.

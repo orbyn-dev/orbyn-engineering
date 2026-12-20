@@ -2,13 +2,12 @@ import { ArrowDown, ArrowUp, Check, Minus, Plus, Search } from "lucide-react";
 import { useId, useState } from "react";
 import type { EngineStatus, ModelInfo } from "../../../api/types";
 import { arrangeModels, modelKey, useEngineModels, useModelStore } from "../../../product/state/modelStore";
-import { useUi } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { NativeButton, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { groupModels, matchesModel, planBulk, restoreKeys, titleInGroup } from "./modelGroups";
-import { useCustomModels } from "./ProviderParts";
+import { useCustomModels, useModelListPreferences } from "./ProviderParts";
 import "./providerModels.css";
 
 function AddModelDialog({ onClose, add, disabled, error }: { onClose(): void; add(id: string, label: string): Promise<boolean>; disabled: boolean; error: string | null }) {
@@ -53,9 +52,9 @@ interface BulkUndo { text: string; keys: string[]; wasHidden: boolean }
 
 /** The models list on a provider's page: search, vendor groups, bulk on/off and the person's own models. */
 export function Models({ engine }: { engine: EngineStatus }) {
-  const hidden = useUi((state) => state.modelHidden);
-  const order = useUi((state) => state.modelOrder);
-  const setPrefs = useUi((state) => state.setPrefs);
+  const visibility = useModelListPreferences();
+  const hidden = visibility.hidden;
+  const order = visibility.order;
   const listed = useEngineModels(engine.id);
   const refreshing = useModelStore((state) => state.loading[engine.id] ?? false);
   const error = useModelStore((state) => state.errors[engine.id] ?? null);
@@ -86,16 +85,16 @@ export function Models({ engine }: { engine: EngineStatus }) {
     const [key] = keys.splice(models.indexOf(model), 1);
     if (!key) return;
     keys.splice(models.indexOf(target), 0, key);
-    setPrefs({ modelOrder: [...order.filter((entry) => !keys.includes(entry)), ...keys] });
+    void visibility.setOrder([...order.filter((entry) => !keys.includes(entry)), ...keys]);
   };
   const bulk = (scope: readonly ModelInfo[]) => {
     const plan = planBulk(engine.id, scope, hidden);
-    setPrefs({ modelHidden: plan.next });
+    void visibility.setHidden(plan.next);
     const count = plan.changed.length;
     setUndo(count === 0 ? null : { text: `Turned ${plan.turnedOn ? "on" : "off"} ${count} ${count === 1 ? "model" : "models"}`, keys: plan.changed, wasHidden: plan.turnedOn });
   };
   const undoBulk = ({ keys, wasHidden }: BulkUndo) => {
-    setPrefs({ modelHidden: restoreKeys(hidden, keys, wasHidden) });
+    void visibility.setHidden(restoreKeys(hidden, keys, wasHidden));
     setUndo({ text: "Change undone", keys: [], wasHidden });
     // The Undo button goes away, so the keyboard moves to the box that made the change possible.
     document.getElementById(allId)?.focus();
@@ -103,7 +102,7 @@ export function Models({ engine }: { engine: EngineStatus }) {
   const toggleOne = (model: ModelInfo) => {
     const key = modelKey(engine.id, model.id);
     setUndo(null);
-    setPrefs({ modelHidden: isShown(model) ? [...hidden, key] : hidden.filter((entry) => entry !== key) });
+    void visibility.setHidden(isShown(model) ? [...hidden, key] : hidden.filter((entry) => entry !== key));
   };
   const row = (group: readonly ModelInfo[], model: ModelInfo, flat: boolean) => {
     const mine = group.filter((entry) => customIds.has(entry.id));
@@ -165,6 +164,7 @@ export function Models({ engine }: { engine: EngineStatus }) {
         ))}
       </SettingGroup>
       {custom.error ? <p className="field-error" role="alert">{custom.error}{custom.retry ? <NativeButton size="sm" onClick={custom.retry}>Retry</NativeButton> : null}</p> : null}
+      {visibility.error ? <p className="field-error" role="alert">{visibility.error}</p> : null}
       <div className="set-tools">
         <NativeButton size="sm" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} disabled={custom.disabled} onClick={() => setAdding(true)}>Add custom model</NativeButton>
         <NativeButton size="sm" busy={refreshing} aria-label={`Refresh ${engine.name} models`} onClick={() => void reload(engine.id)}>Refresh models</NativeButton>

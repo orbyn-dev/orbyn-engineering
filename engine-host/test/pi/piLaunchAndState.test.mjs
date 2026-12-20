@@ -92,7 +92,7 @@ test("models: the core's launch arguments, working folder, prefix and environmen
     {
       cwd: "/work",
       piPath: "/opt/pi",
-      options: undefined,
+      options: { env: { PLAIN_SETTING: "pi-models-plain", OPENROUTER_API_KEY: "sk-pi-models-9999" } },
       args: ["--no-extensions", "--offline"],
       confinement: { argvPrefix: ["sandbox-exec", "-p", "profile"], env: { PATH: "/bin" }, cwd: "/jail" },
     },
@@ -101,7 +101,9 @@ test("models: the core's launch arguments, working folder, prefix and environmen
   assert.deepEqual(res.result, { models: [] });
   assert.equal(seen[0].command, "sandbox-exec");
   assert.deepEqual(seen[0].args, ["-p", "profile", "/opt/pi", "--mode", "rpc", "--no-session", "--no-extensions", "--offline"], "--offline is not added twice");
-  assert.deepEqual(seen[0].env, { PATH: "/bin" });
+  assert.equal(seen[0].env.PLAIN_SETTING, "pi-models-plain");
+  assert.equal(seen[0].env.OPENROUTER_API_KEY, "sk-pi-models-9999");
+  assert.equal(seen[0].env.PATH, "/bin");
   assert.equal(seen[0].cwd, "/jail");
   const refused = await listModels({ models: [] }, { args: ["--session", "x"] });
   assert.equal(refused.res.ok, false);

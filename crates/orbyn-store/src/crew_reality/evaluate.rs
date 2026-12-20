@@ -37,10 +37,10 @@ fn gate_failures(c: &CrewRealityCandidate, criteria: &RealityEvaluationCriteria)
     if !c.security_passed {
         failures.push("security".into());
     }
-    if criteria.require_offline_compatible && !c.offline_compatible {
+    if criteria.require_offline_compatible && c.offline_compatible != Some(true) {
         failures.push("offline".into());
     }
-    if criteria.require_accessibility_passed && !c.accessibility_passed {
+    if criteria.require_accessibility_passed && c.accessibility_passed != Some(true) {
         failures.push("accessibility".into());
     }
     if let Some(max_ms) = criteria.max_latency_p95_ms {

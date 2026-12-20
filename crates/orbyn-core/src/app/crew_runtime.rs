@@ -69,9 +69,12 @@ impl CrewRuntime {
         let bot_drain = Arc::new(crate::crew::bot_drain::BotDrainScheduler::with_store(
             store.clone(),
         )?);
-        let channels = Arc::new(crate::crew::channel_router::ThreadChannelService::new(
-            bot_drain.clone(),
-        ));
+        let channels = Arc::new(
+            crate::crew::channel_router::ThreadChannelService::with_store(
+                bot_drain.clone(),
+                store.clone(),
+            ),
+        );
         channels.rehydrate_persisted_queues(store);
         if let Err(error) = crate::crew::settle_after_restart(store, &bot_drain) {
             tracing::warn!(%error, "could not settle orphaned direct messages after restart");

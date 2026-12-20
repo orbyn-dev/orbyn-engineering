@@ -8,16 +8,11 @@ use super::{INVALID_PARAMS, METHOD_NOT_FOUND};
 const GUIDE_ONLY_TOOLS: &[&str] = &[
     "computer_list_apps",
     "computer_observe_window",
-    "computer_browser_text",
-    "computer_browser_screenshot",
-];
-
-/// Overlay tools stay hidden until the desktop shell can confirm a draw; do not advertise
-/// tools that can only return an unavailable error.
-const UNAVAILABLE_OVERLAY_TOOLS: &[&str] = &[
     "computer_annotate",
     "computer_clear_overlay",
     "computer_stop",
+    "computer_browser_text",
+    "computer_browser_screenshot",
 ];
 
 fn object_schema(properties: Value, required: Value) -> Value {
@@ -53,6 +48,24 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
                 }),
                 json!([]),
             ),
+        }),
+        json!({
+            "name": "computer_annotate",
+            "description": "Render non-intrusive click-through overlay marks, arrows, or landmarks (Guide-only safe).",
+            "inputSchema": object_schema(
+                json!({ "command": { "type": "object" } }),
+                json!(["command"]),
+            ),
+        }),
+        json!({
+            "name": "computer_clear_overlay",
+            "description": "Clear any active click-through Computer Use overlay markings.",
+            "inputSchema": object_schema(json!({}), json!([])),
+        }),
+        json!({
+            "name": "computer_stop",
+            "description": "Stop active Computer Use overlay guidance and clear overlay markings.",
+            "inputSchema": object_schema(json!({}), json!([])),
         }),
         json!({
             "name": "computer_browser_text",
@@ -220,6 +233,21 @@ pub(super) fn computer_action(tool: &str, args: &Value) -> Option<ComputerAction
                 .unwrap_or_default(),
             args: args.clone(),
         }),
+        "computer_annotate" => Some(ComputerAction {
+            action: "overlay.annotate".into(),
+            target: String::new(),
+            args: args.clone(),
+        }),
+        "computer_clear_overlay" => Some(ComputerAction {
+            action: "overlay.clear".into(),
+            target: String::new(),
+            args: Value::Null,
+        }),
+        "computer_stop" => Some(ComputerAction {
+            action: "overlay.clear".into(),
+            target: String::new(),
+            args: json!({ "stopped": true }),
+        }),
         "computer_ax_action" => Some(ComputerAction {
             action: "desktop.ax-action".into(),
             target: non_empty_id(args, "window_id")
@@ -273,12 +301,6 @@ pub fn computer_action_for_config(
         return Err((
             METHOD_NOT_FOUND,
             "Computer Use (Beta) is turned off.".into(),
-        ));
-    }
-    if UNAVAILABLE_OVERLAY_TOOLS.contains(&tool) {
-        return Err((
-            METHOD_NOT_FOUND,
-            format!("{tool} is unavailable: the desktop shell cannot confirm overlay drawing yet."),
         ));
     }
     let Some(action) = computer_action(tool, args) else {

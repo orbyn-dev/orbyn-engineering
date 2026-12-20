@@ -54,7 +54,7 @@ export function QueuedMessages({
           <div key={item.id} className="queue-row">
             <span className="queue-text">{item.prompt}</span>
             <div className="queue-actions">
-              {running && canSteer ? (
+              {running && canSteer && item.attachment_ids.length === 0 ? (
                 <IconButton
                   label={`Add to the running turn: ${item.prompt}`}
                   onClick={() =>

@@ -92,6 +92,8 @@ fn interval_task(project: &str) -> orbyn_contracts::UpsertTask {
         name: "Tick".into(),
         prompt: "hi".into(),
         engine: "claude".into(),
+        model: None,
+        permission_mode: None,
         schedule: orbyn_contracts::TaskSchedule {
             kind: "interval".into(),
             every_minutes: Some(5),

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openPanelTab } from "./real/workspace/contextPanel";
+import { openTabMenu } from "./support/workspacePanel";
 
 /** Chat's Changes tab opens an editable preview from the current thread's own checkout. */
 const code = (page: Page) => page.getByRole("textbox", { name: "Edit Cargo.toml" });
@@ -61,20 +62,20 @@ test("Find counts matches and Go to line moves the cursor", async ({ page }) => 
 test("closing a tab with unsaved changes asks; Cancel keeps it, Don’t save closes it", async ({ page }) => {
   await code(page).click();
   await page.keyboard.type("x");
-  await page.getByRole("button", { name: "Tab menu" }).click();
+  await openTabMenu(page);
   await page.getByRole("menuitem", { name: "Close tab" }).click();
   const dialog = page.getByRole("dialog", { name: "Save changes to Cargo.toml?" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("tab", { name: "Cargo.toml, unsaved changes" })).toBeVisible();
-  await page.getByRole("button", { name: "Tab menu" }).click();
+  await openTabMenu(page);
   await page.getByRole("menuitem", { name: "Close tab" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Don’t save" }).click();
   await expect(page.getByRole("tab", { name: /Cargo\.toml/ })).toHaveCount(0);
 });
 
 test("the tab menu copies the path and offers the outside editor", async ({ page }) => {
-  await page.getByRole("button", { name: "Tab menu" }).click();
+  await openTabMenu(page);
   await expect(page.getByRole("menuitem", { name: "Copy path" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Copy relative path" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Open in an outside editor" })).toBeVisible();

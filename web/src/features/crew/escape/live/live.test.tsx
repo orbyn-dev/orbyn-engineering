@@ -2,9 +2,11 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { PreviewNav } from "../../shared/preview-nav";
 import { LiveEscapes } from "./LiveEscapes";
-import { log, posts, project, row, stubFetch, type Answer, type Call } from "./support";
+import { LiveRouteCounts } from "./LiveRouteCounts";
+import { areaCounts, log, posts, project, row, stubFetch, type Answer, type Call } from "./support";
 
 let calls: Call[] = [];
 let answers: {
@@ -16,10 +18,12 @@ let answers: {
   detail: Answer;
   decide: Answer;
   gap: Answer;
+  counts?: Answer;
 };
 
 beforeEach(() => {
   calls = [];
+  useConnection.setState({ crewPreview: true });
   answers = {
     preview: { status: 200, body: { enabled: true } },
     projects: { status: 200, body: [project] },
@@ -85,10 +89,10 @@ describe("the escape log on the real routes", () => {
   });
 
   it("draws nothing and reads no escape route while Crew Preview is off", async () => {
-    answers.preview = { status: 404, body: { code: "not_found", message: "Not found" } };
+    useConnection.setState({ crewPreview: false });
     const { container } = render(<LiveEscapes view="log" />);
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(false);
     expect(calls.some(({ url }) => url.includes("/api/crew/escapes"))).toBe(false);
   });
 
@@ -222,4 +226,21 @@ describe("the narrow log (Crew Designs v79 escape-narrow-window and escape-narro
   });
 });
 
+describe("the route counts card on the real counts route", () => {
+  it("reads one area's counts from the connection flag without a preview probe", async () => {
+    window.location.hash = "#/preview/crew/escape-route-counts?area=web/app";
+    answers.counts = { status: 200, body: areaCounts() };
+    render(<LiveRouteCounts variant="counts" />);
+    expect(await screen.findByText(/Escape counts in web\/app/)).toBeInTheDocument();
+    expect(screen.getByText(/12 merges · 1 possible · 2 confirmed · 0 dismissed/)).toBeInTheDocument();
+    expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(false);
+    expect(posts(calls)).toHaveLength(0);
+  });
 
+  it("draws nothing and reads no route while Crew Preview is off", () => {
+    useConnection.setState({ crewPreview: false });
+    const { container } = render(<LiveRouteCounts variant="counts" />);
+    expect(container).toBeEmptyDOMElement();
+    expect(calls).toEqual([]);
+  });
+});

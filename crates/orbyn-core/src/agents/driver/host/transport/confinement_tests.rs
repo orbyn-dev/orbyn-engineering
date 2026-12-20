@@ -86,7 +86,7 @@ fn no_credential_and_no_data_folder_reach_a_frame() {
 
 #[test]
 fn an_unrestricted_run_has_no_confinement_frame() {
-    assert_eq!(build(&run_spec(), "claude").unwrap(), None);
+    assert_eq!(build(&run_spec(), "cursor").unwrap(), None);
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -97,7 +97,7 @@ fn a_confined_run_gets_the_tool_prefix_the_environment_and_the_roots() {
         return;
     }
     let (_dir, spec) = confined_spec();
-    let frame = build(&spec, "claude").unwrap().unwrap();
+    let frame = build(&spec, "cursor").unwrap().unwrap();
     let prefix = frame["argvPrefix"].as_array().unwrap();
     #[cfg(target_os = "macos")]
     assert_eq!(prefix[0], "/usr/bin/sandbox-exec");
@@ -123,7 +123,7 @@ fn a_confined_run_gets_the_tool_prefix_the_environment_and_the_roots() {
 #[test]
 fn where_nothing_can_restrict_a_confined_run_is_refused_not_started_bare() {
     let (_dir, spec) = confined_spec();
-    let error = build(&spec, "claude").unwrap_err();
+    let error = build(&spec, "cursor").unwrap_err();
     assert!(
         matches!(&error, CoreError::EngineUnavailable(message)
             if Some(message.as_str()) == crate::host::confine::unavailable().as_deref()),

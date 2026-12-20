@@ -20,6 +20,14 @@ pub fn writes() -> Router<AppState> {
     Router::new()
         .route("/api/crew/projects/{id}/routines", post(create_routine))
         .route(
+            "/api/crew/projects/{id}/routines/{routine_id}/approve",
+            post(approve_routine),
+        )
+        .route(
+            "/api/crew/projects/{id}/routines/{routine_id}/link",
+            post(link_routine),
+        )
+        .route(
             "/api/crew/projects/{id}/routines/{routine_id}",
             delete(delete_routine),
         )
@@ -51,4 +59,29 @@ async fn delete_routine(
         .core
         .delete_crew_routine_chain(&project, &routine_id)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn approve_routine(
+    State(state): State<AppState>,
+    Path((project, routine_id)): Path<(String, String)>,
+    ApiJson(req): ApiJson<wire::ApproveRoutineRequest>,
+) -> ApiResult<Json<wire::CrewRoutineReceipt>> {
+    Ok(Json(state.core.approve_crew_routine_chain(
+        &project,
+        &routine_id,
+        &req.source_revision,
+    )?))
+}
+
+async fn link_routine(
+    State(state): State<AppState>,
+    Path((project, routine_id)): Path<(String, String)>,
+    ApiJson(req): ApiJson<wire::LinkRoutineChainRequest>,
+) -> ApiResult<Json<wire::CrewRoutineChain>> {
+    Ok(Json(state.core.link_crew_routine_chain(
+        &project,
+        &routine_id,
+        req.next_routine_id.as_deref(),
+        "person",
+    )?))
 }

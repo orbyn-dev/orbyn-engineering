@@ -175,7 +175,6 @@ impl Core {
     pub async fn shutdown(&self) {
         // Stop new Kernel admissions, cancel in-flight registered reads and dispose ready plugins
         // before the subsystems they read from are closed. Idempotent with the registry Drop.
-        self.integrations.shutdown();
         if self.kernel.has_in_flight()
             && tokio::runtime::Handle::try_current()
                 .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
@@ -184,6 +183,7 @@ impl Core {
         } else {
             self.kernel.shutdown();
         }
+        self.engines.shutdown();
         self.runs.shutdown().await;
         self.setups.shutdown();
         self.terminals.close_all();

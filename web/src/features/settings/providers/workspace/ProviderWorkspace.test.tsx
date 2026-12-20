@@ -62,10 +62,10 @@ describe("providers index", () => {
     expect(within(row("Pi")).getByText("example/atlas-coder-2")).toBeVisible();
     expect(within(row("Pi")).getByText("Thinking Off")).toBeVisible();
 
-    // DeepSeek is bundled: the ready runtime has no account evidence, so the row says sign-in is not required.
+    // DeepSeek is an external CLI: the ready provider reports its connected built-in API key.
     expect(within(row("DeepSeek Harness")).getByText("Ready")).toBeVisible();
-    expect(within(row("DeepSeek Harness")).getByText("0.3.0-rc.2")).toBeVisible();
-    expect(within(row("DeepSeek Harness")).getByText("Sign-in not required")).toBeVisible();
+    expect(within(row("DeepSeek Harness")).getByText("0.3.0-rc.4")).toBeVisible();
+    expect(within(row("DeepSeek Harness")).getByText("Connected")).toBeVisible();
     expect(within(row("DeepSeek Harness")).getByText("deepseek-chat")).toBeVisible();
 
     // Antigravity is installed but signed out: readiness, account and default model stay plain without raw step prefixes.
@@ -108,62 +108,68 @@ describe("providers index", () => {
 });
 
 describe("selected harness", () => {
-  it("provider-deepseek: bundled runtime, no Locate executable, five readiness steps, role capabilities and shared-record links", async () => {
+  it("provider-host-os: names the host computer in the provider header copy", async () => {
+    mock.patchInfo({ platform: "windows" });
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "DeepSeek Harness");
+    expect(await screen.findByText("External CLI · 0.3.0-rc.4 · Local service on this Windows PC")).toBeVisible();
+    expect(screen.queryByText(/Local service on this Mac/)).toBeNull();
+  });
+
+  it("provider-deepseek: external CLI runtime, five readiness steps, role capabilities and shared-record links", async () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     const heading = await openProvider(user, "DeepSeek Harness");
     expect(heading).toBeVisible();
     await waitFor(() => expect(screen.getAllByText("Ready").length).toBeGreaterThan(0));
-    expect(await screen.findByText("Bundled runtime · Orbyn-owned ACP profile · Local service on this Mac")).toBeVisible();
+    expect(await screen.findByText("External CLI · 0.3.0-rc.4 · Local service on this Mac")).toBeVisible();
     // Healthy Ready providers keep the 5-step Readiness checklist and probe strip inside the collapsed Runtime diagnostics disclosure.
     expect(screen.getByText((_, element) => element?.tagName === "P" && element.textContent === "First failing step: none. All five steps passed.")).not.toBeVisible();
-    // Bundled: no path picker anywhere; external dsh/PATH is never invoked.
+    // A healthy external CLI shows Locate executable only when a step fails.
     expect(screen.queryByRole("button", { name: "Locate executable" })).toBeNull();
     // Readiness steps and role capabilities live inside the collapsed Runtime diagnostics disclosure.
     await user.click(screen.getByText("Runtime diagnostics", { selector: "summary" }));
     expect(screen.getByText((_, element) => element?.tagName === "P" && element.textContent === "First failing step: none. All five steps passed.")).toBeVisible();
-    expect(screen.getByText(/Sign-in is not required for this adapter/)).toBeVisible();
+    expect(screen.getByText(/Passed · Connected\./)).toBeVisible();
     const caps = screen.getByRole("group", { name: "Role capabilities for DeepSeek Harness" });
     expect(within(caps).getAllByText("Supported").length).toBeGreaterThan(0);
     expect(within(caps).getByText("Unavailable")).toBeVisible();
-    // Backend truth: DeepSeek's ACP runtime declares no mid-turn steer and its readiness record has no account
-    // evidence and auth=not_applicable, so role fit is limited and Auth reads "Sign-in not required" (design frame
-    // showed all roles and a native account; the matrix/readiness record is authoritative).
+    // Backend truth: DeepSeek's ACP runtime declares no mid-turn steer, so role fit is limited.
     expect(within(caps).getByText("Chat works · role limited")).toBeVisible();
-    expect(screen.getByText("Sign-in not required")).toBeVisible();
+    expect(screen.getAllByText("Connected").length).toBeGreaterThan(0);
     expect(screen.getByText("Last good probe")).toBeVisible();
     expect(screen.getByText("Execution host")).toBeVisible();
-    expect(screen.getAllByText("Orbyn package (bundled)").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("External executable").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("/opt/homebrew/bin/dsh").length).toBeGreaterThan(0);
 
     // Recheck asks for a fresh probe; the record stays visible while it runs.
     await user.click(screen.getAllByRole("button", { name: "Recheck" })[0]!);
     await waitFor(() => expect(wire().some((call) => call.path === "/api/engines/deepseek/readiness?refresh=true")).toBe(true));
   });
 
-  it("provider-deepseek-repair: missing bundled runtime fails at Installed and offers Repair Orbyn, never Locate executable", async () => {
-    mock.reset("providers-repair");
+  it("provider-deepseek-missing: missing external dsh fails at Installed and offers Locate executable, not Repair Orbyn", async () => {
+    mock.reset("providers-deepseek-missing");
     await useWorkspace.getState().refreshEngines();
     const user = userEvent.setup();
     render(<ProvidersSection />);
     const heading = await openProvider(user, "DeepSeek Harness");
-    expect(heading).toHaveTextContent("DeepSeek Harness · Repair");
+    expect(heading).toHaveTextContent("DeepSeek Harness");
+    expect(heading).not.toHaveTextContent("Repair");
     await waitFor(() => expect(screen.getAllByText("Not ready").length).toBeGreaterThan(0));
-    expect(await screen.findByText(/Orbyn’s bundled DeepSeek runtime is missing\. Repair Orbyn to restore it\./)).toBeVisible();
+    expect(await screen.findByText(/DeepSeek was not found\./)).toBeVisible();
     expect(screen.getAllByText("First failing step").length).toBeGreaterThan(0);
-    expect(screen.getByText("What Repair Orbyn does")).toBeVisible();
+    expect(screen.queryByText("What Repair Orbyn does")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Repair Orbyn" })).toBeNull();
+    expect(screen.queryByText("DeepSeek Harness can’t start a session")).toBeNull();
     // Core sets last_good_at only for a live probe with no failed stage; a failing provider records none.
+    expect(screen.getAllByRole("button", { name: "Locate executable" }).length).toBeGreaterThan(0);
+    await user.click(screen.getByText("Runtime diagnostics", { selector: "summary" }));
     expect(screen.getByText("Last good probe")).toBeVisible();
-    expect(screen.getByText("None recorded")).toBeVisible();
-    expect(screen.getByText(/Never runs an external installer, searches PATH, or falls back to a global DeepSeek CLI/)).toBeVisible();
-    expect(screen.getByText("DeepSeek Harness can’t start a session")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Locate executable" })).toBeNull();
-    expect(screen.getAllByRole("button", { name: "Copy diagnostics" }).length).toBeGreaterThan(0);
-
-    await user.click(screen.getAllByRole("button", { name: "Repair Orbyn" })[0]!);
-    const dialog = await screen.findByRole("dialog", { name: "Repair Orbyn" });
-    expect(within(dialog).getByText(/Repairing Orbyn restores the signed Orbyn runtime/)).toBeVisible();
-    expect(within(dialog).getByText(/No Orbyn update is ready to install on this computer yet/)).toBeVisible();
-    expect(within(dialog).getByRole("button", { name: "Open app updates" })).toBeVisible();
+    expect(screen.getByText(/None recorded/)).toBeVisible();
+    await user.click(screen.getAllByRole("button", { name: "Locate executable" })[0]!);
+    const dialog = await screen.findByRole("dialog", { name: "Locate executable" });
+    expect(within(dialog).getByText(/External executable/)).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
@@ -216,13 +222,21 @@ describe("selected harness", () => {
     expect(within(declared).getAllByText("None").length).toBeGreaterThan(0);
     expect(within(declared).getAllByText("Unknown").length).toBeGreaterThan(0);
     expect(within(declared).getAllByText("Unavailable").length).toBeGreaterThan(0);
-    expect(screen.getByText("What Orbyn hides for this adapter")).toBeVisible();
-    expect(screen.getByText(/No provider-native reasoning controls are declared/)).toBeVisible();
-    expect(screen.getByText("No cost or usage claims")).toBeVisible();
-    expect(screen.getByText(/Never runs an external installer|No paid traffic during discovery/)).toBeVisible();
-    expect(screen.getAllByRole("button", { name: "Locate executable" }).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Orbyn hasn’t verified the capabilities this adapter reports/)).toBeVisible();
+    expect(screen.getByText("Usage and cost unavailable")).toBeVisible();
+    expect(screen.getByText(/Your provider may still charge for requests/)).toBeVisible();
+    expect(screen.getByText("Executable", { selector: "small" }).parentElement).toHaveTextContent("Executable~/bin/acme-agent");
+    expect(screen.queryByText(/chosen by you/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Locate executable" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Recheck" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Remove adapter" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Refresh models" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Remove (Custom adapter|adapter)$/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Custom adapter?" });
+    expect(dialog).toHaveTextContent("External installations and user data stay untouched.");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(wireWrites().some((call) => call.method === "DELETE")).toBe(false);
   });
 
   it("provider-readiness-shared: one record page reads the same shared hook and names the surfaces that read it", async () => {
@@ -259,7 +273,7 @@ describe("selected harness", () => {
       expect(screen.getAllByText(title).length).toBeGreaterThan(0);
     }
     expect(screen.getByText("Recovery actions are offered at the failing step")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "DeepSeek repair" }));
+    await user.click(screen.getByRole("button", { name: "DeepSeek failure" }));
     expect(await screen.findByRole("heading", { name: /^DeepSeek Harness/ })).toBeVisible();
     // Escape returns to the index, then focus lands on the provider navigation trigger.
     await user.keyboard("{Escape}");
@@ -521,8 +535,8 @@ describe("models, behavior and connections", () => {
     };
     const noop = () => {};
     const callbacks = {
-      onRecheck: noop, onRefreshModels: noop, onSignIn: noop, onLocate: noop, onRepair: noop,
-      onCopyDiagnostics: noop, onAddProvider: noop, onOpenStates: noop, onOpenShared: noop, onRemoveAdapter: noop,
+      onRecheck: noop, onRefreshModels: noop, onSignIn: noop, onLocate: noop,
+      onAddProvider: noop, onOpenStates: noop, onOpenShared: noop,
     };
 
     const { rerender } = render(

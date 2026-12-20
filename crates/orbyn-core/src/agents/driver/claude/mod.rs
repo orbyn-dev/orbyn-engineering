@@ -6,13 +6,15 @@ pub mod account;
 mod approval;
 pub(crate) mod args;
 mod catalog;
+mod control;
 mod events;
 mod instances;
 mod mcp;
 pub(crate) mod parity;
 mod plan;
+mod probe;
 mod protocol;
-mod sdk;
+mod session;
 pub(crate) mod settings;
 mod usage;
 mod workflows;
@@ -22,23 +24,24 @@ pub use args::{capability_args, console_args, run_args, session_cwd};
 pub use catalog::parse_capabilities;
 pub(crate) use mcp::McpListed;
 pub(crate) use protocol::prompt_uuid;
-pub(crate) use sdk::SdkMapper;
+#[cfg(test)]
+pub(crate) use session::pending_resume_at_for_test;
+#[cfg(test)]
+pub(crate) use workflows::has_live_task_for_test as protocol_has_live_task_for_test;
+pub(crate) use workflows::stop_background_task;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use orbyn_contracts::{EngineCapabilities, EngineTier, ProviderInstance, SkillDelivery};
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
-use tokio_util::codec::{FramedRead, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
-use super::pipes::{
-    EngineProcess, resolve_engine, spawn_engine_confined, spawn_engine_with, track_worker_tree,
-};
+use super::pipes::{EngineProcess, resolve_engine, spawn_engine_confined, track_worker_tree};
 use super::worker_identity::{with_identity, worker_env};
 use super::{
     CompactionRoute, EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, InstanceEnv,
@@ -53,14 +56,20 @@ use crate::util::write_private;
 use account::env::{instance_env_for_spawn, probe_claude_login, resolve_config_dir};
 #[cfg(test)]
 use account::env::{parse_auth_account, parse_auth_status};
-use args::{CAPABILITY_ENV, run_args_with_config, run_env};
-use catalog::{documented_catalog, probe_failed, read_control};
+use args::{run_args_with_config, run_env};
+use catalog::documented_catalog;
 use mcp::{SERVERS_LEARNED, claude_tools, learn_servers, list_mcp};
+#[cfg(test)]
+use probe::{INITIALIZE_ID, USAGE_ID};
 use protocol::{Inputs, run_protocol};
 use settings::{launch_settings, run_settings_path};
 use usage::parse_usage_report;
+use workflows::register_active_run;
 
 const EXIT_GRACE: Duration = Duration::from_secs(3);
+/// How long cancellation waits after sending an `interrupt` control request for the CLI to
+/// flush its `result` frame before closing stdin and terminating.
+const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 /// How long a run held open for a workflow waits, once the last one ends, for the
 /// follow-up turn the CLI starts after a finished workflow. A stopped one starts none.
 const HOLD_GRACE: Duration = Duration::from_secs(5);
@@ -70,10 +79,6 @@ const HOLD_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// How long the same hold waits with no line from the CLI at all: a finish signal that never
 /// comes must not use the whole limit.
 const HOLD_IDLE: Duration = Duration::from_secs(5 * 60);
-const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(10);
-const INITIALIZE_ID: &str = "orbyn-capabilities";
-const USAGE_ID: &str = "orbyn-usage";
-const USAGE_TIMEOUT: Duration = Duration::from_secs(4);
 /// More than any real reply. A process that keeps talking is not answering.
 const MAX_INITIALIZE_BYTES: usize = 4 * 1024 * 1024;
 /// Efforts the docs name, for the stand-in list only.
@@ -98,6 +103,21 @@ pub struct ClaudeDriver {
     launch_env: Vec<(String, String)>,
     /// The named connection's bound keychain secrets; withheld from confined runs.
     launch_secrets: Vec<(String, String)>,
+    /// Hears elicitations from one-shot MCP control sessions when the service has a person to ask.
+    control_ask: Option<Arc<dyn ElicitationAsk>>,
+}
+
+/// Asks the person an MCP elicitation's form question or permission request. A driver with no
+/// asker answers `cancel`, so a control session never declines on the person's behalf.
+pub(crate) trait ElicitationAsk: Send + Sync {
+    fn question(
+        &self,
+        questions: Vec<orbyn_contracts::Question>,
+    ) -> BoxFuture<'static, Option<crate::conversation::questions::Answers>>;
+    fn permission(
+        &self,
+        detail: Value,
+    ) -> BoxFuture<'static, crate::governance::approvals::Verdict>;
 }
 
 impl ClaudeDriver {
@@ -112,12 +132,20 @@ impl ClaudeDriver {
             approval_timeout,
             launch_env: Vec::new(),
             launch_secrets: Vec::new(),
+            control_ask: None,
         }
     }
 
     /// Sets the person's opt-in to the modern task tools for every run.
     pub fn with_task_tools(mut self, enabled: bool) -> Self {
         self.task_tools = enabled;
+        self
+    }
+
+    /// Routes MCP elicitations from one-shot control sessions to `ask` instead of cancelling them.
+    #[cfg(test)]
+    pub(crate) fn with_control_ask(mut self, ask: Arc<dyn ElicitationAsk>) -> Self {
+        self.control_ask = Some(ask);
         self
     }
 }
@@ -169,8 +197,8 @@ impl EngineDriver for ClaudeDriver {
                 background_tasks: true,
                 stop_task: true,
                 steer: true,
-                fork: false,
-                revert: false,
+                fork: true,
+                revert: true,
             },
         }
     }
@@ -244,6 +272,8 @@ impl EngineDriver for ClaudeDriver {
                 self.instance_id(),
                 self.config_dir.as_deref(),
                 self.base_url.as_deref(),
+                &self.launch_env,
+                &self.launch_secrets,
             )
             .await;
             probe.auth = Some(auth);
@@ -325,7 +355,13 @@ impl EngineDriver for ClaudeDriver {
             )
             .await;
         }
-        let process = self.launch(&spec)?;
+        if let Some(session) = spec.resume.as_deref() {
+            self.clear_resume_at_except(session);
+        } else {
+            self.clear_resume_at();
+        }
+        let resume_at = spec.resume.as_deref().and_then(|s| self.take_resume_at(s));
+        let process = self.launch(&spec, resume_at.as_deref())?;
         Ok(handle_for(process, spec, events, None))
     }
 
@@ -334,6 +370,9 @@ impl EngineDriver for ClaudeDriver {
     }
 
     fn warm_key(&self, spec: &RunSpec) -> Option<String> {
+        if self.peek_resume_at(spec.resume.as_deref()).is_some() {
+            return None;
+        }
         let command = resolve_engine(&self.program).ok()?;
         // A reinstall at the same path is a different program.
         let installed = std::fs::metadata(&command.program).ok()?;
@@ -360,6 +399,8 @@ impl EngineDriver for ClaudeDriver {
                 "args": args,
                 "cwd": spec.cwd,
                 "mcp": spec.mcp_url,
+                // Windows rides context by file path, so keep its content in the key.
+                "context": spec.context,
                 "settings": launch_settings(spec, self.auto_compact_window),
                 "config_dir": self.config_dir,
                 "base_url": self.base_url,
@@ -371,6 +412,9 @@ impl EngineDriver for ClaudeDriver {
     }
 
     async fn start_warm(&self, mut spec: RunSpec) -> Result<Option<WarmProcess>> {
+        if self.peek_resume_at(spec.resume.as_deref()).is_some() {
+            return Ok(None);
+        }
         let Some(key) = self.warm_key(&spec) else {
             return Ok(None);
         };
@@ -381,7 +425,7 @@ impl EngineDriver for ClaudeDriver {
             ProbeDir::create(spec.run_dir.clone())?
         };
         spec.run_dir = dir.path().to_path_buf();
-        let process = self.launch(&spec)?;
+        let process = self.launch(&spec, None)?;
         Ok(Some(WarmProcess { key, process, dir }))
     }
 
@@ -393,6 +437,59 @@ impl EngineDriver for ClaudeDriver {
     ) -> Result<RunHandle> {
         let WarmProcess { process, dir, .. } = warm;
         Ok(handle_for(process, spec, events, Some(dir)))
+    }
+
+    async fn mcp_app_tool_call(
+        &self,
+        cwd: &Path,
+        server: &str,
+        tool: &str,
+        arguments: &Value,
+    ) -> Result<Value> {
+        self.mcp_app_call(cwd, server, tool, arguments).await
+    }
+
+    async fn mcp_app_tool_info(
+        &self,
+        cwd: &Path,
+        server: &str,
+        tool: &str,
+    ) -> Result<Option<Value>> {
+        self.mcp_app_info(cwd, server, tool).await
+    }
+
+    async fn mcp_oauth_start(&self, server: &str) -> Result<Value> {
+        self.oauth_start(server).await
+    }
+
+    async fn mcp_oauth_callback(&self, server: &str, callback_url: &str) -> Result<Value> {
+        self.oauth_callback(server, callback_url).await
+    }
+
+    async fn mcp_oauth_reconnect(&self, server: &str) -> Result<Value> {
+        self.oauth_reconnect(server).await
+    }
+
+    async fn revert_session(
+        &self,
+        cwd: &Path,
+        session: &str,
+        before_turn: &str,
+    ) -> Result<Option<String>> {
+        self.revert_cli(cwd, session, before_turn)
+    }
+
+    async fn fork_session(
+        &self,
+        cwd: &Path,
+        session: &str,
+        at_turn: Option<&str>,
+    ) -> Result<Option<String>> {
+        self.fork_cli(cwd, session, at_turn).await
+    }
+
+    async fn forget_revert(&self, _cwd: &Path, session: &str) {
+        self.forget_resume_at(session);
     }
 }
 
@@ -406,15 +503,21 @@ fn handle_for(
     let cancel = CancellationToken::new();
     let (input, steering) = mpsc::unbounded_channel();
     let (control, controls) = mpsc::unbounded_channel();
+    let (live_tasks, active_guard) = register_active_run(&spec.thread_id, control.clone());
     let protocol = run_protocol(
         process,
         spec,
         events,
-        Inputs { steering, controls },
+        Inputs {
+            steering,
+            controls,
+            live_tasks,
+        },
         cancel.clone(),
     );
     let task = tokio::spawn(async move {
         let _dir = dir;
+        let _active_guard = active_guard;
         protocol.await;
     });
     RunHandle {
@@ -447,7 +550,7 @@ pub(super) fn mcp_config(url: Option<&str>, approval_timeout: Duration) -> Value
 
 impl ClaudeDriver {
     /// Writes a run's files into its folder and starts the CLI on them.
-    fn launch(&self, spec: &RunSpec) -> Result<EngineProcess> {
+    fn launch(&self, spec: &RunSpec, resume_at: Option<&str>) -> Result<EngineProcess> {
         args::check_effort(spec.effort.as_deref())?;
         let command = resolve_engine(&self.program)?;
         let mcp_path = spec.run_dir.join("mcp.json");
@@ -457,118 +560,23 @@ impl ClaudeDriver {
             write_private(&run_settings_path(spec), settings.to_string().as_bytes())?;
         }
         let config_dir = resolve_config_dir(self.config_dir.as_deref());
-        let args = run_args_with_config(spec, &mcp_path, config_dir.as_deref());
-        let env = run_env(
-            self.task_tools,
-            spec.confine.is_some(),
-            std::env::var_os("CLAUDE_CODE_ENABLE_TODO_TOOLS").as_deref(),
+        let context_file = args::context_file_path(spec);
+        let args = args::run_args_with_resume_at(spec, &mcp_path, config_dir.as_deref(), resume_at);
+        if cfg!(windows) {
+            args::check_windows_command_line(command.program.as_os_str(), &command.prefix, &args)?;
+        }
+        args::write_context_file(spec, context_file.as_deref())?;
+        let env = self.build_launch_env(
+            spec,
+            spec.confine.is_none() && parity::chrome::is_chrome_enabled(config_dir.as_deref()),
         );
-        let identity = spec.crew_task.as_deref().map_or_else(Vec::new, |task| {
-            worker_env(task, "claude", spec.model.as_deref())
-        });
-        let agent = crate::agents::agent_access::env(spec);
-        let extra = self.instance_env(spec.confine.is_some());
-        let mut env = with_identity(&env, &identity);
-        env.extend(
-            agent
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
-        env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
-        // The connection's own environment (for example an explicit instance ANTHROPIC_API_KEY)
-        // comes last; confined workers keep plain settings and withhold every bound secret.
-        let connection_env = self.instance_spawn_env(spec.confine.is_some());
-        env.extend(
-            connection_env
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
+        let env_refs: Vec<(&str, &str)> =
+            env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let process =
-            spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())?;
+            spawn_engine_confined(&command, &args, &spec.cwd, &env_refs, spec.confine.as_ref())
+                .inspect_err(|_| args::remove_context_file(context_file.as_deref()))?;
         track_worker_tree(spec, &process);
         Ok(process)
-    }
-
-    /// Reads the CLI's `initialize` response from a process that never gets a
-    /// prompt, in an empty folder of its own.
-    async fn initialize(&self) -> Result<Value> {
-        self.control_probe(false).await
-    }
-
-    async fn control_probe(&self, usage: bool) -> Result<Value> {
-        let command = resolve_engine(&self.program)?;
-        let dir = ProbeDir::new()?;
-        let mcp_config = dir.path().join("mcp.json");
-        let settings = dir.path().join("settings.json");
-        write_private(
-            &mcp_config,
-            json!({ "mcpServers": {} }).to_string().as_bytes(),
-        )?;
-        write_private(
-            &settings,
-            json!({ "disableAllHooks": true }).to_string().as_bytes(),
-        )?;
-        let args = capability_args(&mcp_config, &settings);
-        let extra = self.instance_env(false);
-        let mut env = CAPABILITY_ENV.to_vec();
-        env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
-        env.extend(
-            self.launch_env
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
-        env.extend(
-            self.launch_secrets
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
-        let mut process = spawn_engine_with(&command, &args, dir.path(), &env)?;
-        let mut stream = FramedRead::new(
-            process.stdout,
-            LinesCodec::new_with_max_length(MAX_INITIALIZE_BYTES),
-        );
-        let response = async {
-            let requests = if usage {
-                vec![
-                    (INITIALIZE_ID, "initialize", INITIALIZE_TIMEOUT),
-                    (USAGE_ID, "get_usage", USAGE_TIMEOUT),
-                ]
-            } else {
-                vec![(INITIALIZE_ID, "initialize", INITIALIZE_TIMEOUT)]
-            };
-            let mut answer = Value::Null;
-            for (id, subtype, deadline) in requests {
-                let frame = json!({ "type": "control_request", "request_id": id,
-                    "request": { "subtype": subtype } });
-                answer = tokio::time::timeout(deadline, async {
-                    process
-                        .stdin
-                        .write_all(format!("{frame}\n").as_bytes())
-                        .await?;
-                    process.stdin.flush().await?;
-                    read_control(&mut stream, id).await
-                })
-                .await
-                .map_err(|_| probe_failed())??;
-            }
-            Ok(answer)
-        }
-        .await;
-        drop(process.stdin);
-        drop(stream);
-        // A control-only probe has no turn to preserve. Always stop and reap it,
-        // including malformed replies and deadline failures, before its cwd goes.
-        process.child.terminate();
-        if !matches!(
-            tokio::time::timeout(EXIT_GRACE, process.child.wait()).await,
-            Ok(Ok(_))
-        ) && !matches!(
-            tokio::time::timeout(EXIT_GRACE, process.child.child_mut().kill()).await,
-            Ok(Ok(()))
-        ) {
-            return Err(probe_failed());
-        }
-        response
     }
 }
 

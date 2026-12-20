@@ -15,11 +15,10 @@ use std::time::Instant;
 
 use super::access::{InFlight, ServiceAccess, failure_class, refusal_class};
 #[cfg(test)]
-use super::contract::Observation;
+use super::contract::{Availability, AvailabilityState, KernelPluginReport, Observation};
 use super::contract::{
-    Availability, AvailabilityState, BuildResult, Call, CallCancel, CallOptions, KernelError,
-    KernelPluginDescriptor, KernelPluginKind, KernelPluginReport, Outcome, QueryHandler, ReadQuery,
-    ScopeKind, ScopedReader,
+    BuildResult, Call, CallCancel, CallOptions, KernelError, KernelPluginDescriptor,
+    KernelPluginKind, Outcome, QueryHandler, ReadQuery, ScopeKind, ScopedReader,
 };
 
 #[cfg(test)]
@@ -154,6 +153,7 @@ impl Registry {
     }
 
     /// Every registration with its effective availability, in registration order.
+    #[cfg(test)]
     pub(crate) fn plugins(&self) -> Vec<KernelPluginReport> {
         self.records
             .iter()
@@ -335,6 +335,7 @@ impl Registry {
         drop(replaced);
     }
 
+    #[cfg(test)]
     fn availability_of(&self, index: usize) -> Availability {
         let record = &self.records[index];
         let state = record

@@ -184,7 +184,7 @@
     --dock-offset: calc(-1 * min(var(--panel-request), 60vw, 100% - 368px));
     translate: none;
     opacity: 1;
-    transition: margin-right 180ms ease-in-out;
+    transition: margin-right var(--panel-duration) ease-in-out;
   }
   :root[data-panel-motion="on"]:not([data-workspace="reading"]) .context[data-mode="docked"][data-moves][data-closing]:not([data-maximized]) {
     margin-right: var(--dock-offset);

@@ -69,6 +69,24 @@ pub(in crate::browser::preview) const WAIT_TEXT: &str =
 pub(in crate::browser::preview) const WAIT_SELECTOR_PARSES: &str = r"(() => {
   try { document.querySelector(__SELECTOR__); return true; } catch (unreadable) { return false; }
 })()";
+/// Whether the page currently shows a credential or secret input in its DOM.
+/// SecretGuard uses this to block JS eval and screenshots while credentials are present.
+pub(in crate::browser::preview) const SECRET_PROBE: &str = r"(() => {
+  const sensitive = (el) => {
+    const tag = el.localName === 'textarea' ? 'textarea' : 'input';
+    if (tag === 'textarea') {
+      const hint = ((el.getAttribute('name') || '') + ' ' + (el.getAttribute('id') || '')).toLowerCase();
+      return /password|passcode|secret|api[_-]?key|access[_-]?token/.test(hint);
+    }
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    if (type === 'password') return true;
+    const auto = (el.getAttribute('autocomplete') || '').toLowerCase();
+    if (['current-password','new-password','one-time-code'].includes(auto) || auto.startsWith('cc-')) return true;
+    const hint = ((el.getAttribute('name') || '') + ' ' + (el.getAttribute('id') || '') + ' ' + (el.getAttribute('placeholder') || '')).toLowerCase();
+    return /password|passcode|secret|api[_-]?key|access[_-]?token|credit[_-]?card|cvv/.test(hint);
+  };
+  return Array.from(document.querySelectorAll('input, textarea')).some(sensitive);
+})()";
 
 /// A wait's length: five seconds unless asked for more, never past the cap.
 pub(in crate::browser::preview) fn wait_timeout(asked: Option<u64>) -> Duration {
@@ -207,6 +225,12 @@ impl PreviewManager {
         Ok(bounded_result(value))
     }
 
+    /// Whether the page DOM currently contains a credential or secret input.
+    pub async fn secret_in_dom(&self, thread_id: &str, id: &str) -> Result<bool> {
+        let tab = self.tab(thread_id, id)?;
+        let value = tab.session.lock().await.isolated_read(SECRET_PROBE).await?;
+        Ok(value == json!(true))
+    }
     /// Waits for a selector or a string to show up. Each poll takes the session for
     /// one boolean, so frames keep coming and other tools still run.
     pub async fn wait_for(

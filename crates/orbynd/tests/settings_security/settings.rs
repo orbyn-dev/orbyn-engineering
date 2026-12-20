@@ -232,13 +232,13 @@ async fn a_project_can_turn_an_engine_off_and_models_can_be_added_or_hidden() {
     let models = service.json("/api/engines/claude/models").await;
     assert_eq!(models["models"][0]["id"], "claude-x");
     assert_eq!(models["models"][0]["custom"], true);
-    assert!(
-        models["models"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|model| model["id"] != "haiku")
-    );
+    let listed = models["models"].as_array().unwrap();
+    assert!(listed.iter().all(|model| model["id"] != "haiku"));
+    let all = service
+        .json("/api/engines/claude/models?include_hidden=true")
+        .await;
+    let everything = all["models"].as_array().unwrap();
+    assert!(everything.iter().any(|model| model["id"] == "haiku"));
     service.stop().await;
 }
 

@@ -276,3 +276,90 @@ async fn rollback_reset_failure_restores_the_previous_overlay_and_retries() {
         Some(old.as_str())
     );
 }
+
+#[tokio::test]
+async fn update_merge_failure_restores_previous_overlay_and_retries() {
+    let dir = TempDir::new();
+    let (workspace, upstream) = cloned(&dir).await;
+    let root = workspace.root().unwrap();
+    append_skill_marker(&upstream, "REV-2");
+    let rev2 = commit_upstream(&upstream, "rev-2").await;
+    workspace.update(true).await.unwrap();
+    let rebuilt_source = library(&dir.path().join("rebuilt"));
+    append_skill_marker(&rebuilt_source, "REBUILT");
+    let digest = crate::tools::skills_refresh::skill_library_digest(&rebuilt_source).unwrap();
+    let rebuilt = workspace
+        .skill_library()
+        .refresh(
+            crate::tools::skills_refresh::SkillLibraryRefresh::directory(
+                &rebuilt_source,
+                rev2.clone(),
+            )
+            .with_expected_digest(&digest),
+        )
+        .await
+        .unwrap();
+    assert!(rebuilt.published);
+    let overlay = workspace.skill_library_current_root().unwrap();
+    assert_ne!(overlay, root);
+    assert!(
+        std::fs::read_to_string(overlay.join("skills/how/SKILL.md"))
+            .unwrap()
+            .contains("REBUILT")
+    );
+    let rev = || workspace.skill_library_current_revision();
+
+    append_skill_marker(&upstream, "REV-3");
+    let rev3 = commit_upstream(&upstream, "rev-3").await;
+    *workspace.moving_lock() = true;
+    let busy = workspace.update(true).await.unwrap_err();
+    *workspace.moving_lock() = false;
+    assert!(matches!(busy, CoreError::RunsActive) && rev().as_deref() == Some(rev2.as_str()));
+
+    workspace
+        .fail_next_update_merge
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let err = workspace.update(true).await.unwrap_err();
+    assert!(
+        err.to_string().contains("injected update merge failure"),
+        "{err:?}"
+    );
+    assert_eq!(head(&root).await.unwrap(), rev2);
+    assert!(
+        rev().as_deref() == Some(rev2.as_str())
+            && workspace.skill_library_current_root().as_deref() == Some(overlay.as_path())
+    );
+    assert!(
+        std::fs::read_to_string(overlay.join("skills/how/SKILL.md"))
+            .unwrap()
+            .contains("REBUILT")
+    );
+
+    let updated = workspace.update(true).await.unwrap();
+    assert!(updated.applied && updated.revision == rev3 && head(&root).await.unwrap() == rev3);
+    assert_eq!(rev().as_deref(), Some(rev3.as_str()));
+}
+
+#[tokio::test]
+async fn an_admission_during_update_publish_is_refused() {
+    let dir = TempDir::new();
+    let (workspace, upstream) = cloned(&dir).await;
+    let root = workspace.root().unwrap();
+    append_skill_marker(&upstream, "REV-2");
+    let rev2 = commit_upstream(&upstream, "rev-2").await;
+    workspace
+        .hold_update_publish
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let updating = workspace.clone();
+    let task = tokio::spawn(async move { updating.update(true).await });
+    workspace.update_publish_started.notified().await;
+    assert!(matches!(
+        workspace.admit_with(|| Ok(())),
+        Err(CoreError::RunsActive)
+    ));
+    assert_eq!(workspace.skill_library_current_revision(), None);
+    workspace.update_publish_release.notify_one();
+    let result = task.await.unwrap().unwrap();
+    assert!(result.applied && result.revision == rev2);
+    assert_eq!(head(&root).await.unwrap(), rev2);
+}

@@ -5,7 +5,8 @@ test("eng2-plan-active: a saved checklist survives reopening across narrow and d
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/threads/t-done");
   const dialog = page.getByRole("dialog");
-  await page.getByRole("button", { name: "Session", exact: true }).click();
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   await expect(dialog).toHaveAccessibleName("Explain how the event log resumes");
   await dialog.getByRole("button", { name: "Attach plan" }).click();
   await dialog.getByLabel("Title", { exact: true }).fill("Improve invoice exports");
@@ -19,7 +20,7 @@ test("eng2-plan-active: a saved checklist survives reopening across narrow and d
   await page.reload();
   await page.setViewportSize({ width: 375, height: 780 });
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Session", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   await expect(dialog).toHaveAccessibleName("Explain how the event log resumes");
   await expect(dialog).toContainText("Improve invoice exports");
   await dialog.getByRole("button", { name: "Revise plan" }).click();
@@ -43,7 +44,7 @@ test("eng2-session-narrow: long unbroken Markdown and steps wrap at 375px", asyn
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/threads/t-done");
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Session", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toHaveAccessibleName("Explain how the event log resumes");
   await dialog.getByRole("button", { name: "Attach plan" }).click();

@@ -200,8 +200,8 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
           />
         </div>
         <p className="plugins-subtitle">
-          Guide only highlights targets without clicking. Controlled requires explicit per-app
-          consent and yields immediately on pointer movement or Double-Esc.
+          Mode stays Off until chosen; Guide only annotates, Controlled dispatches consented
+          actions; changing mode never turns voice capture on or off.
         </p>
       </section>
 
@@ -256,16 +256,14 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
         <h2>Safety &amp; interrupts</h2>
         <div className="setting-list">
           <div className="setting-line">
-            <ToggleSwitch
-              className="pg-toggle-row"
-              label="Auto-pause on pointer movement"
-              description="Immediately pause automated actions when you move the pointer."
-              checked={config.pointer_pause}
-              disabled={controlsDisabled}
-              onChange={(checked) =>
-                void saveComputerConfig({ ...config, pointer_pause: checked })
-              }
-            />
+            <div className="setting-line-text">
+              <span className="setting-line-title">Auto-pause on pointer movement</span>
+              <span className="setting-line-desc">
+                Unavailable — pointer movement always pauses automation through the safety
+                monitor; this switch is not wired yet.
+              </span>
+            </div>
+            <StatusPill tone="idle" label="Unavailable" />
           </div>
           <div className="setting-line">
             <ToggleSwitch

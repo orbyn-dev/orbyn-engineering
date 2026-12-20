@@ -1,16 +1,16 @@
-import { Check, CloudOff, FolderOpen, Maximize2, Minimize2, MoreHorizontal, RefreshCw, X } from "lucide-react";
+import { Check, CloudOff, FolderOpen, ListChecks, Maximize2, Minimize2, RefreshCw, X } from "lucide-react";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { captureFocusReturn } from "../../ui/focusReturn";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
-import { isBotTab, isDynamicTab, isFileTab, isSessionTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
-import { Button, IconButton } from "../../ui/controls";
+import { SESSION_TAB, isBotTab, isDynamicTab, isFileTab, isSessionTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
+import { IconButton } from "../../ui/controls";
 import type { ActivitySections } from "./activity/ActivityPanel";
 import { PanelBody } from "./PanelBody";
 import { EditorTitleExtras } from "./editor/EditorTitleExtras";
 import { SaveChangesDialog } from "./editor/SaveChangesDialog";
-import { isDirty, saveSession, sessionOfTab, useEditorSessions, type EditorSession } from "./editor/editorSessions";
+import { isDirty, isLocked, saveSession, sessionOfTab, useEditorSessions, type EditorSession } from "./editor/editorSessions";
 import { useFileTabMenu, withFileItems } from "./editor/useFileTabMenu";
 import { threadPathOf, useExplorer, useFileTabNames } from "../workspace";
 import { useWorkspace } from "../../product/state/workspace";
@@ -232,6 +232,8 @@ export function PanelHost({
     }
     return set;
   }, [dirtyKey]);
+  // Read-only previews say so once in their banner and offer Open in Code; drop the duplicate header filename and pill.
+  const lockedTab = useEditorSessions((state) => (tab !== null && isFileTab(tab) ? isLocked(state.locked, thread.id, tab) : false));
   // Closed file tabs leave the order, so this includes every file folded into More tabs too.
   const folders = useMemo(() => fileTabFolders(order, repoName), [order, repoName]);
   const tabMeta = useCallback((id: RightTab) => {
@@ -269,7 +271,7 @@ export function PanelHost({
     };
   }), [hidden, tabMeta, toggle, focusTab]);
   const launcher = useMemo<MenuItem[]>(() => {
-    const markOpen = (id: BuiltinTab, item: MenuItem): MenuItem => {
+    const markOpen = (id: RightTab, item: MenuItem): MenuItem => {
       if (!rowIds.includes(id)) return item;
       const current = id === tab;
       return {
@@ -307,20 +309,25 @@ export function PanelHost({
       shortcut: formatShortcut(commandShortcut(keymap.data?.rules, "filePicker.toggle") ?? ""),
       onSelect: () => useUi.getState().setPalette("files"),
     };
-    const primaryItems = [
-      launcherItem("diff"),
-      openFileItem,
-      ...PRIMARY_TAB_IDS.filter((id) => id !== "diff").map(launcherItem),
-    ].filter((item): item is MenuItem => item !== null);
-    const secondaryItems = [
-      ...SECONDARY_ORDER.map(launcherItem).filter((item): item is MenuItem => item !== null),
+    // The 8 built-in tabs stay in the merged order; Session, Open file and Reset tab order follow them.
+    const builtIns = [
+      ...PRIMARY_TAB_IDS.map(launcherItem),
+      ...SECONDARY_ORDER.map(launcherItem),
+      ...(crewPreview ? [launcherItem("crew")] : []),
       ...devicesItem,
-      ...(crewPreview ? [launcherItem("crew")].filter((item): item is MenuItem => item !== null) : []),
-    ].map((item, at) => (at === 0 ? { ...item, separatorBefore: true } : item));
+    ].filter((item): item is MenuItem => item !== null);
+    const extras: MenuItem[] = [
+      ...(crewPreview ? [markOpen(SESSION_TAB, {
+        label: "Session",
+        icon: <ListChecks size={14} aria-hidden />,
+        onSelect: () => reopenTab(SESSION_TAB),
+      })] : []),
+      openFileItem,
+    ].map((item, at) => (at === 0 && builtIns.length > 0 ? { ...item, separatorBefore: true } : item));
     const reset: MenuItem = { label: "Reset tab order", icon: <RefreshCw size={14} aria-hidden />, separatorBefore: true, onSelect: resetTabs };
     return [
-      ...primaryItems,
-      ...secondaryItems,
+      ...builtIns,
+      ...extras,
       ...(orderChanged(order) ? [reset] : []),
     ];
   }, [rowIds, tab, phone, devices, keymap.data?.rules, gitless, crewPreview, order, reopenTab, resetTabs]);
@@ -455,18 +462,6 @@ export function PanelHost({
         style={mode !== "sheet" && !maximized && !readingDrawer ? { width: width ?? PANEL_DEFAULT, "--panel-request": `${width ?? PANEL_DEFAULT}px` } as CSSProperties : undefined}
       >
       {mode === "sheet" || maximized || readingDrawer ? null : <PanelResizer key={mode} />}
-      {mode === "sheet" ? (
-        <header className="drawer-head">
-          <Button small onClick={onReturn}>
-            Back to thread
-          </Button>
-          <span className="end">
-            <IconButton label="Close side panel" onClick={onReturn}>
-              <X size={16} aria-hidden />
-            </IconButton>
-          </span>
-        </header>
-      ) : null}
       <PanelTabBar
         stripRef={strip}
         listRef={list}
@@ -496,41 +491,19 @@ export function PanelHost({
         plusOpen={plusMenu !== null}
         onTogglePlus={(rect) => setPlusMenu(plusMenu ? null : { x: rect.right - 200, y: rect.bottom + 4 })}
         endControls={
-          <>
-            {tab !== null ? (
-              <IconButton
-                label="Tab menu"
-                pressed={tabMenu !== null}
-                aria-haspopup="menu"
-                onClick={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  setTabMenu(tabMenu ? null : { x: rect.right - 200, y: rect.bottom + 4 });
-                }}
-              >
-                <MoreHorizontal size={14} aria-hidden />
-              </IconButton>
-            ) : null}
-            {mode === "sheet" ? null : (
-              <>
-                <IconButton label={maximized ? "Restore" : "Maximise panel"} onClick={onToggleMaximize}>
-                  {maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
-                </IconButton>
-                <IconButton label="Close side panel" onClick={onReturn}>
-                  <X size={14} aria-hidden />
-                </IconButton>
-              </>
-            )}
-          </>
+          <IconButton label="Close side panel" onClick={onReturn}>
+            <X size={14} aria-hidden />
+          </IconButton>
         }
       />
       {tab !== null && isFileTab(tab) ? (
         <div className="ctx-title">
-          <b title={tabMeta(tab).title}>{tabOf(tab, repoName).label}</b>
+          {lockedTab ? null : <b title={tabMeta(tab).title}>{tabOf(tab, repoName).label}</b>}
           {subtitle ? <span className="ctx-sub">{subtitle}</span> : null}
-          <EditorTitleExtras threadId={thread.id} tabId={tab} onSave={() => { const own = sessionOfTab(useEditorSessions.getState().sessions, thread.id, cwd, tab); return own ? saveSession(own.key) : undefined; }} />
+          {lockedTab ? null : <EditorTitleExtras threadId={thread.id} tabId={tab} onSave={() => { const own = sessionOfTab(useEditorSessions.getState().sessions, thread.id, cwd, tab); return own ? saveSession(own.key) : undefined; }} />}
         </div>
       ) : null}
-      <Presence>{plusMenu ? <Menu x={plusMenu.x} y={plusMenu.y} label="Open a tab" items={launcher} onClose={() => setPlusMenu(null)} /> : null}</Presence>
+      <Presence>{plusMenu ? <Menu x={plusMenu.x} y={plusMenu.y} label="Open a tab" heading="Open a tab" items={launcher} onClose={() => setPlusMenu(null)} /> : null}</Presence>
       <Presence>{moreMenu ? <Menu x={moreMenu.x} y={moreMenu.y} label="More tabs" items={hiddenTabs} onClose={() => setMoreMenu(null)} /> : null}</Presence>
       <Presence>{tabMenu ? <Menu x={tabMenu.x} y={tabMenu.y} label="Tab menu" items={menuItems} onClose={() => setTabMenu(null)} /> : null}</Presence>
       <div className="context-body" data-connection={kind ?? undefined}>

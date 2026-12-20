@@ -182,7 +182,7 @@ function TrackerRowView({ row, replace, refresh }: { row: TrackerRow; replace(ne
 }
 
 /** The Issue trackers group of Settings › Source control. Nothing is drawn until the service reports its trackers. */
-export function IssueTrackersSettings({ projectId = null }: { projectId?: string | null }) {
+export function IssueTrackersSettings({ projectId = null, projectName = null }: { projectId?: string | null; projectName?: string | null }) {
   const { rows, replace, refresh } = useTrackers();
   // The open project's one binding; a failed read draws no Repository row rather than a wrong one.
   const bound = useAsync(`issues:binding:${projectId ?? ""}`, (signal) => (projectId === null ? Promise.resolve(null) : issuesApi().binding(projectId, signal)));
@@ -199,7 +199,7 @@ export function IssueTrackersSettings({ projectId = null }: { projectId?: string
           <Fragment key={row.tracker}>
             <TrackerRowView row={row} replace={replace} refresh={refresh} />
             {projectId !== null && bound.status === "ready" && row.tracker !== "github" && trackerStatus(row) === "saved"
-              ? <RepositoryRow tracker={row.tracker} projectId={projectId} binding={bound.data} onChanged={changed} /> : null}
+              ? <RepositoryRow tracker={row.tracker} projectId={projectId} projectName={projectName} binding={bound.data} onChanged={changed} /> : null}
           </Fragment>
         ))}
       </div>

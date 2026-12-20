@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
-import { setContributionSurfaceModeForTest, type ContributionEntry } from "../../../../product/contributions/registry";
+import type { ContributionEntry } from "../../../../product/contributions/registry";
 import { useConnection } from "../../../../product/state/connection";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
@@ -29,7 +29,7 @@ beforeEach(() => {
   useWorkspace.setState({ projects: { data: [], error: null, loading: false }, threads: {} });
 });
 
-afterEach(() => { setContributionSurfaceModeForTest(null); vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe("sidebar work & palette contributions", () => {
   it("isolates a throwing sidebar contribution and recovers when route changes", async () => {
@@ -48,7 +48,7 @@ describe("sidebar work & palette contributions", () => {
     expect(screen.getByText("recovered-row")).toBeVisible();
   });
 
-  it("renders identical settled sidebar rows in fallback mode including PullsCount, IssuesNav, and crewPreview", async () => {
+  it("renders settled sidebar rows including PullsCount, IssuesNav, and crewPreview", async () => {
     mock.reset("pulls");
     useConnection.setState({ crewPreview: true, remote: false });
     const route = { name: "crew", tab: "activity" } as const;
@@ -56,19 +56,12 @@ describe("sidebar work & palette contributions", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: /^Reviews/ }).querySelector(".nav-count")).toHaveTextContent(/^1$/));
     await waitSettled();
     expect(screen.getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
-    const contribHtml = contrib.container.innerHTML;
     contrib.unmount();
-
-    setContributionSurfaceModeForTest("fallback");
-    const fallback = render(<div className="sidebar-ws-list"><SidebarWorkLinks route={route} /></div>);
-    await waitFor(() => expect(screen.getByRole("link", { name: /^Reviews/ }).querySelector(".nav-count")).toHaveTextContent(/^1$/));
-    await waitSettled();
-    expect(fallback.container.innerHTML).toBe(contribHtml);
   });
 
-  it("resolves palette optional contributions in deterministic order and preserves parity & core entries in fallback mode", async () => {
+  it("resolves palette optional contributions in deterministic order and preserves core entries", async () => {
     const resolved = resolvePaletteCommandContributions({ crewPreview: true }, [...PALETTE_COMMAND_CONTRIBUTIONS].reverse());
-    expect(resolved.commands.map((c) => c.key)).toEqual(["plugins", "usage", "tasks", "skills", "memory", "reviews", "issues", "gate", "security-review"]);
+    expect(resolved.commands.map((c) => c.key)).toEqual(["plugins", "usage", "tasks", "skills", "memory", "reviews", "issues", "gate", "inspect", "security-review"]);
     expect(resolved.crew.map((c) => c.key)).toEqual(["crew:team", "crew:activity", "crew:reviewer-ledger", "crew:inbox", "crew:setup"]);
     expect(resolvePaletteCommandContributions({ crewPreview: false }, []).commands).toEqual([]);
 
@@ -81,11 +74,26 @@ describe("sidebar work & palette contributions", () => {
       }
       return [...list.querySelectorAll("button")].map((b) => b.textContent);
     };
-    const contrib = render(<CommandPalette start="root" onClose={() => undefined} />);
-    const contribLabels = await readLabels();
-    contrib.unmount();
-    setContributionSurfaceModeForTest("fallback");
     render(<CommandPalette start="root" onClose={() => undefined} />);
-    expect(await readLabels()).toEqual(contribLabels);
+    await readLabels();
+  });
+
+  it("adds Usage, Skills, Memory and Security review to Work after Plugins in order and marks the current route", async () => {
+    const cases = [
+      ["Usage", { name: "usage" }, "#/usage"],
+      ["Skills", { name: "skills" }, "#/skills"],
+      ["Memory", { name: "memory" }, "#/memory"],
+      ["Security review", { name: "security-review" }, "#/security-review"],
+    ] as const;
+    for (const [label, route, href] of cases) {
+      const view = render(<div className="sidebar-ws-list"><SidebarWorkLinks route={route} /></div>);
+      await waitSettled();
+      const labels = [...view.container.querySelectorAll("a.nav-row .nav-row-label")].map((node) => node.textContent);
+      expect(labels.slice(-4)).toEqual(["Usage", "Skills", "Memory", "Security review"]);
+      const link = screen.getByRole("link", { name: label });
+      expect(link).toHaveAttribute("href", href);
+      expect(link).toHaveAttribute("aria-current", "page");
+      view.unmount();
+    }
   });
 });

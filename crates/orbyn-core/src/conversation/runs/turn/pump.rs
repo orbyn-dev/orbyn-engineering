@@ -1,7 +1,7 @@
 use super::super::*;
 use super::helpers::{NO_REPLY, shows_work, split_leftover};
 use super::pump_events::{PumpState, route_for_thread};
-use super::trackers::{HumanWaitTracker, InFlightTools, LastStepTracker};
+use super::trackers::{HumanWaitTracker, InFlightTools, LastStepTracker, NativeReads};
 
 impl RunManager {
     /// Commits engine events in order until the engine finishes or the run is
@@ -50,6 +50,17 @@ impl RunManager {
             tracing::debug!(?outcome, "could not record an app note");
         }
         let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
+        let native_skill_route = self
+            .engines
+            .driver(&thread.engine)
+            .ok()
+            .is_some_and(|driver| {
+                driver
+                    .descriptor()
+                    .capabilities
+                    .skill_delivery
+                    .contains(&orbyn_contracts::SkillDelivery::NativeSkillRoot)
+            });
         let wait_tracker = HumanWaitTracker::new(crew.clone(), scope.thread_id.clone());
         let mut state = PumpState {
             replied: false,
@@ -67,9 +78,10 @@ impl RunManager {
             wait_tracker,
             in_flight_tools: InFlightTools::default(),
             last_step: LastStepTracker::default(),
+            native_reads: NativeReads::new(native_skill_route),
             is_compact,
-            usage_sequence: 0,
-            last_usage_fingerprint: None,
+            requests: Default::default(),
+            saw_context_usage: false,
             recovery: Default::default(),
             recovery_generation: crate::agents::context_recovery::current_generation(
                 &self.store,
@@ -224,6 +236,9 @@ impl RunManager {
                                     tool_heartbeat.as_mut(),
                                     tool_deadline.as_mut(),
                                 );
+                                if let Some(core) = state.crew.clone() {
+                                    state.native_reads.observe(&event, own_turn, &core, &scope.run_id, thread);
+                                }
                                 if let Some(outcome) = state.handle_agui_event(self, thread, scope, event, own_turn) {
                                     break outcome;
                                 }
@@ -307,12 +322,22 @@ impl RunManager {
                                 let run_id = scope.run_id.clone();
                                 let tracker = state.wait_tracker.clone();
                                 tokio::spawn(async move {
+                                    let crate::agents::driver::QuestionAsk {
+                                        questions,
+                                        reply,
+                                        cancel,
+                                    } = ask;
                                     let answers = desk
-                                        .ask_with_wait(&run_id, ask.questions, |waiting| {
-                                            tracker.observe(waiting);
-                                        })
+                                        .ask_with_wait(
+                                            &run_id,
+                                            questions,
+                                            cancel.as_ref(),
+                                            |waiting| {
+                                                tracker.observe(waiting);
+                                            },
+                                        )
                                         .await;
-                                    let _ = ask.reply.send(answers);
+                                    let _ = reply.send(answers);
                                 });
                             }
                             EngineEvent::Permission(request) => {
@@ -391,6 +416,7 @@ impl RunManager {
                 detail,
                 paths,
                 reply,
+                cancel,
             } = request;
             let ask = ActionAsk {
                 kind,
@@ -400,7 +426,7 @@ impl RunManager {
                 paths,
             };
             let verdict = gate
-                .request_with_wait(&scope, ask, |waiting| {
+                .request_with_wait(&scope, ask, cancel.as_ref(), |waiting| {
                     tracker.observe(waiting);
                 })
                 .await;

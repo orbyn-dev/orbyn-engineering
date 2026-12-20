@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../../api/client";
@@ -54,6 +54,10 @@ afterEach(() => {
 });
 
 const view = () => render(<><SnapshotRuntime /><Composer thread={thread} engine={engine} showContext /></>);
+const snapShot = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(screen.getByRole("button", { name: "Composer actions" }));
+  return screen.findByRole("menuitem", { name: "Snap Shot" });
+};
 
 describe("the composer button", () => {
   it("is not there with no shell", () => {
@@ -61,7 +65,8 @@ describe("the composer button", () => {
     installSnapshotTransport(null);
     useUi.setState(useUi.getInitialState(), true);
     view();
-    expect(screen.queryByRole("button", { name: "Snap Shot" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Snap Shot" })).toBeNull();
   });
 
   it("is not there when the shell answers supported:false", async () => {
@@ -69,7 +74,8 @@ describe("the composer button", () => {
     mock.setState({ supported: false });
     await useSnapshot.getState().start();
     view();
-    expect(screen.queryByRole("button", { name: "Snap Shot" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Snap Shot" })).toBeNull();
   });
 
   it("is not there while the setting is off", async () => {
@@ -77,13 +83,14 @@ describe("the composer button", () => {
     useUi.getState().setPrefs({ snapshotEnabled: false });
     await waitFor(() => expect(useSnapshot.getState().state?.enabled).toBe(false));
     view();
-    expect(screen.queryByRole("button", { name: "Snap Shot" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Snap Shot" })).toBeNull();
   });
 
   it("calls snapshot_capture on the person's click", async () => {
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
+    await user.click(await snapShot(user));
     await waitFor(() => expect(mock.calls.some((call) => call.command === "snapshot_capture")).toBe(true));
   });
 });
@@ -97,7 +104,7 @@ describe("a finished capture", () => {
     const start = vi.spyOn(api, "startRun");
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
+    await user.click(await snapShot(user));
     await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
     const review = await screen.findByRole("dialog", { name: "Review capture" });
@@ -141,7 +148,7 @@ describe("a finished capture", () => {
     const source = vi.spyOn(api, "attachmentSource").mockResolvedValue();
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
+    await user.click(await snapShot(user));
     await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
     await user.click(await screen.findByRole("button", { name: "Attach to draft" }));
@@ -162,7 +169,7 @@ describe("a finished capture", () => {
     vi.spyOn(api, "attachmentSource").mockResolvedValue();
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
+    await user.click(await snapShot(user));
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
     await user.click(await screen.findByRole("button", { name: "Attach to draft" }));
     await screen.findByText("Snap Shot · <img src=x onerror=\"window.__snapPwned=1\">");
@@ -185,7 +192,7 @@ describe("a finished capture", () => {
     const source = vi.spyOn(api, "attachmentSource").mockResolvedValue();
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
+    await user.click(await snapShot(user));
     await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
     await user.click(await screen.findByRole("button", { name: "Attach to draft" }));
@@ -216,7 +223,7 @@ describe("failures", () => {
     const upload = vi.spyOn(api, "uploadAttachment");
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
+    await user.click(await snapShot(user));
     await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
     mock.emit("snapshot://failed", { id: useSnapshot.getState().capture!.id, reason });
     await waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain(title));
@@ -228,7 +235,7 @@ describe("failures", () => {
   it("shows the exclusion text with the app name and no window", async () => {
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
+    await user.click(await snapShot(user));
     await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
     mock.emit("snapshot://excluded", { app_name: "1Password", window_title: "Private vault" });
     await waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain("Not captured: 1Password"));
@@ -239,7 +246,7 @@ describe("failures", () => {
     const upload = vi.spyOn(api, "uploadAttachment");
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
+    await user.click(await snapShot(user));
     await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
     const id = useSnapshot.getState().capture!.id;
     expect(await screen.findByText("Capturing · gives up after 10 seconds")).toBeVisible();
@@ -254,7 +261,7 @@ describe("failures", () => {
     vi.spyOn(api, "uploadAttachment").mockRejectedValue(new Error("service down"));
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
+    await user.click(await snapShot(user));
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
     await user.click(await screen.findByRole("button", { name: "Attach to draft" }));
     await waitFor(() => expect(mock.calls.some((call) => call.command === "snapshot_discard")).toBe(true));
@@ -271,7 +278,7 @@ describe("removing a chip", () => {
     vi.spyOn(api, "attachmentSource").mockResolvedValue();
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
+    await user.click(await snapShot(user));
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
     await user.click(await screen.findByRole("button", { name: "Attach to draft" }));
     await screen.findByText("Snap Shot · Safari");

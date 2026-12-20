@@ -165,12 +165,12 @@ Desktop bundles are built manually via [`.github/workflows/release.yml`](../.git
   - Linux runs `orbynd`, `orbyn`, and Landlock/`bwrap` worker confinement, with no desktop installer in `release.yml`.
 - **Sidecars & resources (`desktop/src-tauri/tauri.conf.json`, `scripts/prepare-bundle.mjs`):**
   - `externalBin`: `binaries/orbynd`, `binaries/orbyn`, `binaries/orbyn-engine-host`
-  - `orbyn-engine-host` (Node 22 SEA) and `build/sdk` (`@anthropic-ai/claude-agent-sdk`, `@cursor/sdk`) are built only on native `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` hosts (`scripts/host-plan.mjs`); other targets stage empty placeholders and use Rust drivers.
+  - `orbyn-engine-host` (Node 22 SEA) and `build/sdk` (`@cursor/sdk`) are built only on native `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` hosts (`scripts/host-plan.mjs`); other targets stage empty placeholders and use Rust drivers.
   - Bundled `resources`: `build/ui` -> `ui`, `build/library` (pinned by `scripts/library.lock`) -> `library`, `build/sdk` -> `sdk`.
   - Release artifacts include CLI tarballs (`scripts/pack-cli.mjs`), checksums/inventory (`scripts/release-evidence.mjs`), and Syft `v1.57.2` BOM scans (`scripts/installer-scan.mjs`).
 - **Signing & updater:**
   - **macOS:** `package-macos` splits `.app` packaging (`--bundles app`, `createUpdaterArtifacts: false`) from DMG assembly (`scripts/pack-macos-dmg.sh`) and updater archiving (#2418). With all six Apple secrets set (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`), it imports the certificate into a temporary keychain, signs per binary via `scripts/sign-macos-release.sh` (engine-host entitlements only), notarizes and staples the `.app`, then packs, signs, and notarizes the `.dmg`. Partial Apple secrets fail fast before building; with no Apple secrets it ad-hoc signs (`"-"`, `hardenedRuntime: false`) and verifies with `codesign --verify --deep --strict`.
-  - **Windows:** NSIS (`-setup.exe`) installer is currently unsigned (no Authenticode signing step).
+  - **Windows:** NSIS (`-setup.exe`) installer is Authenticode signed through Azure Artifact Signing when the release environment has all six signing values (`AZURE_CODESIGN_ENDPOINT`, `AZURE_CODESIGN_ACCOUNT`, `AZURE_CODESIGN_PROFILE` repository variables and `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` secrets). Partial configuration fails fast; absent values build an unsigned installer with a warning. Credentials are not provisioned yet, so current builds are unsigned.
   - **Updater:** Compile-time variables `ORBYN_UPDATE_PUBKEY` and `ORBYN_UPDATE_ENDPOINT` (read via `option_env!` in `desktop/src-tauri/src/app_update.rs`), paired with `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in `release.yml`. `createUpdaterArtifacts` is enabled only when both `ORBYN_UPDATE_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY` are set, and `tauri.conf.json` enforces `requireSignedVersion: true`.
 
 ## 5. Environment variables
@@ -196,12 +196,13 @@ Desktop bundles are built manually via [`.github/workflows/release.yml`](../.git
 | `ORBYN_CODEX_SANDBOX` | `orbynd` | `read-only`, `workspace-write`, or `danger-full-access` |
 | `ORBYN_CLAUDE_TASK_TOOLS` | `orbynd` | `1` or `true` enables Claude task tools |
 | `ORBYN_ENGINE_HOST` | `orbynd` | Path to `orbyn-engine-host` executable |
-| `ORBYN_ENGINE_HOST_CLAUDE` | `orbynd`, `engine-host` | Service default on (`0` opts out); host requires `1` |
 | `ORBYN_ENGINE_HOST_ACP` | `orbynd` | Default on (`0` or `false` opts out) |
 | `ORBYN_ENGINE_HOST_CURSOR`, `ORBYN_ENGINE_HOST_PI` | `orbynd`, `engine-host` | `1` opts in to Cursor / Pi host families |
-| `ORBYN_CLAUDE_SDK_MODULE`, `ORBYN_CURSOR_SDK_MODULE` | `engine-host` | Override dynamic import path for Claude / Cursor SDKs |
+| `ORBYN_CURSOR_SDK_MODULE` | `engine-host` | Override dynamic import path for the Cursor SDK |
 | `ORBYN_CODE_MODE`, `ORBYN_CREW_PREVIEW`, `ORBYN_ISSUES`, `ORBYN_MULTI_REPO` | `orbynd` | Default-on feature flags (`0` or `false` opts out) |
-| `ORBYN_KERNEL_READS` | `orbynd` | Trusted local Kernel read selector: `legacy`/`0`/`false`/`off` or blank keeps original paths; `registered`/`1`/`true`/`on`/`*` routes registered pilot reads through the Kernel; comma-separated query keys select exact reads; unset keeps the compiled default (both pilot reads) |
+| `ORBYN_KERNEL_READS` | `orbynd` | Trusted local Kernel read selector: `legacy`/`0`/`false`/`off` or blank keeps original paths; `registered`/`1`/`true`/`on`/`*` routes registered pilot reads through the Kernel; comma-separated query keys select exact reads (mixing a keyword with keys is refused at startup); unset keeps the compiled default (both pilot reads) |
+| `ORBYN_KERNEL_CONTEXT` | `orbynd` | Turn-context selector: `contributors`/`1`/`true`/`on` enables ordered contributors; `legacy`/`0`/`false`/`off` keeps legacy context even under `ORBYN_KERNEL_READS=*`; unset follows the read selector |
+| `ORBYN_KERNEL_DRIVERS`, `ORBYN_KERNEL_PROVIDERS` | `orbynd` | Compiled driver-factory / provider-adapter selectors: `legacy`/`0`/`false`/`off`/unset keeps legacy paths; `registered`/`1`/`true`/`on`/`*` selects all compiled families; comma list selects exact families |
 | `ORBYN_CREW_REQUIRED_CHECKS` | `orbynd` | JSON array of required check names (max 128) |
 | `ORBYN_CREW_WATCH_INTERVAL_SECS`, `ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS` | `orbynd` | Watch intervals in seconds (`60`–`86400`; unset disables) |
 | `ORBYN_BROWSER`, `ORBYN_BROWSER_HEADLESS`, `ORBYN_BROWSER_IN_PROCESS_GPU`, `ORBYN_AGENT_DESKTOP` | `orbynd` | Managed browser path/flags and optional desktop helper binary |

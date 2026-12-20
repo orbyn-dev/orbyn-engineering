@@ -1,6 +1,6 @@
 import { CloudOff, RefreshCw } from "lucide-react";
 import { settingsLabel } from "../settingsSearch";
-import { useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useConnection } from "../../../product/state/connection";
 import { listForges } from "../api";
 import { useAsync } from "../../../lib/useAsync";
@@ -16,19 +16,53 @@ import { RepositoryAccess } from "./RepositoryAccess";
 import { HostRow } from "./HostRow";
 import { useHostSwitch } from "./useHostSwitch";
 
-/** The project the Repository row speaks for: the one the settings scope names, or the only project there is. No picker. */
-function useOpenProjectId(): string | null {
-  const selection = useSettingsScope()?.catalog?.selection;
-  const projects = useWorkspace((state) => state.projects.data);
-  if (selection?.kind === "checkout") return selection.project_id;
-  if (selection?.kind === "project_group" && selection.project_ids.length === 1) return selection.project_ids[0]!;
-  return projects?.length === 1 ? projects[0]!.id : null;
+/** Resolves the project for tracker bindings and repository access, keeping multi-project workspaces reachable in All projects scope. */
+function useSourceControlProjects(pickedProjectId: string | null) {
+  const scope = useSettingsScope();
+  const selection = scope?.catalog?.selection;
+  const rawProjects = useWorkspace((state) => state.projects.data);
+  const libraryPath = useWorkspace((state) => state.managed.data?.library?.path);
+  const visibleProjects = useMemo(
+    () => (rawProjects ?? []).filter((project) => !project.library && !project.scratch && (!libraryPath || project.path !== libraryPath)),
+    [rawProjects, libraryPath],
+  );
+  const catalogUnavailable = Boolean(scope?.active && (scope.error || !scope.catalog));
+  if (catalogUnavailable || (scope?.active && selection?.kind === "unavailable")) {
+    // A single-project workspace has one possible target, so its bindings stay put while the catalog loads or fails.
+    const sole = catalogUnavailable && visibleProjects.length === 1 ? visibleProjects[0] : undefined;
+    return { projectId: sole?.id ?? null, current: sole, pickerProjects: undefined };
+  }
+  if (selection?.kind === "checkout") {
+    return {
+      projectId: selection.project_id,
+      current: visibleProjects.find((project) => project.id === selection.project_id),
+      pickerProjects: undefined,
+    };
+  }
+  if (selection?.kind === "project_group" && selection.project_ids.length === 1) {
+    const id = selection.project_ids[0]!;
+    return {
+      projectId: id,
+      current: visibleProjects.find((project) => project.id === id),
+      pickerProjects: undefined,
+    };
+  }
+  const candidates = selection?.kind === "project_group"
+    ? visibleProjects.filter((project) => selection.project_ids.includes(project.id))
+    : visibleProjects;
+  const selected = candidates.find((project) => project.id === pickedProjectId)
+    ?? candidates.find((project) => project.trusted && project.is_git)
+    ?? candidates[0];
+  return {
+    projectId: selected?.id ?? null,
+    current: selected,
+    pickerProjects: candidates.length > 1 ? candidates : undefined,
+  };
 }
 
 export function SourceControlSection() {
-  const projectId = useOpenProjectId();
-  const scope = useSettingsScope();
-  const current = useWorkspace((state) => state.projects.data?.find((project) => project.id === projectId));
+  const [pickedProjectId, setPickedProjectId] = useState<string | null>(null);
+  const { projectId, current, pickerProjects } = useSourceControlProjects(pickedProjectId);
   const forges = useAsync("forges", (signal) => listForges(signal));
   const offline = useConnection((state) => state.offline);
   const hosts = useHostSwitch(forges.reload);
@@ -99,7 +133,7 @@ export function SourceControlSection() {
           description: "Keep tracked branches up to date in the background",
         },
       ] }]} />
-      <IssueTrackersSettings projectId={projectId} />
+      <IssueTrackersSettings projectId={projectId} projectName={pickerProjects ? current?.name : undefined} />
       <div className="set-hosts-head">
         <b>Hosts</b>
         <NativeButton size="sm" disabled={offline} icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={forges.reload}>Rescan</NativeButton>
@@ -129,7 +163,9 @@ export function SourceControlSection() {
         </div>
       )}
       <RepositoryAccess
-        project={scope?.loading || scope?.error || scope?.catalog?.selection.kind === "unavailable" ? undefined : current}
+        project={current}
+        projects={pickerProjects}
+        onSelectProject={setPickedProjectId}
         offline={offline}
         forgejoOff={hosts.off.includes("forgejo") || forges.data?.some((host) => host.id === "forgejo" && host.enabled === false)}
         scanning={forges.refreshing || hosts.busy !== null}

@@ -10,11 +10,11 @@ import { ConfirmDialog } from "../../../../../ui/Dialog";
 import { NativeButton, ToggleSwitch } from "../../../../../ui/native";
 import { api, ApiFailure } from "../../../api";
 import { AntigravityCard } from "../../antigravity/AntigravityCard";
-import { ClaudePathBanner, ClaudePathSettings } from "../../ClaudePath";
 import { ClaudeRouterTokenRow } from "../../claude/ClaudeRouterTokenRow";
 import { ClaudeSignInPanel } from "../../claude/ClaudeSignInPanel";
 import { CodexCard } from "../../codex/CodexCard";
-import { KeyStorageRow } from "../../../engineHost/KeyStorage";
+import { KeyStorageRow, type KeyStorageState } from "../../../engineHost/KeyStorage";
+import { useKeyStorage } from "../../../../enginehost";
 import { useProvidersInUse } from "../../ProviderTable";
 import { Callout, Mark, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { defaultModelSummary, familyOf, formatProbeTime, shortenHome, useInstanceBinding, useInstanceSecretKeys } from "../providerWorkspaceData";
@@ -44,7 +44,7 @@ function backendOf(engine: EngineStatus, instance?: ProviderInstanceRecord | nul
     case "claude": return "Anthropic via Claude Code";
     case "codex": return "OpenAI via Codex";
     case "antigravity": return "Google via Antigravity";
-    case "deepseek": return "DeepSeek via Orbyn ACP profile";
+    case "deepseek": return "DeepSeek via ACP";
     case "opencode": return "OpenCode server";
     case "pi": return "Pi provider";
     default: return engine.tier === "acp" ? "ACP agent" : "Provider CLI";
@@ -68,7 +68,7 @@ function addMethods(family: string): { label: string; kind: "signin" | "account"
       { label: "Native login", kind: "signin" }, { label: "API key", kind: "account" }, { label: "Compatible endpoint", kind: "account" },
     ];
     case "pi": return [{ label: "API key", kind: "account" }, { label: "Compatible endpoint", kind: "account" }];
-    case "deepseek": return [{ label: "Native account", kind: "signin" }, { label: "API key", kind: "account" }];
+    case "deepseek": return [{ label: "API key", kind: "signin" }, { label: "Named account", kind: "account" }];
     default: return [];
   }
 }
@@ -142,8 +142,10 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
   const title = instance
     ? `${instance.name ?? instance.id} · ${instance.server_url ? "compatible endpoint" : instance.base_url ? "router endpoint" : family === "opencode" ? "native login" : "account"}`
     : account.name;
-  const pill = account.auth === "logged_in"
-    ? { tone: "good" as const, label: instance ? "Connected" : "Active" }
+  const pill = needsDeepSeekKey(account)
+    ? { tone: "wait" as const, label: "Not connected" }
+    : account.auth === "logged_in"
+    ? { tone: "good" as const, label: instance || family === "deepseek" ? "Connected" : "Active" }
     : account.auth === "logged_out"
       ? { tone: "wait" as const, label: "Sign in required" }
       : account.auth === "not_applicable"
@@ -307,18 +309,29 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
   );
 }
 
+function needsDeepSeekKey(engine: EngineStatus): boolean {
+  return familyOf(engine) === "deepseek" && (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out");
+}
+
 function showsSignInCommand(engine: EngineStatus): boolean {
   const signedOut = engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out";
-  return Boolean(engine.sign_in_command) && (signedOut || (engine.tier === "acp" && engine.auth === "not_applicable"));
+  return familyOf(engine) !== "deepseek" && Boolean(engine.sign_in_command) && (signedOut || (engine.tier === "acp" && engine.auth === "not_applicable"));
 }
 
-function hasSignInBody(engine: EngineStatus): boolean {
+function hasSignInBody(engine: EngineStatus, hasDeepSeekKeyStorage: boolean): boolean {
   const family = familyOf(engine);
-  return showsSignInCommand(engine) || family === "claude" || family === "codex" || family === "antigravity";
+  return showsSignInCommand(engine)
+    || family === "claude"
+    || family === "codex"
+    || family === "antigravity"
+    || (family === "deepseek" && hasDeepSeekKeyStorage)
+    || needsDeepSeekKey(engine);
 }
 
-function SignInSection({ engine, onRecheck, focusToken, focusRef }: {
+function SignInSection({ engine, hasDeepSeekKeyStorage, keyStorage, onRecheck, focusToken, focusRef }: {
   engine: EngineStatus;
+  hasDeepSeekKeyStorage: boolean;
+  keyStorage: KeyStorageState;
   onRecheck(): void;
   focusToken: number;
   focusRef: RefObject<HTMLDivElement | null>;
@@ -334,8 +347,9 @@ function SignInSection({ engine, onRecheck, focusToken, focusRef }: {
   const showSignInCommand = showsSignInCommand(engine);
   return (
     <div ref={focusRef} id="pw-sign-in" className="pw-signin" data-pw-signin>
-      <h3 className="pw-h">Sign in and connection</h3>
-      {family === "claude" ? <ClaudePathBanner /> : null}
+      {!needsDeepSeekKey(engine) ? (
+        <h3 className="pw-h">{family === "deepseek" ? "API key settings" : "Sign in and connection"}</h3>
+      ) : null}
       {showSignInCommand && engine.sign_in_command ? (
         <div className="pw-row-actions">
           <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" />
@@ -344,13 +358,32 @@ function SignInSection({ engine, onRecheck, focusToken, focusRef }: {
       {family === "claude" ? (
         <>
           <ClaudeSignInPanel engineId={engine.id} signedIn={engine.auth === "logged_in"} onChanged={onRecheck} />
-          <ClaudePathSettings />
           <ClaudeRouterTokenRow engineId={engine.id} />
         </>
       ) : family === "codex" ? (
         <CodexCard engine={engine} onChanged={onRecheck} />
       ) : family === "antigravity" ? (
         <AntigravityCard instanceId={engine.instance_of ? engine.id : undefined} onRefresh={onRecheck} />
+      ) : family === "deepseek" ? (
+        <>
+          {needsDeepSeekKey(engine) ? (
+            <Callout title="API key required" tone="warn">
+              <p>
+                {hasDeepSeekKeyStorage ? (
+                  <>
+                    Save <code>DEEPSEEK_API_KEY</code> in your system keychain below, or add a named account for a separate key or custom endpoint.
+                  </>
+                ) : (
+                  <>
+                    Set <code>DEEPSEEK_API_KEY</code> in your environment, or add a named account for an
+                    additional key or custom endpoint.
+                  </>
+                )}
+              </p>
+            </Callout>
+          ) : null}
+          <KeyStorageRow engineId={engine.id} envVar="DEEPSEEK_API_KEY" onChanged={onRecheck} storage={keyStorage} />
+        </>
       ) : null}
     </div>
   );
@@ -365,16 +398,19 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
   const signInRef = useRef<HTMLDivElement | null>(null);
   const [localFocus, setLocalFocus] = useState(0);
   const inUse = useProvidersInUse();
+  const keyStorage = useKeyStorage();
+  const hasDeepSeekKeyStorage = family === "deepseek" && Boolean(keyStorage.rows?.some((entry) => entry.engine_id === engine.id));
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
-  const showBase = instanceEngines.length === 0 || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
+  const showBase = instanceEngines.length === 0 || family === "deepseek" || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
   const accountEngines = [...(showBase ? [engine] : []), ...instanceEngines];
-  const hasSignIn = hasSignInBody(engine);
-  const methods = limited ? [] : addMethods(family).filter((method) => method.kind !== "signin" || hasSignIn);
+  const hasSignIn = hasSignInBody(engine, hasDeepSeekKeyStorage);
+  const canFocusSignIn = family === "deepseek" ? hasDeepSeekKeyStorage : hasSignIn;
+  const methods = limited ? [] : addMethods(family).filter((method) => method.kind !== "signin" || canFocusSignIn);
   const focusSignIn = () => setLocalFocus((value) => value + 1);
   return (
     <div className="pw-connections">
       <SummaryStrip>
-        <span>Account <b>{engine.account ?? (engine.auth === "logged_in" ? "Signed in" : engine.auth === "logged_out" ? "Sign in required" : "Unknown")}</b></span>
+        <span>Account <b>{needsDeepSeekKey(engine) ? "Not connected" : engine.account ?? (engine.auth === "logged_in" ? (family === "deepseek" ? "Connected" : "Signed in") : engine.auth === "logged_out" ? (family === "deepseek" ? "Not connected" : "Sign in required") : "Unknown")}</b></span>
         <span>Backend <b>{backendOf(engine)}</b></span>
         <span>Endpoint <b>{engine.endpoint_origin ? shortenHome(engine.endpoint_origin) : "Provider default"}</b></span>
         <span>Accounts <b>{accountEngines.length}</b></span>
@@ -418,16 +454,14 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
           {hasSignIn ? (
             <SignInSection
               engine={engine}
+              hasDeepSeekKeyStorage={hasDeepSeekKeyStorage}
+              keyStorage={keyStorage}
               onRecheck={onRecheck}
               focusToken={focusSignInToken + localFocus}
               focusRef={signInRef}
             />
           ) : null}
-          {family === "deepseek" ? (
-            <p className="pw-muted">Dynamic DSH_PERMISSION_MODE per run · zero keys stored in Orbyn.</p>
-          ) : (
-            <KeyStorageRow engineId={engine.id} />
-          )}
+          {family === "deepseek" ? null : <KeyStorageRow engineId={engine.id} onChanged={onRecheck} storage={keyStorage} />}
           {methods.length > 0 ? (
             <>
               <h3 className="pw-h">Add an account</h3>

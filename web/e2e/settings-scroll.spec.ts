@@ -6,11 +6,15 @@ for (const width of [1024, 375]) {
     await page.goto("/__mock/scenario/default");
     await page.goto("/#/settings/keybindings");
     const nav = page.getByRole("navigation", { name: "Settings sections" });
-    // A phone opens a group's chip, then its page; the wide panel lists every page.
+    // A narrow window opens the Settings navigation drawer; the wide panel keeps it docked.
     const phone = width <= 640;
-    const pages = phone ? page.getByRole("navigation", { name: "Settings pages" }) : nav;
-    const browser = nav.getByRole("link", { name: phone ? "Connections & access" : "Browser", exact: true });
-    await expect(pages.getByRole("link", { name: "Keybindings" })).toHaveAttribute("aria-current", "page");
+    if (phone) {
+      await expect(nav).toBeHidden();
+      await page.getByRole("button", { name: "Open Settings navigation" }).click();
+      await expect(nav).toBeVisible();
+    }
+    const browser = nav.getByRole("link", { name: "Browser", exact: true });
+    await expect(nav.getByRole("link", { name: "Keybindings" })).toHaveAttribute("aria-current", "page");
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     await page.route("**/api/browser-profiles**", async (route) => {
@@ -19,7 +23,7 @@ for (const width of [1024, 375]) {
     });
     try {
       await browser.click();
-      if (phone) await pages.getByRole("link", { name: "Browser", exact: true }).click();
+      if (phone) await expect(nav).toBeHidden();
       await expect(page.locator(".settings-scroll .loading .sr-only").filter({ hasText: "Loading browser profiles" }).first()).toBeAttached();
       await expect(page.locator(".settings-scroll")).toBeVisible();
       const main = page.locator("#main");

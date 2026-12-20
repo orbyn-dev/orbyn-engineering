@@ -2922,6 +2922,7 @@ dependencies = [
  "image",
  "orbyn-contracts 0.1.0",
  "orbyn-core",
+ "orbyn-voice",
  "reqwest",
  "rusqlite",
  "serde",

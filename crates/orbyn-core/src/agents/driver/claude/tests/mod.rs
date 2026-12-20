@@ -4,11 +4,14 @@ use super::plan::task_content;
 use super::*;
 use crate::agents::driver::{EngineOutcome, RunKind};
 use orbyn_contracts::AgUiEvent;
+use tokio_util::codec::{FramedRead, LinesCodec};
 
 mod catalog_and_plan;
+mod controls;
 mod instance_env;
 mod library_and_usage;
 mod probe_and_compact;
+mod protocol;
 
 #[test]
 fn claude_driver_declares_explicit_capabilities() {
@@ -18,8 +21,8 @@ fn claude_driver_declares_explicit_capabilities() {
     assert!(caps.background_tasks);
     assert!(caps.stop_task);
     assert!(caps.steer);
-    assert!(!caps.fork);
-    assert!(!caps.revert);
+    assert!(caps.fork);
+    assert!(caps.revert);
 }
 
 fn launch_frame() -> Value {
@@ -544,4 +547,40 @@ fn a_text_only_task_create_still_becomes_a_step() {
         steps["steps"],
         json!([{ "title": "gamma", "status": "completed" }])
     );
+}
+
+#[derive(Clone)]
+struct AskedElicitations(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl crate::agents::driver::claude::ElicitationAsk for AskedElicitations {
+    fn question(
+        &self,
+        questions: Vec<orbyn_contracts::Question>,
+    ) -> futures_util::future::BoxFuture<'static, Option<crate::conversation::questions::Answers>>
+    {
+        let seen = self.0.clone();
+        Box::pin(async move {
+            let first = &questions[0];
+            seen.lock().unwrap().push(format!("question:{}", first.id));
+            assert_eq!(first.options[0].label, "prod");
+            Some(crate::conversation::questions::Answers::from([(
+                first.id.clone(),
+                vec!["prod".into()],
+            )]))
+        })
+    }
+
+    fn permission(
+        &self,
+        detail: Value,
+    ) -> futures_util::future::BoxFuture<'static, crate::governance::approvals::Verdict> {
+        let seen = self.0.clone();
+        Box::pin(async move {
+            seen.lock().unwrap().push(format!(
+                "permission:{}",
+                detail["input"]["url"].as_str().unwrap_or("")
+            ));
+            crate::governance::approvals::Verdict::Allow
+        })
+    }
 }

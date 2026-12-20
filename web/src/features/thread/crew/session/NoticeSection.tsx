@@ -1,5 +1,5 @@
 import { shortClock } from "./sessionFormat";
-import type { SessionMonitoringRecord } from "./sessionTypes";
+import type { SessionMonitoringRecord, SessionWakeSuppressed } from "./sessionTypes";
 import type { NoticeCopy, RecoveryRow } from "./sessionNotices";
 
 const NOTICE_SYMBOL: Record<string, string> = {
@@ -124,6 +124,27 @@ export function MonitoringRecordSection({ records }: { records: readonly Session
         </ul>
       ) : null}
       {note ? <p className="crew-sp-note">{note}</p> : null}
+    </div>
+  );
+}
+
+/** Skipped automatic CI-recheck wake records; closed fields only, no budget was consumed. */
+export function WakeSuppressedSection({ records }: { records: readonly SessionWakeSuppressed[] }) {
+  if (records.length === 0) return null;
+  return (
+    <div className="crew-sp-monitoring-record">
+      <ul className="crew-sp-mlist" aria-label="Wake suppression record">
+        {records.map((record, index) => (
+          <li key={"wake:" + index} className="crew-sp-mrow" data-state="skipped">
+            <div className="crew-sp-mrow-head">
+              <b>{"CI recheck wake skipped · " + (shortClock(record.at) ?? "Unknown")}</b>
+              <span className="crew-sp-pill muted">Skipped</span>
+            </div>
+            <p>{"Recheck " + record.recheck + " · redundant state · next check in " + record.next_check_secs + " s · useful work active · authority rechecked. No wake was consumed."}</p>
+          </li>
+        ))}
+      </ul>
+      <p className="crew-sp-note">Skipped only after the live goal, useful work, lease and authority checks passed. Nothing was cancelled or stopped.</p>
     </div>
   );
 }

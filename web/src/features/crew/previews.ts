@@ -21,8 +21,8 @@ import { SETTINGS_FRAMES } from "./settings/names";
  */
 export function crewPreviewRoute(hash: string): string | null {
   if (!__ORBYN_PREVIEWS__) return null;
-  // A detail frame may name what it opens in the hash's query ('?id=<escape id>'); the frame id itself is still the route.
-  const match = /^#\/preview\/crew\/([a-z0-9-]+)(?:\?[A-Za-z0-9_.=&-]+)?$/.exec(hash);
+  // A frame may name what it opens in the hash's query ('?id=<escape id>', '?area=web/auth'); the frame id itself is still the route.
+  const match = /^#\/preview\/crew\/([a-z0-9-]+)(?:\?[^\s#]+)?$/.exec(hash);
   // Built here, not at module level, so a production build drops every frame id with this branch.
   const frames: readonly string[] = [...REVIEW_FRAMES, ...ESCAPE_FRAMES, ...CAPACITY_FRAMES, ...CAPACITY_LIVE_FRAMES, ...ORACLE_FRAMES, ...BACKTEST_FRAMES, ...BOARD_FRAMES, ...SETTINGS_FRAMES, ...FLOW_FRAMES, ...DASHBOARD_FRAMES, "crew-bot-faces", "bot-faces"];
   return [...frames, ...WATCH_FRAMES, ...NEEDSYOU_FRAMES].find((name) => name === match?.[1]) ?? null;

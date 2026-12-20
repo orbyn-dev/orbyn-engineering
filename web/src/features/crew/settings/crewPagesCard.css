@@ -1,0 +1,92 @@
+/* Crew pages entry rows (#3801, frames crew-settings-pages and crew-settings-pages-narrow). */
+.crew-pages-card {
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+
+.crew-pages-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 11px 13px 8px;
+}
+
+.crew-pages-title {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.crew-pages-note {
+  margin: 0 0 0 auto;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  line-height: 18px;
+}
+
+.crew-pages-list {
+  display: grid;
+  border-top: 1px solid var(--color-border);
+}
+
+.crew-page-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 13px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 12.5px;
+}
+
+.crew-page-row:last-child {
+  border-bottom: 0;
+}
+
+.crew-page-row > div {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.crew-page-row b {
+  display: block;
+  color: var(--color-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.crew-page-row small {
+  display: block;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.crew-page-row .crew-page-open {
+  flex: none;
+  min-height: 28px;
+  padding: 5px 9px;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .crew-page-row > div {
+    flex-basis: 100%;
+  }
+
+  .crew-page-row .crew-page-open {
+    justify-content: center;
+  }
+}

@@ -302,6 +302,15 @@ impl Default for CrewExecutionPolicy {
 }
 
 impl CrewExecutionPolicy {
+    /// Explicit continuous version 1. New Crew profiles pin this; `Default` stays finite for
+    /// legacy records, serde defaults and unknown-mode fallback.
+    pub fn continuous() -> Self {
+        Self {
+            version: EXECUTION_POLICY_VERSION,
+            mode: CrewExecutionMode::Continuous,
+        }
+    }
+
     /// True when this build understands and may save the policy: version 1 with a known mode.
     pub fn is_supported(&self) -> bool {
         self.version == EXECUTION_POLICY_VERSION && self.mode.is_known()
@@ -338,11 +347,15 @@ pub struct ProjectCrewProfile {
     #[ts(optional = nullable)]
     pub chief_wake_ceiling: Option<u32>,
     /// Versioned execution policy for channel bot tasks: `finite` pauses at the saved
-    /// `turn_budget` window; `continuous` keeps running past it. `None` appears only on
-    /// legacy records or old-client requests: a legacy record resolves once to finite version 1
-    /// on decode, a save that omits it preserves the stored policy, and new profiles pin finite.
-    /// A stored policy this build does not understand (unknown version or mode) decodes
-    /// tolerantly, is preserved as stored, and fails safe to finite when effective.
+    /// `turn_budget` window; `continuous` keeps running past it. New profiles created by this
+    /// build pin explicit continuous version 1 (unless the person saves an explicit finite
+    /// choice). `None` appears only on legacy records or old-client requests: a legacy record
+    /// resolves once to finite version 1 on decode, and a save that omits the policy preserves
+    /// the stored/current effective policy (a legacy record stays finite, an existing explicit
+    /// finite stays finite, continuous stays continuous, and only a brand-new profile inherits
+    /// the new continuous default). A stored policy this build does not understand (unknown
+    /// version or mode) decodes tolerantly, is preserved as stored, and fails safe to finite
+    /// when effective.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub execution_policy: Option<CrewExecutionPolicy>,
@@ -362,7 +375,8 @@ pub struct ProjectCrewProfile {
 }
 
 impl ProjectCrewProfile {
-    /// Returns a fresh `Unconfigured` profile for `project_id`.
+    /// Returns a fresh `Unconfigured` profile for `project_id`. New profiles pin explicit
+    /// continuous version 1; legacy records decoded without the field still resolve to finite.
     pub fn unconfigured(project_id: impl Into<String>) -> Self {
         Self {
             project_id: project_id.into(),
@@ -374,7 +388,7 @@ impl ProjectCrewProfile {
             max_parallel_bots: DEFAULT_MAX_PARALLEL_BOTS,
             turn_budget: DEFAULT_TURN_BUDGET,
             chief_wake_ceiling: Some(DEFAULT_CHIEF_WAKE_CEILING),
-            execution_policy: Some(CrewExecutionPolicy::default()),
+            execution_policy: Some(CrewExecutionPolicy::continuous()),
             cleanup_worktrees: true,
             max_depth: CREW_MAX_DEPTH,
             checks: Vec::new(),
@@ -398,10 +412,11 @@ impl ProjectCrewProfile {
 
     /// Effective execution policy for this profile.
     ///
-    /// A stored policy with version [`EXECUTION_POLICY_VERSION`] and a known mode wins. A
-    /// missing policy, an unknown version, or an unknown/future mode fails safe to finite version
-    /// [`EXECUTION_POLICY_VERSION`]; an unrecognized policy is never run as continuous.
-    /// `turn_budget` is not a sentinel: it keeps its saved window.
+    /// A stored policy with version [`EXECUTION_POLICY_VERSION`] and a known mode wins —
+    /// including the continuous version 1 that new profiles pin. A missing policy (legacy
+    /// record/old-client request), an unknown version, or an unknown/future mode fails safe to
+    /// finite version [`EXECUTION_POLICY_VERSION`]; an unrecognized policy is never run as
+    /// continuous. `turn_budget` is not a sentinel: it keeps its saved window.
     pub fn effective_execution_policy(&self) -> CrewExecutionPolicy {
         match &self.execution_policy {
             Some(policy) if policy.is_supported() => policy.clone(),

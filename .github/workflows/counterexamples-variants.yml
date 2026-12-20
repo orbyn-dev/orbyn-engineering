@@ -1,0 +1,126 @@
+name: Counterexamples variants
+# Scheduled real four-tree coverage for the opt-in variant runner and Reality E2E (not PR CI).
+# It fails, not passes on a skip, when the variant spec writes no evidence or Reality prints no marker.
+on:
+  schedule:
+    - cron: "41 17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: counterexamples-variants
+  cancel-in-progress: false
+
+jobs:
+  variants:
+    name: Counterexamples variants
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ORBYN_BIN: ${{ github.workspace }}/target/debug/orbynd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Enable lld linker
+        shell: bash
+        run: |
+          if ! command -v ld.lld >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends lld
+          fi
+          if command -v ld.lld >/dev/null 2>&1; then
+            echo "RUSTFLAGS=${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+          fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: counterexamples-variants
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo build -p orbynd --bin orbynd --bin orbyn-fake-engine
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - name: Resolve Playwright version
+        id: pw
+        shell: bash
+        run: echo "version=$(node -p 'require("./web/node_modules/playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browser
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: web/node_modules/playwright-core/.local-browsers
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-chromium-headless-shell-${{ steps.pw.outputs.version }}
+      - name: Install Playwright browser on cache miss
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npm run test:e2e:install
+        working-directory: web
+      - name: Verify Playwright browser binary
+        shell: bash
+        working-directory: web
+        run: |
+          if [ -z "$(find node_modules/playwright-core/.local-browsers -type f -name chrome-headless-shell 2>/dev/null | head -n 1)" ]; then
+            npm run test:e2e:install
+          fi
+      - name: Build the four variant trees, UIs and map
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/counterexamples-variants"
+          rm -rf "$out"
+          python3 scripts/counterexamples/build_variants.py \
+            --source "$GITHUB_WORKSPACE" \
+            --out "$out" \
+            --orbynd "$ORBYN_BIN" \
+            --node "$(command -v node)"
+          {
+            echo "ORBYN_COUNTEREXAMPLES_VARIANTS=$out/variants.json"
+            echo "ORBYN_COUNTEREXAMPLES_REAL_PROJECT=$out/project"
+            echo "ORBYN_COUNTEREXAMPLES_REAL_EVIDENCE=$out/reality-evidence"
+            echo "ORBYN_COUNTEREXAMPLES_NODE=$(command -v node)"
+            echo "ORBYN_COUNTEREXAMPLES_GIT=$(command -v git)"
+            echo "ORBYN_COUNTEREXAMPLES_PYTHON=$(command -v python3)"
+          } >> "$GITHUB_ENV"
+      - name: Run the real four-tree variant spec
+        working-directory: web
+        env:
+          ORBYN_E2E_PORT: "5288"
+          PLAYWRIGHT_BROWSERS_PATH: "0"
+        run: npx playwright test e2e/real/counterexamples/counterexamples-variants.spec.ts --reporter=line
+      - name: Verify the variant spec ran
+        shell: bash
+        run: |
+          test -s web/test-results/real-variants/evidence.json || {
+            echo "The variant spec was skipped or wrote no evidence"; exit 1;
+          }
+      - name: Run the real Counterexamples Reality E2E
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/reality-e2e.log"
+          ORBYN_COUNTEREXAMPLES_REAL_E2E=1 \
+          ORBYN_COUNTEREXAMPLES_REAL_HEAD="$(git rev-parse HEAD)" \
+          ORBYN_COUNTEREXAMPLES_REAL_TIMEOUT_SECS=480 \
+          cargo test -p orbyn-core --lib \
+            crew::counterexamples::comparison::tests::reality_e2e \
+            -- --ignored --nocapture 2>&1 | tee "$log"
+          grep -q "REAL_REALITY_E2E_OK" "$log" || {
+            echo "The real Reality E2E was skipped (no REAL_REALITY_E2E_OK marker)"; exit 1;
+          }
+      - name: Keep counterexamples variant evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: counterexamples-variants
+          path: |
+            ${{ runner.temp }}/counterexamples-variants/variants.json
+            ${{ runner.temp }}/counterexamples-variants/reality-evidence
+            web/test-results/real-variants
+          if-no-files-found: ignore
+          retention-days: 7

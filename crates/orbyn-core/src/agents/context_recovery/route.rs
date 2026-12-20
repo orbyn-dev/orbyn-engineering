@@ -127,9 +127,23 @@ impl CompactionRoute {
         }
     }
 
-    /// OpenCode's owner depends on the server's reported background-compaction capability:
-    /// with `supportsDisableBackgroundCompaction` Orbyn's default disables the provider's auto
-    /// compaction, so the host owns triggering; without it the provider still owns auto.
+    /// Antigravity ACP compacts natively; the manual path exists only when the agent advertises
+    /// `compact` in `available_commands`.
+    pub fn antigravity() -> Self {
+        Self {
+            owner: CompactionOwner::NativeAuto,
+            manual: false,
+            auto: true,
+            negotiated: true,
+            version: "antigravity-acp".into(),
+        }
+    }
+
+    /// OpenCode's declared owner depends on the server's reported background-compaction
+    /// capability: with `supportsDisableBackgroundCompaction` the host can own triggering (only
+    /// an explicit `disableBackgroundCompaction` opt-in on a non-Crew run disables auto);
+    /// without it the provider stays native-auto. Crew tasks and channel-bot child runs never
+    /// disable background auto.
     pub fn opencode(handshake: Option<&OpenCodeHandshake>) -> Self {
         let Some(handshake) = handshake else {
             return Self {
@@ -227,6 +241,7 @@ pub fn default_route(family: &str, tier: EngineTier) -> CompactionRoute {
         "muse" => CompactionRoute::native_auto("muse-compaction"),
         "kiro" => CompactionRoute::host_triggered("kiro-extension"),
         "deepseek" => CompactionRoute::deepseek(),
+        "antigravity" => CompactionRoute::antigravity(),
         "fx" => CompactionRoute::unsupported(),
         "opencode" => CompactionRoute::opencode(None),
         // Only other ACP agents negotiate through `available_commands`; an unknown custom
@@ -332,6 +347,15 @@ mod tests {
                 true,
                 true,
                 "deepseek-dsh-log-v4",
+            ),
+            (
+                "antigravity",
+                EngineTier::Acp,
+                CompactionOwner::NativeAuto,
+                false,
+                true,
+                true,
+                "antigravity-acp",
             ),
             (
                 "fx",
@@ -489,7 +513,7 @@ mod tests {
         assert_eq!(claude.compaction_route(), claude_route());
         let codex = CodexDriver::new("/nonexistent/codex".into(), "workspace-write".into());
         assert_eq!(codex.compaction_route(), codex_route());
-        for family in ["kiro", "deepseek", "fx"] {
+        for family in ["kiro", "deepseek", "antigravity", "fx"] {
             let known = known_engine(family).unwrap();
             let mut custom = known.as_custom();
             custom.id = format!("{family}-route-test");

@@ -69,7 +69,7 @@ describe("docs-paths", () => {
       "web/src/features/…", // elision
       "docs/engineering.md", // not a source tree: another repository's docs
       "scripts/local.sh", // not a source tree: the Engine's script
-      "@anthropic-ai/claude-agent-sdk", // npm specifier
+      "@cursor/sdk", // npm specifier
       "feat/crew-review", // branch prefix
       "cargo test -p orbyn-contracts", // a command line
       "web/node_modules", // no extension, not a directory citation

@@ -318,15 +318,17 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   `download` are that repository's file (see "As built: repo_id on Git and file calls"). The service's `previews/file` and
   `files/open` take one now too: the file-tab menu's outside editor, the binary view's Reveal/Open in editor and the viewer's Open in
   browser and Open in editor buttons send it for a foreign tab.
-- **Turn totals.** The turn picker's per-turn figures were the primary repository's alone. In a multi-repository thread each turn's
-  totals sum `GET .../diff?scope=turn&run=` over the thread's trusted repositories, one read per repository with its own `repo_id`.
-  An untrusted repository is not read and a repository whose read fails is left out, and the row says "N repo not counted" instead of
-  counting them as zero changes; if no repository could be read the row has no figures. `ThreadRepo.added`, `deleted` and `files` are
-  against `HEAD`, not per turn, so they are not used. An ordinary thread reads once, as before. A run keeps a
-  checkpoint in every trusted repository's worktree, so each repository's turn read answers; an untrusted repository
-  keeps none and is not read. Observed against a real service: a run in two repositories, held at an approval while a
-  file was written into each worktree, made the turn picker's one row `+4 −0 · 2 files` with no repository uncounted,
-  and each repository's turn read named that repository's own file (`turn-primary.txt` and `turn-second.txt`).
+- **Turn totals.** The turn picker's per-turn figures were the primary repository's alone. The picker now reads
+  `GET .../turn-totals` once when it opens; the service sums each completed turn over the thread's trusted repositories from
+  Git's `--numstat` without patches, counting an untrusted or unreadable repository in `skipped` so the row says
+  "N repo not counted" instead of counting them as zero changes; a turn with no readable repository has no figures.
+  `ThreadRepo.added`, `deleted` and `files` are against `HEAD`, not per turn, so they are not used. An ordinary thread totals its
+  one repository; an older service without the route (404/405) falls back to per-turn `GET .../diff?scope=turn&run=` reads, one per
+  trusted repository with its `repo_id`. A run keeps a checkpoint in every trusted repository's worktree, so each repository's
+  turn read answers; an untrusted repository keeps none and is not read. Observed against a real service before the summary route:
+  a run in two repositories, held at an approval while a file was written into each worktree, made the turn picker's one row
+  `+4 −0 · 2 files` with no repository uncounted, and each repository's turn read named that repository's own file
+  (`turn-primary.txt` and `turn-second.txt`).
 - **The 200-file cap.** A repository's `ThreadRepo.files` is cut at 200 by the service. A repository group whose list holds 200
   says "200 shown" quietly on its header. Observed against a real service with 206 and 199 changed files:
   `ThreadRepo.files` answered 200 and 199, and only the repository at the cap drew the note. The list draws 50 rows at a

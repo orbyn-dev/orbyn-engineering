@@ -259,6 +259,148 @@ fn capture_output_tail(content: &str) -> Option<String> {
     Some(tail_chars_safely(&sanitized, LAST_OUTPUT_TAIL_MAX_CHARS))
 }
 
+const NATIVE_READ_ARGS_MAX_CHARS: usize = 4096;
+
+/// Wraps the native file-read tracker with the route gate and recording call.
+pub(super) struct NativeReads {
+    enabled: bool,
+    tracker: NativeSkillReadTracker,
+}
+
+impl NativeReads {
+    pub(super) fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            tracker: NativeSkillReadTracker::default(),
+        }
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        event: &AgUiEvent,
+        own_turn: bool,
+        core: &crate::app::Core,
+        run_id: &str,
+        thread: &orbyn_contracts::Thread,
+    ) {
+        if !self.enabled {
+            return;
+        }
+        if let Some((tool_name, args)) = self.tracker.observe(event, own_turn)
+            && let Err(error) = core.note_native_skill_read_tool(
+                run_id,
+                &thread.project_id,
+                std::path::Path::new(&thread.cwd),
+                &tool_name,
+                &args,
+            )
+        {
+            tracing::debug!(%error, "could not record native skill read");
+        }
+    }
+}
+
+#[derive(Default)]
+struct PendingNativeRead {
+    tool_name: String,
+    args: String,
+    result_seen: bool,
+    outcome: Option<bool>,
+}
+
+/// Tracks file-read tool calls until both a result and a successful `tool.outcome`
+/// arrive, in either host order (Claude result-first, ACP/Codex outcome-first).
+#[derive(Default)]
+pub(super) struct NativeSkillReadTracker {
+    calls: HashMap<String, PendingNativeRead>,
+}
+
+impl NativeSkillReadTracker {
+    fn successful(&mut self, tool_call_id: &str) -> Option<(String, String)> {
+        let ready = self
+            .calls
+            .get(tool_call_id)
+            .is_some_and(|call| call.result_seen && call.outcome == Some(true));
+        if !ready {
+            return None;
+        }
+        let call = self.calls.remove(tool_call_id)?;
+        Some((call.tool_name, call.args))
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        event: &AgUiEvent,
+        own_turn: bool,
+    ) -> Option<(String, String)> {
+        if !own_turn {
+            return None;
+        }
+        match event {
+            AgUiEvent::ToolCallStart {
+                tool_call_id,
+                tool_call_name,
+            } => {
+                if crate::crew::decisions::telemetry::is_native_file_read_tool(tool_call_name) {
+                    self.calls.insert(
+                        tool_call_id.clone(),
+                        PendingNativeRead {
+                            tool_name: tool_call_name.clone(),
+                            ..Default::default()
+                        },
+                    );
+                } else {
+                    self.calls.remove(tool_call_id);
+                }
+            }
+            AgUiEvent::ToolCallArgs {
+                tool_call_id,
+                delta,
+            } => {
+                if let Some(call) = self.calls.get_mut(tool_call_id) {
+                    let remaining =
+                        NATIVE_READ_ARGS_MAX_CHARS.saturating_sub(call.args.chars().count());
+                    if remaining > 0 {
+                        call.args.extend(delta.chars().take(remaining));
+                    }
+                }
+            }
+            AgUiEvent::ToolCallResult {
+                tool_call_id,
+                content,
+                ..
+            } => {
+                if content.trim_start().starts_with("<tool_use_error>") {
+                    self.calls.remove(tool_call_id);
+                    return None;
+                }
+                if let Some(call) = self.calls.get_mut(tool_call_id) {
+                    call.result_seen = true;
+                }
+                return self.successful(tool_call_id);
+            }
+            AgUiEvent::Custom { name, value } if name == "tool.outcome" => {
+                let tool_call_id = value
+                    .get("toolCallId")
+                    .and_then(serde_json::Value::as_str)?;
+                if !self.calls.contains_key(tool_call_id) {
+                    return None;
+                }
+                if value.get("outcome").and_then(serde_json::Value::as_str) != Some("success") {
+                    self.calls.remove(tool_call_id);
+                    return None;
+                }
+                if let Some(call) = self.calls.get_mut(tool_call_id) {
+                    call.outcome = Some(true);
+                }
+                return self.successful(tool_call_id);
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
 /// Tracks genuinely held human approvals and questions for one run, so a channel
 /// bot enters `WaitingApproval` only while at least one human decision is pending
 /// and exits as soon as the last one resolves.

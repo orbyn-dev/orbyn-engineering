@@ -12,10 +12,13 @@ import { libraryReady, startService, type Service } from "./service";
  * against the real service and a real browser. The fake Claude worker emits a `TodoWrite` plan item (`plan-item`) and
  * writes, commits and reports `note.txt` (`[crew-worker:...]`), so the service stores a real `plan` activity on
  * `GET /api/crew/flow/tasks/{id}/run` and a real git diff on `GET /api/crew/flow/tasks/{id}/artifacts`. Crew workers
- * run on macOS only, so this spec skips elsewhere.
+ * need macOS sandbox-exec or Linux Landlock/bwrap, so this spec skips on unsupported platforms.
  */
 
-test.skip(process.platform !== "darwin", "Crew workers run on macOS only.");
+test.skip(
+  process.platform !== "darwin" && process.platform !== "linux",
+  "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).",
+);
 
 const WINDOW = { width: 1400, height: 960 };
 const PAGE_READY = 30_000;

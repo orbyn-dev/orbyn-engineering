@@ -2,7 +2,7 @@
 
 This is the maintainer guide for the compiled Kernel pilot (`crates/orbyn-core/src/plugins/kernel/`). It
 shows how an Orbyn engineer adds a first-party read capability without changing the Kernel's generic
-dispatch, lifecycle or validation code. The two implemented consumers are the working examples:
+dispatch, lifecycle or validation code. The two compiled consumers are the working examples:
 
 - **Thread session plan** — one plugin, one query, one narrow reader
   (`crates/orbyn-core/src/conversation/plan_kernel.rs`).
@@ -34,8 +34,8 @@ or cross-feature state. A plugin receives only what its declaration lets the hos
    store reads the feature needs for that one project/thread. It may hold an `Arc<Store>` privately (the
    briefing reader does), but it exposes no write method, no generic query method and no `Core`; narrowness
    is a per-reader review convention, not a sandbox.
-4. **Descriptor (`KernelPluginDescriptor`)** — `id`, `version`, `host_api`, `scope`, `provides`, `requires` (at most 16),
-   optional `client_view`; identifiers are lowercase letters/digits/`.`/`-`/`_`, at most 96 chars.
+4. **Descriptor (`KernelPluginDescriptor`)** — `id`, `version`, `host_api`, `scope`, `provides`, `requires` (at most 16);
+   identifiers are lowercase letters/digits/`.`/`-`/`_`, at most 96 chars.
 5. **Registration** — the capability's module exposes `register_kernel(builder)` and the composition root
    (`crates/orbyn-core/src/app/kernel.rs::build`) calls it once.
 6. **Selector** — a stable key in `CoreConfig::kernel_reads` / `ORBYN_KERNEL_READS`; the `Core` method checks
@@ -62,10 +62,9 @@ Use this shape when the read needs no shared service and one SQLite snapshot is 
 
 `crates/orbyn-core/src/crew/briefing/kernel.rs` registers one plugin:
 
-- `orbyn.crew.return-briefing` — a project-scoped **query** (`crew.briefing.read.v1`, `requires: &[]`,
-  client view `crew.return-briefing.v1`). Its handler calls `load_snapshot` directly with the host-issued
-  `BriefingReader`, timestamp and cancellation token; tests inject a failing loader through the
-  `#[cfg(test)]` `register_kernel_with_loader` seam.
+- `orbyn.crew.return-briefing` — a project-scoped **query** (`crew.briefing.read.v1`, `requires: &[]`). Its
+  handler calls `load_snapshot` directly with the host-issued `BriefingReader`, timestamp and cancellation
+  token; tests inject a failing loader through the `#[cfg(test)]` `register_kernel_with_loader` seam.
 
 The pure aggregation lives in `read::aggregate`, which takes no clock, database or environment; the same
 snapshot yields the same wire value. The host checks Crew Preview and project trust **before** building the
@@ -88,7 +87,7 @@ When a shared service is needed, declare the dependency with `requires` and reso
 // Provider: constructs the shared service; host-issued per-call readers still arrive in `Call`.
 let shared = ServiceKey::<MySharedService>::new("feature.shared.v1");
 builder.register_service::<MySharedService>(
-    SHARED_SERVICE_PLUGIN, // id, version, host_api, scope, provides, requires: &[], client_view: None
+    SHARED_SERVICE_PLUGIN, // id, version, host_api, scope, provides, requires: &[]
     &shared,
     |_deps| Ok(MySharedService::new()),
 )?;
@@ -108,6 +107,8 @@ Rules enforced by the builder at startup:
 
 - A descriptor may require at most 16 capabilities; requirements must be registered service capabilities,
   cannot cross scopes, cannot reference the plugin itself and cannot form a cycle (the error names the path).
+- A dependency chain is at most 64 plugins deep, counting the dependent down to its base; a deeper
+  chain is refused at build, which bounds recursive activation, disposal and availability walks.
 - Plugin ids and capability keys are unique; versions and ids are shape-checked; the host API is fixed.
 - Requirements are resolved when the requiring plugin activates; `ServiceAccess::required` resolves only the
   capabilities its descriptor declares, in the same scope and as a service. A factory receives the access only
@@ -120,9 +121,9 @@ Rules enforced by the builder at startup:
   implementation. Never make registration failure a startup crash. (Panic containment is unwind-only; the
   shipped release uses `panic = "abort"`.)
 
-Keep the dependency graph narrow and shallow. Deep chains recurse during activation and disposal, and
-availability checks walk dependencies without memoisation; prefer composition over chains longer than a few
-dozen links, and run the synthetic scale harness before adding hundreds of capabilities.
+Keep the dependency graph narrow and shallow. The depth cap bounds recursive activation, disposal and
+availability walks; availability checks still walk dependencies without memoisation, so run the synthetic
+scale harness before adding hundreds of capabilities.
 
 ## 4. Host gates, permissions and reader design
 
@@ -156,6 +157,8 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
   `Failed` outcome **only when the binary unwinds** (dev/test builds). The shipped release profile sets
   `panic = "abort"` (`Cargo.toml`), so a release panic in a factory, handler or `Drop` terminates the
   process: keep all three panic-free. A `Drop` panic is never caught; locks and waiters drop before `Drop`.
+  A test pins that a panicking `Drop` is not caught in unwinding builds and leaves the registry stopped
+  and idempotent.
 - `Registry::shutdown` is a `draining -> stopped` barrier: it wakes `Starting` waiters, drains in-flight
   calls, disposes ready plugins in reverse dependency order outside locks and blocks concurrent callers
   until disposal finishes (`Drop` repeats safely; re-entrant calls inside `invoke` mark closing without
@@ -168,21 +171,28 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
 
 ## 6. Frontend views
 
-Render feature components directly at their call sites (the static frontend view map was retired). Do not add
-dynamic imports, user-controlled view ids, arbitrary JS, design changes or new subscriptions when migrating a
-backend read to the Kernel. A Kernel read migration must not change DOM, copy, layout, focus, keyboard,
-reduced-motion or loading behavior. For a visual change, stop and follow `docs/match-kit.md` / `orbyn-designs`
-first.
+Render feature components directly at their call sites (the static frontend view map was retired and kernel
+descriptors declare no client view id). Do not add dynamic imports, user-controlled view ids, arbitrary JS,
+design changes or new subscriptions when migrating a backend read to the Kernel. A Kernel read migration must
+not change DOM, copy, layout, focus, keyboard, reduced-motion or loading behavior. For a visual change, stop and
+follow `docs/match-kit.md` / `orbyn-designs` first.
 
 ## 7. Enabling, disabling and rolling back
 
-- The compiled default lives in `crates/orbyn-core/src/app/config.rs` (`kernel_reads`). Add a new key only when
+- The compiled default lives in `crates/orbyn-core/src/app/config.rs` (`kernel_reads`). Only the two pilot
+  reads are compiled and registered; the 17 default-off experimental read queries and the bool-only
+  integration adapter registry were retired, and the plugin catalog no longer projects kernel ids or
+  client views. Add a new key only when
   its parity/lifecycle/performance evidence is complete; prefer naming exact keys over `*` so future plugins
   are not enabled implicitly.
 - `ORBYN_KERNEL_READS` at service start is a trusted local recovery control, not a user setting:
   `legacy`/`0`/`false`/`off`/blank clears the selection; `registered`/`1`/`true`/`on`/`*` selects every registered
-  read; a comma list selects exact keys; unset keeps the compiled default. Parsing is pure and unit-tested in
-  `crates/orbynd/src/config_env.rs`.
+  read; a comma list selects exact keys; mixing a keyword with keys is refused at startup; unset keeps the
+  compiled default. Parsing is pure and unit-tested in `crates/orbynd/src/config_env.rs`.
+- `ORBYN_KERNEL_CONTEXT` (`contributors`/`1`/`true`/`on` or `legacy`/`0`/`false`/`off`) overrides only
+  turn-context assembly; with `ORBYN_KERNEL_READS=*` and legacy context the wildcard stays selected.
+  `ORBYN_KERNEL_DRIVERS` and `ORBYN_KERNEL_PROVIDERS` use the same grammar and are parsed in the same
+  module into `CoreConfig::engines`; `orbynd` is the only process reading these `ORBYN_KERNEL_*` variables.
 - Per-capability rollback: remove the key from the selector (default or env), disable the plugin at registration
   or revert the PR. Keep the original host method in place for at
   least two supported releases and until a rehearsed rollback and clean parity run exist; retirement is a
@@ -253,7 +263,7 @@ Before enabling a capability by default:
 - [ ] Release performance within the 5% p95 / memory-noise budget on the agreed journeys, with noise controls;
       regressions investigated, not hand-waved.
 - [ ] Selector/rollback rehearsal: compiled default, explicit legacy, previous-build rollback; no data restore.
-      Remember: keywords are recognized only as the whole value; a comma list is exact keys (do not mix).
+      Remember: keywords are recognized only as the whole value; mixing a keyword with keys is refused at startup.
 - [ ] Repository checks: `cargo fmt --all --check`, focused `cargo test`/`cargo clippy`, structure audit, rust arch,
       hygiene, `web` check/tests, `pr_scope.py`; independent reviewer before opening/marking ready.
 - [ ] Old host path retained; retirement issue filed if cleanup is deferred.
@@ -273,6 +283,7 @@ Before enabling a capability by default:
 - A query handler cannot call another query directly; reuse shared work through a declared service.
 - Registration is validated at startup and failures degrade to the original path; observations are bounded and
   redacted, and not yet exposed through a product diagnostic surface.
-- Deep dependency chains and very wide graphs are bounded by recursion/linear scans in the current
-  implementation; see the scalability evidence before adding chains beyond dozens of links.
+- Dependency chains are capped at 64 plugins at build (bounding recursive activation, disposal and
+  diagnostics); availability scans remain linear in graph size, so check the scalability evidence before
+  very wide graphs.
 - No new route, schema, user setting, generated contract or design frame is introduced by a Kernel migration.

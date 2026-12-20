@@ -229,7 +229,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       ...(project ? { project_id: project.id } : {}),
       engine: choice.engine,
       model: choice.model ?? (modelDefaults.overridden && draftCrew.chief?.model && sameChiefEngine ? "default" : null),
-      ...(pickedEffort ? { effort: pickedEffort } : modelDefaults.overridden && draftCrew.chief?.effort && sameChiefEngine ? { effort: "" } : {}),
+      ...(pickedEffort !== null ? { effort: pickedEffort } : modelDefaults.overridden && draftCrew.chief?.effort && sameChiefEngine ? { effort: "" } : {}),
       ...(Object.keys(extras).length ? { options: extras } : {}),
       title: null,
       worktree: purpose,

@@ -6,6 +6,8 @@
 //! attaches that read window and whether it covers the selected window; partial statements are
 //! explicitly marked and never presented as a complete total or a complete zero.
 
+pub mod org;
+
 use orbyn_contracts::{EngineBilledRead, EngineUsage};
 
 use super::CURSOR;

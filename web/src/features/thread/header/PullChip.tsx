@@ -347,6 +347,7 @@ export function PullChip({ thread }: { thread: Thread }) {
     void navigator.clipboard?.writeText(`#${first.number}`).then(() => pushToast(`Copied #${first.number}`));
   });
   if (pulls.length === 0 && !failed) return null;
+  const label = failed ? "PRs" : chipLabel(pulls);
   const heading = pulls.length === 1 ? "Pull requests" : pulls.length > 1 ? `${pulls.length} linked pull requests` : "Linked pull requests";
   return (
     <>
@@ -360,11 +361,11 @@ export function PullChip({ thread }: { thread: Thread }) {
         onClick={(event) => setOpen(open ? null : { anchor: event.currentTarget, sheet })}
       >
         {failed ? <TriangleAlert size={14} aria-hidden /> : <GitPullRequest size={14} aria-hidden />}
-        {failed ? "PRs" : chipLabel(pulls)}
+        {label}
         {failed ? null : <span className="pr-dot" data-tone={chipDot(pulls)} aria-hidden />}
       </button>
       {open ? (
-        <ToolbarPopover anchor={open.anchor} label="Pull requests" layout={open.sheet ? "sheet" : "popover"} width={392} closeNow={open.sheet && !sheet} onClose={() => setOpen(null)}>
+        <ToolbarPopover anchor={open.anchor} triggerLabel={label} label="Pull requests" layout={open.sheet ? "sheet" : "popover"} width={392} closeNow={open.sheet && !sheet} onClose={() => setOpen(null)}>
           {(dismiss) =>
             open.sheet ? (
               <>

@@ -42,7 +42,7 @@ describe("dismissing a shared needs-you row", () => {
     const { user, row } = await openTwice();
     mock.fail(DISMISS, 1, 404, "not_found", "Not found.", "POST");
     await user.click(within(row).getByRole("button", { name: `Dismiss: ${TITLE}` }));
-    expect(await screen.findByText("Nothing needs you")).toBeVisible();
+    expect(await screen.findByText("No pending requests")).toBeVisible();
     expect(screen.queryByText(TITLE)).toBeNull();
     expect(dismissPosts()).toHaveLength(1);
     // The service did not take it, so this browser keeps hiding it, as before the route existed.

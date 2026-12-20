@@ -112,10 +112,10 @@ describe("composer sizing and CSS parity", () => {
 
     for (const selector of [".composer textarea", ".composer-mirror"]) {
       const body = ruleBody(css, selector);
-      expect(body, selector).toMatch(/min-height:\s*64px;/);
+      expect(body, selector).toMatch(/min-height:\s*24px;/);
       expect(body, selector).toMatch(/max-height:\s*max\(260px,\s*42dvh\);/);
-      expect(body, selector).toMatch(/padding:\s*14px 16px 8px;/);
-      expect(body, selector).toMatch(/line-height:\s*1\.625;/);
+      expect(body, selector).toMatch(/padding:\s*2px 4px;/);
+      expect(body, selector).toMatch(/line-height:\s*1\.4;/);
     }
   });
 });

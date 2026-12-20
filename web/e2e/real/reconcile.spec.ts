@@ -65,8 +65,9 @@ test("the model picker moves a thread to another engine between turns", async ({
   const id = threadIdOf(page);
   await settled(service, id);
   const before = (await thread(id)).engine;
-  // The bar's first aria-haspopup is the profile chip; the model chip's own hook opens the model picker.
-  await page.locator(".composer-bar [data-model-trigger]").click();
+  // The model row lives in the composer's + menu.
+  await page.getByRole("button", { name: "Composer actions" }).click();
+  await page.locator(".composer-plus-menu [data-model-trigger]").click();
   await page.getByRole("toolbar", { name: "Provider" }).getByRole("button").last().click();
   await page.getByRole("listbox", { name: "Models" }).getByRole("option").first().click();
   await expect.poll(async () => (await thread(id)).engine).not.toBe(before);
@@ -220,6 +221,8 @@ test("project defaults, scripts and the worktree settings save", async ({ page }
 
 test("appearance: presets, editor, typography, contrast and settings search", async ({ page }) => {
   await page.goto(`${service.page}#/settings/appearance`);
+  const more = page.getByRole("button", { name: "More appearance", exact: true });
+  await more.click();
   await selectNative(page, "Dark theme", "Dusk");
   const color = (name: string) => page.evaluate((token) => document.documentElement.style.getPropertyValue(token), name);
   await expect.poll(() => color("--color-primary")).toBe("#7aa2f7");
@@ -247,6 +250,7 @@ test("appearance: presets, editor, typography, contrast and settings search", as
   await expect(results.getByRole("link", { name: "Code font · Appearance", exact: true })).toHaveCount(1);
   await results.getByRole("link", { name: "Code font · Appearance", exact: true }).click();
   await expect(page.locator("#appearance-code-font")).toBeFocused();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("searchbox", { name: "Search settings" }).fill("");
   await selectNative(page, "Dark theme", "Orbyn Dark");
 });

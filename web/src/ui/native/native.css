@@ -379,7 +379,7 @@
 .native-toggle-row[data-disabled="true"] .native-toggle-label { cursor: not-allowed; }
 .native-toggle-description { font-size: 12px; color: var(--color-muted); }
 .native-toggle-track {
-  position: relative; flex: 0 0 auto; width: 34px; height: 20px; padding: 2px; border: none;
+  position: relative; flex: 0 0 auto; width: 34px; height: 24px; min-width: 24px; min-height: 24px; padding: 2px; border: none;
   border-radius: var(--radius-pill); background: var(--color-sendIdle);
   display: inline-flex; align-items: center; cursor: pointer;
 }

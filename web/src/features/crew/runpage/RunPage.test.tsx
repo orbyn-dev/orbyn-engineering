@@ -241,7 +241,7 @@ describe("the Run page", () => {
 });
 
 describe("Verify signed proof (frame `runpage-verify`)", () => {
-  it("shows green Run proof: Verified on this device (signed_at {time}) when the service verifies the proof", async () => {
+  it("shows green Run proof: Verified on this device (signed at {time}) when the service verifies the proof", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === "POST" && String(url).endsWith("/api/crew/flow/runs/task-redirect/verify")) {
@@ -251,7 +251,7 @@ describe("Verify signed proof (frame `runpage-verify`)", () => {
     }));
     await renderPage(<RunPage detail={taskDetail()} pull={142} currentHead="a41c9e2" />);
     await user.click(screen.getByRole("button", { name: "Verify" }));
-    const status = await screen.findByText("Run proof: Verified on this device (signed_at 2026-11-07 14:58 UTC)");
+    const status = await screen.findByText("Run proof: Verified on this device (signed at 2026-11-07 14:58 UTC)");
     expect(status).toHaveClass("rp-verify-ok");
     expect(screen.getByText("Return people to the page they came from. Add tests.")).toBeInTheDocument();
   });
@@ -325,7 +325,7 @@ describe("Verify signed proof (frame `runpage-verify`)", () => {
     }));
     await renderPage(<RunPage detail={taskDetail()} pull={142} currentHead="a41c9e2" />);
     await user.click(screen.getByRole("button", { name: "Verify" }));
-    expect(await screen.findByText("Run proof: Verified on this device (signed_at 2026-11-07 14:58 UTC)")).toHaveClass("rp-verify-ok");
+    expect(await screen.findByText("Run proof: Verified on this device (signed at 2026-11-07 14:58 UTC)")).toHaveClass("rp-verify-ok");
 
     shouldFail = true;
     await user.click(screen.getByRole("button", { name: "Verify" }));

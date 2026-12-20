@@ -28,6 +28,8 @@ mod bindings;
 mod env_sets;
 mod instance_secrets;
 
+pub(crate) use app::engine_spawn_secret_from;
+
 #[cfg(test)]
 mod tests;
 
@@ -100,6 +102,10 @@ pub const ENGINES: &[EngineKey] = &[
     EngineKey {
         engine: "antigravity-vertex",
         env: "GOOGLE_API_KEY",
+    },
+    EngineKey {
+        engine: "deepseek",
+        env: "DEEPSEEK_API_KEY",
     },
 ];
 

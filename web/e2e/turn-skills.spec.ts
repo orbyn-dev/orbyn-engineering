@@ -40,7 +40,7 @@ for (const width of [375, 1280]) {
     await expect(receipt.getByText("7a".repeat(32), { exact: true })).toBeVisible();
     await expect(panel.locator("[data-activity-seq] details[open]")).toHaveCount(1);
     expect(await receipt.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-    await panel.getByRole("button", { name: width === 375 ? "Back to thread" : "Close side panel" }).press("Enter");
+    await panel.getByRole("button", { name: "Close side panel" }).press("Enter");
     await expect(panel).toBeHidden();
     await expect(library).toHaveJSProperty("open", true);
     await expect(opener).toBeInViewport();

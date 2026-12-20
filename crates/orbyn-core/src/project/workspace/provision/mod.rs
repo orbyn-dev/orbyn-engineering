@@ -15,7 +15,9 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::status::revision_of;
-use super::{CLONE_SYMLINKS, Workspace, WorkspaceState, upstream_of, validate_library};
+use super::{
+    CLONE_SYMLINKS, Workspace, WorkspaceState, migrate_library_url, upstream_of, validate_library,
+};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::source_control::git::{git, text};
@@ -39,12 +41,16 @@ impl Workspace {
         recover_replacement(&data)?;
         clear_staging(&data)?;
         let root = data.join(LIBRARY_DIR);
-        let mut url = self.default_url.clone();
+        let mut url =
+            migrate_library_url(&self.default_url).unwrap_or_else(|| self.default_url.clone());
         match self.current() {
             Some(state) if state.adopted => return Ok(()),
             Some(state) if state.root.exists() => return self.settle_state(state).await,
             // Saved, then a crash before the folder arrived, or a person removed it.
-            Some(state) => url = state.url.unwrap_or(url),
+            Some(state) => {
+                let saved = state.url.unwrap_or_else(|| url.clone());
+                url = migrate_library_url(&saved).unwrap_or(saved);
+            }
             None if root.exists() => match validate_library(&root).await {
                 Ok(real) => return self.keep_found_library(real).await,
                 Err(error) => {
@@ -60,8 +66,23 @@ impl Workspace {
 
     /// A crash can land between a replacement and saving it.
     async fn settle_state(&self, mut state: WorkspaceState) -> Result<()> {
+        let mut changed = false;
+        if let Some(url) = state.url.as_deref().and_then(migrate_library_url) {
+            state.url = Some(url);
+            changed = true;
+        }
+        if !state.adopted
+            && let Some(url) = self.migrate_remote_origin(&state.root).await
+            && state.url.is_none()
+        {
+            state.url = Some(url);
+            changed = true;
+        }
         if state.snapshot.is_some() && upstream_of(&state.root).await.is_some() {
             state.snapshot = None;
+            changed = true;
+        }
+        if changed {
             self.save(state.clone())?;
         }
         if let Err(error) = self.repair_managed_skill_links(&state).await {
@@ -74,14 +95,53 @@ impl Workspace {
         Ok(())
     }
 
+    /// Points a managed library's `origin` at the new GitHub path when it still names the old one.
+    async fn migrate_remote_origin(&self, root: &Path) -> Option<String> {
+        let origin = git(root, &["remote", "get-url", "origin"]).await.ok()?;
+        let current = text(&origin);
+        let migrated = migrate_library_url(&current)?;
+        if let Err(error) = git(root, &["remote", "set-url", "origin", &migrated]).await {
+            tracing::warn!(
+                root = %root.display(),
+                error = %error,
+                "could not migrate the legacy library remote"
+            );
+            return None;
+        }
+        Some(migrated)
+    }
+
     async fn keep_found_library(&self, root: PathBuf) -> Result<()> {
         let tracked = upstream_of(&root).await.is_some();
         let origin = git(&root, &["remote", "get-url", "origin"]).await;
+        let fallback =
+            migrate_library_url(&self.default_url).unwrap_or_else(|| self.default_url.clone());
+        let url = match origin {
+            Ok(bytes) => {
+                let current = text(&bytes);
+                match migrate_library_url(&current) {
+                    Some(migrated) => {
+                        if let Err(error) =
+                            git(&root, &["remote", "set-url", "origin", &migrated]).await
+                        {
+                            tracing::warn!(
+                                root = %root.display(),
+                                error = %error,
+                                "could not migrate the legacy library remote"
+                            );
+                        }
+                        migrated
+                    }
+                    None => current,
+                }
+            }
+            Err(_) => fallback,
+        };
         self.clear_skill_library_overlay()?;
         self.save(WorkspaceState {
             root,
             adopted: false,
-            url: Some(origin.map_or_else(|_| self.default_url.clone(), |url| text(&url))),
+            url: Some(url),
             rollback: None,
             snapshot: (!tracked).then(|| UNKNOWN.to_owned()),
         })
@@ -142,7 +202,7 @@ impl Workspace {
         let is_dirty = |bytes: &[u8]| {
             String::from_utf8_lossy(bytes)
                 .lines()
-                .any(|line| line != "!! repo/")
+                .any(|line| !is_disposable_status_line(line))
         };
         let status = git(root, &["status", "--porcelain", "--ignored"]).await?;
         if is_dirty(&status) {
@@ -175,6 +235,12 @@ impl Workspace {
     /// to do. Any failure leaves the snapshot in place; with `wait`, a finished clone
     /// waits for a moment with no run, and without it a run is `RunsActive`.
     pub async fn upgrade_snapshot(&self, wait: bool) -> Result<bool> {
+        let result = self.upgrade_snapshot_inner(wait).await;
+        self.record_snapshot_error(result.as_ref().err().map(|e| e.public_message()));
+        result
+    }
+
+    async fn upgrade_snapshot_inner(&self, wait: bool) -> Result<bool> {
         let _one_at_a_time = self.upgrading.lock().await;
         let Some(state) = self.current() else {
             return Ok(false);
@@ -182,10 +248,19 @@ impl Workspace {
         if state.adopted || state.snapshot.is_none() {
             return Ok(false);
         }
-        let url = state
+        let saved = state
             .url
             .clone()
             .unwrap_or_else(|| self.default_url.clone());
+        let url = match migrate_library_url(&saved) {
+            Some(migrated) => {
+                let mut next = state.clone();
+                next.url = Some(migrated.clone());
+                self.save(next)?;
+                migrated
+            }
+            None => saved,
+        };
         if url.starts_with('-') {
             return Err(CoreError::Invalid("That URL is not valid.".into()));
         }
@@ -352,14 +427,36 @@ impl Core {
             };
             match attempt {
                 Ok(_) => return,
-                Err(error) => tracing::debug!(
+                Err(error) => tracing::warn!(
                     phase = "snapshot.upgrade",
                     stage = "failed",
                     code = error.code(),
+                    error = %error,
                     "library provisioning"
                 ),
             }
             gap = (gap * 2).min(LONGEST_GAP);
         }
     }
+}
+
+fn is_disposable_status_line(line: &str) -> bool {
+    let Some((code, raw_path)) = line.split_at_checked(3) else {
+        return false;
+    };
+    let path = raw_path
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(raw_path);
+    let trimmed = path.trim_end_matches('/');
+    if matches!(code, "!! " | "?? ") {
+        if trimmed == "repo" || trimmed.starts_with("repo/") {
+            return true;
+        }
+        let is_ds_store = trimmed == ".DS_Store" || trimmed.ends_with("/.DS_Store");
+        let is_pycache = trimmed.split('/').any(|segment| segment == "__pycache__");
+        let is_pyc = trimmed.ends_with(".pyc");
+        return is_ds_store || is_pycache || is_pyc;
+    }
+    false
 }

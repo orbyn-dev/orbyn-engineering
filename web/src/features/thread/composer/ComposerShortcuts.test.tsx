@@ -58,7 +58,7 @@ const go = (hash: string) => {
 };
 const chord = (user: ReturnType<typeof userEvent.setup>, key: string, shift = true) =>
   user.keyboard(`{Control>}${shift ? "{Shift>}" : ""}${key}${shift ? "{/Shift}" : ""}{/Control}`);
-const effortLabel = () => screen.getByRole("button", { name: /^Effort:/ }).getAttribute("aria-label");
+const effortLabel = () => document.querySelector<HTMLElement>(".composer-plus-menu [data-effort-trigger]")?.getAttribute("aria-label") ?? "";
 
 const waitForKeymap = async () => {
   await waitFor(() => expect(keymapRequested).toBe(true));
@@ -73,7 +73,7 @@ async function openThread(id: string) {
   go(`#/threads/${id}`);
   render(<App />);
   const box = await screen.findByRole("textbox", { name: /^Message/ });
-  await screen.findByRole("button", { name: /^Effort:/ });
+  await screen.findByRole("button", { name: "Composer actions" });
   // The dispatcher needs the keymap, which loads asynchronously.
   await waitForKeymap();
   return box;

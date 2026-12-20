@@ -112,12 +112,12 @@ describe("config ownership and conflict", () => {
     expect(wireWrites().filter((call) => call.path.includes("/config"))).toEqual([]);
     expect(wire().some((call) => call.path === "/api/engines/opencode/config")).toBe(true);
 
-    // DeepSeek's bundled profile cannot be reopened natively: the reason names the bundled runtime.
+    // DeepSeek is a standard external CLI with no editable profile: Orbyn says so and points to its own config.
     await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "All providers" }));
     await openProvider(user, "DeepSeek Harness");
     await openTab(user, "Config");
-    expect(await screen.findByText(/runs from Orbyn's bundled runtime/)).toBeVisible();
-    expect(screen.getByText("There is no separate native configuration file to open for this provider.")).toBeVisible();
+    expect(await screen.findByText(/Orbyn does not edit DeepSeek Harness's configuration yet/)).toBeVisible();
+    expect(screen.getByText(/Open native configuration:/)).toBeVisible();
   });
 
   it("provider-config: Antigravity's own setup keeps profile ownership; no profile read is attempted", async () => {

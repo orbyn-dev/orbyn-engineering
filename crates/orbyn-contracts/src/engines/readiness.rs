@@ -34,10 +34,10 @@ pub enum ReadinessStageStatus {
 }
 
 wire_enum! {
-/// Where the engine runtime comes from. Only external providers can be located by the
-/// person; a bundled runtime is repaired, never pointed at another executable.
+/// Where the engine runtime comes from. External providers can be located by the
+/// person; bundled and unknown sources have no executable picker.
 pub enum RuntimeSource {
-    /// Shipped inside the Orbyn package; there is no executable picker for it.
+    /// Legacy source kept for wire compatibility; no product provider reports it.
     Bundled,
     /// The person own program or an explicitly configured external provider.
     External,

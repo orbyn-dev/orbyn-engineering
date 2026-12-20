@@ -9,6 +9,7 @@ import { Button, LinkButton } from "../../../ui/controls";
 import licenses from "../licenses.json";
 import { Segmented } from "../../../ui/Segmented";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
+import { PreferenceGroups } from "../rows/PreferenceRows";
 import { navigate } from "../../../product/state/route";
 import { AppDataNoticeButton, AppDataNoticePanel } from "../../../product/dataNotice/AppDataNotice";
 import { LogoTile } from "../../../product/ui/Logo";
@@ -214,6 +215,17 @@ export function AboutSection() {
         ) : null}
       </div>
       {update?.error ? <p className="field-error" role="alert">{update.error}</p> : null}
+      <PreferenceGroups groups={[{ title: "", rows: [{
+        key: "app_update_mode",
+        title: settingsLabel("about-app-update-mode"),
+        description: "Whether Orbyn installs app updates on its own. Automatic installs while Orbyn is idle; Notify and Off wait for you.",
+        segmented: true,
+        options: [
+          { value: "automatic", label: "Automatic" },
+          { value: "notify", label: "Notify me" },
+          { value: "off", label: "Off" },
+        ],
+      }] }]} />
       <SettingGroup>
         {info.data ? (
           <SettingRow title="Platform">

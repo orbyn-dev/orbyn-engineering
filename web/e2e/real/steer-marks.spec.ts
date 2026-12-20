@@ -120,6 +120,67 @@ test("a steer the engine takes settles delivered, and the service logs its messa
   await expect(mark).toHaveText("Delivered");
 });
 
+test("the queued steer shortcut delivers plain text from outside the composer", async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await threadOn(page, "codex", "[hang]");
+  await box(page).fill("plain follow-up");
+  await box(page).press("Enter");
+  // Focus Edit so a native button activation cannot masquerade as a successful shortcut.
+  const edit = page.getByRole("button", { name: "Edit: plain follow-up", exact: true });
+  await edit.press("ControlOrMeta+Shift+Enter");
+  await expect(page.locator(".msg-assistant").getByText("steered: plain follow-up")).toBeVisible({ timeout: 15_000 });
+  await settled(service, id);
+  expect(await service.api<QueuedRow[]>("GET", `/api/threads/${id}/queue`)).toEqual([]);
+});
+
+test("queued attachments stay first when a running turn accepts text steering", async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await threadOn(page, "codex", "[hang]");
+  const base = `/api/threads/${id}`;
+  const queue = page.getByLabel("Queued messages");
+  const uploaded = page.waitForResponse((response) =>
+    response.request().method() === "POST" && new URL(response.url()).pathname === `${base}/attachments`,
+  );
+  await page.getByLabel("Attach files").first().setInputFiles({
+    name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("synthetic note"),
+  });
+  const attachment = await (await uploaded).json() as { id: string };
+  expect(attachment.id).toBeTruthy();
+  for (const prompt of ["read the note", "later text"]) {
+    await box(page).fill(prompt);
+    await box(page).press("Enter");
+    await expect(queue.getByText(prompt, { exact: true })).toBeVisible();
+  }
+  const readQueue = () => service.api<QueuedRow[]>("GET", `${base}/queue`);
+  const original = await readQueue();
+  expect(original).toMatchObject([
+    { prompt: "read the note", attachment_ids: [attachment.id] },
+    { prompt: "later text", attachment_ids: [] },
+  ]);
+  const later = queue.getByRole("button", { name: "Add to the running turn: later text" });
+  await expect(later).toBeVisible();
+  await expect(queue.getByRole("button", { name: "Add to the running turn: read the note" })).toHaveCount(0);
+
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() !== "GET" && (path === `${base}/steer` || path.startsWith("/api/queue/") || path === `${base}/queue`)) {
+      writes.push(path);
+    }
+  });
+  await later.press("ControlOrMeta+Shift+Enter");
+  await stop(page).click();
+  await expect(queue.getByText("Held after the last run stopped.")).toBeVisible({ timeout: 15_000 });
+  expect(writes).toEqual([]);
+  expect(await readQueue()).toEqual(original.map((item) => ({ ...item, held: true })));
+
+  await queue.getByRole("button", { name: "Resume" }).click();
+  await expect(queue).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator(".msg-user").filter({ hasText: /read the note|later text/ })).toHaveText(
+    [/read the note/, /later text/], { timeout: 15_000 },
+  );
+});
+
 test("a steer the engine cannot take settles queued with the service's own queue row", async ({ page }) => {
   test.setTimeout(60_000);
   const engine = await service.api<{ id: string; tier: string }>("POST", "/api/engines/custom", {

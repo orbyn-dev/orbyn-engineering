@@ -41,6 +41,7 @@ const fake = vi.hoisted(() => {
             ? {
                 isWrapped: line.wrapped,
                 line: row,
+                getCell: (x: number) => ({ getWidth: () => 1, getChars: () => line.text.charAt(x) }),
                 translateToString: (_trim?: boolean, from = 0) => line.text.slice(from),
               }
             : undefined;

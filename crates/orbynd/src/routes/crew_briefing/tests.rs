@@ -141,6 +141,83 @@ async fn briefing_and_routines_http_trust_and_person_gates() {
     assert_eq!(served.call("DELETE", &delete_url, false, None).await.0, 403);
     // Person delete succeeds.
     assert_eq!(served.call("DELETE", &delete_url, true, None).await.0, 204);
+
+    // Paused mutating routine requires a person to approve; approving executes and clears the blocker.
+    let (_, mutating) = served
+        .call(
+            "POST",
+            &routines_url,
+            true,
+            Some(json!({
+                "name": "Prepare fix", "triggerKind": "ci_failure",
+                "actionKind": "prepare_correction", "requiresApproval": true
+            })),
+        )
+        .await;
+    let mutating_id = mutating["id"].as_str().unwrap().to_owned();
+    served
+        .core
+        .record_always_on_observation(
+            &project.id,
+            RecordObservationRequest {
+                kind: AlwaysOnObservationKind::CiFailure,
+                source_key: "ci:pr".into(),
+                revision: "rev-http-1".into(),
+                dedup_key: "ci:pr:unit".into(),
+                summary: "Unit failure".into(),
+                owned_paths: vec![],
+                evidence_uri: None,
+                status: None,
+            },
+            None,
+        )
+        .unwrap();
+    let approve_url = format!("{routines_url}/{mutating_id}/approve");
+    let body = json!({ "sourceRevision": "rev-http-1" });
+    assert_eq!(
+        served
+            .call("POST", &approve_url, false, Some(body.clone()))
+            .await
+            .0,
+        403
+    );
+    let (status, receipt) = served.call("POST", &approve_url, true, Some(body)).await;
+    assert_eq!(status, 200, "{receipt}");
+    assert_eq!(receipt["status"], "completed");
+    let (_, after_approve) = served.call("GET", &briefing_url, false, None).await;
+    assert!(
+        after_approve["unresolvedBlockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|b| b["source"] != "routine")
+    );
+
+    // Linking one routine to another is a Person route with static cycle rejection.
+    let (_, second) = served
+        .call(
+            "POST",
+            &routines_url,
+            true,
+            Some(json!({
+                "name": "Review fix", "triggerKind": "ci_failure",
+                "actionKind": "independent_review", "requiresApproval": false
+            })),
+        )
+        .await;
+    let second_id = second["id"].as_str().unwrap().to_owned();
+    let link_url = format!("{routines_url}/{mutating_id}/link");
+    let link_body = json!({ "nextRoutineId": second_id });
+    assert_eq!(
+        served
+            .call("POST", &link_url, false, Some(link_body.clone()))
+            .await
+            .0,
+        403
+    );
+    let (status, linked) = served.call("POST", &link_url, true, Some(link_body)).await;
+    assert_eq!(status, 200, "{linked}");
+    assert_eq!(linked["nextRoutineId"], json!(second_id));
 }
 
 #[tokio::test]

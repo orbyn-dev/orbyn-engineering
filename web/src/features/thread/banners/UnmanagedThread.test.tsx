@@ -16,7 +16,7 @@ import { TopBar } from "../ThreadView";
 import { Transcript } from "../Transcript";
 
 vi.mock("../header/GitControl", () => ({ GitActions: () => null, BranchShortcut: () => null }));
-vi.mock("../header/ThreadHeaderMenu", () => ({ ThreadHeaderMenu: () => null, SessionButton: () => null }));
+vi.mock("../header/ThreadHeaderMenu", () => ({ ThreadHeaderMenu: () => null }));
 vi.mock("../header/PullChip", () => ({ PullChip: () => null }));
 vi.mock("../../issues", () => ({ IssueChip: () => null }));
 vi.mock("../../repos", () => ({ ReposChip: () => null }));
@@ -201,10 +201,13 @@ describe("unmanaged-thread-open (Pass 508)", () => {
     expect(context).toHaveTextContent("Orbyn cannot ask before Kiro acts.");
 
     // Model pick carries the Unmanaged label; profile and permissions controls are absent.
-    const modelButton = screen.getByRole("button", { name: "Default model" });
+    await user.click(screen.getByRole("button", { name: "Composer actions" }));
+    const modelButton = screen.getByRole("menuitem", { name: /^Model/ });
+    expect(modelButton).toHaveTextContent("Default model");
     expect(within(modelButton).getByText("Unmanaged")).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Profile:/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Permissions:/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /^Permissions:/ })).toBeNull();
+    await user.keyboard("{Escape}");
 
     // Composer remains active and sends immediately without blocking.
     const box = screen.getByRole("textbox");

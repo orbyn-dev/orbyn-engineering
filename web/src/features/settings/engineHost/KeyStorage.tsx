@@ -111,7 +111,7 @@ function KeyDialog({ title, lead, label, busy, error, onCancel, onSave }: {
 }
 
 /** Everything one engine's key row can do: the dialogs, one write per click, and the ways the keychain refuses. */
-function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void) {
+function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void, onChanged?: () => void) {
   const name = plain(row.name);
   const [step, setStep] = useState<Step | null>(null);
   const [busy, setBusy] = useState<"saving" | "removing" | "declining" | null>(null);
@@ -134,6 +134,7 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void) {
       replace(next);
       setFailed(null);
       setStep(null);
+      onChanged?.();
     } catch (failure) {
       onFail(failure);
     } finally {
@@ -203,7 +204,7 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void) {
       {step === "replace" ? <KeyDialog title={`Replace ${name}’s API key`} lead="Paste the new key. Replaces the saved key once stored." label="New API key" busy={busy === "saving"} error={error} onCancel={close} onSave={save} /> : null}
       {step === "remove" ? (
         <ConfirmDialog title={`Remove ${name}’s API key from the keychain?`} tone="danger" cancelFocus onClose={close} confirmLabel="Remove key" onConfirm={remove}>
-          <p>Deletes the saved key. {name} falls back to its own sign-in; running threads keep going.</p>
+          <p>Deletes the saved key and stops running {name} threads, including named accounts.</p>
         </ConfirmDialog>
       ) : null}
     </>
@@ -267,8 +268,8 @@ export function KeyStorageGroup() {
   );
 }
 
-function DetailRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage): void }) {
-  const entry = useEntry(row, replace);
+function DetailRow({ row, replace, envVar, onChanged }: { row: KeyStorage; replace(next: KeyStorage): void; envVar?: string; onChanged?(): void }) {
+  const entry = useEntry(row, replace, onChanged);
   return (
     <>
       {entry.banner ? <Banner text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /> : null}
@@ -276,16 +277,39 @@ function DetailRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage
         <StateChip chip={chipOf(entry.choice)} />{entry.actions("detail")}
       </SettingRow>
       {entry.notice ? <p className="setting-line-desc" role="status">{entry.notice}</p> : null}
-      <p className="setting-line-desc eh-caption">Saved per engine in your system keychain when enabled.</p>
+      <p className="setting-line-desc eh-caption">
+        {envVar
+          ? <>Saved in your system keychain as <code>{envVar}</code> when enabled.</>
+          : "Saved per engine in your system keychain when enabled."}
+      </p>
       {entry.dialogs}
     </>
   );
 }
 
-/** The API key row on one engine's detail page. Nothing when the service does not offer this engine. */
-export function KeyStorageRow({ engineId }: { engineId: string }) {
+export interface KeyStorageState {
+  rows: KeyStorage[] | null;
+  replace(next: KeyStorage): void;
+}
+
+function ManagedKeyStorageRow({ engineId, envVar, onChanged }: { engineId: string; envVar?: string; onChanged?(): void }) {
   const { rows, replace } = useKeyStorage();
   const row = rows?.find((entry) => entry.engine_id === engineId);
   if (!rows || !row) return null;
-  return <DetailRow row={row} replace={replace} />;
+  return <DetailRow row={row} replace={replace} envVar={envVar} onChanged={onChanged} />;
+}
+
+/** The API key row on one engine's detail page. Nothing when the service does not offer this engine. */
+export function KeyStorageRow({ engineId, envVar, onChanged, storage }: {
+  engineId: string;
+  envVar?: string;
+  onChanged?(): void;
+  storage?: KeyStorageState;
+}) {
+  if (storage) {
+    const row = storage.rows?.find((entry) => entry.engine_id === engineId);
+    if (!storage.rows || !row) return null;
+    return <DetailRow row={row} replace={storage.replace} envVar={envVar} onChanged={onChanged} />;
+  }
+  return <ManagedKeyStorageRow engineId={engineId} envVar={envVar} onChanged={onChanged} />;
 }

@@ -183,8 +183,12 @@ mod crew_added_lanes;
 mod crew_checkpoint_requests;
 #[path = "planning/crew_counterexample_comparisons.rs"]
 mod crew_counterexample_comparisons;
+#[path = "planning/crew_counterexample_findings.rs"]
+mod crew_counterexample_findings;
 #[path = "planning/crew_counterexample_reality.rs"]
 mod crew_counterexample_reality;
+#[path = "planning/crew_counterexample_retention.rs"]
+mod crew_counterexample_retention;
 #[path = "planning/crew_counterexamples.rs"]
 mod crew_counterexamples;
 pub use crew_counterexample_comparisons::{ComparisonRuleWrite, counterexample_comparison_digest};

@@ -1,6 +1,6 @@
 import { act, render } from "@testing-library/react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-import { ProjectBadge } from "./badges";
+import { ProjectBadge, ProjectImageActivity } from "./badges";
 import { useWorkspace } from "../state/workspace";
 import { projects, workspaceStatus } from "../../../mock/fixtures";
 import type { Project } from "../../api/types";
@@ -89,4 +89,12 @@ it("observes the saved relative image hint and resubscribes when it changes", ()
   expect(images.subscribe.mock.calls.at(-1)?.[1]).toMatchObject({ favicon_path: "assets/first.png" });
   rendered.rerender(<ProjectBadge name={first.name} project={{ ...first, favicon_path: "second.svg" }} />);
   expect(images.subscribe.mock.calls.at(-1)?.[1]).toMatchObject({ favicon_path: "second.svg" });
+});
+
+it("does not subscribe or keep a timer while its project image surface is inactive", () => {
+  ready();
+  const rendered = render(<ProjectImageActivity.Provider value={false}><ProjectBadge name={normal.name} project={normal} /></ProjectImageActivity.Provider>);
+  expect(images.subscribe).not.toHaveBeenCalled();
+  rendered.rerender(<ProjectImageActivity.Provider value><ProjectBadge name={normal.name} project={normal} /></ProjectImageActivity.Provider>);
+  expect(images.subscribe).toHaveBeenCalledTimes(1);
 });

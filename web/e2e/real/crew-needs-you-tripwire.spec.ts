@@ -17,8 +17,8 @@ import { expectNoRawId, expectTitled } from "./needs-you-title";
 import { libraryReady, startService, type Service } from "./service";
 
 /**
- * KC3 (M23), the stops a trip wire makes, against the real service and a real browser. A worker runs only on macOS, so this
- * spec runs on a Mac and skips everywhere else.
+ * KC3 (M23), the stops a trip wire makes, against the real service and a real browser. Crew workers run on macOS and Linux,
+ * so this spec runs where confinement exists and skips on Windows and other platforms.
  *
  * THE WORKER IS THE FAKE CLAUDE, THE SERVICE DECIDES. `[crew-approvals:<command> ;; <command>]` in the brief's outcome makes
  * the fake worker send those commands to its approval tool in order (`crates/orbynd/src/bin/orbyn_fake_engine/crew_worker.rs`).
@@ -41,7 +41,7 @@ let projectId: string;
 const originalTmpdir = process.env.TMPDIR;
 
 test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "Crew workers run on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -259,7 +259,7 @@ for (const one of CASES) {
         .getByRole("listitem")
         .filter({ hasText: one.outcome });
       await expect(activityRow).toBeVisible({ timeout: PAGE_READY });
-      await expect(activityRow).toContainText("Failed");
+      await expect(activityRow.getByText("Stopped", { exact: true })).toBeVisible();
       await activityRow.getByRole("button", { name: "Details" }).click();
       await expect
         .poll(() => decodeURIComponent(new URL(page.url()).hash))
@@ -267,7 +267,7 @@ for (const one of CASES) {
       const drawer = page.getByRole("dialog", { name: one.outcome });
       await expect(drawer).toBeVisible({ timeout: PAGE_READY });
       await expect(
-        drawer.getByText("Failed", { exact: true }).first(),
+        drawer.locator("header").getByText("Stopped", { exact: true }),
       ).toBeVisible();
 
       expect((await review()).waiting_elsewhere).toEqual([
@@ -336,7 +336,7 @@ for (const one of CASES) {
         ),
       ).toBeNull();
       await expect(
-        page.getByText("Nothing needs you", { exact: true }),
+        page.getByText("No pending requests", { exact: true }),
       ).toBeVisible({ timeout: PAGE_READY });
       await expect(crewCount(page)).toHaveCount(0);
       expect((await needsYou()).items).toEqual([]);
@@ -349,7 +349,7 @@ for (const one of CASES) {
       const drawer = page.getByRole("dialog", { name: one.outcome });
       await expect(drawer).toBeVisible({ timeout: PAGE_READY });
       await expect(
-        drawer.getByText("Failed", { exact: true }).first(),
+        drawer.locator("header").getByText("Stopped", { exact: true }),
       ).toBeVisible();
 
       expect((await flowMap(crew)).idle).toBe(true);
@@ -363,7 +363,7 @@ for (const one of CASES) {
       await page.setViewportSize(WINDOW);
       await page.goto(`${service.page}#/crew/inbox`);
       await expect(
-        page.getByText("Nothing needs you", { exact: true }),
+        page.getByText("No pending requests", { exact: true }),
       ).toBeVisible({ timeout: 10_000 });
       await expect(crewCount(page)).toHaveCount(0);
     });

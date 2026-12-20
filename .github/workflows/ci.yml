@@ -99,6 +99,9 @@ jobs:
       # The parity counter's own tests: scripts/ is Rust scope, so this runs whenever the counter changes.
       - if: env.RUST == 'true'
         run: python3 scripts/test_count_parity.py
+      # Counterexamples security gate unit tests (scripts/ is Rust scope).
+      - if: env.RUST == 'true'
+        run: python3 -m unittest discover -s scripts/counterexamples -p 'test_*.py'
       - if: env.RUST == 'true' || env.WEB == 'true' || env.ENGINE_HOST == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -109,10 +112,10 @@ jobs:
       # The desktop build's macOS leg proves it against real ad hoc codesign, but that job is skipped on a
       # light pull request, so this guard runs here too, wherever scripts/ changes.
       - if: env.RUST == 'true'
-        run: node --test scripts/macos-signing-config.test.mjs
-      # The bundled DeepSeek runtime pin and its build/stage verifier: pure node, no network.
+        run: node --test scripts/macos-signing-config.test.mjs scripts/release/config.test.mjs
+      # Shared deterministic archive and license helpers used by release packing and evidence: pure node, no network.
       - if: env.RUST == 'true'
-        run: node --test scripts/deepseek/pin.test.mjs scripts/deepseek/smoke.test.mjs scripts/deepseek/sbom.test.mjs scripts/deepseek/release-workflow.test.mjs scripts/deepseek/archive.test.mjs scripts/deepseek/consumer/lock.test.mjs
+        run: node --test scripts/release/archive.test.mjs scripts/release/sbom.test.mjs
       - if: env.ENGINE_HOST == 'true' && env.WEB != 'true'
         run: node web/scripts/arch-check.mjs
       - if: env.WEB == 'true'
@@ -235,6 +238,19 @@ jobs:
           cargo test -p orbyn-contracts
           git add --intent-to-add web/src/generated
           git diff --exit-code --stat -- web/src/generated
+      # Release-profile optimization and debug-assertions-off coverage for the compiled Kernel:
+      # the normal nextest shards build the dev/test profile. `cargo test --release` still links
+      # the test harness with unwind, so this step does not exercise `panic = "abort"`; the
+      # desktop/release builds cover that profile. LTO/codegen overrides keep the step short.
+      - if: matrix.shard == 1
+        name: Release-profile Kernel tests
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: |
+          cargo test --release -p orbyn-core --lib plugins::kernel::tests
+          cargo test --release -p orbyn-core --lib crew::briefing
+          cargo test --release -p orbyn-core --lib app::kernel
 
   # Rust on Linux, lint half: clippy in its own job so it runs beside the tests, not inside
   # them. Same runner, scope and timeout as rust-linux-build, but its own cache key: a check build shares no artifacts with the test build, and one key would let whichever job finishes first on main save a cache the other cannot use. Not an aggregate name:

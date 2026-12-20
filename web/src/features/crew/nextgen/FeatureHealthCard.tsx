@@ -1,14 +1,18 @@
-import type { JSX } from "react";
+import type { FormEvent, JSX } from "react";
 import type { CrewFeatureHealth } from "../../../generated/CrewFeatureHealth";
 import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
 import type { FeatureHealthState } from "../../../generated/FeatureHealthState";
+import type { RegisterFeatureHealthRequest } from "../../../generated/RegisterFeatureHealthRequest";
 import "./nextgen.css";
 
 export interface FeatureHealthCardProps {
   state: CrewMaintenanceState;
   onToggleWatcher?: (feature: CrewFeatureHealth, enabled: boolean) => void;
+  /** One atomic request for the whole list, so a bulk pause cannot race per-row writes. */
+  onToggleAllWatchers?: (enabled: boolean) => void;
   onProposeRepair?: (feature: CrewFeatureHealth) => void;
   onViewDecision?: (feature: CrewFeatureHealth) => void;
+  onRegisterFeature?: (input: RegisterFeatureHealthRequest) => void;
   disabled?: boolean;
 }
 
@@ -19,13 +23,22 @@ const HEALTH_BADGES: Record<FeatureHealthState, { label: string; className: stri
   restored: { label: "Restored", className: "cng-tag" },
 };
 
+function splitList(value: FormDataEntryValue | null): string[] {
+  return String(value ?? "")
+    .split(/[\n,]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 /** Pass 614 (`crew-feature-health`): Continuous Feature Maintenance with explicit text badges
  *  and reversible watcher pause that preserves all bound decisions and evidence. */
 export function FeatureHealthCard({
   state,
   onToggleWatcher,
+  onToggleAllWatchers,
   onProposeRepair,
   onViewDecision,
+  onRegisterFeature,
   disabled = false,
 }: FeatureHealthCardProps): JSX.Element {
   const pausedFeatures = state.features.filter((feature) => !feature.watcherEnabled);
@@ -34,11 +47,30 @@ export function FeatureHealthCard({
   const totalChecks = state.features.reduce((sum, feature) => sum + feature.boundCheckIds.length, 0);
 
   const toggleAll = (pause: boolean) => {
+    if (onToggleAllWatchers) {
+      onToggleAllWatchers(!pause);
+      return;
+    }
     for (const feature of state.features) {
       if (feature.watcherEnabled === pause) {
         onToggleWatcher?.(feature, !pause);
       }
     }
+  };
+
+  const register = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!onRegisterFeature) return;
+    const form = new FormData(event.currentTarget);
+    onRegisterFeature({
+      featureKey: String(form.get("featureKey") ?? "").trim(),
+      title: String(form.get("title") ?? "").trim(),
+      boundDecisionIds: splitList(form.get("boundDecisionIds")),
+      boundCheckIds: splitList(form.get("boundCheckIds")),
+      boundPaths: splitList(form.get("boundPaths")),
+      boundDesignFrames: splitList(form.get("boundDesignFrames")),
+    });
+    event.currentTarget.reset();
   };
 
   return (
@@ -51,7 +83,7 @@ export function FeatureHealthCard({
               <input
                 type="checkbox"
                 checked={allPaused}
-                disabled={disabled || !onToggleWatcher}
+                disabled={disabled || (!onToggleWatcher && !onToggleAllWatchers)}
                 onChange={(event) => toggleAll(event.target.checked)}
               />
               Pause watcher
@@ -124,13 +156,50 @@ export function FeatureHealthCard({
             })}
           </ul>
         )}
+
+        {onRegisterFeature ? (
+          <details className="cng-disclosure">
+            <summary className="cng-disclosure-summary">Register feature</summary>
+            <form className="cng-form" aria-label="Register feature watcher" onSubmit={register}>
+              <label className="cng-field">
+                Feature key
+                <input className="cng-input" name="featureKey" required />
+              </label>
+              <label className="cng-field">
+                Title
+                <input className="cng-input" name="title" required />
+              </label>
+              <label className="cng-field">
+                Bound paths
+                <input className="cng-input" name="boundPaths" placeholder="src/theme.ts, export/csv.ts" />
+              </label>
+              <label className="cng-field">
+                Bound design frames
+                <input className="cng-input" name="boundDesignFrames" placeholder="crew-activity" />
+              </label>
+              <label className="cng-field">
+                Bound check IDs
+                <input className="cng-input" name="boundCheckIds" placeholder="check-id" />
+              </label>
+              <label className="cng-field">
+                Bound decision IDs
+                <input className="cng-input" name="boundDecisionIds" placeholder="decision-id" />
+              </label>
+              <div className="cng-actions">
+                <button type="submit" className="cng-btn cng-btn-primary" disabled={disabled}>
+                  Register watcher
+                </button>
+              </div>
+            </form>
+          </details>
+        ) : null}
       </div>
 
       {pausedFeatures.length > 0 ? (
         <div className="cng-card" role="status" aria-label="Watcher paused">
           <div className="cng-line">
             <strong>Watcher paused · Evidence preserved</strong>
-            {onToggleWatcher ? (
+            {onToggleWatcher || onToggleAllWatchers ? (
               <button
                 type="button"
                 className="cng-btn"

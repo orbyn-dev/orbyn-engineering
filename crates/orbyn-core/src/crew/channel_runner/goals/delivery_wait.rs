@@ -235,11 +235,11 @@ impl Core {
                 enum Check {
                     Stale,
                     AtCap,
-                    Skip,
+                    Skip { next: usize },
                     Wake,
                 }
                 let check = {
-                    let reg = self
+                    let mut reg = self
                         .crew
                         .channel_runs
                         .lock()
@@ -258,7 +258,17 @@ impl Core {
                         Check::AtCap
                     } else if ci_useful_work_locked(&reg, thread, task) || ci_goal_work(goal, task)
                     {
-                        Check::Skip
+                        let entry = reg
+                            .goal_ci_rechecks
+                            .get_mut(thread)
+                            .filter(|(entry_task, n)| entry_task == task && *n == count);
+                        match entry {
+                            Some(entry) if count < 3 => {
+                                entry.1 += 1;
+                                Check::Skip { next: entry.1 }
+                            }
+                            _ => Check::Stale,
+                        }
                     } else {
                         Check::Wake
                     }
@@ -276,28 +286,25 @@ impl Core {
                         return;
                     }
                     Check::Wake => WakeSuppressionReason::NoUsefulWork,
-                    Check::Skip => {
-                        if self.advance_ci_recheck_after_skip(thread, goal, task, prior, count) {
-                            let next_secs = RECHECK_DELAYS
-                                .get(count)
-                                .copied()
-                                .unwrap_or(RECHECK_DELAYS[2]);
-                            observation.set_suppression(
-                                WakeSuppressionDecision::Suppressed,
-                                WakeSuppressionReason::RedundantUnchanged,
-                            );
-                            // No reservation, no wake, baseline stays on the last actual wake.
-                            self.commit_wake_observation(observation, false);
-                            self.record_wake_suppressed_event(thread, count, next_secs);
-                            return;
-                        }
-                        // Fail open: no skip record; fall through to the existing wake path.
-                        WakeSuppressionReason::RecheckRescheduleFailed
+                    Check::Skip { next } => {
+                        let next_secs = RECHECK_DELAYS
+                            .get(next - 1)
+                            .copied()
+                            .unwrap_or(RECHECK_DELAYS[2]);
+                        self.spawn_ci_recheck_timer(thread, goal, next, next_secs);
+                        observation.set_suppression(
+                            WakeSuppressionDecision::Suppressed,
+                            WakeSuppressionReason::RedundantUnchanged,
+                        );
+                        // No reservation, no wake, baseline stays on the last actual wake.
+                        self.commit_wake_observation(observation, false);
+                        self.record_wake_suppressed_event(thread, count, next_secs);
+                        return;
                     }
                 }
             }
         };
-        // Wake path (gate refused, terminal count, useful work ended, or reschedule failed).
+        // Wake path (gate refused, terminal count, or useful work ended).
         // Reserve under the existing lock; at cap keep today's pause and record not_attempted.
         let reserved = {
             let mut reg = self
@@ -340,42 +347,6 @@ impl Core {
         {
             self.pause_current_goal(thread, ENQUEUE_PAUSE);
         }
-    }
-
-    /// Advances the existing CI cadence by exactly one recheck without consuming wake budget,
-    /// batch state or baseline. Returns false when the serialized entry no longer matches; the
-    /// caller then fails open to the existing wake path.
-    fn advance_ci_recheck_after_skip(
-        self: &Arc<Self>,
-        thread: &str,
-        goal: &CrewGoal,
-        task: &str,
-        prior: &str,
-        count: usize,
-    ) -> bool {
-        if pending(goal) != Some((task, prior)) {
-            return false;
-        }
-        let next = {
-            let mut reg = self
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let Some(entry) = reg.goal_ci_rechecks.get_mut(thread) else {
-                return false;
-            };
-            if entry.0 != task || entry.1 != count || count >= 3 {
-                return false;
-            }
-            entry.1 += 1;
-            entry.1
-        };
-        let Some(seconds) = RECHECK_DELAYS.get(next - 1).copied() else {
-            return false;
-        };
-        self.spawn_ci_recheck_timer(thread, goal, next, seconds);
-        true
     }
 }
 

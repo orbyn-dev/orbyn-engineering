@@ -204,7 +204,7 @@ function unknownReasonLabel(reason: string): string {
 
 export function delegatedWorkDetail(status: DelegatedWorkStatus): string {
   switch (status.state) {
-    case "open": return "Counts are derived once from this session record: running and waiting workers match Workers, open/awaiting/blocked/ready tasks match Shared tasks, and running jobs match Background jobs. The task buckets are disjoint; zero counts are omitted.";
+    case "open": return "";
     case "complete": return "No worker is running, no task is open, and every completed task is verified.";
     case "none": return "This thread has no delegated workers, shared tasks, background jobs or queued work.";
     case "unknown": return "The session record does not report delegated-work status; nothing is inferred."
@@ -298,6 +298,7 @@ export function G11ReplyFooter({
 export function DelegatedWorkSection({ view }: { view: unknown }) {
   const status = delegatedWorkOf(view);
   if (!status) return null;
+  const detail = delegatedWorkDetail(status);
   return (
     <section className="crew-sp-section crew-g11-section" aria-label="Delegated work" {...delegatedWorkAttrs(status, "session")}>
       <div className="crew-sp-section-head">
@@ -305,7 +306,7 @@ export function DelegatedWorkSection({ view }: { view: unknown }) {
       </div>
       <div className="crew-g11-body">
         <p className="crew-g11-text" data-g11-status-text="true">{delegatedWorkPanelText(status)}</p>
-        <small className="crew-g11-detail">{delegatedWorkDetail(status)}</small>
+        {detail ? <small className="crew-g11-detail">{detail}</small> : null}
         {status.note ? <small className="crew-g11-note">{status.note}</small> : null}
       </div>
     </section>

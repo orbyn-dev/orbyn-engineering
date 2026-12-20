@@ -20,7 +20,7 @@ it("s-search: finds a specific label regardless of word order and excludes deskt
   expect(searchSettings("browser profiles", false).map((item) => item.section)).toEqual(["browser"]);
   expect(searchSettings("Accessibility", true, new Set(["cli"]))).toEqual([]);
   expect(searchSettings("Accessibility", true, new Set(["accessibility"]))).toHaveLength(1);
-  expect(searchSettings("App updates", true, new Set())).toEqual([]);
+  expect(searchSettings("App updates", true, new Set()).map((item) => item.id)).toEqual(["about-app-update-mode"]);
   expect(searchSettings("Worktree location", true)).toEqual([]);
   expect(searchSettings("free disk space", false).map(item => item.id)).toEqual(["maintenance-crew-free-disk-space"]);
   expect(new Set(SETTINGS.map((item) => item.id)).size).toBe(SETTINGS.length);
@@ -105,6 +105,7 @@ it("indexes Semantic VCS (sem) under maintenance by semantic and sem keywords", 
 it("auto-expands the Advanced disclosure in General when navigating from search to Crew turn budget", async () => {
   const user = userEvent.setup();
   installMockFetch();
+  useConnection.setState({ crewPreview: true });
   window.location.hash = "#/settings/general";
   function Harness() {
     const route = useRoute();
@@ -193,6 +194,34 @@ it("hides Crew settings search results in SettingsPage while Crew Preview is off
   render(<Harness />);
   await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Max parallel bots");
   expect(screen.getByRole("status")).toHaveTextContent("No settings found");
+  await user.clear(screen.getByRole("searchbox", { name: "Search settings" }));
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Crew turn budget");
+  expect(screen.getByRole("status")).toHaveTextContent("No settings found");
+});
+
+it("indexes the missing settings keywords and drops the removed idle-compaction row", () => {
+  const expected: readonly [string, string][] = [
+    ["execution policy", "crew-execution-policy"],
+    ["wake ceiling", "crew-chief-wake-ceiling"],
+    ["default model", "projects-default-model"],
+    ["fallback model", "projects-fallback-model"],
+    ["effort", "projects-effort-and-options"],
+    ["snap shot", "general-snap-shot"],
+    ["poll pull requests", "general-poll-pull-requests"],
+    ["saved login", "general-prefer-saved-login"],
+    ["warm next turn", "chat-warm-next-turn"],
+    ["app updates", "about-app-update-mode"],
+    ["preview zoom", "browser-preview-zoom"],
+    ["preview appearance", "browser-preview-appearance"],
+    ["recover context", "threads-recover-context"],
+    ["device notifications", "crew-device-notifications"],
+    ["voice", "tools-streaming-voice"],
+    ["computer use", "tools-computer-use"],
+  ];
+  for (const [query, id] of expected) {
+    expect(searchSettings(query, false).map((item) => item.id), query).toContain(id);
+  }
+  expect(searchSettings("Compact idle threads", false)).toEqual([]);
 });
 
 it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an Advanced Crew setting", async () => {
@@ -217,6 +246,35 @@ it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an A
     expect(advButton).toHaveAttribute("aria-expanded", "true");
     expect(row).toHaveFocus();
   });
+});
+
+it.each([
+  ["Poll pull requests", "Poll pull requests in the background · General", "general-poll-pull-requests"],
+  ["Prefer saved logins", "Prefer saved logins · General", "general-prefer-saved-login"],
+  ["Device notifications", "Device notifications · Crew", "crew-device-notifications"],
+])("search result for %s lands on its row anchor", async (query, linkName, id) => {
+  const user = userEvent.setup();
+  installMockFetch();
+  useConnection.setState({ crewPreview: true });
+  window.location.hash = "#/settings/general";
+  function Harness() {
+    const route = useRoute();
+    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
+  }
+  render(<Harness />);
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), query);
+  await user.click(screen.getByRole("link", { name: linkName }));
+  const row = await waitFor(() => {
+    const element = document.getElementById(id);
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  await waitFor(() => {
+    expect(row).toHaveFocus();
+    expect(row).toHaveAttribute("data-anchored", "true");
+  });
+  const toggle = row.closest(".set-adv")?.querySelector("button[aria-expanded]");
+  if (toggle) expect(toggle).toHaveAttribute("aria-expanded", "true");
 });
 
 it("offers agent and bot aliases only while Crew is available", async () => {

@@ -67,3 +67,34 @@ export const send = async (page: Page, text: string) => {
   await box.fill(text);
   await box.press("Enter");
 };
+
+/** Right-clicks the selected panel tab to open its menu; the minimal strip has no menu button. */
+export async function openTabMenu(page: Page) {
+  const trigger = page.locator(".context .ctx-tab[data-selected] [role=tab]").first();
+  const menu = page.getByRole("menu", { name: "Tab menu" });
+  await expect(trigger).toBeVisible();
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await trigger.click({ button: "right" });
+    try {
+      await menu.waitFor({ state: "visible", timeout: 1500 });
+      return;
+    } catch {
+      // A late layout change can dismiss the menu as it opens; the next right-click reopens it.
+    }
+  }
+  await expect(menu).toBeVisible();
+}
+
+/** Runs a tab menu action (Maximise panel, Restore, Close all tabs) from the selected tab's right-click menu. */
+export async function tabMenuAction(page: Page, action: string | RegExp) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await openTabMenu(page);
+    try {
+      await page.getByRole("menuitem", { name: action }).click({ timeout: 3000 });
+      return;
+    } catch (error) {
+      if (attempt === 2) throw error;
+      await page.getByRole("menu", { name: "Tab menu" }).waitFor({ state: "hidden", timeout: 1000 }).catch(() => {});
+    }
+  }
+}

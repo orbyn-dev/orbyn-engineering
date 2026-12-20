@@ -181,8 +181,7 @@ describe("ConnectionsSection live status mapping", () => {
 
     const hostsTable = await screen.findByRole("table", { name: "Engine hosts" });
     const hostRow = (name: string) => within(hostsTable).getByText(name, { selector: ".conn-row-title" }).closest("[role=row]") as HTMLElement;
-    expect(within(hostRow("Claude Code · Personal")).getByText("Connected")).toBeVisible();
-    expect(within(hostRow("Claude Code · Work")).getByText("Disconnected")).toBeVisible();
+    expect(within(hostRow("Cursor")).getByText("Connected")).toBeVisible();
     expect(within(hostRow("Muse")).getByText("Disconnected")).toBeVisible();
     expect(within(hostRow("Codex")).getByText("Unavailable")).toBeVisible();
     expect(within(hostRow("ACP agents")).getByText("Unavailable")).toBeVisible();
@@ -205,7 +204,9 @@ describe("ConnectionsSection hides Compare toggle on live Settings", () => {
   it("does not expose the dev Compare toggle or MacBook Pro sample rows on live Settings, while preview renders conn-compare cleanly", async () => {
     const { container, unmount } = render(<SettingsPage section="connections" onClose={() => undefined} />);
 
-    expect(await screen.findByText("Read-only local connection status. Credentials stay hidden. Manage integrations in Tools and connectors.")).toBeVisible();
+    const lead = await screen.findByText(/Read-only local connection status. Credentials stay hidden./);
+    expect(lead).toHaveTextContent("Read-only local connection status. Credentials stay hidden. Manage MCP & Connectors in Plugins.");
+    expect(within(lead).getByRole("link", { name: "MCP & Connectors in Plugins" })).toHaveAttribute("href", "#/plugins/mcp");
     expect(screen.queryByRole("radio", { name: "Definitions" })).toBeNull();
     expect(screen.queryByRole("radio", { name: "Compare" })).toBeNull();
     expect(screen.queryByText("MacBook Pro is offline")).toBeNull();

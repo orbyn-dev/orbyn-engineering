@@ -1,0 +1,391 @@
+//! macOS: one hidden WKWebView window per job, captured with WebKit's own snapshot. The window
+//! opens on the job's own blank document, loads the page's address only once the navigation and
+//! network guards exist, and is never shown or focused. Tauri's `incognito` option makes wry build
+//! each webview with a fresh `WKWebsiteDataStore.nonPersistentDataStore`, so no cookie, cache or
+//! storage outlives the job that made it; the store is held by the webview and released with it.
+//!
+//! The page lays out at the viewport, and the snapshot width is asked for in points divided by the
+//! window's backing scale, so the PNG is exactly the viewport in pixels: 640 points on a 2x window,
+//! 1280 on a 1x one. The final exact-size check refuses anything else rather than resampling it.
+//!
+//! Every navigation is judged by the same rule as the address itself: plain HTTP on this machine.
+//! The guards are a `WKNavigationDelegate` installed before the page's address is requested, so no
+//! document and no child frame can load unchecked. A navigation that leaves the machine is cancelled
+//! and the job answers with the same plain refusal Windows uses; a redirect whose `Location` leaves
+//! the machine is refused in the response decision, and the web view's own URL is checked again when
+//! WebKit reports a server redirect. Downloads are refused: a navigation that asks to download is
+//! cancelled, a response the web view cannot show is refused, and a download WebKit starts anyway is
+//! cancelled. A new-window request is cancelled in the same navigation decision. WebKit's delegate
+//! contract answers a script dialog without a panel when no dialog method is implemented, so `alert`,
+//! `confirm` and `prompt` cannot wait for a person who is not looking at a window that is not on
+//! screen.
+//!
+//! Every request the page makes is guarded too, not only its navigations: a WebKit content rule list
+//! blocks every request and allows only plain HTTP(S) to the same loopback hosts, plus the page's own
+//! local `blob:` resources, so an image, script, stylesheet, font, fetch or XHR cannot reach another
+//! machine. The list is compiled for the job before the page's address is requested and is added to
+//! the web view only from the compilation's completion handler, which WebKit calls on the main
+//! thread. A compile error, or no list, answers with "The page's network guard could not be
+//! prepared." and loads nothing: there is no unguarded page. `about:blank` and `data:` URLs are not
+//! requests to a host and need no rule; WebKit does apply the block to `blob:` URLs, so one
+//! local-only exception keeps the page's blob images and media rendering. Navigations are still
+//! judged by the navigation delegate too, which refuses a loopback navigation that redirects off
+//! this machine.
+//!
+//! The status is read from the page's own navigation in `decidePolicyForNavigationResponse`, from the
+//! `NSHTTPURLResponse` it was answered with, and the image is taken only while the page still shows
+//! that same navigation. A `404` is an answer, not a failure. A second main-frame navigation after
+//! the page's load and before its image is refused with the same sentence Windows uses for `MOVED`,
+//! because an image of the second document would not describe the status of the first.
+//!
+//! The capture publishes its answer from the job's thread, before the window is torn down. The
+//! window's destruction and the release of the delegate are queued to the main thread, so the
+//! webview and its non-persistent store are given back on the thread that owns them. The caller
+//! answers at the job's hard limit whatever this path is doing; the native calls themselves have no
+//! timeout of their own. Window creation (`build`) can block its caller indefinitely, and the
+//! snapshot completion handler may never fire: neither call can be cancelled. This path waits for
+//! the load and for the snapshot only until the job's limit, then sends the timeout sentence, so a
+//! callback that never fires cannot hold the answer past the limit. It can hold the window and its
+//! store until the queued teardown runs on the main thread; if the main thread is itself stuck in a
+//! native call that never returns, the window and store go when the app does. Window creation that
+//! never returns goes the same way, because the job's thread never reaches the teardown. These are
+//! the only paths in this module with no bound of their own.
+//!
+//! Page reads (console errors, measures, a probe): a job that asks for them reads them from the same
+//! navigation as the status. When it asks for the console, the fixed `INSTALL` script is added as a
+//! document-start, main-frame-only `WKUserScript` on the job's own user content controller, in the
+//! same completion handler that adds the network guard and before the page's address is requested.
+//! After the page's load (and its image, when one was asked for) the job waits the clamped console
+//! window, bounded by the job's limit, then evaluates the fixed `READ_CONSOLE` and `MEASURE` scripts
+//! and the wrapped probe with `evaluateJavaScript`. Each result must be a string: a script error or
+//! any other value fails the job with its own plain sentence, and nothing the page did not give is
+//! ever answered. The page is judged again before each script and when each one completes, and once
+//! more after the last, so a second navigation, or a way off this machine, fails the job as it does
+//! for the image. A probe over its size limit fails the job before any window opens. No page text
+//! crosses back beyond these fixed script results. Every answer from this path declares that the
+//! console, the measures and the probe are served; an image is taken only when one was asked for.
+//!
+//! Run once by hand on a Retina Mac (30 Nov 2026), before the page reads were added: the shell, with
+//! a stand-in service that sent three page checks, loaded a loopback page that answered 200 and one
+//! that answered 404, and each answer carried a 1280x800 PNG of the page; an `https` address off this
+//! machine was refused. A loopback redirect, a redirect off this machine and an attachment response
+//! were run the same way. A page script that opens a dialog, a second navigation and a real Crew run
+//! were not run. The console recorder, the measures and the probe have not been run by hand at all:
+//! they compile and their pure rules are tested, but the document-start script's scope in the
+//! incognito web view and `evaluateJavaScript` on the hidden window are unverified. The rules that
+//! are not native calls are covered by the tests below and by `mod.rs`.
+
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Instant;
+
+use objc2_foundation::NSInteger;
+
+use super::policy::{
+    LEFT, MOVED, NO_STATUS, START, http_status, loopback_text, redirect_allowed, stopped,
+};
+
+mod capture;
+mod delegate;
+mod read;
+mod snapshot;
+mod state;
+
+pub(super) use self::capture::capture;
+
+/// The longest probe result accepted back from the page, in bytes: the limit the probe text has.
+const MAX_PROBE_RESULT: usize = super::page_js::MAX_PROBE_TEXT_BYTES;
+
+/// What a job says when the page's console could not be read.
+const NO_CONSOLE: &str = "The page's console could not be read.";
+
+/// What a job says when the page could not be measured.
+const NO_MEASURES: &str = "The page could not be measured.";
+
+/// What a job says when the page probe could not run.
+const NO_PROBE: &str = "The page probe could not run.";
+
+/// What a job says when WebKit could not compile and add the network guard. Nothing is loaded then.
+const NO_GUARD: &str = "The page's network guard could not be prepared.";
+
+/// Every request the page makes is blocked unless it is plain HTTP(S) to this machine. The hosts are
+/// the ones `is_loopback` accepts: the whole `127.0.0.0/8` block, `localhost` by name, and `::1`, with
+/// an optional numeric port and then the path, query, fragment or end. The strict boundary keeps a
+/// lookalike such as `127.0.0.1.evil.com`, `localhostx` or user info (`127.0.0.1:80@evil.com`) out.
+/// `about:blank` and `data:` URLs are not requests to a host and need no rule, but WebKit does
+/// apply the block to `blob:` URLs; without an exception the page's blob images and media would not
+/// render. A blob URL is local content, so one allow rule keeps it without opening a host.
+///
+/// WebKit's URL-filter parser has no disjunction (`|`): a filter containing one makes the whole list
+/// fail to compile. The three loopback host families are therefore three separate
+/// `ignore-previous-rules` rules after the one block rule. Keep the host boundary and the trailing
+/// `$`: dropping either would let a lookalike through, or stop matching a URL with no path.
+const BLOCK_OFF_MACHINE: &str = r#"[
+  {
+    "trigger": { "url-filter": ".*" },
+    "action": { "type": "block" }
+  },
+  {
+    "trigger": { "url-filter": "^https?://127\\.[0-9]+\\.[0-9]+\\.[0-9]+(:[0-9]+)?([/?#].*)?$" },
+    "action": { "type": "ignore-previous-rules" }
+  },
+  {
+    "trigger": { "url-filter": "^https?://localhost(:[0-9]+)?([/?#].*)?$" },
+    "action": { "type": "ignore-previous-rules" }
+  },
+  {
+    "trigger": { "url-filter": "^https?://\\[::1\\](:[0-9]+)?([/?#].*)?$" },
+    "action": { "type": "ignore-previous-rules" }
+  },
+  {
+    "trigger": { "url-filter": "^blob:" },
+    "action": { "type": "ignore-previous-rules" }
+  }
+]"#;
+
+/// What a job says when a main-frame response is a download rather than a document.
+const DOWNLOAD: &str = "The page could not be loaded: it was a download, not a page.";
+
+/// The plain sentence a navigation failure becomes, whatever the browser's own error object says.
+fn failure(code: NSInteger) -> String {
+    let what = match code {
+        // NSURLErrorDomain: the only detail a person needs, without the native error in it.
+        -1001 => "it took too long",
+        -1003 => "that name does not resolve",
+        -1004 => "nothing answered at that address",
+        -1005 => "the connection was closed",
+        -1009 => "the network is not available",
+        _ => "the browser stopped the navigation",
+    };
+    format!("The page could not be loaded: {what}.")
+}
+
+/// What one navigation action means for the job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionDecision {
+    /// Nothing in the navigation is refused; WebKit may load it.
+    Allow,
+    /// A download or a new window: refused, but it is not a page failure.
+    Cancel,
+    /// The navigation leaves this machine: cancelled and reported as a refusal.
+    Left,
+    /// A second main-frame navigation: cancelled and reported as a change of document.
+    Moved,
+}
+
+/// What the page's latest main-frame navigation has shown so far. Written by the delegate on the
+/// main thread, read by the capture's thread at the points where it decides whether to start work.
+#[derive(Debug, Default)]
+struct Progress {
+    /// The page's address has been requested; the window's own blank document no longer counts.
+    requested: bool,
+    /// The page's first main-frame navigation has been allowed.
+    started: bool,
+    /// Counts the page's main-frame navigations, so an image can be shown to be of the one loaded.
+    generation: u64,
+    /// The status of the latest main-frame HTTP response, once the final one arrived.
+    status: Option<u16>,
+    /// The generation whose navigation finished loading.
+    loaded: Option<u64>,
+    /// A second main-frame navigation started before the image was taken.
+    moved: bool,
+    /// A navigation, or a frame's, tried to leave this machine.
+    left: bool,
+    /// An event has already gone to the job; later ones would describe another answer.
+    answered: bool,
+}
+
+impl Progress {
+    /// The failure the job has already earned, if any: leaving this machine outranks anything the
+    /// following load or image could say, and a move on means there is no one document to report.
+    fn failure(&self, generation: u64) -> Option<String> {
+        if self.left {
+            Some(LEFT.to_owned())
+        } else if self.moved || self.loaded != Some(generation) {
+            Some(MOVED.to_owned())
+        } else {
+            None
+        }
+    }
+}
+
+/// The decision one navigation action takes, applied to the job's own state.
+///
+/// Before the page is requested, only the window's own blank document may load; anything else would
+/// be a document nobody guarded. After that, a URL that is not plain HTTP on this machine is refused
+/// as leaving it. Downloads and new windows are cancelled without failing the page. The first
+/// main-frame navigation is the page's load, and a server redirect of it (before any main-frame
+/// response was accepted) is the same load; a further one after a response moves the page off the
+/// document whose status will be reported, so the job answers with neither.
+fn decide_action(
+    url: Option<&str>,
+    main_frame: bool,
+    new_window: bool,
+    download: bool,
+    progress: &mut Progress,
+) -> ActionDecision {
+    if !progress.requested {
+        return if url.is_none() || url == Some(START) {
+            ActionDecision::Allow
+        } else {
+            progress.left = true;
+            ActionDecision::Left
+        };
+    }
+    // The window's own blank document may still be finishing as the page is requested; it names no
+    // host and carries nothing, and it is allowed until the page's own first navigation starts.
+    if (url.is_none() || url == Some(START)) && !progress.started {
+        return ActionDecision::Allow;
+    }
+    let loopback = url.is_some_and(loopback_text);
+    if !loopback {
+        progress.left = true;
+        return ActionDecision::Left;
+    }
+    if download || new_window {
+        return ActionDecision::Cancel;
+    }
+    if main_frame {
+        if progress.started {
+            // No main-frame response has been accepted yet: this is the first navigation's own
+            // server redirect (the loopback check above already ran), still the same document.
+            if progress.status.is_none() && progress.loaded.is_none() {
+                progress.status = None;
+                return ActionDecision::Allow;
+            }
+            progress.moved = true;
+            progress.generation = progress.generation.saturating_add(1);
+            return ActionDecision::Moved;
+        }
+        progress.started = true;
+        progress.generation = progress.generation.saturating_add(1);
+        progress.status = None;
+    }
+    ActionDecision::Allow
+}
+
+/// What one navigation response means for the job.
+#[derive(Debug, PartialEq, Eq)]
+enum ResponseDecision {
+    /// WebKit may show it; a main-frame status in the progress was recorded.
+    Allow,
+    /// Refused, but not as a failure (a frame that is not the page, or a download).
+    Cancel,
+    /// The response's address, or its redirect, leaves this machine.
+    Left,
+    /// A refusal with the one plain sentence the job answers with.
+    Failed(String),
+}
+
+/// The decision one navigation response takes, applied to the job's own state.
+///
+/// The response URL is judged like every navigation, for frames included. A redirect is checked by
+/// the `Location` it carries, against the address that answered it; a loopback redirect is allowed
+/// and its 3xx is not reported as the page's status, because the final response follows. A main-frame response with an HTTP status is the page's answer, and a 404 is
+/// as good an answer as a 200. A response marked as an attachment is a download. A response that is not HTTP, or carries no usable status, is not a
+/// page status at all.
+fn decide_response(
+    main_frame: bool,
+    can_show: bool,
+    url: Option<&str>,
+    status: Option<i64>,
+    location: Option<&str>,
+    attachment: bool,
+    progress: &mut Progress,
+) -> ResponseDecision {
+    if let Some(url) = url
+        && !loopback_text(url)
+    {
+        progress.left = true;
+        return ResponseDecision::Left;
+    }
+    // The job already has its answer when the page moved on or left: nothing this response says
+    // can be reported, and following it would load a document nobody reads.
+    if progress.moved || progress.left {
+        return ResponseDecision::Cancel;
+    }
+    // A redirect is judged before anything else is decided about the response, because following
+    // it is the navigation that would leave this machine. Its 3xx is not the page's status either:
+    // the final response follows.
+    if let Some(code) = status
+        && (300..400).contains(&code)
+        && let Some(location) = location
+    {
+        if redirect_allowed(url, location) {
+            return ResponseDecision::Allow;
+        }
+        progress.left = true;
+        return ResponseDecision::Left;
+    }
+    // An attachment is a download whatever its type: refused before any status is recorded.
+    if !can_show || attachment {
+        return if main_frame {
+            ResponseDecision::Failed(DOWNLOAD.to_owned())
+        } else {
+            ResponseDecision::Cancel
+        };
+    }
+    if !main_frame {
+        return ResponseDecision::Allow;
+    }
+    if !progress.requested || !progress.started || progress.moved || progress.left {
+        return ResponseDecision::Cancel;
+    }
+    let Some(code) = status else {
+        return ResponseDecision::Failed(NO_STATUS.to_owned());
+    };
+    match http_status(code) {
+        Ok(status) => {
+            progress.status = Some(status);
+            ResponseDecision::Allow
+        }
+        Err(why) => ResponseDecision::Failed(why),
+    }
+}
+
+/// The work one job's delegate and thread share. Every field is safe to move to the main thread's
+/// queued callbacks: the sender and the state are `Send`, and the limit is a plain instant.
+#[derive(Clone)]
+struct Job {
+    deadline: Instant,
+    ended: Arc<AtomicBool>,
+    events: mpsc::Sender<Event>,
+    progress: Arc<Mutex<Progress>>,
+    /// The job reads the console: the recording script is installed before the page is requested.
+    console: bool,
+}
+
+impl Job {
+    fn stopped(&self) -> bool {
+        stopped(self.deadline, &self.ended)
+    }
+}
+
+/// The page's window reports while the job runs.
+enum Event {
+    /// The page's own document finished loading with this status for this generation.
+    Loaded { status: u16, generation: u64 },
+    /// The page, or one of its child frames, tried to leave this machine.
+    Left,
+    /// The page started another main-frame navigation before its image.
+    Moved,
+    /// The browser could not load the page: a navigation failure rather than a status.
+    Failed(String),
+}
+
+/// The snapshot width in points: the viewport's pixel width divided by the window's backing scale,
+/// so the PNG comes back at the viewport in pixels (640 points on a 2x window, 1280 on a 1x one).
+/// A scale that is missing or unusable is read as 1, and the final size check still decides whether
+/// the image is the viewport the check named.
+fn snapshot_width(viewport_width: u32, scale: f64) -> f64 {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    f64::from(viewport_width) / scale
+}
+
+#[cfg(test)]
+#[path = "../macos_tests.rs"]
+mod tests;

@@ -10,9 +10,10 @@
 use std::collections::BTreeMap;
 
 use orbyn_contracts::{
-    CrewBotConfig, CrewGoalAttempt, SessionCheckpoint, SessionWorker, ThreadEvent,
-    ThreadSessionView,
+    AgUiEvent, CrewBotConfig, CrewGoalAttempt, SessionCheckpoint, SessionWakeSuppressed,
+    SessionWorker, ThreadEvent, ThreadSessionView,
 };
+use serde_json::Value;
 
 use crate::app::Core;
 use crate::crew::channel_runner::checkpoint::session_checkpoint;
@@ -38,7 +39,6 @@ mod questions;
 mod redistribute;
 mod skills;
 mod stats;
-pub(crate) mod supervision_kernel;
 mod tasks;
 mod workers;
 mod writes;
@@ -54,8 +54,8 @@ pub(crate) use monitor::{
     PlanHealth, ProgressScan, QuietPolicy, classify_worker_plan, notice_of_progress, scan_progress,
     scan_progress_for,
 };
-use monitoring::monitoring_records;
 pub(crate) use monitoring::{MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE};
+use monitoring::{clean_record_text, monitoring_records};
 use notices::{NoticeInputs, collect_notices};
 use questions::question_outline;
 #[allow(unused_imports)]
@@ -73,6 +73,55 @@ const EVENT_TAIL: u32 = 5_000;
 pub(super) const JOB_ROWS_MAX: usize = 200;
 /// A job title is a command or tool name, shortened and redacted.
 const JOB_TITLE_CHARS: usize = 200;
+
+/// Bounded records of service-written skipped CI-recheck wakes on this thread, oldest first.
+fn wake_suppressed_records(events: &[ThreadEvent]) -> Vec<SessionWakeSuppressed> {
+    const MAX_RECORDS: usize = 20;
+    let mut rows = Vec::new();
+    for row in events {
+        let AgUiEvent::Custom { name, value } = &row.event else {
+            continue;
+        };
+        if name != "crew.wake_suppressed" || value.get("schema").and_then(Value::as_u64) != Some(1)
+        {
+            continue;
+        }
+        let Some(at) = clean_record_text(value.get("at").and_then(Value::as_str), 40) else {
+            continue;
+        };
+        let recheck = value
+            .get("recheck")
+            .and_then(Value::as_u64)
+            .filter(|n| matches!(*n, 1 | 2));
+        let next = value
+            .get("next_check_secs")
+            .and_then(Value::as_u64)
+            .filter(|s| matches!(*s, 60 | 120));
+        if value.get("edge").and_then(Value::as_str) != Some("ci_recheck")
+            || value.get("reason").and_then(Value::as_str) != Some("redundant_unchanged")
+            || value.get("useful_work").and_then(Value::as_bool) != Some(true)
+            || value.get("authority_recheck").and_then(Value::as_bool) != Some(true)
+        {
+            continue;
+        }
+        let (Some(recheck), Some(next_check_secs)) = (recheck, next) else {
+            continue;
+        };
+        rows.push(SessionWakeSuppressed {
+            at,
+            edge: "ci_recheck".to_owned(),
+            reason: "redundant_unchanged".to_owned(),
+            recheck: recheck as u32,
+            next_check_secs,
+            useful_work: true,
+            authority_recheck: true,
+        });
+        if rows.len() > MAX_RECORDS {
+            rows.remove(0);
+        }
+    }
+    rows
+}
 
 impl Core {
     /// One thread-scoped session view for `thread_id`. A read: no run and no engine probe; the only
@@ -228,16 +277,18 @@ impl Core {
                     if existing.checkpoint.is_none() {
                         existing.checkpoint = checkpoints.get(&attempt.task_id).cloned();
                     }
-                    // A goal attempt may carry the human-stop evidence while the channel label
-                    // is only the generic Stopped; upgrade only from a real recorded fact.
-                    let attempt_stop = worker_stop_code(
-                        &existing.status_label,
-                        Some(attempt),
-                        worker_stall_cause(self, Some(&attempt.task_id)),
-                        false,
-                    );
-                    if attempt_stop.is_some() {
-                        existing.stop_code = attempt_stop;
+                    if existing.task_id.as_deref() == Some(attempt.task_id.as_str()) {
+                        // A goal attempt may carry the human-stop evidence while the channel label
+                        // is only the generic Stopped; upgrade only from a real recorded fact.
+                        let attempt_stop = worker_stop_code(
+                            &existing.status_label,
+                            Some(attempt),
+                            worker_stall_cause(self, Some(&attempt.task_id)),
+                            false,
+                        );
+                        if attempt_stop.is_some() {
+                            existing.stop_code = attempt_stop;
+                        }
                     }
                     continue;
                 }
@@ -372,6 +423,7 @@ impl Core {
             .get(thread_id)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
+        let wake_suppressed = wake_suppressed_records(selected_events);
 
         Ok(ThreadSessionView {
             thread_id: thread_id.to_owned(),
@@ -388,6 +440,7 @@ impl Core {
             background_jobs: jobs.rows,
             notices,
             monitoring: (!monitoring.is_empty()).then_some(monitoring),
+            wake_suppressed: (!wake_suppressed.is_empty()).then_some(wake_suppressed),
             skill_inventory: skills::latest_skill_inventory(selected_events),
             stats,
             policy: profile.as_ref().map(project_policy),

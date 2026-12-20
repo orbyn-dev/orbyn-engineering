@@ -68,7 +68,7 @@ it("does not steal focus when a user interaction leaves main focused during the 
   expect(main).toHaveFocus();
 });
 
-it("serializes a large edit once, preserves undo and selection, and accepts external text", async () => {
+it("updates a large edit without serializing the whole document, preserves undo and selection, and accepts external text", async () => {
   const text = "a".repeat(1024 * 1024) + "\r\nb";
   read.mockResolvedValueOnce({ path: request.path, content: text, revision: "base", read_only: false });
   await session.open(request.path, true);
@@ -77,7 +77,7 @@ it("serializes a large edit once, preserves undo and selection, and accepts exte
   const serialize = vi.spyOn(EditorState.prototype, "sliceDoc");
   try {
     act(() => view.dispatch({ changes: { from: 0, insert: "z" }, selection: { anchor: 1 } }));
-    expect(serialize.mock.calls.filter(args => !args.length)).toHaveLength(1);
+    expect(serialize.mock.calls.filter(args => !args.length)).toHaveLength(0);
     expect(session.find(request.path)?.text).toBe("z" + text);
     expect(view.state.selection.main.head).toBe(1);
     act(() => { undo(view); });

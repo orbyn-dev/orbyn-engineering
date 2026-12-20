@@ -248,7 +248,7 @@ export function ProvidersSection() {
         <ErrorState title="Couldn't load providers" failure={engines.error} onRetry={() => void refreshEngines()} />
       ) : !engines.data ? (
         <Loading label="Loading providers" />
-      ) : engines.data.length === 0 ? (
+      ) : engines.data.length === 0 && !store.instances.some((entry) => entry.driver === "_local_acp") ? (
         <div className="empty">
           <h4 className="empty-title">No providers yet</h4>
           <p>Add an agent installation to start threads.</p>

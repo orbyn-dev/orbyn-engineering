@@ -12,19 +12,6 @@ use super::summarize::period_start;
 use crate::error::Result;
 use crate::store::{Store, StoredUsageRequest};
 
-fn sum_known(
-    rows: &[StoredUsageRequest],
-    pick: impl Fn(&StoredUsageRequest) -> Option<u64>,
-) -> Option<u64> {
-    let mut total: Option<u64> = None;
-    for row in rows {
-        if let Some(value) = pick(row) {
-            total = Some(total.unwrap_or(0).saturating_add(value));
-        }
-    }
-    total
-}
-
 fn parse_seconds(at: &str) -> Option<f64> {
     time::OffsetDateTime::parse(at, &time::format_description::well_known::Rfc3339)
         .ok()
@@ -39,6 +26,87 @@ fn joined(values: BTreeSet<String>) -> Option<String> {
     (!list.is_empty()).then(|| list.join(", "))
 }
 
+fn add_known(total: &mut Option<u64>, value: Option<u64>) {
+    if let Some(value) = value {
+        *total = Some(total.unwrap_or(0).saturating_add(value));
+    }
+}
+
+#[derive(Default)]
+struct SessionAccum {
+    steps: u32,
+    harnesses: BTreeSet<String>,
+    accounts: BTreeSet<String>,
+    sessions_seen: BTreeSet<String>,
+    turns: BTreeSet<String>,
+    bot: Option<String>,
+    unknown_requests: u32,
+    last_at: String,
+    overlaps: bool,
+    cumulative: Option<u64>,
+    input: Option<u64>,
+    cache_read: Option<u64>,
+    cache_write: Option<u64>,
+    output: Option<u64>,
+    read: u64,
+    denom: u64,
+    read_known: bool,
+    timed_output: u64,
+    timed_seconds: f64,
+}
+
+impl SessionAccum {
+    fn add(&mut self, row: &StoredUsageRequest, timed: Option<(u64, f64)>) {
+        self.steps = self.steps.saturating_add(1);
+        self.harnesses.insert(row.harness.clone());
+        self.accounts.insert(row.account.clone());
+        if let Some(session) = &row.session {
+            self.sessions_seen.insert(session.clone());
+        }
+        if row.input_tokens.is_none() {
+            self.unknown_requests = self.unknown_requests.saturating_add(1);
+        }
+        if row.at > self.last_at {
+            self.last_at.clone_from(&row.at);
+        }
+        if matches!(
+            row.overlap.as_str(),
+            "unreconciled" | "included_in_parent" | "includes_children"
+        ) {
+            self.overlaps = true;
+        }
+        if let Some(run) = row.run.as_deref() {
+            self.turns.insert(run.to_owned());
+            if let Some((output, seconds)) = timed {
+                self.timed_output = self.timed_output.saturating_add(output);
+                self.timed_seconds += seconds;
+            }
+        }
+        if self.bot.is_none() {
+            self.bot.clone_from(&row.bot);
+        }
+        add_known(&mut self.cumulative, row.total_tokens);
+        add_known(&mut self.input, row.input_tokens);
+        add_known(&mut self.cache_read, row.cache_read_tokens);
+        add_known(&mut self.cache_write, row.cache_write_tokens);
+        add_known(&mut self.output, row.output_tokens);
+        if let Some(cache_read) = row.cache_read_tokens {
+            let effective = row.prompt_tokens.or_else(|| {
+                row.input_tokens.map(|input| {
+                    input
+                        .saturating_add(cache_read)
+                        .saturating_add(row.cache_write_tokens.unwrap_or(0))
+                })
+            });
+            if let Some(effective) = effective {
+                self.read_known = true;
+                self.read = self.read.saturating_add(cache_read);
+                self.denom = self.denom.saturating_add(effective);
+            }
+        }
+    }
+}
+
 impl UsageCenter {
     /// Per-session readings for the period, or one thread when `thread` is set. A selected
     /// thread with no runs reads a measured zero; a thread with runs but no request-level
@@ -50,59 +118,18 @@ impl UsageCenter {
         thread: Option<&str>,
     ) -> Result<UsageSessionPage> {
         let since = days.map(period_start);
-        let effective = store.effective_usage_requests(since.as_deref())?;
-        let raw = store.usage_requests_since(since.as_deref())?;
         let runs: BTreeMap<String, (i64, String)> = store
             .thread_run_counts_since(since.as_deref())?
             .into_iter()
             .map(|(id, count, last)| (id, (count, last)))
             .collect();
 
-        let mut run_thread: BTreeMap<String, String> = BTreeMap::new();
-        let mut groups: BTreeMap<String, Vec<StoredUsageRequest>> = BTreeMap::new();
-        let mut unattributed = 0usize;
-        for row in effective
-            .into_iter()
-            .filter(|row| row.operation == "billable")
-        {
-            let Some(run) = row.run.clone() else {
-                unattributed += 1;
-                continue;
-            };
-            let thread_id = if let Some(id) = run_thread.get(&run) {
-                id.clone()
-            } else {
-                let Ok(record) = store.run(&run) else {
-                    unattributed += 1;
-                    continue;
-                };
-                run_thread.insert(run, record.thread_id.clone());
-                record.thread_id
-            };
-            if let Some(only) = thread
-                && thread_id != only
-            {
-                continue;
-            }
-            groups.entry(thread_id).or_default().push(row);
-        }
-        if let Some(only) = thread {
-            if !groups.contains_key(only) && store.thread(only).is_ok() {
-                groups.entry(only.to_owned()).or_default();
-            }
-        } else {
-            // Threads with runs but no request rows belong in the list too: they read Unknown,
-            // never a measured zero.
-            for id in runs.keys() {
-                groups.entry(id.clone()).or_default();
-            }
-        }
-
         // Decode speed from runs whose cumulative snapshots bound a decode window: the output
         // delta between the first and last snapshot over the time between them. Single-frame
         // calls carry no timing evidence and stay Unknown.
         let mut snapshots: BTreeMap<String, Vec<(i64, f64, u64)>> = BTreeMap::new();
-        for row in &raw {
+        for row in store.usage_requests_iter(since.as_deref()) {
+            let row = row?;
             if row.operation != "billable" || row.semantics != "cumulative" {
                 continue;
             }
@@ -132,12 +159,58 @@ impl UsageCenter {
             }
         }
 
+        let mut run_thread: BTreeMap<String, String> = BTreeMap::new();
+        let mut groups: BTreeMap<String, SessionAccum> = BTreeMap::new();
+        let mut unattributed = 0usize;
+        for row in store.effective_usage_requests_iter(since.as_deref()) {
+            let row = row?;
+            if row.operation != "billable" {
+                continue;
+            }
+            let Some(run) = row.run.clone() else {
+                unattributed += 1;
+                continue;
+            };
+            let thread_id = if let Some(id) = run_thread.get(&run) {
+                id.clone()
+            } else {
+                let Ok(record) = store.run(&run) else {
+                    unattributed += 1;
+                    continue;
+                };
+                run_thread.insert(run, record.thread_id.clone());
+                record.thread_id
+            };
+            if let Some(only) = thread
+                && thread_id != only
+            {
+                continue;
+            }
+            let timed = row
+                .run
+                .as_deref()
+                .and_then(|run| timed_runs.get(run))
+                .copied();
+            groups.entry(thread_id).or_default().add(&row, timed);
+        }
+        if let Some(only) = thread {
+            if !groups.contains_key(only) && store.thread(only).is_ok() {
+                groups.entry(only.to_owned()).or_default();
+            }
+        } else {
+            // Threads with runs but no request rows belong in the list too: they read Unknown,
+            // never a measured zero.
+            for id in runs.keys() {
+                groups.entry(id.clone()).or_default();
+            }
+        }
+
         let mut sessions: Vec<UsageSessionRow> = Vec::new();
         let mut coverage: BTreeSet<String> = BTreeSet::new();
         let mut overlaps = false;
         let mut unknown_split_total = 0u32;
         let mut unknown_sessions = 0usize;
-        for (thread_id, rows) in groups {
+        for (thread_id, accum) in groups {
             let Ok(info) = store.thread(&thread_id) else {
                 continue;
             };
@@ -147,14 +220,14 @@ impl UsageCenter {
             let context_percent = context_used.zip(context_window).and_then(|(used, window)| {
                 (window > 0).then(|| (used as f64 / window as f64) * 100.0)
             });
-            let bot = rows.iter().find_map(|row| row.bot.clone()).or_else(|| {
+            let bot = accum.bot.clone().or_else(|| {
                 store
                     .crew_task_for_worker(&thread_id)
                     .ok()
                     .flatten()
                     .map(|(_, run)| run.member)
             });
-            if rows.is_empty() {
+            if accum.steps == 0 {
                 let started = runs.get(&thread_id).filter(|(count, _)| *count > 0);
                 let (measured_zero, unknown, last_at) = if let Some((_, last)) = started {
                     unknown_sessions += 1;
@@ -192,66 +265,34 @@ impl UsageCenter {
                 continue;
             }
 
-            let mut turns: BTreeSet<&str> = BTreeSet::new();
-            let mut harnesses: BTreeSet<String> = BTreeSet::new();
-            let mut accounts: BTreeSet<String> = BTreeSet::new();
-            let mut sessions_seen: BTreeSet<String> = BTreeSet::new();
-            let mut unknown_requests = 0u32;
-            let mut last_at = String::new();
-            let mut timed_output = 0u64;
-            let mut timed_seconds = 0.0f64;
-            for row in &rows {
-                if let Some(run) = row.run.as_deref() {
-                    turns.insert(run);
-                    if let Some((output, seconds)) = timed_runs.get(run) {
-                        timed_output = timed_output.saturating_add(*output);
-                        timed_seconds += *seconds;
-                    }
-                }
-                harnesses.insert(row.harness.clone());
-                accounts.insert(row.account.clone());
-                if let Some(session) = &row.session {
-                    sessions_seen.insert(session.clone());
-                }
-                if row.input_tokens.is_none() {
-                    unknown_requests += 1;
-                }
-                if row.at > last_at {
-                    last_at.clone_from(&row.at);
-                }
-                if matches!(
-                    row.overlap.as_str(),
-                    "unreconciled" | "included_in_parent" | "includes_children"
-                ) {
-                    overlaps = true;
-                }
+            let SessionAccum {
+                steps,
+                harnesses,
+                accounts,
+                sessions_seen,
+                turns,
+                bot: _,
+                unknown_requests,
+                last_at,
+                overlaps: thread_overlaps,
+                cumulative,
+                input,
+                cache_read,
+                cache_write,
+                output,
+                read,
+                denom,
+                read_known,
+                timed_output,
+                timed_seconds,
+            } = accum;
+            if thread_overlaps {
+                overlaps = true;
             }
             unknown_split_total = unknown_split_total.saturating_add(unknown_requests);
-            let cumulative = sum_known(&rows, |row| row.total_tokens);
             let unknown = cumulative.is_none();
             if unknown {
                 unknown_sessions += 1;
-            }
-            let mut read = 0u64;
-            let mut denom = 0u64;
-            let mut read_known = false;
-            for row in &rows {
-                let Some(cache_read) = row.cache_read_tokens else {
-                    continue;
-                };
-                let effective = row.prompt_tokens.or_else(|| {
-                    row.input_tokens.map(|input| {
-                        input
-                            .saturating_add(cache_read)
-                            .saturating_add(row.cache_write_tokens.unwrap_or(0))
-                    })
-                });
-                let Some(effective) = effective else {
-                    continue;
-                };
-                read_known = true;
-                read = read.saturating_add(cache_read);
-                denom = denom.saturating_add(effective);
             }
             let cache_hit = (read_known && denom > 0).then(|| read as f64 / denom as f64);
             let speed = (timed_seconds > 0.0).then(|| timed_output as f64 / timed_seconds);
@@ -264,12 +305,12 @@ impl UsageCenter {
                 account: joined(accounts).unwrap_or_default(),
                 session: joined(sessions_seen),
                 turns: Some(u32::try_from(turns.len()).unwrap_or(u32::MAX)),
-                steps: Some(u32::try_from(rows.len()).unwrap_or(u32::MAX)),
+                steps: Some(steps),
                 cumulative_tokens: cumulative,
-                uncached_input_tokens: sum_known(&rows, |row| row.input_tokens),
-                cache_read_tokens: sum_known(&rows, |row| row.cache_read_tokens),
-                cache_write_tokens: sum_known(&rows, |row| row.cache_write_tokens),
-                output_tokens: sum_known(&rows, |row| row.output_tokens),
+                uncached_input_tokens: input,
+                cache_read_tokens: cache_read,
+                cache_write_tokens: cache_write,
+                output_tokens: output,
                 cache_hit,
                 unknown_requests,
                 speed_tokens_per_second: speed,

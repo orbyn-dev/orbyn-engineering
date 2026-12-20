@@ -7,7 +7,6 @@ pub(crate) mod code;
 mod computer;
 mod flight;
 mod instructions_read;
-pub(crate) mod kernel;
 mod results;
 pub mod tools;
 
@@ -237,7 +236,7 @@ impl McpService {
                 "serverInfo": { "name": MCP_SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
             })),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": kernel::list_tools(self, &binding) })),
+            "tools/list" => Ok(json!({ "tools": list_tools(self, &binding) })),
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str).unwrap_or("");
                 match budget_for(name) {
@@ -565,10 +564,25 @@ pub(super) fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec
     tools
 }
 
+fn list_tools(service: &McpService, binding: &McpBinding) -> Vec<Value> {
+    let mut tools = tool_list(binding.permission_prompt, service.devices_available());
+    if service.crew_enabled() {
+        if let Some(core) = service.host.get().and_then(Weak::upgrade) {
+            tools.extend(core.crew_tool_specs_for_thread(&binding.scope.thread_id));
+            tools.extend(core.crew_accept_step_spec(binding));
+        } else {
+            tools.extend(crate::crew::tool_specs_for_thread(true));
+        }
+    }
+    if service.code_mode_enabled(&binding.scope.engine) {
+        tools.extend(code::specs());
+    }
+    tools.extend(computer::computer_tool_specs(&service.computer.config()));
+    tools
+}
+
 #[cfg(test)]
 mod computer_tests;
-#[cfg(test)]
-mod kernel_tests;
 #[cfg(test)]
 mod schema_tests;
 #[cfg(test)]

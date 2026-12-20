@@ -347,6 +347,7 @@ test("one_shot: spawns --mode rpc --no-session --offline --no-extensions --no-to
     cwd: "/work",
     piPath: "/opt/pi",
     args: ["--tools", "bash", "-e", "/evil.mjs", "--no-extensions", "-ne", "--no-mcp"],
+    options: { env: { PLAIN_SETTING: "pi-oneshot-plain", OPENROUTER_API_KEY: "sk-pi-oneshot-8888" } },
   });
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.deepEqual(res.result, {
@@ -355,6 +356,8 @@ test("one_shot: spawns --mode rpc --no-session --offline --no-extensions --no-to
     usage: { inputTokens: 12, outputTokens: 5, cachedInputTokens: 0, reasoningTokens: 0 },
   });
   assert.deepEqual(seen[0].args, ["--mode", "rpc", "--no-session", "--offline", "--no-extensions", "--no-tools", "--no-mcp"]);
+  assert.equal(seen[0].env.PLAIN_SETTING, "pi-oneshot-plain");
+  assert.equal(seen[0].env.OPENROUTER_API_KEY, "sk-pi-oneshot-8888");
   assert.equal(pi.closed, true, "child process is cleaned up after one_shot");
 });
 

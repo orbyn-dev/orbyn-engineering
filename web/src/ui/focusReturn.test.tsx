@@ -277,6 +277,16 @@ it("closes a read-only popover on Tab and moves on", () => {
   expect(screen.getByRole("button", { name: "after" })).toHaveFocus();
 });
 
+it("dismisses a popover on a window resize and returns focus to its trigger", () => {
+  render(<Fields />);
+  const trigger = screen.getByRole("button", { name: "trigger" });
+  fireEvent.click(trigger);
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  fireEvent(window, new Event("resize"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(trigger).toHaveFocus();
+});
+
 it("cancels a pending afterOutsideClick timer so it cannot steal focus after unmount", () => {
   render(
     <main>
@@ -420,5 +430,40 @@ it("stores focusReturn targets in WeakRef and falls back cleanly when targets ar
     expect(document.activeElement).toBe(main);
   } finally {
     globalThis.WeakRef = OriginalWeakRef;
+  }
+});
+
+it.each(["reversed", "removed"])("stops following a %s pane before the next unrelated anchor move", (end) => {
+  let notify!: () => void;
+  const observe = vi.fn();
+  const disconnect = vi.fn();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { notify = callback; }
+    observe = observe;
+    disconnect = disconnect;
+  });
+  try {
+    const trigger = document.createElement("button");
+    const pane = document.createElement("aside");
+    pane.setAttribute("data-closing", "");
+    const host = document.createElement("div");
+    document.body.append(host);
+    host.append(trigger, pane);
+    const close = vi.fn();
+    const view = render(<Menu x={20} y={20} label="Git actions" trigger={trigger} followExit={pane} items={items} onClose={close} />);
+    expect(observe).toHaveBeenCalledWith(pane);
+    if (end === "removed") pane.remove();
+    else pane.removeAttribute("data-closing");
+    act(notify);
+    expect(close).not.toHaveBeenCalled();
+    vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(50, 0, 0, 0));
+    act(notify);
+    expect(close).toHaveBeenCalledOnce();
+    expect(trigger).toHaveFocus();
+    view.unmount();
+    expect(disconnect).toHaveBeenCalled();
+    host.remove();
+  } finally {
+    vi.unstubAllGlobals();
   }
 });

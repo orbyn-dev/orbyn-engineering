@@ -140,6 +140,26 @@ pub(super) async fn tracked_diff(cwd: &Path, range: &[&str]) -> Result<Vec<FileD
     Ok(files)
 }
 
+/// Lines added, lines removed and files changed between two snapshots, without reading any patch.
+pub(super) async fn diff_between_totals(cwd: &Path, range: &[&str]) -> Result<(u32, u32, u32)> {
+    let root = checkout_root(cwd).await?;
+    let cwd = root.as_path();
+    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z"];
+    args.extend(range);
+    let numstat = git(cwd, &args).await?;
+    let counts = parse_numstat(&numstat);
+    let (mut added, mut removed) = (0u32, 0u32);
+    for (file_added, file_removed) in counts.values() {
+        added = added.saturating_add(*file_added);
+        removed = removed.saturating_add(*file_removed);
+    }
+    Ok((
+        added,
+        removed,
+        u32::try_from(counts.len()).unwrap_or(u32::MAX),
+    ))
+}
+
 pub async fn per_file_patch_byte_exact(cwd: &Path, range: &[&str], path: &str) -> Result<Vec<u8>> {
     let mut patch_args = vec![
         "diff",

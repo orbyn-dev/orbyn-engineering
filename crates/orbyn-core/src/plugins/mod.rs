@@ -5,12 +5,10 @@ pub(crate) mod kernel;
 pub mod voice;
 
 #[cfg(test)]
-mod projection_tests;
-#[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
-use std::sync::{Once, OnceLock};
+use std::sync::OnceLock;
 
 use orbyn_contracts::{
     AppConsentGrant, ComputerHistoryEntry, ComputerMode, ComputerUseConfig, PluginDescriptor,
@@ -22,13 +20,10 @@ use serde_json::{Map, Value};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::governance::computer::kernel::{self as ck, StateReq, StateRes};
 use crate::redaction::Redactor;
 
 const COMPUTER_USE_ID: &str = "computer_use";
 const STREAMING_VOICE_ID: &str = "streaming_voice";
-const KERNEL_PROJECTION_ENV: &str = "ORBYN_PLUGINS_KERNEL_PROJECTION";
-const KERNEL_CATALOG_BINDINGS: &[(&str, &str)] = &[("sem", "orbyn.vcs.sem")];
 
 impl Core {
     /// Returns the built-in, beta, and discovered installed plugins alongside typed configs.
@@ -60,7 +55,9 @@ impl Core {
         match plugin_id {
             COMPUTER_USE_ID => {
                 let next = apply_computer_use_toggle(computer_use, req)?;
-                target.enabled = self.store.save_computer_use_config(&next)?.enabled;
+                let saved = self.store.save_computer_use_config(&next)?;
+                target.enabled = saved.enabled;
+                self.shell.set_overlay_mode(saved.mode);
             }
             STREAMING_VOICE_ID => {
                 let next = apply_voice_toggle(voice, req)?;
@@ -84,19 +81,14 @@ impl Core {
 
     /// Reads the persisted Computer Use configuration without touching voice state.
     pub fn computer_use_config(&self) -> Result<ComputerUseConfig> {
-        let o = || self.computer_use_config_original().map(StateRes::Config);
-        match self.cs_read(StateReq::Config, o)? {
-            StateRes::Config(c) => Ok(c),
-            _ => unreachable!(),
-        }
-    }
-    fn computer_use_config_original(&self) -> Result<ComputerUseConfig> {
         self.store.computer_use_config()
     }
 
     /// Normalizes and persists the Computer Use configuration without touching voice state.
     pub fn set_computer_use_config(&self, config: ComputerUseConfig) -> Result<ComputerUseConfig> {
-        self.store.save_computer_use_config(&config)
+        let saved = self.store.save_computer_use_config(&config)?;
+        self.shell.set_overlay_mode(saved.mode);
+        Ok(saved)
     }
 
     /// Reports OS permission capability status without spawning subprocesses.
@@ -112,13 +104,6 @@ impl Core {
 
     /// Lists all Computer Use per-app consent grants.
     pub fn list_computer_grants(&self) -> Result<Vec<AppConsentGrant>> {
-        let o = || self.list_computer_grants_original().map(StateRes::Grants);
-        match self.cs_read(StateReq::Grants, o)? {
-            StateRes::Grants(g) => Ok(g),
-            _ => unreachable!(),
-        }
-    }
-    fn list_computer_grants_original(&self) -> Result<Vec<AppConsentGrant>> {
         self.store.list_computer_app_grants()
     }
 
@@ -137,29 +122,6 @@ impl Core {
 
     /// Lists audited `computer.act` events with defense-in-depth redaction on `target`.
     pub fn list_computer_history(
-        &self,
-        thread_id: Option<&str>,
-        limit: u32,
-    ) -> Result<Vec<ComputerHistoryEntry>> {
-        let req = StateReq::History(thread_id.map(str::to_owned), limit);
-        let o = || {
-            self.list_computer_history_original(thread_id, limit)
-                .map(StateRes::History)
-        };
-        match self.cs_read(req, o)? {
-            StateRes::History(h) => Ok(h),
-            _ => unreachable!(),
-        }
-    }
-    fn cs_read(&self, r: StateReq, o: impl FnOnce() -> Result<StateRes>) -> Result<StateRes> {
-        if !self.kernel_read_selected(ck::STATE_QUERY_KEY) {
-            return o();
-        }
-        static W: Once = Once::new();
-        let rd = ck::ComputerStateReader::for_device(&self.store);
-        self.invoke_or_original::<ck::ComputerStateReadQuery>(rd, r, &W, o)
-    }
-    fn list_computer_history_original(
         &self,
         thread_id: Option<&str>,
         limit: u32,
@@ -188,44 +150,19 @@ impl Core {
 
     /// Reads the persisted Streaming Voice configuration without touching Computer Use state.
     pub fn voice_config(&self) -> Result<VoiceConfig> {
-        if self.kernel_read_selected(voice::kernel::VOICE_CONFIG_QUERY_KEY) {
-            static WARNED: Once = Once::new();
-            let reader = voice::kernel::VoiceConfigReader::for_device(&self.store);
-            return self.invoke_or_original::<voice::kernel::VoiceConfigReadQuery>(
-                reader,
-                (),
-                &WARNED,
-                || self.voice_config_original(),
-            );
-        }
-        self.voice_config_original()
-    }
-
-    pub(crate) fn voice_config_original(&self) -> Result<VoiceConfig> {
         self.store.voice_config()
     }
 
     /// Validates and persists the Streaming Voice configuration without touching Computer Use state.
     pub fn set_voice_config(&self, mut config: VoiceConfig) -> Result<VoiceConfig> {
         let hotkey = config.hotkey.trim();
-        if hotkey.is_empty() {
-            return Err(CoreError::Invalid("Voice hotkey must not be empty.".into()));
-        }
+        voice::validate_voice_hotkey(hotkey).map_err(CoreError::Invalid)?;
         config.hotkey = hotkey.to_owned();
         self.store.save_voice_config(&config)
     }
 
     /// Reports the current Streaming Voice readiness and model status.
     pub fn voice_status(&self) -> Result<VoiceStatus> {
-        if self.kernel_integration_selected(voice::kernel::VOICE_STATUS_ADAPTER_KEY) {
-            let config = self.voice_config()?;
-            let snapshot = self.voice.status(&config);
-            return Ok(voice::kernel::project_voice_status(&config, snapshot));
-        }
-        self.voice_status_original()
-    }
-
-    pub(crate) fn voice_status_original(&self) -> Result<VoiceStatus> {
         let config = self.voice_config()?;
         Ok(self.voice.status(&config))
     }
@@ -254,56 +191,7 @@ impl Core {
             }
             plugin.always_enableable = true;
         }
-        if kernel_projection_enabled() {
-            project_kernel_catalog(&self.kernel, &mut plugins);
-        }
         Ok(plugins)
-    }
-}
-
-fn kernel_projection_enabled() -> bool {
-    parse_kernel_projection_flag(std::env::var(KERNEL_PROJECTION_ENV).ok().as_deref())
-}
-
-fn parse_kernel_projection_flag(raw: Option<&str>) -> bool {
-    let Some(value) = raw else {
-        return true;
-    };
-    !matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "0" | "false" | "off"
-    )
-}
-
-pub(super) fn project_kernel_catalog(
-    registry: &kernel::Registry,
-    plugins: &mut [PluginDescriptor],
-) {
-    let reports = registry.plugins();
-    if reports.is_empty() {
-        return;
-    }
-    let by_id: HashMap<&str, &kernel::KernelPluginReport> = reports
-        .iter()
-        .map(|report| (report.descriptor.id, report))
-        .collect();
-    for plugin in plugins {
-        if plugin.group == PluginGroup::Installed {
-            continue;
-        }
-        let Some(&(_, kernel_id)) = KERNEL_CATALOG_BINDINGS
-            .iter()
-            .find(|&&(catalog_id, _)| catalog_id == plugin.id)
-        else {
-            continue;
-        };
-        let Some(report) = by_id.get(kernel_id) else {
-            continue;
-        };
-        plugin.kernel_plugin_id = Some(report.descriptor.id.to_owned());
-        plugin.client_view = report.descriptor.client_view.map(str::to_owned);
-        plugin.availability = Some(report.availability.state.as_str().to_owned());
-        plugin.unavailable_reason = report.availability.reason.clone();
     }
 }
 
@@ -316,7 +204,7 @@ fn builtin_and_beta_plugins(
         (
             STREAMING_VOICE_ID,
             "Streaming Voice",
-            "Always-available speech-to-Chief-of-Staff capture (built-in or OS-native).",
+            "Speech-to-Chief-of-Staff capture from built-in or OS-native engines.",
             PluginGroup::Builtin,
             voice.enabled,
             "#/plugins/streaming_voice",
@@ -399,8 +287,6 @@ fn builtin_and_beta_plugins(
                 .to_owned(),
             ),
             settings_route: Some(route.to_owned()),
-            kernel_plugin_id: None,
-            client_view: None,
             availability: None,
             unavailable_reason: None,
         })
@@ -455,6 +341,7 @@ fn apply_computer_use_toggle(
 
 fn apply_voice_toggle(mut next: VoiceConfig, req: PluginToggleRequest) -> Result<VoiceConfig> {
     next.enabled = req.enabled;
+    let mut hotkey_changed = false;
     if let Some(map) = config_object(req.config)? {
         if let Some(engine) = map.get("engine") {
             next.engine = serde_json::from_value::<VoiceEngineKind>(engine.clone())
@@ -465,6 +352,7 @@ fn apply_voice_toggle(mut next: VoiceConfig, req: PluginToggleRequest) -> Result
                 .as_str()
                 .ok_or_else(|| CoreError::Invalid("voice.hotkey must be a string.".into()))?
                 .to_owned();
+            hotkey_changed = true;
         }
         if let Some(v) = json_bool(&map, "floating_pill", "voice.floating_pill")? {
             next.floating_pill = v;
@@ -481,10 +369,14 @@ fn apply_voice_toggle(mut next: VoiceConfig, req: PluginToggleRequest) -> Result
         }
     }
     let trimmed = next.hotkey.trim();
-    if trimmed.is_empty() {
-        return Err(CoreError::Invalid("Voice hotkey must not be empty.".into()));
+    if hotkey_changed {
+        voice::validate_voice_hotkey(trimmed).map_err(CoreError::Invalid)?;
+        next.hotkey = trimmed.to_owned();
+    } else if voice::validate_voice_hotkey(trimmed).is_err() {
+        next.hotkey = VoiceConfig::default().hotkey;
+    } else {
+        next.hotkey = trimmed.to_owned();
     }
-    next.hotkey = trimmed.to_owned();
     Ok(next)
 }
 

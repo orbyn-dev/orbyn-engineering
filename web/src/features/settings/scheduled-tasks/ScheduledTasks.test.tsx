@@ -5,6 +5,7 @@ import * as fixtures from "../../../../mock/fixtures";
 import { api } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useModelStore } from "../../../product/state/modelStore";
 import { wireWrites } from "../../../wire.test-support";
 import { installMockFetch } from "../../../test-support";
 import { ScheduledTaskDefaults, ScheduledTasksPage, ScheduledTasksSection } from "./ScheduledTasks";
@@ -12,7 +13,6 @@ import * as settingsApi from "../api";
 import { cadence, nextFiring } from "./scheduleTime";
 
 afterEach(() => { vi.restoreAllMocks(); });
-
 function ready() {
   useWorkspace.setState({
     projects: { data: fixtures.projects, error: null, loading: false },
@@ -404,6 +404,44 @@ it("offers the projects the rest of the app lists, choosing the first", async ()
   await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: fixtures.projects[0]!.name }));
 });
 
+it("offers engine, model and permission-mode pickers and saves the chosen target", async () => {
+  ready();
+  installMockFetch();
+  const { user, dialog } = await openNewTask();
+  await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Nightly triage");
+  await user.type(within(dialog).getByRole("textbox", { name: "What should the agent do?" }), "Triage new issues.");
+  await user.click(within(dialog).getByRole("button", { name: "Engine" }));
+  await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Codex" }));
+  await waitFor(() => expect(useModelStore.getState().byEngine.codex?.models.length).toBeGreaterThan(1));
+  const chosen = useModelStore.getState().byEngine.codex!.models[1]!;
+  await user.click(within(dialog).getByRole("button", { name: "Model" }));
+  await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: chosen.label }));
+  await user.click(within(dialog).getByRole("button", { name: "Permission mode" }));
+  await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Auto" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save task" }));
+  await waitFor(() => {
+    const call = vi.mocked(fetch).mock.calls.find(([url, init]) => String(url) === "/api/tasks" && init?.method === "POST");
+    expect(call).toBeDefined();
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ engine: "codex", model: chosen.id, permission_mode: "auto" });
+  });
+});
+
+it("keeps Save off and never posts an empty engine while no providers are available", async () => {
+  useWorkspace.setState({
+    projects: { data: fixtures.projects, error: null, loading: false },
+    engines: { data: [], error: null, loading: false },
+  });
+  installMockFetch();
+  const { user, dialog } = await openNewTask();
+  expect(within(dialog).getByRole("button", { name: "Engine" })).toHaveTextContent("No providers yet");
+  await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Nightly triage");
+  await user.type(within(dialog).getByRole("textbox", { name: "What should the agent do?" }), "Triage new issues.");
+  const save = within(dialog).getByRole("button", { name: "Save task" });
+  expect(save).toBeDisabled();
+  expect(save).toHaveAccessibleDescription("Save task needs a provider.");
+  expect(vi.mocked(fetch).mock.calls.some(([url, init]) => String(url) === "/api/tasks" && init?.method === "POST")).toBe(false);
+});
+
 it("leaves the skills library and scratch projects out of the Project list, as every other list does", async () => {
   const library: Project = { ...fixtures.projects[0]!, id: "p-library", name: "Skills library", library: true };
   const scratch: Project = { ...fixtures.projects[1]!, id: "p-scratch", name: "Scratch", scratch: true };
@@ -465,12 +503,12 @@ it("with no projects, says to add one first and keeps Save's reason visible and 
   expect(within(dialog).getByText("No projects yet. Add one in Settings › Projects, then come back.")).toBeVisible();
   const save = within(dialog).getByRole("button", { name: "Save task" });
   expect(save).toBeDisabled();
-  expect(save).toHaveAccessibleDescription("Save task needs a name, what the agent should do and a project.");
+  expect(save).toHaveAccessibleDescription("Save task needs a name, what the agent should do, a project and a provider.");
 
   await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Nightly triage");
   await user.type(within(dialog).getByRole("textbox", { name: "What should the agent do?" }), "Triage new issues.");
   expect(save).toBeDisabled();
-  expect(save).toHaveAccessibleDescription("Save task needs a project.");
+  expect(save).toHaveAccessibleDescription("Save task needs a project and a provider.");
 });
 
 it("names what Save still needs instead of disabling silently", async () => {

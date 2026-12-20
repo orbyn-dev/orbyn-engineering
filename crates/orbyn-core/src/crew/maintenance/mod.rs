@@ -19,14 +19,13 @@ use serde_json::json;
 use crate::app::Core;
 use crate::crew::guard::find_secret;
 use crate::error::{CoreError, Result};
-use crate::store::crew_maintenance::{RegisterFeatureParams, RevalidateFeatureParams};
+use crate::store::crew_maintenance::{
+    FeatureRepairProposal, NewFeatureRepairProposal, RegisterFeatureParams, RevalidateFeatureParams,
+};
 use crate::util::now;
 
-pub(crate) mod kernel;
 mod verification;
 
-#[cfg(test)]
-mod kernel_tests;
 #[cfg(test)]
 mod tests;
 
@@ -112,15 +111,7 @@ impl Core {
     }
 
     pub fn crew_maintenance_state(&self, project_id: &str) -> Result<CrewMaintenanceState> {
-        if !self.kernel_read_selected(kernel::QUERY_KEY) {
-            return self.crew_maintenance_state_original(project_id);
-        }
-        self.maintenance_access(project_id)?;
-        let reader = kernel::MaintenanceReader::for_project(&self.store, project_id)?;
-        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
-        self.invoke_or_original::<kernel::MaintenanceQuery>(reader, (), &FALLBACK_WARNED, || {
-            self.crew_maintenance_state_original(project_id)
-        })
+        self.crew_maintenance_state_original(project_id)
     }
 
     /// Original end-to-end maintenance state read, kept intact as the independent fallback.
@@ -334,6 +325,7 @@ impl Core {
                 max_attempts: MAX_REPAIR_ATTEMPTS_PER_REV,
                 requires_independent_review: true,
                 reason: "feature watcher is disabled.".into(),
+                proposal_id: None,
             });
         }
         if !matches!(
@@ -346,20 +338,33 @@ impl Core {
                 max_attempts: MAX_REPAIR_ATTEMPTS_PER_REV,
                 requires_independent_review: true,
                 reason: "feature is already verified or restored.".into(),
+                proposal_id: None,
             });
         }
 
         let ts = now();
-        let (allowed, attempts) = self.store.increment_crew_feature_repair_attempts(
+        let proposal_id = crate::util::new_id();
+        let reason =
+            "bounded repair proposal authorized; independent review required before restoration.";
+        let (allowed, attempts, created) = self.store.propose_crew_feature_repair(
             project_id,
             feature_id,
             &rev,
             MAX_REPAIR_ATTEMPTS_PER_REV,
             &ts,
+            &NewFeatureRepairProposal {
+                id: &proposal_id,
+                project_id,
+                feature_id,
+                feature_key: &feature.feature_key,
+                title: &feature.title,
+                revision: &rev,
+                reason,
+                now_ts: &ts,
+            },
         )?;
         let reason = if allowed {
-            "bounded repair proposal authorized; independent review required before restoration."
-                .into()
+            reason.to_owned()
         } else {
             format!(
                 "repair attempt limit ({MAX_REPAIR_ATTEMPTS_PER_REV}) reached for revision {rev}; escalate to human owner."
@@ -371,7 +376,38 @@ impl Core {
             max_attempts: MAX_REPAIR_ATTEMPTS_PER_REV,
             requires_independent_review: true,
             reason,
+            proposal_id: created,
         })
+    }
+
+    /// Person route helper: asks for a bounded repair using the supplied revision or the
+    /// feature's last verified revision.
+    pub fn request_bounded_repair_for_feature(
+        &self,
+        project_id: &str,
+        feature_id: &str,
+        revision: Option<&str>,
+    ) -> Result<RepairProposalDecision> {
+        let feature = self.store.get_crew_feature_health(project_id, feature_id)?;
+        let fallback = feature
+            .verified_revision
+            .clone()
+            .unwrap_or_else(|| "unverified".to_owned());
+        let revision = revision
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(&fallback);
+        self.request_bounded_repair(project_id, feature_id, revision)
+    }
+
+    /// Open bounded repair proposals for the project; the Needs you Inbox reads the same rows.
+    pub fn list_feature_repair_proposals(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<FeatureRepairProposal>> {
+        self.maintenance_access(project_id)?;
+        self.store
+            .open_crew_feature_repair_proposals(Some(project_id))
     }
 
     /// Toggles a feature's watcher on/off. Disabling the watcher preserves all health state
@@ -387,4 +423,162 @@ impl Core {
         self.store
             .set_crew_feature_watcher_enabled(project_id, feature_id, enabled, "person", &ts)
     }
+
+    /// Enables or disables every feature watcher in the project atomically, preserving
+    /// all bound decisions, checks and evidence.
+    pub fn set_all_feature_watchers_enabled(
+        &self,
+        project_id: &str,
+        enabled: bool,
+    ) -> Result<CrewMaintenanceState> {
+        self.maintenance_access(project_id)?;
+        let ts = now();
+        let features = self
+            .store
+            .set_all_crew_feature_watchers_enabled(project_id, enabled, "person", &ts)?;
+        Ok(CrewMaintenanceState {
+            project_id: project_id.to_owned(),
+            features,
+        })
+    }
+
+    /// Live sem impact drift producer: files reported as affected by sem_impact challenge
+    /// matching watched features through the one selective maintenance transition.
+    pub fn record_semantic_impact_drift(
+        &self,
+        project_id: &str,
+        affected_files: &[String],
+    ) -> Result<Vec<CrewFeatureHealth>> {
+        if affected_files.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.mark_features_at_risk_for_change(project_id, affected_files, &[], &[])
+    }
+
+    /// Live design frame-change drift producer: changed orbyn-designs frame ids challenge
+    /// watched features and connected DesignChange routines.
+    pub fn record_design_frame_change(
+        &self,
+        project_id: &str,
+        frames: &[String],
+        revision: &str,
+    ) -> Result<Vec<CrewFeatureHealth>> {
+        self.maintenance_access(project_id)?;
+        let frames = validate_list(frames, MAX_KEY_CHARS, "frames")?;
+        let revision = validate_safe_text(revision, MAX_REVISION_CHARS, "revision")?;
+        if frames.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut changed_frames = Vec::new();
+        let mut changed_decisions = Vec::new();
+        for frame in &frames {
+            let req = orbyn_contracts::RecordObservationRequest {
+                kind: orbyn_contracts::AlwaysOnObservationKind::DesignDrift,
+                source_key: frame.clone(),
+                revision: revision.clone(),
+                dedup_key: design_frame_dedup_key(frame, &revision),
+                summary: format!("Design frame {frame} changed at revision {revision}."),
+                owned_paths: Vec::new(),
+                evidence_uri: None,
+                status: None,
+            };
+            let (event, _, changed) = self.ingest_always_on_observation(project_id, req, None)?;
+            if changed && event.status == orbyn_contracts::AlwaysOnObservationStatus::Open {
+                changed_frames.push(event.source_key);
+                changed_decisions.extend(event.affected_decision_ids);
+            }
+        }
+        if changed_frames.is_empty() {
+            return Ok(Vec::new());
+        }
+        let affected = self.mark_features_at_risk_for_change(
+            project_id,
+            &[],
+            &changed_frames,
+            &changed_decisions,
+        )?;
+        self.route_routines(
+            project_id,
+            orbyn_contracts::RoutineTriggerKind::DesignChange,
+            &revision,
+        )?;
+        Ok(affected)
+    }
+
+    /// Live dependency-bump drift producer: records a DependencyCompat observation for the
+    /// dependency key with the ecosystem's manifest paths, challenging matching features,
+    /// decisions and connected DependencyUpdate routines.
+    pub fn record_dependency_change(
+        &self,
+        project_id: &str,
+        dependency_key: &str,
+        ecosystem: Option<&str>,
+        revision: &str,
+    ) -> Result<Vec<CrewFeatureHealth>> {
+        let key = validate_safe_text(dependency_key, MAX_KEY_CHARS, "dependency_key")?;
+        let revision = validate_safe_text(revision, MAX_REVISION_CHARS, "revision")?;
+        let paths = dependency_manifest_paths(ecosystem);
+        let affected = self.mark_features_at_risk_for_change(project_id, &paths, &[], &[])?;
+        let req = orbyn_contracts::RecordObservationRequest {
+            kind: orbyn_contracts::AlwaysOnObservationKind::DependencyCompat,
+            source_key: key.clone(),
+            revision: revision.clone(),
+            dedup_key: format!("dependency:{key}:{revision}"),
+            summary: format!("Dependency update available for {key}."),
+            owned_paths: paths,
+            evidence_uri: None,
+            status: None,
+        };
+        self.record_always_on_observation(project_id, req, None)?;
+        Ok(affected)
+    }
+}
+
+/// Stable dedup identity for one design frame at one revision, hashed so every bounded frame
+/// and revision pair stays within the observation's dedup key length.
+fn design_frame_dedup_key(frame: &str, revision: &str) -> String {
+    let digest = crate::util::sha256_hex(format!("{frame}\0{revision}").as_bytes());
+    format!("design_drift:{}", &digest[..32])
+}
+
+/// Manifest and lockfile paths a dependency update can affect, by tracker ecosystem.
+/// Unknown ecosystems use the common lockfiles so a watched feature bound to one is not missed.
+fn dependency_manifest_paths(ecosystem: Option<&str>) -> Vec<String> {
+    let normalized = ecosystem.map(str::trim).map(str::to_ascii_lowercase);
+    let paths: &[&str] = match normalized.as_deref() {
+        Some("cargo" | "rust") => &["Cargo.toml", "Cargo.lock"],
+        Some("npm" | "node" | "javascript") => &[
+            "package.json",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+        ],
+        Some("pip" | "pypi" | "python") => &[
+            "pyproject.toml",
+            "requirements.txt",
+            "poetry.lock",
+            "uv.lock",
+        ],
+        Some("go" | "gomod") => &["go.mod", "go.sum"],
+        Some("bundler" | "rubygems" | "ruby") => &["Gemfile", "Gemfile.lock"],
+        Some("composer") => &["composer.json", "composer.lock"],
+        _ => &[
+            "Cargo.toml",
+            "Cargo.lock",
+            "package.json",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+            "pyproject.toml",
+            "requirements.txt",
+            "poetry.lock",
+            "go.mod",
+            "go.sum",
+            "Gemfile",
+            "Gemfile.lock",
+            "composer.json",
+            "composer.lock",
+        ],
+    };
+    paths.iter().map(|path| (*path).to_owned()).collect()
 }

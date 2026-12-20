@@ -1,6 +1,7 @@
 import type { JSX } from "react";
 import type { CrewRealityCandidate } from "../../../generated/CrewRealityCandidate";
 import type { CrewRealityRun } from "../../../generated/CrewRealityRun";
+import type { RealityEvaluationCriteria } from "../../../generated/RealityEvaluationCriteria";
 import "./nextgen.css";
 
 export interface RealityCompareCardProps {
@@ -10,19 +11,33 @@ export interface RealityCompareCardProps {
   disabled?: boolean;
 }
 
-function hardGateScore(candidate: CrewRealityCandidate): { passed: number; total: number } {
-  const checks = [
+function hardGateScore(
+  candidate: CrewRealityCandidate,
+  criteria: RealityEvaluationCriteria,
+): { passed: number; total: number } {
+  const checks: boolean[] = [
     candidate.functionalPassed,
     candidate.existingTestsPassed,
     candidate.migrationCompatible,
-    candidate.offlineCompatible,
-    candidate.accessibilityPassed,
     candidate.securityPassed,
   ];
+  if (candidate.offlineCompatible !== undefined || criteria.requireOfflineCompatible) {
+    checks.push(candidate.offlineCompatible === true);
+  }
+  if (candidate.accessibilityPassed !== undefined || criteria.requireAccessibilityPassed) {
+    checks.push(candidate.accessibilityPassed === true);
+  }
   return {
     passed: checks.filter(Boolean).length,
     total: checks.length,
   };
+}
+
+function optionalGateCell(value: boolean | undefined, required: boolean): JSX.Element {
+  if (value === undefined) {
+    return <span className="cng-tag cng-tag-muted">{required ? "Unknown" : "N/A"}</span>;
+  }
+  return <span className={value ? undefined : "cng-red-txt"}>{value ? "Pass" : "Fail"}</span>;
 }
 
 function outcomeTitle(run: CrewRealityRun): string {
@@ -90,7 +105,7 @@ export function RealityCompareCard({
               <tr>
                 <th scope="row">Hard gates</th>
                 {run.candidates.map((candidate) => {
-                  const score = hardGateScore(candidate);
+                  const score = hardGateScore(candidate, run.criteria);
                   const allPassed = score.passed === score.total;
                   return (
                     <td key={candidate.id}>
@@ -131,9 +146,7 @@ export function RealityCompareCard({
                 <th scope="row">Offline</th>
                 {run.candidates.map((candidate) => (
                   <td key={candidate.id}>
-                    <span className={candidate.offlineCompatible ? undefined : "cng-red-txt"}>
-                      {candidate.offlineCompatible ? "Pass" : "Fail"}
-                    </span>
+                    {optionalGateCell(candidate.offlineCompatible, run.criteria.requireOfflineCompatible)}
                   </td>
                 ))}
               </tr>
@@ -141,9 +154,7 @@ export function RealityCompareCard({
                 <th scope="row">Accessibility</th>
                 {run.candidates.map((candidate) => (
                   <td key={candidate.id}>
-                    <span className={candidate.accessibilityPassed ? undefined : "cng-red-txt"}>
-                      {candidate.accessibilityPassed ? "Pass" : "Fail"}
-                    </span>
+                    {optionalGateCell(candidate.accessibilityPassed, run.criteria.requireAccessibilityPassed)}
                   </td>
                 ))}
               </tr>

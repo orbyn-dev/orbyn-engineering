@@ -3,8 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
 import type { EngineModels, EngineStatus, ModelInfo } from "../../../api/types";
 import { installMockFetch } from "../../../test-support";
+import { writeKept } from "../../../lib/keptData";
 import { useModelStore } from "../../../product/state/modelStore";
-import { useUi } from "../../../product/state/ui";
 import { ProviderDetail } from "./ProviderDetail";
 
 const engine = { id: "claude", name: "Claude Code", tier: "native", installed: true, version: "2.1.318", latest: null, auth: "logged_in", path: "/opt/claude",
@@ -18,7 +18,8 @@ function show(models: ModelInfo[], hidden: string[] = []) {
   const listing: EngineModels = { favorites: [], engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false, models };
   mock.setEngineModels("claude", listing);
   useModelStore.setState({ byEngine: { claude: listing }, loading: {}, errors: {} });
-  useUi.setState({ modelHidden: hidden, modelOrder: [] });
+  mock.handle("PUT", "/api/preferences", { values: { hidden_models: hidden, model_order: [] } });
+  writeKept("model-list-preferences", mock.handle("POST", "/api/settings/preferences/query", { scope: {}, keys: ["hidden_models", "model_order"] }).body);
   return render(<ProviderDetail engine={engine} store={store} onBack={() => undefined} onEdit={() => undefined} />);
 }
 function saveCustom(...ids: string[]) {
@@ -31,7 +32,11 @@ const switchLabel = (item: HTMLElement) =>
   ?? item.getAttribute("aria-labelledby")?.split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "").join(" ").trim()
   ?? "";
 const switches = () => screen.getAllByRole("switch").map(switchLabel).filter((name) => name.startsWith("Show "));
-const hiddenNow = () => useUi.getState().modelHidden;
+const hiddenNow = () => {
+  const read = mock.handle("POST", "/api/settings/preferences/query", { scope: {}, keys: ["hidden_models"] }).body as { rows: { key: string; value: unknown }[] };
+  const value = read.rows.find((row) => row.key === "hidden_models")?.value;
+  return Array.isArray(value) ? value as string[] : [];
+};
 
 // Two vendors plus one model with none; the same vendor spelled two ways.
 const mixed = [model("OpenAI/GPT-5", "gpt-5"), model("Anthropic/Claude Sonnet", "sonnet"), model("openai/GPT-5 mini", "gpt-5-mini"), model("Local model", "local")];

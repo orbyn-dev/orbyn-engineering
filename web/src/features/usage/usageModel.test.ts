@@ -18,6 +18,7 @@ import {
   usageTotals,
 } from "./usageModel";
 import { formatTokens } from "../../lib/format";
+import { cacheHitOf } from "./usageReadings";
 
 const engine = (over: Partial<EngineUsage>): EngineUsage => ({
   engine: "codex",
@@ -215,5 +216,15 @@ describe("canonical usage providers and devices", () => {
         "tokens",
       ),
     ).toEqual(new Map([["linux", 0]]));
+  });
+});
+
+describe("cacheHitOf", () => {
+  it("computes cache hit rate when cacheWrite is null (OpenAI & DeepSeek)", () => {
+    expect(cacheHitOf(250, 750, null)).toBeCloseTo(0.75, 9);
+    expect(cacheHitOf(100, 800, 100)).toBeCloseTo(0.8, 9);
+    expect(cacheHitOf(0, 0, null)).toBeNull();
+    expect(cacheHitOf(null, 750, null)).toBeNull();
+    expect(cacheHitOf(250, null, null)).toBeNull();
   });
 });

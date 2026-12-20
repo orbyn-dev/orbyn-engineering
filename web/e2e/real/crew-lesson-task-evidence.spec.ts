@@ -23,10 +23,10 @@ import { libraryReady, startService, type Service } from "./service";
  * Not covered: escape and revert lessons (they need a crew task merged through Review and a person's logged escape or
  * revert; the only seam, `seed-merges`, stores rows no task made).
  *
- * The crew worker runs on macOS only, so this spec skips elsewhere.
+ * Crew workers need macOS sandbox-exec or Linux Landlock/bwrap, so this spec skips on unsupported platforms.
  */
 
-test.skip(process.platform !== "darwin", "A crew worker runs on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const WINDOW = { width: 1280, height: 792 };
 const PAGE_READY = 30_000;

@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use orbyn_contracts::{
-    AgUiEvent, EngineCapabilities, EngineTier, PermissionMode, RewindThread, RunState, Thread,
+    AgUiEvent, EngineCapabilities, EngineTier, PermissionMode, ProviderInstance, RewindThread,
+    RunState, Thread,
 };
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -12,9 +13,8 @@ use tokio::sync::mpsc;
 use super::diff::reported_paths;
 use crate::agents::claude_history::project_folder_name;
 use crate::agents::driver::claude::ClaudeDriver;
-use crate::agents::driver::host::{EnginePath, HostDriver, HostSpec, Pool, Timings};
 use crate::agents::driver::{
-    EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, RunHandle, RunSpec,
+    EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, InstanceEnv, RunHandle, RunSpec,
 };
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -120,56 +120,58 @@ fn ran(store: &Store, thread: &str, prompt: &str, session: &str, turn: Option<&s
 
 struct NativeFixture {
     core: Arc<Core>,
-    pool: Arc<Pool>,
     repo: PathBuf,
     thread: String,
     second: String,
+    session: String,
     _dir: TempDir,
 }
 
 /// A Claude thread whose second run can be rewound natively through a session file.
 fn native_fixture() -> NativeFixture {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    let session = format!(
+        "0f3c2b1a-1111-4222-8333-{:012x}",
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
     let dir = TempDir::new();
     let repo = dir.path().join("repo");
     seed(&repo);
     let core = open_core(&dir);
-    let pool = Pool::new(
-        "claude",
-        HostSpec {
-            program: "/nonexistent/orbyn-engine-host".into(),
-            args: Vec::new(),
-            env: Vec::new(),
-            instance: "rewind-test".into(),
-        },
-        Timings::default(),
-        None,
-    );
-    let projects = dir.path().join("projects");
-    let folder = projects.join(project_folder_name(&repo.to_string_lossy()));
+    let config = dir.path().join("claude-config");
+    let folder = config
+        .join("projects")
+        .join(project_folder_name(&repo.to_string_lossy()));
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(
-        folder.join(format!("{SESSION}.jsonl")),
+        folder.join(format!("{session}.jsonl")),
         format!(
-            "{}\n{}\n",
-            json!({"type":"assistant","uuid":HEAD,"sessionId":SESSION,"message":{}}),
-            json!({"type":"user","uuid":PROMPT,"sessionId":SESSION,"message":{}}),
+            "{}
+{}
+",
+            json!({"type":"assistant","uuid":HEAD,"sessionId":session,"message":{}}),
+            json!({"type":"user","uuid":PROMPT,"sessionId":session,"message":{}}),
         ),
     )
     .unwrap();
-    let driver = HostDriver::new(
-        Arc::new(ClaudeDriver::new("claude".into(), Duration::from_secs(1))),
-        pool.clone(),
-        "claude".into(),
-    )
-    .with_history_root(projects)
-    .with_path(Arc::new(|| Ok(EnginePath::Sdk)));
-    core.engines.register(Arc::new(driver));
+    let base = ClaudeDriver::new("claude".into(), Duration::from_secs(1));
+    let instance = ProviderInstance {
+        id: "claude".into(),
+        driver: "claude".into(),
+        config_dir: Some(config.to_string_lossy().into_owned()),
+        ..ProviderInstance::default()
+    };
+    let driver = base
+        .instance_with_env(&instance, InstanceEnv::default())
+        .expect("a Claude connection");
+    core.engines.register(driver);
     let thread = project_and_thread(&core, &repo, "claude");
-    let first = ran(&core.store, &thread, "first", SESSION, None);
-    let second = ran(&core.store, &thread, "second", SESSION, Some(PROMPT));
+    let first = ran(&core.store, &thread, "first", &session, None);
+    let second = ran(&core.store, &thread, "second", &session, Some(PROMPT));
     assert_eq!(
         core.store.native_revert_point(&thread, &second).unwrap(),
-        Some((SESSION.to_owned(), PROMPT.to_owned())),
+        Some((session.clone(), PROMPT.to_owned())),
         "the second run has an earlier run in the same session to keep"
     );
     let start = head(&repo);
@@ -179,10 +181,10 @@ fn native_fixture() -> NativeFixture {
     NativeFixture {
         _dir: dir,
         core,
-        pool,
         repo,
         thread,
         second,
+        session,
     }
 }
 
@@ -243,9 +245,30 @@ async fn a_failed_file_restore_leaves_the_thread_unrewound_and_its_point_forgott
     assert!(!has_rewound_event(&f.core, &f.thread));
     assert!(!has_rewind_audit(&f.core, &f.thread));
     assert_eq!(
-        f.pool.take_resume_at("claude", SESSION),
+        crate::agents::driver::claude::pending_resume_at_for_test("claude", &f.session),
         None,
         "the point noted by the native step was forgotten"
+    );
+}
+
+#[tokio::test]
+async fn a_claude_rewind_notes_its_resume_point_until_the_next_resume() {
+    let f = native_fixture();
+    let driver = f.core.engines.driver("claude").unwrap();
+    assert!(
+        crate::agents::driver::claude::pending_resume_at_for_test("claude", &f.session).is_none()
+    );
+    driver
+        .revert_session(&f.repo, &f.session, PROMPT)
+        .await
+        .unwrap();
+    assert_eq!(
+        crate::agents::driver::claude::pending_resume_at_for_test("claude", &f.session).as_deref(),
+        Some(HEAD)
+    );
+    driver.forget_revert(&f.repo, &f.session).await;
+    assert!(
+        crate::agents::driver::claude::pending_resume_at_for_test("claude", &f.session).is_none()
     );
 }
 

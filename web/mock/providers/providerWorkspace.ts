@@ -67,11 +67,9 @@ const model = (id: string, label: string, options: ModelOption[], extra: Partial
   id, label, description: null, is_default: false, custom: false, options, ...extra,
 });
 
-const repairMessage = "Orbyn’s bundled DeepSeek runtime is missing. Repair Orbyn to restore it.";
-
 /** The MCP-style six priority harnesses, a limited custom adapter and two OpenCode accounts. */
 export function workspaceEngines(scenario: string): EngineStatus[] {
-  const repair = scenario === "providers-repair";
+  const missing = scenario === "providers-deepseek-missing";
   const antigravityReady = scenario === "providers-antigravity-behavior";
   const setupRecovery = scenario === "providers-setup-recovery";
   const executableMissing = scenario === "providers-executable-missing";
@@ -79,11 +77,11 @@ export function workspaceEngines(scenario: string): EngineStatus[] {
     id: "deepseek",
     name: "DeepSeek Harness",
     tier: "acp",
-    version: repair ? null : "0.3.0-rc.2",
-    path: null,
-    installed: !repair,
-    problem: repair ? repairMessage : null,
-    auth: "not_applicable",
+    version: missing ? null : "0.3.0-rc.4",
+    path: missing ? null : "/opt/homebrew/bin/dsh",
+    installed: !missing,
+    problem: missing ? "DeepSeek was not found." : null,
+    auth: missing ? "unknown" : "logged_in",
     support: "untested",
     capabilities: caps({ steer: false, skill_delivery: ["prompt_bootstrap"] }),
   });
@@ -422,7 +420,7 @@ export function providerMatrix(engines: EngineStatus[]): EngineControlMatrix {
 const runtimeOf = (entry: EngineStatus): ReadinessRuntime => {
   const family = entry.instance_of ?? entry.id;
   return {
-    source: family === "deepseek" ? "bundled" : family === "fake" || family === "stand-in" ? "unknown" : "external",
+    source: family === "fake" || family === "stand-in" ? "unknown" : "external",
     ...(entry.path === null ? {} : { path: entry.path }),
     ...(entry.version === null ? {} : { version: entry.version }),
   };
@@ -448,7 +446,6 @@ const actionsFor = (source: ReadinessRuntime["source"], first: ReadinessStep | u
   if (!first) return actions;
   if (first === "runtime_installed" || first === "runtime_reachable") {
     if (source === "external") push("locate_executable");
-    if (source === "bundled") push("repair");
     push("recheck");
   } else if (first === "authenticated") {
     push("sign_in");
@@ -458,7 +455,6 @@ const actionsFor = (source: ReadinessRuntime["source"], first: ReadinessStep | u
     push("recheck");
   } else {
     if (entry.start_issue?.kind === "signed_out") push("sign_in");
-    else if (source === "bundled") push("repair");
     push("recheck");
   }
   return actions;
@@ -518,4 +514,3 @@ export function providerReadiness(entry: EngineStatus, models: EngineModels | nu
     evidence,
   };
 }
-

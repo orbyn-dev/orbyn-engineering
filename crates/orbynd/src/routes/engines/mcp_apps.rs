@@ -3,14 +3,14 @@
 //! itself only ever holds its render's frame token, which cannot reach them.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::http::{ApiJson, ApiResult, AppState, LOCAL_USER};
 use axum::Router;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{get, post, put};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -30,7 +30,10 @@ pub fn routes() -> Router<AppState> {
             "/api/threads/{id}/mcp-apps/{render_id}/tool-info",
             get(tool_info),
         )
-        .route("/api/threads/{id}/mcp-app-context", delete(clear_context))
+        .route(
+            "/api/threads/{id}/mcp-app-context",
+            get(pending_context).delete(clear_context),
+        )
 }
 
 #[derive(Deserialize)]
@@ -97,8 +100,23 @@ pub async fn tool_info(
 }
 
 #[derive(Deserialize)]
-pub struct Context {
-    text: String,
+#[serde(untagged, deny_unknown_fields)]
+pub enum Context {
+    Legacy {
+        text: String,
+    },
+    Scoped {
+        receipt_text: String,
+        note_id: Option<String>,
+    },
+}
+
+pub async fn pending_context(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let pending = state.core.pending_mcp_app_context(&id)?;
+    Ok(Json(json!({ "pending": pending })))
 }
 
 /// The page's latest note for the model, sent with the thread's next turn.
@@ -107,17 +125,43 @@ pub async fn context(
     Path((id, render_id)): Path<(String, String)>,
     ApiJson(body): ApiJson<Context>,
 ) -> ApiResult<impl IntoResponse> {
-    state
-        .core
-        .mcp_app_context(&id, &render_id, &body.text, LOCAL_USER)?;
-    Ok(axum::http::StatusCode::NO_CONTENT)
+    let (text, receipt, expected) = match body {
+        Context::Legacy { text } => (text, false, None),
+        Context::Scoped {
+            receipt_text,
+            note_id,
+        } => (receipt_text, true, note_id),
+    };
+    let note_id = state.core.mcp_app_context(
+        &id,
+        &render_id,
+        &text,
+        receipt,
+        expected.as_deref(),
+        LOCAL_USER,
+    )?;
+    Ok(match note_id {
+        Some(note_id) => {
+            Json(json!({ "render_id": render_id, "note_id": note_id })).into_response()
+        }
+        None => axum::http::StatusCode::NO_CONTENT.into_response(),
+    })
 }
 
-/// Drops the thread's unsent app note.
+#[derive(Deserialize)]
+pub struct ClearContext {
+    render_id: Option<String>,
+    note_id: Option<String>,
+}
+
+/// Drops only the note the card saw.
 pub async fn clear_context(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(query): Query<ClearContext>,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.clear_mcp_app_context(&id)?;
+    state
+        .core
+        .clear_mcp_app_context(&id, query.render_id.as_deref(), query.note_id.as_deref())?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }

@@ -69,13 +69,6 @@ describe("routes", () => {
     { name: "settings", section: "crew", crewPage: "escape-dashboard", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "escape-settings" },
     { name: "settings", section: "crew", crewPage: "escape", id: "esc/1" },
-    { name: "settings", section: "crew", crewPage: "oracle" },
-    { name: "settings", section: "crew", crewPage: "oracle", repo: "p/app" },
-    { name: "settings", section: "crew", crewPage: "oracle-report", repo: "p/app" },
-    { name: "settings", section: "crew", crewPage: "oracle-report", repo: "p/app", id: "t-1" },
-    { name: "settings", section: "crew", crewPage: "backtest" },
-    { name: "settings", section: "crew", crewPage: "estimate" },
-    { name: "settings", section: "crew", crewPage: "report", id: "run-4n" },
     { name: "settings", section: "crew", crewPage: "lessons", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "lesson", repo: "p/app", id: "les/1" },
     { name: "settings", section: "crew", crewPage: "lesson-add", repo: "p/app" },
@@ -96,12 +89,21 @@ describe("routes", () => {
     expect(routeHref({ name: "settings", section: "crew", crewPage: "escapes" })).toBe("#/settings/crew/escapes");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "coverage" })).toBe("#/settings/crew/capacity/coverage");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "escape", id: "a b" })).toBe("#/settings/crew/escapes/detail?id=a+b");
-    expect(routeHref({ name: "settings", section: "crew", crewPage: "backtest" })).toBe("#/settings/crew/backtest");
     expect(parseRoute("#/settings/crew/areas/xyz")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true, crewPage: "areas" });
     expect(parseRoute("#/settings/crew/capacity/xyz")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true, crewPage: "capacity" });
     expect(parseRoute("#/settings/crew/nope")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true });
     // An id belongs only to the pages that name one.
     expect(parseRoute("#/settings/crew/escapes?id=x")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
+  });
+
+  it("retires dead Crew Settings pages to the parent Crew page with the unavailable note", () => {
+    for (const path of ["oracle", "oracle/report", "backtest", "backtest/estimate", "backtest/report"]) {
+      expect(parseRoute(`#/settings/crew/${path}?repo=p-app&id=run-4n`)).toEqual({
+        name: "settings",
+        section: "crew",
+        unknownCrewPage: true,
+      });
+    }
   });
 
   it("defaults #/crew to team, keeps #/crew/setup?project= round-tripping, and canonicalizes activity params", () => {
@@ -140,7 +142,9 @@ describe("routes", () => {
     expect(routeHref({ name: "crew", tab: "approvals" })).toBe("#/crew/inbox");
     expect(routeHref({ name: "crew", tab: "approvals", task: "task-1" })).toBe("#/crew/inbox");
     expect(routeHref({ name: "crew", tab: "review" })).toBe("#/crew/activity?filter=reviewer");
-    expect(routeHref({ name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 30 })).toBe("#/crew/activity?filter=reviewer&project=p%2Fapp");
+    expect(routeHref({ name: "crew", tab: "review", view: "merge-queue" })).toBe("#/crew/activity?filter=reviewer&view=merge-queue");
+    expect(canonicalCrewRoute({ name: "crew", tab: "review", view: "merge-queue" })).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "merge-queue" });
+    expect(routeHref({ name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 30 })).toBe("#/crew/activity?filter=reviewer&view=dashboard&project=p%2Fapp");
     expect(routeHref({ name: "crew", tab: "flow", task: "task-1" })).toBe("#/crew/activity?task=task-1");
 
     expect(parseRoute("#/crew/trust")).toEqual({ name: "crew", tab: "team" });
@@ -154,11 +158,12 @@ describe("routes", () => {
     expect(parseRoute("#/crew/lanes")).toEqual({ name: "crew", tab: "activity" });
     expect(parseRoute("#/crew/background")).toEqual({ name: "crew", tab: "activity" });
     expect(parseRoute("#/crew/review")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
-    expect(parseRoute("#/crew/review/merge-queue")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
-    expect(parseRoute("#/crew/review/digest")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
-    expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp&days=30")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
-    expect(parseRoute("#/crew/review/dashboard?project=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
-    expect(parseRoute("#/crew/review/dashboard?repo=")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/review/merge-queue")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "merge-queue" });
+    expect(parseRoute("#/crew/review/digest")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "digest" });
+    expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp&days=30")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "dashboard", repo: "p/app" });
+    expect(parseRoute("#/crew/review/dashboard?project=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "dashboard", repo: "p/app" });
+    expect(parseRoute("#/crew/review/dashboard?repo=")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "dashboard" });
+    expect(parseRoute("#/crew/activity?filter=reviewer&view=merge-queue")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "merge-queue" });
 
     // The old Settings Dashboard addresses redirect to Crew Activity filtered to Reviewer.
     expect(parseRoute("#/settings/crew/dashboard?repo=p%2Fapp&days=90")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
@@ -366,6 +371,57 @@ describe("closing Settings", () => {
     // The negative the issue reported: Back from here must not land on Settings again.
     window.history.back();
     await waitFor(() => expect(parseRoute(window.location.hash)).toEqual({ name: "usage" }));
+  });
+
+  it.each([undefined, "p-site"])("keeps Crew scope %s across browser Back and closes to the workspace", async (repo) => {
+    window.history.replaceState(null, "", "#/threads/t-crew");
+    navigate({ name: "settings", section: "crew" });
+    if (repo) navigate({ name: "settings", section: "crew", repo });
+    const root = window.location.hash;
+    const project = repo ?? "p-app";
+    navigate({ name: "settings", section: "crew", crewPage: "areas", repo: project });
+    expect(window.location.hash).toBe(`#/settings/crew/areas?repo=${project}`);
+    window.history.back();
+    await waitFor(() => expect(window.location.hash).toBe(root));
+    navigate({ name: "settings", section: "crew", crewPage: "capacity", repo: project });
+    navigate({ name: "settings", section: "crew", crewPage: "coverage", repo: project });
+    closeSettings({ name: "thread", id: "t-crew" });
+    await waitFor(() => expect(window.location.hash).toBe("#/threads/t-crew"));
+  });
+
+  it("discards the old Crew return scope on a section change and closes a direct visit safely", async () => {
+    window.history.replaceState(null, "", "#/settings/crew?repo=p-site");
+    navigate({ name: "settings", section: "crew", crewPage: "areas", repo: "p-site" });
+    navigate({ name: "settings", section: "chat" });
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/chat"));
+    navigate({ name: "settings", section: "crew" });
+    closeSettings({ name: "home" });
+    await waitFor(() => expect(window.location.hash).toBe("#/"));
+  });
+
+  it.each(["change scope", "close"])("honors a section change after Back, %s, and Forward to the previous detail", async (action) => {
+    window.history.replaceState(null, "", "#/settings/crew?repo=p-site");
+    navigate({ name: "settings", section: "crew", crewPage: "areas", repo: "p-site" });
+    window.history.back();
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/crew?repo=p-site"));
+    if (action === "close") {
+      closeSettings({ name: "home" });
+      expect(window.location.hash).toBe("#/");
+    } else {
+      navigate({ name: "settings", section: "crew", repo: "p-app" });
+      expect(window.location.hash).toBe("#/settings/crew?repo=p-app");
+    }
+    window.history.forward();
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/crew/areas?repo=p-site"));
+    navigate({ name: "settings", section: "appearance" });
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/appearance"));
+  });
+
+  it("closes a directly opened Crew visit from a detail", async () => {
+    window.history.replaceState(null, "", "#/settings/crew?repo=p-site");
+    navigate({ name: "settings", section: "crew", crewPage: "areas", repo: "p-site" });
+    closeSettings({ name: "home" });
+    await waitFor(() => expect(window.location.hash).toBe("#/"));
   });
 
   it("replaces its own entry when it arrived on its own address, so nothing grows", async () => {

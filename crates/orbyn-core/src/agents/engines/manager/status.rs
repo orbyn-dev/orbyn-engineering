@@ -163,6 +163,18 @@ impl EngineManager {
         self.changes.send_modify(|count| *count += 1);
     }
 
+    /// Synchronous counterpart for credential mutations: drops cached statuses without awaiting
+    /// and bumps the change epoch so subsequent non-refresh reads re-probe.
+    pub(crate) fn invalidate_statuses_sync(&self) {
+        if let Ok(mut cached) = self.statuses.try_lock() {
+            *cached = None;
+        }
+        self.model_reads.invalidate_all();
+        self.model_reads.announce("models");
+        lock(&self.variant_probes).clear();
+        self.changes.send_modify(|count| *count += 1);
+    }
+
     /// Stops `family`'s engine host when its API key or opt-in changes so the next spawn
     /// picks up the updated credential, and drops cached status and model lists.
     pub async fn recycle_host_for_credentials(&self, family: &str) {
@@ -200,6 +212,48 @@ impl EngineManager {
         Ok(self
             .status_of(driver.as_ref(), self.provider_checks_on())
             .await)
+    }
+
+    /// Resolves non-secret usage identity (`backend`, `endpoint`, `runtime_version`) from
+    /// the cached engine status, configured instance, and driver family without probing.
+    pub(crate) async fn run_usage_context(
+        &self,
+        engine_id: &str,
+        driver: &dyn EngineDriver,
+        model: Option<String>,
+    ) -> crate::store::RunUsageContext {
+        let cached = self
+            .statuses
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|list| list.iter().find(|s| s.id == engine_id).cloned());
+        let instance = self
+            .instances()
+            .ok()
+            .and_then(|list| list.into_iter().find(|one| one.id == engine_id));
+        let family = driver.family();
+        let backend = instance
+            .as_ref()
+            .map(|one| one.driver.trim().to_owned())
+            .filter(|text| !text.is_empty())
+            .or_else(|| cached.as_ref().and_then(|s| s.instance_of.clone()))
+            .or_else(|| (!family.trim().is_empty()).then_some(family));
+        let endpoint = instance
+            .as_ref()
+            .and_then(|one| one.base_url.as_deref().or(one.server_url.as_deref()))
+            .and_then(sanitize_endpoint_origin)
+            .or_else(|| cached.as_ref().and_then(|s| s.endpoint_origin.clone()));
+        let runtime_version = cached
+            .as_ref()
+            .and_then(|s| s.version.clone())
+            .filter(|v| !v.trim().is_empty());
+        crate::store::RunUsageContext {
+            model,
+            backend,
+            endpoint,
+            runtime_version,
+        }
     }
 
     /// The driver's status with the last start issue over it.
@@ -271,7 +325,15 @@ impl EngineManager {
             let program = path.to_string_lossy();
             if matches!(
                 family.as_str(),
-                "opencode" | "kiro" | "fx" | "antigravity" | "muse" | "pi" | "grok" | "gemini"
+                "opencode"
+                    | "kiro"
+                    | "fx"
+                    | "antigravity"
+                    | "muse"
+                    | "pi"
+                    | "grok"
+                    | "gemini"
+                    | "deepseek"
             ) && probe.version.is_none()
             {
                 probe.version = probe::probe_cli(&program, &["--version"]).await.version;
@@ -461,4 +523,36 @@ pub(in crate::agents::engines) fn compatibility(
         recommended_version: recommended,
         recommended_command,
     })
+}
+
+fn sanitize_endpoint_origin(raw: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(raw.trim()).ok()?;
+    let host = parsed.host_str()?;
+    let scheme = parsed.scheme();
+    if !matches!(scheme, "http" | "https") {
+        return None;
+    }
+    match parsed.port() {
+        Some(port) => Some(format!("{scheme}://{host}:{port}")),
+        None => Some(format!("{scheme}://{host}")),
+    }
+}
+
+#[cfg(test)]
+mod run_usage_context_tests {
+    use super::sanitize_endpoint_origin;
+
+    #[test]
+    fn sanitize_endpoint_origin_strips_userinfo_path_and_query() {
+        assert_eq!(
+            sanitize_endpoint_origin("https://user:secret@api.example.com:8443/v1/chat?key=1#frag"),
+            Some("https://api.example.com:8443".to_owned())
+        );
+        assert_eq!(
+            sanitize_endpoint_origin("http://127.0.0.1:4096/session"),
+            Some("http://127.0.0.1:4096".to_owned())
+        );
+        assert_eq!(sanitize_endpoint_origin("ftp://example.com/file"), None);
+        assert_eq!(sanitize_endpoint_origin("not-a-url"), None);
+    }
 }

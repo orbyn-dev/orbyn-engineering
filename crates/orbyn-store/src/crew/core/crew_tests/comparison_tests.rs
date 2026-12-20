@@ -13,13 +13,13 @@ use rusqlite::params;
 use super::{CoreError, NewProject, Store};
 use crate::testing::TempDir;
 
-fn open() -> (TempDir, Store) {
+pub(super) fn open() -> (TempDir, Store) {
     let dir = TempDir::new();
     let store = Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();
     (dir, store)
 }
 
-fn add_project(store: &Store, dir: &TempDir, name: &str, trusted: bool) -> String {
+pub(super) fn add_project(store: &Store, dir: &TempDir, name: &str, trusted: bool) -> String {
     let project = store
         .add_project(NewProject {
             path: &dir.path().join(format!("repo-{name}")).to_string_lossy(),
@@ -35,7 +35,7 @@ fn add_project(store: &Store, dir: &TempDir, name: &str, trusted: bool) -> Strin
     project.id
 }
 
-fn comparison(project: &str, id: &str) -> CounterexampleComparison {
+pub(super) fn comparison(project: &str, id: &str) -> CounterexampleComparison {
     let at = "2026-12-16T01:00:00Z".to_owned();
     CounterexampleComparison {
         id: id.into(),
@@ -115,7 +115,12 @@ fn comparison(project: &str, id: &str) -> CounterexampleComparison {
 
 /// Seeds the scenario version a comparison was admitted for, so the answer transaction's current-
 /// scenario recheck has a row to read. The comparison record itself carries the digest/version.
-fn seed_scenario(store: &Store, project: &str, record: &CounterexampleComparison, status: &str) {
+pub(super) fn seed_scenario(
+    store: &Store,
+    project: &str,
+    record: &CounterexampleComparison,
+    status: &str,
+) {
     store
         .writer()
         .execute(
@@ -135,7 +140,7 @@ fn seed_scenario(store: &Store, project: &str, record: &CounterexampleComparison
         .unwrap();
 }
 
-fn answer(choice: ComparisonChoice) -> ComparisonAnswer {
+pub(super) fn answer(choice: ComparisonChoice) -> ComparisonAnswer {
     ComparisonAnswer {
         choice,
         reason: None,
@@ -145,7 +150,7 @@ fn answer(choice: ComparisonChoice) -> ComparisonAnswer {
     }
 }
 
-fn rule_request(comparison: &CounterexampleComparison) -> RecordDecisionRequest {
+pub(super) fn rule_request(comparison: &CounterexampleComparison) -> RecordDecisionRequest {
     RecordDecisionRequest {
         domain: "product_behavior".into(),
         setting_key: Some("counterexample.reviews.switch-identity.v1".into()),
@@ -158,7 +163,7 @@ fn rule_request(comparison: &CounterexampleComparison) -> RecordDecisionRequest 
         rationale: Some(format!("Chosen by the person from comparison {}.", comparison.id)),
         assumptions: Some(vec!["Derived from the recorded paired replay of two valid fixes.".into()]),
         invalidation_conditions: Some(vec!["Replay when the scenario or revision changes.".into()]),
-        source_kind: Some(DecisionSourceKind::PersonDirect),
+        source_kind: Some(DecisionSourceKind::CounterexampleComparison),
         source_ref_id: Some(comparison.id.clone()),
         origin_revision: Some(comparison.revision.clone()),
         scopes: Some(vec![orbyn_contracts::CrewDecisionScopeInput {
@@ -227,19 +232,28 @@ fn a_comparison_is_trusted_audited_bounded_and_read_back() {
         .unwrap();
     assert_eq!(unchanged, settled);
 
-    // The list is bounded: 100 newest rows survive, older ones are refused.
+    // The list is bounded and auto-pruned: adding another settled comparison removes the
+    // oldest unbound one instead of wedging the project at the table cap.
     for index in 2..=100 {
-        store
-            .counterexample_insert_comparison(&comparison(&project, &format!("cmp-{index}")))
-            .unwrap();
+        let mut settled = comparison(&project, &format!("cmp-{index}"));
+        settled.state = ComparisonState::NoQuestion;
+        store.counterexample_insert_comparison(&settled).unwrap();
     }
-    assert!(matches!(
-        store.counterexample_insert_comparison(&comparison(&project, "cmp-101")),
-        Err(CoreError::Invalid(_))
-    ));
+    let mut extra = comparison(&project, "cmp-101");
+    extra.state = ComparisonState::NoQuestion;
+    store.counterexample_insert_comparison(&extra).unwrap();
     let listed = store.counterexample_comparisons(&project).unwrap();
     assert_eq!(listed.len(), 100);
     assert!(listed.iter().any(|record| record.id == "cmp-100"));
+    assert!(listed.iter().any(|record| record.id == "cmp-101"));
+    assert!(!listed.iter().any(|record| record.id == "cmp-1"));
+    assert!(
+        store
+            .list_audit(None, 200)
+            .unwrap()
+            .iter()
+            .any(|row| action(row) == "crew.counterexamples.comparison.prune")
+    );
 }
 
 #[test]
@@ -296,7 +310,10 @@ fn choosing_a_behavior_records_one_project_decision_in_the_same_commit() {
         .as_ref()
         .expect("a current version");
     assert_eq!(version.choice_kind, "custom");
-    assert_eq!(version.source_kind, DecisionSourceKind::PersonDirect);
+    assert_eq!(
+        version.source_kind,
+        DecisionSourceKind::CounterexampleComparison
+    );
     assert_eq!(version.source_ref_id.as_deref(), Some("cmp-1"));
     assert_eq!(version.approved_by, "person");
     assert_eq!(
@@ -311,7 +328,7 @@ fn choosing_a_behavior_records_one_project_decision_in_the_same_commit() {
     assert_eq!(evidence.len(), 1);
     assert_eq!(
         evidence[0].check_kind,
-        DecisionEvidenceCheckKind::ProjectTest
+        DecisionEvidenceCheckKind::CounterexampleComparison
     );
     assert_eq!(evidence[0].result, DecisionEvidenceResult::Pass);
     assert_eq!(evidence[0].check_id, "counterexample:cmp-1");
@@ -498,4 +515,59 @@ fn choosing_a_behavior_rechecks_the_current_scenario_inside_the_answer_commit() 
         .unwrap();
     assert_eq!(after.state, ComparisonState::AwaitingDecision);
     assert!(after.answer.is_none());
+}
+
+#[test]
+fn open_questions_are_never_pruned_at_the_comparison_cap() {
+    let (dir, store) = open();
+    let project = add_project(&store, &dir, "Trusted", true);
+    let mut open = comparison(&project, "cmp-open");
+    open.state = ComparisonState::AwaitingDecision;
+    store.counterexample_insert_comparison(&open).unwrap();
+    let mut deferred = comparison(&project, "cmp-deferred");
+    deferred.state = ComparisonState::Deferred;
+    store.counterexample_insert_comparison(&deferred).unwrap();
+    for index in 0..98 {
+        let mut settled = comparison(&project, &format!("cmp-settled-{index}"));
+        settled.state = ComparisonState::NoQuestion;
+        store.counterexample_insert_comparison(&settled).unwrap();
+    }
+    let mut fresh = comparison(&project, "cmp-fresh");
+    fresh.state = ComparisonState::NoQuestion;
+    store.counterexample_insert_comparison(&fresh).unwrap();
+    assert!(
+        store
+            .counterexample_comparison(&project, "cmp-open")
+            .is_ok()
+    );
+    assert!(
+        store
+            .counterexample_comparison(&project, "cmp-deferred")
+            .is_ok()
+    );
+    assert!(
+        store
+            .counterexample_comparison(&project, "cmp-settled-0")
+            .is_err()
+    );
+    assert_eq!(
+        store.counterexample_comparisons(&project).unwrap().len(),
+        100
+    );
+    let all_open = add_project(&store, &dir, "Open", true);
+    for index in 0..100 {
+        let mut open = comparison(&all_open, &format!("cmp-open-{index}"));
+        open.state = ComparisonState::AwaitingDecision;
+        store.counterexample_insert_comparison(&open).unwrap();
+    }
+    let mut fresh = comparison(&all_open, "cmp-new");
+    fresh.state = ComparisonState::NoQuestion;
+    assert!(matches!(
+        store.counterexample_insert_comparison(&fresh),
+        Err(CoreError::Invalid(_))
+    ));
+    assert_eq!(
+        store.counterexample_comparisons(&all_open).unwrap().len(),
+        100
+    );
 }

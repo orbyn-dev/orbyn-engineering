@@ -295,10 +295,9 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
         overview: state.overview
           ? { ...state.overview, voice: saved, plugins: updatePluginList(state.overview.plugins, STREAMING_VOICE_ID, { enabled: saved.enabled }) }
           : null,
-        voiceStatus: state.voiceStatus
-          ? { ...state.voiceStatus, engine: saved.engine, ready: saved.enabled && state.voiceStatus.model_installed }
-          : null,
+        voiceStatus: null,
       }));
+      await get().loadVoiceStatus();
       notifyPluginsUpdated();
       return saved;
     } catch (failure: unknown) {

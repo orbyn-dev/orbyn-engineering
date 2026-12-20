@@ -8,7 +8,7 @@ use tokio::sync::broadcast;
 
 use super::{
     is_newer_worker_candidate, parse_crew_subagent_bot_id, require_non_empty_id,
-    resolve_persisted_bot_identity, roster_kernel,
+    resolve_persisted_bot_identity,
 };
 use crate::app::Core;
 use crate::crew::guard::redact;
@@ -40,16 +40,7 @@ impl Core {
         &self,
         thread_id: &str,
     ) -> Result<Vec<DelegatedBotSummary>> {
-        if !self.kernel_read_selected(roster_kernel::QUERY_KEY) {
-            return Ok(self.persisted_channel_bots_original(thread_id));
-        }
-        let Ok(reader) = roster_kernel::ThreadBotsReader::for_thread(&self.store, thread_id) else {
-            return Ok(self.persisted_channel_bots_original(thread_id));
-        };
-        static FALLBACK: std::sync::Once = std::sync::Once::new();
-        self.invoke_or_original::<roster_kernel::ThreadBotsReadQuery>(reader, (), &FALLBACK, || {
-            Ok(self.persisted_channel_bots_original(thread_id))
-        })
+        Ok(self.persisted_channel_bots_original(thread_id))
     }
 
     pub(super) fn persisted_channel_bots_original(

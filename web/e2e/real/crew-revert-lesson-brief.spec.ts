@@ -24,7 +24,7 @@ import {
 import { libraryReady, startService, type Service } from "./service";
 
 /**
- * M25 & M31 on macOS against the real service, real git, real forge stand-in and real browser (no `seed-merges`):
+ * M25 & M31 on macOS or Linux against the real service, real git, real forge stand-in and real browser (no `seed-merges`):
  * - A real worker-made task passes, lands through Review (`POST /api/crew/tasks/{id}/merge` with `crew-forge-stand-in.ts`),
  *   and is reverted via `POST /api/crew/autopilot/review/{id}/revert` (+ corrective PR merge).
  * - Confirming the revert's logged escape in Settings > Crew > Escapes writes one `revert` lesson in `orbyn-core`.
@@ -35,7 +35,7 @@ import { libraryReady, startService, type Service } from "./service";
  *   increments the lesson's usage count (`Used in 1 brief`) in Settings > Crew > Lessons.
  */
 
-test.skip(process.platform !== "darwin", "A crew worker runs on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 test.describe.configure({ mode: "serial" });
 
 const WINDOW = { width: 1280, height: 792 };

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PREFS_KEY, defaults } from "./defaults";
-import { savedPrefs } from "./savedPrefs";
+import { pendingLegacyModelPrefs, savedPrefs } from "./savedPrefs";
 
 const ALL_TRUE = {
   questions: true,
@@ -86,6 +86,16 @@ describe("savedPrefs crewNotificationTriggers", () => {
     const reloaded = (await import("./index")).useUi;
     expect(reloaded.getState().crewNotificationTriggers).toEqual(custom);
   });
+});
+
+it("strips legacy browser-local model lists from prefs and keeps them for the service migration", () => {
+  localStorage.setItem("orbyn.prefs.migrated", "1");
+  putPrefs({ theme: "dark", modelHidden: ["codex:a", "codex:a", 4, ""], modelOrder: ["codex:b", null] });
+  const saved = savedPrefs();
+  expect("modelHidden" in saved).toBe(false);
+  expect("modelOrder" in saved).toBe(false);
+  expect(pendingLegacyModelPrefs()).toEqual({ hidden: ["codex:a"], order: ["codex:b"] });
+  expect(JSON.parse(localStorage.getItem(PREFS_KEY)!)).toEqual({ theme: "dark" });
 });
 
 it("cleans old browser recents in storage even after the preferences migration ran", () => {

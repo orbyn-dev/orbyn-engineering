@@ -136,7 +136,7 @@ test("the open thread follows its lifecycle without leaving its route", async ({
   await expect(item).toHaveAttribute("data-section", "active");
   await service.api("POST", `/api/threads/${selected.id}/runs`, { prompt: "[hang]" });
   await expect.poll(async () => (await current()).active_run?.state).toBe("running");
-  await expect(item.getByRole("link", { name: "Selected lifecycle Working" })).toBeVisible();
+  await expect(item.getByRole("link", { name: /Selected lifecycle.*Working/ })).toBeVisible();
   await expect(item).toHaveCount(1);
   await expect(page).toHaveURL((url) => url.hash === route);
   await service.api("POST", `/api/threads/${selected.id}/force-stop`, {});

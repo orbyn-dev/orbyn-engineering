@@ -2,18 +2,17 @@
 //! A person's answer is recorded with the comparison in one commit; only choosing fix 1 or
 //! fix 2 records a project decision, atomically. Deferral and dismissal record no policy.
 use orbyn_contracts::{
-    ComparisonChoice, ComparisonState, CounterexampleComparison, DecisionEvidenceResult,
+    AgUiEvent, ComparisonChoice, ComparisonState, CounterexampleComparison, DecisionEvidenceResult,
     RecordDecisionRequest,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::Store;
+use super::crew_counterexample_retention::{MAX_COMPARISONS, make_room_for_comparison};
 use super::crew_counterexamples::{audit, check, parse};
 use crate::crew_decisions::{InitialEvidence, record_decision_in_tx};
 use crate::error::{CoreError, Result};
 use crate::util::now;
-
-const MAX_COMPARISONS: i64 = 100;
 
 /// SHA-256 over the immutable comparison evidence: scenario version, candidates, schedule, the
 /// four results and the question. Answers, state and timestamps are excluded.
@@ -112,16 +111,7 @@ impl Store {
         self.commit(|tx, _| {
             let project = &comparison.project_id;
             check(tx, project)?;
-            let count: i64 = tx.query_row(
-                "SELECT count(*) FROM crew_counterexample_comparisons WHERE project_id=?1",
-                [project],
-                |row| row.get(0),
-            )?;
-            if count >= MAX_COMPARISONS {
-                return Err(CoreError::Invalid(
-                    "Delete an older Counterexamples comparison before adding another.".into(),
-                ));
-            }
+            make_room_for_comparison(tx, project)?;
             // One experiment per project: no second live comparison and no live run at once.
             let live: i64 = tx.query_row(
                 "SELECT count(*) FROM crew_counterexample_comparisons
@@ -196,6 +186,31 @@ impl Store {
         change: impl FnOnce(&mut CounterexampleComparison) -> Result<()>,
         rule: Option<ComparisonRuleWrite<'_>>,
     ) -> Result<CounterexampleComparison> {
+        self.counterexample_answer_comparison_checked(
+            project,
+            id,
+            expected_digest,
+            action,
+            change,
+            rule,
+            None,
+        )
+    }
+
+    /// [`Self::counterexample_answer_comparison`] with an optional read of the external checkout
+    /// revision run inside this transaction, after the digest, answer and current-scenario checks
+    /// and before the rule or answer commit. A changed revision aborts before anything is written.
+    #[allow(clippy::too_many_arguments)]
+    pub fn counterexample_answer_comparison_checked(
+        &self,
+        project: &str,
+        id: &str,
+        expected_digest: &str,
+        action: &str,
+        change: impl FnOnce(&mut CounterexampleComparison) -> Result<()>,
+        rule: Option<ComparisonRuleWrite<'_>>,
+        recheck: Option<&dyn Fn() -> Result<()>>,
+    ) -> Result<CounterexampleComparison> {
         self.commit(|tx, _| {
             check(tx, project)?;
             let mut record = comparison_record(tx, project, id)?;
@@ -254,6 +269,9 @@ impl Store {
                         "The scenario changed or was retired. Reopen it before choosing.".into(),
                     ));
                 }
+                if let Some(recheck) = recheck {
+                    recheck()?;
+                }
             }
             if record == before {
                 return Ok(record);
@@ -261,7 +279,7 @@ impl Store {
             if let Some(rule) = rule {
                 let evidence = InitialEvidence {
                     check_id: rule.check_id,
-                    check_kind: orbyn_contracts::DecisionEvidenceCheckKind::ProjectTest,
+                    check_kind: orbyn_contracts::DecisionEvidenceCheckKind::CounterexampleComparison,
                     tested_revision: rule.tested_revision,
                     config_digest: rule.config_digest,
                     result: DecisionEvidenceResult::Pass,
@@ -288,6 +306,45 @@ impl Store {
                 "UPDATE crew_counterexample_comparisons SET record=?3 WHERE project_id=?1 AND id=?2",
                 params![project, id, serde_json::to_string(&record)?],
             )?;
+            Ok(record)
+        })
+    }
+
+    /// Settles one running comparison and appends its thread card event in the same transaction.
+    /// A cancelled or already settled comparison cannot be overwritten and emits no event.
+    pub fn counterexample_settle_comparison(
+        &self,
+        project: &str,
+        id: &str,
+        action: &str,
+        change: impl FnOnce(&mut CounterexampleComparison) -> Result<()>,
+        events: Option<(&str, &[AgUiEvent])>,
+    ) -> Result<CounterexampleComparison> {
+        self.commit(|tx, appended| {
+            check(tx, project)?;
+            let mut record = comparison_record(tx, project, id)?;
+            let before = record.clone();
+            change(&mut record)?;
+            if record != before {
+                record.updated_at = now();
+                audit(tx, project, action, id)?;
+                tx.execute(
+                    "UPDATE crew_counterexample_comparisons SET record=?3 WHERE project_id=?1 AND id=?2",
+                    params![project, id, serde_json::to_string(&record)?],
+                )?;
+                if let Some((thread_id, events)) = events {
+                    let belongs: i64 = tx.query_row(
+                        "SELECT count(*) FROM threads WHERE id=?1 AND project_id=?2",
+                        params![thread_id, project],
+                        |row| row.get(0),
+                    )?;
+                    if belongs > 0 {
+                        for event in events {
+                            super::insert_event(tx, appended, thread_id, None, event)?;
+                        }
+                    }
+                }
+            }
             Ok(record)
         })
     }

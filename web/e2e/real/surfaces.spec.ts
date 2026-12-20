@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPanelTab, startProject, type Service } from "./service";
+import { tabMenuAction } from "../support/workspacePanel";
 
 /** Diff and file surfaces reading a real checkout through the real service. */
 
@@ -80,11 +81,11 @@ test("the Changes panel: letters, test filter, find, split, whitespace, collapse
   await page.getByRole("button", { name: "View options", exact: true }).click();
   await expect(page.getByRole("menuitemradio", { name: "Split" })).toBeDisabled();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Maximise panel", exact: true }).first().click();
+  await tabMenuAction(page, "Maximise panel");
   await option("menuitemradio", "Split");
   await expect(page.locator(".sp2").first()).toBeVisible();
   await option("menuitemradio", "Unified");
-  await page.getByRole("button", { name: "Restore", exact: true }).first().click();
+  await tabMenuAction(page, "Restore");
 
   await row(/^Modified spaced\.txt/).click();
   await option("menuitemcheckbox", "Ignore whitespace");

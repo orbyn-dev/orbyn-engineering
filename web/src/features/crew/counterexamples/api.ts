@@ -58,6 +58,8 @@ export function counterexamplesApi(projectId: string) {
       request<CounterexampleComparisonView>("POST", `${base}/comparisons`, body),
     comparison: (id: string, signal?: AbortSignal) =>
       request<CounterexampleComparisonView>("GET", comparisonPath(id), undefined, signal),
+    cancelComparison: (id: string) =>
+      request<CounterexampleComparisonView>("POST", `${comparisonPath(id)}/cancel`),
     decideComparison: (id: string, body: ComparisonDecideRequest) =>
       request<CounterexampleComparisonView>("POST", `${comparisonPath(id)}/decide`, body),
   };

@@ -236,7 +236,7 @@ impl Core {
                 "Replay the comparison when the scenario, fixture or checkout revision changes."
                     .into(),
             ]),
-            source_kind: Some(DecisionSourceKind::PersonDirect),
+            source_kind: Some(DecisionSourceKind::CounterexampleComparison),
             source_ref_id: Some(record.id.clone()),
             origin_revision: Some(record.revision.clone()),
             scopes: if scopes.is_empty() {
@@ -329,6 +329,34 @@ impl Core {
             }
             _ => None,
         };
+        let check_revision = if matches!(
+            body.choice,
+            ComparisonChoice::ChooseFix1
+                | ComparisonChoice::ChooseFix2
+                | ComparisonChoice::AcceptBoth
+        ) {
+            let project = record.project_id.clone();
+            let thread = record.thread_id.clone();
+            let expected_revision = record.revision.clone();
+            Some(move || -> Result<()> {
+                // Re-resolve the root and HEAD inside the store transaction: a commit or a
+                // thread worktree change between the read check and the answer write must
+                // refuse the answer instead of saving a rule from stale evidence.
+                let current = self.scenario_revision_blocking(&project, thread.as_deref())?;
+                if current != expected_revision {
+                    return Err(CoreError::Stale(
+                        "The checkout revision changed after this comparison. Replay it before choosing."
+                            .into(),
+                    ));
+                }
+                Ok(())
+            })
+        } else {
+            None
+        };
+        let recheck = check_revision
+            .as_ref()
+            .map(|check| check as &dyn Fn() -> Result<()>);
         let action = action_for(body.choice);
         let next_state = state_for(body.choice);
         let answer = ComparisonAnswer {
@@ -352,22 +380,24 @@ impl Core {
                     tested_revision: &record.revision,
                     config_digest: &record.digest,
                 };
-                self.store.counterexample_answer_comparison(
+                self.store.counterexample_answer_comparison_checked(
                     project,
                     id,
                     &record.digest,
                     action,
                     change,
                     Some(rule),
+                    recheck,
                 )?
             }
-            None => self.store.counterexample_answer_comparison(
+            None => self.store.counterexample_answer_comparison_checked(
                 project,
                 id,
                 &record.digest,
                 action,
                 change,
                 None,
+                recheck,
             )?,
         };
         Ok(self.comparison_view(saved).await)

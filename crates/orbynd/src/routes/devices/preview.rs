@@ -97,6 +97,7 @@ pub async fn open(
             OpenHow {
                 private: body.private,
                 profile: body.profile,
+                workspace_profile: None,
             },
         )
         .await?;

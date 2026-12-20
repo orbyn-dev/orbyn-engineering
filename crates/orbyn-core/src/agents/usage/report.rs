@@ -194,10 +194,10 @@ impl UsageCenter {
 
         let mut cursor_ledger: Vec<StoredUsageRequest> = Vec::new();
         let mut cursor_legacy: Vec<RunUsageTotal> = Vec::new();
-
         if let Some(store) = store {
             // Request-level rows: effective after replacement corrections and cumulative snapshots.
-            for row in store.effective_usage_requests(None)? {
+            for row in store.effective_usage_requests_iter(None) {
+                let row = row?;
                 if row.operation != "billable" {
                     continue;
                 }

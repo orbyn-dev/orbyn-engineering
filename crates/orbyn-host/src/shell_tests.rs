@@ -488,3 +488,41 @@ async fn a_page_job_takes_only_its_own_answer_and_a_late_one_is_dropped() {
     // An answer for a job that gave up is accepted and dropped.
     assert!(bridge.on_line(r#"{"type":"page_check_answer","request_id":"a","status":200}"#));
 }
+
+#[tokio::test]
+async fn an_overlay_job_takes_only_its_own_answer_and_cleans_up() {
+    let bridge = Arc::new(ShellBridge::default());
+    assert!(matches!(
+        bridge.ask_page(json!({ "type": "computer_overlay_dispatch" }), "a"),
+        Err(CoreError::Unsupported(_))
+    ));
+
+    let (lines, mut sent) = mpsc::unbounded_channel();
+    bridge.attach(lines);
+    let asked = bridge
+        .ask_page(
+            json!({ "type": "computer_overlay_dispatch", "command": { "kind": "clear" } }),
+            "a",
+        )
+        .expect("the shell is attached");
+    assert_eq!(
+        sent.recv().await.unwrap()["type"],
+        "computer_overlay_dispatch"
+    );
+    assert!(bridge.on_line(r#"{"type":"computer_overlay_answer","request_id":"b","ok":true}"#));
+    assert!(bridge.on_line(r#"{"type":"computer_overlay_answer","request_id":"a","ok":true}"#));
+    assert_eq!(asked.await.unwrap()["ok"], true);
+}
+
+#[test]
+fn overlay_mode_messages_follow_the_service_mode() {
+    let bridge = ShellBridge::default();
+    let (lines, mut sent) = mpsc::unbounded_channel();
+    bridge.attach(lines);
+    assert!(bridge.set_overlay_mode(ComputerMode::Controlled));
+    assert_eq!(sent.try_recv().unwrap()["mode"], "controlled");
+    assert!(bridge.set_overlay_mode(ComputerMode::Off));
+    assert_eq!(sent.try_recv().unwrap()["mode"], "guide_only");
+    let clear = sent.try_recv().expect("clear on off");
+    assert_eq!(clear["command"]["kind"], "clear");
+}

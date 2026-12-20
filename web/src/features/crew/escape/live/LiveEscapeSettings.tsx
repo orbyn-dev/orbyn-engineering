@@ -1,5 +1,5 @@
 import { ErrorState, Loading } from "../../../../product/ui/states";
-import { useCrewPreview } from "../../autopilot/approvals/useCrew";
+import { useCrewFlag } from "../../flow/live/useCrewFlag";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
@@ -14,7 +14,7 @@ const suffix = (stored: boolean) => (stored ? "" : " · default");
  * stays a drawn value beside its Planned pill, and nothing on this screen sends a write.
  */
 export function LiveEscapeSettings() {
-  const on = useCrewPreview();
+  const on = useCrewFlag();
   // No route is read while the service's Crew Preview is off: the read sits in the body, mounted only here.
   if (!on) return null;
   return <SettingsBody />;

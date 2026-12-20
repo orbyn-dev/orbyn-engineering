@@ -118,7 +118,9 @@ fn synthetic_scale_matrix() {
     print_rss("rss after wide shutdown");
 
     // 3. Long dependency chains: activation, repeated reads, reverse-order disposal.
-    for k in [10usize, 50, 100, 200, 500, 1000] {
+    // The root query adds one level, so `MAX_DEPENDENCY_DEPTH - 1` services is the deepest chain.
+    let max_chain = crate::plugins::kernel::builder::MAX_DEPENDENCY_DEPTH - 1;
+    for k in [10usize, 32, max_chain] {
         let graph = Graph::chain(k);
         let mut samples = Vec::new();
         for _ in 0..10 {

@@ -148,13 +148,13 @@ pub struct RunUsageContext {
     pub runtime_version: Option<String>,
 }
 
-const COLUMNS: &str = "id, request_key, workspace, account, harness, backend, endpoint, runtime_version, session, run, bot, attempt, request_id, sequence, at, day, evidence, activity, model, tier, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, prompt_tokens, reasoning_tokens, reasoning_in_output, total_tokens, semantics, operation, replaces_key, reported_cost, reported_currency, parent_key, overlap, raw_usage, created_at";
+pub(super) const COLUMNS: &str = "id, request_key, workspace, account, harness, backend, endpoint, runtime_version, session, run, bot, attempt, request_id, sequence, at, day, evidence, activity, model, tier, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, prompt_tokens, reasoning_tokens, reasoning_in_output, total_tokens, semantics, operation, replaces_key, reported_cost, reported_currency, parent_key, overlap, raw_usage, created_at";
 
 fn u64_from_i64(value: Option<i64>) -> Option<u64> {
     value.and_then(|count| u64::try_from(count).ok())
 }
 
-fn row_to_request(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredUsageRequest> {
+pub(super) fn row_to_request(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredUsageRequest> {
     Ok(StoredUsageRequest {
         id: row.get(0)?,
         request_key: row.get(1)?,
@@ -216,6 +216,7 @@ impl Store {
             ));
         }
         let created_at = now();
+        let cutoff = super::usage_retention::retention_cutoff(&created_at)?;
         let inserted = self.commit(|tx, _| {
             let changed = tx.execute(
                 "INSERT OR IGNORE INTO usage_requests (
@@ -271,45 +272,11 @@ impl Store {
             )?;
             if changed == 1 {
                 link_request_parents(tx, request)?;
+                super::usage_retention::prune_expired_on_record(tx, &cutoff)?;
             }
             Ok(changed == 1)
         })?;
         Ok(inserted)
-    }
-
-    /// Every stored request event from `since` (a UTC day) onward, oldest first.
-    pub fn usage_requests_since(&self, since: Option<&str>) -> Result<Vec<StoredUsageRequest>> {
-        let conn = self.reader();
-        let mut rows = Vec::new();
-        match since {
-            Some(day) => {
-                let mut statement = conn.prepare(&format!(
-                    "SELECT {COLUMNS} FROM usage_requests WHERE day >= ?1 ORDER BY id ASC"
-                ))?;
-                let mapped = statement.query_map([day], row_to_request)?;
-                for row in mapped {
-                    rows.push(row?);
-                }
-            }
-            None => {
-                let mut statement = conn.prepare(&format!(
-                    "SELECT {COLUMNS} FROM usage_requests ORDER BY id ASC"
-                ))?;
-                let mapped = statement.query_map([], row_to_request)?;
-                for row in mapped {
-                    rows.push(row?);
-                }
-            }
-        }
-        Ok(rows)
-    }
-
-    /// Effective request rows from `since` onward: replacement corrections supersede the
-    /// rows they name, cumulative snapshots collapse to the latest row per
-    /// `(account, harness, session, attempt, operation)`, and every row stays in the result
-    /// so the caller can show attribution-only rows (context, included children/history).
-    pub fn effective_usage_requests(&self, since: Option<&str>) -> Result<Vec<StoredUsageRequest>> {
-        Ok(resolve_effective(self.usage_requests_since(since)?))
     }
 
     /// One request row by its key.
@@ -457,7 +424,8 @@ fn link_request_parents(tx: &rusqlite::Transaction<'_>, request: &NewUsageReques
 }
 
 /// Resolves stored request rows into the rows that contribute to totals, without dropping
-/// attribution-only rows from the result.
+/// attribution-only rows from the result. Mirrors the SQL paged reader for tests.
+#[cfg(test)]
 pub fn resolve_effective(rows: Vec<StoredUsageRequest>) -> Vec<StoredUsageRequest> {
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -466,9 +434,7 @@ pub fn resolve_effective(rows: Vec<StoredUsageRequest>) -> Vec<StoredUsageReques
         .filter(|row| row.semantics == "replacement")
         .filter_map(|row| row.replaces_key.clone())
         .collect();
-    // A cumulative snapshot is a running total, not a new billable request: keep the latest
-    // row of each (account, harness, session, attempt, operation) group. Rows with a sequence
-    // order by (sequence, id); a later snapshot with the same sequence still wins by id.
+    // Keep session, run and row identities distinct even when their values coincide.
     let mut cumulative: BTreeMap<(String, String, String, u32, String), usize> = BTreeMap::new();
     for (index, row) in rows.iter().enumerate() {
         if row.semantics != "cumulative" {
@@ -477,7 +443,11 @@ pub fn resolve_effective(rows: Vec<StoredUsageRequest>) -> Vec<StoredUsageReques
         let key = (
             row.account.clone(),
             row.harness.clone(),
-            row.session.clone().unwrap_or_default(),
+            match (row.session.as_deref(), row.run.as_deref()) {
+                (Some(session), _) if !session.trim().is_empty() => format!("session:{session}"),
+                (_, Some(run)) if !run.trim().is_empty() => format!("run:{run}"),
+                _ => format!("row:{}", row.id),
+            },
             row.attempt,
             row.operation.clone(),
         );

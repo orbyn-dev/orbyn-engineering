@@ -58,10 +58,23 @@ impl Core {
     /// (owner ruling, 2026-11-20). A spend no read can settle refuses the start as the budget's own
     /// unreadable case does: an unknown spend is never read as under budget.
     pub(super) fn refuse_spent_crew_budget(&self, brief: &Brief) -> Result<(), CrewError> {
+        self.refuse_spent_turn_budget(brief.crew_id.as_str())
+    }
+
+    /// Refuses a channel bot launch once its crew has spent the crew-wide turn budget. Channel
+    /// task launches are recorded in `crew_runs` as channel rows, so the same tally counts both.
+    pub(in crate::crew) fn refuse_spent_channel_turn_budget(
+        &self,
+        crew_id: &str,
+    ) -> Result<(), CrewError> {
+        self.refuse_spent_turn_budget(crew_id)
+    }
+
+    fn refuse_spent_turn_budget(&self, crew_id: &str) -> Result<(), CrewError> {
         let Some(limit) = self.crew_turn_budget()? else {
             return Ok(());
         };
-        let spent = match self.store.crew_turns_spent_in_crew(brief.crew_id.as_str()) {
+        let spent = match self.store.crew_turns_spent_in_crew(crew_id) {
             Ok(spent) => spent,
             Err(error) => {
                 tracing::warn!(

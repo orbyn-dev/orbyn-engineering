@@ -33,6 +33,7 @@ pub mod crew_reality;
 pub mod crew_routines;
 mod crew_workspaces;
 mod db;
+pub use db::ReadGuard;
 mod devices;
 mod governance;
 mod hub;
@@ -104,8 +105,9 @@ pub use pulls::issue_watches::{IssueWatchRow, IssueWatchUpdate};
 pub use pulls::issues::{TrackerConnection, tracker_of, tracker_text as tracker_name};
 pub use pulls::queue::{PullGuideWrite, WatchRow, WatchUpdate};
 pub use runs::{
-    Admission, CumulativeTokens, NewUsageRequest, Recovery, RunUsageContext, RunUsageTotal,
-    StoredUsageRequest, WriterRecoveryInput,
+    Admission, CumulativeTokens, MAX_USAGE_REQUEST_ROWS, NewUsageRequest, Recovery,
+    RunUsageContext, RunUsageTotal, StoredUsageRequest, USAGE_REQUEST_RETENTION_DAYS,
+    UsageRequestsIter, WriterRecoveryInput,
 };
 pub use session_plan::receipt::SoloPlanStamp;
 pub use session_plan::session_plan_prerequisites;
@@ -125,7 +127,7 @@ pub(crate) const LATEST_EVENT_SCAN: i64 = 5000;
 
 pub struct Store {
     pub(crate) write: Mutex<Connection>,
-    pub(crate) read: Mutex<Connection>,
+    pub(crate) read: db::read_pool::ReadPool,
     pub(crate) epoch: String,
     pub(crate) hub: EventHub,
     pub(crate) project_changes: tokio::sync::watch::Sender<u64>,
@@ -134,6 +136,8 @@ pub struct Store {
     /// Counts local changes that queued an account field, to wake the sync worker.
     pub(crate) account_changes: tokio::sync::watch::Sender<u64>,
     pub(crate) upgrade: Option<orbyn_contracts::DatabaseUpgrade>,
+    /// Name of a corrupt database moved aside when this start created a fresh one.
+    pub(crate) quarantined: Option<String>,
     /// One lock per Crew task being cancelled, so two cancels of a task run one after the other.
     pub(crate) cancels:
         Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,

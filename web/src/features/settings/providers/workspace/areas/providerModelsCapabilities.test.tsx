@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../../../mock/api";
 import { useConnection } from "../../../../../product/state/connection";
 import { useModelStore } from "../../../../../product/state/modelStore";
-import { useUi } from "../../../../../product/state/ui";
 import { useWorkspace } from "../../../../../product/state/workspace";
 import { installMockFetch } from "../../../../../test-support";
 import { ProvidersSection } from "../../Providers";
@@ -15,7 +14,6 @@ beforeEach(() => {
   mock = installMockFetch();
   useConnection.setState({ offline: false });
   useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
-  useUi.setState({ modelHidden: [], modelOrder: [] });
 });
 afterEach(() => {
   useConnection.setState({ offline: false });

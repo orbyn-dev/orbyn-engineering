@@ -15,10 +15,12 @@ use crate::store::step_watches::Observation;
 use crate::util::{local_device_name, new_id, now};
 use orbyn_contracts::{ReviewStepWatch, StartStepWatch, StepWatch, StepWatchCheck};
 
-use super::step_watch_kernel::{
-    STEP_WATCHES_QUERY_KEY, StepWatchFilter, StepWatchQuery, StepWatchReader,
-};
 use super::watch::MAX_WATCH_FAILURES;
+
+/// Single-owner runner lease for the Step Watch polling pass.
+const STEP_WATCH_RUNNER_JOB: &str = "step-watch";
+const STEP_WATCH_LEASE_TTL_SECS: u64 = 120;
+const STEP_WATCH_STUCK_TIMEOUT_SECS: u64 = 900;
 
 async fn repository(cwd: &Path) -> Result<CrewRepository> {
     let remote = git_hardened(cwd, &["remote", "get-url", "origin"]).await?;
@@ -230,33 +232,8 @@ impl Core {
         rows
     }
 
-    fn invoke_step_watches(
-        &self,
-        scope: Option<&str>,
-        filter: StepWatchFilter,
-        original: impl FnOnce() -> Result<Vec<StepWatch>>,
-    ) -> Result<Vec<StepWatch>> {
-        self.store.drain_pending_step_cards()?;
-        let reader = match scope {
-            Some(p) => StepWatchReader::for_project(&self.store, p),
-            None => StepWatchReader::for_all(&self.store),
-        };
-        let Ok(reader) = reader else {
-            return original();
-        };
-        let input = (filter, self.step_polling());
-        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
-        self.invoke_or_original::<StepWatchQuery>(reader, input, &FALLBACK_WARNED, original)
-    }
-
     pub fn project_step_watches(&self, project: &str) -> Result<Vec<StepWatch>> {
-        if !self.kernel_read_selected(STEP_WATCHES_QUERY_KEY) {
-            return self.project_step_watches_original(project);
-        }
-        self.store.project(project)?;
-        let f = StepWatchFilter::Project(project.to_owned());
-        let orig = || self.project_step_watches_original(project);
-        self.invoke_step_watches(Some(project), f, orig)
+        self.project_step_watches_original(project)
     }
 
     pub(crate) fn project_step_watches_original(&self, project: &str) -> Result<Vec<StepWatch>> {
@@ -265,13 +242,7 @@ impl Core {
     }
 
     pub fn thread_step_watches(&self, id: &str) -> Result<Vec<StepWatch>> {
-        if !self.kernel_read_selected(STEP_WATCHES_QUERY_KEY) {
-            return self.thread_step_watches_original(id);
-        }
-        let (thread, repo) = (self.scoped_thread(id)?, self.pull_repo(id)?);
-        let f = StepWatchFilter::Thread(thread.project_id.clone(), id.to_owned(), repo);
-        let orig = || self.thread_step_watches_original(id);
-        self.invoke_step_watches(Some(&thread.project_id), f, orig)
+        self.thread_step_watches_original(id)
     }
 
     pub(crate) fn thread_step_watches_original(&self, id: &str) -> Result<Vec<StepWatch>> {
@@ -285,11 +256,7 @@ impl Core {
     }
 
     pub fn step_needs_you(&self) -> Result<Vec<StepWatch>> {
-        if !self.kernel_read_selected(STEP_WATCHES_QUERY_KEY) {
-            return self.step_needs_you_original();
-        }
-        let orig = || self.step_needs_you_original();
-        self.invoke_step_watches(None, StepWatchFilter::NeedsYou, orig)
+        self.step_needs_you_original()
     }
 
     pub(crate) fn step_needs_you_original(&self) -> Result<Vec<StepWatch>> {
@@ -391,14 +358,17 @@ impl Core {
         } else {
             None
         };
+        let changed_paths = crew
+            .as_ref()
+            .map(|crew| crew.changed_paths.clone())
+            .unwrap_or_default();
+        let affected = crew.as_ref().map(|crew| crew.decision_ids.as_slice());
         if !self.step_polling() {
             return Err(changed());
         }
-        let (card, event) = self
-            .store
-            .record_step_and_observation(row, crew.as_deref())?;
+        let (card, event) = self.store.record_step_and_observation(row, affected)?;
         if let Some(event) = event {
-            self.route_observation(&event, &[])?;
+            self.route_observation(&event, &changed_paths)?;
         }
         Ok(card)
     }
@@ -411,9 +381,59 @@ impl Core {
             tracing::warn!("could not read pending step watches");
             return;
         };
+        let mut by_project: BTreeMap<String, Vec<Observation>> = BTreeMap::new();
         for row in rows {
-            if self.observe_step(row).await.is_err() {
-                tracing::debug!("step observation was interrupted or superseded");
+            by_project
+                .entry(row.card.project_id.clone())
+                .or_default()
+                .push(row);
+        }
+        for (project, rows) in by_project {
+            let lease = if self.config.crew_preview {
+                match self.acquire_runner_lease(
+                    &project,
+                    orbyn_contracts::AcquireRunnerLeaseRequest {
+                        job_key: STEP_WATCH_RUNNER_JOB.into(),
+                        owner_host: local_device_name(),
+                        ttl_secs: STEP_WATCH_LEASE_TTL_SECS,
+                        stuck_timeout_secs: STEP_WATCH_STUCK_TIMEOUT_SECS,
+                    },
+                    None,
+                ) {
+                    Ok(Some(lease)) => Some(lease),
+                    Ok(None) => continue,
+                    Err(error) => {
+                        tracing::warn!(%error, project = %project, "step watch runner lease unavailable; skipping project");
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            for row in rows {
+                if let Some(lease) = &lease
+                    && self
+                        .renew_runner_lease(
+                            &project,
+                            STEP_WATCH_RUNNER_JOB,
+                            &lease.lease_token,
+                            STEP_WATCH_LEASE_TTL_SECS,
+                            None,
+                        )
+                        .ok()
+                        .flatten()
+                        .is_none()
+                {
+                    tracing::warn!(project = %project, "step watch runner lease lost or expired; stopping polling");
+                    break;
+                }
+                if self.observe_step(row).await.is_err() {
+                    tracing::debug!("step observation was interrupted or superseded");
+                }
+            }
+            if let Some(lease) = lease {
+                let _ =
+                    self.release_runner_lease(&project, STEP_WATCH_RUNNER_JOB, &lease.lease_token);
             }
         }
     }

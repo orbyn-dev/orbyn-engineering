@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use orbyn_contracts as wire;
 
-use super::kernel::{NeedsYouReader, check_cancelled};
+use super::reader::{NeedsYouReader, check_cancelled};
 use super::{
     CAP, QUESTION_MAX, REASON_MAX, Scope, WORKER_STOPPED_TWICE, dismissible, fixed_reason, line,
     self_stop, stop_words,
@@ -323,6 +323,67 @@ impl NeedsYouReader<'_> {
             });
         }
 
+        // An escalated Counterexamples finding whose repair went to a channel-delegated task
+        // (not a formal Crew task row) needs the person. It is a decision row: not dismissible, and
+        // its Open thread action returns to the finding's Chief thread. Re-assigning or dismissing
+        // the finding clears the item; a linked Crew task row is already shown by its own rule.
+        check_cancelled(cancel)?;
+        if scope.crew().is_none() {
+            for finding in self.store.counterexample_escalated_findings()? {
+                if !scope.keeps(Some(&finding.project_id), "") {
+                    continue;
+                }
+                let Some(task_id) = finding
+                    .assignment
+                    .as_ref()
+                    .and_then(|assignment| assignment.task_id.clone())
+                else {
+                    continue;
+                };
+                if self.store.crew_task(&task_id).ok().flatten().is_some() {
+                    continue;
+                }
+                if !seen.insert(task_id.clone()) {
+                    continue;
+                }
+                let safe_title = crate::crew::guard::redact(&finding.title);
+                let name = line(crate::redaction::cut_safely(
+                    &person.dotted(&safe_title),
+                    REASON_MAX,
+                ));
+                let sentence = format!(
+                    "Counterexample '{}' still failed verification after {} repairs. Automatic work stopped; a person decides next.",
+                    safe_title, finding.attempts
+                );
+                let reason = line(crate::redaction::cut_safely(
+                    &person.dotted(&sentence),
+                    REASON_MAX,
+                ));
+                items.push(wire::NeedsYouItem {
+                    id: task_id,
+                    kind: wire::NeedsYouKind::TaskNeedsPerson,
+                    project_id: Some(finding.project_id.clone()),
+                    crew_id: None,
+                    since: finding.updated_at.clone(),
+                    dismissible: false,
+                    reason,
+                    name,
+                    engine: None,
+                    model: None,
+                    task_kind: None,
+                    question: None,
+                    question_hidden: false,
+                    checks_undecided: Some(true),
+                    thread_id: finding.thread_id.clone(),
+                    question_id: None,
+                    worker_role: None,
+                    code: None,
+                    free_bytes: None,
+                    floor_gb: None,
+                });
+            }
+        }
+
         // Live low-disk pause: surface any scoped project whose volume is below crew_min_free_gb
         // so the Inbox and Dashboard warn immediately even before a start fails. Not dismissible:
         // it clears once disk space meets the floor.
@@ -377,6 +438,39 @@ impl NeedsYouReader<'_> {
             }
         }
 
+        // Open bounded maintenance repair proposals are durable Inbox waits. They are
+        // project-scoped (no crew), so a crew-scoped board read skips them.
+        check_cancelled(cancel)?;
+        if !matches!(scope, Scope::Crew(_)) {
+            let project = scope.project();
+            for proposal in self.store.open_crew_feature_repair_proposals(project)? {
+                if !seen.insert(proposal.id.clone()) {
+                    continue;
+                }
+                items.push(wire::NeedsYouItem {
+                    id: proposal.id,
+                    kind: wire::NeedsYouKind::RepairProposal,
+                    project_id: Some(proposal.project_id),
+                    crew_id: None,
+                    since: proposal.created_at,
+                    dismissible: false,
+                    reason: fixed_reason(wire::NeedsYouKind::RepairProposal).map(str::to_owned),
+                    name: line(person.labelled(proposal.title.trim())),
+                    engine: None,
+                    model: None,
+                    task_kind: None,
+                    question: None,
+                    question_hidden: false,
+                    checks_undecided: None,
+                    thread_id: None,
+                    question_id: None,
+                    worker_role: None,
+                    code: None,
+                    free_bytes: None,
+                    floor_gb: None,
+                });
+            }
+        }
         Ok(())
     }
 }

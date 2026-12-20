@@ -7,10 +7,10 @@ use async_trait::async_trait;
 use orbyn_contracts::{
     ComparisonCandidate, ComparisonClassification, ComparisonDecisionOutcome, ComparisonStart,
     ComparisonState, ComparisonVariant, ComparisonVersionStatus, CounterexampleComparisonView,
-    CounterexampleFixture, CounterexampleSample, CounterexampleScenario, RunnerCapabilities,
-    RunnerFixture, RunnerIdentity, RunnerRequest, RunnerResponse, RunnerTree, ScenarioCache,
-    ScenarioDraft, ScenarioItem, ScenarioRule, ScenarioSpec, ScenarioStep, ScheduleOutcome,
-    ViolationKind,
+    CounterexampleFixture, CounterexampleSample, CounterexampleScenario, RunnerBuildStamp,
+    RunnerCapabilities, RunnerFixture, RunnerIdentity, RunnerRequest, RunnerResponse, RunnerTree,
+    ScenarioCache, ScenarioDraft, ScenarioItem, ScenarioRule, ScenarioSpec, ScenarioStep,
+    ScheduleOutcome, ViolationKind,
 };
 use tokio::sync::watch;
 
@@ -24,6 +24,7 @@ mod reality;
 mod reality_e2e;
 mod reality_edges;
 use double::*;
+mod hardening;
 mod safety;
 mod variants;
 
@@ -208,6 +209,7 @@ pub(super) fn initial(first: &str) -> CounterexampleSample {
         actions: vec![first.into()],
         loading: false,
         completed: false,
+        mutation_boundary: false,
     }
 }
 
@@ -222,6 +224,7 @@ pub(super) fn blank(target: &str, seq: u32) -> CounterexampleSample {
         actions: Vec::new(),
         loading: true,
         completed: false,
+        mutation_boundary: false,
     }
 }
 
@@ -236,6 +239,7 @@ pub(super) fn labelled(target: &str, shown: &str, seq: u32) -> CounterexampleSam
         actions: Vec::new(),
         loading: true,
         completed: false,
+        mutation_boundary: false,
     }
 }
 
@@ -250,6 +254,7 @@ pub(super) fn mismatch(target: &str, previous: &str, seq: u32) -> Counterexample
         actions: vec![previous.into()],
         loading: false,
         completed: false,
+        mutation_boundary: false,
     }
 }
 
@@ -264,5 +269,6 @@ pub(super) fn settled(target: &str, seq: u32) -> CounterexampleSample {
         actions: vec![target.into()],
         loading: false,
         completed: true,
+        mutation_boundary: false,
     }
 }

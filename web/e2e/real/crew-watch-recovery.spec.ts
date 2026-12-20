@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { NeedsYouList } from "../../src/generated/NeedsYouList";
 import type { BackgroundCrew } from "../../src/generated/BackgroundCrew";
 import type { BackgroundRunDetail } from "../../src/generated/BackgroundRunDetail";
 import type { BackgroundWatchChanges } from "../../src/generated/BackgroundWatchChanges";
@@ -13,10 +14,10 @@ import { startProject, type Service } from "./service";
  * 1. `on_failing: "needs_you"` (all platforms, no engine installed): a passing baseline raises nothing, the pass->fail
  *    change raises one Needs you row, the fail->pass change writes "Passing again" (`action: "resolved"`) and clears
  *    that row, and turning the watch off writes one `turned_off` row.
- * 2. `on_failing: "template"` (macOS-only, stand-in engine): a passing baseline raises nothing and keeps no `run_id`,
+ * 2. `on_failing: "template"` (macOS and Linux, stand-in engine): a passing baseline raises nothing and keeps no `run_id`,
  *    the pass->fail change starts the crew's template (`action: "started_template"` with `run_id`), the started run
  *    is verified via `BackgroundRunDetail` API and Crew Activity, and the fail->pass recovery writes "Passing again"
- *    (`action: "none"`) in the API history with an empty Crew Inbox.
+ *    (`action: "none"`) in the API history without resolving the worker’s independent tripwire stop.
  *
  * Both tests use the debug-only `watchWindowSecs` (`ORBYN_CREW_WATCH_WINDOW_SECS`) and
  * `devBackgroundWatchIntervalMs` (`ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS`) overrides so three windows complete
@@ -165,7 +166,7 @@ test.describe("watch recovery with needs_you", () => {
 
     // Crew Inbox reflects the resolved Needs you item.
     await page.goto(`${service.page}#/crew/inbox`);
-    await expect(page.getByText("Nothing needs you")).toBeVisible({
+    await expect(page.getByText("No pending requests", { exact: true })).toBeVisible({
       timeout: PAGE_READY,
     });
 
@@ -185,8 +186,8 @@ test.describe("watch recovery with needs_you", () => {
 
 test.describe("watch recovery with on_failing: template", () => {
   test.skip(
-    process.platform !== "darwin",
-    "Crew workers are macOS-only in beta",
+    process.platform !== "darwin" && process.platform !== "linux",
+    "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).",
   );
 
   let service: Service;
@@ -275,7 +276,17 @@ test.describe("watch recovery with on_failing: template", () => {
       });
       expect(failed.changes[0]?.run_id).toBeTruthy();
       runId = failed.changes[0]!.run_id!;
-      expect(await needs()).toBe(0);
+      // The stand-in may already have stopped. Only its task can raise a decision.
+      const taskId = failed.changes[0]!.task_id;
+      expect(taskId).toBeTruthy();
+      const inbox = () => service.api<NeedsYouList>("GET", "/api/crew/needs-you");
+      const stop = {
+        kind: "tripwire_stop", id: taskId, crew_id: runId, dismissible: true,
+        reason: "The same check kept failing, so the worker stopped.",
+      };
+      const pending = await inbox();
+      expect(pending.count).toBe(pending.items.length);
+      expect(pending.items).toMatchObject(pending.count ? [stop] : []);
 
       // 3. The started run is readable via the real API and appears in Crew Activity.
       const detail = await service.api<BackgroundRunDetail>(
@@ -284,6 +295,7 @@ test.describe("watch recovery with on_failing: template", () => {
       );
       expect(detail.run.id).toBe(runId);
       expect(detail.crew_id).toBe(crew.id);
+      expect(detail.run.task_id).toBe(taskId);
 
       await page.goto(`${service.page}#/crew/activity`);
       const activity = page.getByRole("list", { name: "Crew activity" });
@@ -317,10 +329,16 @@ test.describe("watch recovery with on_failing: template", () => {
         kind: "baseline",
         action: "none",
       });
+      // Passing clears no independent decision. The stand-in cannot repair CI and
+      // trips the repeated-check guard. Only dismissing that exact stop empties Inbox.
+      await expect.poll(inbox, { timeout: PAGE_READY }).toMatchObject({ count: 1, items: [stop] });
+      expect(await service.api("POST", "/api/crew/needs-you/dismiss", {
+        kind: stop.kind, id: taskId,
+      })).toEqual({ dismissed: true });
       expect(await needs()).toBe(0);
 
       await page.goto(`${service.page}#/crew/inbox`);
-      await expect(page.getByText("Nothing needs you")).toBeVisible({
+      await expect(page.getByText("No pending requests", { exact: true })).toBeVisible({
         timeout: PAGE_READY,
       });
     } finally {

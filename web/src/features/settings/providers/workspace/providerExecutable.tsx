@@ -6,7 +6,7 @@ import { Dialog } from "../../../../ui/Dialog";
 import { NativeButton } from "../../../../ui/native";
 import { ApiFailure, api } from "../../api";
 import { Callout, TonePill } from "./providerReadinessUi";
-import { familyOf, shortenHome } from "./providerWorkspaceData";
+import { shortenHome } from "./providerWorkspaceData";
 import { useDraftValue } from "./state/providerDrafts";
 
 const VALIDATION: Record<ProviderExecutableView["validation"], { tone: "good" | "wait" | "bad"; label: string }> = {
@@ -23,7 +23,6 @@ export function ExecutableNotice({ engine, view, loading, error, onLocate }: {
   error: string | null;
   onLocate(): void;
 }) {
-  if (familyOf(engine) === "deepseek") return null;
   if (error) {
     return (
       <Callout title="Couldn’t read the chosen executable" tone="alert">
@@ -32,7 +31,7 @@ export function ExecutableNotice({ engine, view, loading, error, onLocate }: {
     );
   }
   if (loading && !view) return null;
-  if (!view || view.runtime.source === "bundled") return null;
+  if (!view) return null;
   const path = view.override_path ?? view.runtime.path ?? null;
   if (view.override_path && view.validation !== "ok") {
     return (
@@ -151,7 +150,7 @@ export function LocateDialog({ engine, view, loading, onClose, onChanged, onRech
         <div className="pw-box">
           <b>Current executable</b>
           <p>
-            {currentPath ? shortenHome(currentPath) : "Not reported"} · {source === "bundled" ? "Bundled runtime" : source === "external" ? "External executable" : "Unknown source"}
+            {currentPath ? shortenHome(currentPath) : "Not reported"} · {source === "external" ? "External executable" : "Unknown source"}
             {shown.override_path ? " · chosen by you" : " · discovered default"}
           </p>
           <div className="pw-tags">

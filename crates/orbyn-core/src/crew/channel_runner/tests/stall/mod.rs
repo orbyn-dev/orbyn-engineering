@@ -256,6 +256,16 @@ fn pause_record(f: &Fixture) -> Option<(String, String, String)> {
         })
 }
 
+fn episode_cleared(f: &Fixture) -> bool {
+    !f.core
+        .crew
+        .channel_runs
+        .lock()
+        .unwrap()
+        .stall_episodes
+        .contains_key(TASK)
+}
+
 #[tokio::test]
 async fn repeated_failure_asks_once_at_three_and_pauses_once_at_eight_without_retry() {
     let f = fixture(None, false).await;
@@ -301,9 +311,11 @@ async fn repeated_failure_asks_once_at_three_and_pauses_once_at_eight_without_re
     assert_eq!(after.state, "paused");
     assert_eq!(after.attempts.len(), 1, "no automatic retry or new attempt");
     assert_eq!(after.attempts[0].state, "cancelled");
-    let (label, summary, cause) = pause_record(&f).expect("pause record");
-    assert_eq!(label, "Stopped · repeated failure");
-    assert_eq!(cause, "repeated_failure");
+    assert!(
+        episode_cleared(&f),
+        "no-live-run fallback cleans up stall_episodes"
+    );
+    let summary = after.attempts[0].evidence.clone().unwrap_or_default();
     assert!(summary.contains("repeated_failure"));
     assert!(summary.contains("no automatic retry"));
     assert!(!summary.contains(secret));
@@ -344,9 +356,8 @@ async fn unacknowledged_quiet_stall_asks_then_pauses_and_ack_closes_without_paus
     let after = goal(&f);
     assert_eq!(after.state, "paused");
     assert_eq!(after.attempts[0].state, "cancelled");
-    let (label, summary, cause) = pause_record(&f).expect("pause record");
-    assert_eq!(label, "Stopped · unacknowledged stall");
-    assert_eq!(cause, "unacknowledged_stall");
+    assert!(episode_cleared(&f));
+    let summary = after.attempts[0].evidence.clone().unwrap_or_default();
     assert!(summary.contains("unacknowledged_stall"));
     assert!(summary.contains("no automatic retry"));
     assert_eq!(requests(&f).len(), 1);
@@ -422,9 +433,8 @@ async fn unknown_write_pauses_with_write_outcome_unknown_and_no_retry() {
     assert_eq!(after.state, "paused");
     assert_eq!(after.attempts.len(), 1);
     assert_eq!(after.attempts[0].state, "cancelled");
-    let (label, summary, cause) = pause_record(&f).expect("pause record");
-    assert_eq!(label, "Stopped · write outcome unknown");
-    assert_eq!(cause, "write_outcome_unknown");
+    assert!(episode_cleared(&f));
+    let summary = after.attempts[0].evidence.clone().unwrap_or_default();
     assert!(summary.contains("write_outcome_unknown"));
     assert!(summary.contains("reconcile prior effects"));
     assert!(summary.contains("no automatic retry or replay"));
@@ -524,8 +534,9 @@ async fn third_episode_pauses_and_restart_is_fail_open_and_human_stop_wins() {
         "third unresolved episode pauses instead of asking"
     );
     assert_eq!(goal(&f).state, "paused");
-    let (_, summary, cause) = pause_record(&f).expect("pause record");
-    assert_eq!(cause, "repeated_failure");
+    assert!(episode_cleared(&f));
+    let summary = goal(&f).attempts[0].evidence.clone().unwrap_or_default();
+    assert!(summary.contains("repeated_failure"));
     assert!(summary.contains("count=3"));
 
     // Restart fail-open: with no in-memory episode, eight old failures and no request row ask

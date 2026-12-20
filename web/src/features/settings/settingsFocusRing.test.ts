@@ -114,17 +114,26 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
   });
 });
 
-describe("the phone settings section row (pb-k55-chips)", () => {
-  it("gives a tabbed chip's ring room inside the row's scroller instead of clipping it", () => {
+describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () => {
+  it("draws the 260px drawer and scrim inside the 640px breakpoint with tokens and an inset row ring", () => {
     const phone = media(pages, 640);
-    const nav = (() => {
-      for (const [, selectors = "", body = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (selectors.trim() === ".settings-nav") return body;
+    const block = (selector: string) => {
+      for (const [, selectors = "", body = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (selectors.trim() === selector) return body;
       return "";
-    })();
-    // The scroller clips its content, so the room must be inside the clip: the 2px ring and its 2px offset need 4px.
-    expect(nav).toMatch(/overflow-y:\s*hidden/);
-    expect(px(nav, "padding")).toBeGreaterThanOrEqual(4);
-    expect(px(nav, "margin")).toBeLessThanOrEqual(-4);
-    expect(px(nav, "scroll-padding")).toBeGreaterThanOrEqual(4);
+    };
+    const drawer = block(".settings-page > .settings-side");
+    expect(drawer).toMatch(/position:\s*absolute/);
+    expect(drawer).toMatch(/inset:\s*0 auto 0 0/);
+    expect(drawer).toMatch(/z-index:\s*3/);
+    expect(drawer).toMatch(/width:\s*var\(--sidebar-w, 260px\)/);
+    expect(drawer).toMatch(/max-width:\s*82%/);
+    expect(drawer).toMatch(/box-shadow:\s*16px 0 44px var\(--color-shadow\)/);
+    expect(drawer).toMatch(/visibility:\s*hidden/);
+    expect(block('.settings-page[data-nav-open="true"] > .settings-side')).toMatch(/visibility:\s*visible/);
+    expect(rule(pages, ".settings-scrim")).toMatch(/background:\s*var\(--color-backdrop\)/);
+    expect(rule(pages, ".settings-narrow-bar")).toMatch(/padding:\s*8px 16px/);
+    expect(rule(pages, ".settings-nav a:focus-visible")).toMatch(/outline-offset:\s*-2px/);
+    expect(phone).not.toMatch(/\.settings-nav\s*\{[^}]*flex-direction:\s*row/);
+    expect(phone).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 });

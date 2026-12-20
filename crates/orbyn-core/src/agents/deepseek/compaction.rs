@@ -34,7 +34,9 @@ use tokio::sync::mpsc;
 use crate::agents::driver::EngineEvent;
 use crate::agents::driver::host::HostAcpAgent;
 
-use super::runtime::Bundled;
+mod usage;
+pub(crate) use usage::TurnUsage;
+use usage::turn_usage;
 
 const SESSIONS_DIR: &str = "sessions";
 const SUPPORTED_FORMAT_VERSION: u64 = 4;
@@ -75,11 +77,31 @@ impl CompactionCounts {
     }
 }
 
-/// One readable DSH session log: the highest event seq and its committed compactions.
+/// One readable DSH session log: the highest event seq, its committed compactions,
+/// and per-turn billable token usage rows.
 #[derive(Debug, Default)]
 pub(crate) struct SessionLog {
     pub last_seq: Option<u64>,
     pub compactions: Vec<CompactionCounts>,
+    pub usages: Vec<TurnUsage>,
+}
+
+/// Baseline seq of a DSH session log observed when the session opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LogBaseline {
+    /// New session with no prior rows (missing log or header-only log).
+    Empty,
+    /// Existing session whose highest seq at turn start was `u64`.
+    Known(u64),
+    /// Initial baseline read failed; fallback rows are skipped so pre-resume rows
+    /// can never be booked again.
+    Unknown,
+}
+
+enum LogRead {
+    Missing,
+    Read(SessionLog),
+    Unreadable,
 }
 
 /// Reads the current generation of one DSH session log. None when the session
@@ -90,21 +112,43 @@ pub(crate) fn read_session_log(
     cwd: &Path,
     session_id: &str,
 ) -> Option<SessionLog> {
-    if session_id.is_empty() {
-        return None;
+    match read_session_log_status(dsh_home, cwd, session_id) {
+        LogRead::Read(log) => Some(log),
+        LogRead::Missing | LogRead::Unreadable => None,
     }
-    let root = dsh_home.join(SESSIONS_DIR);
-    for dir in session_dirs(&root, cwd, session_id) {
-        let Some((path, compressed)) = current_generation(&dir) else {
-            continue;
-        };
-        return read_generation(&path, compressed, session_id);
-    }
-    None
 }
 
-/// Wraps a run's event channel. Every event is forwarded unchanged; for a bundled
-/// DeepSeek run the DSH session log is read when the engine names its session (to
+fn read_session_log_status(dsh_home: &Path, cwd: &Path, session_id: &str) -> LogRead {
+    if session_id.is_empty() {
+        return LogRead::Missing;
+    }
+    let root = dsh_home.join(SESSIONS_DIR);
+    let dirs = match session_dirs(&root, cwd, session_id) {
+        Ok(dirs) => dirs,
+        Err(_) => return LogRead::Unreadable,
+    };
+    let mut saw_unreadable = false;
+    for dir in dirs {
+        match current_generation(&dir) {
+            Ok(Some((path, compressed))) => {
+                return match read_generation(&path, compressed, session_id) {
+                    Some(log) => LogRead::Read(log),
+                    None => LogRead::Unreadable,
+                };
+            }
+            Ok(None) => continue,
+            Err(_) => saw_unreadable = true,
+        }
+    }
+    if saw_unreadable {
+        LogRead::Unreadable
+    } else {
+        LogRead::Missing
+    }
+}
+
+/// Wraps a run's event channel. Every event is forwarded unchanged; for a DeepSeek
+/// run the DSH session log is read when the engine names its session (to
 /// record the starting seq) and again at Finished, and each compaction written during
 /// this run is emitted as context.compacted before Finished reaches the run store.
 /// Only compactions from this run are emitted; older rows are skipped by seq.
@@ -116,29 +160,72 @@ pub(crate) fn watch(
     let (sender, mut receiver) = mpsc::channel(FORWARD_BUFFER);
     tokio::spawn(async move {
         let mut session: Option<String> = None;
-        let mut since: Option<u64> = None;
+        let mut baseline = LogBaseline::Unknown;
+        let mut saw_billable_usage = false;
         while let Some(event) = receiver.recv().await {
             let finished = matches!(&event, EngineEvent::Finished(_));
             if let EngineEvent::Session(id) = &event
                 && session.as_deref() != Some(id.as_str())
             {
-                since = read_session_log(&dsh_home, &cwd, id).and_then(|log| log.last_seq);
+                baseline = match read_session_log_status(&dsh_home, &cwd, id) {
+                    LogRead::Missing => LogBaseline::Empty,
+                    LogRead::Read(log) => match log.last_seq {
+                        Some(seq) => LogBaseline::Known(seq),
+                        None => LogBaseline::Empty,
+                    },
+                    LogRead::Unreadable => LogBaseline::Unknown,
+                };
                 session = Some(id.clone());
+            }
+            if let EngineEvent::Usage(usage) = &event
+                && crate::agents::usage::provider_usage::has_billable_tokens(&usage.raw)
+            {
+                saw_billable_usage = true;
             }
             if finished
                 && let Some(id) = &session
                 && let Some(log) = read_session_log(&dsh_home, &cwd, id)
             {
+                let is_new_seq = |seq: u64| match baseline {
+                    LogBaseline::Empty => true,
+                    LogBaseline::Known(since) => seq > since,
+                    LogBaseline::Unknown => false,
+                };
                 for counts in log
                     .compactions
                     .into_iter()
-                    .filter(|counts| since.is_none_or(|since| counts.seq > since))
+                    .filter(|counts| is_new_seq(counts.seq))
                 {
                     let event = EngineEvent::Agui(AgUiEvent::Custom {
                         name: "context.compacted".into(),
                         value: counts.payload(),
                     });
                     if events.send(event).await.is_err() {
+                        return;
+                    }
+                }
+                if !saw_billable_usage && baseline != LogBaseline::Unknown {
+                    let new_usages: Vec<TurnUsage> = log
+                        .usages
+                        .into_iter()
+                        .filter(|usage| is_new_seq(usage.seq))
+                        .collect();
+                    for usage in &new_usages {
+                        if events
+                            .send(EngineEvent::Usage(usage.to_thread_usage(id)))
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                    if new_usages.len() > 1
+                        && let Some(sum) = TurnUsage::sum(&new_usages)
+                        && events
+                            .send(EngineEvent::Usage(sum.to_run_summary_usage()))
+                            .await
+                            .is_err()
+                    {
                         return;
                     }
                 }
@@ -151,31 +238,36 @@ pub(crate) fn watch(
     sender
 }
 
-/// Wraps a run's events only for a ready bundled DeepSeek runtime; every other
-/// driver's channel passes through unchanged.
-pub(crate) fn watch_bundled(
-    bundled: Option<&Bundled>,
+/// Wraps a run's event channel for any DeepSeek ACP run:
+/// an external DeepSeek run resolves
+/// `launch_env["DSH_HOME"]` -> ambient `DSH_HOME` -> `~/.dsh`.
+pub(crate) fn watch_acp(
+    family: &str,
+    launch_env: &[(String, String)],
     events: mpsc::Sender<EngineEvent>,
     cwd: &Path,
 ) -> mpsc::Sender<EngineEvent> {
-    match bundled {
-        Some(Bundled::Ready(launch)) => watch(events, launch.dsh_home.clone(), cwd.to_path_buf()),
-        _ => events,
+    if family != "deepseek" {
+        return events;
     }
+    let Some(home) = super::auth::resolve_dsh_home(launch_env) else {
+        return events;
+    };
+    watch(events, home, cwd.to_path_buf())
 }
 
-/// The hosted-path counterpart: DeepSeek's hosted ACP agent carries DSH_HOME in its
-/// launch environment; every other family passes through unchanged.
+/// The hosted-path counterpart: DeepSeek's hosted ACP agent resolves `DSH_HOME`
+/// from its launch environment, ambient `DSH_HOME`, or `~/.dsh`; every other
+/// family passes through unchanged.
 pub(crate) fn watch_hosted(
     agent: Option<&HostAcpAgent>,
     events: mpsc::Sender<EngineEvent>,
     cwd: &Path,
 ) -> mpsc::Sender<EngineEvent> {
-    let Some(home) = agent
-        .filter(|agent| agent.id == "deepseek")
-        .and_then(|agent| agent.env.iter().find(|(name, _)| name == "DSH_HOME"))
-        .map(|(_, home)| PathBuf::from(home.as_str()))
-    else {
+    let Some(agent) = agent.filter(|agent| agent.id == "deepseek") else {
+        return events;
+    };
+    let Some(home) = super::auth::resolve_dsh_home(&agent.env) else {
         return events;
     };
     watch(events, home, cwd.to_path_buf())
@@ -185,17 +277,19 @@ fn is_real_dir(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
 }
 
-fn session_dirs(root: &Path, cwd: &Path, session_id: &str) -> Vec<PathBuf> {
+fn session_dirs(root: &Path, cwd: &Path, session_id: &str) -> std::io::Result<Vec<PathBuf>> {
     let encoded = encode_segment(session_id);
     let exact = root.join(project_key(cwd)).join(&encoded);
     if is_real_dir(&exact) {
-        return vec![exact];
+        return Ok(vec![exact]);
     }
     // The project key is lossy and bounded; fall back to the session id alone under
     // the sessions root, which still selects one session directory.
     let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return found;
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(found),
+        Err(err) => return Err(err),
     };
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -207,12 +301,12 @@ fn session_dirs(root: &Path, cwd: &Path, session_id: &str) -> Vec<PathBuf> {
         }
     }
     found.sort();
-    found
+    Ok(found)
 }
 
-fn current_generation(dir: &Path) -> Option<(PathBuf, bool)> {
+fn current_generation(dir: &Path) -> std::io::Result<Option<(PathBuf, bool)>> {
     let mut best: Option<(u64, bool, PathBuf)> = None;
-    let entries = std::fs::read_dir(dir).ok()?;
+    let entries = std::fs::read_dir(dir)?;
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
             continue;
@@ -242,7 +336,7 @@ fn current_generation(dir: &Path) -> Option<(PathBuf, bool)> {
             best = Some((version, compressed, entry.path()));
         }
     }
-    best.map(|(_, compressed, path)| (path, compressed))
+    Ok(best.map(|(_, compressed, path)| (path, compressed)))
 }
 
 fn parse_generation(text: &str) -> Option<u64> {
@@ -351,6 +445,9 @@ fn read_generation(path: &Path, compressed: bool, session_id: &str) -> Option<Se
             }
             _ => {}
         }
+        if let Some(usage) = turn_usage(&row, seq) {
+            log.usages.push(usage);
+        }
     }
     Some(log)
 }
@@ -444,3 +541,5 @@ fn encode_segment(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod usage_tests;

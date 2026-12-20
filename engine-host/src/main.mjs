@@ -1,6 +1,5 @@
 import { runHost } from "./host.mjs";
 import { acpFamily } from "./families/acp.mjs";
-import { claudeFamily } from "./families/claude.mjs";
 import { codexFamily } from "./families/codex.mjs";
 import { cursorFamily, isBenignSdkRejection } from "./families/cursor.mjs";
 import { fake } from "./families/fake.mjs";
@@ -21,20 +20,11 @@ const families = {
   // the host neither ships nor fetches one, and speaks the protocol in src/families/acp.mjs.
   acp: acpFamily(),
 };
-// The SDKs are dependencies. `ORBYN_CLAUDE_SDK_MODULE` and `ORBYN_CURSOR_SDK_MODULE` name another place to load them from (an
+// The SDK is a dependency. `ORBYN_CURSOR_SDK_MODULE` names another place to load it from (an
 // absolute path to the package's entry file, used by the tests that check a missing SDK); a plain name is imported as usual.
 // Without an override the host loads the folder shipped beside it, else `node_modules` in development (src/sdkLocation.mjs).
 const sdkImport = (override, name) => importSdk(override, name);
 const familyEnabled = (key) => !["0", "false"].includes(process.env[key]);
-// Claude is enabled by default; set ORBYN_ENGINE_HOST_CLAUDE=0 or =false to opt out.
-if (familyEnabled("ORBYN_ENGINE_HOST_CLAUDE")) {
-  families.claude = claudeFamily({
-    loadSdk: () =>
-      sdkImport(process.env.ORBYN_CLAUDE_SDK_MODULE, "@anthropic-ai/claude-agent-sdk").catch((cause) => {
-        throw new Error("The Claude Agent SDK is not available in this build.", { cause });
-      }),
-  });
-}
 // Cursor is enabled by default; set ORBYN_ENGINE_HOST_CURSOR=0 or =false to opt out. The key, if any, is only CURSOR_API_KEY in the environment the core passes at spawn.
 if (familyEnabled("ORBYN_ENGINE_HOST_CURSOR")) {
   families.cursor = cursorFamily({

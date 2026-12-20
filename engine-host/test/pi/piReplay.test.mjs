@@ -30,7 +30,7 @@ test("simple: one prompt streams Pi's own events and ends once as completed with
   assert.equal(r.done.ok, true);
   assert.equal(r.done.result.reason, "completed");
   assert.equal(r.done.result.threadDisposition, "reusable");
-  assert.deepEqual(r.done.result.usage, { inputTokens: 1786, outputTokens: 28, cachedInputTokens: 0, reasoningTokens: 22, contextWindow: 1048576 });
+  assert.deepEqual(r.done.result.usage, { inputTokens: 1786, outputTokens: 28, cachedInputTokens: 0, cacheWrite: 0, reasoningTokens: 22, cost: { total: 0.00007710612 }, contextWindow: 1048576 });
   assert.match(r.turnId, /^[0-9a-f]{8}$/, "the user message entry is the turn id");
   // The frames go out in order: the response that accepts the run, then the run's own frames, the turn id last before runDone.
   const order = r.frames.map((f) => f.type);

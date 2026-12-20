@@ -525,6 +525,10 @@ button.composer-control:hover:not(:disabled) {
    The Crew setup rows have their own stylesheet beside the component. */
 .model-readiness-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: min(30dvh, 15rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   gap: 4px;
   padding: 0 8px 6px;
 }
@@ -534,6 +538,7 @@ button.composer-control:hover:not(:disabled) {
 }
 .model-readiness .eh-gap-text {
   flex: 1 1 14rem;
+  overflow-wrap: anywhere;
 }
 .model-readiness .eh-gap-end {
   max-width: 100%;

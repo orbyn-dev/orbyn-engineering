@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PERSON_HEADER } from "../../api/personKey";
+import { withoutSharedStream } from "../../api/streamHub";
 import { readKept, writeKept } from "../../lib/keptData";
 import type { EngineHostState } from "../../generated/EngineHostState";
 import { EngineHostGroup } from "../settings/engineHost/HostGroup";
@@ -28,7 +29,7 @@ function service(hosts: { family: string; state: EngineHostState; restart_count?
 
 function Processes() { const { rows, reload } = useHostProcesses(); return <ul aria-label="Processes"><HostProcessRows rows={rows} reload={reload} /></ul>; }
 
-beforeEach(() => { setEngineHostApi(null); });
+beforeEach(() => { setEngineHostApi(null); withoutSharedStream(); });
 afterEach(() => { setEngineHostApi(null); vi.unstubAllGlobals(); });
 
 it("the real client is writable and sends Stop as one POST with the person key and stop_background false, while the read carries no key", async () => {

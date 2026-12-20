@@ -333,8 +333,8 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(screen.queryByRole("region", { name: "Independent oracle" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Reviewer backtest" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Free disk space Crew needs" })).toBeNull();
-    expect(screen.queryByText(/Review capacity|Independent oracle|Reviewer backtest|Free disk space Crew needs/i)).toBeNull();
-    expect(screen.queryByRole("button", { name: /Open Review capacity|Open Escapes|Open Independent oracle|Open Reviewer backtest/ })).toBeNull();
+    expect(screen.queryByText(/Independent oracle|Reviewer backtest|Free disk space Crew needs/i)).toBeNull();
+    expect(screen.queryByRole("link", { name: /Open Independent oracle|Open Reviewer backtest/ })).toBeNull();
     expect(document.getElementById("crew-free-disk-space")).toBeNull();
   });
 
@@ -547,7 +547,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     // Switching Reviewer from Claude High to OpenCode resets effort to Default and updates ProviderLogo
     await pickModel(user, "Model for Reviewer", "OpenCode", "Big Pickle");
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "review")?.effort).toBe("Default");
-    const updatedLogos = Array.from(table.querySelectorAll<SVGSVGElement>(".crew-model-combo svg.provider-logo"));
+    const updatedLogos = Array.from(screen.getByRole("table", { name: "Default team template" }).querySelectorAll<SVGSVGElement>(".crew-model-combo svg.provider-logo"));
     expect(updatedLogos[2]).toHaveAttribute("data-provider", "opencode");
     const reviewerEffort = screen.getByRole("button", { name: "Effort for Reviewer" });
     await user.click(reviewerEffort);

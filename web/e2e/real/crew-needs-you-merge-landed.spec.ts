@@ -25,8 +25,8 @@ import { libraryReady, startService, type Service } from "./service";
 /**
  * KC3 (M23): a merge a worker landed that waits for the person's review at once (`merge_waiting`), with no later push by a person
  * and without the watch. `crew-needs-you-merge.spec.ts` raises that item only by a person's commit that breaks the repository's
- * check and the person's `watch` operation; this spec raises it from the merge itself. Crew workers run only on macOS, so it runs
- * on a Mac and skips everywhere else.
+ * check and the person's `watch` operation; this spec raises it from the merge itself. Crew workers run on macOS and Linux,
+ * so it runs where confinement exists and skips on Windows and other platforms.
  *
  * WHAT THE STAND-IN DOES, AND WHAT THE SERVICE DOES. The worker is the fake Claude and the forge is `crew-forge-stand-in.ts`, set
  * to squash: the service checks the candidate merged onto the forge's branch, publishes the branch, opens the pull request, reads
@@ -61,7 +61,7 @@ let mergeCommit: string;
 const originalTmpdir = process.env.TMPDIR;
 
 test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "Crew workers run on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -270,7 +270,7 @@ test("that merge is one Inbox row, one sidebar count, one Activity drawer and on
   await mergeRow.getByRole("button", { name: "Open in Activity" }).click();
   await expect
     .poll(() => decodeURIComponent(new URL(page.url()).hash))
-    .toBe(`#/crew/activity?filter=reviewer&task=${task}`);
+    .toBe(`#/crew/activity?filter=reviewer&task=${task}&project=${projectId}`);
   await expect(
     page.locator('section[aria-label="Reviewer ledger"]'),
   ).toBeVisible({ timeout: PAGE_READY });
@@ -296,7 +296,7 @@ test("the person's Looks good ends the wait on every reader", async ({
   expect((await needsYou()).items).toEqual([]);
   await page.goto(`${service.page}#/crew/inbox`);
   await expect(
-    page.getByText("Nothing needs you", { exact: true }),
+    page.getByText("No pending requests", { exact: true }),
   ).toBeVisible({ timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveCount(0);
   expect((await review()).items).toEqual([]);

@@ -1,0 +1,339 @@
+/* Organization billing (#3917): connect, disconnect and UTC-day reconciliation inside Account billing. */
+.org-section {
+  min-width: 0;
+  padding: 12px 13px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-sidebar);
+  overflow-wrap: anywhere;
+}
+.org-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 4px;
+}
+.org-head h3 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.org-head .grow,
+.org-provider-head .grow {
+  flex: 1;
+}
+.org-pill-good {
+  background: var(--color-greenSoft);
+  color: var(--color-green);
+}
+.org-sub {
+  margin: 0 0 8px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+.org-sub code {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.org-key-list {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.org-key-list li {
+  color: var(--color-textSoft);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+.org-key-list li b {
+  color: var(--color-text);
+  font-weight: 600;
+}
+.org-key-list code {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.org-dialog {
+  width: min(480px, calc(100vw - 32px));
+}
+.org-dialog .dialog-body {
+  gap: 9px;
+}
+.org-dialog .dialog-body > p {
+  margin: 0;
+  color: var(--color-textSoft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.org-form {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.org-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  color: var(--color-text);
+  font-size: var(--text-meta);
+  font-weight: 600;
+}
+.org-field small {
+  color: var(--color-muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.org-field small code {
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+.org-field input,
+.org-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-md);
+  background: var(--color-sidebar);
+  color: var(--color-text);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.org-field input::placeholder {
+  color: var(--color-muted);
+  opacity: 1;
+}
+.org-advanced {
+  padding: 6px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-sidebar);
+}
+.org-advanced summary {
+  padding: 2px 0;
+  color: var(--color-text);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  cursor: pointer;
+}
+.org-advanced[open] summary {
+  margin-bottom: 6px;
+}
+.org-advanced .org-form {
+  gap: 7px;
+}
+.org-dialog .org-dialog-note {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.org-dialog .field-error {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: var(--text-meta);
+}
+@media (max-width: 520px) {
+  .org-section {
+    padding: 10px;
+  }
+  .org-head {
+    align-items: flex-start;
+  }
+  .org-head .grow,
+  .org-provider-head .grow {
+    display: none;
+  }
+  .org-provider {
+    padding: 8px 9px;
+  }
+  .org-dialog {
+    width: calc(100vw - 32px);
+  }
+}
+.org-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px 16px;
+  margin: 8px 0 10px;
+}
+.org-facts > div,
+.org-day-grid > div {
+  min-width: 0;
+}
+.org-facts small,
+.org-day-grid small {
+  display: block;
+  color: var(--color-muted);
+  font-size: 11.5px;
+}
+.org-facts b,
+.org-day-grid b {
+  display: block;
+  color: var(--color-text);
+  font-size: var(--text-body);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.org-facts em {
+  display: block;
+  margin-top: 2px;
+  color: var(--color-muted);
+  font-size: 11px;
+  font-style: normal;
+  line-height: 1.4;
+}
+.org-buckets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 8px 0 10px;
+}
+.org-bucket {
+  padding: 9px 10px;
+}
+.org-bucket b {
+  font-size: 15px;
+}
+.org-bucket span {
+  font-size: 11.5px;
+}
+.org-reconcile-table {
+  margin-top: 6px;
+}
+.org-reconcile-table th {
+  white-space: normal;
+}
+.org-reconcile-table td {
+  font-size: var(--text-meta);
+}
+.org-reconcile-table td:first-child {
+  min-width: 92px;
+}
+.org-reconcile-table .usage-tag {
+  display: inline-block;
+  margin-top: 2px;
+}
+.org-reconcile-table small {
+  font-size: 11px;
+}
+.org-day-list {
+  display: grid;
+  gap: 7px;
+  margin: 8px 0 0;
+}
+.org-day-card {
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-background);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.org-day-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  margin-bottom: 4px;
+}
+.org-day-head b {
+  color: var(--color-text);
+}
+.org-day-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 10px;
+}
+.org-day-grid small {
+  color: var(--color-muted);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.org-day-grid em {
+  display: block;
+  color: var(--color-muted);
+  font-size: 11px;
+  font-style: normal;
+  overflow-wrap: anywhere;
+}
+.org-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.org-caveats {
+  margin-top: 10px;
+}
+.org-provider {
+  min-width: 0;
+  margin: 8px 0;
+  padding: 9px 11px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-background);
+}
+.org-provider-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  margin-bottom: 3px;
+}
+.org-provider-head b {
+  color: var(--color-text);
+  font-size: var(--text-small);
+}
+.org-provider p {
+  margin: 2px 0 0;
+  color: var(--color-text);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+.org-endpoints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.org-endpoints code {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--color-chip);
+  color: var(--color-textSoft);
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.org-unsupported {
+  margin: 8px 0 0;
+  font-size: var(--text-meta);
+}
+.org-unsupported summary {
+  padding: 4px 0;
+  color: var(--color-text);
+  font-weight: 500;
+  cursor: pointer;
+}
+.org-billing-table td:first-child {
+  min-width: 92px;
+}
+.org-billing-table th {
+  white-space: nowrap;
+}
+.org-billing-table td:nth-child(2) {
+  min-width: 72px;
+}

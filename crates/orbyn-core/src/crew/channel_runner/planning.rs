@@ -1,7 +1,8 @@
 //! Per-turn advice for a ready Team lead or its active worker. Only fixed checks
 //! and bounded model observations enter engine context. Nothing here approves work.
+mod sem;
+
 use std::collections::{BTreeSet, HashSet};
-use std::path::Path;
 
 use orbyn_contracts::{ChangeStatus, CrewBotRole, FuturesFixture, FuturesOperation, Thread};
 
@@ -11,21 +12,6 @@ use crate::crew::futures::{changed_obligations, obligations, paradox, scenarios}
 use crate::crew::skills::{RepoStackProfile, SkillSelectionInput, select_skill_obligations};
 
 impl Core {
-    pub(crate) async fn crew_ctx(
-        core: Option<&Self>,
-        thread: &Thread,
-        prompt: &str,
-        selected: &[String],
-    ) -> Option<String> {
-        match core {
-            Some(core) => {
-                core.crew_turn_context_with_sem(thread, prompt, selected)
-                    .await
-            }
-            None => None,
-        }
-    }
-
     pub(super) fn find_reusable_bot_child(
         &self,
         parent: &Thread,
@@ -46,57 +32,6 @@ impl Core {
         )
     }
 
-    /// Async turn-context builder that enriches deterministic decision resolution with
-    /// `sem_impact` affected symbols when `sem` is available on the checkout (0 LLM calls,
-    /// graceful fallback when `sem` is unavailable).
-    pub(crate) async fn crew_turn_context_with_sem(
-        &self,
-        thread: &Thread,
-        prompt: &str,
-        selected: &[String],
-    ) -> Option<String> {
-        let is_team_or_worker = self.chief_of_staff_context(thread).is_some()
-            || self
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .active_by_child
-                .contains_key(&thread.id);
-        let impacted_symbols = if is_team_or_worker
-            && self.crew_enabled()
-            && !prompt.trim_start().starts_with("<crew-")
-            && self
-                .store
-                .project(&thread.project_id)
-                .is_ok_and(|p| p.trusted)
-        {
-            match self
-                .sem_impact(
-                    &thread.project_id,
-                    Some(&thread.id),
-                    None,
-                    None,
-                    None,
-                    false,
-                )
-                .await
-            {
-                Ok(resp) if resp.available => resp
-                    .affected_entities
-                    .into_iter()
-                    .map(|e| e.name)
-                    .filter(|n| !n.trim().is_empty())
-                    .take(64)
-                    .collect::<Vec<_>>(),
-                _ => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
-        self.crew_turn_context_inner(thread, prompt, selected, &impacted_symbols)
-    }
-
     #[cfg(test)]
     pub(crate) fn crew_turn_context(
         &self,
@@ -104,7 +39,16 @@ impl Core {
         prompt: &str,
         selected: &[String],
     ) -> Option<String> {
-        self.crew_turn_context_inner(thread, prompt, selected, &[])
+        let revision = super::planning_context::checkout_revision_for_test(&thread.cwd);
+        let stack = RepoStackProfile::detect_cached(std::path::Path::new(&thread.cwd));
+        self.crew_turn_context_inner(
+            thread,
+            prompt,
+            selected,
+            &[],
+            revision.as_deref(),
+            Some(&stack),
+        )
     }
 
     fn crew_turn_context_inner(
@@ -113,6 +57,8 @@ impl Core {
         prompt: &str,
         selected: &[String],
         impacted_symbols: &[String],
+        current_revision: Option<&str>,
+        stack: Option<&RepoStackProfile>,
     ) -> Option<String> {
         let mut context = self.chief_of_staff_context(thread);
         let has_chief_context = context.is_some();
@@ -122,8 +68,9 @@ impl Core {
         }
         // The registry is populated before a new or reused child starts. Never use
         // a persisted child's previous assignment or infer a role from its title.
-        let (role, paths, task) = if has_chief_context {
-            (None, Vec::new(), prompt)
+        let (role, paths, task, task_key) = if has_chief_context {
+            let task_key = super::planning_context::chief_task_key(thread, prompt);
+            (None, Vec::new(), prompt, task_key)
         } else {
             let runs = self
                 .crew
@@ -139,7 +86,8 @@ impl Core {
             super::worker_brief::note_stale_brief(self, &mut context, run, prompt);
             let paths = run.owned_paths.iter().take(32).cloned().collect();
             let (_, task) = prompt.split_once("\n\nTask:\n")?;
-            (Some(run.role), paths, task)
+            let task_key = super::planning_context::channel_task_key(thread, run.task_id.as_str());
+            (Some(run.role), paths, task, task_key)
         };
         if self
             .store
@@ -168,17 +116,18 @@ impl Core {
                 }
             }
 
-            let mut seen_versions = HashSet::new();
+            let mut seen_versions = self.planning_seen_versions(&thread.project_id, &task_key);
             let input = DecisionResolutionInput {
                 project_id: &thread.project_id,
                 task_text: task,
                 owned_paths: &combined_paths,
                 impacted_symbols,
-                current_revision: None,
+                current_revision,
             };
             match self.resolve_decisions_for_task(&input, &mut seen_versions) {
                 Ok(resolution) => {
-                    if let Some(section) = format_decision_context(&resolution, None) {
+                    self.record_decisions(thread, &task_key, &resolution, current_revision);
+                    if let Some(section) = format_decision_context(&resolution, current_revision) {
                         let text = context.get_or_insert_with(String::new);
                         text.push('\n');
                         text.push_str(&section);
@@ -199,7 +148,7 @@ impl Core {
                 text.push('\n');
                 text.push_str(&section);
             }
-            let stack = RepoStackProfile::detect_cached(Path::new(&thread.cwd));
+            let stack = stack.cloned().unwrap_or_default();
             if let Some(advice) =
                 advice_with_stack(task, role, &paths, &diff_paths, Some(&stack), selected)
             {
@@ -503,10 +452,10 @@ mod tests {
         assert!(text.contains("Synthetic Notifications model only. 13 histories"));
         assert!(text.contains("Separate override = yes. Source flag = no."));
         assert!(text.contains("Two fresh trials returned the same stale value"));
-        assert!(text.contains("architect — Compare both candidates"));
-        assert!(text.contains("Check whether older records retain intent"));
-        assert!(text.contains("Check restoration after removing a lock"));
-        assert_eq!(text.matches("Identify the policy decision").count(), 1);
+        assert!(text.contains("architect — Define ownership, state transitions"));
+        let migration_check = "Verify upgrade, existing-record compatibility";
+        assert!(text.contains(migration_check));
+        assert_eq!(text.matches(migration_check).count(), 1);
         assert!(!text.contains("orbyn-data-migration"));
         assert!(!text.contains("unrelated-skill"));
         assert!(!text.contains("Delivery:"));
@@ -543,9 +492,8 @@ mod tests {
         .unwrap();
         assert!(text.contains("Synthetic Permissions model only"));
         assert!(text.contains("language-best-practices — Check changed contracts"));
-        assert!(text.contains("orbyn-ui-design — Check the visible result"));
-        assert!(text.contains("orbyn-ui-design — Compare the two visible outcomes"));
-        assert!(text.contains("language-best-practices — Check the serialized setting"));
+        assert!(text.contains("orbyn-ui-design — Check visible states"));
+        assert!(text.contains("Check changed contracts, error paths"));
         assert!(!text.contains("web/view.tsx"));
         assert!(!text.contains("Offline restart"));
     }

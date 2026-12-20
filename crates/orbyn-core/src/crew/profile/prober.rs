@@ -145,6 +145,11 @@ impl SetupProber {
                     .iter()
                     .cloned()
                     .map(|mut bot| {
+                        // Disabled entries stay exactly as configured; only enabled defaults
+                        // are reconciled with the available providers and model catalogs.
+                        if !bot.enabled {
+                            return bot;
+                        }
                         let keep = available_providers.iter().any(|p| p == &bot.provider);
                         if !keep {
                             bot.provider = if bot.role == CrewBotRole::Reviewer {
@@ -196,6 +201,24 @@ impl SetupProber {
                 let writer_catalog = models_by_engine.get(&writer_provider.id);
                 let reviewer_catalog = models_by_engine.get(&reviewer_provider.id);
                 vec![
+                    CrewBotConfig {
+                        id: "chief".to_owned(),
+                        name: "Chief of Staff".to_owned(),
+                        role: CrewBotRole::Architect,
+                        face_shape: BotFaceShape::Diamond,
+                        face_style: defaults.default_face_style,
+                        face_color: "#F59E0B".to_owned(),
+                        provider: writer_provider.id.clone(),
+                        model: writer_model.clone(),
+                        effort: resolve_proposed_bot_effort(
+                            BotEffort::Medium,
+                            writer_catalog,
+                            &writer_model,
+                        ),
+                        worktree_isolated: false,
+                        enabled: true,
+                        skill_profile: None,
+                    },
                     CrewBotConfig {
                         id: "builder".to_owned(),
                         name: "Builder".to_owned(),
@@ -264,7 +287,9 @@ impl SetupProber {
             max_parallel_bots: defaults.max_parallel_bots.max(1),
             turn_budget: defaults.turn_budget.max(1),
             chief_wake_ceiling: Some(DEFAULT_CHIEF_WAKE_CEILING),
-            execution_policy: Some(CrewExecutionPolicy::default()),
+            // New profiles pin continuous version 1; re-probe keeps the current effective
+            // policy in store::probe_and_propose, so legacy/explicit-finite stay finite.
+            execution_policy: Some(CrewExecutionPolicy::continuous()),
             cleanup_worktrees: defaults.cleanup_worktrees,
             max_depth: CREW_MAX_DEPTH,
             checks: detected_checks.clone(),

@@ -20,15 +20,15 @@ export function readinessFor(engine: EngineStatus, now: string) {
   ];
   const first = stages.find((entry) => entry.status !== "ready");
   const actions = first?.step === "runtime_installed" || first?.step === "runtime_reachable"
-    ? (engine.id === "deepseek" ? ["repair", "recheck"] : ["locate_executable", "recheck"])
+    ? ["locate_executable", "recheck"]
     : first?.step === "authenticated" ? ["sign_in", "recheck"]
       : first?.step === "model_available" ? ["refresh_models", "recheck"]
         : first?.step === "session_startable" ? ["recheck"] : [];
-  const source = engine.id === "deepseek" ? "bundled" : "external";
+  const source = "external";
   return {
     engine: engine.id,
     key: `${engine.id}@local:${source}:${engine.version ?? "-"}::-:g0`,
-    runtime: { source, ...(source === "bundled" ? {} : engine.path ? { path: engine.path } : {}), ...(engine.version ? { version: engine.version } : {}) },
+    runtime: { source, ...(engine.path ? { path: engine.path } : {}), ...(engine.version ? { version: engine.version } : {}) },
     host: "local",
     ...(engine.account ? { account: engine.account } : {}),
     generation: 0,

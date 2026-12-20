@@ -78,3 +78,29 @@ it("restores only the selected chat to its project and makes it searchable at th
   await user.click(screen.getByRole("button", { name: /Inspect invoice dates marketing-site/ }));
   expect(window.location.hash).toBe("#/threads/restore-site");
 });
+
+it("keeps archived threads from projects the sidebar leaves out", async () => {
+  const library = { ...fixtures.projects[0]!, id: "p-library", name: "Skills library", library: true };
+  useWorkspace.setState({ projects: { data: [...fixtures.projects, library], error: null, loading: false } });
+  vi.spyOn(api, "archivedThreads").mockResolvedValue([
+    archived("hidden-project-thread", "Library note cleanup", { project_id: "p-library" }),
+  ]);
+  render(<ArchiveSection />);
+  const group = await screen.findByRole("region", { name: "Skills library" });
+  expect(within(group).getByText("Library note cleanup")).toBeVisible();
+  expect(within(group).getByRole("button", { name: "Unarchive" })).toBeEnabled();
+});
+
+it("offers Retry when the archive cannot be read and uses the client locale for dates", async () => {
+  useWorkspace.setState({ projects: { data: fixtures.projects, error: null, loading: false } });
+  const thread = archived("load-retry", "Review configuration", { project_id: "p-app" });
+  vi.spyOn(api, "archivedThreads").mockRejectedValueOnce(new Error("Load failed")).mockResolvedValueOnce([thread]);
+  const format = vi.spyOn(Date.prototype, "toLocaleDateString");
+  const user = userEvent.setup();
+  render(<ArchiveSection />);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Something went wrong.");
+  await user.click(within(alert).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Review configuration")).toBeVisible();
+  expect(format).toHaveBeenCalledWith([], { day: "numeric", month: "short" });
+});

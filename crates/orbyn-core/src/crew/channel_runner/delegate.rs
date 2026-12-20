@@ -21,6 +21,17 @@ use crate::crew::worktree::resolve_nested_target_repo;
 use crate::tools::mcp::McpBinding;
 use crate::util::{new_id, unix_now};
 
+/// Internal knobs for Core-owned delegation (Counterexamples repair and verification).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CrewDelegateOptions {
+    /// Use this task id instead of generating one, so a caller can record the finding link
+    /// before queueing and roll the finding back if queueing fails.
+    pub task_id: Option<String>,
+    /// A background task has no Chief turn to wake: no wake batch is registered and no Chief
+    /// session-plan step is written for it.
+    pub background: bool,
+}
+
 impl Core {
     /// Implements the `crew_delegate` MCP tool for Chief of Staff (`depth = 0`) and bounded
     /// Task Lead bots (`depth = 0 -> 1`), enforcing `StrictDepthOne` and `NoSilentModelSwap`.
@@ -28,6 +39,16 @@ impl Core {
         self: &Arc<Self>,
         binding: &McpBinding,
         args: &Value,
+    ) -> std::result::Result<Value, CrewError> {
+        self.crew_delegate_tool_with_options(binding, args, CrewDelegateOptions::default())
+            .await
+    }
+
+    pub(crate) async fn crew_delegate_tool_with_options(
+        self: &Arc<Self>,
+        binding: &McpBinding,
+        args: &Value,
+        options: CrewDelegateOptions,
     ) -> std::result::Result<Value, CrewError> {
         if !self.crew_enabled() {
             return Err(CrewError::new(ErrorCode::UnknownTool, DELEGATE_TOOL));
@@ -264,6 +285,13 @@ impl Core {
                 target_parent_thread_id.clone(),
             ),
         };
+        // A background task is not part of a Chief wake batch; registering a synthetic run id
+        // would leave a batch that no Chief run ever flushes.
+        let batch_run_id = if options.background {
+            None
+        } else {
+            batch_run_id
+        };
 
         if parallel {
             if next_depth != 0
@@ -325,7 +353,10 @@ impl Core {
         let task_id = if parallel {
             parallel::task_id(allocated.is_some())
         } else {
-            format!("task-{}", new_id())
+            options
+                .task_id
+                .clone()
+                .unwrap_or_else(|| format!("task-{}", new_id()))
         };
         let bot_cfg = allocated.as_ref().unwrap_or(bot_cfg);
         let candidate = CandidateWork::new(
@@ -477,7 +508,7 @@ impl Core {
             }
         };
         drop(dispatch_guard);
-        if is_cos_origin {
+        if is_cos_origin && !options.background {
             self.sync_session_plan_on_delegate(
                 &thread,
                 &task_id,

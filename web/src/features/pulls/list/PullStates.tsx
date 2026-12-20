@@ -89,7 +89,7 @@ export const RepoReadFailedBanner = ({ repoName, onRetry }: { repoName: string; 
       </Button>
     }
   >
-    <b>{repoName}{"\u2019"}s pull requests could not be read.</b> The list below is the other repositories; its count is left out of Open.
+    <b>Couldn’t load {repoName}.</b> The list and Open count exclude it.
   </PullsBanner>
 );
 

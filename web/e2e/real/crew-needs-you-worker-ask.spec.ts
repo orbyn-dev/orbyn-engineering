@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { AutopilotReviewQueue } from "../../src/generated/AutopilotReviewQueue";
 import type { CrewDashboard } from "../../src/generated/CrewDashboard";
+import type { FlowRunPage } from "../../src/generated/FlowRunPage";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
 import type { QuestionRequest } from "../../src/generated/QuestionRequest";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
@@ -20,7 +21,7 @@ import { libraryReady, startService, type Service } from "./service";
  * M23, a crew WORKER's own question, against the real service and a real browser. The worker is the fake Claude, which asks the
  * person through `AskUserQuestion` the way a real engine does (`[crew-ask:<text>]` in the brief's outcome, see
  * `crates/orbynd/src/bin/orbyn_fake_engine/crew_worker.rs`) and then writes, commits and reports one file once it is answered.
- * A worker runs only on macOS, so this spec skips everywhere else. Nothing is written to the store from here.
+ * Crew workers run on macOS and Linux, so this spec skips on Windows and other platforms. Nothing is written to the store from here.
  *
  * The question is one item of the one needs-you field (`task_needs_person`, the worker's words), read from the live pending
  * question; the Inbox draws the existing "Asked you a question" row, Crew Activity, the Review queue read, the dashboard read
@@ -50,7 +51,7 @@ let projectId: string;
 const originalTmpdir = process.env.TMPDIR;
 
 test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "Crew workers run on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -163,7 +164,7 @@ async function startWorker(
 }
 
 const run = (task: string) =>
-  service.api<{ state: string }>("GET", `/api/crew/flow/tasks/${task}/run`);
+  service.api<FlowRunPage>("GET", `/api/crew/flow/tasks/${task}/run`);
 const needsYou = () => service.api<NeedsYouList>("GET", "/api/crew/needs-you");
 const review = () =>
   service.api<AutopilotReviewQueue>(
@@ -307,7 +308,7 @@ test("a worker's question is one item every reader draws, and answering it clear
     .poll(async () => (await run(started.task)).state, { timeout: 90_000 })
     .toBe("passed");
   await page.goto(`${service.page}#/crew/inbox`);
-  await expect(page.getByText("Nothing needs you")).toBeVisible({
+  await expect(page.getByText("No pending requests", { exact: true })).toBeVisible({
     timeout: PAGE_READY,
   });
   await expect(crewCount(page)).toHaveCount(0);
@@ -353,9 +354,12 @@ test("a typed answer from the worker's own thread clears the item and the worker
   await expect
     .poll(async () => (await run(started.task)).state, { timeout: 90_000 })
     .toBe("passed");
-  expect(git(project, "log", "--format=%s", "-n", "5")).toContain(
-    "the file is committed",
-  );
+  // Writers commit in isolated worktrees. Inspect this task's verified commit, even
+  // when another worker already used the same subject and main has not moved.
+  const { commit } = await run(started.task);
+  expect(commit).toMatch(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+  expect(git(project, "show", "-s", "--format=%s", commit!)).toBe("crew worker: the file is committed");
+  expect(git(project, "show", `${commit}:ask-b.txt`)).toContain(`Orbyn-Task: ${started.task}, round 1`);
 });
 
 test("a question the service hid is one line and a masked answer box, never any of its text", async ({
@@ -425,7 +429,7 @@ test("cancelling the task clears the item and the worker's question is closed", 
   expect((await needsYou()).items).toEqual([]);
   expect(await pending(item.thread_id!)).toEqual([]);
   await page.reload();
-  await expect(page.getByText("Nothing needs you")).toBeVisible({
+  await expect(page.getByText("No pending requests", { exact: true })).toBeVisible({
     timeout: PAGE_READY,
   });
   await expect(crewCount(page)).toHaveCount(0);

@@ -25,8 +25,13 @@ test("the composer follows provider health reports and recovery", async ({ page 
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await page.getByRole("navigation", { name: "Settings sections", exact: true }).getByRole("link", { name: "Providers", exact: true }).click();
     await expect(page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Providers", exact: true })).toHaveAttribute("aria-current", "page");
-    const check = page.getByRole("button", { name: "Check again", exact: true });
+    // Setup cards can also offer Recheck. Use the index action that refreshes all engines.
+    const check = page.locator("[data-pw-index-actions]").getByRole("button", { name: "Recheck", exact: true });
+    const refreshed = page.waitForResponse((response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === "/api/engines/refresh",
+    );
     await check.click();
+    expect((await refreshed).ok()).toBe(true);
     await expect(check).toBeEnabled();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("region", { name: "Settings", exact: true })).toBeHidden();

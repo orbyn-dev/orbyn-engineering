@@ -236,7 +236,7 @@ Synced data comes from other devices, any of which may be compromised. The apply
 keys plus keybindings; four keys that escalate are never synced, and so is every key that raises cost (the engine, model
 and effort defaults and the model options); keybindings are restricted on apply and there is no option filter, because no option key is synced (design note, [No escalation across devices](account.md#no-escalation-across-devices)). Tests:
 every non-allowlisted catalog key from a peer is not applied; a keybinding to an approval or confirm command is not
-applied; the 60 non-allowlisted keys (28 `ENGINE_NEVER_SYNC` + 32 `APP_ONLY` at `410aac19b`), including `default_model_options` and the cost keys, are kept and never applied; the cost and reach keys are asserted by name (see [What never syncs](account.md#what-never-syncs)).
+applied; the 65 non-allowlisted keys (28 `ENGINE_NEVER_SYNC` + 37 `APP_ONLY`), including `default_model_options` and the cost keys, are kept and never applied; the cost and reach keys are asserted by name (see [What never syncs](account.md#what-never-syncs)).
 
 ### 6. Orbynd's memory (to build, as a release check)
 

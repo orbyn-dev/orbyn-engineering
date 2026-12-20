@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { setViewportWidth } from "../../../../test-support";
 import { forgetSkillAdded, takeSkillAdded } from "./marks";
 import { SkillProposalPage } from "./SkillProposalPage";
@@ -17,6 +18,7 @@ const loaded = () => screen.findByRole("textbox", { name: "Skill text" });
 
 beforeEach(() => {
   calls = [];
+  useConnection.setState({ crewPreview: true });
   answers = { proposals: { status: 200, body: { proposals: [proposal()] } } };
   useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
   stubFetch(answers, calls);
@@ -26,10 +28,10 @@ beforeEach(() => {
 
 describe("the proposed skill's review page", () => {
   it("draws nothing and reads no proposal while Crew Preview is off", async () => {
-    answers.preview = notFound;
+    useConnection.setState({ crewPreview: false });
     const { container } = open();
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(false);
     expect(calls.some(({ url }) => url.includes("/api/crew/skill-proposals"))).toBe(false);
   });
 
@@ -44,7 +46,6 @@ describe("the proposed skill's review page", () => {
 
   it("draws nothing when the address names a repository the person cannot see", async () => {
     const { container } = render(<SkillProposalPage id="prop-redirect-checks" repo="p-elsewhere" />);
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
     expect(calls.some(({ url }) => url.includes("/api/crew/skill-proposals"))).toBe(false);
   });

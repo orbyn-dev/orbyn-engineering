@@ -2,11 +2,16 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { api } from "../../api/client";
 import { asBackground } from "../../api/lanes";
+import { queryPreferences, updatePreferences } from "../../api/preferences";
 import type { EngineModels, ModelInfo } from "../../api/types";
 import { toFailure } from "../../lib/useAsync";
+import { useUi } from "./ui";
+import { clearLegacyModelPrefs, pendingLegacyModelPrefs } from "./ui/savedPrefs";
 
 interface ModelState {
   byEngine: Record<string, EngineModels>;
+  /** Model labels last seen in a list, so a hidden model keeps its name after a reload drops it. */
+  labels: Record<string, string>;
   loading: Record<string, boolean>;
   errors: Record<string, string | null>;
   load(engine: string, refresh?: boolean): Promise<void>;
@@ -26,6 +31,7 @@ const generations = new Map<string, number>();
 /** Engine model lists. The service keeps a good answer for five minutes. */
 export const useModelStore = create<ModelState>((set, get) => ({
   byEngine: {},
+  labels: {},
   loading: {},
   errors: {},
   async reload(engine) {
@@ -41,7 +47,10 @@ export const useModelStore = create<ModelState>((set, get) => ({
       const nextFavorites = read.favorites ?? known ?? [...favorites];
       const nextModels = read.models ?? current.models;
       // `favorites` is always present on W10's EngineModels; the cast keeps this module compiling before the generated type lands.
-      return { byEngine: { ...state.byEngine, [engine]: { ...current, models: nextModels, favorites: nextFavorites } as EngineModels } };
+      return {
+        byEngine: { ...state.byEngine, [engine]: { ...current, models: nextModels, favorites: nextFavorites } as EngineModels },
+        labels: rememberModelLabels(state.labels, engine, nextModels),
+      };
     });
   },
   async revalidate(engine) {
@@ -57,7 +66,11 @@ export const useModelStore = create<ModelState>((set, get) => ({
           const models = await asBackground(() => api.models(id));
           // A load that began meanwhile has the newer answer, and a newer revalidation supersedes this one.
           if (generations.get(id) !== loadedAt || revisions.get(id) !== mine || models.error) return;
-          set((state) => ({ byEngine: { ...state.byEngine, [id]: models }, errors: { ...state.errors, [id]: null } }));
+          set((state) => ({
+            byEngine: { ...state.byEngine, [id]: models },
+            errors: { ...state.errors, [id]: null },
+            labels: rememberModelLabels(state.labels, id, models.models),
+          }));
         } catch {
           // The list on screen stays; the next open reads again.
         }
@@ -73,7 +86,11 @@ export const useModelStore = create<ModelState>((set, get) => ({
     try {
       const models = await api.models(engine, undefined, refresh);
       if (generations.get(engine) !== generation) return;
-      set((state) => ({ byEngine: { ...state.byEngine, [engine]: models }, errors: { ...state.errors, [engine]: models.error } }));
+      set((state) => ({
+        byEngine: { ...state.byEngine, [engine]: models },
+        errors: { ...state.errors, [engine]: models.error },
+        labels: rememberModelLabels(state.labels, engine, models.models),
+      }));
       if (models.error) started.delete(engine);
     } catch (failure) {
       if (generations.get(engine) !== generation) return;
@@ -94,6 +111,17 @@ export function useEngineModels(engine: string | null): EngineModels | null {
     if (engine) void load(engine);
   }, [engine, load]);
   return models;
+}
+
+function rememberModelLabels(current: Record<string, string>, engine: string, models: readonly ModelInfo[]): Record<string, string> {
+  let next: Record<string, string> | null = null;
+  for (const model of models) {
+    const key = `${engine}:${model.id}`;
+    if (current[key] === model.label) continue;
+    next ??= { ...current };
+    next[key] = model.label;
+  }
+  return next ?? current;
 }
 
 /** The trigger's short name, without the vendor's prefix. */
@@ -240,4 +268,48 @@ export function readFavouritesReadback(value: unknown, fallback: readonly string
   const favorites = Array.isArray(record.favorites) ? record.favorites.filter((entry): entry is string => typeof entry === "string") : null;
   const models = Array.isArray(record.models) ? (record.models as ModelInfo[]) : null;
   return { favorites: favorites ?? (models ? [...fallback] : null), models };
+}
+
+const prefStrings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+
+/** Moves the old browser-local hidden/ordered model lists into the service preferences. */
+export async function migrateLegacyModelPrefs(): Promise<boolean> {
+  const legacy = pendingLegacyModelPrefs();
+  if (!legacy) return false;
+  const read = await queryPreferences({ scope: {}, keys: ["hidden_models", "model_order"] });
+  const hiddenRow = read.rows.find((row) => row.key === "hidden_models");
+  const orderRow = read.rows.find((row) => row.key === "model_order");
+  if (!hiddenRow || !orderRow || read.catalog.selection.kind === "unavailable") {
+    throw new Error("Model preferences are unavailable.");
+  }
+  const hidden = prefStrings(hiddenRow.value);
+  const order = prefStrings(orderRow.value);
+  const nextHidden = [...new Set([...hidden, ...legacy.hidden])];
+  const nextOrder = order.length > 0 ? order : legacy.order;
+  const edits: Record<string, { op: "set"; value: string[] }> = {};
+  if (JSON.stringify(nextHidden) !== JSON.stringify(hidden)) edits.hidden_models = { op: "set", value: nextHidden };
+  if (JSON.stringify(nextOrder) !== JSON.stringify(order)) edits.model_order = { op: "set", value: nextOrder };
+  if (Object.keys(edits).length > 0) {
+    await updatePreferences({
+      scope: {},
+      membership_version: read.catalog.version,
+      if_match: {
+        ...(edits.hidden_models ? { hidden_models: hiddenRow.revision } : {}),
+        ...(edits.model_order ? { model_order: orderRow.revision } : {}),
+      },
+      edits,
+    });
+    useUi.getState().bumpPreferencesRevision();
+    await useModelStore.getState().revalidate();
+  }
+  clearLegacyModelPrefs();
+  return true;
+}
+
+let migrationInFlight: Promise<boolean> | null = null;
+
+export function migrateLegacyModelPrefsOnce(): Promise<boolean> {
+  if (!migrationInFlight) migrationInFlight = migrateLegacyModelPrefs().finally(() => { migrationInFlight = null; });
+  return migrationInFlight;
 }

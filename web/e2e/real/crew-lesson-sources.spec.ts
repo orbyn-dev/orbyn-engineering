@@ -21,7 +21,7 @@ import { libraryReady, startService, type Service } from "./service";
  * evidence links followed in a real browser.
  *
  * THE MERGE ROWS ARE SEEDED. No crew task made these merges: a merge row normally comes from a passed task whose worker
- * ran, and workers are refused off macOS. The rows come from the debug-only seam `POST /api/crew/dev/seed-merges`
+ * ran, and workers are refused on Windows and other unsupported platforms. The rows come from the debug-only seam `POST /api/crew/dev/seed-merges`
  * (`startService({ crewPreview: true, seedMerges: true })`), which invents no commit: this spec builds a throwaway git
  * repository and every sha the seam is given is in it. Everything after the seed is the real product path: the person's
  * escape mark and the person's Revert (the real `git revert` on the real branch) write the lessons through the same

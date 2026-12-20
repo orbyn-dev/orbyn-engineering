@@ -11,8 +11,8 @@ import type { UpdateSessionPlan } from "../../generated/UpdateSessionPlan";
 const q = encodeURIComponent;
 const sessionPlanPath = (id: string) => `/api/threads/${q(id)}/session-plan`;
 
-export const readSessionPlan = (id: string, signal?: AbortSignal) =>
-  request<SessionPlanState>("GET", sessionPlanPath(id), undefined, signal);
+export const readSessionPlan = (id: string, signal?: AbortSignal, options?: { share: boolean }) =>
+  request<SessionPlanState>("GET", sessionPlanPath(id), undefined, signal, options);
 
 export const readPlanHistory = (id: string, signal?: AbortSignal) =>
   request<SessionPlanState[]>("GET", `${sessionPlanPath(id)}/history`, undefined, signal);

@@ -1,67 +1,21 @@
 import { SyncFooter, useAccountAvailable, useSignedInAccount } from "../../account";
 import { useLayoutWidth } from "../../../lib/useLayout";
-import { Activity, Archive, ArrowLeft, BriefcaseBusiness, CircleUserRound, Plus, Search, Settings, SquarePen } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Activity, Archive, ArrowLeft, BriefcaseBusiness, CircleUserRound, Plus, Search, Settings } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { routeHref, type Route } from "../../../product/state/route";
-import { useSidebarWidth } from "../../../product/shell/sidebarWidth";
+import { SidebarRail } from "../../../product/shell/SidebarRail";
 import { useUi } from "../../../product/state/ui";
-import { useWorkspace } from "../../../product/state/workspace";
-import { DisclosureRow, NativeButton, PaneSplitter } from "../../../ui/native";
+import { useConnection } from "../../../product/state/connection";
+import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
+import { DisclosureRow, NativeButton } from "../../../ui/native";
 import { UpdatePill } from "../app-chrome/Updates";
-import { CrewNavRow } from "../../crew";
+import { BotFace, CrewNavRow, resolveConfiguredFaceStyle, useCrewProfiles } from "../../crew";
 import { SidebarWorkLinks } from "./contributions/sidebarWorkContributions";
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
+import { deriveChiefState, isCrewSubagentThread, isNestedSubagentThread, useThreadBots } from "./threadBots";
 import "./sidebarRedesign.css";
 
-const MIN_WIDTH = 180;
-const MAX_WIDTH = 420;
-const clampWidth = (width: number) => Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(width)));
-
-/** Resizes live through a CSS variable; the preference saves when the drag ends. */
-export function SidebarRail() {
-  const width = useSidebarWidth();
-  const setWidth = useUi((state) => state.setSidebarWidth);
-  const resetWidth = useUi((state) => state.resetSidebarWidth);
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const unclamped = useRef(width);
-  const latest = useRef(width);
-  const preview = (next: number) =>
-    document.querySelector<HTMLElement>(".shell")?.style.setProperty("--sidebar-w", `${next}px`);
-
-  useEffect(() => {
-    unclamped.current = width;
-    latest.current = width;
-  }, [width]);
-
-  useLayoutEffect(() => {
-    const sep = wrapRef.current?.querySelector<HTMLElement>('[role="separator"]');
-    if (!sep) return;
-    sep.setAttribute("aria-valuenow", String(width));
-    sep.setAttribute("aria-valuemin", String(MIN_WIDTH));
-    sep.setAttribute("aria-valuemax", String(MAX_WIDTH));
-    sep.setAttribute("title", "Drag to resize");
-  }, [width]);
-
-  return (
-    <div ref={wrapRef} className="sidebar-rail-wrap" onDoubleClick={resetWidth}>
-      <PaneSplitter
-        orientation="vertical"
-        label="Resize sidebar"
-        className="sidebar-rail"
-        onDelta={(px) => {
-          unclamped.current += px;
-          latest.current = clampWidth(unclamped.current);
-          preview(latest.current);
-        }}
-        onResizeEnd={() => {
-          const next = latest.current;
-          unclamped.current = next;
-          setWidth(next);
-        }}
-      />
-    </div>
-  );
-}
+export { SidebarRail };
 
 function UndoNotice() {
   const notice = useUndoNotice((state) => state.notice);
@@ -84,18 +38,19 @@ export function SidebarTopBar({ route, onQuickJump }: { route: Route; onQuickJum
   const projectId = route.name === "project" || route.name === "new"
     ? route.projectId : focused ?? (filter.length === 1 ? filter[0] ?? null : null);
   return (
-    <div className="sidebar-actions">
-      <a className="nav-row" href={routeHref({ name: "new", projectId })}
-        title={isMac ? "New chat (⌘N)" : "New chat (Ctrl+N)"}
-        aria-current={route.name === "new" || route.name === "home" ? "page" : undefined}>
-        <SquarePen size={16} aria-hidden />
-        <span className="nav-row-label">New chat</span>
-      </a>
-      <button type="button" className="nav-row" onClick={onQuickJump} title={isMac ? "Search chats (⌘K)" : "Search chats (Ctrl+K)"} aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}>
+    <div className="sidebar-actions sidebar-top">
+      <button type="button" className="nav-row sidebar-search-trigger" onClick={onQuickJump}
+        aria-label="Search chats" title={isMac ? "Search chats (⌘K)" : "Search chats (Ctrl+K)"} aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}>
         <Search size={16} aria-hidden />
-        <span className="nav-row-label">Search chats</span>
+        <span className="nav-row-label">Search</span>
         <kbd aria-hidden>{isMac ? "⌘K" : "Ctrl K"}</kbd>
       </button>
+      <a className="nav-row sidebar-new-chat" href={routeHref({ name: "new", projectId })}
+        title={isMac ? "New chat (⌘N)" : "New chat (Ctrl+N)"}
+        aria-label="New chat"
+        aria-current={route.name === "new" || route.name === "home" ? "page" : undefined}>
+        <Plus size={16} aria-hidden />
+      </a>
     </div>
   );
 }
@@ -120,9 +75,10 @@ function NavRow({
 }
 
 export function SidebarNav({ route, returnTo }: { route: Route; returnTo?: Route; ledger?: boolean }) {
-  const work = ["crew", "gate", "pulls", "issues", "tasks", "plugins"].includes(route.name);
+  const work = ["crew", "gate", "pulls", "issues", "tasks", "plugins", "usage", "skills", "memory", "security-review"].includes(route.name);
   const [open, setOpen] = useState(work);
   const canReturn = !["home", "new", "project", "thread"].includes(route.name);
+  const returnLabel = returnTo?.name === "project" ? "Back to project" : "Back to Chat";
   useEffect(() => {
     if (work) setOpen(true);
   }, [work, route.name]);
@@ -132,7 +88,7 @@ export function SidebarNav({ route, returnTo }: { route: Route; returnTo?: Route
       <DisclosureRow title={<><BriefcaseBusiness size={16} aria-hidden />Work</>} open={open} onOpenChange={setOpen} className="sidebar-ws-disclosure">
         <div className="sidebar-ws-list"><SidebarWorkLinks route={route} /></div>
       </DisclosureRow>
-      {canReturn && returnTo ? <NavRow label="Back to Chat" icon={<ArrowLeft size={16} aria-hidden />} route={returnTo} current={false} /> : null}
+      {canReturn && returnTo ? <NavRow label={returnLabel} icon={<ArrowLeft size={16} aria-hidden />} route={returnTo} current={false} /> : null}
     </div>
   );
 }
@@ -140,10 +96,43 @@ export function SidebarNav({ route, returnTo }: { route: Route; returnTo?: Route
 /** Keep the expanded tree mounted and inert so its scroll and filters survive. */
 export function SlimSidebar({ route }: { route: Route }) {
   const setPalette = useUi((state) => state.setPalette);
+  const projectFilter = useUi((state) => state.projectFilter);
+  const threads = useWorkspace((state) => state.threads);
+  const visibleProjects = useVisibleProjects();
+  const crewPreview = useConnection((state) => state.crewPreview);
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const projectProfiles = useCrewProfiles((state) => state.projects);
+  const scoped = useMemo(() => {
+    const visible = new Set((visibleProjects ?? []).map((project) => project.id));
+    const byProject = Object.values(threads).filter((thread) => visible.has(thread.project_id) && (!projectFilter.length || projectFilter.includes(thread.project_id)));
+    const known = new Set(byProject.map((thread) => thread.id));
+    return byProject.filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side" && !isNestedSubagentThread(thread, known) && !isCrewSubagentThread(thread));
+  }, [threads, visibleProjects, projectFilter]);
+  const byThread = useThreadBots(scoped, crewPreview).byThread;
+  const recent = useMemo(() => [...scoped].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 4), [scoped]);
+  const activeId = route.name === "thread" ? route.id : null;
   return (
     <nav className="sidebar-slim" aria-label="Chat shortcuts">
       <SidebarTopBar route={route} onQuickJump={() => setPalette("root")} />
-      <CrewNavRow route={route} compact />
+      <span className="sidebar-rail-sep" aria-hidden />
+      <div className="sidebar-rail-bots">
+        {recent.map((thread) => {
+          const bots = byThread.get(thread.id) ?? [];
+          const primary = bots.find((bot) => bot.state === "working" || bot.state === "waiting" || bot.state === "failed") ?? bots[0];
+          const role = primary?.role ?? "chief_of_staff";
+          const faceStyle = primary?.faceStyle ?? resolveConfiguredFaceStyle(globalProfile, projectProfiles[thread.project_id], role, primary?.id);
+          const state = primary?.state ?? deriveChiefState(thread, bots);
+          return (
+            <a key={thread.id} className="sidebar-rail-face" href={routeHref({ name: "thread", id: thread.id })}
+              aria-label={thread.title}
+              title={primary ? `${primary.name} · ${primary.statusLabel}` : thread.title}
+              aria-current={thread.id === activeId ? "page" : undefined}>
+              <BotFace role={role} faceStyle={faceStyle} state={state} size={28} halo={false} color={primary?.color} />
+            </a>
+          );
+        })}
+      </div>
+      <span className="grow" />
       <NavRow label="Settings" icon={<Settings size={16} aria-hidden />} route={{ name: "settings", section: null }} current={route.name === "settings"} />
     </nav>
   );

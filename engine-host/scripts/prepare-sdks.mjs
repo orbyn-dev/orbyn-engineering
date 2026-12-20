@@ -1,16 +1,15 @@
-// Builds dist/sdk/: a production node_modules holding only the Claude Agent SDK and the Cursor SDK and what they need at run
+// Builds dist/sdk/: a production node_modules holding only the Cursor SDK and what it needs at run
 // time, at the versions engine-host/package-lock.json records, plus THIRD_PARTY_NOTICES.md. The host is one JS bundle in a Node
 // single executable, so the SDKs ship as this folder beside it (docs/sdk-default-plan.md step 4).
 //
-// Left out on purpose: Anthropic's own `claude` binaries (@anthropic-ai/claude-agent-sdk-<platform>); the host runs the
-// person's own `claude`. Included: the Cursor SDK's package for the build platform. Install scripts never run. The only
+// Included: the Cursor SDK's package for the build platform. Install scripts never run. The only
 // network use is npm fetching the tarballs the lockfile names, checked against its integrity hashes.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SDK_PACKAGES, isExcludedPackage, sdkPaths, selectPackages, stagingLock, stagingManifest } from "./sdk-packages.mjs";
+import { SDK_PACKAGES, sdkPaths, selectPackages, stagingLock, stagingManifest } from "./sdk-packages.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const flag = (name, fallback) => {
@@ -41,11 +40,6 @@ try {
   for (const name of SDK_PACKAGES) {
     const version = readJson(join(installed, name, "package.json")).version;
     if (version !== manifest.dependencies[name]) throw new Error(`${name} installed ${version}, expected ${manifest.dependencies[name]}`);
-  }
-  for (const scope of readdirSync(installed).filter((entry) => entry.startsWith("@"))) {
-    for (const entry of readdirSync(join(installed, scope))) {
-      if (isExcludedPackage(`${scope}/${entry}`)) throw new Error(`${scope}/${entry} must not ship`);
-    }
   }
   const platformPackage = keys.filter((key) => key.startsWith("node_modules/@cursor/sdk-"));
   if (platformPackage.length === 0) throw new Error(`no @cursor/sdk platform package matches ${platform}-${arch}`);

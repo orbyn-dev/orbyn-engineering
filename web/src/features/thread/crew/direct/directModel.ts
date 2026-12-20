@@ -42,8 +42,8 @@ export function botDirectModel(name: string, state: BotSessionState, hasSession:
         secondaryLabel: "Queue for " + name,
         placeholder: "Message " + name + " directly…",
         ariaLabel: "Message " + name,
-        enterHint: "Enter: Steer " + name + " · Queue explicit · Stop separate",
-        statusLine: "Working · steer the running turn or queue behind it.",
+        enterHint: "Press Enter to steer " + name + ".",
+        statusLine: "Steer now or queue for later.",
       };
     case "queued":
       return {
@@ -56,8 +56,8 @@ export function botDirectModel(name: string, state: BotSessionState, hasSession:
         secondaryLabel: null,
         placeholder: "Message " + name + " directly…",
         ariaLabel: "Message " + name,
-        enterHint: "Enter: Queue for " + name,
-        statusLine: "Queued · a message waits behind the current queue.",
+        enterHint: "Press Enter to queue for " + name + ".",
+        statusLine: "Your message goes to the end of the queue.",
       };
     case "paused":
       return {
@@ -70,8 +70,8 @@ export function botDirectModel(name: string, state: BotSessionState, hasSession:
         secondaryLabel: null,
         placeholder: "Continue " + name + " with a new message…",
         ariaLabel: "Continue " + name,
-        enterHint: "Enter: Continue " + name,
-        statusLine: "Waiting on you · Continue resumes this paused session; a message cannot answer the pending approval.",
+        enterHint: "Press Enter to continue with " + name + ".",
+        statusLine: "Continue resumes this session. A message cannot answer the pending approval.",
       };
     case "retired":
       return {
@@ -85,7 +85,7 @@ export function botDirectModel(name: string, state: BotSessionState, hasSession:
         placeholder: "This session is read-only",
         ariaLabel: "Message " + name,
         enterHint: "",
-        statusLine: "Retired · read-only. Ask Chief about its history; viewing starts no run.",
+        statusLine: "Retired · read-only. Viewing starts no run.",
       };
     default:
       if (hasSession) {
@@ -99,8 +99,8 @@ export function botDirectModel(name: string, state: BotSessionState, hasSession:
           secondaryLabel: "Send as new message",
           placeholder: "Continue " + name + " with a new message…",
           ariaLabel: "Continue " + name,
-          enterHint: "Enter: Continue " + name,
-          statusLine: "Stopped or finished · Continue resumes the same eligible session; a replacement attempt is never used automatically.",
+          enterHint: "Press Enter to continue with " + name + ".",
+          statusLine: "Continue resumes this session. It won’t start a replacement attempt.",
         };
       }
       return {
@@ -113,8 +113,8 @@ export function botDirectModel(name: string, state: BotSessionState, hasSession:
         secondaryLabel: null,
         placeholder: "Message " + name + " directly…",
         ariaLabel: "Message " + name,
-        enterHint: "Enter: Send to " + name,
-        statusLine: "No session yet · a direct message starts one without a Chief turn.",
+        enterHint: "Press Enter to send to " + name + ".",
+        statusLine: "Your message starts a new session.",
       };
   }
 }

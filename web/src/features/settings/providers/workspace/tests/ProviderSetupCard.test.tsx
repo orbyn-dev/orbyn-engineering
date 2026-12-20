@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { EngineStatus } from "../../../../../api/types";
 import type { MockApi } from "../../../../../../mock/api";
 import { refreshEngineReadiness } from "../../../../../product/engines/readiness";
 import { useConnection } from "../../../../../product/state/connection";
@@ -39,9 +40,9 @@ describe("recoverable setup card", () => {
     expect(within(waiting).queryByText(/Installed:/)).toBeNull();
     expect(within(waiting).getByRole("button", { name: "Locate executable" })).toBeVisible();
     expect(within(waiting).getByRole("button", { name: "Recheck" })).toBeVisible();
-    // Existing row actions wait for the provider to be usable.
+    // Existing row Use toggle waits for the provider to be usable, while opening the provider stays enabled.
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeDisabled());
-    expect(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" })).toBeDisabled();
+    expect(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" })).toBeEnabled();
     // Ready providers keep their actions.
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Codex" })).toBeEnabled());
     expect(within(row("Codex")).getByRole("button", { name: "Open Codex" })).toBeEnabled();
@@ -77,9 +78,14 @@ describe("recoverable setup card", () => {
     expect(within(signIn).queryByText(/Authenticated:/)).toBeNull();
     expect(within(signIn).queryByRole("button", { name: "Locate executable" })).toBeNull();
     expect(within(signIn).getByRole("button", { name: "Sign in" })).toBeVisible();
-    expect(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" })).toBeDisabled();
+    expect(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" })).toBeEnabled();
     expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeDisabled();
-    await user.click(within(signIn).getByRole("button", { name: "Sign in" }));
+    // Clicking a setup !== null provider row opens that provider's detail page directly.
+    await user.click(within(row("Antigravity")).getByRole("button", { name: "Open Antigravity" }));
+    expect(await screen.findByRole("heading", { name: /^Antigravity/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "All providers" }));
+
+    await user.click(within(await card("Antigravity")).getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "Antigravity · Connections" })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Connections", selected: true })).toBeVisible();
     // Back on the index the failure still waits, so only the recovery card offers the action.
@@ -89,18 +95,42 @@ describe("recoverable setup card", () => {
     expect(mock).toBeTruthy();
   });
 
-  it("provider-setup-card: a bundled install failure offers Repair Orbyn + Recheck and opens the existing repair dialog", async () => {
+  it("opens DeepSeek Connections for an installed harness that needs an API key", async () => {
     const user = userEvent.setup();
-    mock.reset("providers-repair");
+    mock.reset("providers");
+    const engines = mock.handle("GET", "/api/engines").body as EngineStatus[];
+    const deepseek = engines.find((engine) => engine.id === "deepseek")!;
+    deepseek.auth = "logged_out";
+    deepseek.sign_in_command = "dsh login";
     await useWorkspace.getState().refreshEngines();
     render(<ProvidersSection />);
-    const repair = await card("DeepSeek Harness");
-    await waitFor(() => expect(within(repair).getByText(/bundled DeepSeek runtime is missing/)).toBeVisible());
-    expect(within(repair).queryByText(/Installed:/)).toBeNull();
-    expect(within(repair).queryByRole("button", { name: "Locate executable" })).toBeNull();
-    await user.click(within(repair).getByRole("button", { name: "Repair Orbyn" }));
-    await waitFor(() => expect(screen.getByRole("dialog", { name: "Repair Orbyn" })).toBeVisible());
-    expect(screen.getByRole("heading", { name: /DeepSeek Harness · Repair/ })).toBeVisible();
+    const setup = await card("DeepSeek Harness");
+    expect(within(setup).getByText("API key required")).toBeVisible();
+    expect(row("DeepSeek Harness")).not.toHaveTextContent("Sign in required");
+    await user.click(within(setup).getByRole("button", { name: "Open connections" }));
+    expect(await screen.findByRole("heading", { name: "DeepSeek Harness · Connections" })).toBeVisible();
+    expect(await screen.findByText("API key required", { selector: ".pw-callout-title" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "API key settings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Runtime" }));
+    expect(screen.getByText("Failed · Check your API key in Connections.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+
+  it("provider-setup-card: a missing external DeepSeek CLI offers Locate executable + Recheck and opens the existing dialog", async () => {
+    const user = userEvent.setup();
+    mock.reset("providers-deepseek-missing");
+    await useWorkspace.getState().refreshEngines();
+    render(<ProvidersSection />);
+    const missing = await card("DeepSeek Harness");
+    await waitFor(() => expect(within(missing).getByText(/DeepSeek was not found/)).toBeVisible());
+    expect(within(missing).queryByText(/Installed:/)).toBeNull();
+    expect(within(missing).queryByRole("button", { name: "Repair Orbyn" })).toBeNull();
+    await user.click(within(missing).getByRole("button", { name: "Locate executable" }));
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Locate executable" })).toBeVisible());
+    expect(screen.getByRole("heading", { name: /DeepSeek Harness/ })).toBeVisible();
   });
 
   it("provider-setup-card: Locate executable opens the existing executable dialog from the card", async () => {

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../api/client";
@@ -31,7 +31,7 @@ it("opens the Tools tab from the panel launcher, shows the thread's MCP servers,
   expect(tab).toHaveAttribute("aria-selected", "true");
   expect(await screen.findByRole("region", { name: "Your MCP servers" })).toBeInTheDocument();
   // It closes like any other tab.
-  await user.click(screen.getByRole("button", { name: "Tab menu" }));
+  fireEvent.contextMenu(screen.getByRole("tab", { selected: true }));
   await user.click(screen.getByRole("menuitem", { name: /^Close tab/ }));
   expect(screen.queryByRole("tab", { name: "Tools" })).toBeNull();
 });

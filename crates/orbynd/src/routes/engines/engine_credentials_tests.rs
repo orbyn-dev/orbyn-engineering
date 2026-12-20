@@ -557,3 +557,23 @@ async fn the_engine_hosts_secret_source_is_the_cores_and_follows_the_opt_in() {
     app.opt_in(false).await;
     assert!(cursor().is_none());
 }
+
+#[tokio::test]
+async fn deepseek_engine_credentials_roundtrip_and_spawn_secret_work_without_echoing_key() {
+    let app = serve("deepseek-creds", false).await;
+    let ds = format!("{BASE}/deepseek");
+    let ds_key = format!("{BASE}/deepseek/key");
+    let (c, b, r) = app.call("GET", &ds, json!({}), false).await;
+    assert_eq!((c, &b["state"]), (200, &json!("off")), "{r}");
+    let (c, b, r) = app.call("PUT", &ds, json!({"opted_in": true}), true).await;
+    assert_eq!((c, &b["state"]), (200, &json!("not_saved")), "{r}");
+    let (c, b, r) = app.call("PUT", &ds_key, json!({"key": KEY}), true).await;
+    assert_eq!((c, &b["present"]), (200, &json!(true)), "{r}");
+    assert!(!shares_a_run(&r, KEY, 6), "{r}");
+    let s = app.core.engine_spawn_secret("deepseek").unwrap().unwrap();
+    assert_eq!((s.env, s.expose()), ("DEEPSEEK_API_KEY", KEY));
+    let (c, b, r) = app.call("DELETE", &ds_key, json!({}), true).await;
+    assert_eq!((c, &b["present"]), (200, &json!(false)), "{r}");
+    assert!(!shares_a_run(&r, KEY, 6), "{r}");
+    assert!(app.core.engine_spawn_secret("deepseek").unwrap().is_none());
+}

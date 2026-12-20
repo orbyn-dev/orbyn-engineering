@@ -26,7 +26,7 @@ pub struct VoiceConfig {
 impl Default for VoiceConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             engine: VoiceEngineKind::BuiltinSherpa,
             hotkey: "Option+Space".into(),
             floating_pill: true,
@@ -73,7 +73,7 @@ mod tests {
     #[test]
     fn voice_config_defaults() {
         let cfg = VoiceConfig::default();
-        assert!(cfg.enabled);
+        assert!(!cfg.enabled);
         assert_eq!(cfg.engine, VoiceEngineKind::BuiltinSherpa);
         assert_eq!(cfg.hotkey, "Option+Space");
         assert!(cfg.floating_pill);

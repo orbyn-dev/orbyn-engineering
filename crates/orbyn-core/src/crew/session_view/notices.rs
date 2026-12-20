@@ -15,9 +15,8 @@ use orbyn_contracts::{
 use super::monitor::{
     PlanHealth, QuietPolicy, classify_worker_plan, notice_of_progress, scan_progress,
 };
-use super::redistribute::{eligible_work_via_registry, role_label};
-use super::supervision_kernel::overlapping_writes_via_registry;
-use super::writes::{WriteScope, observed_changes};
+use super::redistribute::{eligible_work, role_label};
+use super::writes::{WriteScope, observed_changes, overlapping_writes};
 use crate::app::Core;
 use crate::crew::plan_restore::plan_recovery;
 use crate::util::{parse_time, unix_now};
@@ -109,7 +108,7 @@ pub(super) fn f3_f4_f5_notices(
             observed: observed_changes(core, worker),
         });
     }
-    for conflict in overlapping_writes_via_registry(core.integration_registry(), &scopes) {
+    for conflict in overlapping_writes(&scopes) {
         let first = &scopes[conflict.first];
         let second = &scopes[conflict.second];
         let reason = format!(
@@ -152,8 +151,7 @@ pub(super) fn f3_f4_f5_notices(
             })
             .map(|bot| bot.bot_id.to_ascii_lowercase())
             .collect();
-        for candidate in eligible_work_via_registry(
-            core.integration_registry(),
+        for candidate in eligible_work(
             &goal.plan,
             &goal.attempts,
             &goal.state,

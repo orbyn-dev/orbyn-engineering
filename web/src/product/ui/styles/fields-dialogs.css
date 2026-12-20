@@ -207,8 +207,8 @@
 .dialog-body::-webkit-scrollbar-track {
   margin-block: 8px;
 }
-/* A dialog with no footer ends on its body, so the body carries the bottom padding. */
-.dialog-body:last-child {
+/* A portal menu can follow the body. Only a footer takes over its bottom padding. */
+.dialog-body:not(:has(~ .dialog-foot)) {
   padding-bottom: 20px;
 }
 .dialog-foot {

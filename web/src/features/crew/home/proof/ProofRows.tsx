@@ -27,7 +27,7 @@ export function ActivityProofRows({ rows }: { rows: readonly ProofRow[] }): JSX.
           data-proof-state={row.state}
           data-proof-claim={row.passClaim}
         >
-          <BotFace role="qa" phaseSeed={row.taskId} state={row.state === "stale" ? "waiting" : "idle"} size={28} halo animated={false} />
+          <BotFace role={row.botRole ?? "custom"} phaseSeed={row.taskId} state={row.state === "stale" ? "waiting" : "idle"} size={28} halo animated={false} />
           <div className="ch-pv-main">
             <div className="ch-pv-title">
               <b>{row.title}</b>

@@ -226,13 +226,22 @@ test("the branch dialog reads, creates and switches in the chosen repository", a
   expect(new URL((await primaryRead).url()).searchParams.get("repo_id")).toBeNull();
   await expect(repositoryChip(dialog, primaryName)).toBeVisible();
 
+  // The portalled menu must keep the dialog stable and own the first Escape.
+  const chip = repositoryChip(dialog, primaryName);
+  const menu = dialog.getByRole("menu", { name: "Repository" });
+  await chip.click();
+  await expect(menu.getByRole("menuitem", { name: primaryName, exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(chip).toBeFocused();
+
   // Choosing the second repository in the dialog reads ITS branches: the one only it has is listed.
   const secondRead = page.waitForResponse((response) => {
     const url = new URL(response.request().url());
     return response.request().method() === "GET" && url.pathname === `/api/threads/${threadId}/branches` && url.searchParams.get("repo_id") === secondRepoId;
   });
-  await repositoryChip(dialog, primaryName).click();
-  await dialog.getByRole("menu", { name: "Repository" }).getByRole("menuitem", { name: secondName, exact: true }).click();
+  await chip.click();
+  await menu.getByRole("menuitem", { name: secondName, exact: true }).click();
   expect((await secondRead).ok()).toBe(true);
   await expect(repositoryChip(dialog, secondName)).toBeVisible();
   await expect(dialog.getByRole("list", { name: "Branches" }).getByRole("button", { name: SECOND_BRANCH, exact: true })).toBeVisible();
@@ -271,6 +280,10 @@ test("the Git menu commits in the chosen repository only", async ({ page }) => {
   await expect(repositoryChip(page.locator(".repos-scope"), secondName)).toBeVisible();
   await page.keyboard.press("Escape");
 
+  // Escape makes the panel inert before it leaves the layout. Wait for removal so
+  // the moving Git trigger cannot dismiss its menu during the panel transition.
+  await expect(page.locator('aside[aria-label="Thread context"]')).toHaveCount(0);
+
   // A change of the second repository's own for the menu to commit, and one pending in the primary that the commit must
   // leave alone: with the primary clean, an implementation that also staged it there could pass every assertion.
   writeFileSync(join(secondWorktree, "picker.txt"), "Committed through the Git menu of the chosen repository.\n");
@@ -279,7 +292,9 @@ test("the Git menu commits in the chosen repository only", async ({ page }) => {
   const primaryStatus = git(primaryWorktree, "status", "--porcelain");
   const subject = `From the picker ${randomUUID().slice(0, 6)}`;
   await page.getByRole("button", { name: "Git", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  const actions = page.getByRole("menu", { name: "Git actions" });
+  await expect(actions.locator(".menu-heading")).toHaveText([secondName]);
+  await actions.getByRole("menuitem", { name: "Commit", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Commit" });
   // The dialog says which repository it would act on, and the write names it.
   await expect(dialog).toContainText(`Acts on ${secondName} only.`);

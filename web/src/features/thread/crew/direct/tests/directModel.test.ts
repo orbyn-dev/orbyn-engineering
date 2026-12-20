@@ -25,7 +25,7 @@ describe("direct bot model", () => {
       canStop: true,
       readOnly: false,
     });
-    expect(model.enterHint).toBe("Enter: Steer U2 · Queue explicit · Stop separate");
+    expect(model.enterHint).toBe("Press Enter to steer U2.");
   });
 
   it("queues while a bot is queued and continues while paused or dormant with a session", () => {
@@ -35,7 +35,7 @@ describe("direct bot model", () => {
     expect(paused.statusLine).toContain("cannot answer the pending approval");
     const stopped = botDirectModel("U2", "dormant", true);
     expect(stopped).toMatchObject({ mode: "dormant", primary: "continue", secondary: "send", secondaryLabel: "Send as new message" });
-    expect(stopped.statusLine).toContain("replacement attempt is never used automatically");
+    expect(stopped.statusLine).toContain("It won’t start a replacement attempt.");
     const fresh = botDirectModel("U2", "dormant", false);
     expect(fresh).toMatchObject({ primary: "send", primaryLabel: "Send to U2", secondary: null });
     expect(fresh.ariaLabel).toBe("Message U2");
@@ -45,7 +45,7 @@ describe("direct bot model", () => {
     const retired = botDirectModel("U2", "retired", true);
     expect(retired).toMatchObject({ mode: "retired", readOnly: true, primary: null, canStop: false });
     expect(retired.statusLine).toContain("read-only");
-    expect(retired.statusLine).toContain("viewing starts no run");
+    expect(retired.statusLine).toContain("Viewing starts no run");
   });
 
   it("keys drafts by project, parent thread, recipient, bot, worker session and attempt", () => {

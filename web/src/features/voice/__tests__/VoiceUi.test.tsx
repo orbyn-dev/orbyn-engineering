@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
+import { matchesVoiceHotkey } from "../api/voiceBridge";
+import { validateVoiceHotkey } from "../api/voiceHotkey";
 import { useVoiceStore } from "../state/voiceStore";
 import { ComposerVoiceButton, ComposerVoiceTray } from "../ui/ComposerVoiceControls";
 import { FloatingVoicePill } from "../ui/FloatingVoicePill";
@@ -45,6 +47,7 @@ describe("Voice UI components", () => {
 
     useVoiceStore.setState({
       voiceEnabled: true,
+      modelReady: true,
       computerUseEnabled: false,
     });
 
@@ -106,6 +109,7 @@ describe("Voice UI components", () => {
 
     useVoiceStore.setState({
       voiceEnabled: true,
+      modelReady: true,
       floatingPillEnabled: true,
       pillOpen: true,
       phase: "listening",
@@ -170,7 +174,7 @@ describe("Voice UI components", () => {
     expect(useVoiceStore.getState().pillOpen).toBe(false);
   });
 
-  it("wires Option+Space global hotkey in VoiceRuntime", async () => {
+  it("wires Option+Space in-app hotkey in VoiceRuntime", async () => {
     vi.spyOn(api, "pluginsOverview").mockResolvedValue({
       plugins: [],
       computer_use: { enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true },
@@ -199,6 +203,7 @@ describe("Voice UI components", () => {
     });
 
     render(<VoiceRuntime />);
+    await vi.waitFor(() => expect(useVoiceStore.getState().modelReady).toBe(true));
 
     await act(async () => {
       fireEvent.keyDown(window, { code: "Space", key: " ", altKey: true });
@@ -209,10 +214,46 @@ describe("Voice UI components", () => {
     expect(startSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("ignores the Option+Space hotkey in VoiceRuntime when no ASR backend is ready", async () => {
+    vi.spyOn(api, "pluginsOverview").mockResolvedValue({
+      plugins: [],
+      computer_use: { enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true },
+      voice: {
+        enabled: true,
+        engine: "builtin_sherpa",
+        hotkey: "Option+Space",
+        floating_pill: true,
+        tts_replies: false,
+        include_active_window_default: false,
+      },
+    });
+    vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: false,
+      engine: "builtin_sherpa",
+      model_installed: false,
+      listening: false,
+      error: "The built-in speech recognizer is unavailable in this build.",
+    });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    const startSpy = vi.spyOn(api, "voiceStart");
+
+    render(<VoiceRuntime />);
+    await vi.waitFor(() => expect(useVoiceStore.getState().voiceEnabled).toBe(true));
+    expect(useVoiceStore.getState().modelReady).toBe(false);
+
+    await act(async () => {
+      fireEvent.keyDown(window, { code: "Space", key: " ", altKey: true });
+      await Promise.resolve();
+    });
+    expect(startSpy).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().pillOpen).toBe(false);
+  });
+
   it("keeps ComposerVoiceTray visible on is_final when floatingPillEnabled is false and allows Send or Dismiss", async () => {
     const user = userEvent.setup();
     useVoiceStore.setState({
       voiceEnabled: true,
+      modelReady: true,
       floatingPillEnabled: false,
       phase: "listening",
       activeSessionId: "vs-tray-1",
@@ -248,6 +289,7 @@ describe("Voice UI components", () => {
     const user = userEvent.setup();
     useVoiceStore.setState({
       voiceEnabled: true,
+      modelReady: true,
       floatingPillEnabled: true,
       pillOpen: true,
       phase: "thinking",
@@ -339,4 +381,71 @@ describe("Voice UI components", () => {
     expect(startSpy).toHaveBeenCalledTimes(1);
     expect(useVoiceStore.getState().pillOpen).toBe(true);
   });
+
+  it("hides composer and shell voice triggers when no ASR backend is ready", () => {
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      modelReady: false,
+      floatingPillEnabled: true,
+      pillOpen: true,
+      phase: "listening",
+    });
+    const view = render(
+      <>
+        <ComposerVoiceButton threadId="t-1" />
+        <FloatingVoicePill />
+        <ComposerVoiceTray threadId="t-1" />
+      </>,
+    );
+    expect(screen.queryByRole("button", { name: "Talk to Chief of Staff" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Chief of Staff Voice" })).toBeNull();
+
+    act(() => {
+      useVoiceStore.setState({ modelReady: true });
+    });
+    view.rerender(
+      <>
+        <ComposerVoiceButton threadId="t-1" />
+        <FloatingVoicePill />
+        <ComposerVoiceTray threadId="t-1" />
+      </>,
+    );
+    expect(screen.getByRole("button", { name: "Talk to Chief of Staff" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Chief of Staff Voice" })).toBeVisible();
+  });
+
+  it("validates in-app shortcut format before saving", () => {
+    expect(validateVoiceHotkey("Option+Space")).toBeNull();
+    expect(validateVoiceHotkey("Command+Shift+V")).toBeNull();
+    expect(validateVoiceHotkey("   ")).toBe("Voice shortcut must not be empty.");
+    expect(validateVoiceHotkey("Space")).toMatch(/modifier/i);
+    expect(validateVoiceHotkey("Option+Banana")).toMatch(/not supported/i);
+    expect(validateVoiceHotkey("Option+Shift")).toMatch(/include a key/i);
+    expect(validateVoiceHotkey("Option+Space+V")).toMatch(/exactly one key/i);
+  });
+
+  it("accepts only shortcut keys the matcher can trigger", () => {
+    const namedKeys: Array<[string, KeyboardEventInit]> = [
+      ["Space", { key: " ", code: "Space" }], ["Esc", { key: "Escape", code: "Escape" }],
+      ["Escape", { key: "Escape", code: "Escape" }], ["Enter", { key: "Enter", code: "Enter" }],
+      ["Tab", { key: "Tab", code: "Tab" }], ["Backspace", { key: "Backspace", code: "Backspace" }],
+      ["Delete", { key: "Delete", code: "Delete" }], ["Insert", { key: "Insert", code: "Insert" }],
+      ["Home", { key: "Home", code: "Home" }], ["End", { key: "End", code: "End" }],
+      ["PageUp", { key: "PageUp", code: "PageUp" }], ["PageDown", { key: "PageDown", code: "PageDown" }],
+      ["ArrowUp", { key: "ArrowUp", code: "ArrowUp" }], ["ArrowDown", { key: "ArrowDown", code: "ArrowDown" }],
+      ["ArrowLeft", { key: "ArrowLeft", code: "ArrowLeft" }], ["ArrowRight", { key: "ArrowRight", code: "ArrowRight" }],
+      ...Array.from("abcdefghijklmnopqrstuvwxyz", (letter): [string, KeyboardEventInit] => [letter.toUpperCase(), { key: letter, code: `Key${letter.toUpperCase()}` }]),
+      ...Array.from("0123456789", (digit): [string, KeyboardEventInit] => [digit, { key: digit, code: `Digit${digit}` }]),
+      ...Array.from({ length: 24 }, (_, index): [string, KeyboardEventInit] => [`F${index + 1}`, { key: `F${index + 1}`, code: `F${index + 1}` }]),
+    ];
+    for (const [keyName, init] of namedKeys) {
+      const hotkey = `Option+${keyName}`;
+      expect(validateVoiceHotkey(hotkey), hotkey).toBeNull();
+      expect(matchesVoiceHotkey(new KeyboardEvent("keydown", { ...init, altKey: true }), hotkey), hotkey).toBe(true);
+    }
+    for (const unsupported of ["Return", "Up", "Down", "Left", "Right", "F01", "F25", "F0", "Banana"]) {
+      expect(validateVoiceHotkey(`Option+${unsupported}`), unsupported).not.toBeNull();
+    }
+  });
+
 });

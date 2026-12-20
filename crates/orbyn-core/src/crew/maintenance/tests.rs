@@ -1,5 +1,7 @@
 //! Story tests for Autonomous Engineering Maintenance & Continuous Verification (Phase 7).
 
+mod design;
+
 use orbyn_contracts::{FeatureHealthState, RegisterFeatureHealthRequest};
 
 use crate::app::{Core, CoreConfig};
@@ -291,4 +293,217 @@ fn register_feature_health_rejects_verified_without_evidence_uri() {
         ),
         Err(CoreError::Invalid(_))
     ));
+}
+
+#[test]
+fn batch_watcher_toggle_preserves_health_state_and_evidence() {
+    let (core, dir) = open_core();
+    let project_id = trusted_project(&core, &dir);
+    let register = |key: &str, paths: &[&str]| {
+        core.register_feature_health(
+            &project_id,
+            RegisterFeatureHealthRequest {
+                feature_key: key.into(),
+                title: key.into(),
+                bound_decision_ids: vec![],
+                bound_check_ids: vec![],
+                bound_paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+                bound_design_frames: vec![],
+                verified_revision: Some("rev-1".into()),
+                watcher_enabled: Some(true),
+                evidence_uri: Some("artifact://one".into()),
+            },
+        )
+        .unwrap()
+    };
+    let first = register("sem", &["src/auth/session.rs"]);
+    let second = register("design", &["src/theme.ts"]);
+
+    let paused = core
+        .set_all_feature_watchers_enabled(&project_id, false)
+        .unwrap();
+    assert!(
+        paused
+            .features
+            .iter()
+            .all(|feature| !feature.watcher_enabled)
+    );
+    assert!(
+        paused
+            .features
+            .iter()
+            .all(|feature| feature.health_state == FeatureHealthState::Verified)
+    );
+    assert!(
+        paused
+            .features
+            .iter()
+            .all(|feature| feature.evidence_uri.as_deref() == Some("artifact://one"))
+    );
+    let resumed = core
+        .set_all_feature_watchers_enabled(&project_id, true)
+        .unwrap();
+    assert!(
+        resumed
+            .features
+            .iter()
+            .all(|feature| feature.watcher_enabled)
+    );
+    assert_eq!(
+        core.store
+            .get_crew_feature_health(&project_id, &first.id)
+            .unwrap()
+            .health_state,
+        FeatureHealthState::Verified
+    );
+    assert_eq!(
+        core.store
+            .get_crew_feature_health(&project_id, &second.id)
+            .unwrap()
+            .health_state,
+        FeatureHealthState::Verified
+    );
+}
+
+#[test]
+fn bounded_repair_creates_a_proposal_and_inbox_item_until_restored() {
+    use orbyn_contracts::NeedsYouKind;
+    let (core, dir) = open_core();
+    let project_id = trusted_project(&core, &dir);
+    let feat = core
+        .register_feature_health(
+            &project_id,
+            RegisterFeatureHealthRequest {
+                feature_key: "search-index".into(),
+                title: "Search Index".into(),
+                bound_decision_ids: vec![],
+                bound_check_ids: vec![],
+                bound_paths: vec!["src/search".into()],
+                bound_design_frames: vec![],
+                verified_revision: Some("rev-10".into()),
+                watcher_enabled: Some(true),
+                evidence_uri: Some("artifact://search-rev10".into()),
+            },
+        )
+        .unwrap();
+    core.record_feature_revalidation(
+        &project_id,
+        &feat.id,
+        "rev-11",
+        false,
+        Some("artifact://fail"),
+    )
+    .unwrap();
+    let decision = core
+        .request_bounded_repair(&project_id, &feat.id, "rev-11")
+        .unwrap();
+    assert!(decision.allowed);
+    let proposal_id = decision.proposal_id.expect("proposal id");
+    let proposals = core.list_feature_repair_proposals(&project_id).unwrap();
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].id, proposal_id);
+    assert_eq!(proposals[0].attempt, 1);
+
+    // Pausing the watcher preserves the proposal and its Inbox item; only passing
+    // revalidation closes it.
+    core.set_feature_watcher_enabled(&project_id, &feat.id, false)
+        .unwrap();
+    assert_eq!(
+        core.list_feature_repair_proposals(&project_id)
+            .unwrap()
+            .iter()
+            .map(|proposal| proposal.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![proposal_id.as_str()]
+    );
+    let inbox = core.crew_needs_you().unwrap();
+    let item = inbox
+        .items
+        .iter()
+        .find(|item| item.kind == NeedsYouKind::RepairProposal)
+        .expect("repair proposal inbox item");
+    assert_eq!(item.id, proposal_id);
+    assert_eq!(item.project_id.as_deref(), Some(project_id.as_str()));
+    assert_eq!(item.name.as_deref(), Some("Search Index"));
+    core.set_feature_watcher_enabled(&project_id, &feat.id, true)
+        .unwrap();
+
+    core.record_feature_revalidation(
+        &project_id,
+        &feat.id,
+        "rev-12",
+        true,
+        Some("artifact://pass"),
+    )
+    .unwrap();
+    assert!(
+        core.list_feature_repair_proposals(&project_id)
+            .unwrap()
+            .is_empty()
+    );
+    let inbox = core.crew_needs_you().unwrap();
+    assert!(
+        inbox
+            .items
+            .iter()
+            .all(|item| item.kind != NeedsYouKind::RepairProposal)
+    );
+}
+
+#[test]
+fn live_drift_producers_are_selective() {
+    let (core, dir) = open_core();
+    let project_id = trusted_project(&core, &dir);
+    let register = |key: &str, paths: &[&str], frames: &[&str]| {
+        core.register_feature_health(
+            &project_id,
+            RegisterFeatureHealthRequest {
+                feature_key: key.into(),
+                title: key.into(),
+                bound_decision_ids: vec![],
+                bound_check_ids: vec![],
+                bound_paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+                bound_design_frames: frames.iter().map(|f| (*f).to_owned()).collect(),
+                verified_revision: Some("rev-1".into()),
+                watcher_enabled: Some(true),
+                evidence_uri: Some("artifact://one".into()),
+            },
+        )
+        .unwrap()
+    };
+    let sem = register("sem", &["src/auth/session.rs"], &[]);
+    let design = register("design", &[], &["frame-login"]);
+    let dependency = register("dependency", &["Cargo.lock"], &[]);
+
+    let affected = core
+        .record_semantic_impact_drift(&project_id, &["src/auth/session.rs".into()])
+        .unwrap();
+    assert_eq!(affected.len(), 1);
+    assert_eq!(affected[0].id, sem.id);
+    assert_eq!(
+        core.store
+            .get_crew_feature_health(&project_id, &design.id)
+            .unwrap()
+            .health_state,
+        FeatureHealthState::Verified
+    );
+
+    let affected = core
+        .record_design_frame_change(&project_id, &["frame-login".into()], "design-rev-2")
+        .unwrap();
+    assert_eq!(affected.len(), 1);
+    assert_eq!(affected[0].id, design.id);
+
+    let affected = core
+        .record_dependency_change(&project_id, "serde", Some("cargo"), "dep-rev-2")
+        .unwrap();
+    assert_eq!(affected.len(), 1);
+    assert_eq!(affected[0].id, dependency.id);
+    assert_eq!(
+        core.store
+            .get_crew_feature_health(&project_id, &dependency.id)
+            .unwrap()
+            .health_state,
+        FeatureHealthState::AtRisk
+    );
 }

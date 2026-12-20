@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use orbyn_contracts::{
-    ComputerUseConfig, CreateThread, EngineCapabilities, EngineTier, PermissionMode, VoiceConfig,
-    VoiceEngineKind, WorkspaceSetup,
+    ComputerUseConfig, CreateThread, EngineCapabilities, EngineTier, PermissionMode,
+    PluginToggleRequest, VoiceConfig, VoiceEngineKind, WorkspaceSetup,
 };
 use orbyn_voice::asr::FakeAsrBackend;
 use orbyn_voice::audio::FakeAudioSource;
@@ -43,6 +43,45 @@ fn unavailable_live_recognizers_never_start_capture() {
         );
         assert!(!service.status(&cfg).listening);
     }
+
+    let disabled = service.status(&VoiceConfig::default());
+    assert!(!disabled.ready);
+    assert!(
+        disabled
+            .error
+            .as_deref()
+            .is_some_and(|reason| reason.contains("unavailable"))
+    );
+}
+
+#[test]
+fn persisted_invalid_hotkey_does_not_block_plugin_toggle() {
+    let dir = TempDir::new();
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let core = Core::open(config).unwrap();
+    core.store
+        .save_voice_config(&VoiceConfig {
+            enabled: false,
+            hotkey: "Space".into(),
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+
+    let toggled = core
+        .toggle_plugin(
+            "streaming_voice",
+            PluginToggleRequest {
+                enabled: true,
+                config: None,
+            },
+        )
+        .unwrap();
+    assert!(toggled.enabled);
+    assert_eq!(
+        core.voice_config().unwrap().hotkey,
+        VoiceConfig::default().hotkey
+    );
 }
 
 struct CapturingDriver {
@@ -143,7 +182,10 @@ async fn voice_service_streams_partials_audio_level_and_final_with_fakes() {
     let service = VoiceService::new(&dir.path().join("data"));
     let mut rx = service.subscribe();
 
-    let cfg = VoiceConfig::default();
+    let cfg = VoiceConfig {
+        enabled: true,
+        ..VoiceConfig::default()
+    };
     let audio = Box::new(FakeAudioSource::speech_with_silence(160, 480, 640));
     let engine = Box::new(FakeAsrBackend::with_transcript(
         "summarize open pull requests",
@@ -254,7 +296,14 @@ async fn voice_service_rejects_when_disabled_and_stays_decoupled_from_computer_u
     assert!(matches!(err, CoreError::Invalid(_)));
 
     // Voice enabled while Computer Use is disabled -> succeeds cleanly.
-    let enabled_cfg = core.voice_config().unwrap();
+    let default_cfg = core.voice_config().unwrap();
+    assert!(!default_cfg.enabled);
+    let enabled_cfg = core
+        .set_voice_config(VoiceConfig {
+            enabled: true,
+            ..default_cfg
+        })
+        .unwrap();
     assert!(enabled_cfg.enabled);
     let started = core
         .voice

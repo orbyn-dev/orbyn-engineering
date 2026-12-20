@@ -76,11 +76,11 @@ function Slot({
   const pending = value === undefined && (env.status === "loading" || env.status === "idle");
   const wasPending = useRef(false);
   if (pending) wasPending.current = true;
-  const size = { width, height: 20 };
+  const size = { width, height: 24 };
   if (value !== undefined) {
     return (
       <Cell className={className} tip={tip}>
-        <span className={wasPending.current ? "pull-slot pull-reveal" : "pull-slot"} style={{ minWidth: width, height: 20 }}>
+        <span className={wasPending.current ? "pull-slot pull-reveal" : "pull-slot"} style={{ minWidth: width, height: 24 }}>
           {value}
         </span>
       </Cell>

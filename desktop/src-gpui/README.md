@@ -69,6 +69,18 @@ packaging `Orbyn IDE.app` additionally requires (at build/packaging time only):
 - Bun (bundled inside `Orbyn IDE.app/Contents/Resources/bin/bun` for end users)
 - Visual Studio Code `1.150.0` source tree pointed to by `$VSCODE_SRC`
 
+## Workspace, CI and release decision
+
+`desktop/src-gpui` stays outside the root Cargo workspace (`Cargo.toml` excludes it
+alongside `desktop/src-tauri`) and keeps its own `Cargo.lock` and release profile, so
+adding the opt-in host cannot change Tauri's resolved dependencies or release build.
+It is also not built, tested or packaged by `ci.yml` or `release.yml` yet: the
+workspace guard would only grow build time without covering the Windows WebView2/ConPTY
+or signed-installer work that blocks shipping it. Switching the default desktop shell
+or bundling `Orbyn IDE.app` remains tracked by issue #3350; verify the crate locally
+with the commands below, and add CI/release wiring as part of #3350 when RSCode, Zig,
+Bun and VS Code provisioning is settled.
+
 ## Verification
 
 ```bash

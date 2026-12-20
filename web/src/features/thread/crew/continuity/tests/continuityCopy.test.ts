@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { CrewGoal } from "../../../../../generated/CrewGoal";
 import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
 import {
+  ACTIVITY_RUN_LEGEND_ENTRIES,
+  ACTIVITY_RUN_LEGEND_GOAL,
+  ACTIVITY_RUN_LEGEND_HEADING,
+  ACTIVITY_RUN_LEGEND_INTRO,
+  ACTIVITY_RUN_LEGEND_LABEL,
   CONTINUE_RESUME_COPY,
-  E1_E2_STOP_LABELS,
-  GOAL_PAUSE_DEFERRED,
-  PROJECTION_NOTE,
+  STOP_RELOAD_CAVEAT,
+  STOP_RELOAD_LIVE_CAVEAT,
   cancelledRunStopView,
   continueCopy,
   currentStepOf,
@@ -40,8 +44,8 @@ describe("Order 5 S2 continuityCopy mappings", () => {
       savedLimitChip: "Saved turn limit 20",
       fallbackAlert: null,
     });
-    expect(finite.projectionChip).toBe("design-ahead read projection");
-    expect(finite.projectionNote).toBe(PROJECTION_NOTE);
+    expect("projectionChip" in finite).toBe(false);
+    expect("projectionNote" in finite).toBe(false);
     const continuous = policyView(finitePolicy({
       effective_policy: { mode: "continuous", version: 2 },
       saved_policy: { mode: "continuous", version: 2 },
@@ -97,7 +101,7 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     expect(turnWindowView({ turnsUsed: 20, turnBudget: 20 })).toEqual({
       known: true,
       label: "Turns 20 of 20",
-      note: "effective window (turns_used + step_count − 1); pauses at step 21",
+      note: "pauses at turn 21",
       turnsUsed: 20,
       turnBudget: 20,
     });
@@ -131,8 +135,9 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     // Real direct-bot stop: P0 code `stopped` + a live observation -> the live human label wins.
     const liveOverStopped = stopLabelOf("stopped", { liveHumanStop: true });
     expect(liveOverStopped).toMatchObject({ label: "Stopped · Stopped by you", liveHumanStop: true, code: "stopped" });
-    expect(liveOverStopped.caveat).toContain("live copy");
+    expect(liveOverStopped.caveat).toContain("live session");
     expect(liveOverStopped.caveat).toContain("after reload");
+    expect(liveOverStopped.caveat).not.toMatch(/live copy|closed cause|bare Stopped/);
     expect(stopLabelOf("stopped")).toMatchObject({ label: "Stopped", liveHumanStop: false, caveat: null });
     // A specific closed code still wins over a live observation.
     expect(stopLabelOf("turn_budget", { liveHumanStop: true })).toMatchObject({ label: "Stopped · turn budget", liveHumanStop: false });
@@ -160,39 +165,50 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     expect(stopLabelOf(null, { statusLabel: "Some free text" })).toMatchObject({ label: "Stopped", liveHumanStop: false, code: null });
     expect(stopLabelOf(null)).toMatchObject({ label: "Stopped", liveHumanStop: false, code: null });
   });
-  it("exposes the E1/E2 legend entries and deferred goal-pause list from 643.5", () => {
-    expect(E1_E2_STOP_LABELS.map((entry) => entry.label)).toEqual([
+  it("exposes plain-English legend entries and goal-pause copy aligned with policy_read.rs", () => {
+    expect(ACTIVITY_RUN_LEGEND_LABEL).toBe("Stop label legend");
+    expect(ACTIVITY_RUN_LEGEND_HEADING).toBe("Stop labels and goal pause reasons");
+    expect(ACTIVITY_RUN_LEGEND_ENTRIES.map((entry) => entry.label)).toEqual([
       "Stopped · turn budget",
       "Stopped · repeated failure",
       "Stopped · unacknowledged stall",
       "Stopped · write outcome unknown",
       "Stopped · stalled",
-      "Stopped · Stopped by you",
+      "Restart interrupted",
+      "Failed",
+      "Goal paused",
     ]);
-    expect(E1_E2_STOP_LABELS.filter((entry) => entry.group === "E1").map((entry) => entry.code)).toEqual([
-      "repeated_failure",
-      "unacknowledged_stall",
-      "write_outcome_unknown",
-    ]);
-    expect(E1_E2_STOP_LABELS.find((entry) => entry.code === "stalled")?.group).toBe("E2");
-    expect(E1_E2_STOP_LABELS.find((entry) => entry.code === "stopped_by_you")?.note).toContain("live copy");
-    expect(GOAL_PAUSE_DEFERRED).toContain("invalid_plan");
-    expect(GOAL_PAUSE_DEFERRED).toContain("stale_wait");
-    expect(GOAL_PAUSE_DEFERRED).toContain("paused_for_owner");
-    expect(GOAL_PAUSE_DEFERRED).toContain("retry_exhausted");
+    expect(ACTIVITY_RUN_LEGEND_INTRO).toContain("Stopped · Stopped by you");
+    // The goal stays Active only while it is actually active; it can be paused or stopped separately.
+    const turnBudget = ACTIVITY_RUN_LEGEND_ENTRIES.find((entry) => entry.label === "Stopped · turn budget");
+    expect(turnBudget?.note).toContain("goal stays Active unless paused or stopped separately");
+    expect(ACTIVITY_RUN_LEGEND_ENTRIES.find((entry) => entry.label === "Restart interrupted")?.note).toContain("automatic resume is paused");
+    expect(ACTIVITY_RUN_LEGEND_ENTRIES.find((entry) => entry.label === "Failed")?.note).toContain("no automatic retry or replacement");
+    // Must list the shipped goal pause labels from policy_read.rs and never claim deferred ones are shipped.
+    for (const shippedLabel of [
+      "Wake ceiling reached",
+      "No progress after corrective turn",
+      "Invalid plan",
+      "Attempt budget exhausted",
+      "Stale wait",
+      "Missing wake condition",
+    ]) {
+      expect(ACTIVITY_RUN_LEGEND_GOAL).toContain(shippedLabel);
+    }
+    expect(ACTIVITY_RUN_LEGEND_GOAL).not.toMatch(/paused_for_owner|retry_exhausted|Partial \/ deferred/);
   });
   it("builds continue copy per surface with an explicit new window and no silent re-run", () => {
     const c = continueCopy("U2", 20);
     expect(c.label).toBe("Continue U2");
-    expect(c.runLimit).toBe("Continue U2 resets this task’s turn window (turns_used) and gives another 20-turn window explicitly. If it hits the budget again, it pauses for you.");
-    expect(c.fallback).toBe("Continue U2 resets this task’s turn window (turns_used) and starts another 20-turn window explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays preserved.");
+    expect(c.runLimit).toBe("Continue U2 resets this task’s turn counter and gives another 20-turn window explicitly. If it reaches the turn limit again, it pauses for you.");
+    expect(c.fallback).toBe("Continue U2 resets this task’s turn counter and starts another 20-turn window explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays preserved.");
     expect(continueCopy("U2", 20, { savedVersion: 2 }).fallback).toContain("the saved policy stays version 2.");
     expect(continueCopy("U2", 20, { savedVersion: 3 }).fallback).toContain("the saved policy stays version 3.");
     expect(continueCopy("U2", 20, { goalActive: false, savedVersion: 3 }).fallback).not.toContain("goal stays Active");
     expect(continueCopy("U2", 20, { goalActive: false }).explicit).not.toContain("goal stays Active");
-    expect(c.explicit).toBe("Continue U2 resets this task’s turn window (turns_used) and starts another 20-turn window explicitly; the goal stays Active.");
+    expect(c.explicit).toBe("Continue U2 resets this task’s turn counter and starts another 20-turn window explicitly; the goal stays Active.");
     expect(c.direct).toBe("Continue U2 resumes the same eligible session explicitly; one-shot children stay read-only.");
-    expect(c.todo).toBe("Continue U2 resets task_turns_used; explicit new window.");
+    expect(c.todo).toBe("Continue U2 resets this task’s turn counter; explicit new window.");
     expect(c.noSilent).toBe("No silent re-run. The goal stays Active.");
     expect(c.savedLimit).toBe("The saved turn limit (20 turns) is preserved.");
     // Unknown budget never fabricates a 20-turn window.
@@ -213,7 +229,7 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     expect(finite.turns.label).toBe("Turns 20 of 20");
     expect(finite.noSilent).toContain("No silent re-run. The goal stays Active.");
     expect(finite.noSilent).toContain("The saved turn limit (20 turns) is preserved.");
-    expect(finite.noSilent).toContain("Continue Builder resets this task’s turn window");
+    expect(finite.noSilent).toContain("Continue Builder resets this task’s turn counter");
     expect(finite.continueCopy).toBe(continueCopy("Builder", 20).runLimit);
     const fallback = runLimitView({ targetName: "Builder", turnBudget: 20, turnsUsed: 20, fallback: true, savedVersion: 2 });
     expect(fallback).toMatchObject({
@@ -221,11 +237,19 @@ describe("Order 5 S2 continuityCopy mappings", () => {
       body: "Paused at the 20-turn budget while running as Finite fallback.",
       fallback: true,
     });
-    expect(fallback.noSilent).toBe("Stop and Continue stay usable. Continue Builder resets this task’s turn window (turns_used) and starts another 20-turn window explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays version 2.");
+    expect(fallback.noSilent).toBe("Stop and Continue stay usable. Continue Builder resets this task’s turn counter and starts another 20-turn window explicitly; the goal stays Active; no automatic replacement attempt is started; the saved policy stays version 2.");
     const fallbackV3 = runLimitView({ targetName: "Builder", turnBudget: 20, turnsUsed: 20, fallback: true, savedVersion: 3 });
     expect(fallbackV3.noSilent).toContain("the saved policy stays version 3.");
     expect(fallbackV3.noSilent).not.toContain("version 2");
     expect(fallback.continueCopy).toBe(continueCopy("Builder", 20, { savedVersion: 2 }).fallback);
+    // A non-goal Team thread keeps the limit copy without claiming a goal stays Active.
+    const noGoal = runLimitView({ targetName: "Builder", turnBudget: 20, turnsUsed: 20, goalActive: false });
+    expect(noGoal.noSilent).toContain("No silent re-run.");
+    expect(noGoal.noSilent).toContain("The saved turn limit (20 turns) is preserved.");
+    expect(noGoal.noSilent).not.toContain("goal stays Active");
+    const noGoalFallback = runLimitView({ targetName: "Builder", turnBudget: 20, turnsUsed: 20, fallback: true, savedVersion: 2, goalActive: false });
+    expect(noGoalFallback.noSilent).toContain("Stop and Continue stay usable.");
+    expect(noGoalFallback.noSilent).not.toContain("goal stays Active");
   });
   it("keeps the goal summary authoritative and only emits a code chip when P0 supplies one", () => {
     const goal: Pick<CrewGoal, "state" | "summary"> = {
@@ -278,5 +302,44 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     expect(cancelledRunStopView({ goalStatus: null, liveBotIds: ["build"] })).toEqual({ liveHumanStop: true, stopCode: null });
     // After reload the live list is empty; a null/other closed code stays generic.
     expect(cancelledRunStopView({ goalStatus: null, liveBotIds: [] })).toEqual({ liveHumanStop: false, stopCode: null });
+  });
+  it("never emits forbidden internal jargon in continuityCopy exports", () => {
+    const forbidden = [
+      "design-ahead read projection",
+      "SessionWorker",
+      "task_turns_used",
+      "not joined in this slice",
+      "disjoint; zero counts",
+      "turns_used + step_count",
+      "live copy",
+      "closed cause",
+      "bare Stopped",
+    ];
+    const samples = [
+      ACTIVITY_RUN_LEGEND_LABEL,
+      ACTIVITY_RUN_LEGEND_HEADING,
+      ACTIVITY_RUN_LEGEND_INTRO,
+      ACTIVITY_RUN_LEGEND_GOAL,
+      ...ACTIVITY_RUN_LEGEND_ENTRIES.flatMap((entry) => [entry.label, entry.note]),
+      CONTINUE_RESUME_COPY,
+      STOP_RELOAD_CAVEAT,
+      STOP_RELOAD_LIVE_CAVEAT,
+      stopLabelOf("stopped", { liveHumanStop: true }).caveat ?? "",
+      stopLabelOf(null, { liveHumanStop: true }).caveat ?? "",
+      policyView(finitePolicy()).chip,
+      policyView(finitePolicy()).policyLine,
+      policyView(finitePolicy({ fallback: true, saved_policy: { mode: "finite", version: 2 } })).fallbackAlert?.body ?? "",
+      turnWindowView({ turnsUsed: 20, turnBudget: 20 }).label,
+      turnWindowView({ turnsUsed: 20, turnBudget: 20 }).note ?? "",
+      continueCopy("Builder", 20).runLimit,
+      continueCopy("Builder", 20).fallback,
+      continueCopy("Builder", 20).explicit,
+      continueCopy("Builder", 20).todo,
+      runLimitView({ targetName: "Builder", turnBudget: 20, turnsUsed: 20, fallback: true, savedVersion: 2 }).noSilent,
+    ];
+    const joined = samples.join("\n");
+    for (const phrase of forbidden) {
+      expect(joined).not.toContain(phrase);
+    }
   });
 });

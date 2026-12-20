@@ -11,7 +11,7 @@ use crate::agents::driver::host::{
 
 fn status(state: HostState) -> HostStatus {
     HostStatus {
-        family: "claude".into(),
+        family: "cursor".into(),
         state,
         host_version: Some("0.1.0".into()),
         restart_count: 2,
@@ -165,7 +165,7 @@ fn the_threads_working_and_the_last_error_kind_are_on_the_wire_and_absent_when_t
         ),
         (
             "t-1",
-            "claude",
+            "cursor",
             orbyn_contracts::EngineHostThreadState::Running
         )
     );
@@ -180,7 +180,7 @@ fn a_running_host_reports_when_it_started_its_sdk_and_what_it_can_do() {
     let mut running = status(HostState::Ready);
     running.since = Some(1_700_000_000);
     running.sdk = Some(HostSdk {
-        name: "@anthropic-ai/claude-agent-sdk".into(),
+        name: "@cursor/sdk".into(),
         version: "0.3.321".into(),
     });
     running.capabilities = Some(vec!["steer".into(), "fork".into()]);
@@ -189,12 +189,12 @@ fn a_running_host_reports_when_it_started_its_sdk_and_what_it_can_do() {
     let sdk = wire.sdk.as_ref().unwrap();
     assert_eq!(
         (sdk.name.as_str(), sdk.version.as_str()),
-        ("@anthropic-ai/claude-agent-sdk", "0.3.321")
+        ("@cursor/sdk", "1.5.5")
     );
     assert_eq!(wire.capabilities, Some(vec!["steer".into(), "fork".into()]));
     let json = serde_json::to_value(&wire).unwrap();
     assert_eq!(json["since"], "2023-11-14T22:13:20Z");
-    assert_eq!(json["sdk"]["name"], "@anthropic-ai/claude-agent-sdk");
+    assert_eq!(json["sdk"]["name"], "@cursor/sdk");
     assert_eq!(json["capabilities"][1], "fork");
 }
 
@@ -202,8 +202,7 @@ fn a_running_host_reports_when_it_started_its_sdk_and_what_it_can_do() {
 async fn a_wrapped_rust_driver_is_reported_and_a_bare_pool_is_not() {
     let config = HostConfig {
         program: "/nonexistent/orbyn-engine-host".into(),
-        claude: true,
-        cursor: false,
+        cursor: true,
         acp: false,
         pi: false,
         timings: Timings::default(),
@@ -211,13 +210,13 @@ async fn a_wrapped_rust_driver_is_reported_and_a_bare_pool_is_not() {
     let hub = HostHub::new(&config);
     let inner: Arc<dyn EngineDriver> =
         Arc::new(ClaudeDriver::new("claude".into(), Duration::from_secs(1)));
-    let _hosted = hub.wrap("claude", inner, "claude".into());
+    let _hosted = hub.wrap("cursor", inner, "cursor-agent".into());
     let statuses = hub.statuses().await;
-    let claude = statuses
+    let wrapped = statuses
         .into_iter()
-        .find(|status| status.family == "claude")
-        .expect("claude is in the hub");
-    assert!(contract(&claude).has_driver);
+        .find(|status| status.family == "cursor")
+        .expect("cursor is in the hub");
+    assert!(contract(&wrapped).has_driver);
 
     let spec = HostSpec {
         program: "/nonexistent/orbyn-engine-host".into(),
@@ -225,7 +224,7 @@ async fn a_wrapped_rust_driver_is_reported_and_a_bare_pool_is_not() {
         env: Vec::new(),
         instance: "test".into(),
     };
-    let bare = Pool::new("claude", spec, Timings::default(), None);
+    let bare = Pool::new("cursor", spec, Timings::default(), None);
     assert!(!contract(&bare.status().await).has_driver);
 }
 
@@ -306,4 +305,189 @@ fn every_protocol_error_kind_has_a_name_on_the_wire() {
     let mut unknown = status(HostState::Ready);
     unknown.last_error = Some(K::Unknown);
     assert_eq!(contract(&unknown).last_error_kind, None);
+}
+
+#[tokio::test]
+async fn core_stop_background_task_routes_through_claude_cli_or_returns_not_found() {
+    let dir = crate::testing::TempDir::new();
+    let project_dir = dir.path().join("project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let mut config = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.engine_host = None;
+    let core = crate::Core::open(config).unwrap();
+    let project = core
+        .store
+        .add_project(crate::store::NewProject {
+            path: project_dir.to_str().unwrap(),
+            name: "P",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let add_thread = |title: &str| {
+        core.store
+            .create_thread(crate::store::NewThread {
+                project_id: project.id.clone(),
+                title: title.into(),
+                engine: "claude".into(),
+                model: None,
+                cwd: project_dir.to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap()
+    };
+    let thread = add_thread("Thread");
+    assert_eq!(
+        core.stop_background_task("missing", "bg-1")
+            .await
+            .unwrap_err()
+            .code(),
+        "not_found"
+    );
+    assert_eq!(
+        core.stop_background_task(&thread.id, "bg-1")
+            .await
+            .unwrap_err()
+            .code(),
+        "not_found"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let run_dir = dir.path().join("run");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let (stdin_log, script) = (dir.path().join("stdin.log"), dir.path().join("fake-claude"));
+        std::fs::write(&script, format!(
+            "#!/bin/sh\nread -r p\nprintf '%s\\n' \"$p\" >> '{log}'\n\
+             echo '{{\"type\":\"system\",\"subtype\":\"task_started\",\"task_id\":\"bg-cli-1\",\"task_type\":\"local_bash\",\"description\":\"w\"}}'\n\
+             while read -r line; do\n  printf '%s\\n' \"$line\" >> '{log}'\n  case \"$line\" in *\"stop_task\"*) \
+             echo '{{\"type\":\"system\",\"subtype\":\"task_notification\",\"task_id\":\"bg-cli-1\",\"status\":\"stopped\"}}'; \
+             echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}}'; exit 0;; esac\ndone\n",
+            log = stdin_log.display()
+        )).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let driver = ClaudeDriver::new(
+            script.to_string_lossy().into_owned(),
+            Duration::from_secs(5),
+        );
+        let (events_tx, mut events_rx) = tokio::sync::mpsc::channel(64);
+        let spec = crate::agents::driver::RunSpec {
+            run_id: "r".into(),
+            thread_id: thread.id.clone(),
+            cwd: project_dir.clone(),
+            checkout: project_dir.clone(),
+            library: dir.path().to_path_buf(),
+            local_skills: None,
+            prompt: "bg".into(),
+            user_prompt: "bg".into(),
+            context: String::new(),
+            kind: crate::agents::driver::RunKind::Turn,
+            mode: orbyn_contracts::PermissionMode::Supervised,
+            model: None,
+            effort: None,
+            options: Default::default(),
+            resume: None,
+            mcp_url: None,
+            server_url: None,
+            run_dir,
+            confine: None,
+            crew_task: None,
+            result_schema: None,
+            attachments: vec![],
+        };
+        let handle = driver.start_run(spec, events_tx).await.unwrap();
+        crate::testing::poll_until(Duration::from_secs(5), || {
+            crate::agents::driver::claude::protocol_has_live_task_for_test(&thread.id, "bg-cli-1")
+                .then_some(())
+        })
+        .await
+        .unwrap();
+
+        let other = add_thread("Other");
+        assert_eq!(
+            core.stop_background_task(&other.id, "bg-cli-1")
+                .await
+                .unwrap_err()
+                .code(),
+            "not_found"
+        );
+        core.stop_background_task(&thread.id, "bg-cli-1")
+            .await
+            .unwrap();
+        while let Some(ev) = tokio::time::timeout(Duration::from_secs(5), events_rx.recv())
+            .await
+            .unwrap()
+        {
+            if matches!(
+                ev,
+                crate::agents::driver::EngineEvent::Finished(
+                    crate::agents::driver::EngineOutcome::Completed
+                )
+            ) {
+                break;
+            }
+        }
+        let _ = handle.task.await;
+        let logged = std::fs::read_to_string(&stdin_log).unwrap();
+        assert!(
+            logged.contains("\"subtype\":\"stop_task\"")
+                && logged.contains("\"task_id\":\"bg-cli-1\"")
+        );
+        assert_eq!(
+            core.stop_background_task(&thread.id, "bg-cli-1")
+                .await
+                .unwrap_err()
+                .code(),
+            "not_found"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_status_stream_wakes_for_a_run_error_and_the_sdk_flags_without_changing_state() {
+    use futures_util::StreamExt;
+    let dir = crate::testing::TempDir::new();
+    let mut config = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.engine_host = Some(HostConfig {
+        program: dir.path().join("missing-engine-host"),
+        cursor: true,
+        acp: false,
+        pi: false,
+        timings: Timings::default(),
+    });
+    let core = crate::Core::open(config).unwrap();
+    let pool = core.engines.cursor_host_pool().unwrap();
+    let mut stream = Box::pin(core.engines.host_status_stream());
+    let wait = Duration::from_secs(5);
+    macro_rules! next_cursor {
+        () => {{
+            let list = tokio::time::timeout(wait, stream.next())
+                .await
+                .unwrap()
+                .unwrap();
+            list.into_iter()
+                .find(|entry| entry.family == "cursor")
+                .unwrap()
+        }};
+    }
+    assert_eq!(next_cursor!().last_error_kind, None);
+    pool.note_run(Some(ErrorKind::SessionLost));
+    let failed = next_cursor!();
+    assert_eq!(failed.state, EngineHostState::NotStarted);
+    assert_eq!(
+        failed.last_error_kind,
+        Some(EngineHostRunError::SessionLost)
+    );
+    pool.note_sdk_missing();
+    assert!(next_cursor!().sdk_missing);
+    pool.note_sdk_present();
+    assert!(!next_cursor!().sdk_missing);
 }

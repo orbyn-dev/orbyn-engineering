@@ -88,7 +88,7 @@
   position: absolute;
   z-index: 7;
   top: 56px;
-  left: calc(var(--settings-side-w, 216px) - 4px);
+  left: calc(var(--sidebar-w, 260px) - 4px);
   width: 340px;
   max-width: calc(100% - 16px);
   max-height: calc(100% - var(--titlebar-h) - 64px);
@@ -143,10 +143,12 @@
   .settings-search-menu {
     left: 10px;
     width: calc(100% - 20px);
-    top: calc(var(--titlebar-h) + 46px);
+    top: calc(var(--titlebar-h) + 80px);
+    max-height: calc(100% - var(--titlebar-h) - 92px);
   }
   .shell[data-layout="phone"] .settings-search-menu {
-    top: 46px;
+    top: 86px;
+    max-height: calc(100% - 98px);
   }
 }
 
@@ -404,4 +406,3 @@
   flex-wrap: wrap;
   gap: 10px;
 }
-

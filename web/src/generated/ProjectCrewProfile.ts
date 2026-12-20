@@ -30,11 +30,15 @@ work_mode: CrewWorkMode, roster: Array<CrewBotConfig>, max_parallel_bots: number
 chief_wake_ceiling?: number | null, 
 /**
  * Versioned execution policy for channel bot tasks: `finite` pauses at the saved
- * `turn_budget` window; `continuous` keeps running past it. `None` appears only on
- * legacy records or old-client requests: a legacy record resolves once to finite version 1
- * on decode, a save that omits it preserves the stored policy, and new profiles pin finite.
- * A stored policy this build does not understand (unknown version or mode) decodes
- * tolerantly, is preserved as stored, and fails safe to finite when effective.
+ * `turn_budget` window; `continuous` keeps running past it. New profiles created by this
+ * build pin explicit continuous version 1 (unless the person saves an explicit finite
+ * choice). `None` appears only on legacy records or old-client requests: a legacy record
+ * resolves once to finite version 1 on decode, and a save that omits the policy preserves
+ * the stored/current effective policy (a legacy record stays finite, an existing explicit
+ * finite stays finite, continuous stays continuous, and only a brand-new profile inherits
+ * the new continuous default). A stored policy this build does not understand (unknown
+ * version or mode) decodes tolerantly, is preserved as stored, and fails safe to finite
+ * when effective.
  */
 execution_policy?: CrewExecutionPolicy | null, cleanup_worktrees: boolean, 
 /**

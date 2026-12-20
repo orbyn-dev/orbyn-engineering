@@ -88,6 +88,50 @@ async fn tracked_patches_stay_identical_to_one_git_call_per_file() {
 }
 
 #[tokio::test]
+async fn diff_totals_match_the_patch_diff_without_reading_patches() {
+    let dir = TempDir::new();
+    let repo = repo(dir.path()).await;
+    std::fs::write(repo.join("plain.txt"), "one\n").unwrap();
+    std::fs::write(repo.join("gone.txt"), "bye\n").unwrap();
+    std::fs::write(repo.join("rename-src.txt"), "alpha\nbravo\n").unwrap();
+    std::fs::write(repo.join("binary.dat"), [0u8, 1, 2, 3, 0, 255, 65]).unwrap();
+    git(&repo, &["add", "."]).await.unwrap();
+    git(&repo, &["commit", "-qm", "before"]).await.unwrap();
+    let from = text(&git(&repo, &["rev-parse", "HEAD"]).await.unwrap());
+    std::fs::write(repo.join("plain.txt"), "one\ntwo\n").unwrap();
+    std::fs::write(repo.join("binary.dat"), [0u8, 9, 9, 0, 1]).unwrap();
+    std::fs::remove_file(repo.join("gone.txt")).unwrap();
+    git(&repo, &["mv", "rename-src.txt", "rename-dst.txt"])
+        .await
+        .unwrap();
+    std::fs::write(repo.join("added.txt"), "a\nb\n").unwrap();
+    git(&repo, &["add", "."]).await.unwrap();
+    git(&repo, &["commit", "-qm", "after"]).await.unwrap();
+    let to = text(&git(&repo, &["rev-parse", "HEAD"]).await.unwrap());
+    orbyn_host::process::reset_spawned_on_this_thread();
+    let totals = diff_between_totals(&repo, &from, &to).await.unwrap();
+    let totals_spawns = orbyn_host::process::spawned_on_this_thread();
+    orbyn_host::process::reset_spawned_on_this_thread();
+    let files = diff_between(&repo, &from, &to).await.unwrap();
+    let patch_spawns = orbyn_host::process::spawned_on_this_thread();
+    let expected = (
+        files.iter().map(|file| file.additions).sum::<u32>(),
+        files.iter().map(|file| file.deletions).sum::<u32>(),
+        files.len() as u32,
+    );
+    assert_eq!(totals, expected);
+    assert!(
+        totals_spawns < patch_spawns,
+        "totals spawned {totals_spawns} git commands, patches spawned {patch_spawns}"
+    );
+    assert!(
+        files.iter().any(|file| file.path == "binary.dat"),
+        "the fixture must include a binary file"
+    );
+    assert!(files.iter().all(|file| !file.patch.is_empty()));
+}
+
+#[tokio::test]
 async fn a_diff_read_spawns_the_same_number_of_commands_for_one_file_and_many() {
     let dir = TempDir::new();
     let repo = repo(dir.path()).await;

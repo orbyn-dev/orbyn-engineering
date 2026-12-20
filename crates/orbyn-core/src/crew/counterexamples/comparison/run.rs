@@ -153,10 +153,10 @@ impl Core {
         &self,
         record: CounterexampleComparison,
         plan: ComparisonPlan,
+        cancel: watch::Receiver<bool>,
     ) -> Result<()> {
         let started = Instant::now();
         let deadline = started + Duration::from_millis(plan.budget_ms);
-        let (_cancel_tx, cancel) = watch::channel(false);
         let labels = support::version_labels(&plan.a, &plan.b);
         let slots = [
             (
@@ -189,6 +189,7 @@ impl Core {
         let mut versions: Vec<ComparisonVersionResult> = Vec::with_capacity(4);
         let mut failed: Option<String> = None;
         for (index, (engine_version, variant, candidate_id, label)) in slots.iter().enumerate() {
+            let version_started = Instant::now();
             let runner_variant =
                 support::runner_variant(*engine_version, &record.revision, &plan.a, &plan.b);
             let mut repeat_results: Vec<ScheduleResult> = Vec::new();
@@ -197,6 +198,10 @@ impl Core {
             // One initial observation plus three fresh repeats. `Stability` counts all four
             // observations; Reality maps them to 4 attempts with 3 fresh repeats.
             for repeat in 0..=super::REPEATS {
+                if *cancel.borrow() {
+                    failure = Some("The comparison was cancelled.".into());
+                    break;
+                }
                 let now = Instant::now();
                 if now >= deadline {
                     failure = Some("The comparison exceeded its time limit.".into());
@@ -223,6 +228,10 @@ impl Core {
                         break;
                     }
                     Ok(Err(error)) => {
+                        if *cancel.borrow() {
+                            failure = Some("The comparison was cancelled.".into());
+                            break;
+                        }
                         failure = Some(self.counterexample_runner_reason(&error.reason, 240));
                         break;
                     }
@@ -241,17 +250,38 @@ impl Core {
                     }
                 }
             }
-            let Some(observed) = first.filter(|_| failure.is_none()) else {
-                let reason =
-                    failure.unwrap_or_else(|| "The version produced no observation.".into());
-                failed.get_or_insert_with(|| reason.clone());
-                versions.push(support::unobserved_version(
-                    *variant,
-                    label.clone(),
-                    candidate_id.clone(),
-                    reason,
-                ));
-                continue;
+            let observed = match (first, failure) {
+                (Some(observed), None) => observed,
+                (first, failure) => {
+                    let reason =
+                        failure.unwrap_or_else(|| "The version produced no observation.".into());
+                    failed.get_or_insert_with(|| reason.clone());
+                    tracing::warn!(
+                        comparison = %record.id,
+                        variant = ?variant,
+                        reason = %reason,
+                        elapsed_ms = version_started.elapsed().as_millis() as u64,
+                        "a Counterexamples comparison version was inconclusive"
+                    );
+                    let recorded = first.as_ref().map(|observed| support::RecordedTrace {
+                        violation: observed.result.violation.map(wire_violation),
+                        earliest: observed.result.earliest.as_ref().map(wire_sample),
+                        timeline: observed
+                            .samples
+                            .iter()
+                            .take(MAX_TIMELINE_FRAMES)
+                            .cloned()
+                            .collect(),
+                    });
+                    versions.push(support::unobserved_version(
+                        *variant,
+                        label.clone(),
+                        candidate_id.clone(),
+                        reason,
+                        recorded,
+                    ));
+                    continue;
+                }
             };
             let stability = Stability::from_results(repeat_results);
             let confidence = stability.confidence;
@@ -262,7 +292,7 @@ impl Core {
                 confidence,
             ));
             observations[index] = Some(observed.observation.clone());
-            versions.push(ComparisonVersionResult {
+            let version = ComparisonVersionResult {
                 variant: *variant,
                 label: label.clone(),
                 candidate_id: candidate_id.clone(),
@@ -291,8 +321,21 @@ impl Core {
                     .cloned()
                     .collect(),
                 observed_tree: observed.tree.clone(),
-            });
+            };
+            tracing::info!(
+                comparison = %record.id,
+                variant = ?version.variant,
+                status = ?version.status,
+                outcome = ?version.outcome,
+                confidence = ?version.confidence,
+                repeats = version.repeats,
+                failures = version.failures,
+                elapsed_ms = version_started.elapsed().as_millis() as u64,
+                "observed a Counterexamples comparison version"
+            );
+            versions.push(version);
         }
+        self.crew.counterexamples.finish_cancel(&record.id);
 
         let scenario_current = self
             .store
@@ -448,86 +491,78 @@ impl Core {
         next.digest = orbyn_store::counterexample_comparison_digest(&next)?;
         let project = next.project_id.clone();
         let id = next.id.clone();
-        let settled = self.store.counterexample_transition_comparison(
+        let thread_id = next.thread_id.clone();
+        let events = comparison_events(&next);
+        let settled = self.store.counterexample_settle_comparison(
             &project,
             &id,
             "comparison.finish",
             |row| {
-                *row = next;
+                // A cancellation or another terminal write wins over a late result.
+                if row.state == ComparisonState::Running {
+                    *row = next;
+                }
                 Ok(())
             },
+            thread_id
+                .as_deref()
+                .map(|thread| (thread, events.as_slice())),
         );
-        let settled = match settled {
-            Ok(record) => record,
-            Err(error) => {
-                let _ = self
-                    .store
-                    .counterexample_interrupt_comparison(&project, &id);
-                return Err(error);
-            }
-        };
-        self.emit_comparison_event(&settled);
+        if let Err(error) = settled {
+            let _ = self
+                .store
+                .counterexample_interrupt_comparison(&project, &id);
+            return Err(error);
+        }
         Ok(())
     }
+}
 
-    /// Publishes the comparison as a persisted thread event with a plain fallback message. The
-    /// card hydrates from the Local comparison read, so reopening or compacting the thread shows
-    /// the same recorded question and frames; the payload carries ids and redacted display lines.
-    fn emit_comparison_event(&self, record: &CounterexampleComparison) {
-        let Some(thread_id) = record.thread_id.as_deref() else {
-            return;
-        };
-        match self.store.thread(thread_id) {
-            Ok(thread) if thread.project_id == record.project_id => {}
-            _ => return,
-        }
-        let message_id = format!("crew-counterexample-comparison-{}", record.id);
-        let payload = json!({
-            "comparisonId": record.id,
-            "digest": record.digest,
-            "projectId": record.project_id,
-            "scenarioId": record.scenario_id,
-            "scenarioVersion": record.scenario_version,
-            "findingId": record.finding_id,
-            "state": record.state,
-            "title": record.title,
-            "question": record.question,
-            "classification": record.classification,
-            "messageId": message_id,
-        });
-        let body = match (&record.question, &record.classification_reason) {
-            (Some(question), _) => format!(
-                "**Counterexample question** — {question}\n\nOpen the comparison card to play both fixes."
-            ),
-            (None, _) if record.state == ComparisonState::Inconclusive => "**Counterexample comparison** — The comparison did not produce current evidence. Open the comparison card to see the recorded state.".to_owned(),
-            (None, Some(reason)) => format!(
-                "**Counterexample comparison** — {}\n\n{reason}\n\nOpen the comparison card to see all four versions.",
-                record.title
-            ),
-            (None, None) => format!(
-                "**Counterexample comparison** — {}\n\nOpen the comparison card to see what was recorded.",
-                record.title
-            ),
-        };
-        let events = [
-            AgUiEvent::Custom {
-                name: "crew.counterexample_comparison".into(),
-                value: payload,
-            },
-            AgUiEvent::TextMessageStart {
-                message_id: message_id.clone(),
-                role: "assistant".into(),
-            },
-            AgUiEvent::TextMessageContent {
-                message_id: message_id.clone(),
-                delta: body,
-            },
-            AgUiEvent::TextMessageEnd { message_id },
-        ];
-        for event in events {
-            if let Err(error) = self.store.append_thread_event(thread_id, &event) {
-                tracing::warn!(%error, thread_id, "could not append a Counterexample comparison event");
-            }
-        }
-    }
+/// The persisted comparison card event and its plain fallback message, written with the
+/// comparison's settlement in one commit. The payload carries ids and redacted display lines;
+/// the card hydrates from the Local comparison read.
+fn comparison_events(record: &CounterexampleComparison) -> Vec<AgUiEvent> {
+    let message_id = format!("crew-counterexample-comparison-{}", record.id);
+    let payload = json!({
+        "comparisonId": record.id,
+        "digest": record.digest,
+        "projectId": record.project_id,
+        "scenarioId": record.scenario_id,
+        "scenarioVersion": record.scenario_version,
+        "findingId": record.finding_id,
+        "state": record.state,
+        "title": record.title,
+        "question": record.question,
+        "classification": record.classification,
+        "messageId": message_id,
+    });
+    let body = match (&record.question, &record.classification_reason) {
+        (Some(question), _) => format!(
+            "**Counterexample question** — {question}\n\nOpen the comparison card to play both fixes."
+        ),
+        (None, _) if record.state == ComparisonState::Inconclusive => "**Counterexample comparison** — The comparison did not produce current evidence. Open the comparison card to see the recorded state.".to_owned(),
+        (None, Some(reason)) => format!(
+            "**Counterexample comparison** — {}\n\n{reason}\n\nOpen the comparison card to see all four versions.",
+            record.title
+        ),
+        (None, None) => format!(
+            "**Counterexample comparison** — {}\n\nOpen the comparison card to see what was recorded.",
+            record.title
+        ),
+    };
+    vec![
+        AgUiEvent::Custom {
+            name: "crew.counterexample_comparison".into(),
+            value: payload,
+        },
+        AgUiEvent::TextMessageStart {
+            message_id: message_id.clone(),
+            role: "assistant".into(),
+        },
+        AgUiEvent::TextMessageContent {
+            message_id: message_id.clone(),
+            delta: body,
+        },
+        AgUiEvent::TextMessageEnd { message_id },
+    ]
 }

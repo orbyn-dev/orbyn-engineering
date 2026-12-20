@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Project } from "../../../../api/types";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
-import { useCrewPreview } from "../../autopilot/approvals/useCrew";
+import { useCrewFlag } from "../../flow/live/useCrewFlag";
 import { Frame } from "../../shared/Frame";
 import { LiveEstimate } from "./LiveEstimate";
 import { LiveReport } from "./LiveReport";
@@ -21,7 +21,7 @@ function Card({ children }: { children: ReactNode }) {
  * project of its own: the run says which project it belongs to.
  */
 export function LiveBacktest({ view, id }: { view: "page" | "estimate" | "report"; id?: string }) {
-  const on = useCrewPreview();
+  const on = useCrewFlag();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);

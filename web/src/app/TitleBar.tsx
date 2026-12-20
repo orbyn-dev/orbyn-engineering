@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, PanelLeft } from "lucide-react";
+import { ChevronLeft, ChevronRight, Minimize2, PanelLeft, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import { inDesktopApp, onShellChange, readShellStatus } from "../api/shell";
@@ -7,8 +7,8 @@ import { IdeModeSwitch, useIdeMode } from "../features/ide";
 import { attentionRank, EnvironmentIdentity } from "../features/workspace";
 import { useAsync } from "../lib/useAsync";
 import { commandShortcut, formatShortcut, useCommand } from "../product/shell/shortcuts";
-import { togglePhoneSidebar, toggleSidebarDrawer } from "../product/shell/sidebarDrawer";
-import type { LayoutWidth } from "../lib/useLayout";
+import { toggleSidebarDrawer } from "../product/shell/sidebarDrawer";
+import { useMediaQuery, type LayoutWidth } from "../lib/useLayout";
 import { useUi } from "../product/state/ui";
 import { Logo } from "../product/ui/Logo";
 import { useWaitingThreadIds } from "../product/state/waitingThreads";
@@ -117,11 +117,13 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   const phone = layout === "phone";
   const small = layout === "small";
   const useDrawer = drawerNav ?? small;
+  const settingsWide = useMediaQuery("(min-width: 641px)");
   const frame = useWindowFrame();
   const lights = frame === "lights";
   const controls = frame === "controls";
   const focusView = useFocusView();
   const toggleSidebar = useUi((state) => state.toggleSidebar);
+  const setPalette = useUi((state) => state.setPalette);
   const ledger = useUi((state) => state.workspaceLayout === "ledger");
   const waiting = useWaitingCount();
   const account = useSignedInAccount();
@@ -138,7 +140,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   useEffect(() => {
     const active = document.activeElement;
     const stranded =
-      !active || active === document.body || (active instanceof Element && active.closest(".sidebar") !== null);
+      !active || active === document.body || (active instanceof Element && active.closest(".sidebar, .settings-side") !== null);
     if (wasShown.current && !shown && stranded) {
       document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus();
     }
@@ -160,12 +162,16 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   const end = useRef<HTMLSpanElement>(null);
   useBarEndWidth(end);
   const toggleNavigation = () => {
+    if (settings) {
+      if (!settingsWide) return;
+      toggleSidebar();
+      return;
+    }
     if (focusView.active) {
       focusView.leave();
       if (!phone && !useDrawer && !useUi.getState().sidebarCollapsed) return;
     }
-    if (phone) togglePhoneSidebar(false);
-    else if (useDrawer) toggleSidebarDrawer();
+    if (useDrawer) toggleSidebarDrawer();
     else toggleSidebar();
   };
   const sidebarLabel = shown ? "Hide sidebar" : "Show sidebar";
@@ -186,14 +192,15 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   return (
     <header className="titlebar"
       aria-label="Window bar"
-      data-nav={shown && !useDrawer ? "shown" : "hidden"}
+      data-nav={(settings ? shown : shown && !useDrawer) ? "shown" : "hidden"}
       data-bar={row ? "row" : "float"}
       data-lights={lights || undefined}
+      data-focus={focusView.active || undefined}
       data-frame={controls ? "windows" : undefined}
     >
       <div ref={dragLayer} className="titlebar-drag" aria-hidden />
       {lights ? <span className="titlebar-lights" aria-hidden /> : null}
-      {!code && !settings ? (
+      {!code && (!settings || settingsWide) ? (
         <>
           <button type="button" className="tbi" aria-label={sidebarLabel} title={sidebarTitle}
             aria-expanded={shown} data-sidebar-toggle
@@ -201,6 +208,23 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
             <PanelLeft size={16} aria-hidden />
           </button>
         </>
+      ) : null}
+      {!code && focusView.active ? (
+        <button type="button" className="focus-exit" onClick={() => {
+          focusView.leave();
+          requestAnimationFrame(() => {
+            if (document.activeElement !== document.body) return;
+            document.querySelector<HTMLElement>(".composer-field textarea")?.focus({ preventScroll: true });
+          });
+        }}>
+          <Minimize2 size={14} aria-hidden />
+          Exit Focus
+        </button>
+      ) : null}
+      {!code && (small || phone) ? (
+        <button type="button" className="tbi" aria-label="Search chats" title="Search chats" onClick={() => setPalette("root")}>
+          <Search size={16} aria-hidden />
+        </button>
       ) : null}
       {!code ? <>
       <button type="button" className="tbi" aria-label="Back" title={backTitle} aria-disabled={!trail.back} data-dim={!trail.back || undefined} onClick={() => trail.back && goBack()}>

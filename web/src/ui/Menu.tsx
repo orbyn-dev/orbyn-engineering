@@ -82,10 +82,11 @@ function MenuList({
     if (closing) clearTimeout(hoverTimer.current);
   }, [closing]);
 
+  useLayoutEffect(() => { if (ref.current) placed(ref.current); }, [x, y]);
+
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    placed(element);
     (element.querySelector<HTMLElement>(":scope > button:not(:disabled)") ?? element).focus();
   }, []);
 
@@ -258,6 +259,8 @@ export function Menu({
   x,
   y,
   origin = "top left",
+  followExit,
+  trigger,
   label,
   heading,
   footer,
@@ -270,6 +273,10 @@ export function Menu({
   y: number;
   origin?: "top left" | "bottom left" | "bottom right";
   label: string;
+  /** Follow horizontal movement until this already-closing pane leaves the layout. */
+  followExit?: Element | null;
+  /** Pointer activation can leave focus on an unrelated control. */
+  trigger?: HTMLElement;
   /** The least width in px, for a menu the design draws wider than its longest label. */
   minWidth?: number;
   /** A small caption above the items, such as "Hidden tabs". */
@@ -281,8 +288,9 @@ export function Menu({
   onClose(): void;
 }) {
   // Taken as the menu opens, before it takes focus.
-  const [focusReturn] = useState(() => captureFocusReturn());
-  const [opener] = useState(() => document.activeElement);
+  const [focusReturn] = useState(() => captureFocusReturn(trigger));
+  const [opener] = useState(() => trigger ?? document.activeElement);
+  const [offset, setOffset] = useState(0);
   const moved = useRef(false);
   const dismiss = (cause: CloseCause, target?: EventTarget | null) => {
     if (closing || moved.current) return;
@@ -314,20 +322,33 @@ export function Menu({
     const dismissMovedMenu = () => latest.current("escape");
     window.addEventListener("resize", dismissMovedMenu);
     viewport?.addEventListener("resize", dismissMovedMenu);
-    const initial = opener?.getBoundingClientRect();
+    let initial = opener?.getBoundingClientRect();
+    const originLeft = initial?.left;
+    let exit = followExit;
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       if (!initial || !opener) return;
       const rect = opener.getBoundingClientRect();
+      if (exit?.isConnected && !exit.hasAttribute("data-closing")) exit = null;
+      if (exit && originLeft !== undefined) {
+        if (!exit.isConnected) exit = null;
+        if (opener.isConnected && rect.top === initial.top && rect.width === initial.width && rect.height === initial.height) {
+          setOffset(rect.left - originLeft);
+          initial = rect;
+          return;
+        }
+      }
       if (!opener.isConnected || rect.left !== initial.left || rect.top !== initial.top ||
           rect.width !== initial.width || rect.height !== initial.height) dismissMovedMenu();
     });
+    // Removal reports a zero-size pane even when its last frame left the anchor still.
+    if (exit) observer?.observe(exit);
     for (let node = opener; node && node !== document.body; node = node.parentElement) observer?.observe(node);
     return () => {
       window.removeEventListener("resize", dismissMovedMenu);
       viewport?.removeEventListener("resize", dismissMovedMenu);
       observer?.disconnect();
     };
-  }, [closing, opener]);
+  }, [closing, opener, followExit]);
 
   // Closed from outside (the trigger toggling it): the same as Escape, unless focus moved on already.
   useLayoutEffect(() => {
@@ -340,7 +361,7 @@ export function Menu({
   // Chosen once, so a dialog opening or closing behind the menu doesn't remount it.
   const [host] = useState(menuHost);
   return createPortal(
-    <MenuList x={x} y={y} origin={origin} label={label} heading={heading} footer={footer} items={items} closing={closing} minWidth={minWidth} onClose={dismiss} />,
+    <MenuList x={x + offset} y={y} origin={origin} label={label} heading={heading} footer={footer} items={items} closing={closing} minWidth={minWidth} onClose={dismiss} />,
     host,
   );
 }

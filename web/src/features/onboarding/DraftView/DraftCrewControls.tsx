@@ -65,14 +65,14 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
         chief ? readPreferences(projectId, current.signal) : null,
       ]);
       if (current.signal.aborted) return changed;
+      if (JSON.stringify(fresh.chief) !== JSON.stringify(chief)) {
+        setResult({ ...current, state: fresh });
+        return changed;
+      }
       const activeEngine = selectedEngine ?? fresh.chief?.engine ?? chief?.engine;
       const disabled = preferences?.find(({ key }) => key === "disabled_engines")?.value;
       if (preferences && activeEngine && (!Array.isArray(disabled) || disabled.includes(activeEngine))) {
         throw new Error(unavailable);
-      }
-      if (JSON.stringify(fresh.chief) !== JSON.stringify(chief)) {
-        setResult({ ...current, state: fresh });
-        return changed;
       }
       if (fresh.status !== status) {
         setResult({ ...current, state: fresh });
@@ -122,7 +122,9 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
             teamTitle={
               status === "stale" || status === "proposed" || status === "probing"
                 ? "Finish Crew setup for this project to use Team mode"
-                : "Set up Crew for this project to use Team mode"
+                : status === "ready"
+                  ? "Configure Chief of Staff for this project to use Team mode"
+                  : "Set up Crew for this project to use Team mode"
             }
             onChange={(next) => setModeOverride({ scope, mode: next })}
           />

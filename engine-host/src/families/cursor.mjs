@@ -21,8 +21,7 @@ import {
   runCursorOneShot,
   sanitizeDeltaUpdate,
 } from "./cursor/runtime.mjs";
-import { envValue, mergeOptionEnv, parseCompactCommand } from "./shared.mjs";
-
+import { envValue, mergeOptionEnv, parseCompactCommand, stripEndpointEnv } from "./shared.mjs";
 export { parseCompactCommand };
 
 const CLOSE_GRACE_MS = 3000;
@@ -166,6 +165,20 @@ export function cursorFamily({
       const fail = (cause) => {
         throw sanitize(cause);
       };
+      // A request's `options.env` overrides the host environment for this call only; values
+      // are validated and never logged, and Cursor credentials are tracked for redaction.
+      const requestEnv = (request) => {
+        const additions = stripEndpointEnv(request.options?.env ?? request.env);
+        const merged = { ...env };
+        if (additions !== undefined) {
+          mergeOptionEnv(merged, additions, { makeError: protocolError });
+          for (const key of ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"]) {
+            const raw = envValue(additions, key);
+            if (typeof raw === "string" && raw.trim() !== "") trackSecret(raw.trim());
+          }
+        }
+        return { env: merged, additions };
+      };
 
       const finish = (session, run, frame) => {
         if (run.done) return;
@@ -270,9 +283,10 @@ export function cursorFamily({
                 instanceId: _iid,
                 stateDir: _sd,
                 expandWorkspaceMcp,
-                env: optionEnv,
+                env: rawOptionEnv,
                 ...sdkOptions
               } = options;
+              const optionEnv = stripEndpointEnv(rawOptionEnv);
 
               const sessionEnv = { ...env };
               const addedEnv = mergeOptionEnv(sessionEnv, optionEnv, { makeError: protocolError });
@@ -491,29 +505,36 @@ export function cursorFamily({
               ctx.log({ type: "lateRespond", requestId: request.requestId });
               return null;
             }
-            case "models":
-              return await readCatalog({ instanceId: request.instanceId, stateDir: request.stateDir }).catch(fail);
+            case "models": {
+              const call = requestEnv(request);
+              return await readCatalog({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env }).catch(fail);
+            }
             case "usage": {
               let session;
               if (request.sessionId !== undefined) {
                 session = sessions.get(request.sessionId);
                 if (!session) throw protocolError("UnknownSession", "unknown session", "invalid_request");
               }
-              return { usage: session?.lastUsage ?? null, limits: await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir }) };
+              const call = requestEnv(request);
+              return { usage: session?.lastUsage ?? null, limits: await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env }) };
             }
-            case "limits":
-              return await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir });
+            case "limits": {
+              const call = requestEnv(request);
+              return await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env });
+            }
             case "skills":
               return { skills: await discoverCursorSkills({ cwd: request.cwd, env, homeDir }) };
             case "one_shot": {
               const sdkModule = await sdk().catch(fail);
-              const activeKey = await resolveKey({ instanceId: request.instanceId, stateDir: request.stateDir });
+              const call = requestEnv(request);
+              const activeKey = await resolveKey({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env });
               return await runCursorOneShot({
                 sdkModule,
                 apiKey: activeKey,
                 prompt: request.prompt,
                 model: request.model,
                 cwd: request.cwd,
+                env: call.additions,
                 platform,
               }).catch(fail);
             }

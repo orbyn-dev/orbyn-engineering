@@ -26,6 +26,18 @@ pub fn writes() -> Router<AppState> {
             "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher",
             post(set_watcher),
         )
+        .route(
+            "/api/crew/projects/{id}/maintenance/watcher",
+            post(set_all_watchers),
+        )
+        .route(
+            "/api/crew/projects/{id}/maintenance/features/{feature_id}/repair",
+            post(request_repair),
+        )
+        .route(
+            "/api/crew/projects/{id}/maintenance/design-frames",
+            post(record_design_frames),
+        )
 }
 
 async fn state(
@@ -54,4 +66,40 @@ async fn set_watcher(
         &feature_id,
         req.enabled,
     )?))
+}
+
+async fn set_all_watchers(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    ApiJson(req): ApiJson<wire::SetFeatureWatcherRequest>,
+) -> ApiResult<Json<wire::CrewMaintenanceState>> {
+    Ok(Json(
+        state
+            .core
+            .set_all_feature_watchers_enabled(&project, req.enabled)?,
+    ))
+}
+
+async fn request_repair(
+    State(state): State<AppState>,
+    Path((project, feature_id)): Path<(String, String)>,
+    ApiJson(req): ApiJson<wire::RepairFeatureRequest>,
+) -> ApiResult<Json<wire::RepairProposalDecision>> {
+    Ok(Json(state.core.request_bounded_repair_for_feature(
+        &project,
+        &feature_id,
+        req.revision.as_deref(),
+    )?))
+}
+
+async fn record_design_frames(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    ApiJson(req): ApiJson<wire::RecordDesignFrameChangeRequest>,
+) -> ApiResult<Json<wire::DesignFrameChangeResult>> {
+    let affected_features =
+        state
+            .core
+            .record_design_frame_change(&project, &req.frames, &req.revision)?;
+    Ok(Json(wire::DesignFrameChangeResult { affected_features }))
 }

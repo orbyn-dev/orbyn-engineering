@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
 import { dayOf } from "../autopilot/approvals/ledger";
 import { LessonAddPage } from "./LessonAddPage";
@@ -13,6 +14,7 @@ let mock: MockApi;
 
 beforeEach(() => {
   window.location.hash = "";
+  useConnection.setState({ crewPreview: true });
   useWorkspace.setState(useWorkspace.getInitialState(), true);
   mock = installMockFetch();
 });

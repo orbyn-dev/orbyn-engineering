@@ -85,14 +85,14 @@ it("never requests a sequence without a unique Flow crew and a trusted local Cre
   hidden();
   view.rerender(activity());
   expect(button("Diagram this run")).toBeEnabled();
-  expect(wire()).toEqual([]);
+  expect(wire().filter((call) => call.path === path)).toEqual([]);
 });
 
 it("discards late gate responses on trust loss and never exports evidence from a superseded request", async () => {
   const pending = holdFetch("GET", path);
   const view = render(activity());
   await userEvent.setup().click(button("Diagram this run"));
-  await waitFor(() => expect(wire()).toEqual([{ method: "GET", path }]));
+  await waitFor(() => expect(wire().filter((call) => call.path === path)).toEqual([{ method: "GET", path }]));
   view.rerender(activity({ trusted: false }));
   await act(async () => pending.release());
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -236,18 +236,17 @@ it("keeps the original assigned bot evidence separate and waits to fetch until d
   expect(screen.getByRole("region", { name: "Assignment diagram" })).toBeVisible();
 });
 
-it("removes the lazy briefing on trust loss and keeps it unavailable remotely", async () => {
+it("clears the briefing receipt on trust loss and keeps records unavailable remotely", async () => {
   const briefing = "/api/crew/projects/p-app/briefing";
   const pending = holdFetch("GET", briefing);
   const view = render(activity());
-  expect(wire()).toEqual([]);
-  await userEvent.setup().click(screen.getByText("While you were away"));
-  await waitFor(() => expect(wire()).toEqual([{ method: "GET", path: briefing }]));
+  await waitFor(() => expect(wire().filter((call) => call.path === briefing)).toHaveLength(1));
+  expect(screen.getByText("While you were away")).toBeVisible();
   view.rerender(activity({ trusted: false }));
   await act(async () => pending.release());
   expect(screen.queryByText("While you were away")).toBeNull();
   act(() => useConnection.setState({ remote: true }));
   view.rerender(activity());
   expect(screen.queryByText("While you were away")).toBeNull();
-  expect(wire()).toHaveLength(1);
+  expect(wire().filter((call) => call.path === briefing)).toHaveLength(1);
 });

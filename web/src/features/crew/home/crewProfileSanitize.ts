@@ -40,6 +40,17 @@ function clampParallel(raw: unknown, fallback: number): number {
     : fallback;
 }
 
+function savedFace(raw: unknown): CrewRoleConfig["savedFace"] {
+  if (!isRecord(raw) || typeof raw.face_color !== "string") return undefined;
+  const shape = raw.face_shape;
+  switch (shape) {
+    case "circle": case "squircle": case "hex": case "pill": case "diamond": case "arch":
+      return { face_shape: shape, face_color: raw.face_color };
+    default:
+      return undefined;
+  }
+}
+
 function sanitizeRole(
   raw: unknown,
   defaultModelFor: (provider: string) => string,
@@ -52,6 +63,8 @@ function sanitizeRole(
   const model = typeof raw.model === "string" && raw.model ? raw.model : defaultModelFor(provider);
   return {
     id: raw.id,
+    savedFace: savedFace(raw.savedFace),
+    ...(typeof raw.skillProfile === "string" ? { skillProfile: raw.skillProfile } : {}),
     role: raw.role as BotRole,
     faceStyle: isBotFaceStyle(raw.faceStyle) ? raw.faceStyle : fallbackFaceStyle,
     name: typeof raw.name === "string" && raw.name ? raw.name : raw.role,
@@ -162,6 +175,7 @@ function sanitizeProjectProfile(
         : "isolated",
     maxParallelBots: clampParallel(raw.maxParallelBots, global.maxParallelBots),
     checks,
+    ...(Array.isArray(raw.detectedStack) ? { detectedStack: raw.detectedStack.filter((entry): entry is string => typeof entry === "string") } : {}),
     roles: sanitizeRoles(raw.roles, global.roles, defaultModelFor),
     ...(staleReasons ? { staleReasons } : {}),
     ...(defaultThreadMode !== undefined ? { defaultThreadMode } : {}),

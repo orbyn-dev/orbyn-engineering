@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_ENGINE, startService, type Service } from "../e2e/real/service";
 import { browserTreeMemory, clearResources, daemonRssMb, journey, quietFrames, readResources, round, stats, twoFrames, type Journey, type Stats } from "./harness";
-import { measureInboxChatWarm, seedWorkerInboxThread, verifyInboxChatRoundTrip, type InboxThreadSeed } from "./inboxFixture";
+import { INBOX_PLAN_MARKER, installInboxInterruption, measureInboxChatWarm, seedWorkerInboxThread, verifyInboxChatRoundTrip, verifyInboxThreadSwitch, type InboxThreadSeed } from "./inboxFixture";
 
 /**
  * Kernel pilot release UI performance matrix (maintainer harness; one candidate per run).
@@ -125,10 +125,10 @@ async function makeThread(title: string, turns: number): Promise<string> {
   return thread.id;
 }
 
-async function attachPlan(threadId: string) {
+async function attachPlan(threadId: string, marker?: string) {
   await api("POST", `/api/threads/${threadId}/session-plan`, {
     expected_revision: 0,
-    plan: { id: "", title: "Kernel hardening plan", markdown: "Measure, verify, reconcile.", constraints: "", steps: Array.from({ length: PLAN_STEPS }, (_, index) => ({ id: `s${index + 1}`, title: `Step ${index + 1}`, completed: false })) },
+    plan: { id: "", title: "Kernel hardening plan", markdown: "Measure, verify, reconcile.", constraints: "", steps: Array.from({ length: PLAN_STEPS }, (_, index) => ({ id: `s${index + 1}`, title: index === 0 && marker ? marker : `Step ${index + 1}`, completed: false })) },
   });
 }
 
@@ -194,7 +194,7 @@ test.beforeAll(async () => {
   report.briefing_seed = await seedBriefing();
   // Seed the worker-backed Crew task first (the 500 GB low-disk floor would otherwise refuse it),
   // then raise the floor for the low-disk Needs-you row.
-  inboxThreadSeed = await seedWorkerInboxThread(api, makeThread, attachPlan, settled);
+  inboxThreadSeed = await seedWorkerInboxThread(api, makeThread, (id) => attachPlan(id, INBOX_PLAN_MARKER), settled);
   report.crew_inbox_thread_seed = inboxThreadSeed;
   report.crew_inbox_seed = await seedCrewInbox();
   if ((report.crew_inbox_seed as { thread_rows: number }).thread_rows < 1) throw new Error("worker-backed Needs-you thread row missing from GET /api/crew/needs-you");
@@ -458,6 +458,27 @@ test("Crew Inbox <-> chat round-trip: state preservation, request dedup and timi
     await warmCtx.browser.close();
   }
 });
+
+for (const reconnect of [false, true]) {
+  test(`Crew Inbox <-> chat across threads with a delayed plan response${reconnect ? " and reconnect" : ""}`, async () => {
+    const { browser, page } = await fresh();
+    try {
+      if (reconnect) {
+        // A sidebar hover starts a separate ten-second prefetch. Isolate the visible subscriber here.
+        await installInboxInterruption(page, inboxThreadSeed.thread_id);
+        await page.goto(`${service.page}#/threads/${threadLong}`);
+      } else {
+        await page.goto(service.page);
+        await expect(page.locator("li[data-thread-item]").first()).toBeVisible({ timeout: 30_000 });
+        await openThread(page, threadLong, "Kernel long thread", false);
+      }
+      report[reconnect ? "crew_inbox_reconnect" : "crew_inbox_switch"] =
+        await verifyInboxThreadSwitch(page, threadLong, inboxThreadSeed, reconnect);
+    } finally {
+      await browser.close();
+    }
+  });
+}
 
 test("large conversation history open and memory", async () => {
   test.setTimeout(1_200_000);

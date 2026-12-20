@@ -148,7 +148,7 @@ pub struct VoiceConfig {
 impl Default for VoiceConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             engine: VoiceEngineKind::BuiltinSherpa,
             locale: "en-US".to_string(),
             hotkey: "Alt+Space".to_string(),
@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn default_config_matches_expected_defaults() {
         let cfg = VoiceConfig::default();
-        assert!(cfg.enabled);
+        assert!(!cfg.enabled);
         assert_eq!(cfg.engine, VoiceEngineKind::BuiltinSherpa);
         assert_eq!(cfg.locale, "en-US");
         assert_eq!(cfg.hotkey, "Alt+Space");

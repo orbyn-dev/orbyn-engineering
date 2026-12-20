@@ -5,6 +5,7 @@ import type { Project } from "../../../api/types";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
 import type { AutopilotTrust } from "../../../generated/AutopilotTrust";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useConnection } from "../../../product/state/connection";
 import { Dashboard } from "./Dashboard";
 import { LiveDashboard } from "./LiveDashboard";
 import { dashboardClient, setDashboardClient } from "./contract";
@@ -37,6 +38,7 @@ beforeEach(() => {
   window.localStorage.clear();
   window.location.hash = "";
   setDashboardClient(null);
+  useConnection.setState({ crewPreview: true });
   answers = { preview: { status: 200, body: { enabled: true } }, trust: { status: 200, body: trust() }, trustBy: {} };
   useWorkspace.setState({ projects: { data: [app, planner, notes], loading: false, error: null } });
   vi.stubGlobal(
@@ -252,15 +254,15 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
   });
 
   it("draws nothing and reads no Crew route while Crew Preview is off", async () => {
-    answers.preview = { status: 404, body: { code: "not_found", message: "Not found" } };
+    useConnection.setState({ crewPreview: false });
     const { container } = render(<LiveDashboard />);
-    await waitFor(() => expect(sent()).toContain("GET /api/crew/preview"));
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
     });
     expect(container).toBeEmptyDOMElement();
+    expect(sent().filter((call) => call.includes("/api/crew/preview"))).toHaveLength(0);
     expect(sent().filter((call) => call.includes("/api/crew/trust"))).toHaveLength(0);
   });
 
@@ -336,7 +338,7 @@ describe("the live Dashboard frames", () => {
     expect(tile("Revert rate")).toHaveTextContent("5%");
     expect(tile("Revert rate")).toHaveTextContent("2 of 38 merges reverted");
     expect(tile("Revert rate")).toHaveTextContent("1 reverted automatically, 1 by you · 38 merges");
-    expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&project=p-app");
+    expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&view=dashboard&project=p-app");
     expect(container.querySelector(".cx-t10bars")).toBeNull();
     expect(screen.queryAllByRole("img", { name: /Merges per week/ })).toHaveLength(0);
     expect(container.querySelector(".cx-aptb")).toBeNull();

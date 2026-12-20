@@ -19,7 +19,7 @@ fn test_core() -> (Core, crate::testing::TempDir, String) {
 }
 
 #[test]
-fn separate_buyer_and_admin_qa_workspaces_have_distinct_profiles_dbs_and_ports() {
+fn separate_buyer_and_backend_workspaces_have_distinct_browser_profiles() {
     let (core, _dir, project_id) = test_core();
 
     let buyer_qa = core
@@ -29,7 +29,6 @@ fn separate_buyer_and_admin_qa_workspaces_have_distinct_profiles_dbs_and_ports()
                 run_id: "run-qa-buyer".into(),
                 role: WorkspaceRole::Qa,
                 worktree_path: Some("/tmp/wt-buyer".into()),
-                memory_budget_mb: None,
             },
         )
         .unwrap();
@@ -39,9 +38,8 @@ fn separate_buyer_and_admin_qa_workspaces_have_distinct_profiles_dbs_and_ports()
             &project_id,
             ProvisionRoleWorkspaceRequest {
                 run_id: "run-qa-admin".into(),
-                role: WorkspaceRole::Qa,
+                role: WorkspaceRole::Backend,
                 worktree_path: Some("/tmp/wt-admin".into()),
-                memory_budget_mb: None,
             },
         )
         .unwrap();
@@ -49,14 +47,16 @@ fn separate_buyer_and_admin_qa_workspaces_have_distinct_profiles_dbs_and_ports()
     assert!(buyer_qa.browser_profile_id.is_some());
     assert!(admin_qa.browser_profile_id.is_some());
     assert_ne!(buyer_qa.browser_profile_id, admin_qa.browser_profile_id);
-    assert!(buyer_qa.isolated_db_path.is_some());
-    assert!(admin_qa.isolated_db_path.is_some());
-    assert_ne!(buyer_qa.isolated_db_path, admin_qa.isolated_db_path);
-    assert!(buyer_qa.ephemeral_port.is_some());
-    assert!(admin_qa.ephemeral_port.is_some());
-    assert_ne!(buyer_qa.ephemeral_port, admin_qa.ephemeral_port);
+    let buyer_dir = core
+        .workspace_browser_profile_dir(&project_id, &buyer_qa.run_id, &buyer_qa.id)
+        .unwrap();
+    let admin_dir = core
+        .workspace_browser_profile_dir(&project_id, &admin_qa.run_id, &admin_qa.id)
+        .unwrap();
+    assert_ne!(buyer_dir, admin_dir);
+    assert!(buyer_dir.ends_with("browser-profile"));
 
-    // Reviewer stays read-only with optional worktree_path and no writable DB/browser profile.
+    // Reviewer stays read-only with optional worktree_path and no browser profile.
     let reviewer = core
         .provision_role_workspace(
             &project_id,
@@ -64,15 +64,11 @@ fn separate_buyer_and_admin_qa_workspaces_have_distinct_profiles_dbs_and_ports()
                 run_id: "run-review".into(),
                 role: WorkspaceRole::Reviewer,
                 worktree_path: None,
-                memory_budget_mb: None,
             },
         )
         .unwrap();
     assert!(reviewer.worktree_path.is_none());
     assert!(reviewer.browser_profile_id.is_none());
-    assert!(reviewer.isolated_db_path.is_none());
-    assert!(reviewer.ephemeral_port.is_none());
-    assert_eq!(reviewer.memory_budget_mb, 512);
 }
 
 #[test]
@@ -182,7 +178,6 @@ fn role_grants_fail_closed_expire_revoke_and_deny_reviewer_write() {
                 run_id: "run-cancel".into(),
                 role: WorkspaceRole::Frontend,
                 worktree_path: None,
-                memory_budget_mb: None,
             },
         )
         .unwrap();
@@ -212,10 +207,19 @@ fn role_grants_fail_closed_expire_revoke_and_deny_reviewer_write() {
             Some("2026-12-14T04:00:00Z"),
         )
         .unwrap();
+    let profile_dir = core
+        .workspace_browser_profile_dir(&project_id, &ws.run_id, &ws.id)
+        .unwrap();
+    std::fs::create_dir_all(&profile_dir).unwrap();
+    std::fs::write(profile_dir.join("cookie"), "x").unwrap();
     let torn = core
         .teardown_role_workspace(&project_id, &ws.id, true)
         .unwrap();
     assert_eq!(torn.status, RoleWorkspaceStatus::TornDown);
+    assert!(
+        !profile_dir.exists(),
+        "teardown removes the isolated browser profile"
+    );
     assert!(
         !core
             .check_role_app_access(
@@ -256,7 +260,6 @@ fn workspace_rejects_path_traversal_and_reconciles_stale_takeover_status() {
                     run_id: bad_run_id.into(),
                     role: WorkspaceRole::Qa,
                     worktree_path: None,
-                    memory_budget_mb: None,
                 },
             )
             .unwrap_err();
@@ -275,7 +278,6 @@ fn workspace_rejects_path_traversal_and_reconciles_stale_takeover_status() {
                 run_id: "run-reconcile".into(),
                 role: WorkspaceRole::Qa,
                 worktree_path: None,
-                memory_budget_mb: None,
             },
         )
         .unwrap();
@@ -433,6 +435,14 @@ fn channel_browser_requires_live_host_binding_and_fences_takeover_and_revocation
             .is_err()
     );
     let before = permit().unwrap().unwrap();
+    assert_eq!(before.workspace_id(), ws.id);
+    assert!(before.browser_profile_dir().is_some());
+    core.crew.takeovers.mark_secret_in_dom(&ws.id);
+    assert!(
+        before.recheck(&core).is_err(),
+        "SecretGuard blocks preview operations"
+    );
+    core.crew.takeovers.clear_secret_on_navigate(&ws.id);
     before.register(&core, "owned").unwrap();
     assert!(before.owns(&core, "owned"));
     assert!(!before.owns(&core, "unrelated"));
@@ -440,6 +450,15 @@ fn channel_browser_requires_live_host_binding_and_fences_takeover_and_revocation
         .crew_take_workspace_control(&project, &ws.id, "viewer")
         .unwrap();
     assert!(permit().is_err());
+    let heartbeat = core
+        .crew_heartbeat_workspace_control(&project, &ws.id, &lease.lease_id)
+        .unwrap();
+    assert!(heartbeat.active);
+    assert!(heartbeat.last_heartbeat_ms.is_some());
+    assert!(
+        core.crew_heartbeat_workspace_control(&project, &ws.id, "wrong-lease")
+            .is_err()
+    );
     core.crew_release_workspace_control(&project, &ws.id, Some(&lease.lease_id))
         .unwrap();
     assert!(before.recheck(&core).is_err());

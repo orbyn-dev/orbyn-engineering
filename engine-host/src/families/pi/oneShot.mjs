@@ -1,4 +1,4 @@
-import { resolveWindowsLaunch as piLaunch } from "../shared.mjs";
+import { mergeOptionEnv, resolveWindowsLaunch as piLaunch } from "../shared.mjs";
 import {
   ONE_SHOT_TIMEOUT_MS,
   THINKING_LEVELS,
@@ -7,7 +7,7 @@ import {
   owned,
   withoutToolAndExtensionArgs,
 } from "./launch.mjs";
-import { isObject, kindOf, num, piError, recordFramer, resolveModelSlug, str, summarize, usageOf } from "./protocol.mjs";
+import { accumulateUsage, isObject, kindOf, num, piError, recordFramer, resolveModelSlug, str, summarize, usageOf } from "./protocol.mjs";
 
 function extractAssistantText(message) {
   if (!isObject(message)) return "";
@@ -46,6 +46,7 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
   for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) {
     if (typeof value === "string") env[name] = value;
   }
+  mergeOptionEnv(env, request.options?.env ?? request.env, { makeError: hostError });
   const binary = request.piPath ?? "pi";
   const launch = prefix === undefined ? piLaunch(binary, env) : { command: binary, args: [] };
   const [command, ...head] = prefix === undefined ? [launch.command, ...launch.args] : [...prefix, binary];
@@ -155,14 +156,7 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
       return;
     }
     if (type === "message_end" && str(record.message, "role") === "assistant") {
-      const u = record.message.usage;
-      if (isObject(u)) {
-        const sum = (accumulatedUsage ??= { input: 0, output: 0, cacheRead: 0, reasoning: 0 });
-        sum.input += num(u, "input") ?? 0;
-        sum.output += num(u, "output") ?? 0;
-        sum.cacheRead += num(u, "cacheRead") ?? 0;
-        sum.reasoning += num(u, "reasoning") ?? 0;
-      }
+      accumulatedUsage = accumulateUsage(accumulatedUsage, record.message.usage);
       if (str(record.message, "stopReason") === "error") {
         rawTurnError = str(record.message, "errorMessage");
         turnError = sanitizeTurnError(rawTurnError);

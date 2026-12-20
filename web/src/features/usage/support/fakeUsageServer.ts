@@ -1,5 +1,10 @@
 import { vi } from "vitest";
 import type { AgentUsagePage, EngineLimits, EngineStatus, LimitsOverview, UsageReport, UsageRequestPage, UsageScanProgress, UsageSessionPage } from "../../../api/types";
+import type { OrgBillingConnectRequest } from "../../../generated/OrgBillingConnectRequest";
+import type { OrgBillingConnection } from "../../../generated/OrgBillingConnection";
+import type { OrgBillingDisconnectResponse } from "../../../generated/OrgBillingDisconnectResponse";
+import type { OrgBillingOverview } from "../../../generated/OrgBillingOverview";
+import type { OrgBillingReconciliationReport } from "../../../generated/OrgBillingReconciliationReport";
 
 export type MaybePromise<T> = T | Promise<T>;
 export type HandlerResult<T> = MaybePromise<T | Response>;
@@ -89,6 +94,10 @@ export class FakeUsageServer {
   readonly sessionCalls: UsageSessionsRequest[] = [];
   readonly agentCalls: UsageAgentsRequest[] = [];
   readonly engineLimitsCalls: EngineLimitsRequest[] = [];
+  readonly orgBillingCalls: Array<{ signal?: AbortSignal }> = [];
+  readonly orgConnectCalls: Array<{ provider: string; body: OrgBillingConnectRequest }> = [];
+  readonly orgDisconnectCalls: string[] = [];
+  readonly orgReconcileCalls: Array<{ provider: string; signal?: AbortSignal }> = [];
   enginesCalls = 0;
 
   private usageQueue: Array<HandlerResult<UsageReport>> = [];
@@ -115,6 +124,11 @@ export class FakeUsageServer {
     agents: [],
     coverage: [],
   });
+  private orgBillingHandler: () => HandlerResult<OrgBillingOverview> = () => ({ connections: [], providers: [] });
+  private orgConnectHandler: (provider: string, body: OrgBillingConnectRequest) => HandlerResult<OrgBillingConnection> = (provider) => ({ provider, status: "connected" });
+  private orgDisconnectHandler: (provider: string) => HandlerResult<OrgBillingDisconnectResponse> = (provider) => ({ provider, disconnected: true });
+  private orgReconcileHandler: (provider: string) => HandlerResult<OrgBillingReconciliationReport> = (provider) =>
+    apiError("not_connected", `Organization billing is not connected for ${provider}.`, 404);
 
   setUsage(data: HandlerResult<UsageReport>): this { this.usageHandler = () => data; return this; }
   onUsage(handler: (req: UsageRequest) => HandlerResult<UsageReport>): this { this.usageHandler = handler; return this; }
@@ -131,6 +145,20 @@ export class FakeUsageServer {
   onSessions(handler: (req: UsageSessionsRequest) => HandlerResult<UsageSessionPage>): this { this.sessionsHandler = handler; return this; }
   setAgents(data: HandlerResult<AgentUsagePage>): this { this.agentsHandler = () => data; return this; }
   onAgents(handler: (req: UsageAgentsRequest) => HandlerResult<AgentUsagePage>): this { this.agentsHandler = handler; return this; }
+  setOrgBilling(data: HandlerResult<OrgBillingOverview>): this { this.orgBillingHandler = () => data; return this; }
+  onOrgBilling(handler: () => HandlerResult<OrgBillingOverview>): this { this.orgBillingHandler = handler; return this; }
+  onOrgBillingConnect(handler: (provider: string, body: OrgBillingConnectRequest) => HandlerResult<OrgBillingConnection>): this {
+    this.orgConnectHandler = handler;
+    return this;
+  }
+  onOrgBillingDisconnect(handler: (provider: string) => HandlerResult<OrgBillingDisconnectResponse>): this {
+    this.orgDisconnectHandler = handler;
+    return this;
+  }
+  onOrgBillingReconcile(handler: (provider: string) => HandlerResult<OrgBillingReconciliationReport>): this {
+    this.orgReconcileHandler = handler;
+    return this;
+  }
 
   install(): this {
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => this.handle(input, init));
@@ -224,6 +252,35 @@ export class FakeUsageServer {
     if (method === "GET" && path === "/api/engines") {
       this.enginesCalls += 1;
       return Promise.resolve(jsonResponse(this.enginesData));
+    }
+
+    if (method === "GET" && path === "/api/usage/billing/org") {
+      this.orgBillingCalls.push({ signal });
+      return raceAbort(toResponse(this.orgBillingHandler()), signal);
+    }
+    const orgReconcile = method === "GET" ? /^\/api\/usage\/billing\/org\/([^/]+)\/reconcile$/.exec(path) : null;
+    if (orgReconcile) {
+      const provider = decodeURIComponent(orgReconcile[1]!);
+      this.orgReconcileCalls.push({ provider, signal });
+      return raceAbort(toResponse(this.orgReconcileHandler(provider)), signal);
+    }
+    const orgProvider = /^\/api\/usage\/billing\/org\/([^/]+)$/.exec(path);
+    if (orgProvider) {
+      const provider = decodeURIComponent(orgProvider[1]!);
+      if (method === "PUT") {
+        let body: OrgBillingConnectRequest;
+        try {
+          body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as OrgBillingConnectRequest;
+        } catch {
+          return Promise.resolve(apiError("invalid_input", "Malformed JSON body.", 400));
+        }
+        this.orgConnectCalls.push({ provider, body });
+        return Promise.resolve(toResponse(this.orgConnectHandler(provider, body)));
+      }
+      if (method === "DELETE") {
+        this.orgDisconnectCalls.push(provider);
+        return Promise.resolve(toResponse(this.orgDisconnectHandler(provider)));
+      }
     }
 
     return Promise.resolve(apiError("not_found", `Unhandled ${method} ${path}`, 404));

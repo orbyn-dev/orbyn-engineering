@@ -9,25 +9,48 @@ const WAVE_BARS = [0, 1, 2, 3, 4] as const;
 export interface ComposerVoiceButtonProps {
   threadId?: string;
   disabled?: boolean;
+  /** Draws as a composer + menu row instead of a bar icon button. */
+  menu?: boolean;
 }
 
 /** Subtle composer toolbar button to start or stop Streaming Voice to Chief of Staff. */
-export function ComposerVoiceButton({ threadId, disabled }: ComposerVoiceButtonProps) {
+export function ComposerVoiceButton({ threadId, disabled, menu = false }: ComposerVoiceButtonProps) {
   const voiceEnabled = useVoiceStore((state) => state.voiceEnabled);
+  const modelReady = useVoiceStore((state) => state.modelReady);
   const phase = useVoiceStore((state) => state.phase);
   const hotkey = useVoiceStore((state) => state.hotkey);
   const activeThreadId = useVoiceStore((state) => state.activeThreadId);
   const toggleRecording = useVoiceStore((state) => state.toggleRecording);
   const personAllowed = canSendPersonKey();
 
+  if (!voiceEnabled || !modelReady) return null;
+
   const isListening =
     phase === "listening" && (!threadId || !activeThreadId || activeThreadId === threadId);
-  const isDisabled = Boolean(disabled) || !voiceEnabled || !personAllowed;
+  const isDisabled = Boolean(disabled) || !personAllowed;
   const title = !personAllowed
     ? "Open the desktop app to use Streaming Voice"
-    : !voiceEnabled
-      ? "Enable Streaming Voice in Plugins"
-      : `Talk to Chief of Staff (${hotkey})`;
+    : `Talk to Chief of Staff (in-app shortcut: ${hotkey})`;
+
+  if (menu) {
+    return (
+      <button
+        type="button"
+        role="menuitem"
+        className="composer-plus-item"
+        aria-label="Talk to Chief of Staff"
+        title={title}
+        data-listening={isListening ? "true" : "false"}
+        disabled={isDisabled}
+        onClick={() => {
+          void toggleRecording(threadId);
+        }}
+      >
+        {isListening ? <Square size={14} fill="currentColor" aria-hidden /> : <Mic size={17} aria-hidden />}
+        <span className="composer-plus-label">Talk to Chief of Staff</span>
+      </button>
+    );
+  }
 
   return (
     <IconButton
@@ -52,6 +75,8 @@ export interface ComposerVoiceTrayProps {
 
 /** Compact monochrome strip above the composer field showing live VAD, waveform, and transcript. */
 export function ComposerVoiceTray({ threadId }: ComposerVoiceTrayProps) {
+  const voiceEnabled = useVoiceStore((state) => state.voiceEnabled);
+  const modelReady = useVoiceStore((state) => state.modelReady);
   const phase = useVoiceStore((state) => state.phase);
   const vadActive = useVoiceStore((state) => state.vadActive);
   const partialText = useVoiceStore((state) => state.partialText);
@@ -64,6 +89,8 @@ export function ComposerVoiceTray({ threadId }: ComposerVoiceTrayProps) {
   const matchesThread = !threadId || !activeThreadId || activeThreadId === threadId;
   const visible =
     matchesThread &&
+    voiceEnabled &&
+    modelReady &&
     (phase !== "idle" || Boolean(partialText) || Boolean(finalText) || Boolean(error));
   if (!visible) return null;
 

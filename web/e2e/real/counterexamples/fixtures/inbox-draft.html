@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang='en'>
+  <head>
+    <meta charset='utf-8' />
+    <title>Counterexamples - hand-authored Inbox / Chat draft fixture</title>
+    <style>
+      :root { color-scheme: light; font-family: system-ui, sans-serif; }
+      body { margin: 0; background: #f6f7f9; color: #1c2024; }
+      .ce-page { padding: 24px; max-width: 900px; }
+      .inbox-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 360px; }
+      .inbox-list button { display: block; width: 100%; text-align: left; border: 1px solid #d9dde3; border-radius: 8px; padding: 10px 12px; background: #fff; font: inherit; cursor: pointer; }
+      .chat { background: #fff; border: 1px solid #d9dde3; border-radius: 10px; padding: 16px; max-width: 640px; margin-top: 12px; }
+      .chat-option { display: inline-block; border: 1px solid #2563eb; background: #eef4ff; border-radius: 8px; padding: 4px 10px; margin-bottom: 10px; }
+      .chat h1 { margin: 0 0 10px; font-size: 20px; }
+      .composer { border: 1px solid #d9dde3; border-radius: 8px; padding: 12px; min-height: 44px; }
+      .composer button { margin-top: 10px; border: 1px solid #c9ced6; background: #fff; border-radius: 8px; padding: 6px 12px; font: inherit; }
+      [data-ce-loading] { margin-top: 10px; color: #5b6470; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div class='ce-page' data-ce-surface>
+      <ul class='inbox-list' id='inbox' aria-label='Inbox'>
+        <li><button type='button' data-ce-option='41' data-ce-key='41' data-ce-action='none' aria-selected='false'>First draft</button></li>
+        <li><button type='button' data-ce-option='42' data-ce-key='42' data-ce-action='none' aria-selected='false'>Second draft</button></li>
+      </ul>
+      <section class='chat' id='chat' aria-label='Chat' hidden>
+        <span class='chat-option' id='chat-option' data-ce-option='41' data-ce-key='41' aria-selected='true'>First draft</span>
+        <h1 data-ce-detail data-ce-key='41' id='detail'>First draft</h1>
+        <div class='composer'>
+          <span data-ce-body data-ce-key='41' id='draft'>DRAFT-41</span>
+          <div>
+            <button type='button' id='send' data-ce-target='41'>Send</button>
+          </div>
+        </div>
+        <div data-ce-loading id='loading' hidden>Loading chat…</div>
+      </section>
+      <div id='status' role='status' hidden></div>
+    </div>
+    <script>
+      (() => {
+        const params = new URLSearchParams(location.search);
+        const rawMode = params.get('mode');
+        const mode = rawMode === 'broken' || rawMode === 'empty' ? rawMode : 'ok';
+        const hold = params.get('hold') === '1';
+        const transientMs = Number(params.get('ms') || 500);
+        const inbox = document.getElementById('inbox');
+        const chat = document.getElementById('chat');
+        const option = document.getElementById('chat-option');
+        const detail = document.getElementById('detail');
+        const draft = document.getElementById('draft');
+        const send = document.getElementById('send');
+        const loading = document.getElementById('loading');
+        const status = document.getElementById('status');
+        const titles = { '41': 'First draft', '42': 'Second draft' };
+        let selected = null;
+        let transient = false;
+        let finalised = true;
+        let pendingRelease = null;
+        let phase = 'inbox';
+        const showInbox = () => {
+          phase = 'inbox';
+          inbox.hidden = false;
+          chat.hidden = true;
+          loading.hidden = true;
+          status.hidden = true;
+          for (const button of inbox.querySelectorAll('[data-ce-option]')) button.setAttribute('aria-selected', 'false');
+        };
+        const showChat = (id) => {
+          phase = 'chat';
+          inbox.hidden = true;
+          chat.hidden = false;
+          loading.hidden = true;
+          status.hidden = true;
+          option.setAttribute('data-ce-key', id);
+          option.textContent = titles[id];
+          detail.setAttribute('data-ce-key', id);
+          detail.textContent = titles[id];
+          draft.setAttribute('data-ce-key', id);
+          draft.textContent = id === '41' ? 'DRAFT-41' : 'DRAFT-42';
+          draft.hidden = mode === 'broken' && transient === false && finalised === true && pendingCleared === true;
+          send.hidden = draft.hidden;
+          send.setAttribute('data-ce-target', id);
+        };
+        let pendingCleared = false;
+        const finish = (id) => {
+          pendingCleared = mode === 'broken';
+          showChat(id);
+          if (mode === 'broken') {
+            draft.hidden = true;
+            send.hidden = true;
+          }
+          transient = false;
+          finalised = true;
+        };
+        const returnFromInbox = (id) => {
+          if (hold) {
+            pendingRelease = () => finish(id);
+            return;
+          }
+          setTimeout(() => finish(id), transientMs);
+        };
+        const choose = (id) => {
+          selected = id;
+          finalised = false;
+          transient = true;
+          pendingCleared = false;
+          showChat(id);
+          // The Inbox -> Chat round trip: leaving the chat and coming back must keep the draft.
+          setTimeout(() => {
+            showInbox();
+            loading.hidden = false;
+            status.hidden = false;
+            status.textContent = 'Loading chat…';
+            returnFromInbox(id);
+          }, 80);
+        };
+        if (mode === 'empty') {
+          inbox.hidden = true;
+          chat.hidden = true;
+        } else {
+          for (const button of inbox.querySelectorAll('[data-ce-option]')) {
+            button.addEventListener('click', () => choose(button.getAttribute('data-ce-option')));
+          }
+        }
+        window.__fixture = {
+          release() {
+            if (pendingRelease) {
+              const done = pendingRelease;
+              pendingRelease = null;
+              done();
+            }
+          },
+          state() {
+            return { selected, mode, hold, transientMs, transient, finalised, phase, draftVisible: !draft.hidden };
+          },
+        };
+      })();
+    </script>
+  </body>
+</html>

@@ -5,19 +5,20 @@ import { useSharedNeeds } from "../../needsyou/NeedsYouShared";
 import "./flow-live.css";
 import { useCrewFlag } from "./useCrewFlag";
 
-/** Sidebar Inbox always opens all projects. Project links live on the folder rows. */
+/** Sidebar Inbox opens the scope the person last chose there; project links live on the folder rows too. */
 export function CrewNavRow({ route, compact = false }: { route: Route; compact?: boolean }) {
   const on = useCrewFlag();
   const shared = useSharedNeeds();
   if (!on) return null;
   return shared
-    ? <InboxRow route={route} state={shared.state} compact={compact} />
+    ? <InboxRow route={route} state={shared.state} project={shared.inboxProject} compact={compact} />
     : <Alone route={route} compact={compact} />;
 }
 
 function Alone({ route, compact }: { route: Route; compact: boolean }) {
-  const state = useNeedsYou(null);
-  return <InboxRow route={route} state={state} compact={compact} />;
+  const project = route.name === "crew" && route.tab === "inbox" ? route.repo ?? null : null;
+  const state = useNeedsYou(project);
+  return <InboxRow route={route} state={state} project={project} compact={compact} />;
 }
 
 function countSummary(state: NeedsState): { count: number; hasError: boolean } {
@@ -30,8 +31,8 @@ function countSummary(state: NeedsState): { count: number; hasError: boolean } {
   return { count, hasError };
 }
 
-function InboxRow({ route, state, compact }: { route: Route; state: NeedsState; compact: boolean }) {
-  const href = routeHref({ name: "crew", tab: "inbox" });
+function InboxRow({ route, state, project, compact }: { route: Route; state: NeedsState; project: string | null; compact: boolean }) {
+  const href = routeHref({ name: "crew", tab: "inbox", ...(project ? { repo: project } : {}) });
   const { count, hasError } = countSummary(state);
   const label = hasError
     ? "Inbox, some requests could not be checked"

@@ -90,7 +90,10 @@ pub struct SkillLibraryCurrent {
 pub(super) struct PersistedCurrent {
     pub(super) revision: String,
     pub(super) tree_digest: String,
-    /// Recently published revisions, newest first, kept bounded by `RECENT_REVISIONS`.
+    /// Directory under `revisions/` when a rebuilt revision lives at a fresh path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) root: Option<String>,
+    /// Recently published revision directories, newest first, bounded by `RECENT_REVISIONS`.
     #[serde(default)]
     pub(super) recent: Vec<String>,
 }

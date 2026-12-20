@@ -68,8 +68,8 @@ pub struct RecordCandidateEvaluationParams<'a> {
     pub latency_p95_ms: Option<u32>,
     pub memory_peak_mb: Option<u32>,
     pub migration_compatible: bool,
-    pub offline_compatible: bool,
-    pub accessibility_passed: bool,
+    pub offline_compatible: Option<bool>,
+    pub accessibility_passed: Option<bool>,
     pub security_passed: bool,
     pub evidence_uri: Option<&'a str>,
     pub measured_commit: Option<&'a str>,
@@ -163,6 +163,8 @@ fn candidate_from_row(row: &rusqlite::Row<'_>) -> Result<CrewRealityCandidate> {
     let metrics_raw: String = row.get(16)?;
     let created_at: String = row.get(17)?;
     let updated_at: String = row.get(18)?;
+    let offline_measured: i64 = row.get(19)?;
+    let accessibility_measured: i64 = row.get(20)?;
 
     let status = RealityCandidateStatus::parse_str(&status_raw)
         .ok_or_else(|| CoreError::Internal(format!("invalid candidate status: {status_raw}")))?;
@@ -188,8 +190,8 @@ fn candidate_from_row(row: &rusqlite::Row<'_>) -> Result<CrewRealityCandidate> {
         latency_p95_ms,
         memory_peak_mb,
         migration_compatible: migration_compatible != 0,
-        offline_compatible: offline_compatible != 0,
-        accessibility_passed: accessibility_passed != 0,
+        offline_compatible: (offline_measured != 0).then_some(offline_compatible != 0),
+        accessibility_passed: (accessibility_measured != 0).then_some(accessibility_passed != 0),
         security_passed: security_passed != 0,
         evidence_uri,
         metrics,
@@ -207,7 +209,8 @@ fn load_candidates(
         "SELECT id, run_id, project_id, label, worktree_branch, worktree_path, status,
                 functional_passed, existing_tests_passed, latency_p95_ms, memory_peak_mb,
                 migration_compatible, offline_compatible, accessibility_passed, security_passed,
-                evidence_uri, metrics_json, created_at, updated_at
+                evidence_uri, metrics_json, created_at, updated_at,
+                offline_compatible_measured, accessibility_passed_measured
          FROM crew_reality_candidates
          WHERE run_id = ?1 AND project_id = ?2
          ORDER BY id ASC
@@ -394,12 +397,13 @@ impl Store {
                         id, run_id, project_id, label, worktree_branch, worktree_path, status,
                         functional_passed, existing_tests_passed, latency_p95_ms, memory_peak_mb,
                         migration_compatible, offline_compatible, accessibility_passed, security_passed,
-                        evidence_uri, metrics_json, created_at, updated_at
+                        evidence_uri, metrics_json, created_at, updated_at,
+                        offline_compatible_measured, accessibility_passed_measured
                     ) VALUES (
                         ?1, ?2, ?3, ?4, ?5, ?6, 'queued',
                         0, 0, NULL, NULL,
                         0, 0, 0, 0,
-                        NULL, '{}', ?7, ?7
+                        NULL, '{}', ?7, ?7, 0, 0
                     )",
                     params![
                         cand.id,

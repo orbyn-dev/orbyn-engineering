@@ -134,8 +134,8 @@ describe("Synthetic-exact source session fixture (#3574)", () => {
     expect(within(jobs).getByText("job 6")).toBeInTheDocument();
     expect(within(jobs).getByText("fixture upload")).toBeInTheDocument();
 
-    // The Chief To-dos dock reads the exact 10-step plan (3 complete / 1 in progress / 6 pending).
+    // The Chief To-dos dock reads the exact 10-step plan (3 done / 1 active / 6 pending).
     render(<ChiefPlanDock threadId="t-done" />);
-    expect(await screen.findByRole("button", { name: "To-dos · 3 complete · 1 in progress · 6 pending" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "To-dos · 3 done · 1 active · 6 pending" })).toBeInTheDocument();
   });
 });

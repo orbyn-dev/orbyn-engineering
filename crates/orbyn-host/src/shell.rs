@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{BackgroundPause, ShellAction, ShellEvent, ShellFacts, ShellStatus};
+use orbyn_contracts::{
+    BackgroundPause, ComputerMode, ShellAction, ShellEvent, ShellFacts, ShellStatus,
+};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
@@ -211,6 +213,31 @@ impl ShellBridge {
         lock(&self.pages).remove(id);
     }
 
+    /// Tells the shell which overlay mode matches the service's Computer Use mode. The
+    /// shell answers on the same line channel; a shell that is not attached ignores it.
+    pub fn set_overlay_mode(&self, mode: ComputerMode) -> bool {
+        let off = mode == ComputerMode::Off;
+        let mode = match mode {
+            ComputerMode::Controlled => "controlled",
+            ComputerMode::Off | ComputerMode::GuideOnly => "guide_only",
+        };
+        let sent = self.send(json!({
+            "type": "computer_overlay_set_mode",
+            "request_id": orbyn_util::util::new_id(),
+            "mode": mode,
+        }));
+        if off {
+            // Turning Computer Use off also dismisses annotations left on screen.
+            return sent
+                && self.send(json!({
+                    "type": "computer_overlay_dispatch",
+                    "request_id": orbyn_util::util::new_id(),
+                    "command": { "kind": "clear" },
+                }));
+        }
+        sent
+    }
+
     /// How many page jobs are still waiting for an answer. Tests read it to prove a wait
     /// gives its registration back however it ends.
     #[cfg(any(test, feature = "test-support"))]
@@ -324,7 +351,10 @@ impl ShellBridge {
         };
         // A page answer goes whole to the job that asked: what a report holds is the
         // browser's business, not this bridge's.
-        if message.get("type").and_then(Value::as_str) == Some("page_check_answer") {
+        if matches!(
+            message.get("type").and_then(Value::as_str),
+            Some("page_check_answer" | "computer_overlay_answer")
+        ) {
             if let Some(id) = message.get("request_id").and_then(Value::as_str)
                 && let Some(answer) = lock(&self.pages).remove(id)
             {

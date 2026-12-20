@@ -229,10 +229,12 @@ test("modes: supervised, auto (:auto-review), full-access (:unrestricted, allowA
   assert.deepEqual(setModeCmd[1], { sessionId: "r-1", mode: "allowAll" });
 
   // models runs in read-only mode with --no-session-log and requestedCapabilities: []
-  h.send({ id: 4, type: "models", cwd: "/work" });
+  h.send({ id: 4, type: "models", cwd: "/work", options: { env: { MUSE_PLAIN: "models-plain", META_API_KEY: "sk-muse-models-7777" } } });
   assert.equal((await h.next((f) => f.id === 4)).ok, true);
   assert.deepEqual(mock.state.spawns[2].args, ["serve", "--disable-shell", "--disable-write", "--no-session-log"]);
   assert.deepEqual(mock.state.initParams[2].capabilities, { requestedCapabilities: [] });
+  assert.equal(mock.state.spawns[2].env.MUSE_PLAIN, "models-plain");
+  assert.equal(mock.state.spawns[2].env.META_API_KEY, "sk-muse-models-7777");
 });
 
 test("oneShot: runs read-only with session log, tracks highest-revision non-retracted agentMessage", async () => {
@@ -256,11 +258,13 @@ test("oneShot: runs read-only with session log, tracks highest-revision non-retr
   });
   const h = boot({ spawn: mock.spawn });
   await handshake(h);
-  h.send({ id: 5, type: "oneShot", cwd: "/work", prompt: "Summarize", model: "muse-spark-1.3", effort: "low" });
+  h.send({ id: 5, type: "oneShot", cwd: "/work", prompt: "Summarize", model: "muse-spark-1.3", effort: "low", options: { env: { MUSE_PLAIN: "oneshot-plain", META_API_KEY: "sk-muse-oneshot-6666" } } });
   const res = await h.next((f) => f.id === 5);
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.deepEqual(res.result, { text: "final answer" });
   assert.deepEqual(mock.state.spawns[0].args, ["serve", "--disable-shell", "--disable-write"]);
+  assert.equal(mock.state.spawns[0].env.MUSE_PLAIN, "oneshot-plain");
+  assert.equal(mock.state.spawns[0].env.META_API_KEY, "sk-muse-oneshot-6666");
   assert.ok(!mock.state.spawns[0].args.includes("--no-session-log"));
   assert.deepEqual(mock.state.initParams[0].capabilities, { requestedCapabilities: [] });
   assert.equal(mock.state.commands[0][1].approvalMode, "denyUnmatched");

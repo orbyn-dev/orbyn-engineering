@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AWAKE, useRefreshOn } from "../../../lib/dataRefresh";
 import { threadDecisions } from "./decisions/threadDecisions";
 import { ApiFailure } from "../../../api/client";
 import { serviceUrl } from "../../../api/origin";
-import { useAsync, toFailure } from "../../../lib/useAsync";
+import { sameJson, useAsync, toFailure } from "../../../lib/useAsync";
+import { useNow } from "../../../lib/useNow";
 import { useConnection } from "../../../product/state/connection";
 import { stepWatchApi } from "../stepWatch/api";
 import { useTerminalWaits } from "../../../product/state/terminalWaits";
@@ -12,7 +13,7 @@ import { crewApi } from "../autopilot/approvals/api";
 import { useHeldCommands, type HoldControl } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
-import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, lowDiskNeedsItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, projectInbox, rank, secondEngineItems, terminalAttentionItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
+import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, lowDiskNeedsItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, projectInbox, rank, repairProposalItems, secondEngineItems, terminalAttentionItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
 import { useSecondEngineNotices } from "./secondEngines";
 import { needsApi } from "./api";
 import type { NeedsItem } from "./model";
@@ -30,6 +31,20 @@ export function refreshNeedsYou(): void {
 
 /** No repository to read the areas of: the read resolves empty, so a repo-less service is not a failed source. */
 const NO_AREAS: AutopilotAreas = { project: "", ceiling: "full", as_of: 0, enforced: true, total: 0, rows: [] };
+const NO_AREA_ROWS: AutopilotAreaRow[] = [];
+
+/** The areas read carries its read time; only the rows, mode and totals are the inbox's data. */
+export const sameAreas = (previous: AutopilotAreas, next: AutopilotAreas) =>
+  previous.project === next.project && previous.ceiling === next.ceiling && previous.enforced === next.enforced
+  && previous.total === next.total && sameJson(previous.rows, next.rows);
+
+/** Keeps the last state object while every field is unchanged, so a parent re-render does not recreate the shared context value. */
+function sameFields(previous: NeedsState, next: NeedsState): boolean {
+  const before = previous as unknown as Record<string, unknown>;
+  const after = next as unknown as Record<string, unknown>;
+  const keys = Object.keys(after);
+  return keys.length === Object.keys(before).length && keys.every((key) => Object.is(before[key], after[key]));
+}
 
 /**
  * "Autonomy row dismissed" is client-side only for the rows no route carries.
@@ -71,7 +86,7 @@ function writeDismissed(key: string, ids: ReadonlySet<string>): void {
 
 export type NeedsState =
   | { status: "loading" }
-  | { status: "error"; failure: ApiFailure; retry(): void }
+  | { status: "error"; failure: ApiFailure; checkedAt?: number; retry(): void }
   | { status: "ready"; globalCount?: number; checkedAt?: number; checking?: boolean; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; dismissFailure: ApiFailure | null; answering: Record<string, { busy: boolean; error: string | null }>; answer(questionId: string, reply: string): Promise<boolean>; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
 
 /**
@@ -87,15 +102,15 @@ export function useNeedsYou(project: string | null): NeedsState {
   const [dismissFailure, setDismissFailure] = useState<ApiFailure | null>(null);
   const [answering, setAnswering] = useState<Record<string, { busy: boolean; error: string | null }>>({});
   const held = useHeldCommands(() => undefined, true);
-  const stops = useAsync("needs-stops", (signal) => crewApi.stops(signal));
-  const review = useAsync("needs-review", (signal) => needsApi.reviewQueue(signal));
-  const background = useAsync("needs-background", (signal) => needsApi.backgroundWaiting(signal));
-  const shared = useAsync("needs-shared", (signal) => needsApi.sharedWaiting(signal));
-  const refused = useAsync("needs-could-not-start", (signal) => needsApi.couldNotStart(signal));
+  const stops = useAsync("needs-stops", (signal) => crewApi.stops(signal), { equal: sameJson });
+  const review = useAsync("needs-review", (signal) => needsApi.reviewQueue(signal), { equal: sameJson });
+  const background = useAsync("needs-background", (signal) => needsApi.backgroundWaiting(signal), { equal: sameJson });
+  const shared = useAsync("needs-shared", (signal) => needsApi.sharedWaiting(signal), { equal: sameJson });
+  const refused = useAsync("needs-could-not-start", (signal) => needsApi.couldNotStart(signal), { equal: sameJson });
   const gitProject = useWorkspace((state) => state.projects.data?.find((one) => one.id === project)?.is_git === false ? null : project);
-  const areas = useAsync(`needs-areas:${gitProject ?? "none"}`, (signal) => (gitProject ? crewApi.areas(gitProject, signal) : Promise.resolve(NO_AREAS)));
+  const areas = useAsync(`needs-areas:${gitProject ?? "none"}`, (signal) => (gitProject ? crewApi.areas(gitProject, signal) : Promise.resolve(NO_AREAS)), { equal: sameAreas });
   const remote = useConnection((state) => state.remote);
-  const watched = useAsync(`needs-step-watches:${remote}`, (signal) => remote ? Promise.resolve([]) : stepWatchApi.needs(signal));
+  const watched = useAsync(`needs-step-watches:${remote}`, (signal) => remote ? Promise.resolve([]) : stepWatchApi.needs(signal), { equal: sameJson });
   const notices = useSecondEngineNotices();
   // Engine consoles that wait for the person come from the window's attention store, not from a read of this hook.
   const terminalWaits = useTerminalWaits((state) => state.waits);
@@ -103,8 +118,8 @@ export function useNeedsYou(project: string | null): NeedsState {
   const approvals = useWorkspace((state) => state.approvals);
   const [checked, setChecked] = useState<{ at: number; project: string | null }>();
   const checkedAt = checked?.project === project ? checked.at : undefined;
-  const chatItems = useMemo(() => threadDecisions(threads, approvals.data ?? []), [threads, approvals.data]);
-  const [clock, setClock] = useState(() => Date.now());
+  // Only terminal rows show how long it has been quiet; without one the poll causes no clock render.
+  const clock = useNow(terminalWaits.length > 0, NEEDS_REFRESH_MS);
   const reloadNotices = notices.reload;
   const quietNotices = notices.refreshQuietly;
   const quietWatched = watched.refreshQuietly;
@@ -122,10 +137,21 @@ export function useNeedsYou(project: string | null): NeedsState {
   const reloadRefused = refused.reload;
   const reloadAreas = areas.reload;
   const reloadHeld = held.reload;
+  const inFlight = useRef({ watched: false, held: false, stops: false, review: false, background: false, shared: false, refused: false, notices: false, areas: false });
+  inFlight.current = {
+    watched: watched.status === "loading" || watched.refreshing,
+    held: held.refreshing,
+    stops: stops.status === "loading" || stops.refreshing,
+    review: review.status === "loading" || review.refreshing,
+    background: background.status === "loading" || background.refreshing,
+    shared: shared.status === "loading" || shared.refreshing,
+    refused: refused.status === "loading" || refused.refreshing,
+    notices: notices.status === "loading" || notices.refreshing,
+    areas: areas.status === "loading" || areas.refreshing,
+  };
 
   useEffect(() => {
     const refreshNow = () => {
-      setClock(Date.now());
       // A read the timer starts keeps the list on screen and never turns a source into an error: only a person's retry does.
       return Promise.allSettled([
         quietWatched(),
@@ -156,15 +182,17 @@ export function useNeedsYou(project: string | null): NeedsState {
     invalidateHeldCache();
     invalidateNeedsYouSnapshot();
     if (useWorkspace.getState().approvals.error) void useWorkspace.getState().refreshApprovals();
-    void reloadWatched();
-    void reloadHeld();
-    void reloadStops();
-    void reloadReview();
-    void reloadBackground();
-    void reloadShared();
-    void reloadNotices();
-    void reloadRefused();
-    void reloadAreas();
+    // A source already reading is left alone: its own answer covers this retry instead of aborting it and starting another.
+    const busy = inFlight.current;
+    if (!busy.watched) void reloadWatched();
+    if (!busy.held) void reloadHeld();
+    if (!busy.stops) void reloadStops();
+    if (!busy.review) void reloadReview();
+    if (!busy.background) void reloadBackground();
+    if (!busy.shared) void reloadShared();
+    if (!busy.notices) void reloadNotices();
+    if (!busy.refused) void reloadRefused();
+    if (!busy.areas) void reloadAreas();
   }, [reloadWatched, reloadHeld, reloadStops, reloadReview, reloadBackground, reloadShared, reloadNotices, reloadRefused, reloadAreas]);
 
   useRefreshOn((what) => what === AWAKE || what === "crew" || what.startsWith("crew:") || what === "approvals", retry);
@@ -192,6 +220,7 @@ export function useNeedsYou(project: string | null): NeedsState {
       ...(shared.data ? mergeWaitItems(shared.data.review, review.data ?? []) : []),
       ...(shared.data ? questionItems(shared.data.questions) : []),
       ...(shared.data ? manualCheckItems(shared.data.manual) : []),
+      ...(shared.data ? repairProposalItems(shared.data.repairs) : []),
       ...(review.data ? mainItems(review.data, shared.data?.review) : []),
       ...(background.data ? backgroundItems(background.data) : []),
       ...(shared.data ? watchItems(shared.data.watch) : []),
@@ -200,14 +229,14 @@ export function useNeedsYou(project: string | null): NeedsState {
       ...terminalAttentionItems(terminalWaits, (id) => threads[id]?.title ?? "", clock),
     ]);
     const covered = new Set(ranked.filter((item) => item.kind === "questions").map((item) => item.thread));
-    const additions = chatItems.filter((item) => item.kind !== "questions" || !covered.has(item.thread));
+    const additions = threadDecisions(threads, approvals.data ?? [], covered);
     const owner = (id: string) => threads[id]?.project_id;
     const all = projectInbox(additions.length ? rank([...ranked, ...additions]) : ranked, null, owner);
     return {
       items: project ? projectInbox(all, project, owner) : all,
       globalCount: all.filter((item) => item.kind !== "autonomy").length,
     };
-  }, [chatItems, remote, watched.data, terminalWaits, threads, clock, heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
+  }, [approvals.data, remote, watched.data, terminalWaits, threads, clock, heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
   // Keep only the dismissals whose row is still in the service's list, so the stored list cannot grow without end. The twice rows arrive
   // with the shared read: until it answers, its entries stay.
   // A could-not-start row's hide is kept in the same list, so it is pruned only once its own read has answered too.
@@ -299,33 +328,40 @@ export function useNeedsYou(project: string | null): NeedsState {
     }
   }, [reloadShared]);
 
+  const heldControl = held.control;
   const hold = useCallback((id: string) => {
     const row = heldRows.find((one) => one.id === id);
-    return row ? held.control(row) : null;
-  }, [heldRows, held]);
+    return row ? heldControl(row) : null;
+  }, [heldRows, heldControl]);
 
-  const reads = [
-    ...(!remote ? [{ name: "watched checks", failed: watched.status === "error", error: watched.error }] : []),
-    ...(approvals.error ? [{ name: "Chat approvals", failed: true, error: approvals.error }] : []),
-    { name: "held commands", failed: held.failure !== null, error: held.failure },
-    // The stops ledger only words a trip wire row of the field, so its failure hides no row; it is still named as unread.
-    { name: "stops", failed: stops.status === "error", error: stops.error },
-    { name: "the Review queue", failed: review.status === "error", error: review.error },
-    { name: "background crews", failed: background.status === "error", error: background.error },
-    { name: "watches and tasks that could not be stopped", failed: shared.status === "error", error: shared.error },
-    { name: "tasks that could not start", failed: refused.status === "error", error: refused.error },
-    // Without a repository there is no areas read: it is not a source that can fail, so it never keeps a failing service looking readable.
-    ...(project ? [{ name: "Autopilot areas", failed: areas.status === "error", error: areas.error }] : []),
-    { name: "second-engine notices", failed: notices.status === "error", error: notices.error },
-  ];
-  const failed = reads.filter((one) => one.failed);
+  const { failed, partial, readCount } = useMemo(() => {
+    const reads = [
+      ...(!remote ? [{ name: "watched checks", failed: watched.status === "error", error: watched.error }] : []),
+      ...(approvals.error ? [{ name: "Chat approvals", failed: true, error: approvals.error }] : []),
+      { name: "held commands", failed: held.failure !== null, error: held.failure },
+      // The stops ledger only words a trip wire row of the field, so its failure hides no row; it is still named as unread.
+      { name: "stops", failed: stops.status === "error", error: stops.error },
+      { name: "the Review queue", failed: review.status === "error", error: review.error },
+      { name: "background crews", failed: background.status === "error", error: background.error },
+      { name: "watches and tasks that could not be stopped", failed: shared.status === "error", error: shared.error },
+      { name: "tasks that could not start", failed: refused.status === "error", error: refused.error },
+      // Without a repository there is no areas read: it is not a source that can fail, so it never keeps a failing service looking readable.
+      ...(project ? [{ name: "Autopilot areas", failed: areas.status === "error", error: areas.error }] : []),
+      { name: "second-engine notices", failed: notices.status === "error", error: notices.error },
+    ];
+    const failed = reads.filter((one) => one.failed);
+    return { failed, partial: failed.map((one) => one.name), readCount: reads.length };
+  }, [approvals.error, areas.error, areas.status, background.error, background.status, held.failure, notices.error, notices.status, project, refused.error, refused.status, remote, review.error, review.status, shared.error, shared.status, stops.error, stops.status, watched.error, watched.status]);
   const checking = held.refreshing || [watched, stops, review, background, shared, refused, notices, areas]
     .some((read) => read.status === "loading" || read.refreshing);
-  const complete = !checking && !failed.length;
   useEffect(() => {
-    if (complete) setChecked({ at: Date.now(), project });
-  }, [complete, project]);
-  if (checking && !items.length && !failed.length) return { status: "loading" };
-  if (failed.length === reads.length && !items.length) return { status: "error", failure: failed[0]!.error as ApiFailure, retry };
-  return { status: "ready", checkedAt, checking, items, globalCount, hold, partial: failed.map((one) => one.name), noticeFailure: notices.failure, dismissFailure, answering, answer, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? [] };
+    if (!checking) setChecked({ at: Date.now(), project });
+  }, [checking, project]);
+  let next: NeedsState;
+  if (checking && !items.length && !failed.length) next = { status: "loading" };
+  else if (failed.length === readCount && !items.length) next = { status: "error", failure: failed[0]!.error as ApiFailure, checkedAt, retry };
+  else next = { status: "ready", checkedAt, checking, items, globalCount, hold, partial, noticeFailure: notices.failure, dismissFailure, answering, answer, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? NO_AREA_ROWS };
+  const latest = useRef<NeedsState>(next);
+  if (!sameFields(latest.current, next)) latest.current = next;
+  return latest.current;
 }

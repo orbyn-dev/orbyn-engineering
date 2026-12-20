@@ -3,7 +3,7 @@ import { startProject, type PullFixture, type Service } from "./service";
 
 /**
  * R12: the pull request Summary's Linked threads and Change breakdown cards in a real browser against the real service and the
- * stand-in forge. The breakdown counts the changed files by kind and the lines from the same file rows the Code tab reads; the
+ * stand-in forge. The breakdown counts files by kind. The tab bar shows line totals once. The
  * Linked threads card lists the threads that linked the pull request (none, then one), and a row opens that thread.
  */
 
@@ -40,8 +40,9 @@ test("the Summary draws the change breakdown and the threads that linked the pul
   const breakdown = article.locator(".pull-breakdown");
   await expect(breakdown).toContainText("Change breakdown", { timeout: 30_000 });
   await expect(breakdown).toContainText("2 files");
-  await expect(breakdown).toContainText("+3");
-  await expect(breakdown).toContainText("−1");
+  await expect(article.locator(".pull-tab-add")).toHaveText("+3");
+  await expect(article.locator(".pull-tab-del")).toHaveText("−1");
+  await expect(breakdown.locator(".pull-num")).toHaveCount(0);
   await expect(breakdown.locator(".pull-breakdown-kinds > div").filter({ hasText: "Added" }).locator("b")).toHaveText("1");
   await expect(breakdown.locator(".pull-breakdown-kinds > div").filter({ hasText: "Modified" }).locator("b")).toHaveText("1");
   await expect(breakdown.locator(".pull-breakdown-kinds > div").filter({ hasText: "Deleted" }).locator("b")).toHaveText("0");

@@ -30,6 +30,7 @@ const commit = (sha: string) => ({ sha, subject: `subject ${sha.slice(0, 3)}`, a
 /** `only` is the repository whose read answers the files; every other repository's read is empty. */
 function setup(files: FileDiff[] = [FILE], only?: string) {
   const diff = vi.spyOn(api, "diff").mockImplementation(async (_t, _s, _scope, repoId) => (only === undefined || repoId === only ? files : []));
+  const turnTotals = vi.spyOn(api, "turnTotals").mockResolvedValue([]);
   vi.spyOn(api, "checkpoints").mockResolvedValue([]);
   const commits = vi.spyOn(api, "commits").mockImplementation(async (_t, _s, repoId) => (repoId === "planner" ? [commit("bbb2222")] : [commit("aaa1111")]));
   vi.spyOn(api, "jjStatus").mockResolvedValue(null);
@@ -39,7 +40,7 @@ function setup(files: FileDiff[] = [FILE], only?: string) {
   const read = vi.spyOn(panelsApi, "readThreadFile").mockResolvedValue({ path: "auth/redirect.ts", content: DISK, revision: "r1", size: DISK.length, binary: false, truncated: false, max_bytes: 1048576, read_only: false });
   const save = vi.spyOn(panelsApi, "saveThreadFile").mockResolvedValue({ revision: "r2" } as never);
   useWorkspace.setState({ threads: { t: { id: "t", project_id: "p", cwd: "/repo", active_run: null, worktree: { path: "/repo", branch: "fix/login", base: "main" } } as never } });
-  return { diff, commits, branches, read, save };
+  return { diff, commits, branches, read, save, turnTotals };
 }
 
 beforeEach(() => {
@@ -209,37 +210,34 @@ it("a file its repository's working tree does not hold still opens as that repos
   expect(useUi.getState().toasts).toEqual([]);
 });
 
-// #1055: the turn picker's totals are the sum over the thread's trusted repositories.
-const patchOf = (additions: number, deletions: number, path: string): FileDiff => ({ path, status: "modified", additions, deletions, patch: "" });
-
-it("sums a turn's totals over the trusted repositories, names the one it did not count, and asks each repository with its own repo_id", async () => {
+// #1055: the turn picker's totals come from one summary over the thread's trusted repositories.
+it("shows the summary total over trusted repositories, names the skipped ones, and still reads only trusted diff rows", async () => {
   const user = userEvent.setup();
   const all: ThreadRepo[] = [...repos, { repo_id: "docs", name: "docs", branch: "main", added: 0, deleted: 0, trusted: false, files: null }];
   setReposApi(createReposMock({ threads: { t: all } }));
-  const { diff } = setup();
+  const { diff, turnTotals } = setup();
   vi.spyOn(api, "checkpoints").mockResolvedValue([{ run_id: "r1", start: "s1", end: "e1", created_at: "2026-11-12T14:12:00" }]);
-  diff.mockImplementation(async (_t, _s, scope, repoId) => {
-    if (typeof scope === "string" && scope.startsWith("turn")) return repoId === "planner" ? [patchOf(2, 1, "b.ts"), patchOf(0, 2, "c.ts")] : [patchOf(1, 0, "a.ts")];
-    return [];
-  });
+  turnTotals.mockResolvedValue([{ run_id: "r1", added: 3, removed: 3, files: 3, skipped: 1 }]);
   render(<DiffPanel threadId="t" />);
   await screen.findByRole("button", { name: "Scope: Working tree" });
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
   await user.click(await screen.findByRole("menuitem", { name: "Turn" }));
   const picker = await screen.findByRole("menu", { name: "Turn" });
   await waitFor(() => expect(within(picker).getByRole("menuitem")).toHaveTextContent("14:12 · +3 −3 · 3 files · 1 repo not counted"));
+  expect(turnTotals).toHaveBeenCalledWith("t", expect.any(AbortSignal));
   const turnReads = diff.mock.calls.filter((call) => call[2] === "turn&run=r1");
+  expect(turnReads).toHaveLength(2);
   expect(new Set(turnReads.map((call) => call[3]))).toEqual(new Set([undefined, "planner"]));
   expect(turnReads.every((call) => call[3] !== "docs")).toBe(true);
 });
 
-it("says \"2 repos not counted\" when two repositories were left out", async () => {
+it("says \"2 repos not counted\" when the summary names two skipped repositories", async () => {
   const user = userEvent.setup();
   const all: ThreadRepo[] = [...repos, { repo_id: "docs", name: "docs", branch: "main", added: 0, deleted: 0, trusted: false, files: null }, { repo_id: "site", name: "site", branch: "main", added: 0, deleted: 0, trusted: false, files: null }];
   setReposApi(createReposMock({ threads: { t: all } }));
-  const { diff } = setup();
+  const { turnTotals } = setup();
   vi.spyOn(api, "checkpoints").mockResolvedValue([{ run_id: "r1", start: "s1", end: "e1", created_at: "2026-11-12T14:12:00" }]);
-  diff.mockImplementation(async (_t, _s, scope) => (typeof scope === "string" && scope.startsWith("turn") ? [patchOf(1, 0, "a.ts")] : []));
+  turnTotals.mockResolvedValue([{ run_id: "r1", added: 1, removed: 0, files: 1, skipped: 2 }]);
   render(<DiffPanel threadId="t" />);
   await screen.findByRole("button", { name: "Scope: Working tree" });
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
@@ -248,15 +246,12 @@ it("says \"2 repos not counted\" when two repositories were left out", async () 
   await waitFor(() => expect(within(picker).getByRole("menuitem")).toHaveTextContent("2 repos not counted"));
 });
 
-it("a repository whose turn read fails is not counted as zero changes", async () => {
+it("a turn whose repository could not be read is counted as skipped, not zero changes", async () => {
   const user = userEvent.setup();
   setReposApi(createReposMock({ threads: { t: repos } }));
-  const { diff } = setup();
+  const { turnTotals } = setup();
   vi.spyOn(api, "checkpoints").mockResolvedValue([{ run_id: "r1", start: "s1", end: "e1", created_at: "2026-11-12T14:12:00" }]);
-  diff.mockImplementation(async (_t, _s, scope, repoId) => {
-    if (typeof scope === "string" && scope.startsWith("turn")) { if (repoId === "planner") throw new ApiFailure("not_found", "No checkpoint.", 404); return [patchOf(1, 0, "a.ts")]; }
-    return [];
-  });
+  turnTotals.mockResolvedValue([{ run_id: "r1", added: 1, removed: 0, files: 1, skipped: 1 }]);
   render(<DiffPanel threadId="t" />);
   await screen.findByRole("button", { name: "Scope: Working tree" });
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
@@ -424,12 +419,12 @@ it("keeps Open in editor opening the outside editor for a primary repository's c
   expect(useUi.getState().panelTab).toBe("diff");
 });
 
-it("an ordinary thread's turn totals read once, with the three arguments they always had", async () => {
+it("an ordinary thread reads its turn totals once from the summary", async () => {
   const user = userEvent.setup();
   setReposApi(createReposMock({ threads: {} }));
-  const { diff } = setup();
+  const { diff, turnTotals } = setup();
   vi.spyOn(api, "checkpoints").mockResolvedValue([{ run_id: "r1", start: "s1", end: "e1", created_at: "2026-11-12T14:12:00" }]);
-  diff.mockImplementation(async (_t, _s, scope) => (typeof scope === "string" && scope.startsWith("turn") ? [patchOf(1, 0, "a.ts")] : []));
+  turnTotals.mockResolvedValue([{ run_id: "r1", added: 1, removed: 0, files: 1, skipped: 0 }]);
   render(<DiffPanel threadId="t" />);
   await screen.findByRole("button", { name: "Scope: Working tree" });
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
@@ -437,7 +432,8 @@ it("an ordinary thread's turn totals read once, with the three arguments they al
   const picker = await screen.findByRole("menu", { name: "Turn" });
   await waitFor(() => expect(within(picker).getByRole("menuitem")).toHaveTextContent("14:12 · +1 −0 · 1 file"));
   expect(within(picker).getByRole("menuitem")).not.toHaveTextContent("not counted");
-  expect(diff).toHaveBeenCalledWith("t", expect.any(AbortSignal), "turn&run=r1");
+  expect(turnTotals).toHaveBeenCalledWith("t", expect.any(AbortSignal));
+  expect(diff.mock.calls.filter((call) => typeof call[2] === "string" && call[2].startsWith("turn&run="))).toHaveLength(1);
 });
 
 // The Changes footer's Create pull request is the thread's chosen repository's, like the header's Git menu: an ordinary

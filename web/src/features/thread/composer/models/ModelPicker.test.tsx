@@ -3,9 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "../../../../api/client";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
-import { CLAUDE_CLI_NOTE, CLAUDE_SDK_NOTE } from "../../../../product/engines/claudePath";
-import { createEngineHostMock } from "../../../../../mock/engineHost";
 import { setEngineHostApi } from "../../../enginehost";
 import { ModelPickerTrigger } from "./ModelPicker";
 import { useModelStore } from "../../../../product/state/modelStore";
@@ -87,13 +86,45 @@ it("Shift+Tab from the chips goes to the search field, and from the search field
   expect(screen.getByRole("button", { name: "Before" })).toHaveFocus();
 });
 
-it("Tab goes search field to the chips, and from the chips closes past the trigger", async () => {
+it("Tab reaches the chips and available Recheck actions before closing past the trigger", async () => {
   const { user, chip, search } = await openWithNeighbours();
   expect(search).toHaveFocus();
   await user.keyboard("{Tab}");
   expect(chip).toHaveFocus();
+  const recheck = await screen.findByRole("button", { name: "Recheck Codex" });
+  await user.keyboard("{Tab}");
+  expect(recheck).toHaveFocus();
   await user.keyboard("{Tab}");
   expect(screen.getByRole("button", { name: "After" })).toHaveFocus();
+});
+
+it.each(["success", "failure"])("keeps keyboard focus in the picker during Recheck and after %s", async (outcome) => {
+  const { user, chip, search } = await openWithNeighbours();
+  const recheck = await screen.findByRole("button", { name: "Recheck Codex" });
+  const record = await api.readiness("codex");
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  const probe = vi.spyOn(api, "readiness").mockImplementationOnce(async () => {
+    await pending;
+    if (outcome === "failure") throw new Error("Offline");
+    return { ...record, first_failing_step: undefined, actions: [], stages: record.stages.map(({ step }) => ({ step, status: "ready" })) };
+  });
+  try {
+    await user.keyboard("{Tab}{Tab}");
+    expect(recheck).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(recheck).toBeDisabled();
+    expect(search).toHaveFocus();
+    await user.tab();
+    expect(chip).toHaveFocus();
+    finish();
+    if (outcome === "success") await waitFor(() => expect(recheck).not.toBeInTheDocument());
+    else await waitFor(() => expect(recheck).toBeEnabled());
+    expect(chip).toHaveFocus();
+  } finally {
+    finish();
+    probe.mockRestore();
+  }
 });
 
 it("Escape closes from the chips and returns focus to the trigger", async () => {
@@ -258,10 +289,7 @@ it("a chip click clears the search and lists that provider's models", async () =
   expect(within(picker).getAllByRole("option").map((option) => option.querySelector("b")?.textContent)).toEqual(["Opus 5.5", "Sonnet 5.5"]);
 });
 
-it("consolidates Claude into one clean group without state chips/notes and preserves Ollama models under Codex", async () => {
-  setEngineHostApi(createEngineHostMock({
-    hosts: [{ id: "claude", name: "Claude Code", state: "running", can_retry: false }],
-  }));
+it("keeps one clean Claude group and preserves Ollama models under Codex", async () => {
   const codexWithOllama: EngineModels = {
     ...codex,
     models: [
@@ -281,8 +309,7 @@ it("consolidates Claude into one clean group without state chips/notes and prese
   expect(within(picker).queryByRole("group", { name: "Claude (CLI)" })).toBeNull();
   expect(within(picker).queryByText("Ready")).toBeNull();
   expect(within(picker).queryByText("Not started")).toBeNull();
-  expect(within(picker).queryByText(CLAUDE_SDK_NOTE)).toBeNull();
-  expect(within(picker).queryByText(CLAUDE_CLI_NOTE)).toBeNull();
+  expect(within(picker).queryByText(/Claude \(SDK\)|Claude \(CLI\)/)).toBeNull();
 
   const codexGroup = within(picker).getByRole("group", { name: "Codex" });
   const ollamaOption = within(codexGroup).getByRole("option", { name: /qwen3:0\.6b/ });
@@ -521,6 +548,26 @@ it("renders reasoning_effort tag when config:reasoning_effort is exposed at the 
   const deepseekGroup = within(picker).getByRole("group", { name: "DeepSeek" });
   const chatOption = within(deepseekGroup).getByRole("option", { name: /DeepSeek Chat/ });
   expect(chatOption.querySelector(".model-option-tag")).toHaveTextContent("reasoning_effort");
+});
+
+it("takes hidden models and order from the service catalog rather than browser-local preferences", async () => {
+  const served: EngineModels = {
+    ...catalog,
+    models: [
+      { id: "middle", label: "Middle model", description: null, is_default: false, custom: false, options: [] },
+      { id: "small", label: "Small model", description: null, is_default: true, custom: false, options: [] },
+      { id: "big", label: "Big model", description: null, is_default: false, custom: false, options: [] },
+    ],
+  };
+  mock.setEngineModels("codex", served);
+  mock.handle("PUT", "/api/preferences", { values: { hidden_models: ["codex:big"], model_order: ["codex:small"] } });
+  await useModelStore.getState().reload("codex");
+  const user = userEvent.setup();
+  render(<ModelPickerTrigger engines={engines} selected={{ engine: "codex", model: "small" }} onPick={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: "Small model" }));
+  const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+  expect(within(picker).getAllByRole("option").map((option) => option.querySelector("b")?.textContent)).toEqual(["Small model", "Middle model"]);
+  expect(within(picker).queryByRole("option", { name: /Big model/ })).toBeNull();
 });
 
 it("puts the model first on a narrow toolbar without changing its provider-qualified identifier", () => {

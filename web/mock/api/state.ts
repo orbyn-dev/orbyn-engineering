@@ -21,6 +21,7 @@ import type { InstallOutcome } from "../../src/generated/InstallOutcome.ts";
 import type { ProviderEntry } from "../../src/generated/ProviderEntry.ts";
 import type { RecentRequests } from "../../src/generated/RecentRequests.ts";
 import type { AntigravityStatus } from "../../src/features/settings/providers/antigravity/antigravityApi.ts";
+import type { OrgBillingConnection } from "../../src/generated/OrgBillingConnection.ts";
 import { createAccountMock } from "../account.ts";
 import { createBackgroundMock } from "../background.ts";
 import { createBacktestMock } from "../backtest.ts";
@@ -28,7 +29,7 @@ import { boardCardState } from "../board.ts";
 import { createCapacityMock } from "../capacity.ts";
 import { createCodeModeMock } from "../codemode.ts";
 import { createCrewMock } from "../crew.ts";
-import { createCrewBriefMock } from "../crewBrief.ts";
+import { createCrewBriefMock, createCrewNextgenMock } from "../crewBrief.ts";
 import { createCrewChannelMock } from "../crewChannel.ts";
 import { createDeviceToolsMock } from "../deviceTools.ts";
 import { createEscapesMock } from "../escapes.ts";
@@ -101,6 +102,7 @@ export function createMockContext(options: MockOptions = {}) {
     idCounter: 0,
     preferenceValues: {} as Record<string, JsonValue>,
     preferenceOverrides: {} as Record<string, Record<string, JsonValue>>,
+    orgBillingConnections: [] as OrgBillingConnection[],
     preferenceDefaults: {
       ...preferenceCatalog,
       default_thread_env_mode: "local",
@@ -161,6 +163,7 @@ export function createMockContext(options: MockOptions = {}) {
     // Wired below after `ctx` exists so closures see live `ctx.projects` / `ctx.threads`.
     explorerRoute: null as unknown as ReturnType<typeof createExplorerMock>,
     crewBriefMock: null as unknown as ReturnType<typeof createCrewBriefMock>,
+    crewNextgenMock: createCrewNextgenMock(),
     proposalsMock: null as unknown as ReturnType<typeof createSkillProposalsMock>,
     secretsMock: null as unknown as ReturnType<typeof createSecretsMock>,
 

@@ -25,6 +25,8 @@ pub enum ScenarioError {
     SelectRequired,
     IdentityNeedsTwoSelections,
     CompletionNeedsWait,
+    RuleNeedsSelectionAndWait,
+    RuleFixtureMismatch,
     IdentityNeedsCheck,
     BudgetSchedules(u32),
     BudgetRepeats(u32),
@@ -72,6 +74,18 @@ impl fmt::Display for ScenarioError {
             }
             Self::CompletionNeedsWait => {
                 write!(f, "A completion scenario selects an item and waits for it.")
+            }
+            Self::RuleNeedsSelectionAndWait => {
+                write!(
+                    f,
+                    "A preservation or inheritance scenario selects one item and waits for it."
+                )
+            }
+            Self::RuleFixtureMismatch => {
+                write!(
+                    f,
+                    "That rule belongs to its own code-owned fixture; use preservation with the Inbox draft fixture and inheritance with the Chief selection fixture."
+                )
             }
             Self::IdentityNeedsCheck => {
                 write!(

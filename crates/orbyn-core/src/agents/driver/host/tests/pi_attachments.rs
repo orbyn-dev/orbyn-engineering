@@ -7,7 +7,7 @@ use std::sync::Arc;
 use orbyn_contracts::{CustomEngine, EngineTier};
 use serde_json::{Value, json};
 
-use super::{driver_on_node, fast, node, standin_family, start};
+use super::{fast, node, standin_family, start};
 #[cfg(unix)]
 use crate::agents::driver::EngineDriver;
 use crate::agents::driver::acp::AcpDriver;
@@ -89,13 +89,13 @@ async fn pi_send_without_attachments_keeps_plain_string_message() {
 
 #[tokio::test]
 async fn non_pi_family_with_attachments_keeps_plain_string_user_prompt() {
-    let Some(node_bin) = node() else {
+    let Some(_node_bin) = node() else {
         return;
     };
-    let Some(rig) = standin_family("claude", &[], fast()) else {
+    let Some(rig) = standin_family("opencode", &[], fast()) else {
         return;
     };
-    let driver = driver_on_node(&rig.pool, &node_bin);
+    let driver = super::driver(&rig.pool);
     let mut run = super::spec("hello");
     run.attachments = vec![PathBuf::from("/tmp/shot.png")];
     let (_, outcome) = start(&driver, run).await.unwrap().outcome().await;
@@ -104,7 +104,7 @@ async fn non_pi_family_with_attachments_keeps_plain_string_user_prompt() {
         .into_iter()
         .find(|r| r["type"] == "send")
         .expect("a send frame");
-    assert_eq!(send["message"], json!("hello"));
+    assert_eq!(send["message"], json!("context\n\nhello"));
     rig.pool.shutdown().await;
 }
 

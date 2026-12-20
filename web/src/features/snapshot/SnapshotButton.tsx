@@ -13,14 +13,33 @@ export function SnapshotButton({
   platform,
   shortcut,
   threadId,
+  menu = false,
 }: {
   onClick(): void;
   capturing: boolean;
   platform: "macos" | "windows";
   shortcut: SnapShotShortcut;
   threadId: string | null;
+  /** Draws as a composer + menu row instead of a bar icon button. */
+  menu?: boolean;
 }) {
   const hint = shortcutHint(shortcut, platform);
+  if (menu) {
+    return (
+      <button
+        type="button"
+        role="menuitem"
+        className={capturing ? "composer-plus-item on" : "composer-plus-item"}
+        aria-label="Snap Shot"
+        title={`Snap Shot · ${hint}`}
+        data-thread={threadId ?? "new"}
+        onClick={onClick}
+      >
+        <Scan size={17} aria-hidden />
+        <span className="composer-plus-label">Snap Shot</span>
+      </button>
+    );
+  }
   return (
     <NativeButton
       variant="ghost"

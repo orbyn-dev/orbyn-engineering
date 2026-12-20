@@ -5,6 +5,7 @@ import { escapeReportOf } from "../../../../../mock/escapeReport";
 import type { EscapeReport } from "../../../../generated/EscapeReport";
 import type { EscapeReportRow } from "../../../../generated/EscapeReportRow";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { LiveEscapes } from "./LiveEscapes";
 import { project } from "./support";
 
@@ -18,6 +19,7 @@ const answer = (r: Reply): Promise<Response> => (r === "never" ? new Promise<Res
 beforeEach(() => {
   reports = [];
   storedWindow = 60;
+  useConnection.setState({ crewPreview: true });
   reply = (days) => ({ status: 200, body: escapeReportOf("figures", days, AS_OF) });
   useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
   vi.stubGlobal(
@@ -309,14 +311,7 @@ describe("the escape Dashboard on the report", () => {
   });
 
   it("escape-dashboard: draws nothing and reads no report while Crew Preview is off", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string) => {
-        const url = String(input);
-        if (url.includes("/api/crew/escapes/report")) reports.push(url);
-        return url.includes("/api/crew/preview") ? answer({ status: 200, body: { enabled: false } }) : answer({ status: 200, body: [project] });
-      }),
-    );
+    useConnection.setState({ crewPreview: false });
     const { container } = render(<LiveEscapes view="dashboard" />);
     await waitFor(() => expect(container.textContent).toBe(""));
     expect(reports).toHaveLength(0);

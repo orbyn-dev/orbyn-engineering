@@ -4,10 +4,9 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import type { EngineStatus } from "../../../../api/types";
 import { useCommand } from "../../../../product/shell/shortcuts";
-import { useUi } from "../../../../product/state/ui";
 import { isOllamaProxyModel, isPreviewProvider, ProviderLogo, resolveProviderBrand } from "../../../../product/ui/ProviderLogo";
 import {
-  ClaudeHostActions, claudeHostDown, claudeHostSentence, claudeHostWaiting, engineGap, pickerGap, PickerGapRow, useEngineHosts,
+  engineGap, pickerGap, PickerGapRow, useEngineHosts,
   type Gap, type HostRow,
 } from "../../../enginehost";
 import { NotVerifiedLabel, notVerifiedId, useNotVerified } from "../../../../product/engines/notVerified";
@@ -15,11 +14,10 @@ import { acpStartGap, engineSignedOut } from "./acpPickerStates";
 import { ModelReadiness } from "./ModelReadiness";
 import { UnmanagedLabel } from "../../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../../product/engines/unmanaged";
-import { useClaudeEnginePath, type ClaudeEnginePath } from "../../../../product/engines/claudePath";
 import { closingProps, Presence } from "../../../../ui/Presence";
+import { tabbables } from "../../../../ui/focusReturn";
 import { usePopover } from "../../../../ui/usePopover";
 import {
-  arrangeModels,
   modelKey,
   resolveModel,
   shortModelName,
@@ -85,17 +83,20 @@ export function FloatingPicker({
     const viewport = { width: window.innerWidth, height: window.innerHeight };
     // Chosen once, for the tallest it can get, so switching tabs cannot move it.
     const tallest = Math.max(element.offsetHeight, Number.parseFloat(getComputedStyle(element).maxHeight) || 0);
-    side.current ??= chooseSide(anchor, tallest, viewport);
-    const place = placeFloating(
-      anchor,
-      { width: element.offsetWidth, height: element.offsetHeight },
-      viewport,
-      side.current,
-    );
-    element.style.left = `${place.left}px`;
-    element.style.top = `${place.top}px`;
-    element.style.transformOrigin = place.origin;
-  });
+    const placement = side.current ??= chooseSide(anchor, tallest, viewport);
+    // Readiness rows can arrive without a parent render. Keep the same side and clamp again.
+    const position = () => {
+      const place = placeFloating(anchor, { width: element.offsetWidth, height: element.offsetHeight }, viewport, placement);
+      element.style.left = `${place.left}px`;
+      element.style.top = `${place.top}px`;
+      element.style.transformOrigin = place.origin;
+    };
+    position();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(position);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [anchor, ref]);
   return createPortal(
     <div ref={ref} className={className} role="dialog" aria-label={label} onKeyDown={onKeyDown} {...closingProps(closing)}>
       {children}
@@ -115,7 +116,6 @@ interface PickerSection {
   key: string;
   engine: EngineStatus;
   name: string;
-  path: ClaudeEnginePath | null;
   host: HostRow | null;
 }
 
@@ -124,9 +124,7 @@ interface SectionRow {
   section: PickerSection;
 }
 
-type SectionState =
-  | { kind: "gap"; gap: Gap; host: HostRow | null }
-  | { kind: "host"; host: HostRow; title: string; sentence: string; waiting: boolean };
+type SectionState = { kind: "gap"; gap: Gap; host: HostRow | null };
 
 const signedOut = engineSignedOut;
 
@@ -145,41 +143,27 @@ function engineState(engine: EngineStatus, host: HostRow | null): Gap | null {
   return null;
 }
 
-/** One consolidated Claude section on the active path, or one section for every other engine. */
-function sectionsOf(engines: readonly EngineStatus[], hosts: HostRow[] | null, claudePath: ClaudeEnginePath): PickerSection[] {
+/** One consolidated Claude section, or one section for every other engine. */
+function sectionsOf(engines: readonly EngineStatus[], hosts: HostRow[] | null): PickerSection[] {
   return engines.map((engine): PickerSection => {
     const host = hosts?.find((row) => row.id === engine.id) ?? null;
     if (engine.id === "claude" && !engine.instance_of) {
-      return { key: engine.id, engine, name: "Claude", path: claudePath, host: claudePath === "sdk" ? host : null };
+      return { key: engine.id, engine, name: "Claude", host };
     }
-    return { key: engine.id, engine, name: engine.name, path: null, host };
+    return { key: engine.id, engine, name: engine.name, host };
   });
 }
 
-const hostTitle = (host: HostRow): string =>
-  claudeHostWaiting(host) ? "Restarting the engine host" : host.state === "version_mismatch" ? "Version mismatch" : "Can’t start";
-
 function sectionState(section: PickerSection): SectionState | null {
-  if (!section.path) {
-    // Not installed and the host's own states first, then an ACP engine's signed out or failed start.
-    const gap = pickerGap(section.engine, section.host) ?? acpStartGap(section.engine);
-    return gap ? { kind: "gap", gap, host: section.host } : null;
+  if (section.engine.id === "claude" || section.engine.instance_of === "claude") {
+    const own = engineState(section.engine, section.host);
+    if (own) return { kind: "gap", gap: own, host: section.host };
   }
-  const own = engineState(section.engine, section.host);
-  if (own) return { kind: "gap", gap: own, host: section.host };
-  // The SDK alone uses the host: the CLI path stays pickable while it is down.
-  if (section.path === "sdk" && section.host) {
-    const gap = engineGap(section.engine, section.host);
-    if (gap) return { kind: "gap", gap, host: section.host };
-    if (claudeHostDown(section.host)) {
-      const sentence = claudeHostSentence(section.host);
-      if (sentence) return { kind: "host", host: section.host, title: hostTitle(section.host), sentence, waiting: claudeHostWaiting(section.host) };
-    }
-  }
-  return null;
+  const gap = pickerGap(section.engine, section.host) ?? acpStartGap(section.engine);
+  return gap ? { kind: "gap", gap, host: section.host } : null;
 }
 
-function ModelPopover({
+export function ModelPopover({
   engines,
   selected,
   anchor,
@@ -199,11 +183,8 @@ function ModelPopover({
   onPick(selection: Selection): void;
   onClose(): void;
 }) {
-  const hidden = useUi((state) => state.modelHidden);
-  const order = useUi((state) => state.modelOrder);
   const byEngine = useModelStore((state) => state.byEngine);
   const load = useModelStore((state) => state.load);
-  const { path } = useClaudeEnginePath();
   const { hosts } = useEngineHosts();
   const notVerified = useNotVerified(engines);
   // The word waits for the service's list and belongs to ACP engines only; the group is described by it, so a screen reader hears it too.
@@ -213,18 +194,20 @@ function ModelPopover({
   const [active, setActive] = useState(-1);
   const [more, setMore] = useState({ above: false, below: false });
   const [chipsMore, setChipsMore] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
   const chips = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  // Two stops in visual order, search then the provider chips: Tab goes search -> chips and closes after
-  // them; Shift+Tab the reverse.
-  const stops = [
+  const readiness = useRef<HTMLElement>(null);
+  // Checks arrive independently. Include only the enabled actions present when Tab is pressed.
+  const stops = () => [
     { root: search, focus: () => input.current?.focus() },
     { root: chips, focus: () => chips.current?.querySelector<HTMLElement>('button[tabindex="0"]')?.focus() },
+    ...(readiness.current ? tabbables(readiness.current) : []).map((button) => ({
+      root: { current: button }, focus: () => button.focus(),
+    })),
   ];
   const popover = usePopover({
     kind: "menu",
@@ -240,19 +223,19 @@ function ModelPopover({
     for (const engine of engines) void load(engine.id);
   }, [engines, load]);
 
-  const sections = useMemo(() => sectionsOf(engines, hosts, path), [engines, hosts, path]);
+  const sections = useMemo(() => sectionsOf(engines, hosts), [engines, hosts]);
   const searching = query.trim() !== "";
   // Typing searches every provider, so All is the chip that shows as chosen then.
   const shownChip = searching ? ALL : chip;
   const allRows = useMemo<SectionRow[]>(
     () =>
       sections.flatMap((section) =>
-        arrangeModels(section.engine.id, byEngine[section.engine.id]?.models ?? [], hidden, order).map((model) => ({
+        (byEngine[section.engine.id]?.models ?? []).map((model) => ({
           row: { engine: section.engine.id, model },
           section,
         })),
       ),
-    [sections, byEngine, hidden, order],
+    [sections, byEngine],
   );
   const rows = useMemo<SectionRow[]>(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -420,11 +403,10 @@ function ModelPopover({
           })}
         </div>
       </div>
-      {actionError ? <p className="field-error model-path-error" role="alert">{actionError}</p> : null}
       {visible.some(({ state }) => state == null) ? (
-        <section className="model-readiness-list" aria-label="Provider readiness">
+        <section ref={readiness} className="model-readiness-list" aria-label="Provider readiness">
           {visible.filter(({ state }) => state == null).map(({ section }) => (
-            <ModelReadiness key={section.key} engine={section.engine.id} />
+            <ModelReadiness key={section.key} engine={section.engine.id} name={section.name} beforeRecheck={() => input.current?.focus({ preventScroll: true })} />
           ))}
         </section>
       ) : null}
@@ -442,19 +424,7 @@ function ModelPopover({
                 <NotVerifiedLabel show={showNotVerified(section)} id={notVerifiedId(section.engine.id)} />
               </div>
               {state ? (
-                state.kind === "gap" ? (
-                  <PickerGapRow gap={state.gap} host={state.host} showChip />
-                ) : (
-                  <div className="model-state-row" data-state={state.waiting ? "waiting" : "failed"}>
-                    <span className="model-row-text">
-                      <b>{state.title}</b>
-                      <small>{state.sentence}</small>
-                    </span>
-                    <span className="model-state-actions">
-                      <ClaudeHostActions host={state.host} onError={setActionError} />
-                    </span>
-                  </div>
-                )
+                <PickerGapRow gap={state.gap} host={state.host} showChip={state.gap.title !== state.gap.chip.label} />
               ) : groupRows.map((entry) => {
                 const at = indexOf.get(entry) ?? -1;
                 const on = isSelected(entry);

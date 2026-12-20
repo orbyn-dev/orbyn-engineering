@@ -190,7 +190,7 @@ impl InstanceSecrets {
     ) -> Result<InstanceSecretStatus, InstanceSecretError> {
         check_instance_id(instance_id)?;
         check_env_key(key)?;
-        if value.is_empty() || value.len() > MAX_VALUE_BYTES || value.contains('\0') {
+        if value.trim().is_empty() || value.len() > MAX_VALUE_BYTES || value.contains('\0') {
             return Err(InstanceSecretError::InvalidValue);
         }
         let mut keys = self.read_index(instance_id).map_err(map_failure)?;
@@ -381,6 +381,10 @@ mod tests {
         }
         assert_eq!(
             secrets.save("work", "OPENAI_API_KEY", ""),
+            Err(InstanceSecretError::InvalidValue)
+        );
+        assert_eq!(
+            secrets.save("work", "OPENAI_API_KEY", "   \t\n  "),
             Err(InstanceSecretError::InvalidValue)
         );
         assert_eq!(

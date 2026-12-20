@@ -126,6 +126,10 @@ export function ChatSection() {
             ]}
           />
         ) : null}
+        <PreferenceGroups groups={[{ title: "", rows: [
+          { key: "warm_next_turn", title: settingsLabel("chat-warm-next-turn"),
+            description: "Start the next Claude process early after a turn finishes. A process you never use still runs Claude’s launch hooks and MCP servers." },
+        ] }]} />
       </AdvancedGroup>
       <p className="set-grp">Idle threads and limits</p>
       <PreferenceGroups
@@ -133,7 +137,6 @@ export function ChatSection() {
           {
             title: "",
             rows: [
-              { key: "compact_idle_threads", title: settingsLabel("chat-compact-idle-threads") },
               { key: "snooze_limited_threads", title: settingsLabel("chat-snooze-until-limits-reset") },
               { key: "auto_resume_limited_threads", title: settingsLabel("chat-resume-after-usage-limits") },
             ],

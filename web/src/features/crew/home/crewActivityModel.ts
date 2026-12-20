@@ -169,6 +169,13 @@ export function buildActivityItems(
   const byTask = new Map<string, ActivityBot[]>();
   const byThread = new Map<string, ActivityBot[]>();
   const seenTaskIds = new Set<string>();
+  // Flow owns the live task state. Keep the background crew's title when merging the same run.
+  const backgroundRuns = new Map<string, { taskId: string; name: string }>();
+  for (const crew of bgRead?.crews ?? []) {
+    for (const run of bgRead?.runs[crew.id] ?? []) {
+      if (run.task_id && run.crew_id === crew.id) backgroundRuns.set(run.id, { taskId: run.task_id, name: crew.name });
+    }
+  }
   const taskCrews = new Map<string, string | undefined>();
   for (const crew of flowCrews ?? []) {
     for (const task of opts?.flowTasksByCrew?.[crew.id] ?? []) {
@@ -191,6 +198,7 @@ export function buildActivityItems(
   for (const crew of flowCrews ?? []) {
     const crewTasks = opts?.flowTasksByCrew?.[crew.id];
     if (crewTasks && crewTasks.length > 0) {
+      const background = backgroundRuns.get(crew.id);
       for (const task of crewTasks) {
         if (seenTaskIds.has(task.id)) continue;
         seenTaskIds.add(task.id);
@@ -219,7 +227,7 @@ export function buildActivityItems(
           faceStyle: owner?.faceStyle,
           roleLabel: botName,
           botName,
-          title: friendlyTaskTitle(task.name, "Team task"),
+          title: friendlyTaskTitle(background?.taskId === task.id ? background.name : task.name, "Team task"),
           meta: [bots.length ? opts?.projectName : "Workspace", checkLabel, task.engine, task.round > 1 ? `Round ${task.round}` : null, when(task.updated_at)].filter(Boolean).join(" · "),
           plainStatus,
           statusLabel: task.state === "cancelled" ? "Cancelled" : task.state === "stopped" ? "Stopped" : PLAIN_STATUS[plainStatus].label,

@@ -2,12 +2,11 @@
 // its record, why it moved, the way back, and a person's override. Every figure comes from the areas read; the thresholds are shown as Proposed.
 import { Info, Folder } from "lucide-react";
 import { useEffect, useState } from "react";
-import { ApiFailure } from "../../../../api/client";
 import { useAsync } from "../../../../lib/useAsync";
 import { navigate, useRoute } from "../../../../product/state/route";
 import { useUi } from "../../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
-import { ErrorState, Loading } from "../../../../product/ui/states";
+import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import type { AutopilotAreaEvent } from "../../../../generated/AutopilotAreaEvent";
 import type { AutopilotAreaRow } from "../../../../generated/AutopilotAreaRow";
 import type { AutopilotAreas } from "../../../../generated/AutopilotAreas";
@@ -236,11 +235,21 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
 /** Settings › Crew › Autopilot by area. */
 export function AutonomyAreas() {
   const repo = useRepo();
-  const project = repo === "loading" || repo === null ? null : repo;
-  const areas = useAsync(`crew-areas:${project?.id ?? ""}`, (signal) => (project ? crewApi.areas(project.id, signal) : Promise.reject(new ApiFailure("not_found", "No repository", 404))));
+  const route = useRoute();
+  if (repo === "loading") return <Loading label="Reading Autopilot by area" rows={4} />;
+  if (!repo) return (
+    <Empty title="Autopilot by area needs a Git repository">
+      <p>Choose a Git project in Crew settings, or add one to your workspace.</p>
+      <Button small onClick={() => navigate({ name: "settings", section: "crew", repo: route.name === "settings" ? route.repo : undefined })}>Back to Crew settings</Button>
+    </Empty>
+  );
+  return <RepositoryAreas project={repo} />;
+}
+
+function RepositoryAreas({ project }: { project: { id: string; name: string; several: boolean } }) {
+  const areas = useAsync(`crew-areas:${project.id}`, (signal) => crewApi.areas(project.id, signal));
   const limits = useAsync("crew-thresholds", (signal) => crewApi.thresholds(signal), { keep: true });
-  if (repo === "loading" || areas.status === "loading" || limits.status === "loading") return <Loading label="Reading Autopilot by area" rows={4} />;
-  if (!project) return null;
+  if (areas.status === "loading" || limits.status === "loading") return <Loading label="Reading Autopilot by area" rows={4} />;
   if (areas.status === "error") return <ErrorState title="Can't read Autopilot by area" failure={areas.error} onRetry={areas.reload} />;
   if (limits.status === "error") return <ErrorState title="Can't read Autopilot by area" failure={limits.error} onRetry={limits.reload} />;
   return <AreasView project={project} areas={areas.data} t={limits.data} reload={areas.reloadNow} />;

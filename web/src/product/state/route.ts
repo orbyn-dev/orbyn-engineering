@@ -54,6 +54,9 @@ export type CrewReviewView = (typeof CREW_REVIEW_VIEWS)[number];
 export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-dashboard", "escape-settings", "escape", "oracle", "oracle-report", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
 export type CrewSettingsPage = (typeof CREW_SETTINGS_PAGES)[number];
 
+/** Dead Crew Settings pages retired under #3801: their old addresses land on Settings › Crew with the unavailable note. */
+export const RETIRED_CREW_SETTINGS_PAGES: readonly CrewSettingsPage[] = ["oracle", "oracle-report", "backtest", "estimate", "report"];
+
 /** Where the coverage map was opened from. It comes from the address the link carried, never from history: no origin, no way back drawn. */
 export const CREW_ORIGINS = ["capacity", "escapes"] as const;
 export type CrewOrigin = (typeof CREW_ORIGINS)[number];
@@ -164,6 +167,7 @@ export function canonicalCrewRoute(
         name: "crew",
         tab: "activity",
         filter: "reviewer",
+        ...(route.view ? { view: route.view } : {}),
         ...(route.repo ? { repo: route.repo } : {}),
       };
     case "flow":
@@ -181,6 +185,7 @@ export function canonicalCrewRoute(
         name: "crew",
         tab: "activity",
         ...(route.filter === "reviewer" ? { filter: "reviewer" } : {}),
+        ...(route.view ? { view: route.view } : {}),
         ...(route.goal ? { goal: route.goal } : {}),
         ...(validTask !== undefined ? { task: validTask } : {}),
         ...(route.repo ? { repo: route.repo } : {}),
@@ -248,6 +253,7 @@ export function routeHref(route: Route): string {
         case "activity": {
           const params = new URLSearchParams();
           if (canonical.filter === "reviewer") params.set("filter", "reviewer");
+          if (canonical.view !== undefined) params.set("view", canonical.view);
           if (canonical.task !== undefined) params.set("task", canonical.task);
           if (canonical.repo) params.set("project", canonical.repo);
           if (canonical.goal) params.set("goal", canonical.goal);
@@ -280,7 +286,7 @@ export function routeHref(route: Route): string {
       if (route.machine !== undefined) params.set("machine", route.machine);
       if (route.selection?.kind === "project_group" || route.selection?.kind === "checkout") params.set("project", route.selection.group_key);
       if (route.selection?.kind === "checkout") params.set("checkout", route.selection.project_id);
-      if (route.repo !== undefined && route.crewPage && CREW_PAGES_WITH_REPO.includes(route.crewPage)) params.set("repo", route.repo);
+      if (route.repo !== undefined && route.section === "crew" && (!route.crewPage || CREW_PAGES_WITH_REPO.includes(route.crewPage))) params.set("repo", route.repo);
       if (route.from !== undefined && route.crewPage && CREW_PAGES_WITH_ORIGIN.includes(route.crewPage)) params.set("from", route.from);
       if (route.area !== undefined && route.area !== "" && route.crewPage && CREW_PAGES_WITH_AREA.includes(route.crewPage)) params.set("area", route.area);
       if (route.id !== undefined && route.crewPage && CREW_PAGES_WITH_ID.includes(route.crewPage)) params.set("id", route.id);
@@ -296,7 +302,9 @@ function crewPageOf(second: string | undefined, third: string | undefined, param
   const both = [second, third].filter(Boolean).join("/");
   // A longer address wins; an unknown sub-page is its parent (`areas/xyz` is Autopilot by area).
   const page = CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === both) ?? CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === second);
+  if (!both && params.has("repo")) return { repo: params.get("repo") ?? "" };
   if (!page) return both ? { unknownCrewPage: true } : {};
+  if (RETIRED_CREW_SETTINGS_PAGES.includes(page)) return { unknownCrewPage: true };
   const origin = CREW_ORIGINS.find((entry) => entry === params.get("from"));
   const rawArea = params.get("area");
   const area = rawArea !== null && rawArea !== "" ? rawArea : undefined;
@@ -396,6 +404,8 @@ export function parseRoute(hash: string): Route {
       }
       if (tab === "activity") {
         const filterParam = params.get("filter") ?? params.get("role");
+        const viewParam = params.get("view");
+        const view = CREW_REVIEW_VIEWS.find((entry) => entry === viewParam);
         const goal = params.get("goal")?.trim();
         const rawTask = params.get("task");
         const task = rawTask !== null && isCrewTaskId(rawTask) ? rawTask : undefined;
@@ -404,15 +414,18 @@ export function parseRoute(hash: string): Route {
           name: "crew",
           tab: "activity",
           ...(filterParam === "reviewer" ? { filter: "reviewer" } : {}),
+          ...(view ? { view } : {}),
           ...(goal ? { goal } : {}),
           ...(task !== undefined ? { task } : {}),
           ...(repo ? { repo } : {}),
         };
       }
       const repo = params.get("project")?.trim() || params.get("repo")?.trim() || "";
+      const view = tab === "review" ? CREW_REVIEW_VIEWS.find((entry) => entry === second) : undefined;
       return canonicalCrewRoute({
         name: "crew",
         tab,
+        ...(view ? { view } : {}),
         ...((tab === "review" || tab === "team" || tab === "inbox") && repo ? { repo } : {}),
       });
     }
@@ -465,14 +478,28 @@ export function navigate(route: Route): void {
 }
 
 /**
- * Settings covers the page under it rather than standing beside it, so it keeps exactly one history entry,
- * marked here: opening it pushes that entry, a move inside Settings replaces it, and closing it goes back.
- * Back therefore never walks back into Settings, and closing adds no entry to walk back out of.
+ * Settings normally holds one entry. A Crew detail keeps one extra return step so Back restores
+ * the actual picker scope, which can be All projects even when the detail shows one repository.
  */
 const SETTINGS_ENTRY = "orbynSettings";
+const CREW_PARENT = "orbynCrewParent";
+const CREW_ENTRY = "orbynCrewEntry";
 
 const holdsSettingsEntry = (state: unknown): boolean =>
   typeof state === "object" && state !== null && (state as Record<string, unknown>)[SETTINGS_ENTRY] === true;
+
+// The parent address may have changed between Back and Forward. Match the history
+// entry itself before replacing it with the requested Settings section or workspace.
+function leaveCrewDetail(parent: string, destination: string): void {
+  const restore = () => {
+    const state = window.history.state;
+    if (state?.[CREW_PARENT] === parent) return;
+    window.removeEventListener("popstate", restore);
+    if (state?.[CREW_ENTRY] === parent) window.history.replaceState(state, "", destination);
+  };
+  window.addEventListener("popstate", restore);
+  window.history.back();
+}
 
 /**
  * Moves to a hash route. While a modal sheet holds its history entry (`history.state.sheet`), the
@@ -483,14 +510,26 @@ export function goToHash(hash: string): void {
   if (deferNavigation(() => goToHash(hash))) return;
   const state = window.history.state as Record<string, unknown> | null;
   const sheet = state?.sheet === true;
-  if (parseRoute(`#${hash}`).name === "settings") {
+  const next = parseRoute(`#${hash}`);
+  if (next.name === "settings") {
     const held = holdsSettingsEntry(state);
-    if (held) {
-      // A move inside Settings keeps the entry the page underneath will find again.
-      window.history.replaceState({ ...(state ?? {}), [SETTINGS_ENTRY]: true }, "", `#${hash}`);
+    const current = parseRoute(window.location.hash);
+    const crewRoot = current.name === "settings" && current.section === "crew" && !current.crewPage;
+    const crewDetail = next.section === "crew" && next.crewPage;
+    const parent = state?.[CREW_PARENT];
+    if (typeof parent === "string" && !crewDetail) {
+      leaveCrewDetail(parent, `#${hash}`);
+      return;
+    }
+    if (!sheet && crewRoot && crewDetail) {
+      const entry = crypto.randomUUID();
+      window.history.replaceState({ ...state, [CREW_ENTRY]: entry }, "");
+      window.history.pushState({ [SETTINGS_ENTRY]: held, [CREW_PARENT]: entry }, "", `#${hash}`);
+    } else if (current.name === "settings" && !sheet) {
+      // A direct visit has no workspace entry underneath it, even after changing sections.
+      window.history.replaceState(state, "", `#${hash}`);
     } else {
-      // One fresh entry either way: a page under Settings is replaced, and Settings itself arrives with
-      // no trail of the page's own, so the navigation reads as a new place rather than a Back step.
+      // Opening Settings consumes an active sheet's entry, or pushes its own.
       if (sheet) window.history.replaceState({ [SETTINGS_ENTRY]: true }, "", `#${hash}`);
       else window.history.pushState({ [SETTINGS_ENTRY]: true }, "", `#${hash}`);
     }
@@ -506,20 +545,21 @@ export function goToHash(hash: string): void {
   window.location.hash = hash;
 }
 
-/**
- * Closes Settings without adding a history entry. When Settings holds the entry it pushed, Back is the way
- * out and the page underneath is already there. An address that arrived on its own (typed, or reloaded with
- * nothing under it) swaps the entry for the page instead, so closing never leaves an entry to back out of.
- */
+/** Skip the whole Settings visit, or replace a directly opened visit with the workspace. */
 export function closeSettings(underneath: Route): void {
   if (deferNavigation(() => closeSettings(underneath))) return;
-  if (holdsSettingsEntry(window.history.state)) window.history.back();
+  const state = window.history.state;
+  const parent = state?.[CREW_PARENT];
+  if (holdsSettingsEntry(state)) window.history.go(parent ? -2 : -1);
+  else if (typeof parent === "string") leaveCrewDetail(parent, routeHref(underneath));
   else redirect(underneath);
 }
 
 /** Swaps the current history entry for a route, so Back skips the screen that only passed the person on. */
 export function redirect(route: Route): void {
-  window.history.replaceState(null, "", routeHref(route));
+  // Forward can still reopen a Crew detail whose parent is this same entry.
+  const entry = window.history.state?.[CREW_ENTRY];
+  window.history.replaceState(typeof entry === "string" ? { [CREW_ENTRY]: entry } : null, "", routeHref(route));
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 

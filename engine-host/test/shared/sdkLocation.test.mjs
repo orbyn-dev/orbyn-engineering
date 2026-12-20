@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { findSdkEntry, importSdk, packageEntry, sdkRoots } from "../../src/sdkLocation.mjs";
-import { SDK_PACKAGES, isExcludedPackage, listAllows, resolveKey, sdkPaths, selectPackages, stagingLock, stagingManifest } from "../../scripts/sdk-packages.mjs";
+import { SDK_PACKAGES, listAllows, resolveKey, sdkPaths, selectPackages, stagingLock, stagingManifest } from "../../scripts/sdk-packages.mjs";
 
 const NAME = "@vendor/sdk";
 
@@ -135,17 +135,11 @@ const entry = (extra = {}) => ({ version: "1.0.0", resolved: "https://registry.n
 const lock = {
   packages: {
     "": { name: "host" },
-    "node_modules/@anthropic-ai/claude-agent-sdk": entry({
-      optionalDependencies: { "@anthropic-ai/claude-agent-sdk-darwin-arm64": "1.0.0", "@anthropic-ai/claude-agent-sdk-linux-x64": "1.0.0" },
-      peerDependencies: { zod: "^4", "@anthropic-ai/sdk": "*" },
-      peerDependenciesMeta: { zod: { optional: true } },
-    }),
-    "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64": entry({ optional: true, os: ["darwin"], cpu: ["arm64"] }),
-    "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64": entry({ optional: true, os: ["linux"], cpu: ["x64"] }),
-    "node_modules/@anthropic-ai/sdk": entry({ dependencies: { json: "^1" } }),
     "node_modules/@cursor/sdk": entry({
       dependencies: { dep: "^1" },
       optionalDependencies: { "@cursor/sdk-darwin-arm64": "1.0.0", "@cursor/sdk-linux-x64": "1.0.0", "@cursor/sdk-win32-x64": "1.0.0" },
+      peerDependencies: { zod: "^4" },
+      peerDependenciesMeta: { zod: { optional: true } },
     }),
     "node_modules/@cursor/sdk-darwin-arm64": entry({ optional: true, os: ["darwin"], cpu: ["arm64"] }),
     "node_modules/@cursor/sdk-linux-x64": entry({ optional: true, os: ["linux"], cpu: ["x64"] }),
@@ -158,26 +152,23 @@ const lock = {
   },
 };
 
-test("selection keeps the two SDKs and what they need, and the build platform's Cursor package", () => {
+test("selection keeps the SDK and what it needs, and the build platform's Cursor package", () => {
   const keys = selectPackages(lock, SDK_PACKAGES, { platform: "darwin", arch: "arm64" });
   assert.deepEqual(keys, [
-    "node_modules/@anthropic-ai/claude-agent-sdk",
-    "node_modules/@anthropic-ai/sdk",
     "node_modules/@cursor/sdk",
     "node_modules/@cursor/sdk-darwin-arm64",
     "node_modules/dep",
     "node_modules/dep/node_modules/json",
-    "node_modules/json",
   ]);
 });
 
-test("selection never includes Anthropic's platform packages, whatever the platform", () => {
-  for (const [platform, arch] of [["darwin", "arm64"], ["linux", "x64"], ["win32", "x64"]]) {
-    const keys = selectPackages(lock, SDK_PACKAGES, { platform, arch });
-    assert.equal(keys.some((key) => isExcludedPackage(key.replace("node_modules/", ""))), false, `${platform}-${arch}`);
-  }
-  assert.ok(selectPackages(lock, SDK_PACKAGES, { platform: "linux", arch: "x64" }).includes("node_modules/@cursor/sdk-linux-x64"));
-  assert.equal(selectPackages(lock, SDK_PACKAGES, { platform: "linux", arch: "x64" }).includes("node_modules/@cursor/sdk-darwin-arm64"), false);
+test("selection skips optional packages for other platforms", () => {
+  const linux = selectPackages(lock, SDK_PACKAGES, { platform: "linux", arch: "x64" });
+  assert.equal(linux.includes("node_modules/@cursor/sdk-linux-x64"), true);
+  assert.equal(linux.includes("node_modules/@cursor/sdk-darwin-arm64"), false);
+  const win = selectPackages(lock, SDK_PACKAGES, { platform: "win32", arch: "x64" });
+  assert.equal(win.includes("node_modules/@cursor/sdk-win32-x64"), true);
+  assert.equal(win.includes("node_modules/@cursor/sdk-darwin-arm64"), false);
 });
 
 test("selection leaves out the host's other dependencies and dev tools", () => {
@@ -206,19 +197,18 @@ test("os and cpu lists follow npm's rule, including negation", () => {
   assert.equal(listAllows(["!win32"], "linux"), true);
 });
 
-test("the staging manifest takes the exact pins and refuses a range", () => {
-  const host = { dependencies: { "@anthropic-ai/claude-agent-sdk": "0.3.321", "@cursor/sdk": "1.4.2", other: "^1.0.0" } };
-  assert.deepEqual(stagingManifest(host).dependencies, { "@anthropic-ai/claude-agent-sdk": "0.3.321", "@cursor/sdk": "1.4.2" });
-  assert.throws(() => stagingManifest({ dependencies: { ...host.dependencies, "@cursor/sdk": "^1.4.2" } }), /exact version/);
+test("the staging manifest takes the exact pin and refuses a range", () => {
+  const host = { dependencies: { "@cursor/sdk": "1.5.5", other: "^1.0.0" } };
+  assert.deepEqual(stagingManifest(host).dependencies, { "@cursor/sdk": "1.5.5" });
+  assert.throws(() => stagingManifest({ dependencies: { "@cursor/sdk": "^1.5.5" } }), /exact version/);
 });
 
 test("the staging lock keeps entries unchanged but drops links to packages left out", () => {
   const keys = selectPackages(lock, SDK_PACKAGES, { platform: "darwin", arch: "arm64" });
-  const manifest = stagingManifest({ dependencies: { "@anthropic-ai/claude-agent-sdk": "1.0.0", "@cursor/sdk": "1.0.0" } });
+  const manifest = stagingManifest({ dependencies: { "@cursor/sdk": "1.0.0" } });
   const staged = stagingLock(lock, keys, manifest);
   assert.equal(staged.lockfileVersion, 3);
   assert.deepEqual(Object.keys(staged.packages), ["", ...keys]);
-  assert.equal(staged.packages["node_modules/@anthropic-ai/claude-agent-sdk"].optionalDependencies, undefined);
   assert.deepEqual(Object.keys(staged.packages["node_modules/@cursor/sdk"].optionalDependencies), ["@cursor/sdk-darwin-arm64"]);
   assert.equal(staged.packages["node_modules/dep"].integrity, "sha512-x");
   assert.equal(lock.packages["node_modules/@cursor/sdk"].optionalDependencies["@cursor/sdk-win32-x64"], "1.0.0", "the source lock is not changed");

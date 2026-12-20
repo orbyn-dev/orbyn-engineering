@@ -5,12 +5,14 @@
 
 mod comparison;
 mod finding;
+mod retention;
 mod run;
 mod runner;
 mod scenario;
 
 pub use comparison::*;
 pub use finding::*;
+pub use retention::*;
 pub use run::*;
 pub use runner::*;
 pub use scenario::*;

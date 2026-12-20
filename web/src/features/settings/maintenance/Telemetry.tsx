@@ -36,7 +36,7 @@ function TelemetryEnvironmentNotice() {
 
 export function TelemetryGroup() {
   const scope = useSettingsScope();
-  return <SettingGroup title="OpenTelemetry export">
+  return <SettingGroup>
     {scope?.error ? <ErrorState title="Couldn't load settings" failure={scope.error} onRetry={scope.reload} compact /> :
       !scope?.catalog && scope?.loading ? <Loading label="Loading settings" rows={3} /> :
       scope?.catalog?.selection.kind === "all_projects" ?
@@ -122,7 +122,7 @@ function TelemetryForm({ query, disabled }: { query: ProjectScopesQuery; disable
     );
   };
   return <form aria-label="OpenTelemetry export" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-    <div className="setting-row"><p className="setting-line-desc">Send traces, metrics, and logs to an OTLP HTTP receiver. Restart to apply; env vars override.</p></div>
+    <div className="setting-row"><p className="setting-line-desc">OTLP endpoints affect all projects in this environment. Restart the server to apply changes. Environment variables take precedence.</p></div>
     {SIGNALS.map((signal) => {
       const url = value(signal.key);
       const check = checks[signal.key]?.url === url.trim() ? checks[signal.key] : undefined;

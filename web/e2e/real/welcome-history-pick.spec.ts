@@ -158,8 +158,8 @@ test("Welcome history picker lists 4 sessions newest-first, defaults to 3, and i
   await expect(page.getByRole("heading", { name: "Open a project" })).toBeVisible({ timeout: 30_000 });
   await page.evaluate(() => (location.hash = "#/welcome"));
   await page.getByRole("button", { name: "Guided setup" }).click();
-  await expect(page.getByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeVisible();
-  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("heading", { name: "Chief of Staff" })).toBeVisible();
+  await page.getByRole("button", { name: "Create my own" }).click();
 
   // Step 1: Connect an agent -> Continue.
   await expect(page.getByRole("heading", { name: "Connect an agent" })).toBeVisible();
@@ -230,7 +230,7 @@ test("Welcome history picker lists 4 sessions newest-first, defaults to 3, and i
 
   await importButton.click();
 
-  await expect(page.getByRole("heading", { name: "Bringing in your agent history" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Agent history" })).toBeVisible();
   await expect(page.getByRole("progressbar", { name: "Import progress" })).toHaveAttribute("aria-valuenow", "100", { timeout: 30_000 });
   await expect(page.getByText("2 of 2")).toBeVisible();
   await expect(page.getByRole("button", { name: "Finish" })).toBeEnabled();

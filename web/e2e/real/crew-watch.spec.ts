@@ -17,8 +17,8 @@ import { startProject, type Service } from "./service";
  *
  * What this cannot reach, and why (the parity row says so): a result change row (pass->fail) needs a turn between two
  * `every_hours` windows, where the second window is the next epoch-hour boundary (up to an hour away), and with it the
- * refusals and the template start; a template start on this Linux box would also be refused by the host confinement
- * (Crew workers are macOS-only in the beta) before any model.
+ * refusals and the template start; a template start needs a confined worker (macOS sandbox-exec or Linux
+ * Landlock/bwrap) before any model.
  */
 
 const WINDOW = { width: 1280, height: 792 };
@@ -90,7 +90,7 @@ test("a watch's failing baseline runs its fixed command with no model call, and 
   await expect(page.getByRole("tabpanel", { name: "Activity" })).toBeVisible();
   await expect(page.getByText("No delegated runs yet")).toBeVisible({ timeout: PAGE_READY });
   await page.goto(`${service.page}#/crew/inbox`);
-  await expect(page.getByText("Nothing needs you")).toBeVisible({ timeout: PAGE_READY });
+  await expect(page.getByText("No pending requests", { exact: true })).toBeVisible({ timeout: PAGE_READY });
 
   // The person turns the watch off through the real route: one `turned_off` change row (action none) is written in
   // the same switch, and the watch's own history serves it.

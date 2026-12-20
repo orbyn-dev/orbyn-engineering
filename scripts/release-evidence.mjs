@@ -1,7 +1,6 @@
 // Writes what a release must carry beside its files: a SHA-256 for each asset and a
-// CycloneDX inventory from the lockfiles and, when the package carries one, the
-// bundled DeepSeek runtime's installed package list. A release with nothing to list
-// fails: an empty scan is an incomplete one, never a clean one.
+// CycloneDX inventory from the lockfiles. A release with nothing to list fails: an
+// empty scan is an incomplete one, never a clean one.
 //
 // Lockfiles carry no license metadata, so the inventory enriches what it can from
 // local, authoritative files: the npm lockfile's own license fields, installed
@@ -12,16 +11,14 @@
 // and components are sorted with a deterministic source label per license.
 // Usage: node scripts/release-evidence.mjs <out-dir> <asset>...
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { installedLicense, licenseOf } from "./deepseek/sbom.mjs";
+import { installedLicense, licenseOf } from "./release/sbom.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const RUNTIME_PACKAGES = join("build", "deepseek", "runtime-packages.json");
-const RUNTIME_MANIFEST = join("build", "deepseek", "SOURCE_MANIFEST.json");
 const NPM_SCOPE = "@";
 
 function npmPurl(name, version) {
@@ -236,41 +233,6 @@ export function licenseEntries(license) {
   return [{ license: { name: text } }];
 }
 
-/** The components of a staged runtime's runtime-packages.json (written by scripts/deepseek/build-runtime.mjs): every installed package plus the bundled Node. */
-export function runtimePackages(text) {
-  const doc = JSON.parse(text);
-  if (!doc || doc.schemaVersion !== 1 || doc.product !== "deepseek-harness" || !Array.isArray(doc.packages)) {
-    throw new Error("Incomplete: the DeepSeek runtime package list is not a schema 1 inventory.");
-  }
-  if (doc.packages.length === 0 || doc.packages.length !== doc.count) {
-    throw new Error("Incomplete: the DeepSeek runtime package list has " + doc.packages.length + " entries but says " + doc.count + ".");
-  }
-  if (typeof doc.node?.version !== "string" || doc.node.version.trim() === "") {
-    throw new Error("Incomplete: the DeepSeek runtime package list names no Node version.");
-  }
-  const seen = new Set();
-  const packages = doc.packages.map((pkg) => {
-    if (typeof pkg?.name !== "string" || !pkg.name || typeof pkg?.version !== "string" || !pkg.version) {
-      throw new Error("Incomplete: a DeepSeek runtime package entry has no name or version.");
-    }
-    const purl = npmPurl(pkg.name, pkg.version);
-    if (seen.has(purl)) throw new Error("Incomplete: the DeepSeek runtime package list repeats " + purl + ".");
-    seen.add(purl);
-    const license = typeof pkg.license === "string" && pkg.license.trim() !== "" ? pkg.license.trim() : null;
-    return { name: pkg.name, version: pkg.version, purl, license, licenseSource: license ? `runtime-packages.json#${pkg.name}@${pkg.version}` : null, type: "library" };
-  });
-  const nodeLicense = typeof doc.node.license === "string" && doc.node.license.trim() !== "" ? doc.node.license.trim() : "MIT";
-  const node = {
-    name: "node",
-    version: doc.node.version,
-    purl: "pkg:generic/node@" + doc.node.version,
-    license: nodeLicense,
-    licenseSource: "runtime-packages.json#node",
-    type: "application",
-  };
-  return { packages, node, count: packages.length, localCount: doc.localCount, upstream: doc.upstream ?? null };
-}
-
 export function inventory(sources) {
   const seen = new Map();
   for (const source of sources) {
@@ -319,28 +281,14 @@ function main() {
       }),
     },
   ];
-  const required = process.env.ORBYN_REQUIRE_DEEPSEEK === "1";
-  const runtimeText = existsSync(join(root, RUNTIME_PACKAGES)) ? read(RUNTIME_PACKAGES) : null;
-  if (required && !runtimeText) {
-    throw new Error("Incomplete: no bundled DeepSeek runtime package list at " + RUNTIME_PACKAGES + "; build and stage the runtime before writing release evidence.");
-  }
-  const runtime = runtimeText ? runtimePackages(runtimeText) : null;
-  if (runtime) sources.push({ file: RUNTIME_PACKAGES, packages: [...runtime.packages, runtime.node] });
   mkdirSync(out, { recursive: true });
   const bom = inventory(sources);
   const unlicensed = bom.components.filter((component) => !component.licenses || component.licenses.length === 0).length;
   writeFileSync(join(out, "SHA256SUMS"), checksums(assets));
   writeFileSync(join(out, "sbom.cdx.json"), `${JSON.stringify(bom, null, 2)}\n`);
-  const runtimeInventory = runtime ? inventory([{ file: RUNTIME_PACKAGES, packages: [...runtime.packages, runtime.node] }]) : null;
-  if (runtimeInventory) {
-    writeFileSync(join(out, "deepseek-runtime.cdx.json"), `${JSON.stringify(runtimeInventory, null, 2)}\n`);
-    copyFileSync(join(root, RUNTIME_PACKAGES), join(out, "deepseek-runtime-packages.json"));
-    if (existsSync(join(root, RUNTIME_MANIFEST))) copyFileSync(join(root, RUNTIME_MANIFEST), join(out, "deepseek-runtime-SOURCE_MANIFEST.json"));
-  }
   console.log(
     `Summed ${assets.length} assets and listed ${sources.map((source) => `${source.packages.length} from ${source.file}`).join(", ")}.` +
-      ` CycloneDX: ${bom.components.length} components, ${bom.components.length - unlicensed} licensed, ${unlicensed} without a license field.` +
-      (runtime ? ` DeepSeek runtime SBOM: ${runtime.count} packages + Node ${runtime.node.version}.` : " No bundled DeepSeek runtime package list was present."),
+      ` CycloneDX: ${bom.components.length} components, ${bom.components.length - unlicensed} licensed, ${unlicensed} without a license field.`,
   );
 }
 

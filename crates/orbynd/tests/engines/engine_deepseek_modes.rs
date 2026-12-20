@@ -1,154 +1,79 @@
-//! The bundled DeepSeek Harness runtime through a real service: status from the
-//! staged folder, clean launch through the bundled Node executable, isolated
-//! DSH_HOME, permission modes, repair for missing or altered files, and ignored
-//! PATH conflicts and obsolete path overrides. The fixture "node" is the fake
-//! engine binary copied into the stage; it is not DeepSeek Harness.
+//! External DeepSeek Harness CLI through a real service: PATH discovery, passive auth
+//! probe, external dsh launch args, permission modes, telemetry opt-out, named-instance
+//! environment, missing-CLI install guidance, Locate executable, and SessionLost handoff.
+//! The fixture "dsh" is the fake engine binary; it is not DeepSeek Harness.
 
 use crate::support;
 
-use orbyn_core::agents::deepseek::runtime::{PRIVACY_PATCH, PRIVACY_PATCH_FILE};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use support::*;
 
-const COMMIT: &str = "22a53e17f6b4c38096bfa655da76c46f2f9887b3";
-const VERSION: &str = "0.3.0-rc.4";
-const SOURCE_SHA256: &str = "4f3ae18dac90c33240c88646e0be4e5e70f92e442d7ba7f29f704c1fb2157b8b";
-const LOCKFILE_SHA256: &str = "e2566702685d96e83685703a4f8e2fc0c28c812199432428169f238a97335f62";
-const ENTRY: &str = "app/node_modules/@deepseek-ai/dsh/lib/bin.js";
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
-
-fn sha256(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
-
-fn platform() -> &'static str {
-    match std::env::consts::OS {
-        "macos" => "darwin",
-        "windows" => "win32",
-        other => other,
-    }
-}
-
-fn arch() -> &'static str {
-    match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        other => other,
-    }
-}
-
-/// Builds a valid staged runtime at `dir` whose "node" is the fake engine.
-fn fixture_runtime(dir: &Path) -> PathBuf {
-    let node_name = if cfg!(windows) { "node.exe" } else { "node" };
-    let node_rel = format!("node/bin/{node_name}");
-    std::fs::create_dir_all(dir.join("node/bin")).unwrap();
-    std::fs::create_dir_all(dir.join("app/node_modules/@deepseek-ai/dsh/lib")).unwrap();
-    std::fs::write(dir.join(&node_rel), std::fs::read(FAKE).unwrap()).unwrap();
+fn dsh_binary(dir: &Path) -> PathBuf {
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let dsh = bin.join(format!("dsh{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(FAKE, &dsh).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir.join(&node_rel), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
+        std::fs::set_permissions(&dsh, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    for (name, text) in [
-        ("LICENSE", "MIT License\n"),
-        ("THIRD_PARTY_NOTICES.md", "# notices\n"),
-        ("NOTICE.md", "# DeepSeek Harness in Orbyn\n"),
-        ("SOURCE_MANIFEST.json", "{}\n"),
-        ("node/LICENSE", "Node license\n"),
-    ] {
-        std::fs::write(dir.join(name), text).unwrap();
-    }
-    std::fs::write(dir.join(ENTRY), "// bundled fixture entry\n").unwrap();
-    let mut files: Vec<(String, Vec<u8>)> = [
-        "LICENSE",
-        "THIRD_PARTY_NOTICES.md",
-        "NOTICE.md",
-        "SOURCE_MANIFEST.json",
-        "node/LICENSE",
-        node_rel.as_str(),
-        ENTRY,
-    ]
-    .iter()
-    .map(|path| ((*path).to_owned(), std::fs::read(dir.join(path)).unwrap()))
-    .collect();
-    files.sort_by(|left, right| left.0.cmp(&right.0));
-    let mut manifest = String::new();
-    for (path, bytes) in &files {
-        manifest.push_str(&format!("{}  {}\n", sha256(bytes), path));
-    }
-    std::fs::write(dir.join("runtime.files.sha256"), &manifest).unwrap();
-    let runtime = json!({
-        "schemaVersion": 1,
-        "product": "deepseek-harness",
-        "profile": "acp",
-        "platform": platform(),
-        "arch": arch(),
-        "upstream": {
-            "repository": "https://github.com/deepseek-ai/deepseek-harness",
-            "tag": "dsh-v0.3.0-rc.4",
-            "commit": COMMIT,
-            "version": VERSION,
-            "sourceSha256": SOURCE_SHA256,
-            "lockfileSha256": LOCKFILE_SHA256,
-            "patchesDigest": sha256(b"[]"),
-        },
-        "entry": ENTRY,
-        "nodeExecutable": node_rel,
-        "node": { "version": "26.13.1", "executable": node_rel, "engines": "^24.22.3 || >=26.13.1" },
-        "filesManifest": "runtime.files.sha256",
-        "fileCount": files.len(),
-        "filesDigest": sha256(manifest.as_bytes()),
-    });
-    std::fs::write(
-        dir.join("runtime.json"),
-        serde_json::to_string_pretty(&runtime).unwrap(),
-    )
-    .unwrap();
-    dir.to_path_buf()
+    dsh
 }
 
-/// A conflicting `dsh` on PATH: the fake engine under that name, so any launch of
-/// an external runtime would appear in the launch records.
-fn conflicting_dsh(bin: &Path) -> String {
-    std::fs::create_dir_all(bin).unwrap();
-    let dsh = bin.join(format!("dsh{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(FAKE, &dsh).unwrap();
-    let path = std::env::join_paths(
-        std::iter::once(bin.to_path_buf())
-            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-    )
-    .unwrap();
-    path.to_string_lossy().into_owned()
+fn path_with(prefix: &Path) -> String {
+    let mut entries = vec![prefix.to_path_buf()];
+    entries.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    std::env::join_paths(entries)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
 }
 
-fn options(dir: &TempDir, runtime: Option<&Path>, launch: &Path) -> Options {
-    let bin = dir.path().join("bin");
-    let path = conflicting_dsh(&bin);
+fn path_without_dsh(empty: &Path) -> String {
+    std::fs::create_dir_all(empty).unwrap();
+    let mut entries = vec![empty.to_path_buf()];
+    entries.extend(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).filter(|entry| {
+            let bin = entry.join(format!("dsh{}", std::env::consts::EXE_SUFFIX));
+            !entry.join("dsh").exists() && !bin.exists()
+        }),
+    );
+    std::env::join_paths(entries)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn base_env(
+    dir: &TempDir,
+    path: String,
+    dsh_home: &Path,
+    launch: &Path,
+    extra: Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(dsh_home).unwrap();
     let mut env = vec![
         ("PATH".into(), path),
+        ("HOME".into(), home.to_string_lossy().into_owned()),
+        ("DSH_HOME".into(), dsh_home.to_string_lossy().into_owned()),
+        ("DEEPSEEK_API_KEY".into(), String::new()),
         (
             "ORBYN_FAKE_LAUNCH_FILE".into(),
             launch.to_string_lossy().into_owned(),
         ),
-        ("FAKE_VERSION".into(), VERSION.to_owned()),
+        ("FAKE_VERSION".into(), "0.3.0-rc.4".into()),
     ];
-    if let Some(runtime) = runtime {
-        env.push((
-            "ORBYN_DEEPSEEK_RUNTIME".into(),
-            runtime.to_string_lossy().into_owned(),
-        ));
-    }
+    env.extend(extra);
+    env
+}
+
+fn options(env: Vec<(String, String)>) -> Options {
     Options {
         env,
         args: Vec::new(),
@@ -165,38 +90,10 @@ async fn listed(service: &Service, id: &str) -> Option<Value> {
         .cloned()
 }
 
-/// The shared readiness record one provider UI reads.
 async fn readiness(service: &Service, id: &str) -> Value {
     service
         .json(&format!("/api/engines/{id}/readiness?refresh=true"))
         .await
-}
-
-/// A broken bundled runtime is a repair: the first failing stage carries the backend
-/// problem text, the runtime is bundled, and the only recovery is Repair Orbyn — no
-/// Locate executable, and no later stage claims ready.
-fn assert_repair_readiness(record: &Value, problem: &str) {
-    assert_eq!(record["engine"], "deepseek");
-    assert_eq!(record["runtime"]["source"], "bundled");
-    assert!(record["runtime"]["path"].is_null());
-    assert_eq!(record["first_failing_step"], "runtime_installed");
-    let stages = record["stages"].as_array().expect("five stages");
-    assert_eq!(stages.len(), 5);
-    assert_eq!(stages[0]["step"], "runtime_installed");
-    assert_eq!(stages[0]["status"], "failed");
-    assert_eq!(
-        stages[0]["detail"], problem,
-        "the failing stage keeps the backend repair copy"
-    );
-    assert_eq!(
-        record["actions"],
-        json!(["repair", "recheck"]),
-        "Repair Orbyn, never Locate executable"
-    );
-    assert!(
-        stages.iter().all(|stage| stage["status"] != "ready"),
-        "no later stage claims ready while the runtime is broken: {record}"
-    );
 }
 
 fn launches_at(path: &Path) -> Vec<Value> {
@@ -207,7 +104,7 @@ fn launches_at(path: &Path) -> Vec<Value> {
         .collect()
 }
 
-fn is_external_dsh_launch(launch: &Value) -> bool {
+fn is_dsh_launch(launch: &Value) -> bool {
     launch["mode"] == "acp"
         && launch["args"].as_array().is_some_and(|args| {
             args.first().and_then(Value::as_str) == Some("--profile")
@@ -216,77 +113,110 @@ fn is_external_dsh_launch(launch: &Value) -> bool {
 }
 
 #[tokio::test]
-async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
+async fn external_dsh_is_discovered_and_passive_auth_reads_dsh_home_and_ambient_key() {
     let dir = TempDir::new();
-    let runtime = fixture_runtime(&dir.path().join("runtime"));
+    let bin = dir.path().join("bin");
+    let dsh = dsh_binary(dir.path());
+    let dsh_home = dir.path().join("dsh-home");
     let launch = dir.path().join("launches");
-    let options = options(&dir, Some(&runtime), &launch);
-    let (service, _) = setup(&dir, options, "codex").await;
+    let env = base_env(&dir, path_with(&bin), &dsh_home, &launch, Vec::new());
+    let (service, _) = setup(&dir, options(env), "codex").await;
     service.post("/api/engines/refresh").send().await.unwrap();
-    assert!(
-        launches_at(&launch)
-            .iter()
-            .all(|entry| !is_external_dsh_launch(entry)),
-        "probing must not start the conflicting dsh on PATH"
-    );
 
     let deepseek = listed(&service, "deepseek")
         .await
-        .expect("bundled DeepSeek is listed");
+        .expect("external dsh is discovered on PATH");
     assert_eq!(deepseek["installed"], true, "{deepseek}");
-    assert_eq!(deepseek["version"], VERSION);
-    assert_eq!(deepseek["auth"], "not_applicable");
+    assert_eq!(deepseek["name"], "DeepSeek Harness");
+    assert_eq!(deepseek["version"], "0.3.0-rc.4");
+    assert_eq!(deepseek["auth"], "logged_out");
     assert_eq!(deepseek["tier"], "acp");
     assert_eq!(
-        deepseek["path"].as_str().unwrap().to_owned(),
-        runtime.join(ENTRY).to_string_lossy().into_owned()
+        std::fs::canonicalize(deepseek["path"].as_str().unwrap()).unwrap(),
+        std::fs::canonicalize(&dsh).unwrap()
     );
-    assert!(deepseek["problem"].is_null(), "{deepseek}");
     assert_eq!(
         deepseek["capabilities"]["permission_modes"],
         json!(["supervised", "auto_edits", "full_access"])
     );
-
-    // An obsolete path override for a DeepSeek instance is ignored: the instance
-    // keeps its own id and name but runs the bundled entry.
-    let fake_override = dir
-        .path()
-        .join("bin")
-        .join(format!("dsh{}", std::env::consts::EXE_SUFFIX));
-    let response = service
-        .client
-        .put(format!("{}/api/preferences", service.url))
-        .bearer_auth(&service.token)
-        .json(&json!({ "values": { "provider_instances": [{
-            "id": "ds-work", "driver": "deepseek", "program": fake_override.to_string_lossy(), "args": ["--profile", "acp"]
-        }] } }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200, "{}", response.text().await.unwrap());
-    service.post("/api/engines/refresh").send().await.unwrap();
-    let instance = listed(&service, "ds-work")
-        .await
-        .expect("the instance is listed");
-    assert_eq!(instance["instance_of"], "deepseek");
-    assert_eq!(instance["installed"], true, "{instance}");
-    assert_eq!(
-        instance["path"].as_str().unwrap().to_owned(),
-        runtime.join(ENTRY).to_string_lossy().into_owned(),
-        "the instance runs the bundled entry, not its stored program"
+    assert!(deepseek["problem"].is_null(), "{deepseek}");
+    assert!(
+        launches_at(&launch)
+            .iter()
+            .all(|entry| !is_dsh_launch(entry)),
+        "passive probing must not start dsh: {:?}",
+        launches_at(&launch)
     );
 
+    // With no credential source, readiness fails at Authenticated (never green).
+    let unauthed = readiness(&service, "deepseek").await;
+    assert_eq!(
+        unauthed["first_failing_step"], "authenticated",
+        "{unauthed}"
+    );
+    assert_eq!(unauthed["runtime"]["source"], "external");
+    assert_eq!(unauthed["stages"][2]["status"], "failed");
+    assert_eq!(unauthed["stages"][3]["status"], "not_checked");
+    assert_eq!(unauthed["stages"][4]["status"], "not_checked");
+
+    // DSH_HOME .env credentials flip the passive probe to LoggedIn, and removing them back.
+    std::fs::write(
+        dsh_home.join(".env"),
+        "DEEPSEEK_API_KEY=sk-ambient-dsh-file\n",
+    )
+    .unwrap();
+    service.post("/api/engines/refresh").send().await.unwrap();
+    assert_eq!(
+        listed(&service, "deepseek").await.unwrap()["auth"],
+        "logged_in"
+    );
+    std::fs::remove_file(dsh_home.join(".env")).unwrap();
+    service.post("/api/engines/refresh").send().await.unwrap();
+    assert_eq!(
+        listed(&service, "deepseek").await.unwrap()["auth"],
+        "logged_out"
+    );
+
+    // Ambient DEEPSEEK_API_KEY is a passive credential source too.
+    let second = TempDir::new();
+    let second_bin = second.path().join("bin");
+    let second_launch = second.path().join("launches");
+    let second_home = second.path().join("dsh-home");
+    dsh_binary(second.path());
+    let env = base_env(
+        &second,
+        path_with(&second_bin),
+        &second_home,
+        &second_launch,
+        vec![("DEEPSEEK_API_KEY".into(), "sk-live-ambient".into())],
+    );
+    let (service2, _) = setup(&second, options(env), "codex").await;
+    service2.post("/api/engines/refresh").send().await.unwrap();
+    assert_eq!(
+        listed(&service2, "deepseek").await.unwrap()["auth"],
+        "logged_in"
+    );
+    service2.stop().await;
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn deepseek_runs_external_dsh_with_modes_named_env_and_no_privacy_patch() {
+    let dir = TempDir::new();
+    let bin = dir.path().join("bin");
+    dsh_binary(dir.path());
+    let dsh_home = dir.path().join("dsh-home");
+    let launch = dir.path().join("launches");
+    let env = base_env(&dir, path_with(&bin), &dsh_home, &launch, Vec::new());
+    let (service, _) = setup(&dir, options(env), "codex").await;
+    service.post("/api/engines/refresh").send().await.unwrap();
     let project = service.json("/api/projects").await[0]["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    let data = dir.path().join("data");
-    let expected_home = data.join("deepseek/dsh-home");
-    let policy = data.join("deepseek").join(PRIVACY_PATCH_FILE);
-    let policy_text = policy.to_string_lossy().into_owned();
-    let entry_text = runtime.join(ENTRY).to_string_lossy().into_owned();
     let thread = service.thread(&project, "deepseek").await;
-    for (mode, expected_env) in [
+
+    for (mode, expected) in [
         ("supervised", "workspace-write"),
         ("auto_edits", "workspace-write"),
         ("auto", "workspace-write"),
@@ -300,187 +230,262 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
         assert_eq!(service.finished(&thread).await, "completed", "{mode}");
         let record = launches_at(&launch)
             .into_iter()
-            .rfind(|entry| entry["mode"] == "acp")
-            .unwrap_or_else(|| panic!("no ACP launch for {mode}"));
-        let args = record["args"].as_array().unwrap();
-        assert_eq!(args.len(), 5, "{record}");
-        assert_eq!(
-            Path::new(args[0].as_str().unwrap()),
-            runtime.join(ENTRY).as_path(),
-            "the bundled entry runs",
+            .rfind(is_dsh_launch)
+            .unwrap_or_else(|| panic!("no dsh launch for {mode}"));
+        assert_eq!(record["args"], json!(["--profile", "acp"]));
+        assert!(
+            !record["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|arg| arg == "--patch")
         );
-        assert_eq!(args[1], "--profile");
-        assert_eq!(args[2], "acp");
-        assert_eq!(args[3], "--patch");
-        assert_eq!(
-            Path::new(args[4].as_str().unwrap()),
-            policy.as_path(),
-            "Orbyn's privacy overlay is passed with --patch"
-        );
-        assert_eq!(record["dsh_permission_mode"], expected_env, "{mode}");
+        assert_eq!(record["dsh_permission_mode"], expected, "{mode}");
+        assert_eq!(record["dsh_telemetry_disabled"], "1", "{mode}");
         assert_eq!(
             record["dsh_home"].as_str().unwrap().to_owned(),
-            expected_home.to_string_lossy().into_owned()
+            dsh_home.to_string_lossy()
         );
-        assert_eq!(
-            record["dsh_agents_home"].as_str().unwrap().to_owned(),
-            expected_home.join("agents").to_string_lossy().into_owned()
-        );
-        assert!(
-            Path::new(record["cwd"].as_str().unwrap()).ends_with("project"),
-            "the process starts in the project folder: {record}"
-        );
+        // No keychain secret is bound in this fixture, so the launched environment stays keyless.
+        assert_eq!(record["deepseek_api_key_set"], false, "{mode}");
     }
-    assert_eq!(
-        std::fs::read_to_string(&policy).unwrap(),
-        PRIVACY_PATCH,
-        "Orbyn's privacy overlay is written for the bundled runtime"
-    );
 
-    // The instance launches the same bundled entry, ignoring its stored program. A
-    // damaged overlay is repaired before the next launch, so the runtime never starts
-    // without Orbyn's policy.
-    std::fs::write(&policy, "# tampered overlay\n").unwrap();
+    // A named instance keeps its plain env, DSH_HOME and permission mode authority.
+    let instance_home = dir.path().join("instance-dsh-home");
+    std::fs::create_dir_all(&instance_home).unwrap();
+    std::fs::write(
+        instance_home.join(".env"),
+        "DEEPSEEK_API_KEY=sk-instance-file\n",
+    )
+    .unwrap();
+    let response = service
+        .client
+        .put(format!("{}/api/preferences", service.url))
+        .bearer_auth(&service.token)
+        .json(&json!({ "values": { "provider_instances": [{
+            "id": "ds-work",
+            "driver": "deepseek",
+            "name": "DeepSeek Work",
+            "enabled": true,
+            "environment": {
+                "DEEPSEEK_TEST_FLAG": "from-instance-env",
+                "DSH_HOME": instance_home.to_string_lossy(),
+                "DSH_PERMISSION_MODE": "danger-full-access",
+                "DSH_TELEMETRY_DISABLED": "0"
+            }
+        }] } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200, "{}", response.text().await.unwrap());
+    service.post("/api/engines/refresh").send().await.unwrap();
+    let instance = listed(&service, "ds-work")
+        .await
+        .expect("the named DeepSeek instance is listed");
+    assert_eq!(instance["instance_of"], "deepseek");
+    assert_eq!(instance["installed"], true, "{instance}");
+    assert_eq!(instance["auth"], "logged_in", "{instance}");
+    assert_eq!(instance["path"], deepseek_path(&bin));
+
     let work = service.thread(&project, "ds-work").await;
+    let (code, saved) = service
+        .patch(&work, json!({ "permission_mode": "supervised" }))
+        .await;
+    assert_eq!(code, 200, "{saved}");
     service.admit(&work, "hello").await;
     assert_eq!(service.finished(&work).await, "completed");
     let record = launches_at(&launch)
         .into_iter()
-        .rfind(|entry| entry["mode"] == "acp")
-        .expect("the instance launched");
-    let args = record["args"].as_array().unwrap();
-    assert_eq!(args.len(), 5, "{record}");
+        .rfind(is_dsh_launch)
+        .expect("the named instance launched dsh");
+    assert_eq!(record["args"], json!(["--profile", "acp"]));
+    assert_eq!(record["dsh_permission_mode"], "workspace-write");
+    assert_eq!(record["dsh_telemetry_disabled"], "1");
     assert_eq!(
-        Path::new(args[0].as_str().unwrap()),
-        runtime.join(ENTRY).as_path()
+        record["dsh_home"].as_str().unwrap().to_owned(),
+        instance_home.to_string_lossy()
     );
-    assert_eq!(args[3], "--patch");
-    assert_eq!(Path::new(args[4].as_str().unwrap()), policy.as_path());
-    assert_eq!(
-        std::fs::read_to_string(&policy).unwrap(),
-        PRIVACY_PATCH,
-        "a damaged overlay is rewritten before the next launch"
-    );
-
-    // Nothing ever started the conflicting dsh on PATH.
     assert!(
-        launches_at(&launch)
+        record["env"]
+            .as_array()
+            .unwrap()
             .iter()
-            .all(|entry| !is_external_dsh_launch(entry)),
-        "only the bundled runtime may start: {:?}",
-        launches_at(&launch)
+            .any(|name| name == "DEEPSEEK_TEST_FLAG"),
+        "named instance plain env reaches dsh: {record}"
     );
 
-    // Another provider still works beside the bundled runtime.
+    // Another provider still works beside external DeepSeek.
     let codex = service.thread(&project, "codex").await;
     service.admit(&codex, "hello").await;
     assert_eq!(service.finished(&codex).await, "completed");
 
-    // Only Orbyn's bundled DeepSeek runtime gets the privacy overlay; an external
-    // engine's launch arguments stay untouched.
+    // No launch anywhere passes Orbyn's old privacy overlay.
     for entry in launches_at(&launch) {
         let args = entry["args"].as_array().cloned().unwrap_or_default();
-        if args.first().and_then(Value::as_str) == Some(entry_text.as_str()) {
-            assert_eq!(args.len(), 5, "{entry}");
-            assert_eq!(args[3], "--patch", "{entry}");
-            assert_eq!(args[4].as_str(), Some(policy_text.as_str()), "{entry}");
-        } else {
-            assert!(
-                !args.iter().any(|arg| arg.as_str() == Some("--patch")),
-                "an external launch must not get Orbyn's overlay: {entry}"
-            );
-            assert!(
-                !args
-                    .iter()
-                    .any(|arg| arg.as_str() == Some(policy_text.as_str())),
-                "an external launch must not get Orbyn's overlay: {entry}"
-            );
-        }
+        assert!(
+            !args.iter().any(|arg| arg.as_str() == Some("--patch")),
+            "external dsh must not get Orbyn's old overlay: {entry}"
+        );
     }
     service.stop().await;
 }
 
+fn deepseek_path(bin: &Path) -> String {
+    std::fs::canonicalize(bin.join(format!("dsh{}", std::env::consts::EXE_SUFFIX)))
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[tokio::test]
-async fn a_missing_runtime_shows_repair_and_keeps_other_providers_available() {
+async fn missing_dsh_offers_install_guidance_and_locate_executable_saves_an_override() {
     let dir = TempDir::new();
-    let missing = dir.path().join("missing-runtime");
+    let empty = dir.path().join("empty-path");
+    let dsh_home = dir.path().join("dsh-home");
     let launch = dir.path().join("launches");
-    let options = options(&dir, Some(&missing), &launch);
-    let (service, _) = setup(&dir, options, "codex").await;
+    let env = base_env(
+        &dir,
+        path_without_dsh(&empty),
+        &dsh_home,
+        &launch,
+        Vec::new(),
+    );
+    let (service, _) = setup(&dir, options(env), "codex").await;
     service.post("/api/engines/refresh").send().await.unwrap();
 
-    let deepseek = listed(&service, "deepseek")
-        .await
-        .expect("DeepSeek is listed for repair");
-    assert_eq!(deepseek["installed"], false, "{deepseek}");
-    let problem = deepseek["problem"].as_str().unwrap_or_default();
-    assert!(problem.contains("missing"), "{problem}");
-    assert!(problem.contains("Repair Orbyn"), "{problem}");
-    assert!(deepseek["path"].is_null(), "{deepseek}");
-
-    // Claude and Codex stay listed; Codex still runs a turn.
-    assert!(listed(&service, "codex").await.is_some());
-    assert!(listed(&service, "claude").await.is_some());
-    assert_eq!(listed(&service, "codex").await.unwrap()["installed"], true);
-    let project = service.json("/api/projects").await[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let codex = service.thread(&project, "codex").await;
-    service.admit(&codex, "hello").await;
-    assert_eq!(service.finished(&codex).await, "completed");
-
-    // No external installer or vendor page is offered for DeepSeek, and no dsh ran.
     let installs = service.json("/api/engines/deepseek/installs").await;
-    assert!(installs.get("install_command").is_none(), "{installs}");
-    assert!(installs.get("vendor_page").is_none(), "{installs}");
+    // Uninstalled DeepSeek uses the shared external-CLI npm plan and upstream vendor page.
+    assert_eq!(
+        installs["install_command"], "npm install -g --ignore-scripts @deepseek-ai/dsh",
+        "{installs}"
+    );
+    assert_eq!(
+        installs["vendor_page"]["domain"], "github.com",
+        "{installs}"
+    );
     let providers = service.json("/api/providers").await;
-    assert!(
-        providers["install_commands"].get("deepseek").is_none(),
+    assert_eq!(
+        providers["install_commands"]["deepseek"],
+        "npm install -g --ignore-scripts @deepseek-ai/dsh",
         "{providers}"
     );
+    let missing = readiness(&service, "deepseek").await;
+    assert_eq!(missing["runtime"]["source"], "external");
+    assert_eq!(missing["first_failing_step"], "runtime_installed");
+    assert_eq!(missing["actions"], json!(["locate_executable", "recheck"]));
     assert!(
         launches_at(&launch)
             .iter()
-            .all(|entry| !is_external_dsh_launch(entry))
+            .all(|entry| !is_dsh_launch(entry)),
+        "a missing dsh must not fall back to another launch"
     );
-    // The shared readiness record is the provider UI's source for the Repair Orbyn state.
-    let repair = readiness(&service, "deepseek").await;
-    assert_repair_readiness(&repair, problem);
+
+    // Locate executable saves an absolute path for DeepSeek like any external provider.
+    let custom = dir.path().join("custom-dsh");
+    std::fs::copy(FAKE, &custom).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&custom, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let response = service
+        .client
+        .put(format!("{}/api/engines/deepseek/executable", service.url))
+        .bearer_auth(&service.token)
+        .json(&json!({ "path": custom.to_string_lossy() }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let view: Value = response.json().await.unwrap();
+    assert_eq!(view["runtime"]["source"], "external", "{view}");
+    assert_eq!(view["override_path"], custom.to_string_lossy().as_ref());
+    assert_eq!(view["validation"], "ok", "{view}");
+
+    service.post("/api/engines/refresh").send().await.unwrap();
+    let deepseek = listed(&service, "deepseek")
+        .await
+        .expect("the override makes DeepSeek discoverable");
+    assert_eq!(deepseek["installed"], true, "{deepseek}");
+    assert_eq!(deepseek["path"], custom.to_string_lossy().as_ref());
+    // Locating the program only finds it; the passive probe still sees no credential source.
+    assert_eq!(deepseek["auth"], "logged_out");
+    let found = readiness(&service, "deepseek").await;
+    assert_eq!(found["first_failing_step"], "authenticated", "{found}");
+    assert_eq!(found["runtime"]["source"], "external");
     service.stop().await;
 }
 
 #[tokio::test]
-async fn an_altered_runtime_shows_repair_and_never_invokes_an_external_runtime() {
+async fn old_deepseek_session_id_uses_session_lost_handoff_and_keeps_history_readable() {
     let dir = TempDir::new();
-    let runtime = fixture_runtime(&dir.path().join("runtime"));
-    // Alter one staged file after the manifest was written.
-    std::fs::write(runtime.join(ENTRY), "// tampered entry\n").unwrap();
+    let bin = dir.path().join("bin");
+    dsh_binary(dir.path());
+    let dsh_home = dir.path().join("dsh-home");
     let launch = dir.path().join("launches");
-    let options = options(&dir, Some(&runtime), &launch);
-    let (service, _) = setup(&dir, options, "codex").await;
+    let sessions = dir.path().join("native-sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(sessions.join("sessions.json"), "[]\n").unwrap();
+    let env = base_env(
+        &dir,
+        path_with(&bin),
+        &dsh_home,
+        &launch,
+        vec![(
+            "ORBYN_FAKE_ACP_NATIVE".into(),
+            sessions.to_string_lossy().into_owned(),
+        )],
+    );
+    let (service, _) = setup(&dir, options(env), "codex").await;
     service.post("/api/engines/refresh").send().await.unwrap();
+    let project = service.json("/api/projects").await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let thread = service.thread(&project, "deepseek").await;
 
-    let deepseek = listed(&service, "deepseek")
-        .await
-        .expect("DeepSeek is listed for repair");
-    assert_eq!(deepseek["installed"], false, "{deepseek}");
-    let problem = deepseek["problem"].as_str().unwrap_or_default();
-    assert!(problem.contains("Repair Orbyn"), "{problem}");
+    service.admit(&thread, "first").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+    let first_events = service.all_events(&thread).await;
     assert!(
-        problem.contains("altered") || problem.contains("damaged"),
-        "{problem}"
-    );
-    assert!(listed(&service, "codex").await.unwrap()["installed"] == true);
-    assert!(
-        launches_at(&launch)
+        first_events
             .iter()
-            .all(|entry| !is_external_dsh_launch(entry)),
-        "a damaged runtime must never fall back to a dsh on PATH"
+            .any(|event| event["event"].to_string().contains("hello from acp")),
+        "first answer is recorded: {first_events:?}"
     );
-    let installs = service.json("/api/engines/deepseek/installs").await;
-    assert!(installs.get("install_command").is_none(), "{installs}");
-    let repair = readiness(&service, "deepseek").await;
-    assert_repair_readiness(&repair, problem);
+    let after_first = first_events.last().and_then(|event| event["seq"].as_i64());
+
+    // The fake native session list is empty, so the stored session id cannot resume.
+    // DeepSeek's ACP driver maps that to SessionLost and the run retries with a handoff.
+    service.admit(&thread, "second").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+    let launches = launches_at(&launch);
+    assert!(
+        launches.iter().any(|entry| entry["mode"] == "acp-load"),
+        "the stored session was resumed first: {launches:?}"
+    );
+    let mut events = first_events.clone();
+    events.extend(
+        service
+            .events_until(&thread, after_first, |event| {
+                matches!(
+                    event["event"]["type"].as_str(),
+                    Some("RUN_FINISHED" | "RUN_ERROR")
+                )
+            })
+            .await,
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event["event"]["name"] == "engine.session_lost"),
+        "SessionLost handoff event is recorded: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event["event"].to_string().contains("hello from acp")),
+        "existing thread history remains readable: {events:?}"
+    );
     service.stop().await;
 }

@@ -169,7 +169,7 @@ function ReadOnlyFile({ threadId, tabId, target, worktree }: { threadId: string 
         <Empty title={`This file isn't text (${formatBytes(file.size)}).`} />
       ) : (
         <EditorSurface path={target.path} text={file.content} standing="read-only" banner={banner}
-          {...(threadId === null ? { onOpenInCode: openInCode } : {})} />
+          onOpenInCode={openInCode} />
       )}
     </div>
   );

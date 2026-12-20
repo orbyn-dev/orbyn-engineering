@@ -211,6 +211,28 @@ pub struct CrewReturnBriefing {
     pub paused_checkpoints: Vec<BriefingItem>,
     pub recommended_next_actions: Vec<String>,
     pub routines: Vec<CrewRoutineChain>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub paused_routine_receipts: Option<Vec<CrewRoutineReceipt>>,
     pub generated_at: String,
+}
+}
+
+wire! {
+/// A person explicitly approves one paused routine receipt for its source revision.
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApproveRoutineRequest {
+    pub source_revision: String,
+}
+}
+
+wire! {
+/// A person links one routine chain step to its next routine, still statically cycle-checked.
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LinkRoutineChainRequest {
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_routine_id: Option<String>,
 }
 }

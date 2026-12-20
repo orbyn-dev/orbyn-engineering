@@ -443,7 +443,7 @@ test("rows close and reopen, one at a time or selected together", async ({ page 
   await page.getByRole("button", { name: "More review options" }).click();
   await page.getByRole("menuitem", { name: "Table view" }).click();
   await page.getByRole("button", { name: "Close #1" }).click();
-  await page.getByRole("dialog", { name: "Close #1?" }).getByRole("button", { name: "Close pull request" }).click();
+  await page.getByRole("dialog", { name: "Close #1 without merging?" }).getByRole("button", { name: "Close pull request" }).click();
   await expect.poll(() => service.ghPull(1).state).toBe("CLOSED");
   await page.getByRole("button", { name: "Closed", exact: true }).click();
   await page.getByRole("button", { name: "Reopen #1" }).click();

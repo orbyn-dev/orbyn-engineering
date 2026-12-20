@@ -1,7 +1,8 @@
 import type { Page, Route } from "@playwright/test";
 import { startProject } from "../../real/service";
-import { installFrameObserver, resetFrameObserver, stopFrameObserver } from "../../real/counterexamples/observer";
+import { attachMutationBoundaries, installFrameObserver, resetFrameObserver, stopFrameObserver } from "../../real/counterexamples/observer";
 import { REVIEWS_CALIBRATION_FIXTURE_DIGEST, REVIEWS_FIXTURE_DIGEST, serveReviewsFixture } from "../../real/counterexamples/fixtures";
+import { runChiefInheritanceSchedule, runInboxDraftSchedule, runIssuesSchedule } from "./runner-surfaces";
 
 export interface RunnerIdentity {
   name: string;
@@ -58,6 +59,7 @@ export interface RunnerTree {
   workspace: string;
   binaryDigest: string;
   uiDigest: string;
+  buildStamp?: { builder: string; treeDigest: string; tree: string; commit: string };
 }
 
 export interface RunnerVariantTarget {
@@ -83,6 +85,7 @@ export interface RunnerSample {
   actions: string[];
   loading: boolean;
   completed: boolean;
+  mutationBoundary?: boolean;
 }
 
 export interface RunnerResponse {
@@ -144,8 +147,12 @@ export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Pr
   // A variant request must name a variant build and a fixture that can be observed per variant.
   // The calibration page is a single static hand-authored page; it can never attest four trees.
   if (payload.request.variant) {
-    if (payload.request.fixture === REVIEWS_CALIBRATION_FIXTURE) {
-      return failure(payload, "This runner cannot observe variants for the calibration fixture.");
+    if (
+      payload.request.fixture === REVIEWS_CALIBRATION_FIXTURE ||
+      payload.request.fixture === "inboxDraftPreservation" ||
+      payload.request.fixture === "chiefModelInheritance"
+    ) {
+      return failure(payload, "This runner cannot observe variants for a static hand-authored fixture.");
     }
     if (!payload.variantTarget) {
       return failure(payload, "The runner was not given a variant build for this observation.");
@@ -157,8 +164,17 @@ export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Pr
   const startedAt = Date.now();
   const { request, runner } = payload;
   const fixtureDigest = fixtureDigestFor(request.fixture);
+  if (request.fixture === "issuesSwitchIdentity") {
+    return runIssuesSchedule(page, payload);
+  }
+  if (request.fixture === "inboxDraftPreservation") {
+    return runInboxDraftSchedule(page, payload);
+  }
+  if (request.fixture === "chiefModelInheritance") {
+    return runChiefInheritanceSchedule(page, payload);
+  }
   if (request.fixture !== REVIEWS_FIXTURE) {
-    return failure(payload, "This runner observes the reviews.switch-identity fixture only.");
+    return failure(payload, "This runner observes only the allowlisted fixtures.");
   }
   if (!fixtureDigest) return failure(payload, "The fixture digest is unknown to this runner.");
   if (request.items.length < 2 || request.items.length > 4) {
@@ -313,7 +329,7 @@ export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Pr
     await idle();
     await page.waitForTimeout(150);
     const observed = await stopFrameObserver(page);
-    const samples = observed.samples as RunnerSample[];
+    const samples = attachMutationBoundaries(observed.samples, observed.meta.mutationBoundaries) as RunnerSample[];
     const completed = samples.some((sample) => sample.completed);
     if (!completed && (arrivals.get(target.key) ?? 0) === 0) {
       return failure(payload, "The requested item's controlled reply never arrived.", Date.now() - startedAt);
@@ -400,7 +416,7 @@ async function runCalibrationSchedule(page: Page, payload: RunnerPayload): Promi
     // Let the 500 ms transient finish and the page settle, so a completed frame is sampled too.
     await page.waitForTimeout(Math.max(0, Math.min(CALIBRATION_SETTLE_MS, deadline - Date.now())));
     const observed = await stopFrameObserver(page);
-    const samples = observed.samples as RunnerSample[];
+    const samples = attachMutationBoundaries(observed.samples, observed.meta.mutationBoundaries) as RunnerSample[];
     return {
       ok: true,
       runner,

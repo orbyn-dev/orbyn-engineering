@@ -46,7 +46,7 @@ describe("Plugin detail availability & boundary", () => {
       vi.spyOn(api, "pluginsOverview").mockResolvedValue(next);
     };
     for (const availability of ["eligible", "ready"] as const) {
-      setLabs({ client_view: "labs.overview", availability });
+      setLabs({ availability });
       const view = render(<PluginsPage plugin="labs" />);
       expect(await screen.findByRole("heading", { name: "Labs" })).toBeVisible();
       expect(norm(view.container.innerHTML)).toBe(baselineHtml);
@@ -54,7 +54,6 @@ describe("Plugin detail availability & boundary", () => {
     }
 
     setLabs({
-      client_view: "labs.overview",
       availability: "unavailable",
       unavailable_reason: "Labs capability disabled by workspace policy.",
     });
@@ -66,24 +65,28 @@ describe("Plugin detail availability & boundary", () => {
     expect(screen.getByRole("switch", { name: "Context window indicator" })).toBeVisible();
   });
 
-  it("PluginPanelBoundary falls back to LEGACY_PANEL_BY_ID on client_view render error and guards missing fallbacks", async () => {
+  it("PluginPanelBoundary renders the unavailable notice on panel render error and guards missing fallbacks", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(panelRegistry, "resolvePluginPanel").mockReturnValue({
       Component: () => {
         throw new Error("boom from view panel");
       },
-      source: "client_view",
+      source: "id",
       availability: "ready",
       unavailableReason: null,
     });
-    const fallbackView = render(<PluginsPage plugin="labs" />);
-    expect(await screen.findByRole("heading", { name: "Labs" })).toBeVisible();
-    fallbackView.unmount();
+    const failingView = render(<PluginsPage plugin="labs" />);
+    expect(await screen.findByText(/Unable to render plugin panel for “labs”/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Back to Plugins" })).toHaveAttribute(
+      "href",
+      "#/plugins",
+    );
+    failingView.unmount();
 
     render(<PluginsPage plugin="unknown_view_plugin" />);
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      /Unable to render plugin panel for “unknown_view_plugin”/,
-    );
+    expect(
+      await screen.findByText(/Unable to render plugin panel for “unknown_view_plugin”/),
+    ).toBeVisible();
     expect(screen.getByRole("link", { name: "Back to Plugins" })).toHaveAttribute(
       "href",
       "#/plugins",

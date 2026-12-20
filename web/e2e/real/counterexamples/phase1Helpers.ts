@@ -120,6 +120,21 @@ export function expectFramesMatch(observed: FrameObserverResult, verdict: Identi
   expect(verdict.violations).toEqual(observed.violations);
 }
 
+/** The identity rule allows blank loading frames. A warm rail should paint the
+ * selected row, heading and body continuously, including while revalidating. */
+export function expectWarmSwitch(observed: FrameObserverResult, start: string, other: string) {
+  expect(observed.meta.truncated).toBe(false);
+  const frames = observed.samples.filter((sample) => !sample.mutationBoundary);
+  const gap = frames.find(({ selected, detail, body }) => !selected || selected !== detail || selected !== body);
+  expect(gap, "warm detail went blank or changed owner during a paint").toBeUndefined();
+  const sequence = frames.map((sample) => sample.selected).filter((id, i, all) => id !== all[i - 1]);
+  expect(sequence).toEqual([start, other, start]);
+}
+
+export function painted(page: Page) {
+  return page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+}
+
 export interface HeldReplies {
   arrivals: string[];
   releases: string[];
@@ -129,10 +144,13 @@ export interface HeldReplies {
 }
 
 /**
- * Holds the browser's detail GETs for the given pull numbers until each is released, then lets
+ * Holds the browser's detail GETs for the given item numbers until each is released, then lets
  * them continue to the real service. This controls reply ordering without inventing any reply.
  */
-export async function holdDetailReplies(page: Page, ids: readonly string[]): Promise<HeldReplies> {
+export async function holdDetailReplies(page: Page, ids: readonly string[], surface: "reviews" | "issues" = "reviews"): Promise<HeldReplies> {
+  const itemId = (url: URL) => surface === "issues"
+    ? (url.pathname === "/api/issues/item" ? url.searchParams.get("key") : null)
+    : url.pathname.match(/\/pulls\/(\d+)$/)?.[1];
   interface Gate {
     wait: Promise<void>;
     release: () => void;
@@ -154,10 +172,9 @@ export async function holdDetailReplies(page: Page, ids: readonly string[]): Pro
     gates.set(id, { wait, release, arrived, markArrived, settled, settle });
   }
   await page.route(
-    (url) => ids.some((id) => url.pathname.endsWith("/pulls/" + id)),
+    (url) => gates.has(itemId(url) ?? ""),
     async (route: Route) => {
-      const path = new URL(route.request().url()).pathname;
-      const id = path.slice(path.lastIndexOf("/") + 1);
+      const id = itemId(new URL(route.request().url())) ?? "";
       const gate = gates.get(id);
       if (!gate) {
         await route.continue();
@@ -171,6 +188,9 @@ export async function holdDetailReplies(page: Page, ids: readonly string[]): Pro
       } catch {
         // The page aborted the stale read when the selection moved on; that is the fence working.
       }
+      // Continuing a request is not evidence the response has reached the page.
+      const response = await route.request().response();
+      if (response) await response.finished();
       gate.settle();
     },
   );

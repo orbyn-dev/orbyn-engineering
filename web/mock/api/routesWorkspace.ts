@@ -8,6 +8,7 @@ import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "../multiR
 import { providerList } from "../providers.ts";
 import { providerMatrix, providerReadiness } from "../providers/providerWorkspace.ts";
 import { noteSetupProbe } from "../providers/workspaceSetup.ts";
+import { handleOrgBillingRoute } from "../orgBilling/handler.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
 import { capabilityMatrix, readinessFor } from "./readiness.ts";
@@ -93,6 +94,8 @@ export function handleWorkspaceRoutes(
   query: URLSearchParams,
   data: Record<string, unknown>,
 ): MockResponse | null {
+  const orgBilling = handleOrgBillingRoute(ctx, key, seg, data);
+  if (orgBilling) return orgBilling;
   switch (key) {
       case "GET /api/fs": {
         const given = ctx.foldersMock.list(query.get("path"));
@@ -450,7 +453,9 @@ export function handleWorkspaceRoutes(
           const missing = ctx.engines.find((e) => e.id === id)?.installed === false;
           const vendorPage = id === "gemini"
             ? { url: "https://geminicli.com/docs/", domain: "geminicli.com" }
-            : { url: `https://${id}.example/install`, domain: `${id}.example` };
+            : id === "deepseek"
+              ? { url: "https://github.com/deepseek-ai/deepseek-harness", domain: "github.com" }
+              : { url: `https://${id}.example/install`, domain: `${id}.example` };
           const plan = INSTALLABLE_PROVIDERS[id];
           return {
             status: 200,
@@ -473,7 +478,20 @@ export function handleWorkspaceRoutes(
           const custom = (Array.isArray(ctx.preferenceValues.custom_models) ? ctx.preferenceValues.custom_models : [])
             .flatMap((entry) => entry && typeof entry === "object" && !Array.isArray(entry) && entry.engine === seg[2] && typeof entry.id === "string"
               ? [{ id: entry.id, label: typeof entry.label === "string" ? entry.label : entry.id, description: null, is_default: false, custom: true, options: [] }] : []);
-          return { status: 200, body: { ...listing, models: [...listed, ...custom], favorites: favoritesFor(ctx, seg[2] ?? "") } };
+          const id = seg[2] ?? "";
+          const includeHidden = query.get("include_hidden") === "true";
+          const hidden = Array.isArray(ctx.preferenceValues.hidden_models) ? ctx.preferenceValues.hidden_models : [];
+          const order = Array.isArray(ctx.preferenceValues.model_order) ? ctx.preferenceValues.model_order : [];
+          const rank = (model: ModelInfo) => {
+            const at = order.indexOf(`${id}:${model.id}`);
+            return at < 0 ? Number.MAX_SAFE_INTEGER : at;
+          };
+          const models = [...listed, ...custom]
+            .filter((model) => includeHidden || !hidden.includes(`${id}:${model.id}`))
+            .map((model, index) => ({ model, index }))
+            .sort((a, b) => rank(a.model) - rank(b.model) || a.index - b.index)
+            .map((entry) => entry.model);
+          return { status: 200, body: { ...listing, models, favorites: favoritesFor(ctx, id) } };
         }
         if (seg[2] === "capabilities" && seg.length === 3) return { status: 200, body: capabilityMatrix(ctx.engines) };
         if (seg[3] === "readiness") {

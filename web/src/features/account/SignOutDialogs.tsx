@@ -8,6 +8,7 @@ import { Failure } from "./Card";
 import { ConfirmItsYou } from "./ConfirmItsYou";
 import { NETWORK_TEXT, problemOf } from "./problem";
 import { useVisibilityPoll } from "./useCountdown";
+import { useShellLive } from "../../lib/dataRefresh";
 
 const changes = (count: number) => `${count} settings ${count === 1 ? "change" : "changes"}`;
 
@@ -94,7 +95,8 @@ export function SignOutDialog({ view, reload, onClose, onDone }: { view: Account
   reloadRef.current = reload;
   const syncing = phase === "syncing";
   const uploaded = syncing && (view.sync.waiting === 0 || (view.sync.last_synced ?? 0) > (startedWith.current ?? 0));
-  useVisibilityPoll(syncing && !uploaded, 1000, () => reloadRef.current());
+  const live = useShellLive();
+  useVisibilityPoll(syncing && !uploaded && !live, 1000, () => reloadRef.current());
 
   // Sync now only wakes the worker. Wait until nothing is waiting, or a newer sync shows, then sign out.
   useEffect(() => {

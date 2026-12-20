@@ -15,6 +15,14 @@ use crate::hub::EventHub;
 use crate::util::now;
 use crate::{Store, crew_escape_retention, migrations, plan_preview_upgrade};
 
+pub(crate) mod integrity;
+pub(crate) mod migration_checksum;
+pub(crate) mod read_pool;
+
+pub use read_pool::ReadGuard;
+
+use read_pool::READ_POOL_SIZE;
+
 /// Events appended in the current transaction, published after commit.
 #[derive(Default)]
 pub(crate) struct Appended(pub(crate) Vec<(String, i64)>);
@@ -23,46 +31,18 @@ impl Store {
     /// Opens the database and applies migrations. `epoch` identifies this
     /// process as the owner of the runs it admits.
     pub fn open(path: &Path, epoch: impl Into<String>) -> Result<Self> {
-        let (write, upgrade) = open_write_db(path)?;
-        // A firing still `starting` belongs to a service that stopped mid-start.
-        write.execute(
-            "UPDATE task_runs SET status = 'interrupted' WHERE status = 'starting'",
-            [],
-        )?;
-        // Synthetic Futures trials own no external processes. Never resume or pass a lost run.
-        write.execute(
-            "UPDATE crew_futures_experiments
-             SET record = json_set(record, '$.status', 'inconclusive', '$.updatedAt', ?1,
-                 '$.report', json_object('outcome','inconclusive','reason','Service restarted during replay.'))
-             WHERE json_extract(record, '$.status') = 'running'",
-            [now()],
-        )?;
-        // Counterexample runs own a browser runner. A lost run is inconclusive, never a pass.
-        write.execute(
-            "UPDATE crew_counterexample_runs
-             SET record = json_set(record, '$.status', 'inconclusive', '$.error',
-                 'Service restarted during the run.', '$.updatedAt', ?1, '$.finishedAt', ?1)
-             WHERE json_extract(record, '$.status') = 'running'",
-            [now()],
-        )?;
-        // A comparison mid-replay has no complete four-version evidence. Never leave it open
-        // or treat lost work as a clean result.
-        write.execute(
-            "UPDATE crew_counterexample_comparisons
-             SET record = json_set(record, '$.state', 'inconclusive', '$.error',
-                 'Service restarted during the comparison.', '$.updatedAt', ?1)
-             WHERE json_extract(record, '$.state') = 'running'",
-            [now()],
-        )?;
+        let (mut write, upgrade, quarantined) = open_write_db(path)?;
+        integrity::recover_after_restart(&mut write)?;
         Ok(Self {
             write: Mutex::new(write),
-            read: Mutex::new(connect(path)?),
+            read: read_pool::ReadPool::open(path, READ_POOL_SIZE)?,
             epoch: epoch.into(),
             hub: EventHub::default(),
             project_changes: tokio::sync::watch::channel(0).0,
             run_changes: tokio::sync::watch::channel(0).0,
             account_changes: tokio::sync::watch::channel(0).0,
             upgrade,
+            quarantined,
             cancels: Mutex::default(),
         })
     }
@@ -70,48 +50,54 @@ impl Store {
     /// Replaces the on-disk SQLite database at `db_path` with a freshly migrated
     /// empty database while keeping this `Store` usable in place.
     pub fn reset_in_place(&self, db_path: &Path) -> Result<()> {
-        // Consistent lock order: write then read.
+        let _snapshots = self.read.pause_snapshots();
+        // Consistent lock order: write, then the read pool's exclusive swap.
         let mut write = self.writer();
-        let mut read = self.reader();
-        // Release all OS file handles to the database, WAL and SHM files before
-        // unlinking (required on Windows as well as clean on Unix).
         *write = Connection::open_in_memory()?;
-        *read = Connection::open_in_memory()?;
-
-        let reopened: Result<(Connection, Connection)> = (|| {
-            for suffix in ["", "-wal", "-shm"] {
-                let mut os = db_path.as_os_str().to_owned();
-                os.push(suffix);
-                let target = std::path::PathBuf::from(os);
-                match std::fs::remove_file(&target) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error.into()),
+        let swapped = self.read.exclusive(|idle| -> Result<()> {
+            let old = std::mem::take(idle);
+            // Release all OS file handles before unlinking (required on Windows).
+            drop(old);
+            let reopened = (|| -> Result<(Connection, Vec<Connection>)> {
+                for suffix in ["", "-wal", "-shm"] {
+                    let mut os = db_path.as_os_str().to_owned();
+                    os.push(suffix);
+                    let target = std::path::PathBuf::from(os);
+                    match std::fs::remove_file(&target) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                let (fresh_write, _, _) = open_write_db(db_path)?;
+                let fresh_reads = read_pool::open_connections(db_path, READ_POOL_SIZE)?;
+                Ok((fresh_write, fresh_reads))
+            })();
+            match reopened {
+                Ok((fresh_write, fresh_reads)) => {
+                    *write = fresh_write;
+                    *idle = fresh_reads;
+                    Ok(())
+                }
+                Err(error) => {
+                    for _ in 0..READ_POOL_SIZE {
+                        idle.push(Connection::open_in_memory()?);
+                    }
+                    Err(error)
                 }
             }
-
-            let (fresh_write, _) = open_write_db(db_path)?;
-            Ok((fresh_write, connect(db_path)?))
-        })();
-
-        match reopened {
-            Ok((fresh_write, fresh_read)) => {
-                *write = fresh_write;
-                *read = fresh_read;
+        });
+        if let Err(error) = swapped {
+            // Best-effort reopen so the live daemon does not stay wedged on unmigrated `:memory:` handles.
+            if db_path.exists()
+                && let Ok(restored_write) = connect(db_path)
+                && let Ok(restored_reads) = read_pool::open_connections(db_path, READ_POOL_SIZE)
+            {
+                *write = restored_write;
+                self.read.exclusive(|idle| *idle = restored_reads);
             }
-            Err(error) => {
-                // Best-effort reopen so the live daemon does not stay wedged on unmigrated `:memory:` handles.
-                if db_path.exists()
-                    && let (Ok(restored_write), Ok(restored_read)) =
-                        (connect(db_path), connect(db_path))
-                {
-                    *write = restored_write;
-                    *read = restored_read;
-                }
-                return Err(error);
-            }
+            return Err(error);
         }
-        drop(read);
         drop(write);
 
         self.cancels
@@ -128,6 +114,11 @@ impl Store {
     /// A new database is created, not upgraded, so it reports nothing.
     pub fn upgrade(&self) -> Option<orbyn_contracts::DatabaseUpgrade> {
         self.upgrade.clone()
+    }
+
+    /// The quarantined file name when this start replaced a corrupt database.
+    pub fn quarantined_database(&self) -> Option<&str> {
+        self.quarantined.as_deref()
     }
 
     /// Wakes on any run starting or ending.
@@ -157,10 +148,8 @@ impl Store {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn reader(&self) -> MutexGuard<'_, Connection> {
-        self.read
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    pub fn reader(&self) -> ReadGuard<'_> {
+        self.read.acquire()
     }
 
     /// Runs `work` in an immediate transaction, then wakes followers for any
@@ -208,16 +197,22 @@ fn configure_wal(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn open_write_db(path: &Path) -> Result<(Connection, Option<orbyn_contracts::DatabaseUpgrade>)> {
+fn open_write_db(
+    path: &Path,
+) -> Result<(
+    Connection,
+    Option<orbyn_contracts::DatabaseUpgrade>,
+    Option<String>,
+)> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let mut write = connect(path)?;
+    let (mut write, quarantined) = integrity::open_healthy(path)?;
     refuse_newer(&write)?;
     check_crew_history(&write)?;
     configure_wal(&write)?;
     let upgrade = migrate(&mut write)?;
-    Ok((write, upgrade))
+    Ok((write, upgrade, quarantined))
 }
 
 fn connect(path: &Path) -> Result<Connection> {
@@ -330,9 +325,13 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
             version INTEGER PRIMARY KEY,
-            applied_at TEXT NOT NULL
+            applied_at TEXT NOT NULL,
+            checksum TEXT
         )",
     )?;
+    if migration_checksum::has_column(conn, "schema_migrations", "checksum")? {
+        migration_checksum::verify_recorded(conn)?;
+    }
     check_crew_history(conn)?;
     let version = |conn: &Connection| -> Result<i64> {
         Ok(conn.query_row(
@@ -370,14 +369,15 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
                 // Migration 139 adds a column with ALTER TABLE, which SQLite cannot reapply over an
                 // existing column. A repair/rewind path can replay it over a table that already has
                 // the snapshot column; keep the column and its data and only record the migration.
-                let already_added =
-                    *version == 139 && has_column(&tx, "crew_direct_messages", "attachments")?;
+                let already_added = *version == 139
+                    && migration_checksum::has_column(&tx, "crew_direct_messages", "attachments")?;
                 if !already_added {
                     tx.execute_batch(sql)?;
                 }
+                migration_checksum::ensure_checksum_column(&tx)?;
                 tx.execute(
-                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
-                    params![version, now()],
+                    "INSERT INTO schema_migrations (version, applied_at, checksum) VALUES (?1, ?2, ?3)",
+                    params![version, now(), migration_checksum::checksum(sql)],
                 )?;
             }
         }
@@ -390,18 +390,6 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
             to: after,
         }),
     )
-}
-
-fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
-    let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let name: String = row.get(1)?;
-        if name == column {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 pub(crate) fn insert_event(

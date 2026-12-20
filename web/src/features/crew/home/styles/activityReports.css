@@ -10,7 +10,3 @@
   .ch-pv-list .ch-pv-actions { grid-column: 2; justify-content: flex-start; max-width: 100%; }
   .ch-pv-list .ch-pv-actions:empty { display: none; }
 }
-.ch-records-disclosure { margin-top: 8px; border-top: 1px solid var(--color-divider); padding-top: 8px; }
-.ch-records-disclosure > summary { cursor: pointer; font-size: var(--text-small); font-weight: 500; color: var(--color-muted); padding: 4px 0; user-select: none; }
-.ch-records-disclosure > summary:hover { color: var(--color-text); }
-.ch-records-disclosure[open] > summary { margin-bottom: 8px; }

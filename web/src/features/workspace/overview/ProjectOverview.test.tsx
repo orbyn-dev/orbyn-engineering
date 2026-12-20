@@ -1,8 +1,11 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { projects, threads } from "../../../../mock/fixtures";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useConnection } from "../../../product/state/connection";
+import { navigate } from "../../../product/state/route";
+import { NeedsYouShared } from "../../crew";
 import { installMockFetch } from "../../../test-support";
 import { CommandPalette } from "../palette/CommandPalette";
 import { closeProjectOverview, openProjectOverview, useOverviewProject } from "./overviewState";
@@ -81,4 +84,34 @@ it("selects the requested project from the palette", async () => {
   await user.click(await screen.findByRole("button", { name: /marketing-site/ }));
   expect(close).toHaveBeenCalled();
   expect(useOverviewProject.getState()).toBe("p-site");
+});
+
+it("keeps another project's Needs you rows after leaving a scoped Inbox", async () => {
+  useConnection.setState({ crewPreview: true, remote: false });
+  api.reset("crew-empty");
+  useWorkspace.setState({ threadIds: { "p-app": ready(["t-done"]), "p-site": ready(["t-unmanaged"]) } });
+  const real = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    if (String(input) === "/api/crew/needs-you") {
+      return new Response(JSON.stringify({
+        items: [{
+          id: "task-site", kind: "task_needs_person", project_id: "p-site", crew_id: "crew-site",
+          since: "2026-11-07T14:02:00Z", dismissible: false, question_hidden: false,
+          name: "Rewrite hero copy", reason: "Which headline wins?", question: "Which headline wins?",
+          thread_id: "t-unmanaged",
+        }],
+        count: 1,
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return real(input, init);
+  }));
+  act(() => navigate({ name: "crew", tab: "inbox", repo: "p-app" }));
+  render(
+    <NeedsYouShared>
+      <ProjectOverviewHost PlanDialog={({ threadId }) => <p>Reading {threadId}</p>} />
+    </NeedsYouShared>,
+  );
+  act(() => navigate({ name: "project", projectId: "p-site" }));
+  act(() => openProjectOverview("p-site"));
+  expect(await screen.findByRole("button", { name: /Rewrite hero copy with aider/ })).toBeVisible();
 });

@@ -5,11 +5,14 @@ import { topics } from "../../../lib/dataRefresh";
 import { useAsync } from "../../../lib/useAsync";
 import { useWaited } from "../../../lib/motion";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { Button, LinkButton } from "../../../ui/controls";
 import { Loading } from "../../../product/ui/states";
 import { tabKeys } from "../../../ui/tabKeys";
+import { routeHref } from "../../../product/state/route";
 import { PluginAliasBanner } from "../../plugins";
 import { ToolsList } from "../../tools";
+import { SettingGroup, SettingRow } from "../rows/SettingRow";
+import { settingsLabel } from "../settingsSearch";
 
 const clock = (iso: string | null | undefined) => {
   const date = iso ? new Date(iso) : null;
@@ -96,6 +99,14 @@ export function ToolsConnectorsSection() {
       ) : (
         <p className="tg-note">Install Claude Code or Codex to see what its threads can use.</p>
       )}
+      <SettingGroup title="Plugin settings">
+        <SettingRow title={settingsLabel("tools-streaming-voice")} description="Voice input and the floating voice pill. Configured in Plugins.">
+          <LinkButton small href={routeHref({ name: "plugins", plugin: "streaming_voice" })}>Open Streaming Voice</LinkButton>
+        </SettingRow>
+        <SettingRow title={settingsLabel("tools-computer-use")} description="Let agents see the screen and control apps. Configured in Plugins.">
+          <LinkButton small href={routeHref({ name: "plugins", plugin: "computer_use" })}>Open Computer Use</LinkButton>
+        </SettingRow>
+      </SettingGroup>
     </>
   );
 }

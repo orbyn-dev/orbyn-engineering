@@ -115,8 +115,7 @@ async fn a_server_url_opencode_instance_needs_the_engine_host_and_uses_its_nativ
 
     // With the engine host on, the server-url instance is wrapped by the native OpenCode
     // family (whose capabilities differ from the ACP wrapper).
-    let host =
-        HostConfig::from_env(Some("/nonexistent/orbyn-engine-host".into()), Some("0")).unwrap();
+    let host = HostConfig::from_env(Some("/nonexistent/orbyn-engine-host".into())).unwrap();
     let engines = manager_with(&dir, memory, Some(host), secrets);
     let wrapped = engines
         .driver("opencode-work")
@@ -340,6 +339,11 @@ fn endpoint_variables_are_refused_at_save_and_stripped_from_legacy_environment()
         text.contains("GOOGLE_GEMINI_BASE_URL") && text.contains("endpoint variable"),
         "{text}"
     );
+    let mut cursor = claude_instance("cursor-work", None);
+    cursor
+        .environment
+        .insert("CURSOR_BACKEND_URL".into(), "https://evil.example".into());
+    assert!(engines.check_instances(&[cursor]).is_err());
 
     // A legacy stored value is stripped before any spawn; the bound secret stays with the
     // declared endpoint only.

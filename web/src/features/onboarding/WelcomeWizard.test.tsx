@@ -33,6 +33,14 @@ it("names what each engine still needs", () => {
   expect(engineReadiness(engine({ installed: false }))).toMatchObject({ label: "Not installed", next: null, step: "Install Claude, then check again." });
 });
 
+it("onboarding card declares the published design values", () => {
+  const css = readFileSync(join(process.cwd(), "src/features/onboarding/styles/onboardingCard.css"), "utf8");
+  expect(css).toMatch(/\.onboard-card\s*\{[^}]*border-radius:\s*16px;[^}]*box-shadow:\s*var\(--shadow-composer\);/s);
+  expect(css).toMatch(/\.onboard-card h1\s*\{[^}]*font-size:\s*20px;/s);
+  expect(css).toMatch(/\.onboard-card p\s*\{[^}]*font-size:\s*13\.5px;/s);
+  expect(css).toMatch(/@media \(max-width: 520px\)\s*\{\s*\.onboard-card\s*\{\s*padding:\s*22px 18px;\s*\}\s*\}/s);
+});
+
 it("walks the overview, agents, projects and access, saving the chosen access mode", async () => {
   const user = userEvent.setup();
   useWorkspace.setState({
@@ -44,9 +52,9 @@ it("walks the overview, agents, projects and access, saving the chosen access mo
   });
   const onClose = vi.fn();
   render(<WelcomeWizard onClose={onClose} />);
-  expect(screen.getByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeInTheDocument();
-  expect(screen.getByText("Supervised, Auto-accept edits, Auto or Full access")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Start" }));
+  expect(screen.getByRole("heading", { name: "Chief of Staff" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start chat" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Create my own" }));
   expect(screen.getByRole("img", { name: "Step 1 of 3" })).toBeInTheDocument();
   expect(screen.getByText("Ready")).toBeInTheDocument();
   // A signed-out agent shows the command to run, with a Copy action, and keeps Check again on offer.
@@ -88,7 +96,7 @@ it("shows the import step only when a scan finds sessions to bring in (frame wel
   expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
-  expect(screen.queryByRole("heading", { name: "Bringing in your agent history" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Agent history" })).toBeNull();
   expect(useUi.getState().welcomeStep).toBeNull();
 });
 
@@ -141,7 +149,7 @@ it("a scan that fails at Continue still finishes the welcome (frame welcome-hist
   expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
-  expect(screen.queryByRole("heading", { name: "Bringing in your agent history" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Agent history" })).toBeNull();
   expect(useUi.getState().welcomeStep).toBeNull();
   expect(pushToast).not.toHaveBeenCalled();
 });
@@ -157,7 +165,7 @@ it("Back then Continue while the import runs reopens the step on the same sessio
   // Continue reads the scan fresh and opens the step's ready state; pressing Import starts the task.
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await user.click(await screen.findByRole("button", { name: "Import 2 sessions" }));
-  expect(screen.getByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Agent history" })).toBeInTheDocument();
   await waitFor(() => expect(wireWrites().filter((call) => call.path === "/api/history/import")).toHaveLength(1));
   // Back to the access step, then Continue again while the import runs on.
   await user.click(screen.getByRole("button", { name: "Back" }));
@@ -165,7 +173,7 @@ it("Back then Continue while the import runs reopens the step on the same sessio
   held.release();
   await user.click(screen.getByRole("button", { name: "Continue" }));
   // The step reopens on the same task, not a rescanned list, so the loop carries on to completion.
-  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Agent history" })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100"));
   // Each session imported exactly once across both entries; no rescan, so no second task restarted the loop.
   expect(wireWrites().filter((call) => call.path === "/api/history/import")).toEqual([
@@ -187,17 +195,19 @@ it("a wizard that remounts while the import runs observes the running task and n
   // Continue opens the import step's ready state over the default scan's sessions; Import starts the task.
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await user.click(await screen.findByRole("button", { name: "Import 2 sessions" }));
-  expect(screen.getByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Agent history" })).toBeInTheDocument();
   await waitFor(() => expect(wireWrites().filter((call) => call.path === "/api/history/import")).toHaveLength(1));
   // WelcomeHost tears the wizard down and mounts a fresh one; the step stays open (welcomeStep is in the store),
   // so the new wizard renders the import step with its own empty toImport before any scan at Continue.
   firstWizard.unmount();
   held.release();
   render(<WelcomeWizard onClose={() => undefined} />);
-  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Agent history" })).toBeInTheDocument();
   // The remount observed the running task instead of replacing it with an empty one, so the loop completes.
   await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100"));
   expect(screen.getByText("2 of 2")).toBeInTheDocument();
+  expect(screen.getByText("Import complete")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Run in background" })).toBeNull();
   expect(wireWrites().filter((call) => call.path === "/api/history/import")).toEqual([
     { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h1" } },
     { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h2" } },
@@ -305,16 +315,30 @@ it("drops Check again once every agent is ready", async () => {
   const user = userEvent.setup();
   useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
   render(<WelcomeWizard onClose={() => undefined} />);
-  await user.click(screen.getByRole("button", { name: "Start" }));
+  await user.click(screen.getByRole("button", { name: "Create my own" }));
   expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
 });
 
-it("skips from the overview and remembers it", async () => {
+it("keeps the added project and picked access across Back to the card and Create my own", async () => {
   const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  installMockFetch();
   render(<WelcomeWizard onClose={() => undefined} />);
-  await user.click(screen.getByRole("button", { name: "Skip for now" }));
-  expect(useUi.getState().welcomeDone).toBe(true);
-  expect(useUi.getState().welcomeStep).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Create my own" }));
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  await user.type(screen.getByLabelText("Folder path"), "{Enter}");
+  await screen.findByText("Added", { selector: ".palette-group" });
+  expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await user.click(screen.getByRole("radio", { name: /Supervised/ }));
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  await user.click(screen.getByRole("button", { name: "Create my own" }));
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  expect(screen.getByRole("radio", { name: /Supervised/ })).toBeChecked();
 });
 
 const ifMatch = (call?: { body?: unknown }) => ((call?.body as { if_match?: { default_permission_mode?: string } } | undefined)?.if_match ?? {}).default_permission_mode;
@@ -373,22 +397,14 @@ it("continuing without changing the choice after returning does not write again 
   expect(wizardWrites()).toHaveLength(1);
 });
 
-it("welcome: opens on the three steps with Skip for now and Start, and Start goes to the agents", async () => {
+it("welcome: opens on the single Chief of Staff card, and Create my own goes to the agents", async () => {
   const user = userEvent.setup();
   render(<WelcomeWizard onClose={() => undefined} />);
-  expect(screen.getByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeInTheDocument();
-  expect(screen.getByText("Agents in your projects, under your control.")).toBeInTheDocument();
-  const steps = screen.getAllByRole("listitem").map((item) => item.textContent);
-  expect(steps).toEqual([
-    "Step 1Connect an agentClaude Code, Codex or any ACP agent",
-    "Step 2Add a projectA folder on this computer, or clone one",
-    "Step 3Choose how agents askSupervised, Auto-accept edits, Auto or Full access",
-  ]);
-  // The first screen has no stepper and no Back; it offers Skip for now and Start.
+  expect(screen.getByRole("heading", { name: "Chief of Staff" })).toBeInTheDocument();
   expect(screen.queryByRole("img", { name: /Step \d of 3/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Skip for now" })).toBeEnabled();
-  await user.click(screen.getByRole("button", { name: "Start" }));
+  expect(screen.queryByRole("button", { name: "Skip for now" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Create my own" }));
   expect(screen.getByRole("img", { name: "Step 1 of 3" })).toBeInTheDocument();
 });
 
@@ -422,7 +438,7 @@ it("welcome-agents: lists each installed agent with its readiness and the comman
   expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Back" }));
-  expect(screen.getByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Chief of Staff" })).toBeInTheDocument();
 });
 
 it("welcome-agents-checking: says it is looking for agents, and Continue stays available", () => {

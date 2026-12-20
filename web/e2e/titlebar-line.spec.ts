@@ -88,15 +88,15 @@ for (const layout of ["console", "ledger"] as const) {
   });
 }
 
-test("Settings places Back below the title bar and search below Back", async ({ page }) => {
+test("Settings places Return to workspace below the title bar and search below it", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/settings/general");
   const search = page.getByRole("searchbox", { name: "Search settings" });
   await expect(search).toBeVisible();
   const field = await page.locator(".settings-search").boundingBox();
-  const back = await page.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Back", exact: true }).boundingBox();
-  expect(back?.y).toBeCloseTo(56, 0);
+  const back = await page.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Return to workspace", exact: true }).boundingBox();
+  expect(back?.y).toBeCloseTo(46, 0);
   expect(field?.y).toBeCloseTo(back!.y + back!.height + 6, 0);
 });
 
@@ -381,10 +381,10 @@ test("collapsed shortcuts keep their full column beside an unsaved editor", asyn
   await editor.fill("pending edit");
   await page.getByRole("button", { name: "Hide sidebar" }).click();
   const shortcuts = page.getByRole("navigation", { name: "Chat shortcuts" });
-  await expect(shortcuts).toHaveCSS("width", "48px");
+  await expect(shortcuts).toHaveCSS("width", "56px");
   const main = await page.locator("#main").boundingBox();
-  expect(main!.x).toBe(48);
-  expect(main!.width).toBe(1552);
+  expect(main!.x).toBe(56);
+  expect(main!.width).toBe(1544);
   for (const row of await shortcuts.locator(".nav-row").all()) await row.click({ trial: true });
   const search = shortcuts.getByRole("button", { name: "Search chats" });
   await search.click();

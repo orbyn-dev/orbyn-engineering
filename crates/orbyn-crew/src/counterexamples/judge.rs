@@ -41,6 +41,10 @@ pub struct Sample {
     pub actions: Vec<String>,
     pub loading: bool,
     pub completed: bool,
+    /// True when the observer sampled this frame at a DOM-mutation boundary rather than a
+    /// frame boundary; the sample keeps the distinction for evidence labelling.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mutation_boundary: bool,
 }
 
 impl Sample {
@@ -55,6 +59,7 @@ impl Sample {
             actions: Vec::new(),
             loading: false,
             completed: false,
+            mutation_boundary: false,
         }
     }
 
@@ -85,6 +90,11 @@ impl Sample {
 
     pub fn completed(mut self) -> Self {
         self.completed = true;
+        self
+    }
+
+    pub fn mutation_boundary(mut self) -> Self {
+        self.mutation_boundary = true;
         self
     }
 }
@@ -309,7 +319,18 @@ fn violation_in(sample: &Sample, rule: Rule) -> Option<ViolationKind> {
         // Completion uses the same frame checks; it only relaxes the scenario's
         // minimum selection count.
         Rule::Completion => (true, true, true),
+        // Preservation and inheritance are strict: a non-loading frame that lost the body
+        // (draft or effort) or the detail heading is a visible failure, not only notCompleted.
+        Rule::Preservation | Rule::Inheritance => (true, true, true),
     };
+    if rule.is_strict() && !sample.loading {
+        if check_detail && sample.selected.is_some() && sample.detail.is_none() {
+            return Some(ViolationKind::DetailMismatch);
+        }
+        if check_body && sample.detail.is_some() && sample.body.is_none() {
+            return Some(ViolationKind::BodyMismatch);
+        }
+    }
     if check_body
         && let Some(body) = sample.body.as_deref()
         && sample.detail.as_deref() != Some(body)

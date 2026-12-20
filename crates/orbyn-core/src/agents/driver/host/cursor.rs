@@ -310,21 +310,6 @@ pub fn parse_limits_reply(reply: &Value) -> Result<Option<Value>> {
     Ok(Some(Value::Object(out)))
 }
 
-/// Calls the `limits` RPC on the Cursor engine host.
-pub(in crate::agents::driver::host) async fn limits(
-    pool: &Arc<Pool>,
-    instance_id: Option<&str>,
-    state_dir: Option<&Path>,
-) -> Result<Option<Value>> {
-    let connection = acquire(pool).await?;
-    let fields = Value::Object(instance_fields(instance_id, state_dir));
-    match connection.request("limits", fields).await {
-        Ok(reply) => parse_limits_reply(&reply),
-        Err(RequestError::Unsupported(_)) => Ok(None),
-        Err(error) => Err(map_error(error)),
-    }
-}
-
 /// Resolves the per-instance `state_dir` from `driver.cursor_auth_dir` and calls `limits`.
 pub(in crate::agents::driver::host) async fn limits_for(
     driver: &super::driver::HostDriver,
@@ -333,7 +318,17 @@ pub(in crate::agents::driver::host) async fn limits_for(
         .cursor_auth_dir
         .as_deref()
         .and_then(|base| instance_state_dir(base, driver.instance_id.as_deref()));
-    limits(&driver.pool, driver.instance_id.as_deref(), dir.as_deref()).await
+    let connection = acquire(&driver.pool).await?;
+    let env = driver.host_instance_env();
+    let fields = super::options::with_env_options(
+        instance_fields(driver.instance_id.as_deref(), dir.as_deref()),
+        env,
+    );
+    match connection.request("limits", Value::Object(fields)).await {
+        Ok(reply) => parse_limits_reply(&reply),
+        Err(RequestError::Unsupported(_)) => Ok(None),
+        Err(error) => Err(map_error(error)),
+    }
 }
 
 async fn close_session(connection: &Connection, session_id: &str) {
@@ -417,9 +412,11 @@ pub(in crate::agents::driver::host) async fn one_shot(
     cwd: Option<&Path>,
     instance_id: Option<&str>,
     state_dir: Option<&Path>,
+    env: &std::collections::BTreeMap<String, String>,
 ) -> Result<String> {
     let connection = acquire(pool).await?;
-    let mut fields = instance_fields(instance_id, state_dir);
+    let mut fields =
+        super::options::with_env_options(instance_fields(instance_id, state_dir), env.clone());
     fields.insert("prompt".into(), json!(prompt));
     if let Some(model) = model.filter(|m| !m.is_empty()) {
         fields.insert("model".into(), json!(model));

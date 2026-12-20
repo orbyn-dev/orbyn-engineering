@@ -50,6 +50,10 @@ async fn the_diff_route_says_which_hunks_are_staged() {
         .find(|file| file["path"] == "a.txt")
         .unwrap();
     assert_eq!(file["hunk_staging"], json!(["staged", "none"]), "{file}");
+    let totals = service
+        .json(&format!("/api/threads/{thread}/turn-totals"))
+        .await;
+    assert_eq!(totals, json!([]));
 
     // Staged scope returns only staged hunks; unstaging one hunk removes it from staged scope without touching the working file.
     let staged_files = service

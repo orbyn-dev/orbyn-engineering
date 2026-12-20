@@ -33,7 +33,7 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
-  const popover = usePopover({ kind: "fields", root: popup, active: open, trigger: () => trigger.current, onClose: () => setOpen(false) });
+  const popover = usePopover({ kind: "fields", root: popup, active: open, trigger: () => trigger.current, onClose: () => setOpen(false), resize: "keep" });
 
   // Focus the SearchPill input when the filter popup opens.
   useEffect(() => {

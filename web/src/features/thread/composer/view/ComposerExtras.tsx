@@ -107,6 +107,7 @@ export function ContextMeter({ threadId, disabled }: { threadId: string; disable
     trigger: () => triggerRef.current,
     active: open,
     onClose: close,
+    resize: "keep",
   });
   useLayoutEffect(() => {
     const pop = popRef.current;

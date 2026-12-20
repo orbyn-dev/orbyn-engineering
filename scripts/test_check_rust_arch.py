@@ -194,6 +194,60 @@ class RustArch(unittest.TestCase):
             self.assertEqual(res["long_files"], {"desktop/src-tauri/src/big.rs": MAX_LINES + 1})
             self.assertEqual(res["unrouted_spawns"], {"desktop/src-tauri/src/bare.rs": 1})
 
+    def test_group_import_rules_cover_crew_agents_conversation_plugins(self):
+        from check_rust_arch import FORBIDDEN_GROUP_IMPORTS
+
+        for group in ("crew", "agents", "conversation", "plugins"):
+            self.assertIn(group, FORBIDDEN_GROUP_IMPORTS)
+            self.assertTrue(FORBIDDEN_GROUP_IMPORTS[group], group)
+            target = sorted(FORBIDDEN_GROUP_IMPORTS[group])[0]
+            files = {f"crates/orbyn-core/src/{group}/bad.rs": f"use crate::{target}::Thing;\n"}
+            failures = compare(scan(files), {})[0]
+            self.assertEqual(len(failures), 1, (group, target, failures))
+            self.assertIn("FORBIDDEN_GROUP_IMPORTS", failures[0])
+            allowed = {f"crates/orbyn-core/src/{group}/ok.rs": "fn ok() {}\n"}
+            self.assertEqual(compare(scan(allowed), {}), ([], []))
+        grouped = {"crates/orbyn-core/src/crew/bad.rs": "use crate::{app::Core, vcs::Change};\n"}
+        self.assertEqual(
+            scan(grouped)["forbidden_group_imports"],
+            {"crates/orbyn-core/src/crew/bad.rs": ["vcs"]},
+        )
+        ignored = {
+            "crates/orbyn-core/src/crew/tests.rs": "use crate::vcs::Change;\n",
+            "crates/orbyn-core/src/crew/bad.rs": "#[cfg(test)]\nmod tests { use crate::vcs::Change; }\n",
+        }
+        self.assertEqual(scan(ignored)["forbidden_group_imports"], {})
+
+    def test_desktop_shell_boundary_blocks_product_crates_sqlite_and_git(self):
+        bad = {
+            "desktop/src-tauri/src/bad.rs": (
+                "use orbyn_core::Core;\n"
+                "use rusqlite::Connection;\n"
+                'fn run() {\n    let mut c = Command::new("git");\n    crate::child_env::for_tool(&mut c);\n}\n'
+            ),
+            "desktop/src-tauri/src/tests_ignored.rs": "fn ok() {}\n",
+        }
+        res = scan(bad)
+        self.assertEqual(
+            res["desktop_boundary"],
+            {"desktop/src-tauri/src/bad.rs": ['Command::new("git")', "orbyn_core", "rusqlite"]},
+        )
+        failures = compare(res, {})[0]
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("thin desktop shell boundary", failures[0])
+        allowed = {
+            "desktop/src-tauri/src/ok.rs": (
+                "use orbyn_voice::VoiceEngine;\n"
+                'fn run() {\n    let mut c = Command::new("caffeinate");\n    crate::child_env::for_tool(&mut c);\n}\n'
+            ),
+        }
+        self.assertEqual(compare(scan(allowed), {}), ([], []))
+        test_only = {
+            "desktop/src-tauri/src/ok.rs": (
+                "#[cfg(test)]\nmod tests {\n    use orbyn_core::Core;\n    fn t() { let _ = rusqlite::Connection::open(\"x\"); }\n}\n"
+            ),
+        }
+        self.assertEqual(scan(test_only)["desktop_boundary"], {})
 
 if __name__ == "__main__":
     unittest.main()

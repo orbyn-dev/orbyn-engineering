@@ -27,11 +27,14 @@ pub struct PersistedWakeState {
     pub batches: Vec<PersistedWakeBatch>,
     #[serde(default)]
     pub consecutive_wakes: HashMap<String, u32>,
+    /// Goal follow-up wake counters (CI recheck / idle goal), separate from batch wakes.
+    #[serde(default)]
+    pub goal_wakes: HashMap<String, u32>,
 }
 
 impl PersistedWakeState {
     pub fn is_empty(&self) -> bool {
-        self.batches.is_empty() && self.consecutive_wakes.is_empty()
+        self.batches.is_empty() && self.consecutive_wakes.is_empty() && self.goal_wakes.is_empty()
     }
 }
 
@@ -97,6 +100,13 @@ pub fn load_wake_coordinator(store: &Store) -> ChannelWakeCoordinator {
         .consecutive_wakes
         .retain(|thread_id, count| *count > 0 && thread_alive(thread_id));
     if state.consecutive_wakes.len() != before_wakes {
+        dirty = true;
+    }
+    let before_goal = state.goal_wakes.len();
+    state
+        .goal_wakes
+        .retain(|thread_id, count| *count > 0 && thread_alive(thread_id));
+    if state.goal_wakes.len() != before_goal {
         dirty = true;
     }
 

@@ -11,9 +11,15 @@ use crate::util::new_id;
 use crate::{Admission, NewApproval, NewThread, Store};
 
 mod approvals_and_migrations;
+mod migration_checksums;
+mod read_pool;
 mod runs_and_admission;
+mod store_cascades;
+mod store_integrity;
 mod thread_tool_events;
 mod usage_and_recovery;
+mod usage_query;
+mod usage_retention;
 
 pub(super) struct Fixture {
     pub(super) path: PathBuf,

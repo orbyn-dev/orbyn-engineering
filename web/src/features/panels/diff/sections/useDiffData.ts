@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { FileDiff } from "../../../../api/types";
-import { useAsync } from "../../../../lib/useAsync";
+import { isAbortError, useAsync } from "../../../../lib/useAsync";
 import { listedCurrent } from "../../../../product/git/branchList";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { chooseRepo, type usePickedRepo, type useThreadRepos } from "../../../repos";
 import { useOnBranchChange } from "../../../workspace";
-import { api, pullsApi } from "../../api";
+import { ApiFailure, api, pullsApi } from "../../api";
 import type { RepoFile } from "../ChangedFiles";
 import type { DiffSource } from "../ChangesHeader";
 import type { DiffBookmark } from "../diffBookmark";
@@ -41,9 +41,8 @@ export function useDiffData({
   const turns = checkpoints.data ?? [];
   const [pickedRun, setPickedRun] = useState<string | null>(resume?.pickedRun ?? null);
   const latestRun = (pickedRun && turns.some((turn) => turn.run_id === pickedRun) ? pickedRun : turns.at(-1)?.run_id) ?? null;
-  // What each turn changed, for the turn picker's rows. A turn whose diff can't be read shows no totals. A thread in several
-  // repositories sums the turn's diff of each trusted repository (the service answers one repository per read); an untrusted
-  // repository adds nothing and a repository whose read fails is left out, and the row says how many were not counted.
+  // What each turn changed, for the turn picker's rows. One summary read sums the turn over the thread's trusted repositories;
+  // a turn with no readable repository shows no totals and repositories not counted are named by the row.
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? "");
   const totalsRepos = threadRepos.repos;
   const turnIds = turns.map((turn) => turn.run_id).join(",");
@@ -62,18 +61,31 @@ export function useDiffData({
       setOpenedTotalsKey(totalsKey);
     }
   }, [source, turnPickerOpen, turns.length, totalsKey, openedTotalsKey]);
-  const totals = useAsync(totalsKey, (signal) => {
+  const totals = useAsync(totalsKey, async (signal): Promise<(TurnTotals | null)[]> => {
     if (source !== "turn" || turns.length === 0) return Promise.resolve([]);
     const sumOf = (files: FileDiff[]) => ({ added: files.reduce((sum, file) => sum + file.additions, 0), removed: files.reduce((sum, file) => sum + file.deletions, 0), files: files.length });
-    return Promise.all(turns.map(async (turn): Promise<TurnTotals | null> => {
-      const scope = `turn&run=${encodeURIComponent(turn.run_id)}`;
-      if (!totalsRepos || totalsRepos.length === 0) return api.diff(threadId, signal, scope).then(sumOf, () => null);
-      const reads = await Promise.all(totalsRepos.filter((repo) => repo.trusted).map((repo) =>
-        api.diff(threadId, signal, scope, repo.repo_id === projectId ? undefined : repo.repo_id).then(sumOf, () => null)));
-      const counted = reads.filter((one): one is NonNullable<typeof one> => one !== null);
-      if (counted.length === 0) return null;
-      return { added: counted.reduce((sum, one) => sum + one.added, 0), removed: counted.reduce((sum, one) => sum + one.removed, 0), files: counted.reduce((sum, one) => sum + one.files, 0), skipped: totalsRepos.length - counted.length };
-    }));
+    try {
+      // One lightweight summary read answers every turn and repository; omitted turns have no readable diff.
+      const summary = await api.turnTotals(threadId, signal);
+      const byRun = new Map(summary.map((one) => [one.run_id, one]));
+      return turns.map((turn) => {
+        const one = byRun.get(turn.run_id);
+        return one ? { added: one.added, removed: one.removed, files: one.files, ...(one.skipped ? { skipped: one.skipped } : {}) } : null;
+      });
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      if (!(error instanceof ApiFailure) || (error.status !== 404 && error.status !== 405)) return turns.map(() => null);
+      // A service without the summary route keeps the per-turn reads.
+      return Promise.all(turns.map(async (turn): Promise<TurnTotals | null> => {
+        const scope = `turn&run=${encodeURIComponent(turn.run_id)}`;
+        if (!totalsRepos || totalsRepos.length === 0) return api.diff(threadId, signal, scope).then(sumOf, () => null);
+        const reads = await Promise.all(totalsRepos.filter((repo) => repo.trusted).map((repo) =>
+          api.diff(threadId, signal, scope, repo.repo_id === projectId ? undefined : repo.repo_id).then(sumOf, () => null)));
+        const counted = reads.filter((one): one is NonNullable<typeof one> => one !== null);
+        if (counted.length === 0) return null;
+        return { added: counted.reduce((sum, one) => sum + one.added, 0), removed: counted.reduce((sum, one) => sum + one.removed, 0), files: counted.reduce((sum, one) => sum + one.files, 0), skipped: totalsRepos.length - counted.length };
+      }));
+    }
   }, { enabled: totalsEnabled });
   const thread = useWorkspace((state) => state.threads[threadId]);
   // The chosen repository's linked pull request: a link in another repository is not this one's, so the footer offers

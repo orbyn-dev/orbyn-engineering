@@ -281,4 +281,14 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/engines/{id}/executable",
         "returns a provider connection to Orbyn's default executable",
     ),
+    (
+        "PUT",
+        "/api/usage/billing/org/{provider}",
+        "saves an optional organization billing admin API key in the OS keychain",
+    ),
+    (
+        "DELETE",
+        "/api/usage/billing/org/{provider}",
+        "disconnects organization billing and deletes its admin API key from the OS keychain",
+    ),
 ];

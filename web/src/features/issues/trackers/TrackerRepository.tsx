@@ -106,8 +106,8 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
   );
 }
 
-/** The Repository row of one connected tracker for the open project. `binding` is the project's one binding, or `null`. */
-export function RepositoryRow({ tracker, projectId, binding, onChanged }: { tracker: TrackerKind; projectId: string; binding: ProjectIssueBinding | null; onChanged(): void }) {
+/** The Repository row of one connected tracker for the open project. `binding` is the project's one binding, or `null`; `projectName` names the target when a project picker chooses it. */
+export function RepositoryRow({ tracker, projectId, projectName = null, binding, onChanged }: { tracker: TrackerKind; projectId: string; projectName?: string | null; binding: ProjectIssueBinding | null; onChanged(): void }) {
   const mine = binding !== null && binding.tracker === tracker ? binding.scope : null;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -132,7 +132,7 @@ export function RepositoryRow({ tracker, projectId, binding, onChanged }: { trac
     <div role="row" className="set-tr trk-row trk-repo" data-tracker={tracker}>
       <span role="cell" />
       <span role="cell" className="trk-repo-body">
-        <span className="sub">Repository</span>
+        <span className="sub">Repository{projectName ? ` for ${projectName}` : ""}</span>
         {editing ? null : <span className={mine === null ? "trk-repo-none" : "trk-repo-value"}>{mine ?? "None chosen"}</span>}
         {mine === null && !editing ? <span className="sub">New issue stays off until a repository is chosen.</span> : null}
         {editing ? <Editor tracker={tracker} projectId={projectId} bound={mine} onDone={(changed) => { setEditing(false); if (changed) onChanged(); }} /> : null}

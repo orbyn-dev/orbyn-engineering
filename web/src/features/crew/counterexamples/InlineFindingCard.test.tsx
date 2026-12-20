@@ -264,4 +264,29 @@ describe("InlineFindingCard", () => {
     const card = await screen.findByRole("article", { name: /Counterexample finding/ });
     expect(await within(card).findByText(/A newer version of this scenario exists/)).toBeVisible();
   });
+
+  it("uses the scenario fixture for the open step and body copy and names the assigned verifier", async () => {
+    api.scenario.mockResolvedValue({
+      ...scenario,
+      spec: { ...scenario.spec, fixture: "issuesSwitchIdentity" },
+    });
+    api.finding.mockResolvedValue({
+      ...finding,
+      assignment: {
+        ownerBotId: "builder",
+        verifierBotId: "reviewer",
+        assignedAt: "2026-12-16T00:00:00Z",
+      },
+    });
+    const user = userEvent.setup();
+    render(<InlineFindingCard item={item} />);
+    const card = await screen.findByRole("article", { name: /Counterexample finding/ });
+    expect(await within(card).findByText(/Assigned verifier: @reviewer/)).toBeVisible();
+    expect(within(card).queryByText(/Independent check/)).toBeNull();
+    await user.click(within(card).getByRole("button", { name: /Play 3 s replay/ }));
+    expect(within(card).getByRole("img", { name: /Mismatch: the header says #42/ })).toBeVisible();
+    await user.click(within(card).getByRole("button", { name: /Open test/ }));
+    expect(within(card).getByRole("region", { name: "Test and evidence" })).toHaveTextContent("Open Issues → Select #42");
+    expect(card.textContent).toContain("Synthetic issue body #41");
+  });
 });

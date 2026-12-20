@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use orbyn_contracts::PermissionMode;
@@ -7,7 +7,38 @@ use serde_json::Value;
 use super::parity::auto_mode::is_auto_mode_disabled;
 use super::settings::{base_settings, library_agents, run_settings_path};
 use crate::agents::console::ConsoleSpec;
-use crate::agents::driver::{CLAUDE_APPROVE_TOOL, RunKind, RunSpec};
+use crate::agents::driver::{CLAUDE_APPROVE_TOOL, RunSpec};
+
+/// Windows caps a process command line at 32,767 UTF-16 code units, including the terminator.
+pub(crate) const WINDOWS_COMMAND_LINE_LIMIT: usize = 32_767;
+/// The private per-run file a Windows run passes its context through.
+pub(crate) const CONTEXT_FILE: &str = "append-system-prompt.txt";
+
+/// The context file for a Windows run with context; elsewhere or when blank, inline.
+pub(crate) fn context_file_path(spec: &RunSpec) -> Option<PathBuf> {
+    (cfg!(windows) && !spec.context.trim().is_empty()).then(|| spec.run_dir.join(CONTEXT_FILE))
+}
+
+/// Writes a Windows run's context file; a failed write removes any partial file.
+pub(crate) fn write_context_file(spec: &RunSpec, file: Option<&Path>) -> crate::error::Result<()> {
+    let Some(path) = file else {
+        return Ok(());
+    };
+    if let Err(error) = crate::util::write_private(path, spec.context.as_bytes()) {
+        let _ = std::fs::remove_file(path);
+        return Err(crate::error::CoreError::EngineUnavailable(format!(
+            "Could not write Claude Code's context file: {error}"
+        )));
+    }
+    Ok(())
+}
+
+/// Removes a run's context file when launching fails after it was written.
+pub(crate) fn remove_context_file(file: Option<&Path>) {
+    if let Some(path) = file {
+        let _ = std::fs::remove_file(path);
+    }
+}
 
 /// Prompt-only modifiers change how a prompt reads; they are not native effort
 /// settings and are never injected by Orbyn. `ultrathink` is documented as prompt
@@ -66,6 +97,36 @@ pub(crate) fn run_args_with_config(
     mcp_config: &Path,
     config_dir: Option<&Path>,
 ) -> Vec<OsString> {
+    run_args_with_resume_at(spec, mcp_config, config_dir, None)
+}
+
+/// The command line for one run, with an optional one-shot `--resume-session-at`
+/// rewind point applied only when the run resumes a session.
+pub(crate) fn run_args_with_resume_at(
+    spec: &RunSpec,
+    mcp_config: &Path,
+    config_dir: Option<&Path>,
+    resume_at: Option<&str>,
+) -> Vec<OsString> {
+    let context_file = context_file_path(spec);
+    run_args_with_context_file(
+        spec,
+        mcp_config,
+        config_dir,
+        resume_at,
+        context_file.as_deref(),
+    )
+}
+
+/// The command line with context inline, or in `context_file` so Windows keeps
+/// the process command line under its limit.
+pub(crate) fn run_args_with_context_file(
+    spec: &RunSpec,
+    mcp_config: &Path,
+    config_dir: Option<&Path>,
+    resume_at: Option<&str>,
+    context_file: Option<&Path>,
+) -> Vec<OsString> {
     let permission_mode = permission_mode_arg(spec.mode, &spec.cwd, config_dir);
     let mut args: Vec<OsString> = [
         "-p",
@@ -86,6 +147,10 @@ pub(crate) fn run_args_with_config(
     .map(OsString::from)
     .collect();
     args.push(mcp_config.into());
+    // Claude records the first request's system prompt and reuses it on later requests
+    // and resumes by default; keep the per-turn appended context fresh instead.
+    args.push("--system-prompt-snapshot".into());
+    args.push("off".into());
     // Every settings source still loads, so the checkout's CLAUDE.md, skills and `.mcp.json` work: a real 2.1.318
     // run with `--setting-sources user` lost CLAUDE.md, the project's skills and the library's skills alike. What a
     // checkout's `.claude/settings.json` could do to Orbyn's write scope is shut off in the run's own `--settings`
@@ -122,16 +187,16 @@ pub(crate) fn run_args_with_config(
     }
     args.push("--settings".into());
     args.push(run_settings_path(spec).into());
-    // `/goal` reaches Claude bare over stdin so the CLI recognizes it as a slash command;
-    // attach `spec.context` (including `<chief_of_staff_coordinator>`) via `--append-system-prompt`
-    // so CLI goal turns retain the same workspace and coordinator context as SDK turns.
-    if matches!(spec.kind, RunKind::Goal(_)) && !spec.context.trim().is_empty() {
-        args.push("--append-system-prompt".into());
-        args.push(spec.context.clone().into());
-    }
+    // Context goes on Claude's own system-prompt channel, so every slash command
+    // (`/goal`, `/compact`) still reaches the CLI bare on stdin.
+    push_context_args(&mut args, &spec.context, context_file);
     if let Some(session) = &spec.resume {
         args.push("--resume".into());
         args.push(session.into());
+        if let Some(at) = resume_at.filter(|at| crate::agents::claude_history::valid_uuid(at)) {
+            args.push("--resume-session-at".into());
+            args.push(at.into());
+        }
     } else if let Some(session) = spec
         .confine
         .as_ref()
@@ -143,6 +208,101 @@ pub(crate) fn run_args_with_config(
         args.push(session.into());
     }
     args
+}
+
+fn push_context_args(args: &mut Vec<OsString>, context: &str, context_file: Option<&Path>) {
+    if context.trim().is_empty() {
+        return;
+    }
+    match context_file {
+        Some(path) => {
+            args.push("--append-system-prompt-file".into());
+            args.push(path.into());
+        }
+        None => {
+            args.push("--append-system-prompt".into());
+            args.push(context.into());
+        }
+    }
+}
+
+/// UTF-16 code units a single argument occupies under `std::process::Command`'s
+/// Windows quoting rules.
+fn windows_arg_units(arg: &OsStr) -> usize {
+    let text = arg.to_string_lossy();
+    let quote = text.is_empty() || text.bytes().any(|byte| byte == b' ' || byte == b'\t');
+    let mut units = text.encode_utf16().count() + usize::from(quote) * 2;
+    let mut backslashes = 0;
+    for ch in text.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                units += backslashes + 1;
+                backslashes = 0;
+            }
+            _ => backslashes = 0,
+        }
+    }
+    if quote {
+        units += backslashes;
+    }
+    units
+}
+
+/// The full Windows command line size, with the quoted program and terminating NUL.
+pub(crate) fn windows_command_line_units(
+    program: &OsStr,
+    prefix: &[OsString],
+    args: &[OsString],
+) -> usize {
+    let mut total = 2 + program.to_string_lossy().encode_utf16().count() + 1;
+    for arg in prefix.iter().chain(args) {
+        total += 1 + windows_arg_units(arg);
+    }
+    total
+}
+
+/// Refuses a command line Windows would fail to create (OS error 206) with an
+/// actionable message naming the largest argument's flag and no content.
+pub(crate) fn check_windows_command_line(
+    program: &OsStr,
+    prefix: &[OsString],
+    args: &[OsString],
+) -> crate::error::Result<()> {
+    let total = windows_command_line_units(program, prefix, args);
+    if total <= WINDOWS_COMMAND_LINE_LIMIT {
+        return Ok(());
+    }
+    let mut offending: Option<String> = None;
+    let mut longest = 0;
+    for pair in args.windows(2) {
+        let flag = pair[0].to_string_lossy();
+        if !flag.starts_with("--") {
+            continue;
+        }
+        let length = pair[1].to_string_lossy().encode_utf16().count();
+        if length > longest {
+            longest = length;
+            offending = Some(flag.into_owned());
+        }
+    }
+    let (what, hint) = match offending.as_deref() {
+        Some("--agents") => (
+            "agent definitions (--agents)",
+            "Shorten the agent files in the library's .claude/agents folder and try again.",
+        ),
+        Some(flag) => (
+            flag,
+            "Shorten this run's paths or the library's .claude/agents definitions and try again.",
+        ),
+        None => (
+            "launch arguments",
+            "Shorten this run's paths or the library's .claude/agents definitions and try again.",
+        ),
+    };
+    Err(crate::error::CoreError::EngineUnavailable(format!(
+        "Claude Code's {what} are too long for the Windows command line ({total} characters; the limit is 32,767). {hint}"
+    )))
 }
 
 /// Claude keeps a session under the folder it started in. Sessions begun when runs
@@ -328,5 +488,60 @@ mod parity_tests {
             permission_mode_arg(PermissionMode::Auto, &cwd, Some(&cfg)),
             "default"
         );
+    }
+
+    #[test]
+    fn windows_command_line_limit_is_checked_without_exposing_content() {
+        let program = OsStr::new("claude.exe");
+        let base = windows_command_line_units(program, &[], &[]);
+        assert_eq!(base, 13);
+        let fits = OsString::from("a".repeat(WINDOWS_COMMAND_LINE_LIMIT - base - 1));
+        assert_eq!(
+            windows_command_line_units(program, &[], std::slice::from_ref(&fits)),
+            WINDOWS_COMMAND_LINE_LIMIT
+        );
+        assert!(check_windows_command_line(program, &[], &[fits]).is_ok());
+        let over = OsString::from("a".repeat(WINDOWS_COMMAND_LINE_LIMIT - base));
+        let error = check_windows_command_line(program, &[], &[over]).unwrap_err();
+        assert!(error.to_string().contains("32,767"), "{error}");
+        assert_eq!(windows_arg_units(OsStr::new("a b")), 5);
+        assert_eq!(windows_arg_units(OsStr::new("a \"b\"")), 9);
+
+        let marker = "AGENT-SECRET-MARKER";
+        let agents = OsString::from(format!("{marker}{}", "x".repeat(35_000)));
+        let error = check_windows_command_line(program, &[], &[OsString::from("--agents"), agents])
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("--agents") && message.contains(".claude/agents"),
+            "{message}"
+        );
+        assert!(!message.contains(marker), "content leaked: {message}");
+    }
+
+    #[test]
+    fn context_file_argument_never_puts_context_in_the_command_line() {
+        let context = "Unicode \"quoted\" \\ slash \u{1f600}";
+        let path = Path::new("/run/append-system-prompt.txt");
+        let mut file_args = Vec::new();
+        push_context_args(&mut file_args, context, Some(path));
+        assert_eq!(
+            file_args,
+            [
+                OsString::from("--append-system-prompt-file"),
+                OsString::from(path),
+            ]
+        );
+        assert!(
+            file_args
+                .iter()
+                .all(|arg| !arg.to_string_lossy().contains("Unicode"))
+        );
+        let mut inline = Vec::new();
+        push_context_args(&mut inline, context, None);
+        assert_eq!(inline[1], OsString::from(context));
+        let mut blank = Vec::new();
+        push_context_args(&mut blank, "  ", Some(path));
+        assert!(blank.is_empty());
     }
 }

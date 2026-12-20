@@ -8,7 +8,7 @@ import {
   isDefaultCrewModel,
   toWireProvider,
 } from "./crewProfileCodec";
-import { DEFAULT_CHIEF_WAKE_CEILING, finiteExecutionPolicy } from "./execution/crewExecutionPolicy";
+import { DEFAULT_CHIEF_WAKE_CEILING, continuousExecutionPolicy } from "./execution/crewExecutionPolicy";
 import type {
   CrewGlobalDefaults,
   CrewRoleConfig,
@@ -185,7 +185,7 @@ export function buildDefaultProjectProfile(
     workMode: "isolated",
     maxParallelBots: Math.min(8, Math.max(1, global.maxParallelBots)),
     checks: [...DEFAULT_CHECKS],
-    executionPolicy: finiteExecutionPolicy(),
+    executionPolicy: continuousExecutionPolicy(),
     chiefWakeCeiling: DEFAULT_CHIEF_WAKE_CEILING,
     roles: cloneRoles(global.roles),
   };

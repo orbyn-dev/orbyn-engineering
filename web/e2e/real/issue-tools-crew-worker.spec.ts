@@ -8,14 +8,14 @@ import { settled, startProject, type Service } from "./service";
 
 /**
  * N24, the Crew worker half: a worker's call to each issue effect tool is refused, not held for an approval, and nothing
- * reaches the tracker. The fake Claude worker (macOS only, the engine a worker may use here) makes the calls a
+ * reaches the tracker. The fake Claude worker (the engine a worker may use here) makes the calls a
  * `[crew-worker-call:tool]{args}[/crew-worker-call]` directive in its brief names, over the worker's own MCP, and answers
  * with each reply. The tracker is the stand-in `gh` of the other issue tool runs.
  */
 
 test.skip(
-  process.platform !== "darwin",
-  "A Crew worker needs the macOS restriction; elsewhere the core refuses one before it starts.",
+  process.platform !== "darwin" && process.platform !== "linux",
+  "A Crew worker needs macOS sandbox-exec or Linux Landlock/bwrap; other platforms refuse one before it starts.",
 );
 test.setTimeout(90_000);
 

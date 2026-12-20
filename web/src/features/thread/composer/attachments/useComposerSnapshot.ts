@@ -16,6 +16,7 @@ export function useComposerSnapshot(
     kind: "thread",
     threadId: thread.id,
     label: thread.title ?? "this thread",
+    menu: true,
     receive: async (draft) => {
       const kept = await api.uploadAttachment(thread.id, draft.file);
       await api.attachmentSource(kept.id, sourceBodyToSend(draft.source, useUi.getState().snapshotIncludeAccessibility));

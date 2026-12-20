@@ -33,7 +33,7 @@ pub(super) const KEPT_ROOT_FILES: &[&str] = &[
 
 /// Native-discovery link roots an upstream library may carry. Only links directly under
 /// these roots, pointing at a listed `skills/<name>` folder, are allowed.
-const HOST_LINK_ROOTS: &[&str] = &[
+pub(super) const HOST_LINK_ROOTS: &[&str] = &[
     ".claude/skills",
     ".agents/skills",
     ".cursor/skills",
@@ -73,7 +73,7 @@ fn entry_name(path: &Path) -> Option<&str> {
 
 /// Resolve a link target lexically from its parent, refusing absolute targets and
 /// anything that leaves `root`.
-fn link_target_inside(root: &Path, link: &Path, target: &Path) -> Option<PathBuf> {
+pub(super) fn link_target_inside(root: &Path, link: &Path, target: &Path) -> Option<PathBuf> {
     let mut place = link.parent()?.to_path_buf();
     for part in target.components() {
         match part {

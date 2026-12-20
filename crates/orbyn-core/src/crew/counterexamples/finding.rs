@@ -10,7 +10,7 @@ use std::sync::Arc;
 use orbyn_contracts::{
     AssignRepairRequest, CounterexampleFinding, CounterexampleRun, CounterexampleRunReport,
     CounterexampleSample, CounterexampleScenario, FindingDecision, FindingState, FindingVerdict,
-    RepairAssignment, RunStatus, ViolationKind,
+    FindingVerification, RepairAssignment, RunStatus, ViolationKind,
 };
 
 use super::context::data_text;
@@ -151,6 +151,7 @@ pub fn finding_from_run(
         earliest,
         reduced: Some(reduced.clone()),
         assignment: None,
+        verification: None,
         attempts: 0,
         source_revision: run.revision.clone(),
         thread_id: run.thread_id.clone(),
@@ -224,6 +225,12 @@ impl Core {
         self.finding_access(project, id)
     }
 
+    /// A person removes one terminal finding; active findings are dismissed or verified first.
+    pub fn crew_counterexample_delete_finding(&self, project: &str, id: &str) -> Result<()> {
+        self.counterexample_access(project)?;
+        self.store.counterexample_delete_finding(project, id)
+    }
+
     /// Assigns exactly one repair owner and a different independent verifier. A second owner
     /// cannot be set while one is active; the person re-authorizes another repair after escalation.
     pub fn crew_counterexample_assign_repair(
@@ -246,14 +253,9 @@ impl Core {
             ));
         }
         let note = safe_note(body.note.as_deref(), "the assignment note")?;
-        let mut waiting_task: Option<String> = None;
         let assigned = self
             .store
             .counterexample_transition_finding(project, id, "assign", |finding| {
-                waiting_task = finding
-                    .assignment
-                    .as_ref()
-                    .and_then(|assignment| assignment.task_id.clone());
                 let allowed = matches!(
                     finding.state,
                     FindingState::Open | FindingState::Escalated
@@ -272,13 +274,14 @@ impl Core {
                     owner_bot_id: owner.clone(),
                     verifier_bot_id: Some(verifier.clone()),
                     task_id: None,
+                    verifier_task_id: None,
+                    verification_started: false,
                     note: note.clone(),
                     assigned_at: now(),
                 });
                 finding.state = FindingState::Assigned;
                 Ok(())
             })?;
-        self.stop_waiting_repair_task(waiting_task.as_deref());
         Ok(assigned)
     }
 
@@ -286,7 +289,8 @@ impl Core {
     /// failing increments attempts and escalates at the bounded limit instead of looping. When a
     /// repair task was dispatched for the finding, escalation moves that task to `needs_person`
     /// (so the existing needs-you list shows it); otherwise the finding's Chief thread is woken
-    /// with a short note. The finding is never re-dispatched automatically.
+    /// with a short note. Below the bounded limit, a failed verification redispatches the same
+    /// owner; at the limit, nothing is re-dispatched and the escalation asks a person to decide.
     pub fn crew_counterexample_verify_finding(
         self: &Arc<Self>,
         project: &str,
@@ -306,13 +310,23 @@ impl Core {
                         "The finding changed. Reopen it before verifying.".into(),
                     ));
                 }
-                let assignment = finding.assignment.as_ref().ok_or_else(|| {
-                    CoreError::Invalid("Assign a repair owner and verifier before verifying.".into())
-                })?;
-                let verifier = assignment.verifier_bot_id.as_deref().ok_or_else(|| {
-                    CoreError::Invalid("Name an independent verifier before verifying.".into())
-                })?;
-                if verifier == assignment.owner_bot_id {
+                let (owner_id, verifier, verifier_task_id, assignment_at) = {
+                    let assignment = finding.assignment.as_ref().ok_or_else(|| {
+                        CoreError::Invalid(
+                            "Assign a repair owner and verifier before verifying.".into(),
+                        )
+                    })?;
+                    let verifier = assignment.verifier_bot_id.clone().ok_or_else(|| {
+                        CoreError::Invalid("Name an independent verifier before verifying.".into())
+                    })?;
+                    (
+                        assignment.owner_bot_id.clone(),
+                        verifier,
+                        assignment.verifier_task_id.clone(),
+                        assignment.assigned_at.clone(),
+                    )
+                };
+                if verifier == owner_id {
                     return Err(CoreError::Invalid(
                         "The repair owner cannot verify its own repair.".into(),
                     ));
@@ -332,23 +346,52 @@ impl Core {
                         )
                     })?;
                     let run = self.store.counterexample_run(project, run_id)?;
-                    let assignment_at = assignment.assigned_at.as_str();
-                    let finished_at = run.finished_at.as_deref().unwrap_or(run.created_at.as_str());
-                    if run.status != RunStatus::Passed
-                        || run.scenario_id != finding.scenario_id
-                        || run.scenario_version != finding.scenario_version
-                        || run.digest != finding.scenario_digest
-                        || run.id == finding.run_id
-                        || run_finished_before(finished_at, assignment_at)
-                    {
+                    let passing_run = |run: &CounterexampleRun| {
+                        run.status == RunStatus::Passed
+                            && run.scenario_id == finding.scenario_id
+                            && run.scenario_version == finding.scenario_version
+                            && run.digest == finding.scenario_digest
+                            && run.id != finding.run_id
+                            && !run_finished_before(
+                                run.finished_at.as_deref().unwrap_or(&run.created_at),
+                                &assignment_at,
+                            )
+                    };
+                    if !passing_run(&run) {
                         return Err(CoreError::Invalid(
                             "A passing verification needs a passing run of the same scenario version, finished after the repair was assigned.".into(),
                         ));
                     }
+                    let mut variation_run_id = None;
+                    if let Some(variation_id) = body.variation_run_id.as_deref() {
+                        let variation = self.store.counterexample_run(project, variation_id)?;
+                        if variation.id == run.id || !passing_run(&variation) {
+                            return Err(CoreError::Invalid(
+                                "The unseen-variation check needs a second passing run of the same scenario version, finished after the repair was assigned.".into(),
+                            ));
+                        }
+                        variation_run_id = Some(variation_id.to_owned());
+                    }
                     finding.state = FindingState::Verified;
+                    finding.verification = Some(FindingVerification {
+                        verifier_bot_id: verifier.clone(),
+                        task_id: verifier_task_id.clone(),
+                        run_id: Some(run_id.to_owned()),
+                        variation_run_id,
+                        passed: true,
+                        recorded_at: now(),
+                    });
                     finding.updated_at = now();
                 } else {
                     finding.attempts = finding.attempts.saturating_add(1);
+                    finding.verification = Some(FindingVerification {
+                        verifier_bot_id: verifier.clone(),
+                        task_id: verifier_task_id.clone(),
+                        run_id: body.run_id.clone(),
+                        variation_run_id: body.variation_run_id.clone(),
+                        passed: false,
+                        recorded_at: now(),
+                    });
                     if finding.attempts >= MAX_FAILED_REPAIRS {
                         if finding.state != FindingState::Escalated {
                             just_escalated = true;
@@ -376,7 +419,10 @@ impl Core {
     /// `needs_person` so the existing needs-you inbox lists it, or wake the finding's Chief thread
     /// when the repair was a channel-delegated bot task (not a Crew task row) or none was linked.
     /// Nothing is re-dispatched and no policy is written.
-    fn escalate_counterexample_finding(self: &Arc<Self>, finding: &CounterexampleFinding) {
+    pub(crate) fn escalate_counterexample_finding(
+        self: &Arc<Self>,
+        finding: &CounterexampleFinding,
+    ) {
         let reason = format!(
             "Counterexample '{}' still failed verification after {} repairs. Automatic work stopped; a person decides whether to try another owner, take over or retire the scenario.",
             data_text(&finding.title, 120),
@@ -424,29 +470,6 @@ impl Core {
         }
     }
 
-    /// Stops a linked repair task that was waiting for the person once the finding is re-assigned
-    /// or dismissed, so the needs-you inbox does not keep a non-dismissible row for a superseded
-    /// repair. Other task states are left alone.
-    fn stop_waiting_repair_task(&self, task_id: Option<&str>) {
-        let Some(task_id) = task_id else {
-            return;
-        };
-        let Ok(Some(task)) = self.store.crew_task(task_id) else {
-            return;
-        };
-        if task.state != "needs_person" {
-            return;
-        }
-        // `crew_tasks.stop_reason` is a closed set; a person replacing or dismissing the repair
-        // stops it as a lead stop. The finding/card keeps the fuller explanation.
-        if let Err(error) = self
-            .store
-            .move_crew_task(task_id, "stopped", Some("lead_stopped"))
-        {
-            tracing::warn!(%error, task = task_id, "could not stop an escalated Counterexample repair task");
-        }
-    }
-
     /// Dismisses a finding without creating any policy. The digest guards a stale action.
     pub fn crew_counterexample_dismiss_finding(
         &self,
@@ -456,14 +479,9 @@ impl Core {
     ) -> Result<CounterexampleFinding> {
         self.counterexample_access(project)?;
         let reason = safe_note(body.reason.as_deref(), "the dismissal reason")?;
-        let mut waiting_task: Option<String> = None;
         let dismissed =
             self.store
                 .counterexample_transition_finding(project, id, "dismiss", |finding| {
-                    waiting_task = finding
-                        .assignment
-                        .as_ref()
-                        .and_then(|assignment| assignment.task_id.clone());
                     if finding.digest != body.digest {
                         return Err(CoreError::Stale(
                             "The finding changed. Reopen it before dismissing.".into(),
@@ -486,7 +504,6 @@ impl Core {
                     finding.state = FindingState::Dismissed;
                     Ok(())
                 })?;
-        self.stop_waiting_repair_task(waiting_task.as_deref());
         Ok(dismissed)
     }
 }

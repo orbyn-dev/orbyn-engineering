@@ -297,7 +297,7 @@ async function closeWithGrace(agent) {
  * Isolated toolless one-shot text generation using `@cursor/sdk` `Agent.create({ tools: [] })`.
  * Retries with `sandboxOptions: { enabled: false }` if the host lacks sandbox support.
  */
-export async function runCursorOneShot({ sdkModule, apiKey, prompt, model, cwd, platform = process.platform }) {
+export async function runCursorOneShot({ sdkModule, apiKey, prompt, model, cwd, env, platform = process.platform }) {
   if (typeof prompt !== "string" || prompt.trim() === "") {
     throw runtimeError("InvalidRequest", "one_shot requires a non-empty prompt.", "invalid_request");
   }
@@ -320,6 +320,7 @@ export async function runCursorOneShot({ sdkModule, apiKey, prompt, model, cwd, 
       tools: [],
       local: {
         cwd: effectiveCwd,
+        ...(env !== undefined ? { env } : {}),
         autoReview: false,
         sandboxOptions: { enabled: sandboxEnabled },
         settingSources: [],

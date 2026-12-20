@@ -24,7 +24,7 @@ type SettingKey = (typeof KEYS)[number];
 const ACTIVITY = "Activity profile";
 const GIT = "Git fetch interval";
 const HEALTH = "Provider health interval";
-const CADENCE = "Saver waits 3 times longer, Performance half as long, never under one minute.";
+const CADENCE = "Saver waits 3× longer, Performance half as long (min 1 min).";
 const PAGE_READY = 30_000;
 
 type PreferenceWrite = {
@@ -128,7 +128,7 @@ test("choosing Activity profile shows the cadence hint, reveals Reset, reports t
   await expect(profileRadio(page, "Balanced")).toBeChecked();
   await expect(profileRadio(page, "Saver")).not.toBeChecked();
   await expect(profileRadio(page, "Performance")).not.toBeChecked();
-  await expect(page.getByText(CADENCE, { exact: true })).toBeVisible();
+  await expect(rowOf(page, ACTIVITY).getByText(CADENCE)).toBeVisible();
   await expect(resetButton(page, ACTIVITY)).toHaveCount(0);
   await expect(intervalField(page, GIT)).toHaveValue("5");
   await expect(intervalField(page, HEALTH)).toHaveValue("5");
@@ -139,7 +139,7 @@ test("choosing Activity profile shows the cadence hint, reveals Reset, reports t
 
   await expect(profileRadio(page, "Saver")).toBeChecked();
   await expect(resetButton(page, ACTIVITY)).toBeVisible();
-  await expect(page.getByText(CADENCE, { exact: true })).toBeVisible();
+  await expect(rowOf(page, ACTIVITY).getByText(CADENCE)).toBeVisible();
   // Interval rows hold the stored minutes rather than multiplying by 3 in the UI.
   await expect(intervalField(page, GIT)).toHaveValue("5");
   await expect(intervalField(page, HEALTH)).toHaveValue("5");
@@ -157,7 +157,7 @@ test("choosing Activity profile shows the cadence hint, reveals Reset, reports t
   await reloadGeneral(page);
   await expect(profileRadio(page, "Saver")).toBeChecked({ timeout: PAGE_READY });
   await expect(resetButton(page, ACTIVITY)).toBeVisible();
-  await expect(page.getByText(CADENCE, { exact: true })).toBeVisible();
+  await expect(rowOf(page, ACTIVITY).getByText(CADENCE)).toBeVisible();
   await expect(intervalField(page, GIT)).toHaveValue("5");
   await expect(intervalField(page, HEALTH)).toHaveValue("5");
 
@@ -217,7 +217,7 @@ test("typed Git fetch and Provider health intervals write once per row, keep sto
 
   await reloadGeneral(page);
   await expect(profileRadio(page, "Saver")).toBeChecked({ timeout: PAGE_READY });
-  await expect(page.getByText(CADENCE, { exact: true })).toBeVisible();
+  await expect(rowOf(page, ACTIVITY).getByText(CADENCE)).toBeVisible();
   await expect(intervalField(page, GIT)).toHaveValue("12");
   await expect(intervalField(page, HEALTH)).toHaveValue("30");
   await expect(resetButton(page, ACTIVITY)).toBeVisible();

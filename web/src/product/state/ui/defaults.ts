@@ -31,8 +31,6 @@ export const defaults: Prefs = {
   multilineRows: false,
   threadSort: "updated_at",
   projectSort: "updated_at",
-  modelHidden: [],
-  modelOrder: [],
   effortDisplay: "label",
   preferredEditor: null,
   mathRendering: false,

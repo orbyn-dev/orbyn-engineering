@@ -177,10 +177,11 @@ point at each other.
 paths you changed: `cargo fmt --all --check`, `cargo test -p orbyn-contracts` (which
 regenerates the committed wire types), the script checks, `npm run check` in `web`
 when `web/node_modules` exists (it prints a SKIPPED line otherwise), and `cd engine-host && npm test`
-when `engine-host/node_modules` exists (it prints a SKIPPED line otherwise). It also runs the five
-`scripts/` unit tests (`test_ci_timing.py` and `test_main_red.py`, plus
-`host-plan`, `node-host-check` and `smoke-app-install` under `node --test`) since
-`ci.yml` only runs on manual `workflow_dispatch`. It runs no other build or test.
+when `engine-host/node_modules` exists (it prints a SKIPPED line otherwise). It also runs the
+`scripts/` unit tests (`test_ci_timing.py`, `test_main_red.py`, the Counterexamples security gate
+tests under `scripts/counterexamples`, plus `host-plan`, `node-host-check` and
+`smoke-app-install` under `node --test`) since `ci.yml` only runs on manual `workflow_dispatch`. It
+runs no other build or test.
 It is opt-in: run `sh scripts/install-hooks.sh` once per clone (undo with
 `git config --unset core.hooksPath`), and skip it once with `git push --no-verify`. Test it
 with `sh scripts/test_pre_push_hook.sh`.
@@ -253,7 +254,8 @@ cd engine-host && npm ci && npm test
 excluded from the root workspace (`Cargo.toml`) and keep their own `Cargo.lock`. When you
 change the Tauri shell, run `cargo test` in `desktop/src-tauri` too, after staging the
 `build/` and `binaries/` stand-ins its build script needs
-([desktop/README.md](desktop/README.md#testing)). For the opt-in GPUI host, see
+([desktop/README.md](desktop/README.md#testing)). The opt-in GPUI host stays out of
+`ci.yml` and `release.yml` until #3350; verify it locally with
 [desktop/src-gpui/README.md](desktop/src-gpui/README.md#verification).
 
 On pull requests the automatic workflows include

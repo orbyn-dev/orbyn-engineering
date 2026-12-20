@@ -4,7 +4,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::agents::driver::host::HostHub;
+use crate::agents::driver::EngineDriver;
 use crate::error::{CoreError, Result};
 
 const MAX_URL_LENGTH: usize = 16_384;
@@ -116,45 +116,32 @@ pub fn parse_auth_callback_reply(reply: &Value) -> McpAuthCallbackResult {
     McpAuthCallbackResult { connected }
 }
 
-/// Starts MCP server OAuth authentication through the active Claude SDK host.
+/// Starts MCP server OAuth authentication through the engine driver.
 pub async fn mcp_authenticate(
-    host: Option<&HostHub>,
-    engine_id: &str,
+    driver: &dyn EngineDriver,
     server: &str,
 ) -> Result<McpAuthStartResult> {
     let server = validate_server_name(server)?;
-    let hub = host.ok_or_else(|| {
-        CoreError::Unsupported("MCP OAuth requires the Claude SDK engine host.".into())
-    })?;
-    let reply = hub.claude_mcp_authenticate(engine_id, server).await?;
+    let reply = driver.mcp_oauth_start(server).await?;
     Ok(parse_auth_start_reply(&reply))
 }
 
-/// Completes MCP server OAuth authentication by submitting the callback URL to the Claude SDK host.
+/// Completes MCP server OAuth authentication by submitting the callback URL.
 pub async fn mcp_oauth_callback_url(
-    host: Option<&HostHub>,
-    engine_id: &str,
+    driver: &dyn EngineDriver,
     server: &str,
     callback_url: &str,
 ) -> Result<McpAuthCallbackResult> {
     let server = validate_server_name(server)?;
     let validated = validate_callback_url(callback_url)?;
-    let hub = host.ok_or_else(|| {
-        CoreError::Unsupported("MCP OAuth requires the Claude SDK engine host.".into())
-    })?;
-    let reply = hub
-        .claude_mcp_submit_oauth_callback(engine_id, server, &validated)
-        .await?;
+    let reply = driver.mcp_oauth_callback(server, &validated).await?;
     Ok(parse_auth_callback_reply(&reply))
 }
 
-/// Reconnects an MCP server on the active Claude SDK host session.
-pub async fn mcp_reconnect(host: Option<&HostHub>, engine_id: &str, server: &str) -> Result<()> {
+/// Reconnects an MCP server.
+pub async fn mcp_reconnect(driver: &dyn EngineDriver, server: &str) -> Result<()> {
     let server = validate_server_name(server)?;
-    let hub = host.ok_or_else(|| {
-        CoreError::Unsupported("MCP reconnect requires the Claude SDK engine host.".into())
-    })?;
-    let _ = hub.claude_mcp_reconnect(engine_id, server).await?;
+    let _ = driver.mcp_oauth_reconnect(server).await?;
     Ok(())
 }
 

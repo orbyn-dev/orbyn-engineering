@@ -20,12 +20,14 @@ use tokio::time::Instant;
 pub(crate) mod convert;
 mod replay;
 
+pub(super) use convert::{engine_spec, summary_for};
+pub(super) use replay::execute_schedule;
+
 use super::runner::ScenarioRunner;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::source_control::git::git_hardened_capped;
+use crate::source_control::git::{git_hardened_capped, head_commit_blocking};
 use crate::util::{new_id, now};
-use convert::engine_spec;
 
 /// The plan's bounds: at most eight schedules, three fresh repeats and a two-minute replay budget.
 const MAX_SCHEDULES: u32 = 8;
@@ -68,9 +70,44 @@ impl Core {
         project: &str,
         thread: Option<&str>,
     ) -> Result<String> {
+        let Some(root) = self.scenario_checkout_root(project, thread)? else {
+            return Ok("runner".into());
+        };
+        let bytes =
+            git_hardened_capped(&root, &["rev-parse", "--verify", "HEAD^{commit}"], 128).await?;
+        let sha = String::from_utf8_lossy(&bytes).trim().to_owned();
+        if sha.is_empty() {
+            return Err(CoreError::Git(
+                "The checkout has no readable HEAD revision.".into(),
+            ));
+        }
+        Ok(sha)
+    }
+
+    /// The same checkout revision read as [`Self::scenario_revision`], blocking so an answer
+    /// transaction can re-resolve the root and re-read HEAD before it commits. A non-Git project
+    /// keeps the `runner` sentinel; a Git read error fails closed.
+    pub(crate) fn scenario_revision_blocking(
+        &self,
+        project: &str,
+        thread: Option<&str>,
+    ) -> Result<String> {
+        let Some(root) = self.scenario_checkout_root(project, thread)? else {
+            return Ok("runner".into());
+        };
+        head_commit_blocking(&root)
+    }
+
+    /// The checkout root whose revision a run or comparison binds, or `None` for a non-Git
+    /// project. A Git read error fails closed instead of recording a placeholder revision.
+    pub(crate) fn scenario_checkout_root(
+        &self,
+        project: &str,
+        thread: Option<&str>,
+    ) -> Result<Option<std::path::PathBuf>> {
         let owner = self.store.project(project)?;
         if !owner.is_git {
-            return Ok("runner".into());
+            return Ok(None);
         }
         let mut root = std::path::PathBuf::from(&owner.path);
         if let Some(thread_id) = thread {
@@ -79,13 +116,7 @@ impl Core {
                 root = std::path::PathBuf::from(worktree.path);
             }
         }
-        match git_hardened_capped(&root, &["rev-parse", "--verify", "HEAD^{commit}"], 128).await {
-            Ok(bytes) => {
-                let sha = String::from_utf8_lossy(&bytes).trim().to_owned();
-                Ok(if sha.is_empty() { "runner".into() } else { sha })
-            }
-            Err(_) => Ok("runner".into()),
-        }
+        Ok(Some(root))
     }
 
     /// Admits one bounded exploration run for the current scenario version and returns it while
@@ -154,12 +185,19 @@ impl Core {
                 "No Counterexamples runner is available on this device.".into(),
             ));
         };
-        let budget = EngineBudget {
+        let mut budget = EngineBudget {
             max_schedules: capabilities.max_schedules.clamp(1, MAX_SCHEDULES),
             repeats: REPEATS,
             budget_ms: capabilities.budget_ms.clamp(10_000, REPLAY_BUDGET_MS),
         };
-        let spec = engine_spec(&scenario, budget);
+        let mut spec = engine_spec(&scenario, budget);
+        // Each fixture has a cost ceiling: the P6 hand-authored fixtures run at most two schedules
+        // within a 30-second replay budget regardless of the runner's advertised allowance.
+        let ceiling = spec.fixture.cost_ceiling();
+        budget.max_schedules = budget.max_schedules.min(ceiling.max_schedules);
+        budget.repeats = budget.repeats.min(ceiling.repeats);
+        budget.budget_ms = budget.budget_ms.min(ceiling.budget_ms);
+        spec.budget = budget;
         let plans = generate_schedules(&spec, &budget);
         if plans.is_empty() {
             return Err(CoreError::Invalid(
@@ -240,7 +278,7 @@ impl Core {
     /// Persists the replay outcome only while the run is still running; a cancellation wins.
     /// A scenario change or revoked trust makes the run stale, never a pass or a finding.
     async fn counterexample_settle(
-        &self,
+        self: &Arc<Self>,
         run: &CounterexampleRun,
         scenario: &CounterexampleScenario,
         outcome: ReplayOutcome,
@@ -284,57 +322,68 @@ impl Core {
             }
             return settled.map(|_| ());
         }
-        let settled =
-            self.store
-                .counterexample_transition_run(&run.project_id, &run.id, "finish", |row| {
-                    if row.status != RunStatus::Running {
-                        return Ok(());
-                    }
-                    row.status = outcome.status;
-                    row.report = outcome.report.clone();
-                    row.runner = outcome.runner.clone();
-                    row.error = outcome.error.clone();
-                    row.finished_at = Some(finished.clone());
-                    Ok(())
-                });
-        let record = match settled {
-            Ok(record) => record,
-            Err(error) => {
-                let _ = self
-                    .store
-                    .counterexample_interrupt_run(&run.project_id, &run.id);
-                return Err(error);
-            }
+        let projected = if outcome.status == RunStatus::Failed {
+            let mut projected = run.clone();
+            projected.status = outcome.status;
+            projected.report = outcome.report.clone();
+            projected.runner = outcome.runner.clone();
+            projected.error = outcome.error.clone();
+            projected.finished_at = Some(finished.clone());
+            Some(projected)
+        } else {
+            None
         };
-        if record.status == RunStatus::Failed {
-            let Some(report) = record.report.as_ref() else {
-                return Ok(());
-            };
-            if let Some(finding) = self.propose_counterexample_finding(scenario, &record, report) {
-                // An active finding for the same scenario version already covers this recurrence:
-                // keep it (and its repair attempts) instead of creating a fresh one. A new failure
-                // after a finding was verified or dismissed is a new record.
-                let existing = self
-                    .store
-                    .counterexample_finding_by_digest(&run.project_id, &finding.digest)?;
-                let covered = existing.as_ref().is_some_and(|existing| {
-                    matches!(
-                        existing.state,
-                        FindingState::Open
-                            | FindingState::Assigned
-                            | FindingState::Verifying
-                            | FindingState::Escalated
-                    )
-                });
-                let already = self
-                    .store
-                    .counterexample_finding_for_run(&run.project_id, &run.id)?
-                    .is_some();
-                if !covered && !already {
-                    self.store.counterexample_insert_finding(&finding)?;
-                    self.emit_finding_event(&finding);
+        let finding = projected
+            .as_ref()
+            .and_then(|projected| projected.report.as_ref().map(|report| (projected, report)))
+            .and_then(|(projected, report)| {
+                self.propose_counterexample_finding(scenario, projected, report)
+            });
+        let events = finding.as_ref().map(finding_events).unwrap_or_default();
+        let finding_for_tx = finding.as_ref().map(|finding| (finding, events));
+        let settled = self.store.counterexample_settle_run(
+            &run.project_id,
+            &run.id,
+            "finish",
+            move |row| {
+                if row.status != RunStatus::Running {
+                    return Ok(());
                 }
-            }
+                row.status = outcome.status;
+                row.report = outcome.report.clone();
+                row.runner = outcome.runner.clone();
+                row.error = outcome.error.clone();
+                row.finished_at = Some(finished.clone());
+                Ok(())
+            },
+            finding_for_tx,
+        );
+        if let Err(error) = settled {
+            let _ = self
+                .store
+                .counterexample_interrupt_run(&run.project_id, &run.id);
+            return Err(error);
+        }
+        // A newly created finding gets one automatic repair owner and a different independent
+        // verifier. Re-running a scenario version that already has an active finding writes no
+        // new finding, so its attempts and assignment stay untouched.
+        if let Ok(Some(created)) = self
+            .store
+            .counterexample_finding_for_run(&run.project_id, &run.id)
+            && created.state == FindingState::Open
+            && created.assignment.is_none()
+        {
+            let core = self.clone();
+            let project = created.project_id;
+            let finding_id = created.id;
+            tokio::spawn(async move {
+                if let Err(error) = core
+                    .counterexample_auto_dispatch_finding(&project, &finding_id)
+                    .await
+                {
+                    tracing::debug!(%error, finding = %finding_id, "automatic Counterexample repair was not dispatched");
+                }
+            });
         }
         Ok(())
     }
@@ -342,6 +391,12 @@ impl Core {
     pub fn crew_counterexample_run(&self, project: &str, id: &str) -> Result<CounterexampleRun> {
         self.counterexample_access(project)?;
         self.store.counterexample_run(project, id)
+    }
+
+    /// A person removes one finished run that no finding references.
+    pub fn crew_counterexample_delete_run(&self, project: &str, id: &str) -> Result<()> {
+        self.counterexample_access(project)?;
+        self.store.counterexample_delete_run(project, id)
     }
 
     /// Cancels a live run and signals its runner process. A finished run cannot be cancelled and
@@ -375,58 +430,46 @@ impl Core {
         };
         Ok(record)
     }
+}
 
-    /// Publishes a finding as a persisted thread event in the Chief conversation, with a plain
-    /// fallback message. Reopening the thread redraws the same card; the payload carries ids only.
-    fn emit_finding_event(&self, finding: &CounterexampleFinding) {
-        let Some(thread_id) = finding.thread_id.as_deref() else {
-            return;
-        };
-        match self.store.thread(thread_id) {
-            Ok(thread) if thread.project_id == finding.project_id => {}
-            _ => return,
-        }
-        let message_id = format!("crew-counterexample-{}", finding.id);
-        let payload = json!({
-            "findingId": finding.id,
-            "digest": finding.digest,
-            "projectId": finding.project_id,
-            "scenarioId": finding.scenario_id,
-            "scenarioVersion": finding.scenario_version,
-            "runId": finding.run_id,
-            "title": finding.title,
-            "summary": finding.summary,
-            "violation": finding.violation,
-            "confidence": finding.confidence,
-            "earliest": finding.earliest,
-            "reducedSteps": finding.reduced.as_ref().map(|reduced| reduced.steps.len()),
-            "ownerBotId": finding.assignment.as_ref().map(|one| &one.owner_bot_id),
-            "verifierBotId": finding.assignment.as_ref().and_then(|one| one.verifier_bot_id.as_ref()),
-            "messageId": message_id,
-        });
-        let body = format!(
-            "**Counterexample** — {}\n\n{}\n\nOpen the finding card to replay it.",
-            finding.title, finding.summary
-        );
-        let events = [
-            AgUiEvent::Custom {
-                name: "crew.counterexample_finding".into(),
-                value: payload,
-            },
-            AgUiEvent::TextMessageStart {
-                message_id: message_id.clone(),
-                role: "assistant".into(),
-            },
-            AgUiEvent::TextMessageContent {
-                message_id: message_id.clone(),
-                delta: body,
-            },
-            AgUiEvent::TextMessageEnd { message_id },
-        ];
-        for event in events {
-            if let Err(error) = self.store.append_thread_event(thread_id, &event) {
-                tracing::warn!(%error, thread_id, "could not append a Counterexample finding event");
-            }
-        }
-    }
+/// The persisted Chief-thread finding event and its plain fallback message. The payload carries
+/// ids and bounded display fields only; the store writes these with the finding in one commit.
+fn finding_events(finding: &CounterexampleFinding) -> Vec<AgUiEvent> {
+    let message_id = format!("crew-counterexample-{}", finding.id);
+    let payload = json!({
+        "findingId": finding.id,
+        "digest": finding.digest,
+        "projectId": finding.project_id,
+        "scenarioId": finding.scenario_id,
+        "scenarioVersion": finding.scenario_version,
+        "runId": finding.run_id,
+        "title": finding.title,
+        "summary": finding.summary,
+        "violation": finding.violation,
+        "confidence": finding.confidence,
+        "earliest": finding.earliest,
+        "reducedSteps": finding.reduced.as_ref().map(|reduced| reduced.steps.len()),
+        "ownerBotId": finding.assignment.as_ref().map(|one| &one.owner_bot_id),
+        "verifierBotId": finding.assignment.as_ref().and_then(|one| one.verifier_bot_id.as_ref()),
+        "messageId": message_id,
+    });
+    let body = format!(
+        "**Counterexample** — {}\n\n{}\n\nOpen the finding card to replay it.",
+        finding.title, finding.summary
+    );
+    vec![
+        AgUiEvent::Custom {
+            name: "crew.counterexample_finding".into(),
+            value: payload,
+        },
+        AgUiEvent::TextMessageStart {
+            message_id: message_id.clone(),
+            role: "assistant".into(),
+        },
+        AgUiEvent::TextMessageContent {
+            message_id: message_id.clone(),
+            delta: body,
+        },
+        AgUiEvent::TextMessageEnd { message_id },
+    ]
 }

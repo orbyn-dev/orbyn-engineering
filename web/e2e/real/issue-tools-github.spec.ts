@@ -21,8 +21,8 @@ import { settled, startProject, type Service } from "./service";
  *
  * Opt in with `ORBYN_E2E_REAL_GITHUB=1`: the spec needs a private scratch repository the signed-in account can read
  * (`ORBYN_E2E_REAL_GITHUB_REPO`, default kinqsradio/orbyn-m27-listener-test) and its issue `ORBYN_E2E_REAL_GITHUB_ISSUE`
- * (default 2, closed). It is skipped without the opt-in, without a signed-in `gh` or without read access, so CI stays
- * green. The run never reads, prints or types a token: `gh` finds its own sign-in through the real HOME and
+ * (default 2, closed). Only an absent opt-in skips the tests. An explicit run requires a signed-in `gh` with read
+ * access. The run never reads, prints or types a token: `gh` finds its own sign-in through the real HOME and
  * GH_CONFIG_DIR, and the service's data, engine and config folders stay temporary.
  */
 
@@ -35,26 +35,21 @@ const NOTE =
 
 /** A GET through the real `gh`, JSON-parsed; the read-back every assertion below compares against. */
 function ghGet<T>(path: string): T {
-  return JSON.parse(
-    execFileSync("gh", ["api", path], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }),
-  ) as T;
-}
-
-function canReadScratchRepo(): boolean {
-  if (process.env.ORBYN_E2E_REAL_GITHUB !== "1") return false;
   try {
-    ghGet(`repos/${REPO}/issues/${ISSUE}`);
-    return true;
+    return JSON.parse(
+      execFileSync("gh", ["api", path], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }),
+    ) as T;
   } catch {
-    return false;
+    // Neither CLI output nor malformed JSON belongs in the test report.
+    throw new Error("GitHub scratch read failed. Check gh sign-in, repository access and the configured issue.");
   }
 }
 
 test.skip(
-  !canReadScratchRepo(),
+  process.env.ORBYN_E2E_REAL_GITHUB !== "1",
   "Real GitHub run: set ORBYN_E2E_REAL_GITHUB=1 with a signed-in gh that can read the scratch repository.",
 );
 test.setTimeout(120_000);
@@ -97,6 +92,7 @@ let ghLog = "";
 let before: GhIssue;
 
 test.beforeAll(async () => {
+  before = ghGet<GhIssue>(`repos/${REPO}/issues/${ISSUE}`);
   tmp = mkdtempSync(join(tmpdir(), "orbyn-real-gh-"));
   // A `gh` in front of the real one that appends its argv to a log and runs the real program, so the run can show no
   // write was sent. It handles no token; the real `gh` does its own sign-in lookup.
@@ -110,7 +106,6 @@ test.beforeAll(async () => {
     `#!/usr/bin/env node\nconst { appendFileSync } = require("node:fs");\nconst { spawnSync } = require("node:child_process");\nappendFileSync(${JSON.stringify(ghLog)}, JSON.stringify(process.argv.slice(2)) + "\\n");\nprocess.exit(spawnSync(${JSON.stringify(real)}, process.argv.slice(2), { stdio: "inherit" }).status ?? 1);\n`,
   );
   chmodSync(join(bin, "gh"), 0o755);
-  before = ghGet<GhIssue>(`repos/${REPO}/issues/${ISSUE}`);
   ({ service, projectId } = await startProject({
     fakeEngines: true,
     issues: true,

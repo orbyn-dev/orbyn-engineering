@@ -116,16 +116,21 @@ impl Core {
             Some(task) => format!("Reconcile interrupted Crew task {task}"),
             None => format!("Reconcile interrupted Crew bot @{bot_id} after restart"),
         };
+        let progress = self.checkpoint_progress(
+            Some(&thread.id),
+            run_id.as_deref().or(Some(&checkpoint_run)),
+            task.as_deref(),
+        );
         let request = SaveCheckpointRequest {
             run_id: checkpoint_run,
             bot_id: bot_id.clone(),
             thread_id: Some(thread.id.clone()),
             objective,
-            completed_steps: vec![],
-            changed_files: vec![],
+            completed_steps: progress.completed_steps,
+            changed_files: progress.changed_files,
             assumptions: vec![],
             remaining_tasks: vec!["Check prior effects before resuming this task.".into()],
-            verified_evidence: vec![],
+            verified_evidence: progress.verified_evidence,
             checkpoint_ref: Some(task.clone().unwrap_or_else(|| thread.id.clone())),
             replay_safety: ReplaySafetyClass::Unknown,
             interruption_reason: Some(RESTART_INTERRUPTED_REASON.into()),

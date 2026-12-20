@@ -1,27 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { opencodeFamily } from "../../src/families/opencode.mjs";
-import { claudeFamily } from "../../src/families/claude.mjs";
 import { codexFamily } from "../../src/families/codex.mjs";
 import { cursorFamily } from "../../src/families/cursor.mjs";
 import { piFamily } from "../../src/families/pi.mjs";
 import { acpFamily } from "../../src/families/acp.mjs";
 import { bootHost as startHost } from "../support/harness.mjs";
 
-test("6-family background capability matrix is declared honestly", async () => {
+test("5-family background capability matrix is declared honestly", async () => {
   const families = [
     {
       name: "opencode",
       family: opencodeFamily({ loadSdk: async () => ({ createOpencodeClient: () => ({}) }) }),
       report: true,
       hold: true,
-      stop: true,
-    },
-    {
-      name: "claude",
-      family: claudeFamily({ loadSdk: async () => ({}) }),
-      report: true,
-      hold: false,
       stop: true,
     },
     {
@@ -196,89 +188,6 @@ test("opencode: shellStarted includes cwd and closeSession defers teardown until
 
   // Once the last open task ended, deferred closeSession cleans up and stops the server.
   assert.equal(stoppedServers, 1, "server stops after last deferred background task ends");
-  h.close();
-});
-
-test("claude: task_started enriches command/description/cwd, stopTask forwards, and closeSession emits killed for open tasks", async () => {
-  const stoppedTasks = [];
-  let pushMsg;
-  const sdk = {
-    query: () => {
-      const queue = [];
-      let resolveWait;
-      pushMsg = (msg) => {
-        if (resolveWait) {
-          const r = resolveWait;
-          resolveWait = null;
-          r({ value: msg, done: false });
-        } else {
-          queue.push(msg);
-        }
-      };
-      return {
-        stopTask: async (taskId) => {
-          stoppedTasks.push(taskId);
-        },
-        close: () => {},
-        [Symbol.asyncIterator]() {
-          return {
-            next() {
-              if (queue.length > 0) return Promise.resolve({ value: queue.shift(), done: false });
-              return new Promise((resolve) => {
-                resolveWait = resolve;
-              });
-            },
-          };
-        },
-      };
-    },
-  };
-
-  const h = startHost(claudeFamily({ loadSdk: async () => sdk }));
-  await h.next((f) => f.type === "hello");
-  h.send({ id: 1, type: "init", protocol: 1, instance: "claude-bg" });
-  assert.equal((await h.next((f) => f.id === 1)).ok, true);
-
-  h.send({ id: 2, type: "open", operation: "create", sessionId: "c1", cwd: "/work", options: {} });
-  assert.equal((await h.next((f) => f.id === 2)).ok, true);
-
-  h.send({ id: 3, type: "send", sessionId: "c1", message: "start bg shell" });
-  assert.equal((await h.next((f) => f.id === 3)).ok, true);
-
-  pushMsg({
-    type: "system",
-    subtype: "task_started",
-    task_id: "bash_42",
-    task_type: "local_bash",
-    tool_use_id: "toolu_99",
-    command: "gh pr checks --watch",
-    description: "Watch PR checks",
-    cwd: "/work/repo",
-  });
-
-  const started = await h.next((f) => f.type === "background" && f.event.type === "started");
-  assert.equal(started.event.id, "bash_42");
-  assert.equal(started.event.kind, "shell");
-  assert.equal(started.event.toolCallId, "toolu_99");
-  assert.equal(started.event.command, "gh pr checks --watch");
-  assert.equal(started.event.description, "Watch PR checks");
-  assert.equal(started.event.cwd, "/work/repo");
-
-  // stopTask forwards cleanly.
-  h.send({ id: 4, type: "stopTask", sessionId: "c1", taskId: "bash_42" });
-  const stopRes = await h.next((f) => f.id === 4);
-  assert.equal(stopRes.ok, true);
-  assert.deepEqual(stopRes.result, { stopped: true });
-  assert.deepEqual(stoppedTasks, ["bash_42"]);
-
-  // Close session while task is still open (no task_notification arrived) -> emits ended with status "killed".
-  h.send({ id: 5, type: "closeSession", sessionId: "c1" });
-  const killed = await h.next((f) => f.type === "background" && f.event.type === "ended");
-  assert.equal(killed.event.id, "bash_42");
-  assert.equal(killed.event.kind, "shell");
-  assert.equal(killed.event.status, "killed");
-  assert.equal((await h.next((f) => f.id === 5)).ok, true);
-
   h.close();
 });
 

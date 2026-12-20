@@ -57,7 +57,11 @@ fn plugins_overview_lists_builtin_and_beta_catalog_with_expected_defaults() {
             .iter()
             .find(|plugin| plugin.id == id)
             .unwrap();
-        assert!(plugin.enabled, "{id} should be enabled by default");
+        assert_eq!(
+            plugin.enabled,
+            id != "streaming_voice",
+            "{id} default enabled state"
+        );
         assert!(!plugin.beta);
         assert!(plugin.always_enableable);
         assert!(plugin.configurable);
@@ -81,7 +85,7 @@ fn plugins_overview_lists_builtin_and_beta_catalog_with_expected_defaults() {
 
     assert!(!overview.computer_use.enabled);
     assert_eq!(overview.computer_use.mode, ComputerMode::Off);
-    assert!(overview.voice.enabled);
+    assert!(!overview.voice.enabled);
 }
 
 #[test]
@@ -325,6 +329,53 @@ fn validation_and_sub_apis_work_as_specified() {
             hotkey: "   ".into(),
             ..VoiceConfig::default()
         })
+        .unwrap_err();
+    assert!(matches!(err, CoreError::Invalid(_)));
+    for valid in [
+        "Option+Space",
+        "Option+Enter",
+        "Option+ArrowUp",
+        "Option+F1",
+        "Option+F24",
+    ] {
+        core.set_voice_config(VoiceConfig {
+            hotkey: valid.into(),
+            ..VoiceConfig::default()
+        })
+        .unwrap_or_else(|err| panic!("{valid} should be accepted: {err:?}"));
+    }
+    for invalid in [
+        "Space",
+        "Option+Banana",
+        "Option+Shift",
+        "Option+Space+V",
+        "Option+Return",
+        "Option+Up",
+        "Option+Down",
+        "Option+Left",
+        "Option+Right",
+        "Option+F01",
+        "Option+F25",
+    ] {
+        let err = core
+            .set_voice_config(VoiceConfig {
+                hotkey: invalid.into(),
+                ..VoiceConfig::default()
+            })
+            .unwrap_err();
+        assert!(
+            matches!(err, CoreError::Invalid(_)),
+            "{invalid} should be rejected"
+        );
+    }
+    let err = core
+        .toggle_plugin(
+            "streaming_voice",
+            PluginToggleRequest {
+                enabled: true,
+                config: Some(json!({ "hotkey": "Option+Up" })),
+            },
+        )
         .unwrap_err();
     assert!(matches!(err, CoreError::Invalid(_)));
 

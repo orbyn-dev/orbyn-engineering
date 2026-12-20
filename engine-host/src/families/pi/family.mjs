@@ -266,7 +266,17 @@ export function piFamily({
               }
               // Without a session, host-wide like Muse: a throwaway `pi --mode rpc --no-session --offline` lists what Pi reports and is stopped.
               const session = await throwaway(
-                { cwd: request.cwd, options: { piPath: request.piPath, args: request.args, extensionPath: request.extensionPath, extensionSha256: request.extensionSha256 }, confinement: request.confinement },
+                {
+                  cwd: request.cwd,
+                  options: {
+                    piPath: request.piPath,
+                    args: request.args,
+                    extensionPath: request.extensionPath,
+                    extensionSha256: request.extensionSha256,
+                    env: request.options?.env ?? request.env,
+                  },
+                  confinement: request.confinement,
+                },
                 { ephemeral: true },
               );
               try {

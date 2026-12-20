@@ -1,11 +1,10 @@
 //! The Return Briefing read model: one bounded snapshot of the six durable record groups,
 //! and the pure aggregation that turns it into the wire contract.
 //!
-//! Loading and aggregation are separate on purpose: `kernel::load_snapshot`
-//! makes the bounded store reads and takes the single host timestamp; `aggregate` turns the
-//! resulting snapshot into the wire value and takes no clock, database or environment of its own.
-//! The original `Core::crew_return_briefing_original` keeps its own inline reads and aggregation as
-//! the independent fallback.
+//! Loading and aggregation are separate on purpose: `kernel::load_snapshot` (and the legacy
+//! host fallback) make the bounded store reads and take the single host timestamp; `aggregate`
+//! turns the resulting snapshot into the wire value and takes no clock, database or environment
+//! of its own.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -66,6 +65,7 @@ pub(crate) fn aggregate(snapshot: BriefingSnapshot) -> CrewReturnBriefing {
     let mut discovered_regressions = Vec::new();
     let mut paused_checkpoints = Vec::new();
     let mut next_actions = BTreeSet::new();
+    let paused_routine_receipts = paused_receipts.clone();
 
     let mut seen_verified = HashSet::new();
     let mut seen_blockers = HashSet::new();
@@ -336,6 +336,7 @@ pub(crate) fn aggregate(snapshot: BriefingSnapshot) -> CrewReturnBriefing {
         paused_checkpoints,
         recommended_next_actions: next_actions.into_iter().collect(),
         routines,
+        paused_routine_receipts: Some(paused_routine_receipts),
         generated_at,
     }
 }

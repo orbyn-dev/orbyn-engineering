@@ -11,6 +11,7 @@ import { useNow } from "../../../lib/useNow";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { ErrorState, Loading } from "../../../product/ui/states";
+import { ProjectImageActivity } from "../../../product/ui/badges";
 import {
   arrangeThreads,
   dropVerb,
@@ -67,7 +68,9 @@ interface SidebarProps {
 export const Sidebar = memo(function Sidebar({ route, returnTo = { name: "home" }, inert = false }: SidebarProps) {
   return (
     <>
-      <ChatSidebar route={route} returnTo={returnTo} inert={inert} />
+      <ProjectImageActivity.Provider value={!inert}>
+        <ChatSidebar route={route} returnTo={returnTo} inert={inert} />
+      </ProjectImageActivity.Provider>
       {inert ? <SlimSidebar route={route} /> : null}
     </>
   );
@@ -484,7 +487,7 @@ function ChatSidebar({ route, inert, returnTo }: SidebarProps) {
                 {shown.pinned.length ? <li className="side-label">Pinned</li> : null}
                 {shown.pinned.map((thread) => row(thread, "pinned", false))}
                 {dragging ? <DragBoundary label="Active" section="active" active={dragTarget === "active"} /> : null}
-                {!foldersView && !ledger && shown.active.length ? <li className="side-label">Recent</li> : null}
+                {!foldersView && !ledger && shown.active.length ? <li className="side-label">Teammates</li> : null}
                 {ledger
                   ? ledgerGroups.map((group) =>
                       group.rows.length === 0

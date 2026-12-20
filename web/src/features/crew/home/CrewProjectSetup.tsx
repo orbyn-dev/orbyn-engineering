@@ -7,11 +7,7 @@ import { NativeButton, NativeSelect } from "../../../ui/native";
 import { BotFace } from "../bot-faces";
 import { CrewGoalSetup } from "./CrewGoalSetup";
 import { SetupRulesCard } from "./CrewProjectSetupRules";
-import {
-  CUSTOM_BOT_ROLE_OPTIONS,
-  isCoreRoleId,
-  type CustomBotRole,
-} from "./botRole";
+import { BOT_ROLE_LABELS, BOT_ROLE_RESPONSIBILITY, CUSTOM_BOT_ROLE_OPTIONS, isCoreRoleId, type HomeBotRole } from "./botRole";
 import { buildCustomCrewRole, toWireProvider } from "./crewProfileCodec";
 import {
   CREW_PROVIDERS,
@@ -183,7 +179,9 @@ function CrewProjectSetupForm({
     getBotSelection(effectiveProjectId, id),
   );
   useLegacySelectionMigration(effectiveProjectId, draft.roles, byEngine, selection.views, selection.updateView, selection.isCurrentScope, loading === "ready" && !probing && !userEditedRef.current);
-  const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
+  const [newRoleType, setNewRoleType] = useState<HomeBotRole>("build");
+  const hasChief = draft.roles.some((role) => role.id.toLowerCase() === "chief");
+  const effectiveNewRoleType: HomeBotRole = hasChief && newRoleType === "chief" ? "build" : newRoleType;
 
   useEffect(() => {
     const abort = new AbortController();
@@ -288,29 +286,35 @@ function CrewProjectSetupForm({
     setAnnouncement(message);
   };
 
-  const handleAddRole = (roleType: CustomBotRole) => {
+  const handleAddRole = (roleType: HomeBotRole) => {
     userEditedRef.current = true;
+    if (roleType === "chief") setNewRoleType("build");
     setDraft((current) => {
-      const provider = installedProviders[0] ?? "Claude SDK";
+      if (roleType === "chief") {
+        // The reserved id may appear only once, even if two renders click Add role.
+        if (current.roles.some((role) => role.id.toLowerCase() === "chief")) return current;
+        const configured = global.roles.find((role) => role.id.toLowerCase() === "chief");
+        const configuredProvider = configured?.provider.trim() ?? "";
+        const provider = configuredProvider || installedProviders[0] || CREW_PROVIDERS[0]!;
+        const model = configuredProvider && configured?.model.trim()
+          ? configured.model.trim()
+          : defaultModelForProvider(liveModelsFor(provider));
+        const effort = configuredProvider ? (configured?.effort ?? "Default")
+          : defaultEffortForModel(provider, model, "Default", byEngine[toWireProvider(provider)]);
+        const next: CrewRoleConfig = {
+          id: "chief", role: "chief", provider, model, effort,
+          faceStyle: configured?.faceStyle ?? global.defaultFaceStyle,
+          name: configured?.name.trim() || BOT_ROLE_LABELS.chief,
+          responsibility: configured?.responsibility.trim() || BOT_ROLE_RESPONSIBILITY.chief,
+          isolatedWorktree: false, enabled: true,
+        };
+        return { ...current, roles: [...current.roles, next] };
+      }
+      const provider = installedProviders[0] || CREW_PROVIDERS[0]!;
       const model = defaultModelForProvider(liveModelsFor(provider));
-      const effort = defaultEffortForModel(
-        provider,
-        model,
-        "Default",
-        byEngine[toWireProvider(provider)],
-      );
-      const next = buildCustomCrewRole(
-        roleType,
-        current.roles,
-        provider,
-        model,
-        effort,
-        global.defaultFaceStyle,
-      );
-      return {
-        ...current,
-        roles: [...current.roles, next],
-      };
+      const effort = defaultEffortForModel(provider, model, "Default", byEngine[toWireProvider(provider)]);
+      const next = buildCustomCrewRole(roleType, current.roles, provider, model, effort, global.defaultFaceStyle);
+      return { ...current, roles: [...current.roles, next] };
     });
   };
 
@@ -547,12 +551,12 @@ function CrewProjectSetupForm({
                 <NativeSelect
                   ariaLabel="New role type"
                   className="ch-role-type-add"
-                  options={CUSTOM_BOT_ROLE_OPTIONS}
-                  value={newRoleType}
+                  options={hasChief ? CUSTOM_BOT_ROLE_OPTIONS : [{ value: "chief", label: BOT_ROLE_LABELS.chief }, ...CUSTOM_BOT_ROLE_OPTIONS]}
+                  value={effectiveNewRoleType}
                   disabled={locked}
-                  onChange={(value) => setNewRoleType(value as CustomBotRole)}
+                  onChange={(value) => setNewRoleType(value as HomeBotRole)}
                 />
-                <NativeButton variant="ghost" size="sm" onClick={() => handleAddRole(newRoleType)}>
+                <NativeButton variant="ghost" size="sm" onClick={() => handleAddRole(effectiveNewRoleType)}>
                   + Add role
                 </NativeButton>
               </div>

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { navigate, useRoute } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
+import { Loading } from "../../../product/ui/states";
 import {
   ApiFailure,
   securityApi,
@@ -47,6 +49,10 @@ export function SecurityReviewPage({
   initialProjectId,
 }: SecurityReviewPageProps = {}) {
   const workspaceProjects = useWorkspace((state) => state.projects.data);
+  const route = useRoute();
+  const projectsLoaded = explicitProjects !== undefined || workspaceProjects !== null;
+  const routeReportId = route.name === "security-review" ? route.reportId : undefined;
+  const routeFindingId = route.name === "security-review" ? route.findingId : undefined;
 
   const projects = useMemo<SecurityProjectOption[]>(() => {
     if (explicitProjects) return explicitProjects;
@@ -78,11 +84,14 @@ export function SecurityReviewPage({
   const [deleting, setDeleting] = useState(false);
   const [updatingFinding, setUpdatingFinding] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [routeError, setRouteError] = useState<string | null>(null);
 
   const previewAbortRef = useRef<AbortController | null>(null);
   const submitAbortRef = useRef<AbortController | null>(null);
   const reportAbortRef = useRef<AbortController | null>(null);
   const submitLockRef = useRef(false);
+  const activeReportIdRef = useRef<string | null>(null);
+  activeReportIdRef.current = activeReport?.id ?? null;
 
   // Ensure selectedProjectId stays valid when the project list arrives or shrinks.
   useEffect(() => {
@@ -125,6 +134,7 @@ export function SecurityReviewPage({
   // Clear all private state on project switch or when project trust is revoked.
   useEffect(() => {
     clearPrivateState();
+    setRouteError(null);
   }, [selectedProjectId, selectedProject?.trusted, clearPrivateState]);
 
   // Load report history when a trusted project is selected.
@@ -189,6 +199,93 @@ export function SecurityReviewPage({
     return () => controller.abort();
   }, [selectedProject, selectedPaths, refreshNonce, clearPrivateState]);
 
+  // A deep link names a saved report and optionally one finding of it. The report id is
+  // resolved on the selected trusted project first (the common case), then across the
+  // other trusted projects' report lists; switching project clears private state and the
+  // next pass loads the report on its project.
+  useEffect(() => {
+    if (route.name !== "security-review" || !route.reportId || activeReportIdRef.current === route.reportId) return;
+    if (!projectsLoaded) return;
+    const controller = new AbortController();
+    const reportId = route.reportId;
+    setRouteError(null);
+    void (async () => {
+      if (selectedProject?.trusted) {
+        try {
+          const report = await securityApi.getReport(selectedProject.id, reportId, controller.signal);
+          if (controller.signal.aborted) return;
+          const finding = routeFindingId ? report.findings.find((item) => item.id === routeFindingId) : undefined;
+          setActiveReport(report);
+          setActiveFindingId(finding?.id ?? null);
+          setView(finding ? "finding" : "report");
+          setReportError(routeFindingId && !finding ? "That finding was not found in this report." : null);
+          setRouteError(null);
+          return;
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          if (isAccessLoss(error)) {
+            clearPrivateState();
+            setRouteError(errorMessage(error));
+            return;
+          }
+          if (!(error instanceof ApiFailure) || error.status !== 404) {
+            setRouteError(errorMessage(error));
+            return;
+          }
+        }
+      }
+      let lookupError: unknown = null;
+      for (const project of projects) {
+        if (!project.trusted || project.id === selectedProject?.id) continue;
+        try {
+          const items = await securityApi.listReports(project.id, controller.signal);
+          if (controller.signal.aborted) return;
+          if (items.some((item) => item.id === reportId)) {
+            setSelectedProjectId(project.id);
+            return;
+          }
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          if (isAccessLoss(error)) continue;
+          lookupError = error;
+        }
+      }
+      if (!controller.signal.aborted) {
+        setRouteError(lookupError ? errorMessage(lookupError) : "That report was not found in a trusted project.");
+      }
+    })();
+    return () => controller.abort();
+  }, [route, routeFindingId, projectsLoaded, projects, selectedProject, clearPrivateState]);
+
+  useEffect(() => {
+    if (route.name !== "security-review" || routeReportId) return;
+    setView("start");
+    setActiveFindingId(null);
+    setReportError(null);
+    setRouteError(null);
+  }, [route.name, routeReportId]);
+
+  useEffect(() => {
+    if (route.name !== "security-review" || !routeReportId || !activeReport) return;
+    if (routeReportId !== activeReport.id) return;
+    if (routeFindingId) {
+      const finding = activeReport.findings.find((item) => item.id === routeFindingId);
+      if (finding) {
+        setActiveFindingId(finding.id);
+        setView("finding");
+        setReportError(null);
+      } else {
+        setActiveFindingId(null);
+        setView("report");
+        setReportError("That finding was not found in this report.");
+      }
+      return;
+    }
+    setActiveFindingId(null);
+    setView("report");
+    setReportError(null);
+  }, [route.name, routeReportId, routeFindingId, activeReport]);
+
   const handleTogglePath = useCallback((path: string) => {
     setConfirmed(false);
     setSubmitError(null);
@@ -230,6 +327,7 @@ export function SecurityReviewPage({
       setConfirmed(false);
       setIdempotencyKey(makeIdempotencyKey());
       setView("report");
+      navigate({ name: "security-review", reportId: report.id });
       setSummaries((prev) => [
         {
           id: report.id,
@@ -283,6 +381,7 @@ export function SecurityReviewPage({
         setActiveReport(report);
         setActiveFindingId(null);
         setView("report");
+        navigate({ name: "security-review", reportId: report.id });
       } catch (error) {
         if (controller.signal.aborted) return;
         if (isAccessLoss(error)) {
@@ -339,6 +438,7 @@ export function SecurityReviewPage({
       setActiveReport(null);
       setActiveFindingId(null);
       setView("start");
+      navigate({ name: "security-review" });
     } catch (error) {
       if (isAccessLoss(error)) {
         clearPrivateState();
@@ -354,11 +454,25 @@ export function SecurityReviewPage({
     () => activeReport?.findings.find((f) => f.id === activeFindingId) ?? null,
     [activeReport, activeFindingId],
   );
+  const resolvingRouteReport =
+    route.name === "security-review" &&
+    routeReportId !== undefined &&
+    activeReport?.id !== routeReportId &&
+    routeError === null;
 
   return (
     <div className="psr-page">
       <div className="psr-layout">
         <div className="psr-main">
+          {routeError && (
+            <div className="psr-banner psr-banner-danger" role="alert">
+              {routeError}
+            </div>
+          )}
+          {resolvingRouteReport ? (
+            <Loading label="Opening report" rows={4} />
+          ) : (
+            <>
           {view === "start" && (
             <SecurityReviewStart
               projects={projects}
@@ -394,11 +508,13 @@ export function SecurityReviewPage({
                 setActiveFindingId(finding.id);
                 setReportError(null);
                 setView("finding");
+                navigate({ name: "security-review", reportId: activeReport.id, findingId: finding.id });
               }}
               onDeleteReport={handleDeleteReport}
               onStartNewReview={() => {
                 setActiveFindingId(null);
                 setView("start");
+                navigate({ name: "security-review" });
               }}
             />
           )}
@@ -414,9 +530,12 @@ export function SecurityReviewPage({
                 setActiveFindingId(null);
                 setReportError(null);
                 setView("report");
+                navigate({ name: "security-review", reportId: activeReport.id });
               }}
               onUpdateDisposition={handleUpdateDisposition}
             />
+          )}
+            </>
           )}
         </div>
 

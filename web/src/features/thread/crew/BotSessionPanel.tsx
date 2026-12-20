@@ -63,6 +63,7 @@ export function BotSessionPanel({
 }: BotSessionPanelProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [todoContinuing, setTodoContinuing] = useState(false);
+  const [todoExpanded, setTodoExpanded] = useState(false);
   const profile = useCrewProfiles((state) => state.projects[projectId]);
   const global = useCrewProfiles((state) => state.global);
   const animated = global.botAnimations !== "off";
@@ -358,6 +359,13 @@ export function BotSessionPanel({
             ) : null}
           </div>
 
+          <WorkerStats
+            botName={bot.bot_name}
+            worker={worker}
+            fallbackContextPercent={contextPercent ?? bot.context_percent ?? null}
+            turns={transcript.turnCount}
+          />
+
           <BotHelpersSection subagents={resolvedSubagents} helpers={resolvedHelpers} />
         </div>
       ) : null}
@@ -390,24 +398,16 @@ export function BotSessionPanel({
         questions={workerQuestions}
       />
 
-      <ToDoDock
-        steps={todoSteps}
-        title="To-dos"
-        runStatus={(expanded) => (
-          <TodoRunStatus
-            expanded={expanded}
-            name={bot.bot_name}
-            worker={worker}
-            policy={session.view?.policy ?? null}
-            statusLabel={statusLabel}
-            active={isBotActiveState(bot.state)}
-            goalActive={goalActive}
-            onContinue={continueTodo}
-            onStop={onStop ? () => onStop(bot.bot_id) : undefined}
-            continuing={todoContinuing}
+      {todoSteps.length > 0 ? (
+        <div className="crew-todo-host">
+          <ToDoDock
+            steps={todoSteps}
+            title="To-dos"
+            expanded={todoExpanded}
+            onExpandedChange={setTodoExpanded}
           />
-        )}
-      />
+        </div>
+      ) : null}
 
       <DirectComposer
         threadId={parentId}
@@ -423,13 +423,24 @@ export function BotSessionPanel({
         onSent={transcript.addOptimisticMessage}
       />
 
-      <WorkerStats
-        botName={bot.bot_name}
-        worker={worker}
-        fallbackContextPercent={contextPercent ?? bot.context_percent ?? null}
-        turns={transcript.turnCount}
-      />
-
+      {todoSteps.length > 0 ? (
+        <div className="crew-run-status-host">
+          <section className="crew-run-status" aria-label="Run status">
+            <TodoRunStatus
+              expanded={todoExpanded}
+              name={bot.bot_name}
+              worker={worker}
+              policy={session.view?.policy ?? null}
+              statusLabel={statusLabel}
+              active={isBotActiveState(bot.state)}
+              goalActive={goalActive}
+              onContinue={continueTodo}
+              onStop={onStop ? () => onStop(bot.bot_id) : undefined}
+              continuing={todoContinuing}
+            />
+          </section>
+        </div>
+      ) : null}
       <div className="crew-direct-footer-actions">
         {transcript.lastAssistantText ? (
           <Button small tone="quiet" disabled={!canQuote} title={canQuote ? "Quote the latest reply in your Chief draft" : "Parent chat unavailable"} onClick={quoteToChief}>

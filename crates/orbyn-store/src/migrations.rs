@@ -2,7 +2,6 @@
 
 use super::crew_schema::*;
 use super::store_sql as sql;
-
 pub const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL),
     (2, THREAD_LIFECYCLE),
@@ -161,15 +160,23 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (140, sql!("crew_planning/crew_workflows.sql")),
     (141, sql!("core/plugins_and_computer_grants.sql")),
-    // 142 Order 4 E2 all-channel stall asks (existing checkpoint table extended); C #3685
-    // renumbered to 143 when E2 landed first (E1/E1t -> E2/E2t -> C/Ct).
+    // 142–153: stall asks (142), dispatch intents (143), store hardening/cascade/index (144–147), channel runs (148), claude cleanup (149), provenance (150), optional gates/repair proposals (151–152), decision dedup (153).
     (
         142,
         sql!("crew_planning/checkpoints/crew_checkpoint_requests_all_channel.sql"),
     ),
     (143, sql!("crew_background/crew_dispatch_intents.sql")),
+    (144, sql!("store_hardening_indexes.sql")),
+    (145, sql!("crew_dispatch_intents_cascade.sql")),
+    (146, sql!("private_security_reviews_cascade.sql")),
+    (147, sql!("usage_requests_cumulative_index.sql")),
+    (148, sql!("crew_continuity/crew_channel_runs.sql")),
+    (149, sql!("core/claude_engine_path_cleanup.sql")),
+    (150, sql!("crew_planning/direct/provenance.sql")),
+    (151, sql!("crew_reality_optional_gates.sql")),
+    (152, sql!("crew_maintenance_repair_proposals.sql")),
+    (153, sql!("crew_decisions/crew_decision_task_seen.sql")),
 ];
-
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
 CREATE TABLE engine_installs (
@@ -188,7 +195,6 @@ CREATE TABLE engine_installs (
 );
 CREATE INDEX engine_installs_by_engine ON engine_installs (engine, finished_at DESC);
 "#;
-
 // The account's settings sync, per zone: the cursor and the capture switch, the local copy
 // of the zone's record with each field's stamp (and whether this device applied it: only a field
 // that came from the account is ever applied, and once), the outbox of fields not yet uploaded (one row
@@ -265,14 +271,12 @@ ALTER TABLE task_runs ADD COLUMN queued_id TEXT;
 ALTER TABLE runs ADD COLUMN queued_message_id TEXT;
 CREATE INDEX runs_by_queued_message ON runs(queued_message_id);
 "#;
-
 // Removing a project keeps its threads archived: the project stays as a hidden tombstone
 // so the restrictive thread FK holds, and each thread keeps its project name.
 const PROJECT_REMOVAL_KEEPS_THREADS: &str = r#"
 ALTER TABLE projects ADD COLUMN removed_at TEXT;
 ALTER TABLE threads ADD COLUMN removed_project_name TEXT;
 "#;
-
 // The engine session and turn a run spoke in, so a rewind can ask the engine to
 // drop that turn and everything after it from the same session. Nullable: a run
 // written before this, or by an engine without turn ids, simply cannot.
@@ -280,7 +284,6 @@ const RUN_ENGINE_TURNS: &str = r#"
 ALTER TABLE runs ADD COLUMN engine_session TEXT;
 ALTER TABLE runs ADD COLUMN engine_turn TEXT;
 "#;
-
 // A review guide is this service's own, per project and pull request number, like
 // viewed-file marks. It never reaches the forge. The writer thread may be deleted.
 const PULL_GUIDES: &str = r#"
@@ -294,7 +297,6 @@ CREATE TABLE pull_guides (
     PRIMARY KEY (project_id, number)
 ) WITHOUT ROWID;
 "#;
-
 // A custom answer may carry files. They are kept beside the answer it belongs
 // to and are never sent to an engine that has no attachment field for them.
 const QUESTION_ATTACHMENTS: &str = "ALTER TABLE question_requests ADD COLUMN attachments TEXT;";

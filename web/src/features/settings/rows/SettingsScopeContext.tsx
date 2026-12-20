@@ -6,13 +6,16 @@ import type { ProjectSettingsSelection } from "../../../generated/ProjectSetting
 import { useAsync, toFailure } from "../../../lib/useAsync";
 import { navigate, useRoute, type SettingsSection } from "../../../product/state/route";
 
-// Device pages deliberately edit this client's/environment's defaults.
+// Device and global-only pages deliberately edit this client's/environment's defaults and ignore project selection.
 export const DEVICE_SETTINGS_SECTIONS: ReadonlySet<SettingsSection> = new Set([
-  "general", "connections", "appearance", "chat", "about", "browser",
+  "general", "account", "connections", "appearance", "chat", "keybindings",
+  "tools", "tasks", "browser", "crew", "secrets", "maintenance", "labs", "about", "archive",
 ]);
 
 /** Pages that show the scope line under the title (Applying settings for a project on a device). */
-export const SCOPE_LINE_SECTIONS: ReadonlySet<SettingsSection> = new Set(["projects"]);
+export const SCOPE_LINE_SECTIONS: ReadonlySet<SettingsSection> = new Set([
+  "diffs", "providers", "threads", "worktrees", "projects", "source-control",
+]);
 /** Pages that hold project-scoped keys; a row shows where its value comes from only when the service scopes its key per project. */
 export const INHERITANCE_SECTIONS: ReadonlySet<SettingsSection> = new Set(["diffs", "providers", "threads", "worktrees", "projects", "source-control"]);
 

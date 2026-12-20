@@ -8,7 +8,7 @@ import { useIdeMode } from "../../features/ide";
 import { useUi, type ContextTab, type ThemeChoice } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { canFocusChat, useFocusView } from "../../product/shell/focusView";
-import { togglePhoneSidebar, toggleSidebarDrawer } from "../../product/shell/sidebarDrawer";
+import { toggleSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { acceptsCommand } from "./navigation/surface";
 
 const NEXT_THEME: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
@@ -66,14 +66,17 @@ export function runShellCommand(command: string, route: Route): boolean {
   }
   switch (command) {
     case "sidebar.toggle": {
-      if (route.name === "settings") return false;
+      if (route.name === "settings") {
+        if (window.innerWidth <= 640) return false;
+        ui.toggleSidebar();
+        return true;
+      }
       const width = layoutForWidth(window.innerWidth);
       if (useFocusView.getState().active) {
         useFocusView.getState().leave();
         if (width !== "phone" && width !== "small" && !ui.sidebarCollapsed) return true;
       }
-      if (width === "phone") togglePhoneSidebar(false);
-      else if (width === "small") toggleSidebarDrawer();
+      if (width === "phone" || width === "small") toggleSidebarDrawer();
       else ui.toggleSidebar();
       return true;
     }
@@ -192,7 +195,9 @@ const FOCUS_AREAS = [
 ];
 
 function cycleFocus(step: number): boolean {
-  const areas = FOCUS_AREAS.map((selector) => document.querySelector<HTMLElement>(selector)).filter((area) => area !== null);
+  const areas = FOCUS_AREAS.map((selector) => document.querySelector<HTMLElement>(selector)).filter(
+    (area): area is HTMLElement => area !== null && !area.closest("[hidden]"),
+  );
   if (areas.length === 0) return false;
   const current = areas.findIndex((area, at) => {
     const selector = FOCUS_AREAS[at] ?? "";

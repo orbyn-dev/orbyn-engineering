@@ -474,5 +474,60 @@ async fn a_cancel_the_service_did_not_take_is_answered_and_tried_again() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_approval_streams_send_the_state_now_then_each_change_once() {
+    use crate::account::{APPROVAL_POLL, APPROVAL_REQUESTS_POLL};
+    use futures_util::StreamExt;
+    let dir = TempDir::new();
+    let core = dev(&dir, "approval-stream");
+    asking(&core, "late@example.com").await;
+    let initial = core.account.poll_approval().await.unwrap();
+    let mut stream = Box::pin(core.account.approval_stream(initial, APPROVAL_POLL));
+    assert_eq!(
+        stream.next().await.unwrap().unwrap().unwrap().state,
+        AccountApprovalState::Waiting
+    );
+    // The countdown changes on each look, but it is not a frame.
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .is_err()
+    );
+    core.account.stand_in().answer(Answer::Allow);
+    let next = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.state, AccountApprovalState::EnterDigits);
+    let trusted = dev(&dir, "approval-requests-stream");
+    trusted
+        .account
+        .sign_in("dev@example.com", pw(PASSWORD))
+        .await
+        .unwrap();
+    let initial = trusted.account.approval_requests().await.unwrap();
+    assert_eq!(initial.len(), 1);
+    let mut stream = Box::pin(
+        trusted
+            .account
+            .approval_requests_stream(initial, APPROVAL_REQUESTS_POLL),
+    );
+    assert_eq!(stream.next().await.unwrap().unwrap()[0].id, "req-ipad");
+    assert!(
+        tokio::time::timeout(Duration::from_secs(12), stream.next())
+            .await
+            .is_err()
+    );
+    trusted.account.stand_in().cancel_incoming("req-ipad");
+    let next = tokio::time::timeout(Duration::from_secs(7), stream.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(next.is_empty());
+}
+
 mod first_sync;
 mod late_cancel;

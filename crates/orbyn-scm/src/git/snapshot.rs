@@ -3,8 +3,8 @@ use std::path::Path;
 use orbyn_contracts::{CommitInfo, FileDiff};
 
 use super::diff_parse::{
-    git_untracked_diff, patch_chunk_is_for, split_git_patch, tracked_diff, untracked_diff,
-    untracked_diff_attributes,
+    diff_between_totals as range_totals, git_untracked_diff, patch_chunk_is_for, split_git_patch,
+    tracked_diff, untracked_diff, untracked_diff_attributes,
 };
 use super::exec::{
     BYTE_EXACT, EMPTY_TREE, SAFE_CONFIG, checkout_root, command, git, git_raw, no_attributes, text,
@@ -88,6 +88,11 @@ pub async fn same_tree(cwd: &Path, one: &str, other: &str) -> Result<bool> {
 /// What changed between two commits.
 pub async fn diff_between(cwd: &Path, from: &str, to: &str) -> Result<Vec<FileDiff>> {
     tracked_diff(cwd, &[from, to]).await
+}
+
+/// Lines added, lines removed and files changed between two commits, without building patches.
+pub async fn diff_between_totals(cwd: &Path, from: &str, to: &str) -> Result<(u32, u32, u32)> {
+    range_totals(cwd, &[from, to]).await
 }
 
 /// The changes one commit made.

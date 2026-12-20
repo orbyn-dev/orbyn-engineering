@@ -377,3 +377,98 @@ async fn futures_revoked_trust_refuses_finish_and_leaves_no_running_record() {
         1
     );
 }
+
+#[tokio::test]
+async fn futures_audits_before_mutations_and_removes_derived_decisions_on_delete() {
+    let dir = TempDir::new();
+    let core = open(dir.path());
+    let project = fixtures::project(&core, &dir.path().to_string_lossy(), "Local", false);
+    let id = &project.id;
+    core.store.trust_project(id, "test").unwrap();
+
+    core.store
+        .writer_for_test()
+        .execute(
+            "CREATE TRIGGER refuse_preview_audit BEFORE INSERT ON audit_events
+             WHEN NEW.action = 'crew.futures.preview'
+             BEGIN SELECT RAISE(ABORT, 'no audit'); END;",
+            [],
+        )
+        .unwrap();
+    assert!(core.crew_futures_preview(id, body()).await.is_err());
+    assert!(
+        core.crew_futures_project(id)
+            .unwrap()
+            .experiments
+            .is_empty()
+    );
+    core.store
+        .writer_for_test()
+        .execute("DROP TRIGGER refuse_preview_audit", [])
+        .unwrap();
+
+    let preview = core.crew_futures_preview(id, body()).await.unwrap();
+    let req = |key: &str, source_ref: Option<String>| orbyn_contracts::RecordDecisionRequest {
+        domain: "settings".into(),
+        setting_key: Some(key.into()),
+        title: format!("Rule {key}"),
+        rule_summary: format!("Keep {key} choice"),
+        choice_kind: "preserve".into(),
+        rationale: None,
+        assumptions: None,
+        invalidation_conditions: None,
+        source_kind: Some(if source_ref.is_some() {
+            orbyn_contracts::DecisionSourceKind::FuturesExperiment
+        } else {
+            orbyn_contracts::DecisionSourceKind::PersonDirect
+        }),
+        source_ref_id: source_ref,
+        origin_revision: Some("rev".into()),
+        scopes: None,
+    };
+    let derived = core
+        .crew_record_decision(id, req("theme", Some(preview.id.clone())))
+        .unwrap();
+    let manual = core
+        .crew_record_decision(id, req("notifications", None))
+        .unwrap();
+
+    core.store
+        .writer_for_test()
+        .execute(
+            "CREATE TRIGGER refuse_delete_audit BEFORE INSERT ON audit_events
+             WHEN NEW.action = 'crew.futures.delete'
+             BEGIN SELECT RAISE(ABORT, 'no audit'); END;",
+            [],
+        )
+        .unwrap();
+    assert!(core.crew_futures_delete(id, &preview.id).is_err());
+    assert_eq!(core.crew_futures_inspect(id, &preview.id).unwrap(), preview);
+    assert!(
+        core.crew_decisions_project(id)
+            .unwrap()
+            .decisions
+            .iter()
+            .any(|decision| decision.id == derived.id)
+    );
+    core.store
+        .writer_for_test()
+        .execute("DROP TRIGGER refuse_delete_audit", [])
+        .unwrap();
+
+    core.crew_futures_delete(id, &preview.id).unwrap();
+    assert!(matches!(
+        core.crew_futures_inspect(id, &preview.id),
+        Err(CoreError::NotFound(_))
+    ));
+    let decisions = core.crew_decisions_project(id).unwrap().decisions;
+    assert!(decisions.iter().all(|decision| decision.id != derived.id));
+    assert!(decisions.iter().any(|decision| decision.id == manual.id));
+    let actions = fixtures::audit_actions(&core, "crew.");
+    assert!(actions.iter().any(|action| action == "crew.futures.delete"));
+    assert!(
+        actions
+            .iter()
+            .any(|action| action == "crew.decisions.delete")
+    );
+}

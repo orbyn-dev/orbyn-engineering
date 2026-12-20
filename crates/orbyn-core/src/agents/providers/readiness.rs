@@ -19,13 +19,11 @@ pub use crate::agents::providers::adapter::{
 use crate::app::Core;
 use crate::error::Result;
 
-/// Where an engine runtime comes from. DeepSeek is bundled in the Orbyn package; every
-/// other engine is an external program the person manages.
+/// Where an engine runtime comes from. Every product engine is an external program the
+/// person manages; fake and stand-in test engines report an unknown source.
 pub fn runtime_source(status: &EngineStatus) -> RuntimeSource {
     let family = status.instance_of.as_deref().unwrap_or(&status.id);
-    if family == "deepseek" {
-        RuntimeSource::Bundled
-    } else if family == "fake" || family == "stand-in" {
+    if family == "fake" || family == "stand-in" {
         RuntimeSource::Unknown
     } else {
         RuntimeSource::External
@@ -87,7 +85,7 @@ pub(crate) fn actions_for(
     match first {
         None => return actions,
         Some(ReadinessStep::RuntimeInstalled) | Some(ReadinessStep::RuntimeReachable) => {
-            // Locate executable is only for external providers; a bundled runtime is repaired.
+            // Locate executable is only offered for external providers.
             match source {
                 RuntimeSource::External => push(ReadinessAction::LocateExecutable),
                 RuntimeSource::Bundled => push(ReadinessAction::Repair),
@@ -524,6 +522,12 @@ fn lock_ledger(
 }
 
 impl Core {
+    /// Drops any cached readiness record for `engine` and bumps its account/profile generation so
+    /// the next readiness read re-probes and any in-flight answer from before the change is discarded.
+    pub(crate) fn invalidate_readiness(&self, engine: &str) {
+        lock_ledger(&self.readiness).bump_generation(engine);
+    }
+
     /// The shared readiness record for one engine. One probe is in flight per engine; a late
     /// probe for an older account generation is discarded by the ledger. Discovery uses the
     /// existing status and model list only, so it sends no prompt and no paid model traffic.

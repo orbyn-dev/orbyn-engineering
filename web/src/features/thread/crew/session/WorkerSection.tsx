@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import { useUi } from "../../../../product/state/ui";
 import { newClientMessageId } from "../direct/directModel";
@@ -8,7 +8,6 @@ import { todoSummary } from "../todos/ToDoDock";
 import {
   checkpointDetailLines,
   checkpointWorkerLine,
-  formatCount,
   shortClock,
   workerGroupLabel,
 } from "./sessionFormat";
@@ -53,7 +52,7 @@ function WorkerProgressStats({ row }: { row: WorkerRow }) {
     </>
   );
 }
-/** Worker rows: attention, then running, waiting and settled; hover or focus shows mode, elapsed, usage, durable progress and stats. */
+/** Worker rows: attention, then running, waiting and settled; a click expands the worker's details and actions. */
 export function WorkerSection({
   rows,
   onOpenBot,
@@ -76,10 +75,9 @@ export function WorkerSection({
   /** True only when the goal is explicitly active; otherwise no goal-Active copy. */
   goalActive?: boolean;
 }) {
-  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const detailBaseId = useId();
   const [continuingId, setContinuingId] = useState<string | null>(null);
-  const focused = rows.find((row) => row.worker.bot_id === focusedId) ?? null;
-  const restoreDetail = focused ? restoreSummaryOf(focused.worker) : null;
   const continueWorker = (row: WorkerRow) => {
     const botId = row.worker.bot_id;
     if (!threadId || !projectId || !row.worker.worker_thread_id || continuingId !== null) return;
@@ -103,18 +101,22 @@ export function WorkerSection({
       <div className="crew-sp-rows" role="list" aria-label="Workers">
         {rows.map((row) => {
           const id = row.worker.bot_id;
+          // A worker can appear twice (running and settled attempts of the same bot), so the
+          // disclosure key names the worker's session/attempt, not only its bot id.
+          const rowKey = row.worker.worker_thread_id ?? (row.worker.bot_id + ":" + (row.worker.task_id ?? ""));
+          const expanded = expandedId === rowKey;
+          const detailId = detailBaseId + "-" + rowKey.replace(/[^A-Za-z0-9_-]/g, "_");
           const restore = restoreSummaryOf(row.worker);
+          const restoreDetail = restore;
           return (
-            <div key={id} role="listitem">
+            <div key={rowKey} role="listitem" className={expanded ? "crew-sp-worker is-expanded" : "crew-sp-worker"}>
               <button
                 type="button"
-                className={"crew-sp-row" + (focusedId === id ? " focus" : "")}
+                className="crew-sp-row"
                 aria-label={row.name + " · " + rowDetail(row) + (row.checkpoint ? " · " + checkpointWorkerLine(row.checkpoint) : "") + (row.planRecovery ? " · " + planRecoveryRowLine(row.planRecovery) : "") + (restore ? " · " + restoreStateLine(restore) : "")}
-                onClick={() => onOpenBot(id)}
-                onMouseEnter={() => setFocusedId(id)}
-                onMouseLeave={() => setFocusedId((current) => (current === id ? null : current))}
-                onFocus={() => setFocusedId(id)}
-                onBlur={() => setFocusedId((current) => (current === id ? null : current))}
+                aria-expanded={expanded}
+                aria-controls={expanded ? detailId : undefined}
+                onClick={() => setExpandedId((current) => (current === rowKey ? null : rowKey))}
               >
                 <span className={"crew-sp-dot " + (GROUP_TONE[row.group] ?? "muted")} aria-hidden="true" />
                 <span className="crew-sp-main">
@@ -133,8 +135,81 @@ export function WorkerSection({
                 </span>
                 <span className="crew-sp-meta">
                   <span className={"crew-sp-pill " + (GROUP_TONE[row.group] ?? "muted")}>{workerGroupLabel(row.group)}</span>
+                  <span className="crew-sp-row-chev" aria-hidden="true">{expanded ? "⌄" : "›"}</span>
                 </span>
               </button>
+              {expanded ? (
+                <div id={detailId} className="crew-sp-detail-card" role="note" aria-label={"Details for " + row.name} data-session-progress={row.progress ? "present" : "absent"}>
+                  <b>{row.name}</b>
+                  <small>
+                    {row.attemptNumber !== null ? "Attempt " + row.attemptNumber : "Attempt Unknown"}
+                    {row.attemptId ? " · " + row.attemptId : ""}
+                    {" · "}Permission mode: {row.modeLabel ?? "Unknown"} · Elapsed: {row.elapsed ?? "Unknown"}
+                  </small>
+                  <small>
+                    Activity: {row.activity}
+                    {row.taskTitle ? " · Task: " + row.taskTitle : " · No shared task linked"}
+                  </small>
+                  {row.checkpoint
+                    ? checkpointDetailLines(row.checkpoint, row.group === "running").map((line) => <small key={line}>{line}</small>)
+                    : null}
+                  {row.planRecovery
+                    ? planRecoveryDetailLines(row.planRecovery).map((line) => <small key={line} className="crew-sp-plan-recovery-line" data-plan-recovery={row.planRecovery?.state}>{line}</small>)
+                    : null}
+                  {restoreDetail ? (
+                    <>
+                      <small className="crew-sp-restore-detail" data-restore-state={restoreDetail.state}>{restoreStateLine(restoreDetail)}</small>
+                      {restoreDetail.items.length > 0 ? (
+                        <small className="crew-sp-restore-detail" data-restore-detail-items="true">
+                          Restored items: {restoreDetail.items.map((item) => item.ref + " (" + digestPrefix(item.sourceDigest) + ", " + restoreBytesText(item.bytes) + ")").join(" · ")}
+                        </small>
+                      ) : null}
+                    </>
+                  ) : null}
+                  <small>
+                    {row.verifiedResult === true
+                      ? "Verified for candidate " + (row.candidateRevision ? row.candidateRevision.slice(0, 7) : "Unknown")
+                      : row.verifiedResult === false
+                        ? "Not verified for the current candidate"
+                        : "Verification unknown for this worker"}
+                  </small>
+                  <WorkerRunDetail
+                    row={row}
+                    sessionPolicy={policy}
+                    goalActive={goalActive}
+                    onContinue={() => continueWorker(row)}
+                    continuing={continuingId === row.worker.bot_id}
+                  />
+                  <WorkerProgressStats row={row} />
+                  {row.plan.length > 0 ? (
+                    <small>
+                      Worker to-dos: {todoSummary(row.plan)}
+                      {row.planRevision !== null ? " · revision " + row.planRevision : ""}
+                      {row.planUpdatedAt ? " · updated " + (shortClock(row.planUpdatedAt) ?? "Unknown") : ""}
+                      {" · own plan only, never the Chief's checklist"}
+                    </small>
+                  ) : (
+                    <small>Worker to-dos: none reported yet.</small>
+                  )}
+                  {row.approvalId ? <small>Waiting on approval · {row.approvalId}</small> : null}
+                  {row.questionId ? <small>Waiting on an answer · {row.questionId}</small> : null}
+                  {row.failureEventId ? <small>Latest failure event · {row.failureEventId}</small> : null}
+                  {row.worker.context ? (
+                    <small>
+                      Context: {(row.worker.context.sources ?? []).length} source{(row.worker.context.sources ?? []).length === 1 ? "" : "s"}
+                      {" · "}instructions {row.worker.context.instructions_complete ? "complete" : "partial"}
+                      {" · assembled " + (shortClock(row.worker.context.at) ?? "Unknown")}
+                      {row.worker.context.context_sent === false ? " · context not sent" : ""}
+                      {row.worker.context.after_compaction ? " · restored after compaction" : ""}
+                      {(row.worker.context.omitted ?? []).length > 0 ? " · " + (row.worker.context.omitted ?? []).length + " omitted" : ""}
+                      {" · open Explain execution for sources, byte counts and evidence"}
+                    </small>
+                  ) : null}
+                  <div className="crew-sp-detail-actions">
+                    <button type="button" className="crew-sp-link" onClick={() => onOpenBot(id)}>Open conversation</button>
+                  </div>
+                </div>
+              ) : null}
               {threadId ? (
                 <div className="crew-sp-restore">
                   <RestoreContextAction threadId={threadId} worker={row.worker} trusted={trusted} onChanged={onRefresh} />
@@ -144,87 +219,6 @@ export function WorkerSection({
           );
         })}
       </div>
-      {focused ? (
-        <div className="crew-sp-detail-card" role="note" aria-label={"Details for " + focused.name} data-session-progress={focused.progress ? "present" : "absent"}>
-          <b>{focused.name}</b>
-          <small>
-            {focused.attemptNumber !== null ? "Attempt " + focused.attemptNumber : "Attempt Unknown"}
-            {focused.attemptId ? " · " + focused.attemptId : ""}
-            {" · "}Permission mode: {focused.modeLabel ?? "Unknown"} · Elapsed: {focused.elapsed ?? "Unknown"}
-          </small>
-          <small>
-            Activity: {focused.activity}
-            {focused.taskTitle ? " · Task: " + focused.taskTitle : " · No shared task linked"}
-          </small>
-          {focused.checkpoint
-            ? checkpointDetailLines(focused.checkpoint, focused.group === "running").map((line) => <small key={line}>{line}</small>)
-            : null}
-          {focused.planRecovery
-            ? planRecoveryDetailLines(focused.planRecovery).map((line) => <small key={line} className="crew-sp-plan-recovery-line" data-plan-recovery={focused.planRecovery?.state}>{line}</small>)
-            : null}
-          {restoreDetail ? (
-            <>
-              <small className="crew-sp-restore-detail" data-restore-state={restoreDetail.state}>{restoreStateLine(restoreDetail)}</small>
-              {restoreDetail.items.length > 0 ? (
-                <small className="crew-sp-restore-detail" data-restore-detail-items="true">
-                  Restored items: {restoreDetail.items.map((item) => item.ref + " (" + digestPrefix(item.sourceDigest) + ", " + restoreBytesText(item.bytes) + ")").join(" · ")}
-                </small>
-              ) : null}
-            </>
-          ) : null}
-          <small>
-            Attributable usage: {focused.tokens !== null ? formatCount(focused.tokens) + " tokens" : "Unknown"} · Context: {focused.contextPercent !== null ? focused.contextPercent + "%" : "Unknown"}
-            {" · "}
-            {focused.verifiedResult === true
-              ? "Verified for candidate " + (focused.candidateRevision ? focused.candidateRevision.slice(0, 7) : "Unknown")
-              : focused.verifiedResult === false
-                ? "Not verified for the current candidate"
-                : "Verification unknown for this worker"}
-          </small>
-          <WorkerRunDetail
-            row={focused}
-            sessionPolicy={policy}
-            goalActive={goalActive}
-            onContinue={() => continueWorker(focused)}
-            continuing={continuingId === focused.worker.bot_id}
-          />
-          <WorkerProgressStats row={focused} />
-          <small>
-            {focused.lastKnownAt
-              ? "Last known " + (shortClock(focused.lastKnownAt) ?? "Unknown")
-              : focused.lastActivityAt
-                ? "Last activity " + (shortClock(focused.lastActivityAt) ?? "Unknown")
-                : "Last known Unknown"}
-          </small>
-          {focused.plan.length > 0 ? (
-            <small>
-              Worker to-dos: {todoSummary(focused.plan)}
-              {focused.planRevision !== null ? " · revision " + focused.planRevision : ""}
-              {focused.planUpdatedAt ? " · updated " + (shortClock(focused.planUpdatedAt) ?? "Unknown") : ""}
-              {" · own plan only, never the Chief's checklist"}
-            </small>
-          ) : (
-            <small>Worker to-dos: none reported yet.</small>
-          )}
-          {focused.approvalId ? <small>Waiting on approval · {focused.approvalId}</small> : null}
-          {focused.questionId ? <small>Waiting on an answer · {focused.questionId}</small> : null}
-          {focused.failureEventId ? <small>Latest failure event · {focused.failureEventId}</small> : null}
-          {focused.worker.context ? (
-            <small>
-              Context: {(focused.worker.context.sources ?? []).length} source{(focused.worker.context.sources ?? []).length === 1 ? "" : "s"}
-              {" · "}instructions {focused.worker.context.instructions_complete ? "complete" : "partial"}
-              {" · assembled " + (shortClock(focused.worker.context.at) ?? "Unknown")}
-              {focused.worker.context.context_sent === false ? " · context not sent" : ""}
-              {focused.worker.context.after_compaction ? " · restored after compaction" : ""}
-              {(focused.worker.context.omitted ?? []).length > 0 ? " · " + (focused.worker.context.omitted ?? []).length + " omitted" : ""}
-              {" · open Explain execution for sources, byte counts and evidence"}
-            </small>
-          ) : null}
-          <small>
-            Session cumulative tokens are the worker session's total, never the cost of one attempt. Other workers' usage stays Unknown.
-          </small>
-        </div>
-      ) : null}
     </>
   );
 }

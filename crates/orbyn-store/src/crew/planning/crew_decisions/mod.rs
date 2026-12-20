@@ -2,6 +2,7 @@
 //! verification evidence, and per-run skill read-proof telemetry.
 //! Every mutation checks project trust and writes an append-only audit row BEFORE mutating.
 
+mod list_ops;
 mod skill_ledger;
 mod store_ops;
 

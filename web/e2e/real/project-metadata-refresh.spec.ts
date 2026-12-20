@@ -46,7 +46,7 @@ test("a committed icon survives an older in-flight project refresh", async ({ pa
     await expect(picker).toHaveCount(0);
     await expect(page.locator(".project-icon-control .project-icon-visual")).toHaveText("🤖");
     // Settings now replaces the sidebar. Return without a reload so the held workspace read stays in flight.
-    await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Return to workspace", exact: true }).click();
     const identity = page.locator(".folder-head").filter({
       has: page.getByRole("link", { name: `New chat in ${before.name}`, exact: true }),
     }).locator(".project-icon-visual");

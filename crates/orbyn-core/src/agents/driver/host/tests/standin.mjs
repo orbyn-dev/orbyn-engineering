@@ -625,7 +625,7 @@ const handlers = {
     return { engineSessionId: r.engineSessionId ?? `eng-${r.sessionId}` };
   },
   send: (r) => {
-    if (env.STANDIN_SDK_MISSING) throw new Error("The Claude Agent SDK is not available in this build.");
+    if (env.STANDIN_SDK_MISSING) throw new Error("The Cursor SDK is not available in this build.");
     const text = typeof r.message === "string" ? r.message : String(r.message?.text ?? "");
     if (family === "acp") {
       const engineSessionId = `acp-${r.sessionId}`;
@@ -697,9 +697,9 @@ const handlers = {
       }
       return cursorCatalog;
     }
-    if (family === "pi") {
-      if (env.STANDIN_PI_MODELS_FAIL) throw Object.assign(new Error("Pi get_available_models failed: Invalid model inventory"), { name: "PiRpcError", kind: "engine" });
-      return piCatalog;
+    if (family === "pi" || family === "opencode") {
+      if (family === "pi" && env.STANDIN_PI_MODELS_FAIL) throw Object.assign(new Error("Pi get_available_models failed: Invalid model inventory"), { name: "PiRpcError", kind: "engine" });
+      return family === "pi" ? piCatalog : { models: [{ id: "big-pickle", providerID: "opencode", name: "Big Pickle", limit: { context: 200000 } }] };
     }
     throw Object.assign(new Error("unsupported models"), { name: "UnsupportedRequest", kind: "unsupported" });
   },
@@ -708,7 +708,7 @@ const handlers = {
   cancel: (r) => {
     const run = runs.get(r.sendId);
     if (!run) return { cancelled: false };
-    // [failcancel]: like the Claude SDK's interrupt, which ends the turn as a failure.
+    // [failcancel]: a cancelled engine turn that ends as a failure.
     if (run.text.includes("[failcancel]")) {
       write({ type: "runDone", sendId: r.sendId, ok: false, error: { method: "send", cause: { name: "E", message: "interrupted", kind: "engine" } }, result: { reason: "failed", threadDisposition: "reusable" } });
       return { cancelled: true };

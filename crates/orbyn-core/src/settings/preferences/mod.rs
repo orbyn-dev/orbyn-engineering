@@ -151,7 +151,6 @@ const DEFINITIONS: &[Definition] = defs![
     "review_guide_instructions" Kind::Text, "", true;
     "review_guide_model" Kind::Text, "", true;
     "pull_request_merge_method" Kind::OneOf(MERGE), "", true;
-    "compact_idle_threads" Kind::Bool, false, false;
     "idle_compaction" Kind::OneOf(IDLE), "never", false;
     "snooze_limited_threads" Kind::Bool, false, false;
     "auto_resume_limited_threads" Kind::Bool, false, false;
@@ -178,11 +177,8 @@ const DEFINITIONS: &[Definition] = defs![
     "crew_turn_budget" Kind::Number, 0, false;
     "crew_min_free_gb" Kind::Number, 5, false;
     "crew_backtest_settings" Kind::Object, {}, true;
-    "claude_engine_path" Kind::OneOf(&["sdk", "cli"]), "sdk", false;
 ];
 
-/// Which path Claude runs take: `sdk` (the engine host, the default) or `cli`. Read at each run's start.
-pub(crate) const CLAUDE_ENGINE_PATH: &str = "claude_engine_path";
 /// Global preference: connection id (base engine or provider instance id) -> executable path.
 /// Service-owned: written only through the executable route after validation and reasoning.
 pub(crate) const EXECUTABLE_OVERRIDES: &str = "provider_executable_overrides";

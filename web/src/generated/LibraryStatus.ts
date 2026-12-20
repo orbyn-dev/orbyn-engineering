@@ -9,7 +9,11 @@ adopted: boolean,
  * True while this is the snapshot the app shipped with, not yet a clone. Only a
  * clone can receive updates.
  */
-snapshot?: boolean, revision: string, branch: string | null, dirty: boolean, dirty_files: Array<string>, upstream: string | null, ahead: number, behind: number, 
+snapshot?: boolean, 
+/**
+ * Why the last attempt to replace the bundled snapshot failed, cleared by a retry.
+ */
+snapshot_error?: string, revision: string, branch: string | null, dirty: boolean, dirty_files: Array<string>, upstream: string | null, ahead: number, behind: number, 
 /**
  * The revision a rollback would return to.
  */

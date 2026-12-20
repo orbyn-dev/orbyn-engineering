@@ -23,7 +23,7 @@ function ScopePicker({ axis, label, value, options, allLabel, disabled, onSelect
   const popup = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const listId = useId();
-  const popover = usePopover({ kind: "readonly", root: popup, active: open, trigger: () => trigger.current, onClose: () => { setOpen(false); setQuery(""); } });
+  const popover = usePopover({ kind: "readonly", root: popup, active: open, trigger: () => trigger.current, onClose: () => { setOpen(false); setQuery(""); }, resize: "keep" });
   const searchable = options.length > 6;
   const choices: Choice[] = [{ key: "", label: allLabel }, ...options];
   const needle = query.trim().toLocaleLowerCase();

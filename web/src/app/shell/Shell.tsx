@@ -19,7 +19,6 @@ import { QuitConfirmation } from "../../features/workspace/app-chrome/QuitConfir
 import { ProjectOverviewHost } from "../../features/workspace/overview/ProjectOverview";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy workspace barrel into initial boot
 import { Sidebar } from "../../features/workspace/sidebar/Sidebar";
-import { ChevronLeft } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy thread barrel into initial boot
 import { TranscriptImportHost } from "../../features/thread/transcriptFile/TranscriptImportHost";
@@ -27,7 +26,7 @@ import { Loading } from "../../product/ui/states";
 import { Toasts } from "../../product/ui/Toasts";
 import { usePanelMotionRoot } from "../../product/panels/panelAnimations";
 import { useTaskRunNotifications } from "../taskNotifications";
-import { useLayoutWidth } from "../../lib/useLayout";
+import { useLayoutWidth, useMediaQuery } from "../../lib/useLayout";
 import { closeSettings, goToHash, routeHref, useRoute } from "../../product/state/route";
 import { IdeWorkspace, useIdeMode } from "../../features/ide";
 import { ComputerControlBar } from "../../features/computer";
@@ -117,6 +116,7 @@ export function Shell() {
   }, [integratedIde]);
   const collapsed = useUi((state) => state.sidebarCollapsed);
   const sidebarWidth = useSidebarWidth();
+  const settingsWide = useMediaQuery("(min-width: 641px)");
   const behindSettings = useRef<PageRoute>({ name: "home" });
   const main = useRef<HTMLElement>(null);
   const routeKey = routeHref(route);
@@ -176,7 +176,7 @@ export function Shell() {
   useLayoutEffect(() => {
     if (nativeCode) setScreenOnPage(null);
   }, [nativeCode]);
-  const navDrawer = layout === "small";
+  const navDrawer = layout === "small" || phone;
   const closeDrawer = useSidebarDrawer((state) => state.close);
   // The theme picker reveals the workspace behind Settings, including its docked navigation.
   const [inspecting, setInspecting] = useState(false);
@@ -190,8 +190,9 @@ export function Shell() {
     return () => observer.disconnect();
   }, [overlay]);
   const settingsVisible = overlay && !inspecting;
+  const settingsSidebarShown = settingsVisible && settingsWide && !collapsed;
   const ownsNavigation = !(settingsVisible || integratedIde || nativeCode || focused);
-  const docked = !navDrawer && !phone;
+  const docked = !navDrawer;
   const showNav = ownsNavigation && (docked ? !collapsed : drawerOpen);
   const navMounted = ownsNavigation && (showNav || docked);
   const overlaid = showNav && !docked;
@@ -203,9 +204,8 @@ export function Shell() {
   useEffect(() => {
     closeDrawer();
   }, [routeKey, navDrawer, phone, integratedIde, closeDrawer]);
-  // Settings links are plain addresses, and a browser navigation would push an entry for each one. Sending
-  // them through the router keeps Settings on the single entry it holds, so Close goes back to the page
-  // instead of leaving entries behind to back out of.
+  // Send Settings links through the router so Close can skip the Crew detail return step
+  // and go back to the workspace without leaving Settings entries behind.
   useEffect(() => {
     const intercept = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0) return;
@@ -224,8 +224,8 @@ export function Shell() {
     closeDrawer();
     document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus();
   };
-  // The phone's sheet takes the page's place, so keyboard focus moves into it; Escape and the Close
-  // link give it back to the title bar button, which never leaves the screen.
+  // The phone's drawer sits over the page, so keyboard focus moves into it; Escape and the scrim
+  // give it back to the title bar button, which never leaves the screen.
   const sheetNav = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (phone && drawerOpen && sheetNav.current) tabbables(sheetNav.current)[0]?.focus();
@@ -242,7 +242,8 @@ export function Shell() {
     <NeedsYouShared>
     <div
       className="shell"
-      data-nav={showNav && docked ? "shown" : "hidden"}
+      data-nav={(settingsVisible ? settingsSidebarShown : showNav && docked) ? "shown" : "hidden"}
+      data-settings={settingsVisible ? "true" : undefined}
       data-nav-mode={navDrawer ? "drawer" : undefined}
       data-drawer={overlaid ? "open" : undefined}
       data-layout={layout}
@@ -257,21 +258,12 @@ export function Shell() {
       }}>
         Skip to content
       </a>
-      <TitleBar layout={layout} navShown={showNav} drawerNav={navDrawer} code={integratedIde} settings={settingsVisible} />
+      <TitleBar layout={layout} navShown={settingsVisible ? settingsSidebarShown : showNav} drawerNav={navDrawer} code={integratedIde} settings={settingsVisible} />
       {navDrawer && overlaid ? <div className="drawer-scrim" aria-hidden onClick={dismissDrawer} /> : null}
       {navMounted ? (
         navDrawer ? (
           // Choosing a thread or page closes the drawer, even one already open.
-          <div className="sidebar-drawer" onClick={chooseInNav}>
-            <Sidebar route={underneath} returnTo={lastChat.current} inert={docked && !showNav} />
-          </div>
-        ) : phone && drawerOpen ? (
-          <div ref={sheetNav} className="sidebar-sheet" onClick={chooseInNav}>
-            <div className="sidebar-sheet-head">
-              <Button small tone="quiet" icon={<ChevronLeft size={14} aria-hidden />} onClick={dismissDrawer}>
-                Close
-              </Button>
-            </div>
+          <div ref={phone ? sheetNav : undefined} className="sidebar-drawer" onClick={chooseInNav}>
             <Sidebar route={underneath} returnTo={lastChat.current} inert={docked && !showNav} />
           </div>
         ) : (
@@ -311,7 +303,7 @@ export function Shell() {
           <CommandPalette start={palette} onClose={() => setPalette(null)} />
         </Suspense>
       ) : null}
-      <main id="main" ref={main} aria-label="Workspace content" tabIndex={-1} className="main" hidden={phone && overlaid}>
+      <main id="main" ref={main} aria-label="Workspace content" tabIndex={-1} className="main">
         {route.name === "settings" ? (
           // Both boundaries hand the answer back to this page: the failure reports Settings' own address,
           // so focus follows the error state as it follows the page, and both the loading state and the

@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AccountCompute } from "../../../generated/AccountCompute";
 import type { AccountView } from "../../../generated/AccountView";
 import { installMockFetch } from "../../../test-support";
@@ -24,7 +24,14 @@ function page(view: AccountView, stale = false) {
     onOpenDevices={vi.fn()} onConnect={vi.fn()} onSignOut={vi.fn()} onSignOutEverywhere={vi.fn()} />;
 }
 
+beforeEach(() => {
+  // Pin the wall clock so the rendered "last synced" time never depends on when the test runs.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-18T12:34:56Z"));
+});
+
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -46,7 +53,9 @@ it("reads only on demand, hides backend errors and clears results when the sessi
   expect(await screen.findByText("3")).toBeVisible();
   expect(screen.getByText("7")).toBeVisible();
   expect(screen.getByText("Running · Waiting for node")).toBeVisible();
-  expect(screen.queryByText(/17|18|fanout/)).toBeNull();
+  expect(screen.queryByText("17")).toBeNull();
+  expect(screen.queryByText("18")).toBeNull();
+  expect(screen.queryByText(/fanout/)).toBeNull();
   rerender(page({ ...view, session: { email: "other@example.com", device_name: "This computer" } }));
   expect(screen.queryByText("Active nodes")).toBeNull();
   expect(read).toHaveBeenCalledTimes(2);

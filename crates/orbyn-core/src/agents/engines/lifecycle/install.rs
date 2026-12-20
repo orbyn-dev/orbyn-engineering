@@ -11,6 +11,7 @@ pub const INSTALLABLE_IDS: &[&str] = &[
     "fx",
     "cursor",
     "gemini",
+    "deepseek",
 ];
 
 /// A non-interactive command to install a missing engine on this platform.
@@ -119,6 +120,12 @@ pub fn install_plan_for(id: &str, windows: bool) -> Option<InstallPlan> {
             "--ignore-scripts",
             "@google/gemini-cli",
         ])),
+        ("deepseek", _) => Some(npm_global(&[
+            "install",
+            "-g",
+            "--ignore-scripts",
+            "@deepseek-ai/dsh",
+        ])),
         _ => None,
     }
 }
@@ -180,6 +187,11 @@ mod tests {
                 "gemini",
                 "npm",
                 "npm install -g --ignore-scripts @google/gemini-cli",
+            ),
+            (
+                "deepseek",
+                "npm",
+                "npm install -g --ignore-scripts @deepseek-ai/dsh",
             ),
         ];
         for (id, program, display) in cases {
@@ -258,17 +270,33 @@ mod tests {
             "npm install -g --ignore-scripts @google/gemini-cli"
         );
 
+        let deepseek = install_plan_for("deepseek", true).unwrap();
+        assert_eq!(deepseek.program, "npm");
+        assert_eq!(
+            deepseek.args,
+            ["install", "-g", "--ignore-scripts", "@deepseek-ai/dsh"]
+        );
+        assert_eq!(
+            deepseek.display_command,
+            "npm install -g --ignore-scripts @deepseek-ai/dsh"
+        );
+
         assert!(install_plan_for("fx", true).is_none());
         assert!(install_plan_for("cursor", true).is_none());
     }
 
     #[test]
-    fn deepseek_has_no_external_install_plan() {
+    fn deepseek_has_external_install_plan() {
         for windows in [false, true] {
-            assert!(install_plan_for("deepseek", windows).is_none());
+            let plan = install_plan_for("deepseek", windows).expect("deepseek install plan");
+            assert_eq!(plan.program, "npm");
+            assert_eq!(
+                plan.display_command,
+                "npm install -g --ignore-scripts @deepseek-ai/dsh"
+            );
         }
-        assert!(!INSTALLABLE_IDS.contains(&"deepseek"));
-        assert!(install_command("deepseek").is_none());
+        assert!(INSTALLABLE_IDS.contains(&"deepseek"));
+        assert!(install_command("deepseek").is_some());
     }
 
     #[test]

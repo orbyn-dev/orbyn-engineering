@@ -13,7 +13,7 @@ import { taskTone, WEEKDAYS } from "../../../product/tasks/taskSchedule";
 import { ScheduleList, ScheduleScope } from "./ScheduleScope";
 import { useConnectionKind } from "../../../product/state/connection";
 import { navigate, redirect, useRoute } from "../../../product/state/route";
-import { FieldNativeSelect, TaskView } from "./TaskView";
+import { FieldNativeSelect, TaskTargetFields, TaskView } from "./TaskView";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { Field, IconButton } from "../../../ui/controls";
@@ -21,7 +21,6 @@ import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { PageBar } from "../../../product/ui/PageBar";
 import { Empty, Loading } from "../../../product/ui/states";
-
 const listTasks = (signal?: AbortSignal) => listScheduledTasks(signal);
 const MAX_INTERVAL = 2 ** 32 - 1;
 function intervalMinutes(value: string, fallback: number) {
@@ -50,6 +49,7 @@ interface FilterRow {
   op: string;
   value: string;
 }
+
 const toRow = (filter: WebhookFilter): FilterRow => ({
   path: filter.path,
   op: filter.op,
@@ -64,8 +64,6 @@ const toFilter = ({ path, op, value }: FilterRow): WebhookFilter => ({
 /** "a", "a and b", "a, b and c": what the save reason names. */
 const spokenList = (items: string[]) =>
   items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-
-
 function WebhookFields({
   header,
   encoding,
@@ -167,7 +165,6 @@ function WebhookFields({
     </>
   );
 }
-
 /** Adds a task, or edits one. What this form doesn't show goes back as it came. */
 function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; onClose(deleted?: boolean): void; onSaved(): void }) {
   const offline = useConnectionKind() !== null;
@@ -176,7 +173,8 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
   /** Null while the workspace read is still out, so the form can say so instead of showing nothing. */
   const projectList = useVisibleProjects();
   const projects = useMemo(() => projectList ?? [], [projectList]);
-  const engines = useWorkspace((state) => state.engines.data) ?? [];
+  const engineList = useWorkspace((state) => state.engines.data);
+  const installedEngines = useMemo(() => (engineList ?? []).filter((entry) => entry.installed), [engineList]);
   const [name, setName] = useState(task?.name ?? "");
   const [touched, setTouched] = useState(false);
   const [prompt, setPrompt] = useState(task?.prompt ?? "");
@@ -203,18 +201,29 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
   const [after, setAfter] = useState(task?.schedule.after_thread ?? "");
   const [onlySuccess, setOnlySuccess] = useState(task?.schedule.only_on_success ?? false);
   const [error, setError] = useState<string | null>(null);
-  const engine = task?.engine ?? chooseDraftEngine(engines.filter((entry) => entry.installed), null, false)?.id ?? "";
+  const [engine, setEngine] = useState(() => task?.engine ?? chooseDraftEngine(installedEngines, null, false)?.id ?? "");
+  const [model, setModel] = useState(task?.model ?? "");
+  const [permissionMode, setPermissionMode] = useState(task?.permission_mode ?? "");
   // The dialog can open before the workspace read answers, so the list arrives after it: adopt its first project.
   useEffect(() => {
     if (project || projects.length === 0) return;
     setProject(projects[0]?.id ?? "");
   }, [project, projects]);
+  useEffect(() => {
+    if (engine || installedEngines.length === 0) return;
+    setEngine(chooseDraftEngine(installedEngines, null, false)?.id ?? "");
+  }, [engine, installedEngines]);
   const readingProjects = projectList === null;
   const noProjects = projectList !== null && projectList.length === 0;
   /** The chosen project has to be one this form offers, or Save would post a project the person cannot see. A task being edited keeps its own project even when it is not in the list. */
   const ownProject = task?.project_id && project === task.project_id && !projects.some((entry) => entry.id === project);
   const projectChosen = project !== "" && (ownProject || projects.some((entry) => entry.id === project));
   const projectPlaceholder = readingProjects ? "Loading projects…" : noProjects ? "No projects yet" : "Choose a project";
+  const readingEngines = engineList === null;
+  const noEngines = engineList !== null && installedEngines.length === 0;
+  const ownEngine = task?.engine && engine === task.engine && !installedEngines.some((entry) => entry.id === engine) ? engine : null;
+  const engineChosen = engine !== "" && (ownEngine !== null || installedEngines.some((entry) => entry.id === engine));
+  const enginePlaceholder = readingEngines ? "Loading providers…" : noEngines ? "No providers yet" : "Choose an engine";
   /** Why Save is off, in words, so the disabled state is never silent. */
   const saveReasonId = useId();
   /**
@@ -227,13 +236,14 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
     !name.trim() ? "a name" : "",
     !prompt.trim() ? "what the agent should do" : "",
     !projectChosen ? "a project" : "",
+    !engineChosen ? "a provider" : "",
     kind === "after_thread" && !after ? "a thread to follow" : "",
     kind === "webhook" && hook.dedupe.trim() && belowOne(hook.window) ? "a window of at least 1 second" : "",
     kind === "webhook" && belowOne(hook.maxAge) ? "a skip time of at least 1 second" : "",
   ].filter(Boolean);
   const saveReason = missing.length > 0 ? `${task ? "Save changes" : "Save task"} needs ${spokenList(missing)}.` : null;
   const save = async () => {
-    if (offline || saving || missing.length) return;
+    if (offline || saving || missing.length || !engineChosen) return;
     setSaving(true);
     try {
       const kept = task ? { thread_id: task.thread_id ?? undefined } : {};
@@ -257,6 +267,8 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
         name,
         prompt,
         engine,
+        model: model || undefined,
+        permission_mode: permissionMode || undefined,
         schedule: {
           ...task?.schedule,
           kind,
@@ -315,6 +327,14 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
           />
         )}
       </Field>
+      <TaskTargetFields engine={engine} model={model} permissionMode={permissionMode}
+        engineValue={engineChosen ? engine : ""}
+        engineHint={noEngines ? "No providers yet. Add one in Settings › Providers, then come back." : undefined}
+        engineOptions={[
+          ...(engineChosen ? [] : [{ value: "", label: enginePlaceholder, disabled: true }]),
+          ...(ownEngine ? [{ value: ownEngine, label: "This task's engine" }] : []),
+          ...installedEngines.map((entry) => ({ value: entry.id, label: entry.name })),
+        ]} onEngine={setEngine} onModel={setModel} onPermission={setPermissionMode} />
       <Field label="Schedule">
         {(props) => (
           <FieldNativeSelect
@@ -423,7 +443,6 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
     </Dialog>
   );
 }
-
 /** Where the last firing ended: nothing yet, running or started, or the reason it failed. */
 function LastRun({ task }: { task: ScheduledTask }) {
   const tone = taskTone(task);
@@ -447,7 +466,6 @@ function LastRun({ task }: { task: ScheduledTask }) {
     </span>
   );
 }
-
 function TasksView({ page }: { page: boolean }) {
   const tasks = useAsync("tasks", listTasks);
   const [creating, setCreating] = useState(false);
@@ -572,12 +590,10 @@ function TasksView({ page }: { page: boolean }) {
     </div>
   ) : body;
 }
-
 /** Scheduled tasks as a section of Settings. */
 export function ScheduledTasksSection() {
   return <TasksView page={false} />;
 }
-
 /** Scheduled tasks as a page of their own, reached from the sidebar. */
 export function ScheduledTasksPage() {
   return <TasksView page />;

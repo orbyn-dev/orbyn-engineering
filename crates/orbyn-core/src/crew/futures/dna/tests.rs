@@ -209,3 +209,52 @@ async fn a_thread_adds_only_its_own_changed_layers_and_never_persists_paths() {
     assert_eq!(inspect(&second.id)["changeChecks"], json!({}));
     assert_ne!(copy, persistence);
 }
+
+#[test]
+fn dna_uses_shared_manifest_obligations_for_all_operations_and_changes() {
+    use crate::crew::skills::{all_skills, lookup_skill};
+    use orbyn_contracts::{FuturesBehavior, FuturesFixture};
+
+    assert_eq!(all_skills().count(), 50);
+    let operations = [
+        FuturesOperation::Paradox {
+            fixture: FuturesFixture::Theme,
+        },
+        FuturesOperation::Rehearse {
+            fixture: FuturesFixture::Notifications,
+        },
+        FuturesOperation::Combine {
+            fixture: FuturesFixture::Theme,
+            behaviors: vec![
+                FuturesBehavior::ExplicitOverride,
+                FuturesBehavior::OfflineAccess,
+            ],
+        },
+        FuturesOperation::Stress {
+            fixture: FuturesFixture::Permissions,
+        },
+    ];
+    for operation in operations {
+        let rows = obligations(&operation);
+        assert!(!rows.is_empty(), "{operation:?}");
+        for (name, check) in rows {
+            let spec = lookup_skill(name).expect("obligation names a manifest skill");
+            assert!(
+                spec.obligations.contains(&check),
+                "{name} check must come from the manifest: {check}"
+            );
+        }
+    }
+    let changed = changed_obligations(&[
+        "src/mcp/server.rs".into(),
+        "docs/readme.md".into(),
+        ".github/workflows/ci.yml".into(),
+    ]);
+    for (name, check) in &changed {
+        let spec = lookup_skill(name).expect("changed obligation names a manifest skill");
+        assert!(spec.obligations.contains(check), "{name}: {check}");
+    }
+    assert!(changed.contains_key("orbyn-mcp-builder"));
+    assert!(changed.contains_key("orbyn-content-design"));
+    assert!(changed.contains_key("orbyn-ci-design"));
+}

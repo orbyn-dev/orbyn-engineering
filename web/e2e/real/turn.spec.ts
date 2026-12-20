@@ -93,10 +93,10 @@ test("a question and an approval are answered from the composer", async ({ page 
   const id = decodeURIComponent(page.url().split("/threads/")[1] ?? "");
   await expect.poll(async () => (await service.api<Thread>("GET", `/api/threads/${id}`)).active_run, { timeout: 15_000 }).toBeNull();
   // The default access mode can run commands without prompting.
-  await page.getByRole("button", { name: /^Permissions: / }).click();
+  await page.getByRole("button", { name: "Composer actions" }).click();
+  await page.getByRole("menuitem", { name: /^Permissions: / }).click();
   await page.getByRole("menuitemradio", { name: "Supervised", exact: true }).click();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Permissions: Supervised", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Permissions: Supervised", exact: true })).toBeVisible();
   await send(page, "[approve] change a file");
   await expect(page.getByRole("button", { name: "Allow", exact: true })).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "Deny", exact: true }).click();

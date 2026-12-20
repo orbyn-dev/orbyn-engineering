@@ -1,8 +1,11 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { CSSProperties } from "react";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EngineStatus, Project, Thread } from "../../../api/types";
 import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
+import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { Sidebar } from "./Sidebar";
@@ -43,6 +46,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   setThreadBotsAdapter(null);
+  useConnection.setState({ crewPreview: false });
   delete document.documentElement.dataset.windowFrame;
   cleanup();
 });
@@ -264,12 +268,27 @@ it("preserves the chat list and its active filter when Reviews opens", async () 
   rerender(<Sidebar route={{ name: "pulls" }} returnTo={{ name: "thread", id: running.id }} />);
   expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("aria-current", "page");
   expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "#/threads/frame-sb-run");
-  for (const name of ["Skills", "Memory", "Usage"]) expect(screen.queryByRole("link", { name })).toBeNull();
+  for (const [name, href] of [["Usage", "#/usage"], ["Skills", "#/skills"], ["Memory", "#/memory"], ["Security review", "#/security-review"]]) {
+    expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+  }
   expect(screen.getByText("Running deploy")).toBeVisible();
   expect(screen.getByRole("button", { name: "Active chats only" })).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(work);
   expect(work).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("link", { name: /^Reviews/ })).toBeNull();
+});
+
+it("opens Work and marks the current row for Usage, Skills, Memory and Security review", async () => {
+  const cases: [string, { name: "usage" | "skills" | "memory" | "security-review" }][] = [
+    ["Usage", { name: "usage" }], ["Skills", { name: "skills" }], ["Memory", { name: "memory" }], ["Security review", { name: "security-review" }],
+  ];
+  for (const [label, route] of cases) {
+    const view = render(<Sidebar route={route} />);
+    await flushMicrotasks();
+    expect(screen.getByRole("button", { name: "Work" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: label })).toHaveAttribute("aria-current", "page");
+    view.unmount();
+  }
 });
 
 it("Active filter omits empty project folders, keeps an idle parent with an active Crew bot, and preserves roving tabIndex when the selected thread is hidden", async () => {
@@ -366,4 +385,97 @@ it("reuses project headers on an Inbox round trip while updating selection and p
   } finally {
     renders.mockRestore();
   }
+});
+it("keeps the collapsed rail to recent visible non-side threads with their bot faces and no badges under Crew Preview", async () => {
+  installMockFetch().reset("crew-worker-stopped-twice");
+  useConnection.setState({ crewPreview: true });
+  const bot = (id: string, parentThreadId: string, role: "builder" | "qa", faceStyle: "peek_a_boo" | "pixel", name: string, state: "working" | "idle", statusLabel: string) =>
+    ({ id, parentThreadId, role, faceStyle, name, state, statusLabel, muted: false });
+  setThreadBotsAdapter({
+    read: () => ({
+      byThread: new Map([
+        ["t1", [bot("build", "t1", "builder", "peek_a_boo", "Builder", "working", "Building")]],
+        ["t2", [bot("qa", "t2", "qa", "pixel", "QA", "idle", "Done")]],
+      ]),
+      unconfiguredProjects: new Set(),
+    }),
+  });
+  const seed = (id: string, title: string, p: string, updated_at: string, relation: "side" | null = null) =>
+    ({ ...thread(id, title, p), updated_at, lifecycle: { ...thread(id, title, p).lifecycle!, relation } });
+  useWorkspace.setState({
+    projects: { data: [project("p1", "Atlas"), project("p2", "Planner")], error: null, loading: false },
+    threadIds: { p1: { data: ["t1", "t2", "t-side"], error: null, loading: false }, p2: { data: ["t3"], error: null, loading: false } },
+    threads: {
+      t1: seed("t1", "Remember notifications", "p1", "2026-12-20T00:00:01Z"),
+      t2: seed("t2", "Fix login", "p1", "2026-12-20T00:00:00Z"),
+      "t-side": seed("t-side", "Side chat", "p1", "2026-12-20T00:00:02Z", "side"),
+      "t-hidden": seed("t-hidden", "Hidden project chat", "p-hidden", "2026-12-20T00:00:03Z"),
+      t3: seed("t3", "Planner work", "p2", "2026-12-20T00:00:04Z"),
+    },
+  });
+  useUi.setState({ projectFilter: ["p1"] });
+  render(<Sidebar route={{ name: "thread", id: "t1" }} inert />);
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/crew/needs-you"))).toBe(true));
+  await flushMicrotasks();
+  const rail = screen.getByRole("navigation", { name: "Chat shortcuts" });
+  expect(within(rail).getByRole("link", { name: "Remember notifications" })).toHaveAttribute("aria-current", "page");
+  for (const name of ["Side chat", "Hidden project chat", "Planner work", /^Inbox/] as const) expect(within(rail).queryByRole("link", { name })).toBeNull();
+  expect(rail.querySelector(".fv-nav-count")).toBeNull();
+  expect(rail.textContent).not.toMatch(/\d/);
+  for (const [name, title, role, style, state] of [
+    ["Remember notifications", "Builder · Building", "builder", "peek_a_boo", "working"],
+    ["Fix login", "QA · Done", "qa", "pixel", "idle"],
+  ] as const) {
+    const link = within(rail).getByRole("link", { name });
+    expect(link).toHaveAttribute("title", title);
+    for (const [attr, value] of [["data-role", role], ["data-face-style", style], ["data-state", state]] as const) {
+      expect(link.querySelector(".bf-root")).toHaveAttribute(attr, value);
+    }
+  }
+});
+it("draws teammate-first rows and labels the flat conversation list Teammates", async () => {
+  const row = thread("frame-sb-bot", "Keep explicit notification choices", "frame-sb-p1");
+  useWorkspace.setState({
+    threadIds: {
+      "frame-sb-p1": { data: [row.id], error: null, loading: false },
+      "frame-sb-p2": { data: [], error: null, loading: false },
+    },
+    threads: { [row.id]: row },
+  });
+  setThreadBotsAdapter({
+    read: () => ({
+      byThread: new Map([[row.id, [{ id: "b1", parentThreadId: row.id, role: "builder", name: "Builder", state: "working", statusLabel: "Building" }]]]),
+      unconfiguredProjects: new Set(),
+    }),
+  });
+  render(<Sidebar route={{ name: "thread", id: row.id }} />);
+  await flushMicrotasks();
+  const link = screen.getByRole("link", { name: /Keep explicit notification choices/ });
+  expect(link).toHaveClass("teammate-row");
+  expect(link.querySelector(".thread-row-name")).toHaveTextContent("Builder");
+  expect(link.querySelector(".thread-row-title")).toHaveTextContent("Keep explicit notification choices");
+  expect(link.querySelector(".row-rest time")).not.toBeNull();
+  const face = link.querySelector(".sb-bot-face .bf-root");
+  expect(face).toHaveAttribute("data-role", "builder");
+  expect(face).toHaveAttribute("data-state", "working");
+  expect(face).toHaveAttribute("data-size", "28");
+
+  cleanup();
+  useUi.setState({ projectFolders: false });
+  render(<Sidebar route={{ name: "home" }} />);
+  await flushMicrotasks();
+  expect(screen.getByText("Teammates")).toBeVisible();
+});
+it("uses the published teammate-first sidebar and narrow drawer values", () => {
+  const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
+  expect(css).toMatch(/\.sidebar \.teammate-row\s*\{[^}]*gap:\s*9px;[^}]*min-height:\s*46px;[^}]*padding:\s*7px 8px;[^}]*border-radius:\s*8px;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-body\s*\{[^}]*flex-direction:\s*column;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-name\s*\{[^}]*font-size:\s*13px;[^}]*font-weight:\s*550;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-title\s*\{[^}]*order:\s*2;[^}]*font-size:\s*12px;/s);
+  expect(css).toMatch(/@container teammate-row \(max-width: 200px\)\s*\{\s*\.sidebar \.teammate-row\s*\{\s*min-height:\s*28px;\s*padding-block:\s*4px;\s*\}\s*\.sidebar \.teammate-row \.thread-row-name\s*\{\s*display:\s*none;\s*\}/s);
+  expect(css).not.toMatch(/\.sidebar\s+\.thread-row\s*\{/);
+  expect(css).not.toMatch(/\.sidebar \.thread-row-title\s*\{/);
+  expect(css).toMatch(/\.sidebar-slim \.sidebar-new-chat\s*\{\s*order:\s*1;\s*\}/s);
+  expect(css).toMatch(/\.sidebar-slim \.sidebar-search-trigger\s*\{\s*order:\s*2;\s*\}/s);
+  expect(css).toMatch(/\.shell\[data-nav-mode="drawer"\] \.sidebar\s*\{[^}]*max-width:\s*82%;[^}]*box-shadow:\s*16px 0 48px #0002;/s);
 });

@@ -1,8 +1,9 @@
-import { useSubmissionState, type ReviewRevision } from "./reviewRevision";
+import { useStore } from "zustand";
+import { replyDrafts, useSubmissionState, type ReviewRevision } from "./reviewRevision";
 import { allows, canRequestChanges, hostName, matchedReviewHead, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { ProviderNotice } from "./ProviderNotice";
 import { Check, CornerDownRight, Pencil, SmilePlus } from "lucide-react";
-import { useContext, useMemo, useState } from "react";
+import { useContext, useLayoutEffect, useMemo, useState } from "react";
 import type { PullComment, PullThread } from "../../../api/types";
 import { relativeTime } from "../../../lib/format";
 import { pullChanged } from "../model/pullTopics";
@@ -111,22 +112,55 @@ function Thread({
   projectId,
   number,
   thread,
+  replies,
+  scope,
   onChanged,
 }: {
   projectId: string;
   number: number;
   thread: PullThread;
+  scope: string;
+  replies: ReturnType<typeof replyDrafts>;
   onChanged(): void;
 }) {
   const detail = useContext(PullHost);
   const repoId = usePullRepo(), api = pullsIn(repoId, reviewHead(detail));
-  const [reply, setReply] = useState("");
+  const first = thread.comments[0];
+  const key = scope + JSON.stringify([thread.id, first?.id]);
+  const entry = useStore(replies, (all) => all[key]);
+  const reply = entry?.draft;
+  const head = reviewHead(detail);
+  const rejected = Boolean(head && entry?.rejection?.head === head);
+  const stale = Boolean(reply?.text && reply.head !== head);
+  const update = (next: typeof entry) => {
+    const all = { ...replies.getState() };
+    if (next && (next.draft.text || next.sending || next.error || next.rejection)) all[key] = next;
+    else delete all[key];
+    replies.setState(all, true);
+  };
+  const send = async () => {
+    if (!first || !reply?.text.trim() || stale || rejected || replies.getState()[key]?.sending) return;
+    update({ draft: reply, sending: true });
+    try {
+      await api.comment(projectId, number, reply.text, first.id);
+    } catch (failure) {
+      const draft = replies.getState()[key]?.draft ?? reply;
+      if (head && toFailure(failure).code === "pull_head_changed") {
+        update({ draft, rejection: { head, failure: toFailure(failure) }, error: "This commit changed. Refresh the review before replying." });
+        return;
+      }
+      update({ draft, error: `Couldn't reply. ${toFailure(failure).message}` });
+      return;
+    }
+    // Identical text typed again while waiting is still a separate draft.
+    const current = replies.getState()[key]?.draft;
+    update(current && current !== reply ? { draft: current } : undefined);
+  };
   const [open, setOpen] = useState(!thread.resolved);
   const pushToast = useUi((state) => state.pushToast);
   const act = (work: Promise<void>, failed: string) => {
     work.then(onChanged, (failure: unknown) => pushToast(`${failed} ${toFailure(failure).message}`));
   };
-  const first = thread.comments[0];
   return (
     <DisclosureRow
       className="pull-thread"
@@ -146,18 +180,33 @@ function Thread({
       {!allows(detail, "reply") && !allows(detail, "resolve") ? (
         <ProviderNotice message={`Open the discussion in ${hostName(detail)} to reply or resolve this thread.`} />
       ) : null}
-      {allows(detail, "reply") ? <textarea aria-label={`Reply on ${thread.path ?? "conversation"}`} placeholder="Reply" rows={2} value={reply} onChange={(event) => setReply(event.target.value)} /> : null}
+      {allows(detail, "reply") ? (
+        <>
+          <textarea
+            aria-label={`Reply on ${thread.path ?? "conversation"}`}
+            placeholder="Reply"
+            rows={2}
+            value={reply?.text ?? ""}
+            onChange={(event) => update({
+              draft: { text: event.target.value, head: reply?.text ? reply.head : head },
+              sending: entry?.sending, rejection: rejected ? entry?.rejection : undefined,
+              error: rejected ? entry?.error : undefined,
+            })}
+          />
+          {entry?.error && (!entry.rejection || rejected) ? <p role="alert">{entry.error}</p> : null}
+          {stale && !rejected && head && reply ? (
+            <Button small disabled={entry?.sending} onClick={() => update({ draft: { ...reply, head } })}>
+              Use reply on {head.slice(0, 8)}
+            </Button>
+          ) : null}
+        </>
+      ) : null}
       <div className="pull-form-actions">
         {allows(detail, "reply") ? <Button
           small
           icon={<CornerDownRight size={14} aria-hidden />}
-          disabled={!reply.trim() || !first}
-          onClick={() => {
-            act(
-              api.comment(projectId, number, reply, first?.id).then(() => setReply("")),
-              "Couldn't reply.",
-            );
-          }}
+          disabled={entry?.sending || stale || rejected || !reply?.text.trim() || !first}
+          onClick={() => void send()}
         >
           Reply
         </Button> : null}
@@ -181,6 +230,20 @@ export function PullConversation({ projectId, number, review }: { projectId: str
     api.conversation(projectId, number, signal),
     { refreshOn: pullChanged(projectId, number) },
   );
+  const [localReplies] = useState(replyDrafts);
+  const replies = review?.drafts?.replies ?? localReplies;
+  const scope = JSON.stringify([projectId, repoId, number]);
+  const currentHead = reviewHead(detail);
+  const reload = conversation.reload;
+  // Subscribe before thread rows load. A new foreground read supersedes a stale one.
+  useLayoutEffect(() => replies.subscribe((next, previous) => {
+    for (const [key, prior] of Object.entries(previous)) {
+      if (!prior.sending || next[key]?.sending || !key.startsWith(scope)) continue;
+      const settled = next[key];
+      if (!settled?.error) reload();
+      else if (settled.rejection && settled.rejection.head === currentHead) review?.reject(settled.rejection.failure);
+    }
+  }), [replies, scope, currentHead, reload, review]);
   const localBody = useState("");
   const [body, setBody] = review?.drafts?.conversation ?? localBody;
   const localState = useSubmissionState();
@@ -229,7 +292,7 @@ export function PullConversation({ projectId, number, review }: { projectId: str
         <Comment key={comment.id} projectId={projectId} number={number} comment={comment} onChanged={conversation.reload} />
       ))}
       {threads.map((thread) => (
-        <Thread key={thread.id} projectId={projectId} number={number} thread={thread} onChanged={conversation.reload} />
+        <Thread key={thread.id} scope={scope} replies={replies} projectId={projectId} number={number} thread={thread} onChanged={conversation.reload} />
       ))}
       {canComment || canReview ? (
         <>

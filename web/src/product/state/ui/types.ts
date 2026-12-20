@@ -135,9 +135,6 @@ export interface Prefs {
   multilineRows: boolean;
   threadSort: "updated_at" | "created_at";
   projectSort: "updated_at" | "created_at";
-  /** `engine:model` keys. */
-  modelHidden: string[];
-  modelOrder: string[];
   effortDisplay: "label" | "bars";
   preferredEditor: string | null;
   /** TeX in rendered Markdown, off unless asked for. */

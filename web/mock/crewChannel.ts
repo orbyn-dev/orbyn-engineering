@@ -95,6 +95,8 @@ function defaultProjectProfile(projectId: string, settings: CrewGlobalSettings):
     roster: structuredClone(settings.default_roster),
     max_parallel_bots: settings.max_parallel_bots,
     turn_budget: settings.turn_budget,
+    chief_wake_ceiling: 20,
+    execution_policy: { version: 1, mode: "continuous" },
     cleanup_worktrees: settings.cleanup_worktrees,
     max_depth: 1,
     checks: ["npm test", "cargo test"],
@@ -172,13 +174,13 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
     profiles.set(projectId, created);
     return created;
   };
-
   const getThread = (threadId: string): ThreadBotsResponse => {
     const existing = threads.get(threadId);
     if (existing) return existing;
     const created = defaultThreadBots(threadId);
     const scenario = options.scenario?.();
     if (scenario === "crew-g11-complete" || scenario === "crew-g11-none") created.bots = [];
+    if (scenario === "crew-continuity" && threadId === "t-tools-live") created.bots.filter((bot) => bot.bot_id !== "chief").forEach((bot) => { bot.last_summary = "Stopped"; });
     if (scenario === "crew-g11-waiting") created.bots = created.bots.filter((bot) => bot.bot_id === "review");
     threads.set(threadId, created);
     return created;
@@ -400,7 +402,6 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
           return { status: 200, body: structuredClone(defaultProjectProfile(projectId, settings)) };
         }
       }
-
 
       const globalSelectionMatch = /^\/api\/crew\/settings\/default-roster\/bots\/([^/]+)\/selection$/.exec(path);
       if (globalSelectionMatch) {

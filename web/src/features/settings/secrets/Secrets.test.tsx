@@ -60,6 +60,15 @@ describe("Settings › Secrets", () => {
     expect(await screen.findByRole("link", { name: "What agents read · Secrets" })).toBeVisible();
   });
 
+  it("opens a disclosure when settings search reveals a row inside it", async () => {
+    await open();
+    const disclosure = screen.getByText(/^Built-in formats/).closest("details") as HTMLDetailsElement;
+    expect(disclosure.open).toBe(false);
+    const slackRow = row("Slack token").closest(".setting-line") as HTMLElement;
+    slackRow.dispatchEvent(new Event("reveal-setting", { bubbles: true }));
+    expect(disclosure.open).toBe(true);
+  });
+
   it("turns the terminal mask off at once and back on", async () => {
     const user = userEvent.setup();
     await open();

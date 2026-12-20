@@ -104,38 +104,30 @@ describe("the Crew row of the left bar", () => {
     expect(crewCalls()).toHaveLength(0);
   });
 
-  it("exposes Inbox unread count and accessible label on collapsed SlimSidebar and keeps header targets >= 24px", async () => {
+  it("keeps Crew nav, unread counts and badges out of the collapsed rail and matches the design rail metrics", async () => {
     mock.reset("crew-worker-stopped-twice");
     useConnection.setState({ crewPreview: true });
-    const view = render(<SlimSidebar route={{ name: "home" }} />);
-    const link = await screen.findByRole("link", { name: "Inbox, 1 item needs you" });
-    expect(link).toHaveAttribute("title", "Inbox (1)");
-    expect(link.querySelector(".fv-nav-count")).toHaveTextContent("1");
-
-    // Empty count hides the badge and uses plain "Inbox" label/title.
-    view.unmount();
-    mock.reset("crew-empty");
-    const emptyView = render(<SlimSidebar route={{ name: "home" }} />);
-    await waitFor(() => {
-      const emptyLink = screen.getByRole("link", { name: "Inbox" });
-      expect(emptyLink).toHaveAttribute("title", "Inbox");
-      expect(emptyLink.querySelector(".fv-nav-count")).toBeNull();
-    });
-
-    // Error state surfaces "!" badge and accessible error label.
-    emptyView.unmount();
-    mock.reset("crew-empty");
-    mock.fail("/api/crew/needs-you", 5, 500, "internal", "Unavailable.");
     render(<SlimSidebar route={{ name: "home" }} />);
-    const errLink = await screen.findByRole("link", { name: "Inbox, some requests could not be checked" });
-    expect(errLink).toHaveAttribute("title", "Inbox — some requests could not be checked");
-    expect(errLink.querySelector(".fv-nav-count")).toHaveTextContent("!");
+    await act(async () => { await Promise.resolve(); });
+    const rail = screen.getByRole("navigation", { name: "Chat shortcuts" });
+    expect(within(rail).queryByRole("link", { name: /Inbox/ })).toBeNull();
+    expect(rail.querySelector(".fv-nav-count")).toBeNull();
+    expect(within(rail).getByRole("button", { name: "Search chats" })).toBeVisible();
+    expect(within(rail).getByRole("link", { name: "New chat" })).toBeVisible();
+    expect(within(rail).getByRole("link", { name: "Settings" })).toBeVisible();
+    expect(crewCalls().filter(([url]) => String(url).includes("/api/crew/needs-you"))).toHaveLength(0);
 
     const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
-    expect(css).toMatch(/\.sidebar-hd-ic\s*\{[^}]*width:\s*24px;[^}]*height:\s*24px;/s);
-    expect(css).toMatch(/\.sidebar-proj-hd\s+\.sidebar-proj-ctrls\s+\.icon-btn\s*\{[^}]*width:\s*24px;[^}]*height:\s*24px;/s);
-    expect(css).not.toMatch(/\.sidebar-slim\s+:is\([^)]*\.fv-nav-count/);
-    expect(css).toMatch(/\.sidebar-slim\s+\.fv-nav-count\s*\{[^}]*position:\s*absolute;/s);
+    for (const pattern of [
+      /\.sidebar-hd-ic\s*\{[^}]*width:\s*24px;[^}]*height:\s*24px;/s,
+      /\.sidebar-proj-hd\s+\.sidebar-proj-ctrls\s+\.icon-btn\s*\{[^}]*width:\s*24px;[^}]*height:\s*24px;/s,
+      /\.shell\[data-nav="hidden"\]:has\(> \.sidebar-slim\)\s*\{[^}]*grid-template-columns:\s*56px minmax\(0, 1fr\);/s,
+      /\.sidebar-slim\s*\{[^}]*width:\s*56px;[^}]*gap:\s*6px;/s,
+      /\.sidebar-slim\s+\.nav-row\s*\{[^}]*width:\s*40px;[^}]*height:\s*40px;[^}]*min-height:\s*40px;[^}]*border-radius:\s*10px;/s,
+      /\.sidebar-slim\s+\.sidebar-rail-bots\s*\{[^}]*gap:\s*4px;/s,
+      /\.sidebar-slim\s+\.sidebar-rail-face\s*\{[^}]*width:\s*40px;[^}]*height:\s*40px;[^}]*border-radius:\s*10px;/s,
+    ]) expect(css).toMatch(pattern);
+    expect(css).not.toMatch(/\.sidebar-slim\s+\.fv-nav-count/);
   });
 
   it("marks SlimSidebar Settings current on settings routes and keeps closed Work disclosure inert", () => {

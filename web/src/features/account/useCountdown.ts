@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { followTopic } from "../../api/streamHub";
 import { useNow } from "../../lib/useNow";
 export { useWaited as useAfter } from "../../lib/motion";
 
@@ -6,6 +7,44 @@ export { useWaited as useAfter } from "../../lib/motion";
 export interface Wait {
   seconds: number;
   at: number;
+}
+
+/** True while the document is visible; false while its tab is hidden. */
+export function useDocumentVisible(): boolean {
+  const [visible, setVisible] = useState(() => !document.hidden);
+  useEffect(() => {
+    const onChange = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+  return visible;
+}
+
+/** Follows an account stream topic while `enabled`, true while it is live so the caller polls only otherwise. */
+export function useAccountTopic<T>(topic: string, enabled: boolean, onFrame: (event: T) => void): boolean {
+  const [live, setLive] = useState(false);
+  const frame = useRef(onFrame);
+  frame.current = onFrame;
+  useEffect(() => {
+    if (!enabled) {
+      setLive(false);
+      return;
+    }
+    let stopped = false;
+    const stop = followTopic(topic, {
+      frames: (events) => {
+        if (!stopped) events.forEach((event) => frame.current(event as T));
+      },
+      status: (status) => { if (!stopped) setLive(status === "live"); },
+      closed: () => { if (!stopped) setLive(false); },
+      resync: () => { if (!stopped) setLive(false); },
+    }, () => () => undefined);
+    return () => {
+      stopped = true;
+      stop();
+    };
+  }, [topic, enabled]);
+  return live;
 }
 
 /** Seconds left of `wait`, ticking once a second while it runs. Null when there is none. */

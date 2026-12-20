@@ -2,8 +2,6 @@
 //! Every mutation verifies project trust and writes an append-only audit row BEFORE mutating.
 //! Credentials are NEVER stored in SQLite; only expiring scoped grant metadata is persisted.
 
-use std::collections::HashSet;
-
 use orbyn_contracts::{
     CrewRoleGrant, CrewRoleWorkspace, RoleGrantScope, RoleWorkspaceStatus, WorkspaceRole,
 };
@@ -109,27 +107,14 @@ fn workspace_from_row(row: &rusqlite::Row<'_>) -> Result<CrewRoleWorkspace> {
     let role_raw: String = row.get(3)?;
     let worktree_path: Option<String> = row.get(4)?;
     let browser_profile_id: Option<String> = row.get(5)?;
-    let isolated_db_path: Option<String> = row.get(6)?;
-    let ephemeral_port_raw: Option<i64> = row.get(7)?;
-    let memory_budget_raw: i64 = row.get(8)?;
-    let status_raw: String = row.get(9)?;
-    let created_at: String = row.get(10)?;
-    let torn_down_at: Option<String> = row.get(11)?;
+    let status_raw: String = row.get(6)?;
+    let created_at: String = row.get(7)?;
+    let torn_down_at: Option<String> = row.get(8)?;
 
     let role = WorkspaceRole::parse_str(&role_raw)
         .ok_or_else(|| CoreError::Internal(format!("invalid workspace role: {role_raw}")))?;
     let status = RoleWorkspaceStatus::parse_str(&status_raw)
         .ok_or_else(|| CoreError::Internal(format!("invalid workspace status: {status_raw}")))?;
-    let ephemeral_port = match ephemeral_port_raw {
-        Some(p) => Some(
-            u16::try_from(p)
-                .map_err(|_| CoreError::Internal(format!("invalid ephemeral port: {p}")))?,
-        ),
-        None => None,
-    };
-    let memory_budget_mb = u32::try_from(memory_budget_raw).map_err(|_| {
-        CoreError::Internal(format!("invalid memory_budget_mb: {memory_budget_raw}"))
-    })?;
 
     Ok(CrewRoleWorkspace {
         id,
@@ -138,9 +123,6 @@ fn workspace_from_row(row: &rusqlite::Row<'_>) -> Result<CrewRoleWorkspace> {
         role,
         worktree_path,
         browser_profile_id,
-        isolated_db_path,
-        ephemeral_port,
-        memory_budget_mb,
         status,
         created_at,
         torn_down_at,
@@ -398,8 +380,6 @@ impl Store {
                 json!({
                     "workspace_id": workspace.id,
                     "role": workspace.role.as_str(),
-                    "ephemeral_port": workspace.ephemeral_port,
-                    "memory_budget_mb": workspace.memory_budget_mb,
                 }),
             )?;
 
@@ -408,7 +388,7 @@ impl Store {
                  (id, project_id, run_id, role, worktree_path, browser_profile_id, \
                   isolated_db_path, ephemeral_port, memory_budget_mb, status, created_at, \
                   torn_down_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL, 0, ?7, ?8, ?9)",
                 params![
                     workspace.id,
                     workspace.project_id,
@@ -416,9 +396,6 @@ impl Store {
                     workspace.role.as_str(),
                     workspace.worktree_path,
                     workspace.browser_profile_id,
-                    workspace.isolated_db_path,
-                    workspace.ephemeral_port.map(i64::from),
-                    i64::from(workspace.memory_budget_mb),
                     workspace.status.as_str(),
                     workspace.created_at,
                     workspace.torn_down_at,
@@ -437,7 +414,7 @@ impl Store {
         check_trusted_conn(&conn, project_id)?;
         conn.query_row(
             "SELECT id, project_id, run_id, role, worktree_path, browser_profile_id, \
-             isolated_db_path, ephemeral_port, memory_budget_mb, status, created_at, torn_down_at \
+             status, created_at, torn_down_at \
              FROM crew_role_workspaces \
              WHERE project_id = ?1 AND id = ?2",
             params![project_id, workspace_id],
@@ -453,7 +430,7 @@ impl Store {
         check_trusted_conn(&conn, project_id)?;
         let mut stmt = conn.prepare(
             "SELECT id, project_id, run_id, role, worktree_path, browser_profile_id, \
-             isolated_db_path, ephemeral_port, memory_budget_mb, status, created_at, torn_down_at \
+             status, created_at, torn_down_at \
              FROM crew_role_workspaces \
              WHERE project_id = ?1 \
              ORDER BY created_at DESC, id ASC \
@@ -482,8 +459,7 @@ impl Store {
             let mut ws = tx
                 .query_row(
                     "SELECT id, project_id, run_id, role, worktree_path, browser_profile_id, \
-                     isolated_db_path, ephemeral_port, memory_budget_mb, status, created_at, \
-                     torn_down_at \
+                     status, created_at, torn_down_at \
                      FROM crew_role_workspaces \
                      WHERE project_id = ?1 AND id = ?2",
                     params![project_id, workspace_id],
@@ -535,26 +511,5 @@ impl Store {
             ws.torn_down_at = next_torn_down;
             Ok(ws)
         })
-    }
-
-    pub fn active_ephemeral_ports(&self) -> Result<HashSet<u16>> {
-        let conn = self.reader();
-        let mut stmt = conn.prepare(
-            "SELECT ephemeral_port FROM crew_role_workspaces \
-             WHERE status != 'torn_down' AND ephemeral_port IS NOT NULL \
-             LIMIT ?1",
-        )?;
-        let rows = stmt
-            .query_map([MAX_WORKSPACES_PER_PROJECT as i64], |row| {
-                row.get::<_, i64>(0)
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut ports = HashSet::with_capacity(rows.len());
-        for p in rows {
-            if let Ok(port) = u16::try_from(p) {
-                ports.insert(port);
-            }
-        }
-        Ok(ports)
     }
 }

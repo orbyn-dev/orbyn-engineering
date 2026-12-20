@@ -11,7 +11,7 @@ import { startProject, type Service } from "./service";
  *
  * Covered: the list's loading state while the real `GET /api/issues` is held at the browser and then continued (never
  * fulfilled), including the 400 ms skeleton and its replacement by the real rows; the empty unfiltered list with its copy
- * and no New issue control, and the separate no-match block for a filter that matches nothing; a real error state with
+ * and the shell-dependent New issue control, and the separate no-match block for a filter that matches nothing; a real error state with
  * its Retry, on the detail read, whose `GET /api/issues/item` really rejects (502) while the stand-in cannot answer and
  * succeeds on Retry once the stand-in is restored; the detail's no-thread state (the Linked threads card's empty line and
  * one Start a thread action and a separate Link control, with no header chip); and the page at 390x844, where the rows collapse to the phone grid,
@@ -163,15 +163,17 @@ test.describe("with a stand-in holding no issues", () => {
   test("an empty tracker draws the empty-list block, and a filter that matches nothing draws the no-match block", async ({ page }) => {
     await page.goto(`${service.page}#/issues`);
     await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible({ timeout: 30_000 });
-    // The tracker's own counts are zero, the rows are gone, and the block names the scope and where issues are made.
+    // The tracker's own counts are zero, the rows are gone, and the block names the connected scope.
     await expect(page.getByRole("button", { name: "Open · 0" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Closed · 0" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "No open issues", exact: true })).toBeVisible();
     await expect(page.getByText("Open issues from o/r on GitHub show up here.")).toBeVisible();
-    await expect(page.getByText("Issues are created in the tracker itself.")).toBeVisible();
+    await expect(page.getByText("Issues are created in the tracker itself.")).toHaveCount(0);
     await expect(rows(page)).toHaveCount(0);
-    // The no-issues block draws no New issue control (IssuesPage.tsx: `noIssues ? null : newIssue`).
-    await expect(page.getByRole("button", { name: "New issue", exact: true })).toHaveCount(0);
+    // This browser has no desktop bridge. Only the dev preview can send a Person key.
+    const create = page.getByRole("button", { name: "New issue", exact: true });
+    if (process.env.ORBYN_E2E_BUILT_UI === "0") await expect(create).toBeVisible();
+    else await expect(create).toHaveCount(0);
     // A filter with no match is the separate block, in the filter's own words, with Clear search in the toolbar.
     await search(page).fill("zebra");
     await search(page).press("Enter");
@@ -241,7 +243,9 @@ test.describe("when the stand-in cannot answer", () => {
       });
       // The only selected tracker failed and no issue came back: the page draws the failed block, not the empty one.
       await expect(page.getByRole("heading", { name: "GitHub can’t be reached", exact: true })).toBeVisible();
-      await expect(page.getByText("GitHub did not answer. Your issues are not changed.")).toBeVisible();
+      await expect(page.getByText("GitHub did not answer.", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Copy details", exact: true })).toBeVisible();
+      await expect(rows(page)).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
       await expect(page.getByRole("heading", { name: "No open issues", exact: true })).toHaveCount(0);
       await expect(page.getByText("Open issues from o/r on GitHub show up here.")).toHaveCount(0);

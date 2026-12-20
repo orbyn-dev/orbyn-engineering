@@ -1,6 +1,7 @@
 /** Shared data for Settings → Providers: the shared readiness record (W2's hook), model lists, usage and formatted facts. */
 import { useEffect, useRef, useState } from "react";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
+import { clientPlatform, isMacPlatform } from "../../../../lib/platform";
 import type { EngineControlMatrixEntry } from "../../../../generated/EngineControlMatrixEntry";
 import type { ProviderInstanceBinding } from "../../../../generated/ProviderInstanceBinding";
 import type { ProviderReadiness } from "../../../../generated/ProviderReadiness";
@@ -12,6 +13,22 @@ import { effortOption } from "../../../../product/state/modelStore";
 import { sessionUnverified, useEngineCapabilities, useEngineReadiness } from "../../../../product/engines/readiness";
 import { api } from "../../api";
 
+const HOST_OS_TEXT: Record<string, string> = { macos: "this Mac", windows: "this Windows PC", linux: "this Linux machine" };
+
+function clientHostOs(): string {
+  const platform = clientPlatform();
+  return isMacPlatform(platform) ? "macos" : /win/i.test(platform) ? "windows" : /linux/i.test(platform) ? "linux" : "";
+}
+
+/** The computer running the service, as this page names it. */
+export function useHostOsText(): string {
+  const info = useAsync("environment-identity", (signal) => api.info(signal));
+  return HOST_OS_TEXT[info.data?.platform ?? ""] ?? HOST_OS_TEXT[clientHostOs()] ?? "this computer";
+}
+
+export const localServiceOnLabel = (os: string) => `Local service on ${os}`;
+export const localServiceHostLabel = (os: string) => `Local service · ${os}`;
+
 export type ReadinessRecord = ProviderReadiness;
 export type MatrixEntry = EngineControlMatrixEntry;
 
@@ -20,7 +37,7 @@ export const PRIORITY_PROVIDERS = [
   { id: "codex", name: "Codex", kind: "External CLI" },
   { id: "claude", name: "Claude Code", kind: "External CLI" },
   { id: "pi", name: "Pi", kind: "External CLI" },
-  { id: "deepseek", name: "DeepSeek Harness", kind: "Bundled runtime" },
+  { id: "deepseek", name: "DeepSeek Harness", kind: "External CLI" },
   { id: "antigravity", name: "Antigravity", kind: "External CLI" },
   { id: "opencode", name: "OpenCode", kind: "External server" },
 ] as const;
@@ -127,11 +144,16 @@ export function defaultModelSummary(_engine: EngineStatus, models: EngineModels 
   return { main: chosen.label, small: `${option.label} ${value.label}` };
 }
 
+export function authRequired(engine?: EngineStatus | null): string {
+  return engine && familyOf(engine) === "deepseek" ? "API key required" : "Sign in required";
+}
+
 export function authText(engine: EngineStatus | null, record: ReadinessRecord | null): string {
   const account = record?.account ?? engine?.account ?? null;
+  const isDeepSeek = engine !== null && familyOf(engine) === "deepseek" && !engine.instance_of;
   switch (engine?.auth) {
-    case "logged_in": return account ? `Signed in · ${account}` : "Signed in";
-    case "logged_out": return "Sign in required";
+    case "logged_in": return account ? `Signed in · ${account}` : isDeepSeek ? "Connected" : "Signed in";
+    case "logged_out": return authRequired(engine);
     case "not_applicable": return "Sign-in not required";
     case "unknown":
     default: return account ? `Signed in · ${account}` : "Sign-in unknown";
@@ -303,14 +325,6 @@ export function useInstanceBinding(id: string | null, endpointKey: string) {
   );
 }
 
-export const readinessActionText: Record<ReadinessAction, string> = {
-  locate_executable: "Locate executable",
-  sign_in: "Sign in",
-  refresh_models: "Refresh models",
-  recheck: "Recheck",
-  repair: "Repair Orbyn",
-};
-
 export function stageOf(record: ReadinessRecord | null, step: ReadinessStep): ReadinessStage | null {
   return record?.stages.find((stage) => stage.step === step) ?? null;
 }
@@ -367,7 +381,7 @@ export function readinessStatus(record: ReadinessRecord | null, options: {
     const earlier = readinessStagePlan(record).slice(0, 4).every((entry) => entry.status === "ready");
     if (earlier) return { label: "Ready", tone: "good", failing, failingNote: "not verified yet" };
   }
-  return { label: first === "authenticated" ? "Sign in required" : "Not ready", tone: "wait", ...(failing ? { failing } : {}) };
+  return { label: first === "authenticated" ? authRequired(options.engine) : "Not ready", tone: "wait", ...(failing ? { failing } : {}) };
 }
 
 /** Actions shown at the first failing step. Sign in is dropped where the adapter has no login; Locate stays for external adapters. */
@@ -381,17 +395,17 @@ export function displayedActions(record: ReadinessRecord | null, engine: EngineS
     if (source === "external") actions.add("locate_executable");
     actions.add("recheck");
   }
-  if (source === "bundled") actions.delete("locate_executable");
   // External providers can pick a path whenever a step fails; a ready provider shows Locate in the Runtime callout.
   if (source === "external" && record.first_failing_step) actions.add("locate_executable");
-  if (!engine?.sign_in_command && !["claude", "codex", "antigravity"].includes(engine ? familyOf(engine) : "")) {
+  const family = engine ? familyOf(engine) : "";
+  if (family === "deepseek" || (!engine?.sign_in_command && !["claude", "codex", "antigravity"].includes(family))) {
     actions.delete("sign_in");
   }
-  return (["repair", "sign_in", "refresh_models", "locate_executable", "recheck"] as const).filter((action) => actions.has(action));
+  return (["sign_in", "refresh_models", "locate_executable", "recheck"] as const).filter((action) => actions.has(action));
 }
 
 export const SETUP_STEPS: readonly ReadinessStep[] = ["runtime_installed", "runtime_reachable", "authenticated"];
-export type SetupAction = "sign_in" | "locate_executable" | "repair";
+export type SetupAction = "sign_in" | "locate_executable" | "connections";
 
 /** A provider whose first failing readiness step is install/executable/sign-in can be finished elsewhere and recovered by Recheck. */
 export function setupFailure(record: ReadinessRecord | null, engine: EngineStatus | null, limited: boolean): { step: ReadinessStep; action: SetupAction | null } | null {
@@ -399,15 +413,16 @@ export function setupFailure(record: ReadinessRecord | null, engine: EngineStatu
   const step = record.first_failing_step;
   if (!step || !SETUP_STEPS.includes(step)) return null;
   const acts = displayedActions(record, engine, limited);
+  if (step === "authenticated" && familyOf(engine) === "deepseek") return { step, action: "connections" };
   if (step === "authenticated") return { step, action: acts.includes("sign_in") ? "sign_in" : null };
-  return { step, action: acts.includes("repair") ? "repair" : acts.includes("locate_executable") ? "locate_executable" : null };
+  return { step, action: acts.includes("locate_executable") ? "locate_executable" : null };
 }
 
 export interface ProviderOpenOptions {
   tab?: ProviderTab;
   signIn?: boolean;
-  /** Opens the existing Locate executable or Repair Orbyn dialog on the provider page. */
-  dialog?: "locate" | "repair";
+  /** Opens the existing Locate executable dialog on the provider page. */
+  dialog?: "locate";
 }
 
 export { useEngineCapabilities };

@@ -162,8 +162,14 @@ test("t3gap-linked-pr-phone: Change breakdown and Linked threads stack in a sing
   const breakdown = article.locator(".pull-breakdown");
   await expect(breakdown).toContainText("Change breakdown", { timeout: PAGE_READY });
   await expect(breakdown).toContainText("2 files");
-  await expect(breakdown).toContainText("+3");
-  await expect(breakdown).toContainText("−1");
+  const totals = article.locator(".pull-page-tabbar .pull-tab-diff");
+  const added = totals.locator(".pull-tab-add");
+  const deleted = totals.locator(".pull-tab-del");
+  await expect(added).toHaveText("+3");
+  await expect(deleted).toHaveText("−1");
+  await expect(added).toBeInViewport({ ratio: 1 });
+  await expect(deleted).toBeInViewport({ ratio: 1 });
+  await expect(breakdown.locator(".pull-num")).toHaveCount(0);
 
   const linked = article.locator(".pull-linked");
   await expect(linked).toContainText("Linked threads · 1", { timeout: PAGE_READY });

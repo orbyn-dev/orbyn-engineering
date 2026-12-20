@@ -37,7 +37,7 @@ describe("F5 worker plan restore-once rendering", () => {
     const { unmount } = render(<WorkerSection rows={rows} onOpenBot={() => {}} />);
     expect(screen.getByText("Plan restored at 10:42 · 8 items · 5 unfinished")).toBeInTheDocument();
     expect(screen.getByText("Plan restore requested at 10:38 · applied once at the start of the next run")).toBeInTheDocument();
-    await userEvent.hover(screen.getByRole("button", { name: /Builder · .*Plan restored at 10:42/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Builder · .*Plan restored at 10:42/ }));
     expect(screen.getByRole("note", { name: "Details for Builder" })).toHaveTextContent("Recorded data only: no plan is invented and the Chief's checklist is never substituted.");
     expect(screen.queryByRole("button", { name: /^Restore/ })).not.toBeInTheDocument();
     unmount();
