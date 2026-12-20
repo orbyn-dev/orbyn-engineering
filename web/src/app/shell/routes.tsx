@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Activity, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAsync } from "../../lib/useAsync";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { QueueScope } from "../../lib/useQueueReturn";
@@ -157,37 +157,91 @@ export function RouteView({
   needsProject: boolean;
   onScreen: (key: string) => void;
 }) {
-  const page = (
-    // The boundary sits outside Suspense, so a chunk that does not arrive is answered here instead of taking
-    // the whole app down, and it is keyed by the address, so moving to another screen tries that one. It
-    // reports that address itself when the screen fails, so focus follows the error state as it follows a
-    // screen that arrived.
-    <ScreenBoundary
-      key={route.name === "pulls" || route.name === "issues" || route.name === "security-review" ? route.name : routeHref(route)}
-      screenKey={routeHref(route)}
-      onScreen={onScreen}
-    >
-      {/* The boundary sits inside the page's own frame, so the file panel, the title bar and the
-          sidebar stay put while a screen's chunk loads, and Loading draws nothing at all unless the
-          wait outlasts 400 ms. */}
-      <Suspense fallback={<Loading label="Opening the page" />}>
-        {route.name === "thread" ? (
-          <ThreadScreen id={route.id} screenKey={routeHref(route)} onScreen={onScreen} />
-        ) : (
-          <>
-            <PageScreen route={route} needsProject={needsProject} />
-            <ScreenPainted screenKey={routeHref(route)} onScreen={onScreen} />
-          </>
-        )}
-      </Suspense>
-    </ScreenBoundary>
-  );
-  if (route.name === "issues") return <QueueScope key="issues">{page}</QueueScope>;
-  if (route.name === "pulls") return <QueueScope key="pulls">{page}</QueueScope>;
-  return route.name === "home" || route.name === "new" || route.name === "project" ? (
-    <FilePanelGate key={routeHref(route)} {...(route.name === "project" ? { projectId: route.projectId } : {})}>{page}</FilePanelGate>
-  ) : (
-    page
+  // Chat and Inbox keep each other's surface mounted while one of them is showing, so switching
+  // between them keeps ThreadView and CrewSurface's local state (draft, composer, panel, tab,
+  // scroll) and never remounts either. Any other address leaves both behind.
+  const kept = useRef<{
+    thread: Extract<PageRoute, { name: "thread" }> | null;
+    crew: Extract<PageRoute, { name: "crew" }> | null;
+  }>({ thread: null, crew: null });
+  const keeping = route.name === "thread" || route.name === "crew";
+  if (!keeping) {
+    kept.current.thread = null;
+    kept.current.crew = null;
+  } else if (route.name === "thread") {
+    kept.current.thread = route;
+  } else {
+    kept.current.crew = route;
+  }
+
+  const renderScreen = (r: PageRoute) => {
+    const screenKey = routeHref(r);
+    const page = (
+      // The boundary sits outside Suspense, so a chunk that does not arrive is answered here instead of taking
+      // the whole app down, and it is keyed by the address, so moving to another screen tries that one. It
+      // reports that address itself when the screen fails, so focus follows the error state as it follows a
+      // screen that arrived.
+      <ScreenBoundary
+        key={r.name === "pulls" || r.name === "issues" || r.name === "security-review" ? r.name : screenKey}
+        screenKey={screenKey}
+        onScreen={onScreen}
+      >
+        {/* The boundary sits inside the page's own frame, so the file panel, the title bar and the
+            sidebar stay put while a screen's chunk loads, and Loading draws nothing at all unless the
+            wait outlasts 400 ms. */}
+        <Suspense fallback={<Loading label="Opening the page" />}>
+          {r.name === "thread" ? (
+            <ThreadScreen id={r.id} screenKey={screenKey} onScreen={onScreen} />
+          ) : (
+            <>
+              <PageScreen route={r} needsProject={needsProject} />
+              <ScreenPainted screenKey={screenKey} onScreen={onScreen} />
+            </>
+          )}
+        </Suspense>
+      </ScreenBoundary>
+    );
+    if (r.name === "issues") return <QueueScope key="issues">{page}</QueueScope>;
+    if (r.name === "pulls") return <QueueScope key="pulls">{page}</QueueScope>;
+    return r.name === "home" || r.name === "new" || r.name === "project" ? (
+      <FilePanelGate key={screenKey} {...(r.name === "project" ? { projectId: r.projectId } : {})}>{page}</FilePanelGate>
+    ) : (
+      page
+    );
+  };
+
+  if (keeping) {
+    const thread = kept.current.thread;
+    const crew = kept.current.crew;
+    return (
+      // display: contents keeps the shell's layout exactly as if the slot wrappers were not there.
+      <div style={{ display: "contents" }}>
+        {thread ? (
+          <KeepAlive key="thread" active={route.name === "thread"}>
+            {renderScreen(thread)}
+          </KeepAlive>
+        ) : null}
+        {crew ? (
+          <KeepAlive key="crew" active={route.name === "crew"}>
+            {renderScreen(crew)}
+          </KeepAlive>
+        ) : null}
+      </div>
+    );
+  }
+  return renderScreen(route);
+}
+
+/**
+ * One kept surface. Hidden, it leaves the accessibility tree, the tab order and page-level
+ * queries; React's Activity then unmounts its effects, so subscriptions and timers stop instead
+ * of running twice, and re-runs them once when the surface shows again. React state and DOM stay.
+ */
+function KeepAlive({ active, children }: { active: boolean; children: ReactNode }) {
+  return (
+    <div hidden={!active} inert={!active} style={{ display: "contents" }}>
+      <Activity mode={active ? "visible" : "hidden"}>{children}</Activity>
+    </div>
   );
 }
 
