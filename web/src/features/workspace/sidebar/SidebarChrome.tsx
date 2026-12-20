@@ -75,7 +75,7 @@ function NavRow({
 }
 
 export function SidebarNav({ route, returnTo }: { route: Route; returnTo?: Route; ledger?: boolean }) {
-  const work = ["crew", "gate", "pulls", "issues", "tasks", "plugins"].includes(route.name);
+  const work = ["crew", "gate", "pulls", "issues", "tasks", "plugins", "usage", "skills", "memory", "security-review"].includes(route.name);
   const [open, setOpen] = useState(work);
   const canReturn = !["home", "new", "project", "thread"].includes(route.name);
   const returnLabel = returnTo?.name === "project" ? "Back to project" : "Back to Chat";

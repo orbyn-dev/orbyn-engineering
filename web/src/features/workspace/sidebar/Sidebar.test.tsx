@@ -266,12 +266,27 @@ it("preserves the chat list and its active filter when Reviews opens", async () 
   rerender(<Sidebar route={{ name: "pulls" }} returnTo={{ name: "thread", id: running.id }} />);
   expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("aria-current", "page");
   expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "#/threads/frame-sb-run");
-  for (const name of ["Skills", "Memory", "Usage"]) expect(screen.queryByRole("link", { name })).toBeNull();
+  for (const [name, href] of [["Usage", "#/usage"], ["Skills", "#/skills"], ["Memory", "#/memory"], ["Security review", "#/security-review"]]) {
+    expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+  }
   expect(screen.getByText("Running deploy")).toBeVisible();
   expect(screen.getByRole("button", { name: "Active chats only" })).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(work);
   expect(work).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("link", { name: /^Reviews/ })).toBeNull();
+});
+
+it("opens Work and marks the current row for Usage, Skills, Memory and Security review", async () => {
+  const cases: [string, { name: "usage" | "skills" | "memory" | "security-review" }][] = [
+    ["Usage", { name: "usage" }], ["Skills", { name: "skills" }], ["Memory", { name: "memory" }], ["Security review", { name: "security-review" }],
+  ];
+  for (const [label, route] of cases) {
+    const view = render(<Sidebar route={route} />);
+    await flushMicrotasks();
+    expect(screen.getByRole("button", { name: "Work" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: label })).toHaveAttribute("aria-current", "page");
+    view.unmount();
+  }
 });
 
 it("Active filter omits empty project folders, keeps an idle parent with an active Crew bot, and preserves roving tabIndex when the selected thread is hidden", async () => {
