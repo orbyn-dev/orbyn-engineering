@@ -76,6 +76,9 @@ pub struct EngineConfig {
     pub kernel_drivers: factory::KernelDriverSelector,
     /// Trusted local selector for compiled Kernel provider adapters (`ORBYN_KERNEL_PROVIDERS`).
     pub kernel_providers: crate::agents::providers::adapter::KernelProviderSelector,
+    /// Opt-in registration of the scripted `orbyn-harness` test driver
+    /// (`ORBYN_HARNESS_SCRIPTED_TEST=1`). Off by default; requires `harness-test-driver`.
+    pub harness_scripted_test: bool,
 }
 
 impl Default for EngineConfig {
@@ -94,6 +97,7 @@ impl Default for EngineConfig {
             cursor_auth_dir: None,
             kernel_drivers: factory::KernelDriverSelector::Legacy,
             kernel_providers: crate::agents::providers::adapter::KernelProviderSelector::Legacy,
+            harness_scripted_test: false,
         }
     }
 }
@@ -208,7 +212,8 @@ impl EngineManager {
                 ),
             );
         }
-        let drivers: Vec<DriverSlot> = builtins
+        #[cfg_attr(not(any(test, feature = "harness-test-driver")), allow(unused_mut))]
+        let mut drivers: Vec<DriverSlot> = builtins
             .into_iter()
             .map(|driver| DriverSlot {
                 legacy: Some(Arc::clone(&driver)),
@@ -216,6 +221,33 @@ impl EngineManager {
                 registered: false,
             })
             .collect();
+        if config.harness_scripted_test {
+            #[cfg(any(test, feature = "harness-test-driver"))]
+            {
+                let id = crate::agents::driver::harness::SCRIPTED_HARNESS_ID;
+                let collides = drivers
+                    .iter()
+                    .any(|slot| slot.current.descriptor().id == id)
+                    || store
+                        .list_custom_engines()
+                        .is_ok_and(|rows| rows.iter().any(|row| row.id == id));
+                if !collides {
+                    drivers.push(DriverSlot {
+                        current: Arc::new(
+                            crate::agents::driver::harness::ScriptedHarnessDriver::from_prompt_directives(),
+                        ),
+                        legacy: None,
+                        registered: true,
+                    });
+                }
+            }
+            #[cfg(not(any(test, feature = "harness-test-driver")))]
+            {
+                tracing::warn!(
+                    "ORBYN_HARNESS_SCRIPTED_TEST is set, but orbyn-core was built without the harness-test-driver feature; skipping registration"
+                );
+            }
+        }
         let driver_registry =
             factory::DriverFactoryRegistry::shipped(config.kernel_drivers.clone());
         let provider_registry = crate::agents::providers::adapter::ProviderAdapterRegistry::shipped(

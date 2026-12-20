@@ -9,15 +9,14 @@ mod control;
 pub mod diagnostics;
 mod effort;
 pub mod failure;
+#[cfg(any(test, feature = "harness-test-driver"))]
+pub mod harness;
 pub mod host;
 pub(crate) mod pipes;
 pub mod rpc;
 mod spec;
 pub mod terminal;
 pub mod worker_identity;
-
-use std::path::PathBuf;
-
 pub(crate) use crate::agents::context_recovery::{
     CompactionRoute, acp_route, claude_route, codex_route, default_route, refuse_static_compact,
 };
@@ -30,6 +29,7 @@ use orbyn_contracts::{
 };
 use serde_json::Value;
 pub use spec::{ApprovalSpec, InstanceEnv, RunSpec};
+use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::conversation::questions::Answers;
