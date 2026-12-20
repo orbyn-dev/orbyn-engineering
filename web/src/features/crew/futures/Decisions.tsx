@@ -1,5 +1,5 @@
 import { AlertTriangle, Trash2 } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { CrewDecision } from "../../../generated/CrewDecision";
 import type { CrewDecisionVersion } from "../../../generated/CrewDecisionVersion";
 import type { DecisionSaveKind } from "../../../generated/DecisionSaveKind";
@@ -131,9 +131,10 @@ export function SaveKindSelector({ value, disabled, onChange }: {
   );
 }
 
-export function ProjectDecisions({ decisions, busy, error, onSupersede, onDelete }: {
+export function ProjectDecisions({ decisions, busy, disconnected = false, error, onSupersede, onDelete }: {
   decisions: CrewDecision[];
   busy: boolean;
+  disconnected?: boolean;
   error?: string;
   onSupersede(decisionId: string, body: SupersedeDecisionRequest): Promise<boolean>;
   onDelete(decisionId: string): void;
@@ -141,6 +142,10 @@ export function ProjectDecisions({ decisions, busy, error, onSupersede, onDelete
   const [revisingId, setRevisingId] = useState<string | null>(null);
   const [draftSummary, setDraftSummary] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (disconnected) setConfirmDeleteId(null);
+  }, [disconnected]);
 
   const active = decisions.filter((decision) => !decision.deletedAt);
   const conflicts = findDecisionConflicts(active);

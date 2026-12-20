@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, GitFork, History, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
+import { ApiFailure } from "../../../api/client";
 import type { CrewDecision } from "../../../generated/CrewDecision";
 import type { DecisionSaveKind } from "../../../generated/DecisionSaveKind";
 import type { FuturesBehavior } from "../../../generated/FuturesBehavior";
@@ -156,6 +157,10 @@ function errorText(reason: unknown) {
   return reason instanceof Error ? reason.message : "Couldn’t load this experiment. Refresh to check its status.";
 }
 
+function isAuthFailure(reason: unknown): boolean {
+  return reason instanceof ApiFailure && (reason.status === 401 || reason.status === 403);
+}
+
 function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): void}) {
   const api = useMemo(() => futuresApi(projectId), [projectId]);
   const [project, setProject] = useState<FuturesProject>();
@@ -171,12 +176,29 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
   const active = useRef<Pending | null>(null);
   const marker = useRef<HTMLHeadingElement>(null);
   const historyHeading = useRef<HTMLHeadingElement>(null);
+  const offline = useConnection((state) => state.offline);
   const serviceDown = useConnection((state) => state.serviceDown);
+  const disconnected = offline || serviceDown;
+  const disconnectedRef = useRef(disconnected);
+  const wasDisconnected = useRef(disconnected);
+  const mounted = useRef(true);
+  const pendingReconnect = useRef(false);
+  const refreshRef = useRef<() => void>(() => {});
+  const authCleared = useRef(false);
   const firstRequirement = useRef<HTMLInputElement>(null);
   const revising = useRef(false);
   const record = project?.experiments.find((item) => item.id === selected);
-  const busy = pending !== null || serviceDown;
+  const busy = pending !== null || disconnected;
   const running = pending === "start" || record?.status === "running";
+
+  const clearAuthorizedState = useCallback(() => {
+    authCleared.current = true;
+    setProject(undefined);
+    setDecisions([]);
+    setDecisionsError("");
+    setSelected(undefined);
+    setConfirmDelete(false);
+  }, []);
 
   const loadAll = useCallback(async (signal?: AbortSignal) => {
     const [futuresResult, decisionsResult] = await Promise.allSettled([
@@ -184,6 +206,9 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
       api.listDecisions(signal),
     ]);
     if (futuresResult.status === "rejected") throw futuresResult.reason;
+    if (decisionsResult.status === "rejected" && isAuthFailure(decisionsResult.reason)) {
+      throw decisionsResult.reason;
+    }
     return {
       project: futuresResult.value,
       decisions: decisionsResult.status === "fulfilled" ? decisionsResult.value.decisions : null,
@@ -192,20 +217,45 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
   }, [api]);
 
   useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
     const controller = new AbortController();
+    const ticket = Symbol("load");
+    generation.current = ticket;
+    active.current = "load";
+    setPending("load");
     void loadAll(controller.signal).then((data) => {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && ticket === generation.current && !authCleared.current) {
         setProject(data.project);
         if (data.decisions) setDecisions(data.decisions);
         setDecisionsError(data.decisionsError);
       }
     }).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setError(errorText(reason));
+      if (!controller.signal.aborted && ticket === generation.current) {
+        if (isAuthFailure(reason)) clearAuthorizedState();
+        setError(errorText(reason));
+      }
     }).finally(() => {
-      if (!controller.signal.aborted) setPending(null);
+      if (!controller.signal.aborted && ticket === generation.current) {
+        active.current = null;
+        setPending(null);
+        if (mounted.current && pendingReconnect.current && !disconnectedRef.current) {
+          pendingReconnect.current = false;
+          refreshRef.current();
+        }
+      }
     });
-    return () => { controller.abort(); generation.current = null; };
-  }, [loadAll]);
+    return () => {
+      controller.abort();
+      if (generation.current === ticket) {
+        generation.current = null;
+        active.current = null;
+      }
+    };
+  }, [clearAuthorizedState, loadAll]);
 
   useEffect(() => {
     if (revising.current && firstRequirement.current) firstRequirement.current.focus();
@@ -214,8 +264,8 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
   }, [selected, record?.status]);
 
   // A cancel can overtake a long-running start. A late start response must never undo it.
-  const perform = async <T,>(action: Pending, send: () => Promise<T>, apply: (result: T) => void): Promise<boolean> => {
-    if (serviceDown && action !== "cancel") return false;
+  const perform = useCallback(async <T,>(action: Pending, send: () => Promise<T>, apply: (result: T) => void): Promise<boolean> => {
+    if (disconnected && action !== "cancel") return false;
     if (active.current && !(active.current === "start" && action === "cancel")) return false;
     const ticket = Symbol(action);
     generation.current = ticket;
@@ -231,15 +281,22 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
       }
       return false;
     } catch (reason) {
-      if (ticket === generation.current) setError(errorText(reason));
+      if (ticket === generation.current) {
+        if (isAuthFailure(reason)) clearAuthorizedState();
+        setError(errorText(reason));
+      }
       return false;
     } finally {
       if (ticket === generation.current) {
         active.current = null;
         setPending(null);
+        if (mounted.current && pendingReconnect.current && !disconnectedRef.current) {
+          pendingReconnect.current = false;
+          refreshRef.current();
+        }
       }
     }
-  };
+  }, [clearAuthorizedState, disconnected]);
 
   const update = (value: FuturesExperiment) => {
     setProject((current) => current && ({
@@ -248,11 +305,34 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
     }));
     setSelected(value.id);
   };
-  const refresh = () => void perform("load", () => loadAll(), (data) => {
+  const refresh = useCallback(() => void perform("load", () => loadAll(), (data) => {
+    authCleared.current = false;
     setProject(data.project);
     if (data.decisions) setDecisions(data.decisions);
     setDecisionsError(data.decisionsError);
-  });
+  }), [loadAll, perform]);
+
+  useEffect(() => {
+    refreshRef.current = refresh;
+  }, [refresh]);
+
+  useEffect(() => {
+    disconnectedRef.current = disconnected;
+    if (disconnected) {
+      setConfirmDelete(false);
+      wasDisconnected.current = true;
+      pendingReconnect.current = false;
+      return;
+    }
+    if (wasDisconnected.current) {
+      wasDisconnected.current = false;
+      if (active.current) {
+        pendingReconnect.current = true;
+      } else {
+        refresh();
+      }
+    }
+  }, [disconnected, refresh]);
   const history = project?.experiments.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) ?? [];
   const back = () => {
     setInitial(record?.operation);
@@ -274,6 +354,7 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
           const list = await api.listDecisions();
           return { experiment, decisions: list.decisions, decisionsError: "" };
         } catch (reason) {
+          if (isAuthFailure(reason)) throw reason;
           return { experiment, decisions: null, decisionsError: errorText(reason) };
         }
       }
@@ -299,7 +380,7 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
     <Dialog className="futures-dialog" title="Explore consequences" onClose={onClose} showClose
       busy={pending !== null && pending !== "load" && pending !== "start"}>
       <div className="futures-scope"><Pill>Local simulation</Pill> Synthetic data only. No project code runs or changes.</div>
-      {serviceDown && <p role="status">The local service is unavailable. Reconnect to run or save an experiment.</p>}
+      {disconnected && <p role="status">The local service is unavailable. Reconnect to run or save an experiment.</p>}
       {pending === "load" && <p role="status">Loading experiments…</p>}
       {error && <div role="alert" className="futures-line"><span>{error}</span>
         <Button small disabled={busy} onClick={refresh}>Refresh</Button></div>}
@@ -321,6 +402,7 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
           <ProjectDecisions
             decisions={decisions}
             busy={busy}
+            disconnected={disconnected}
             error={decisionsError}
             onSupersede={supersedeRule}
             onDelete={deleteRule}
