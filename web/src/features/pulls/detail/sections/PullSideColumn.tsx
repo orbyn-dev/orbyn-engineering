@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { ForgeStatus, PullRequest, PullRequestDetail } from "../../../../api/types";
 import type { AsyncState } from "../../../../lib/useAsync";
+import { useWaited } from "../../../../lib/motion";
 import { rememberDeleteBranch } from "../../model/mergeOptions";
 import { changesNeedYou, conflictWords, reviewWords, type PageState } from "../../model/pullModel";
 import { ProviderNotice } from "../ProviderNotice";
@@ -100,6 +101,10 @@ export function PullSideColumn({
   people,
   reloadDetail,
 }: PullSideColumnProps) {
+  const reviewText = reviewWords(pull, current.reviewers, viewers, mineAsked, approvals);
+  const loadingNames = forges.status === "loading" && current.reviewers.length > 0
+    && !pull.draft && !mineAsked && pull.review_state !== "approved" && pull.review_state !== "changes_requested";
+  const showLoading = useWaited(loadingNames);
   return (
     <>
       <div className="pull-card pull-status">
@@ -112,7 +117,14 @@ export function PullSideColumn({
         </Row>
         {/* Amber only where the person is waited on; a conflict and changes the person asked for stay ink. */}
         <Row name="Review" tone={requested === null && (state === "review" || (state === "changes" && changesNeedYou(pull, viewers))) ? "warn" : undefined}>
-          {reviewWords(pull, current.reviewers, viewers, mineAsked, approvals)}
+          <span className="pull-review-value">
+            {loadingNames ? (
+              <>
+                <span aria-hidden="true" style={{ visibility: "hidden" }}>{reviewText}</span>
+                <span role="status" aria-label="Loading reviewers" aria-busy="true">{showLoading && "Loading reviewers…"}</span>
+              </>
+            ) : reviewText}
+          </span>
         </Row>
         <Row name="Conflicts">{conflictWords(mergeable)}</Row>
       </div>

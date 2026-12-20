@@ -1,9 +1,10 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import type { PullRequestDetail } from "../../../api/types";
+import { usePullReview } from "./usePullReview";
 import { PullPageHead, pullDetailError, pullDetailLoading, pullMenuItems, TitleForm } from "./PullDetailParts";
 
 const pull = (over: Record<string, unknown> = {}) => ({
@@ -69,6 +70,40 @@ beforeEach(() => {
   vi.spyOn(window, "open").mockImplementation(() => null);
 });
 afterEach(() => vi.restoreAllMocks());
+
+it("never flashes a missing commit on first load and keeps changed and stale reviews blocked", async () => {
+  const user = userEvent.setup();
+  const commits = vi.fn();
+  function Review({ detail }: { detail: PullRequestDetail | null }) {
+    const { review, reviewNotice } = usePullReview(detail, vi.fn(), [], vi.fn(), vi.fn());
+    // Capture the first commit before the passive effect records the initial head.
+    useLayoutEffect(() => { commits(review.head, Boolean(reviewNotice)); });
+    return (
+      <>
+        {reviewNotice}
+        <button disabled={!review.head} onClick={() => review.reject(new ApiFailure("pull_head_changed", "Changed", 409))}>Submit</button>
+      </>
+    );
+  }
+  const { rerender } = render(<Review detail={null} />);
+  const submit = screen.getByRole("button", { name: "Submit" });
+  commits.mockClear();
+  rerender(<Review detail={current({ head_sha: "abc" })} />);
+  expect(commits).toHaveBeenNthCalledWith(1, undefined, false);
+  expect(submit).toBeEnabled();
+
+  rerender(<Review detail={current({ head_sha: "def" })} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("This pull request changed");
+  expect(submit).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "I reviewed def" }));
+  await user.click(submit);
+  expect(submit).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Refresh review" })).toBeVisible();
+
+  rerender(<Review key="missing" detail={current()} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("Review unavailable until the current commit is known.");
+  expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+});
 
 describe("the pull request page head", () => {
   it("puts the title, crew mark, sub line and actions in the page bar", () => {
