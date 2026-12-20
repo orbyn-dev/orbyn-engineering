@@ -1,16 +1,23 @@
 import { expect, test } from "@playwright/test";
-import { mkdtempSync, writeFileSync, unlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startProject, type Service } from "./service";
 
-const root = mkdtempSync(join(tmpdir(), "orbyn-model-refresh-"));
+let root = "";
 let service: Service;
 test.beforeAll(async () => {
+  root = mkdtempSync(join(tmpdir(), "orbyn-model-refresh-"));
   writeFileSync(join(root, "lost-models"), "");
   ({ service } = await startProject({ fakeEngines: true, engineLaunchLog: join(root, "launches") }));
 });
-test.afterAll(() => service.stop());
+test.afterAll(async () => {
+  try {
+    await service?.stop();
+  } finally {
+    if (root) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
 
 // Protocol doubles exercise service cache orchestration, not provider qualification.
 test("model refresh retains the real service's good list after discovery failure and recovers", async ({ page }, info) => {
