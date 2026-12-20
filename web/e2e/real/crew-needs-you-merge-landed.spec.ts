@@ -270,7 +270,7 @@ test("that merge is one Inbox row, one sidebar count, one Activity drawer and on
   await mergeRow.getByRole("button", { name: "Open in Activity" }).click();
   await expect
     .poll(() => decodeURIComponent(new URL(page.url()).hash))
-    .toBe(`#/crew/activity?filter=reviewer&task=${task}`);
+    .toBe(`#/crew/activity?filter=reviewer&task=${task}&project=${projectId}`);
   await expect(
     page.locator('section[aria-label="Reviewer ledger"]'),
   ).toBeVisible({ timeout: PAGE_READY });
