@@ -3982,7 +3982,7 @@ and subscribes topics with plain POSTs. The old routes stay.
   explorer pairs, and the same for `vcs-branch:`, which also answers 400 for a folder outside Git); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
   `GET /api/stream/connections` returns `{"open": n}`, so a test can assert one connection per window.
 - Topics: `environment`, `shell`, `shell-auxiliary`, `engine-updates`, `thread:{id}`, `crew-channel:{thread_id}`,
-  `usage-scan`, `engine-host`, `account-approval`, `account-approvals`, `explorer:{json [[project, worktree], ...]}` (the worktree filter belongs to that subscription) and
+  `voice`, `usage-scan`, `engine-host`, `account-approval`, `account-approvals`, `explorer:{json [[project, worktree], ...]}` (the worktree filter belongs to that subscription) and
   `vcs-branch:{json [[project, worktree], ...]}` (the branch status stream, below). `crew-channel:` sends, first and on each
   change, `{kind: "snapshot"|"update", event}` with the same `ThreadChannelEvent` the separate
   `GET /api/crew/threads/{id}/channel/stream` sends; a lagging broadcast receiver re-reads the snapshot instead of dropping the
@@ -7318,6 +7318,11 @@ Optional desktop and agent capabilities live under one Plugins Hub (`crates/orby
 
 Built-in streaming voice (`crates/orbyn-voice`, wired into core via `crates/orbyn-core/src/plugins/voice/mod.rs` and the desktop shell via `desktop/src-tauri/src/voice/mod.rs`) is strictly decoupled from Computer Use: enabling voice never enables screen or input automation, and disabling Computer Use never turns off voice.
 
+- The local window stream carries the `voice` topic. Each subscription starts with `{kind: "status", event}`, then
+  sends live `{kind: "transcript", event}` frames from the same source as `GET /api/voice/stream`. A reconnect takes
+  a fresh status and does not replay transcript history. Remote subscriptions on both the topic and the standalone
+  route return 403 (`local_only`) before a receiver opens. The client uses the standalone route when the service
+  lacks the shared stream or rejects the topic as unsupported. A 401 or 403 never triggers that fallback.
 - Live readiness requires a working stream binding. While the production bindings are unavailable, the desktop and service reject start before microphone capture; while status is not ready, the composer mic, voice tray, floating pill, and in-app hotkey handlers stay hidden or inert.
 - **In-app shortcut & unwired toggles:** `voice.hotkey` is a validated in-app shortcut handled only while an Orbyn window is focused; OS global-shortcut registration does not exist yet. `tts_replies` and `include_active_window_default` are shown as Unavailable until their runtime paths are wired.
 - **Pipeline & current runtime status:** `cpal` 16 kHz mono capture, `EnergyVad` fallback (`crates/orbyn-voice/src/vad.rs`), the voice session state machine (`crates/orbyn-voice/src/session.rs`), and SHA-256 model manifest verification are built and tested. The native ONNX / `sherpa-onnx` C-API (`crates/orbyn-voice/src/asr/sherpa.rs`) and macOS `SpeechAnalyzer` (`crates/orbyn-voice/src/asr/os_native.rs`) live ASR stream bindings are currently stubs returning `RuntimeUnavailable` once models/locales are validated.

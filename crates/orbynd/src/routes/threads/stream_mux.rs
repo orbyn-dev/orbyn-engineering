@@ -1,8 +1,5 @@
 //! One stream per window (`GET /api/stream`), with the topics subscribed by plain POSTs (docs/architecture.md, "One stream per window").
-//!
-//! A browser allows six HTTP/1.1 connections per origin, shared by every window, and each window held one long-lived stream per
-//! topic. Here a window holds one, and each topic is fed by the same source its separate route reads (`routes/stream.rs`,
-//! `routes/explorer.rs`), so a topic sends exactly what the old route sends. The old routes stay. Local class, like them: reads only.
+//! Each shared topic uses the same source as its standalone Local route to avoid exhausting browser connections.
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -31,6 +28,8 @@ use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
 
 #[path = "stream_mux/account.rs"]
 mod account;
+#[path = "stream_mux/voice.rs"]
+mod voice;
 
 /// The version `GET /api/info` advertises as `stream`.
 pub const VERSION: u8 = 1;
@@ -59,6 +58,7 @@ enum Topic {
     ShellAuxiliary,
     EngineUpdates,
     UsageScan,
+    Voice,
     EngineHost,
     AccountApproval,
     AccountApprovals,
@@ -82,6 +82,7 @@ impl Topic {
             "shell-auxiliary" => Ok(Self::ShellAuxiliary),
             "engine-updates" => Ok(Self::EngineUpdates),
             "usage-scan" => Ok(Self::UsageScan),
+            "voice" => Ok(Self::Voice),
             "engine-host" => Ok(Self::EngineHost),
             "account-approval" => Ok(Self::AccountApproval),
             "account-approvals" => Ok(Self::AccountApprovals),
@@ -195,7 +196,11 @@ async fn subscribe(
     let hub = state.access.streams.clone();
     let tx = hub.sender(&id, &principal)?;
     let topic = Topic::parse(&body.topic)?;
-    if state.remote && matches!(topic, Topic::AccountApproval | Topic::AccountApprovals) {
+    let local = matches!(
+        topic,
+        Topic::AccountApproval | Topic::AccountApprovals | Topic::Voice
+    );
+    if state.remote && local {
         return Err(ApiFailure::forbidden(
             "local_only",
             "Do this from the computer the app runs on.",
@@ -284,6 +289,7 @@ async fn start(
         }));
     }
     Ok(match topic {
+        Topic::Voice => voice::start(core, hub, id, tx, key)?,
         Topic::Thread(thread) => {
             core.thread(&thread)?;
             let newest = core.thread_latest_seq(&thread)?;

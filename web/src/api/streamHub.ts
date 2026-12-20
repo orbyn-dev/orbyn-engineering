@@ -18,6 +18,10 @@ import { SseParser } from "./sseParser";
 export type HubStatus = "connecting" | "live" | "down";
 
 export interface HubSink {
+  /** A service with a shared stream may predate this topic. Never infer this from a general refusal. */
+  unsupportedTopic?(): void;
+  /** A saturated stream pool cannot support extra standalone connections for every follow. */
+  fallbackOnLimit?: boolean;
   /** The payloads that arrived in one network chunk, in order, with optional per-frame seq numbers. */
   frames(payloads: unknown[], seqs?: readonly (number | null)[]): void;
   status(status: HubStatus): void;
@@ -98,6 +102,10 @@ class Hub {
     const start = () => {
       if (stopped) return;
       if (this.support === "no") {
+        if (this.limited !== undefined && sink.fallbackOnLimit === false) {
+          sink.closed("rate_limited");
+          return;
+        }
         stop = legacy();
         return;
       }
@@ -275,7 +283,11 @@ class Hub {
               ? "unauthorized"
               : "refused";
     this.topics.delete(topic.topic);
-    topic.sinks.forEach((sink) => sink.closed(reason));
+    const unsupported = answer.status === 400 && answer.message === "That topic is not valid.";
+    topic.sinks.forEach((sink) => {
+      if (unsupported && sink.unsupportedTopic) sink.unsupportedTopic();
+      else sink.closed(reason);
+    });
     if (this.topics.size === 0 && this.waiting.size === 0) this.close();
   }
 
@@ -321,13 +333,13 @@ class Hub {
     const held = [...this.topics.values()];
     this.topics.clear();
     this.close();
-    this.settle("no");
-    held.forEach((topic) => topic.sinks.forEach((sink) => sink.closed("rate_limited")));
     if (this.limited !== undefined) clearTimeout(this.limited);
     this.limited = setTimeout(() => {
       this.limited = undefined;
       this.support = "unknown";
     }, LIMITED_MS);
+    this.settle("no");
+    held.forEach((topic) => topic.sinks.forEach((sink) => sink.closed("rate_limited")));
   }
 
   private async connect() {

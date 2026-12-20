@@ -1,6 +1,7 @@
 //! Plugin catalog, Computer Use configuration/grants/history, and Streaming Voice endpoints.
 
 mod voice;
+pub(super) use voice::voice_frames;
 
 use axum::Json;
 use axum::Router;
