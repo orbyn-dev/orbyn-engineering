@@ -97,6 +97,7 @@ mod files;
 mod gate;
 #[path = "account/governance.rs"]
 mod governance;
+mod harness;
 mod ide;
 #[path = "engines/instance_secrets.rs"]
 mod instance_secrets;
@@ -376,6 +377,7 @@ pub fn router(state: AppState) -> Router {
         .merge(provider_behavior::routes(state.clone()))
         .merge(provider_connections::routes(state.clone()))
         .merge(provider_executable::routes(state.clone()))
+        .merge(harness::routes())
         .merge(cursor_auth::routes(state.clone()))
         .merge(projects::routes())
         .merge(threads::routes())

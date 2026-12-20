@@ -110,7 +110,7 @@ impl ProbeState {
     }
 }
 
-/// Explicitly probes a custom endpoint according to `policy`.
+/// Explicitly probes a custom endpoint according to `policy` at revision `1`.
 /// Validates the specification and headers BEFORE resolving credentials or opening sockets.
 pub async fn probe_custom_endpoint(
     spec: &CustomEndpointSpec,
@@ -118,7 +118,20 @@ pub async fn probe_custom_endpoint(
     policy: &ProbePolicy,
     cancel: CancellationToken,
 ) -> Result<ProbeOutcome, CustomEndpointError> {
-    let (profile, preview) = resolve_custom_endpoint(spec)?;
+    probe_custom_endpoint_at_revision(spec, 1, credentials, policy, cancel).await
+}
+
+/// Explicitly probes a custom endpoint at a specific `profile_revision` so
+/// destination-bound keyed credentials pinned to `profile_revision >= 1` resolve.
+pub async fn probe_custom_endpoint_at_revision(
+    spec: &CustomEndpointSpec,
+    profile_revision: u64,
+    credentials: &dyn HarnessCredentialResolver,
+    policy: &ProbePolicy,
+    cancel: CancellationToken,
+) -> Result<ProbeOutcome, CustomEndpointError> {
+    let (mut profile, preview) = resolve_custom_endpoint(spec)?;
+    profile.revision = profile_revision.max(1);
     let validated_headers = validate_extra_headers(&spec.extra_headers)?;
 
     let mut state = ProbeState {
