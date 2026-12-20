@@ -177,22 +177,14 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
   const reviewerCount = new Set(reviewAttempts.map((a) => a.bot_id).filter(Boolean)).size;
   const qaCount = new Set(qaAttempts.map((a) => a.bot_id).filter(Boolean)).size;
 
-  // Prefer started/non-queued writer attempts; fall back to all writer attempts when stopped/interrupted.
-  const startedOrActiveWriters = writerAttempts.filter(
-    (a) => a.started_at != null || (a.state !== "queued" && a.state !== "cancelled"),
+  // A failed or interrupted claim may never launch. Keep it in the history below,
+  // but count the same writers for the headline and the overlap sweep. Running and
+  // succeeded attempts prove execution even when their timing is incomplete.
+  const executedWriters = writerAttempts.filter(
+    (a) => a.started_at != null || a.state === "running" || a.state === "succeeded",
   );
-  const distinctWriterBots = new Set(
-    (startedOrActiveWriters.length > 0
-      ? startedOrActiveWriters
-      : goal.state === "stopped" || writerAttempts.some((a) => a.state === "interrupted")
-        ? writerAttempts
-        : []
-    ).map((a) => a.bot_id).filter(Boolean),
-  );
-  const distinctWriters = distinctWriterBots.size;
+  const distinctWriters = new Set(executedWriters.map((a) => a.bot_id).filter(Boolean)).size;
 
-  // Sweep-line overlap over [started_at, ended_at] for all started/non-queued writer attempts,
-  // including superseded attempts. Queue time (queued_at) is strictly excluded.
   let incompleteTiming = false;
   const intervals: WriterInterval[] = [];
   const liveNow =
@@ -200,16 +192,10 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
       ? nowMs
       : null;
 
-  for (const attempt of startedOrActiveWriters) {
-    const hasRawStart = attempt.started_at != null;
-    if (!hasRawStart && (attempt.state === "interrupted" || attempt.state === "failed")) {
-      continue;
-    }
+  for (const attempt of executedWriters) {
     const startMs = parseTimestamp(attempt.started_at);
     if (startMs === null) {
-      if (distinctWriters >= 2 && (attempt.state === "succeeded" || attempt.state === "running" || hasRawStart)) {
-        incompleteTiming = true;
-      }
+      if (distinctWriters >= 2) incompleteTiming = true;
       continue;
     }
     let endMs = parseTimestamp(attempt.ended_at);
