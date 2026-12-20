@@ -244,6 +244,19 @@ impl Core {
 
     /// Creates or changes a task. Trust is checked here and again at each firing.
     pub fn save_task(&self, request: UpsertTask, actor: &str) -> Result<ScheduledTask> {
+        let existing = request
+            .id
+            .as_deref()
+            .map(|id| self.store.task(id))
+            .transpose()?;
+        if existing
+            .as_ref()
+            .is_some_and(|task| task.project_id != request.project_id)
+        {
+            return Err(CoreError::Invalid(
+                "A task cannot move to another project.".into(),
+            ));
+        }
         if request.name.trim().is_empty() || request.prompt.trim().is_empty() {
             return Err(CoreError::Invalid(
                 "A task needs a name and a prompt.".into(),
@@ -263,20 +276,13 @@ impl Core {
         }
         self.store.project(&request.project_id)?;
         self.engines.driver(&request.engine)?;
-        if let Some(thread) = &request.thread_id
-            && self.store.thread(thread)?.project_id != request.project_id
-        {
-            return Err(CoreError::NotFound("thread".into()));
-        }
-        let existing = request
-            .id
+        let bound = request
+            .thread_id
             .as_deref()
-            .map(|id| self.store.task(id))
+            .map(|id| self.task_thread(id, &request.project_id))
             .transpose()?;
         let after_run = self.after_run_for(&request, existing.as_ref())?;
-        // A paused task stays paused however it is edited, with nothing due. Editing a task without
-        // changing its schedule keeps the intended anchor (its next slot), so a prompt or name edit
-        // does not walk an interval later.
+        // Keep paused tasks paused and preserve the next slot on a name or prompt edit.
         let enabled = existing.as_ref().is_none_or(|task| task.enabled);
         let unchanged = existing
             .as_ref()
@@ -323,7 +329,7 @@ impl Core {
         };
         self.audit_task(actor, "task.save", &task.id)?;
         self.store
-            .save_task(&task, next, request.secret.as_deref())?;
+            .save_task_with_target(&task, next, request.secret.as_deref(), bound.as_ref())?;
         Ok(task)
     }
 
@@ -343,9 +349,7 @@ impl Core {
             .after_thread
             .as_deref()
             .ok_or_else(|| CoreError::Invalid("Choose a thread to follow.".into()))?;
-        if self.store.thread(target)?.project_id != request.project_id {
-            return Err(CoreError::NotFound("thread".into()));
-        }
+        self.task_thread(target, &request.project_id)?;
         if request.thread_id.as_deref() == Some(target) {
             return Err(CoreError::Invalid(
                 "A task cannot run on the thread it follows.".into(),
@@ -370,11 +374,6 @@ impl Core {
         if request.id.as_deref().is_some_and(|named| named != id) {
             return Err(CoreError::Invalid(
                 "That body names a different task.".into(),
-            ));
-        }
-        if self.store.task(id)?.project_id != request.project_id {
-            return Err(CoreError::Invalid(
-                "A task cannot move to another project.".into(),
             ));
         }
         request.id = Some(id.to_owned());

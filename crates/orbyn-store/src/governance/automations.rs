@@ -1,7 +1,7 @@
 //! Scheduled tasks and the webhook delivery log.
 
-use orbyn_contracts::{Run, ScheduledTask, TaskRun, WebhookDelivery};
-use rusqlite::{OptionalExtension, params};
+use orbyn_contracts::{Run, ScheduledTask, TaskRun, Thread, WebhookDelivery};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::error::{CoreError, Result};
 use crate::{Store, run_row};
@@ -11,6 +11,27 @@ const MAX_DELIVERIES: i64 = 200;
 /// A task's run history keeps this many rows.
 const MAX_TASK_RUNS: i64 = 50;
 
+/// Save and firing must commit against the same target that the caller validated.
+pub(crate) fn check_task_target(tx: &Transaction<'_>, bound: &Thread) -> Result<()> {
+    let tree = bound.worktree.as_ref();
+    let matches: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM threads WHERE id = ?1 AND project_id = ?2
+                 AND cwd = ?3 AND worktree_path IS ?4 AND worktree_branch IS ?5)",
+        params![
+            bound.id,
+            bound.project_id,
+            bound.cwd,
+            tree.map(|w| &w.path),
+            tree.map(|w| &w.branch)
+        ],
+        |row| row.get(0),
+    )?;
+    if !matches {
+        return Err(CoreError::NotFound("thread".into()));
+    }
+    Ok(())
+}
+
 impl Store {
     /// Saves a task. A `None` secret leaves the stored one alone.
     pub fn save_task(
@@ -19,8 +40,26 @@ impl Store {
         next_run: Option<i64>,
         secret: Option<&str>,
     ) -> Result<()> {
+        self.save_task_with_target(task, next_run, secret, None)
+    }
+
+    pub fn save_task_with_target(
+        &self,
+        task: &ScheduledTask,
+        next_run: Option<i64>,
+        secret: Option<&str>,
+        bound: Option<&Thread>,
+    ) -> Result<()> {
         let text = serde_json::to_string(task)?;
         self.commit(|tx, _| {
+            if let Some(thread) = bound {
+                if task.thread_id.as_deref() != Some(&thread.id)
+                    || task.project_id != thread.project_id
+                {
+                    return Err(CoreError::NotFound("thread".into()));
+                }
+                check_task_target(tx, thread)?;
+            }
             tx.execute(
                 "INSERT INTO scheduled_tasks (id, task, next_run_at, secret)
                  VALUES (?1, ?2, ?3, ?4)

@@ -240,3 +240,50 @@ async fn a_folder_outside_git_has_one_worktree_and_no_letters() {
         .unwrap();
     assert_eq!(file.content, "hello\n");
 }
+
+#[tokio::test]
+async fn scheduled_checkout_has_one_owner_across_enqueue_drain_and_hold() {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let (project, _) = project(&core, &dir, "app").await;
+    let a = thread_in(&core, &project, Some("shared")).await;
+    let b = thread_in(&core, &project, Some("shared")).await;
+    assert_ne!(a.id, b.id);
+    assert_eq!(a.cwd, b.cwd);
+
+    // Both firings have already read their idle destinations. Pause before drain
+    // to exercise the queue transaction without starting an engine.
+    let store = &core.store;
+    let gate = std::sync::Barrier::new(2);
+    let enqueue = |thread: &orbyn_contracts::Thread| {
+        gate.wait();
+        store.enqueue_scheduled(thread, "scheduled")
+    };
+    let (left, right) = std::thread::scope(|scope| {
+        let left = scope.spawn(|| enqueue(&a));
+        let right = enqueue(&b);
+        (left.join().unwrap(), right)
+    });
+    let (owner, other) = match (left, right) {
+        (Ok(_), Err(_)) => (&a, &b),
+        (Err(_), Ok(_)) => (&b, &a),
+        _ => panic!("exactly one scheduled thread must claim the checkout"),
+    };
+    assert!(store.list_queue(&other.id).unwrap().is_empty());
+    let (run, _) = store.admit_next(&owner.id, "test").unwrap().unwrap();
+    assert!(store.enqueue_scheduled(other, "during run").is_err());
+    let follow_up = store.enqueue_scheduled(owner, "same thread").unwrap();
+    store
+        .finish_run(
+            &run.id,
+            orbyn_contracts::RunState::Failed,
+            Some("test failure"),
+        )
+        .unwrap();
+    assert!(store.queued(&follow_up.id).unwrap().held);
+    assert!(store.enqueue_scheduled(other, "during hold").is_err());
+    assert!(store.list_queue(&other.id).unwrap().is_empty());
+
+    store.remove_queued(&follow_up.id).unwrap();
+    store.enqueue_scheduled(other, "available again").unwrap();
+}

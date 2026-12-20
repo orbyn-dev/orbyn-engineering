@@ -96,7 +96,7 @@ impl Store {
         })
     }
 
-    /// Points a thread with no runs at another folder. A scratch project nobody
+    /// Points a thread with no runs or queued messages at another folder. A scratch project nobody
     /// uses any more goes; its folder stays.
     pub fn move_thread(&self, id: &str, target: &Project) -> Result<Thread> {
         self.commit(|tx, _| {
@@ -119,6 +119,28 @@ impl Store {
             if runs > 0 {
                 return Err(CoreError::Invalid(
                     "A thread can change project only before its first message.".into(),
+                ));
+            }
+            let queued: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM queued_messages WHERE thread_id = ?1)",
+                [id],
+                |row| row.get(0),
+            )?;
+            if queued {
+                return Err(CoreError::Invalid(
+                    "Remove queued messages before moving this thread.".into(),
+                ));
+            }
+            // Even moving to the same project clears the checkout below.
+            let bound: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM threads WHERE id = ?1 AND worktree_path IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM scheduled_tasks WHERE json_extract(task, '$.thread_id') = ?1))",
+                [id],
+                |row| row.get(0),
+            )?;
+            if bound {
+                return Err(CoreError::Invalid(
+                    "Change or remove the scheduled task targeting this worktree before moving the thread.".into(),
                 ));
             }
             session_plan::detach_for_move(tx, id, &target.id)?;

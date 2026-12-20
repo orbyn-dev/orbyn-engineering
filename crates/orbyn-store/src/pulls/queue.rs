@@ -1,6 +1,8 @@
 //! Queued messages and attachment records. A queued message becomes a run in one
 //! transaction, so it can neither start twice nor vanish between the two steps.
 
+mod enqueue;
+
 use std::collections::HashSet;
 
 use orbyn_contracts::{
@@ -159,9 +161,7 @@ impl Store {
         self.enqueue_asked(thread_id, prompt, attachments, selection, false)
     }
 
-    /// Queues a message Crew itself asks the lead to read: a task's result, a review, or a start
-    /// it refused. The run that starts from it is judged by what the lead leaves behind, not by
-    /// what it says, because the person did not send it (docs/engine-run-contract.md).
+    /// Crew notes are judged by the lead's output (docs/engine-run-contract.md).
     pub fn enqueue_crew_note(
         &self,
         thread_id: &str,

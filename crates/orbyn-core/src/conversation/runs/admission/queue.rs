@@ -1,5 +1,11 @@
 use super::super::*;
 
+enum QueueSource<'a> {
+    Message,
+    CrewNote,
+    Scheduled(&'a Thread),
+}
+
 impl RunManager {
     /// Starts the next queued message if the thread is free. A failure leaves
     /// the message queued, so nothing typed is lost.
@@ -56,7 +62,7 @@ impl RunManager {
         wanted: &ModelSelection,
     ) -> Result<QueuedMessage> {
         check_person_thread(&self.store.thread(thread_id)?)?;
-        self.enqueue_asked(thread_id, prompt, attachments, wanted, false)
+        self.enqueue_asked(thread_id, prompt, attachments, wanted, QueueSource::Message)
     }
 
     /// Initial work, follow-ups and verification retries from the coordinator.
@@ -67,7 +73,7 @@ impl RunManager {
         prompt: &str,
         wanted: &ModelSelection,
     ) -> Result<QueuedMessage> {
-        self.enqueue_asked(thread_id, prompt, &[], wanted, false)
+        self.enqueue_asked(thread_id, prompt, &[], wanted, QueueSource::Message)
     }
 
     /// Queues a message Crew itself asks the lead to read: a task's result, a review, or a start
@@ -84,7 +90,22 @@ impl RunManager {
             prompt,
             attachments,
             &ModelSelection::default(),
-            true,
+            QueueSource::CrewNote,
+        )
+    }
+
+    pub(crate) fn enqueue_scheduled(
+        self: &Arc<Self>,
+        bound: &Thread,
+        prompt: &str,
+    ) -> Result<QueuedMessage> {
+        check_person_thread(bound)?;
+        self.enqueue_asked(
+            &bound.id,
+            prompt,
+            &[],
+            &ModelSelection::default(),
+            QueueSource::Scheduled(bound),
         )
     }
 
@@ -94,7 +115,7 @@ impl RunManager {
         prompt: &str,
         attachments: &[String],
         wanted: &ModelSelection,
-        crew_note: bool,
+        source: QueueSource<'_>,
     ) -> Result<QueuedMessage> {
         check_prompt(prompt)?;
         self.refuse_background_lead(thread_id)?;
@@ -113,14 +134,18 @@ impl RunManager {
         self.attachment_files(thread_id, attachments)?;
         let chosen = selection::merged(&selection::of_thread(&thread), wanted);
         self.engines.check_selection(&thread.engine, &chosen)?;
-        if !crew_note && let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade) {
+        if !matches!(source, QueueSource::CrewNote)
+            && let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade)
+        {
             core.note_crew_human_message(thread_id);
         }
-        let message = if crew_note {
-            self.store
-                .enqueue_crew_note(thread_id, prompt, attachments, wanted)?
-        } else {
-            self.store.enqueue(thread_id, prompt, attachments, wanted)?
+        let message = match source {
+            QueueSource::CrewNote => {
+                self.store
+                    .enqueue_crew_note(thread_id, prompt, attachments, wanted)?
+            }
+            QueueSource::Message => self.store.enqueue(thread_id, prompt, attachments, wanted)?,
+            QueueSource::Scheduled(bound) => self.store.enqueue_scheduled(bound, prompt)?,
         };
         self.drain(thread_id);
         Ok(message)
