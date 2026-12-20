@@ -156,8 +156,8 @@ function Activity({ events }: { events: Detail["activity"] }) {
 
 /** `page` is the issue as a page: it adds the description pencil (Planned until the service offers editing) and the linked pull requests after the description; the panel tab does not. */
 export function Body({ issue, page = false, edit }: { issue: Detail; page?: boolean; edit?: EditProps & { writeKey: string } }) {
-  return (
-    <div className="iss-main">
+  const content = (
+    <>
       {page && edit ? <EditableEntry issue={issue} edit={edit} /> : <Entry issue={issue} />}
       {page ? <LinkedPullRequests pulls={issue.linked_pull_requests} /> : null}
       <Activity events={issue.activity} />
@@ -167,10 +167,9 @@ export function Body({ issue, page = false, edit }: { issue: Detail; page?: bool
           <div className="iss-body"><Markdown text={comment.body} remoteImages="link" /></div>
         </article>
       ))}
-      {/* The page adds the comment box; the panel tab stays read only. */}
-      {page && edit ? <CommentBox issue={issue} draftKey={edit.writeKey} write={edit.write} writing={edit.writing} /> : null}
-    </div>
+    </>
   );
+  return page ? content : <div className="iss-main">{content}</div>;
 }
 
 /** The issue's facts. `host` is the host the tracker reports for its connection, shown as text only when there is one. */
@@ -323,21 +322,37 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
             {read.error.status === 404 ? <h2>{`No issue ${display} on ${isTracker(tracker) ? trackerName(tracker) : "that tracker"}.`}</h2> : <><h2>Couldn’t load this issue</h2><p>Nothing changed.</p></>}
             {read.error.status === 404 ? null : <div className="iss-block-actions"><Button tone="primary" onClick={() => void read.reload()}>Retry</Button></div>}
           </div>
-        ) : (
-          <div className="iss-cols">
-            <div className="iss-left">
+        ) : null}
+        <div className="iss-cols">
+          <div className="iss-left">
+            {read.status === "ready" ? (
               <div className="iss-actions">
                 {href ? <a className="btn btn-secondary" href={href} target="_blank" rel="noopener noreferrer"><ExternalIcon size={14} aria-hidden />Open on {trackerName(read.data.tracker)}</a> : null}
                 <Button tone="primary" onClick={() => setStarting(true)}>Start a thread</Button>
               </div>
-              <Body issue={read.data} page edit={{ issue: read.data, offered, write, writing, writeKey }} />
+            ) : null}
+            <div className="iss-main">
+              {read.status === "ready" ? (
+                <Body issue={read.data} page edit={{ issue: read.data, offered, write, writing, writeKey }} />
+              ) : null}
+              <CommentBox
+                key={writeKey}
+                issue={issue}
+                refreshing={read.refreshing}
+                failed={read.status === "error" ? (read.error.status === 404 ? "missing" : "retry") : null}
+                draftKey={writeKey}
+                write={write}
+                writing={writing}
+              />
             </div>
+          </div>
+          {read.status === "ready" ? (
             <aside className="iss-right">
               <Facts issue={read.data} edit={{ issue: read.data, offered, write, writing }} host={host} />
               <LinkedThreads issue={read.data} link={linkThread} onLinked={() => { void read.refreshQuietly(); }} />
             </aside>
-          </div>
-        )}
+          ) : null}
+        </div>
       </div>
       {starting && issue ? <StartThreadDialog issue={issue} onClose={() => setStarting(false)} /> : null}
     </>

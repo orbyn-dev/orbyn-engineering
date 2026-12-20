@@ -1,3 +1,4 @@
+import { useCommentFocus } from "./useCommentFocus";
 import { useId } from "react";
 import { createStore, useStore } from "zustand";
 import { ApiFailure } from "../../../api/client";
@@ -30,7 +31,7 @@ const issueDrafts = () => createStore<Record<string, Draft>>(() => ({}));
  * - A 405, a 404 that is not `not_found`, or the SPA fallback's own 404 `not_found` means this service has no comment route: the
  *   box stays disabled with a calm note for the life of this client.
  */
-export function CommentBox({ issue, draftKey: key, write, writing }: { issue: IssueDetail; draftKey: string; write: IssueWriter; writing: boolean }) {
+export function CommentBox({ issue, draftKey: key, write, writing, refreshing, failed = null }: { issue: IssueDetail | null; refreshing: boolean; failed?: "missing" | "retry" | null; draftKey: string; write: IssueWriter; writing: boolean }) {
   const refused = useCommentRefused();
   const drafts = useQueuePlace(issueDrafts);
   const entry = useStore(drafts, (all) => all[key]);
@@ -43,6 +44,9 @@ export function CommentBox({ issue, draftKey: key, write, writing }: { issue: Is
     drafts.setState(next, true);
   };
   const field = useId();
+  const { ref, continuing } = useCommentFocus(key, !!issue);
+  const loading = refreshing || (!issue && !failed);
+  if (!issue && !(continuing && loading) && !(failed && draft !== "")) return null;
   const bytes = byteLength(draft);
   const problem = commentProblem(draft);
   const over = bytes > COMMENT_MAX;
@@ -50,7 +54,7 @@ export function CommentBox({ issue, draftKey: key, write, writing }: { issue: Is
   // An untouched box is not a mistake: the empty comment is said only once something was typed and taken back.
   const shown = draft === "" ? null : problem;
   const save = async () => {
-    if (writing || problem) return;
+    if (!issue || refreshing || writing || problem) return;
     const text = draft;
     const api = issuesApi();
     let unconfirmed = entry?.unconfirmed;
@@ -100,10 +104,18 @@ export function CommentBox({ issue, draftKey: key, write, writing }: { issue: Is
       </form>
     );
   }
+  const statusHint = loading
+    ? "You can post once this issue loads."
+    : failed === "retry"
+      ? "Retry loading the issue to post."
+      : failed === "missing"
+        ? "This issue isn’t available. Your draft is kept here so you can copy it."
+        : null;
   return (
     <form className="iss-edit iss-comment" aria-label="Comment" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <label htmlFor={field} className="iss-edit-label">Comment</label>
       <textarea
+        ref={ref}
         id={field}
         rows={4}
         value={draft}
@@ -111,9 +123,10 @@ export function CommentBox({ issue, draftKey: key, write, writing }: { issue: Is
         aria-invalid={shown !== null || undefined}
         onChange={(event) => update(event.target.value)}
       />
+      {statusHint ? <p className="iss-quiet" role="status">{statusHint}</p> : null}
       <div className="iss-edit-foot">
         <span className={over ? "iss-edit-count iss-edit-over" : near ? "iss-edit-count iss-edit-warn" : "iss-edit-count iss-quiet"}>{Math.ceil(bytes / 1024)} of {COMMENT_MAX / 1024} KiB</span>
-        <Button small tone="primary" type="submit" busy={writing} disabled={problem !== null}>{entry?.unconfirmed ? "Check again" : "Comment"}</Button>
+        <Button small tone="primary" type="submit" busy={writing} disabled={!issue || refreshing || problem !== null}>{entry?.unconfirmed ? "Check again" : "Comment"}</Button>
       </div>
       {shown ? <p className="iss-edit-error" role="alert">{shown}</p> : null}
       {error ? <p className="iss-edit-error" role="alert">{error}</p> : null}

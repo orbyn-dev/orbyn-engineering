@@ -107,3 +107,26 @@ test("a reordered issue list keeps the automatic detail mounted", async ({ page 
   await expect(current).toHaveAttribute("aria-current", "true");
   await expect(heading).toHaveAttribute("data-before", "true");
 });
+
+test("narrowing Issues keeps a full-size unbroken comment editable", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.goto("/__mock/scenario/issue-triage?to=/%23/issues/github/orbyn-dev%252Forbyn-engineering/412");
+  const comment = page.getByRole("textbox", { name: "Comment" });
+  const post = page.getByRole("button", { name: "Comment", exact: true });
+  const rail = page.getByRole("region", { name: "Issues list" });
+  await expect(rail).toBeVisible();
+  const draft = "x".repeat(65_536);
+  await comment.fill(draft);
+  await expect(post).toBeEnabled();
+
+  await page.setViewportSize({ width: 375, height: 860 });
+  await expect(rail).toHaveCount(0);
+  await expect(comment).toHaveValue(draft);
+  await expect(comment).toHaveCSS("white-space", "pre-wrap");
+  await expect(comment).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.keyboard.press("End");
+  await page.keyboard.press("x");
+  await expect(page.getByRole("alert").filter({ hasText: "The comment is over 64 KiB." })).toBeVisible();
+  await expect(post).toBeDisabled();
+});
