@@ -323,6 +323,7 @@ it("keeps RepositoryAccess and Linear repository bindings reachable when >= 2 pr
   expect(repoAccess).toBeVisible();
   const projectPicker = within(repoAccess).getByRole("button", { name: "Project" });
   expect(projectPicker).toHaveTextContent("orbyn-engineering-app");
+  expect(await screen.findByText("Repository for orbyn-engineering-app", { selector: ".sub" })).toBeVisible();
   expect(await screen.findByText("None chosen")).toBeVisible();
   expect(screen.getByRole("button", { name: "Choose…" })).toBeEnabled();
 
@@ -330,11 +331,144 @@ it("keeps RepositoryAccess and Linear repository bindings reachable when >= 2 pr
   await user.click(projectPicker);
   await user.click(screen.getByRole("option", { name: "marketing-site" }));
   expect(projectPicker).toHaveTextContent("marketing-site");
+  expect(await screen.findByText("Repository for marketing-site", { selector: ".sub" })).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "Choose…" }));
   await user.click(await screen.findByRole("radio", { name: "Orbyn team" }));
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(issues.writes).toContain("bind:p-site:linear:Orbyn team"));
+});
+
+it("keeps the sole project's repository access and tracker bindings while the scope catalog loads", async () => {
+  serveForges([]);
+  useWorkspace.setState({
+    projects: {
+      data: [
+        { id: "p-app", name: "orbyn-engineering-app", path: "/Users/dev/code/app", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-10-01T00:00:00Z" },
+      ],
+      error: null,
+      loading: false,
+    },
+  });
+  const issues = createIssuesMock({
+    trackers: [
+      { tracker: "github", connected: true },
+      { tracker: "linear", connected: true, host: "https://api.linear.app", scope: "ORB" },
+    ],
+    bound: { tracker: "linear", scope: "Orbyn team" },
+  });
+  const asked: string[] = [];
+  const binding = issues.binding;
+  issues.binding = async (projectId, signal) => { asked.push(projectId); return binding(projectId, signal); };
+  setIssuesApi(issues);
+  const service = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    if (String(input) === "/api/settings/project-scopes") return new Promise<Response>(() => undefined);
+    return service(input, init);
+  }));
+  render(
+    <SettingsScopeProvider section="source-control">
+      <ScopeSentence />
+      <SourceControlSection />
+    </SettingsScopeProvider>,
+  );
+  expect(await screen.findByRole("button", { name: "Project scope: Loading projects…" })).toBeDisabled();
+  expect(await screen.findByRole("region", { name: "Repository access" })).toBeVisible();
+  const row = (await screen.findByText("Repository", { selector: ".sub" })).closest("[role=row]") as HTMLElement;
+  expect(await within(row).findByText("Orbyn team")).toBeVisible();
+  expect(asked).toEqual(["p-app"]);
+});
+
+it("keeps the sole project's repository access and tracker bindings after the scope catalog fails", async () => {
+  serveForges([]);
+  useWorkspace.setState({
+    projects: {
+      data: [
+        { id: "p-app", name: "orbyn-engineering-app", path: "/Users/dev/code/app", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-10-01T00:00:00Z" },
+      ],
+      error: null,
+      loading: false,
+    },
+  });
+  const issues = createIssuesMock({
+    trackers: [
+      { tracker: "github", connected: true },
+      { tracker: "linear", connected: true, host: "https://api.linear.app", scope: "ORB" },
+    ],
+    bound: { tracker: "linear", scope: "Orbyn team" },
+  });
+  const asked: string[] = [];
+  const binding = issues.binding;
+  issues.binding = async (projectId, signal) => { asked.push(projectId); return binding(projectId, signal); };
+  setIssuesApi(issues);
+  mock.fail("/api/settings/project-scopes", 1, 503, "unavailable", "The service is unavailable.");
+  render(
+    <SettingsScopeProvider section="source-control">
+      <ScopeSentence />
+      <SourceControlSection />
+    </SettingsScopeProvider>,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("The service is unavailable.");
+  expect(await screen.findByRole("region", { name: "Repository access" })).toBeVisible();
+  const row = (await screen.findByText("Repository", { selector: ".sub" })).closest("[role=row]") as HTMLElement;
+  expect(await within(row).findByText("Orbyn team")).toBeVisible();
+  expect(asked).toEqual(["p-app"]);
+});
+
+it("resolves no project while the scope catalog loads or fails when >= 2 projects exist", async () => {
+  serveForges([]);
+  useWorkspace.setState({
+    projects: {
+      data: [
+        { id: "p-app", name: "orbyn-engineering-app", path: "/Users/dev/code/app", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-10-01T00:00:00Z" },
+        { id: "p-site", name: "marketing-site", path: "/Users/dev/code/site", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-10-02T00:00:00Z" },
+      ],
+      error: null,
+      loading: false,
+    },
+  });
+  const issues = createIssuesMock({
+    trackers: [
+      { tracker: "github", connected: true },
+      { tracker: "linear", connected: true, host: "https://api.linear.app", scope: "ORB" },
+    ],
+    bound: { tracker: "linear", scope: "Orbyn team" },
+  });
+  const asked: string[] = [];
+  const binding = issues.binding;
+  issues.binding = async (projectId, signal) => { asked.push(projectId); return binding(projectId, signal); };
+  setIssuesApi(issues);
+  const service = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    if (String(input) === "/api/settings/project-scopes") return new Promise<Response>(() => undefined);
+    return service(input, init);
+  }));
+  const loading = render(
+    <SettingsScopeProvider section="source-control">
+      <ScopeSentence />
+      <SourceControlSection />
+    </SettingsScopeProvider>,
+  );
+  expect(await screen.findByRole("button", { name: "Project scope: Loading projects…" })).toBeDisabled();
+  await screen.findByText("Linear", { selector: ".name" });
+  expect(screen.queryByRole("region", { name: "Repository access" })).toBeNull();
+  expect(screen.queryByText("Repository", { selector: ".sub" })).toBeNull();
+  expect(asked).toEqual([]);
+  loading.unmount();
+  vi.stubGlobal("fetch", service);
+
+  mock.fail("/api/settings/project-scopes", 1, 503, "unavailable", "The service is unavailable.");
+  render(
+    <SettingsScopeProvider section="source-control">
+      <ScopeSentence />
+      <SourceControlSection />
+    </SettingsScopeProvider>,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("The service is unavailable.");
+  await screen.findByText("Linear", { selector: ".name" });
+  expect(screen.queryByRole("region", { name: "Repository access" })).toBeNull();
+  expect(screen.queryByText("Repository", { selector: ".sub" })).toBeNull();
+  expect(asked).toEqual([]);
 });
 
 it("edits a project override after choosing the project in the scope selector", async () => {

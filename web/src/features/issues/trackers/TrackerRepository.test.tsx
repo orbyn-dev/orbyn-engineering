@@ -30,6 +30,14 @@ it("draws a Repository row under a connected tracker: None chosen, Choose…, an
   expect(screen.getAllByText("Repository", { selector: ".sub" })).toHaveLength(1);
 });
 
+it("names the project the Repository row targets when a project picker chooses it", async () => {
+  setIssuesApi(createIssuesMock({ trackers: GITLAB }));
+  render(<IssueTrackersSettings projectId="p1" projectName="billing" />);
+  await screen.findByRole("table", { name: "Issue trackers" });
+  const row = (await screen.findByText("Repository for billing", { selector: ".sub" })).closest("[role=row]") as HTMLElement;
+  expect(within(row).getByText("None chosen")).toBeVisible();
+});
+
 it("draws no Repository row for GitHub, for a tracker that is not connected, or when no project is open", async () => {
   await start({ trackers: GITLAB }, null);
   await screen.findByText("GitLab", { selector: ".name" });
