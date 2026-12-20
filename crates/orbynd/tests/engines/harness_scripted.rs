@@ -243,3 +243,86 @@ async fn default_orbynd_does_not_expose_scripted_harness_engine() {
 
     service.stop().await;
 }
+
+#[tokio::test]
+async fn scripted_harness_routes_scoped_read_and_denied_edit_without_leaking_internals() {
+    let dir = TempDir::new();
+    let service = Service::start(&dir.path().join("data"), harness_options());
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    run_git(&repo, &["init", "-q", "-b", "main"]);
+    run_git(&repo, &["config", "user.email", "t@example.com"]);
+    run_git(&repo, &["config", "user.name", "T"]);
+    let fixture_text = "alpha-fixture-4308\n";
+    std::fs::write(repo.join("notes.txt"), fixture_text).unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-q", "-m", "init"]);
+
+    let project = service.project(&repo, true).await;
+    let thread = service.thread(&project, HARNESS_ENGINE).await;
+
+    let _run = service
+        .admit(&thread, "[harness:read-and-denied-edit:notes.txt]")
+        .await;
+    let events = service.all_events(&thread).await;
+    assert_eq!(service.finished(&thread).await, "completed");
+
+    // Fixture file on disk must remain 100% unchanged.
+    assert_eq!(
+        std::fs::read_to_string(repo.join("notes.txt")).unwrap(),
+        fixture_text
+    );
+
+    // Thread events must record both tool calls, both tool results, and the final answer.
+    let tool_starts: Vec<&str> = events
+        .iter()
+        .filter(|e| e["event"]["type"] == "TOOL_CALL_START")
+        .filter_map(|e| e["event"]["toolCallName"].as_str())
+        .collect();
+    assert_eq!(tool_starts, vec!["read_file", "edit_file"]);
+
+    let tool_results: Vec<(&str, &str)> = events
+        .iter()
+        .filter(|e| e["event"]["type"] == "TOOL_CALL_RESULT")
+        .filter_map(|e| {
+            Some((
+                e["event"]["toolCallId"].as_str()?,
+                e["event"]["content"].as_str()?,
+            ))
+        })
+        .collect();
+    assert_eq!(
+        tool_results.len(),
+        2,
+        "expected two tool results: {events:?}"
+    );
+    assert!(
+        tool_results[0].1.contains("alpha-fixture-4308"),
+        "read_file result missing fixture content: {tool_results:?}"
+    );
+    assert!(
+        tool_results[1].1.contains("read-only mode"),
+        "edit_file result missing read-only denial: {tool_results:?}"
+    );
+
+    let answer = text_of(&events);
+    assert!(
+        answer.contains("alpha-fixture-4308"),
+        "final answer must cite read content: {answer}"
+    );
+    assert!(
+        answer.contains("Edit denied"),
+        "final answer must cite edit denial: {answer}"
+    );
+
+    // Verify no internal URLs or tokens leaked into thread events.
+    let serialized = serde_json::to_string(&events).unwrap();
+    for forbidden in ["127.0.0.1", "mcp?token=", "Bearer "] {
+        assert!(
+            !serialized.contains(forbidden),
+            "thread events must not leak internal marker {forbidden}: {serialized}"
+        );
+    }
+
+    service.stop().await;
+}

@@ -24,7 +24,8 @@ use async_trait::async_trait;
 use orbyn_contracts::{AgUiEvent, AuthState, EngineCapabilities, EngineTier};
 #[cfg(any(test, feature = "harness-test-driver"))]
 use orbyn_harness::{
-    HarnessEvent, ModelTransport, ScriptedModel, TurnInput, TurnLimits, TurnOutcome, run_turn,
+    HarnessEvent, HostPort, ModelTransport, NoToolsHost, ScriptedModel, ToolOutcome, TurnInput,
+    TurnLimits, TurnOutcome, run_turn_with_host,
 };
 #[cfg(any(test, feature = "harness-test-driver"))]
 use tokio::sync::mpsc;
@@ -37,16 +38,22 @@ use crate::agents::driver::{
 };
 #[cfg(any(test, feature = "harness-test-driver"))]
 use crate::error::Result;
+#[cfg(any(test, feature = "harness-test-driver"))]
+use crate::store::Store;
+
+pub mod host_port;
+pub use host_port::ReadOnlyHostPort;
 
 /// Engine identifier registered only when both the compile-time feature and
 /// `ORBYN_HARNESS_SCRIPTED_TEST=1` are enabled.
 #[cfg(any(test, feature = "harness-test-driver"))]
 pub const SCRIPTED_HARNESS_ID: &str = "orbyn-harness-scripted";
 
-/// Test-only `EngineDriver` that routes a turn through `orbyn-harness::run_turn`.
+/// Test-only `EngineDriver` that routes a turn through `orbyn-harness::run_turn_with_host`.
 #[cfg(any(test, feature = "harness-test-driver"))]
 pub struct ScriptedHarnessDriver {
     transport: Arc<dyn ModelTransport>,
+    store: Option<Arc<Store>>,
     limits: TurnLimits,
 }
 
@@ -56,11 +63,18 @@ impl ScriptedHarnessDriver {
     pub fn new(transport: Arc<dyn ModelTransport>) -> Self {
         Self {
             transport,
+            store: None,
             limits: TurnLimits::default(),
         }
     }
 
-    /// Overrides the finite `TurnLimits` passed to `orbyn-harness::run_turn`.
+    /// Attaches `store` so tool proposals route through the governed `ReadOnlyHostPort`.
+    pub fn with_store(mut self, store: Arc<Store>) -> Self {
+        self.store = Some(store);
+        self
+    }
+
+    /// Overrides the finite `TurnLimits` passed to `orbyn-harness::run_turn_with_host`.
     pub fn with_limits(mut self, limits: TurnLimits) -> Self {
         self.limits = limits;
         self
@@ -85,31 +99,78 @@ pub fn translate_run_spec(spec: &RunSpec, limits: TurnLimits) -> TurnInput {
         context: spec.context.clone(),
         model: spec.model.clone(),
         limits,
+        tool_results: Vec::new(),
     }
 }
 
 #[cfg(any(test, feature = "harness-test-driver"))]
-fn map_harness_event(event: HarnessEvent) -> EngineEvent {
+fn format_tool_outcome(outcome: ToolOutcome) -> String {
+    match outcome {
+        ToolOutcome::Completed { content, .. } => content,
+        ToolOutcome::Denied { reason } => format!("denied: {reason}"),
+        ToolOutcome::Failed { reason } => format!("failed: {reason}"),
+        ToolOutcome::Cancelled => "cancelled".into(),
+    }
+}
+
+#[cfg(any(test, feature = "harness-test-driver"))]
+fn map_harness_events(run_id: &str, event: HarnessEvent) -> Vec<EngineEvent> {
     match event {
-        HarnessEvent::TextStart { message_id } => EngineEvent::Agui(AgUiEvent::TextMessageStart {
-            message_id,
-            role: "assistant".into(),
-        }),
+        HarnessEvent::TextStart { message_id } => {
+            vec![EngineEvent::Agui(AgUiEvent::TextMessageStart {
+                message_id,
+                role: "assistant".into(),
+            })]
+        }
         HarnessEvent::TextDelta { message_id, delta } => {
-            EngineEvent::Agui(AgUiEvent::TextMessageContent { message_id, delta })
+            vec![EngineEvent::Agui(AgUiEvent::TextMessageContent {
+                message_id,
+                delta,
+            })]
         }
         HarnessEvent::TextEnd { message_id } => {
-            EngineEvent::Agui(AgUiEvent::TextMessageEnd { message_id })
+            vec![EngineEvent::Agui(AgUiEvent::TextMessageEnd { message_id })]
         }
-        HarnessEvent::Leftover(inner) => EngineEvent::Leftover(Box::new(map_harness_event(*inner))),
+        HarnessEvent::ToolCall {
+            call_id,
+            name,
+            arguments,
+        } => {
+            let args_delta = serde_json::to_string(&arguments).unwrap_or_else(|_| "{}".into());
+            vec![
+                EngineEvent::Agui(AgUiEvent::ToolCallStart {
+                    tool_call_id: call_id.clone(),
+                    tool_call_name: name,
+                }),
+                EngineEvent::Agui(AgUiEvent::ToolCallArgs {
+                    tool_call_id: call_id.clone(),
+                    delta: args_delta,
+                }),
+                EngineEvent::Agui(AgUiEvent::ToolCallEnd {
+                    tool_call_id: call_id,
+                }),
+            ]
+        }
+        HarnessEvent::ToolResult {
+            call_id, outcome, ..
+        } => vec![EngineEvent::Agui(AgUiEvent::ToolCallResult {
+            message_id: format!("harness-{run_id}-tool-{call_id}"),
+            tool_call_id: call_id,
+            content: format_tool_outcome(outcome),
+            role: Some("tool".into()),
+        })],
+        HarnessEvent::Leftover(inner) => map_harness_events(run_id, *inner)
+            .into_iter()
+            .map(|mapped| EngineEvent::Leftover(Box::new(mapped)))
+            .collect(),
         HarnessEvent::Finished(TurnOutcome::Completed) => {
-            EngineEvent::Finished(EngineOutcome::Completed)
+            vec![EngineEvent::Finished(EngineOutcome::Completed)]
         }
         HarnessEvent::Finished(TurnOutcome::Cancelled) => {
-            EngineEvent::Finished(EngineOutcome::Cancelled)
+            vec![EngineEvent::Finished(EngineOutcome::Cancelled)]
         }
         HarnessEvent::Finished(TurnOutcome::Failed(message)) => {
-            EngineEvent::Finished(EngineOutcome::Failed(message))
+            vec![EngineEvent::Finished(EngineOutcome::Failed(message))]
         }
     }
 }
@@ -151,12 +212,32 @@ impl EngineDriver for ScriptedHarnessDriver {
         let task_cancel = cancel.clone();
         let transport = Arc::clone(&self.transport);
         let input = translate_run_spec(&spec, self.limits.clone());
+        let run_id = spec.run_id.clone();
+        let host: Arc<dyn HostPort> = match self.store.as_ref() {
+            Some(store) => match store.thread(&spec.thread_id) {
+                Ok(thread) => Arc::new(ReadOnlyHostPort::new(
+                    Arc::clone(store),
+                    thread.project_id,
+                    spec.run_id.clone(),
+                    spec.thread_id.clone(),
+                    spec.checkout.clone(),
+                )),
+                Err(_) => Arc::new(NoToolsHost),
+            },
+            None => Arc::new(NoToolsHost),
+        };
         let channel_cap = input.limits.stream_channel_capacity.max(1);
 
         let task = tokio::spawn(async move {
             let (harness_tx, mut harness_rx) = mpsc::channel::<HarnessEvent>(channel_cap);
             let loop_cancel = task_cancel.clone();
-            let mut loop_task = tokio::spawn(run_turn(input, transport, harness_tx, loop_cancel));
+            let mut loop_task = tokio::spawn(run_turn_with_host(
+                input,
+                transport,
+                host,
+                harness_tx,
+                loop_cancel,
+            ));
             let mut terminal_sent = false;
 
             loop {
@@ -179,29 +260,30 @@ impl EngineDriver for ScriptedHarnessDriver {
                 };
 
                 let is_terminal = matches!(event, HarnessEvent::Finished(_));
-                let mapped = map_harness_event(event);
-                tokio::select! {
-                    biased;
-                    _ = task_cancel.cancelled() => {
-                        loop_task.abort();
-                        if !terminal_sent {
-                            let _ = events
-                                .send(EngineEvent::Finished(EngineOutcome::Cancelled))
-                                .await;
-                        }
-                        return;
-                    }
-                    sent = events.send(mapped) => {
-                        if sent.is_err() {
-                            task_cancel.cancel();
+                for mapped in map_harness_events(&run_id, event) {
+                    tokio::select! {
+                        biased;
+                        _ = task_cancel.cancelled() => {
                             loop_task.abort();
+                            if !terminal_sent {
+                                let _ = events
+                                    .send(EngineEvent::Finished(EngineOutcome::Cancelled))
+                                    .await;
+                            }
                             return;
                         }
-                        if is_terminal {
-                            terminal_sent = true;
-                            break;
+                        sent = events.send(mapped) => {
+                            if sent.is_err() {
+                                task_cancel.cancel();
+                                loop_task.abort();
+                                return;
+                            }
                         }
                     }
+                }
+                if is_terminal {
+                    terminal_sent = true;
+                    break;
                 }
             }
 
@@ -225,5 +307,7 @@ impl EngineDriver for ScriptedHarnessDriver {
     }
 }
 
+#[cfg(test)]
+mod host_port_tests;
 #[cfg(test)]
 mod tests;
