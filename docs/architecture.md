@@ -4430,9 +4430,12 @@ receives it prepended to the turn prompt on non-compact runs so context (includi
 `<chief_of_staff_coordinator>`) is never silently dropped. The event log keeps
 the user's prompt alone.
 The Claude CLI passes it with `--append-system-prompt` on every run kind and keeps the
-stdin prompt bare; it disables Claude's system-prompt snapshot (`--system-prompt-snapshot off`)
-so a resumed turn receives the current context and instruction text, not the first
-request's recorded copy.
+stdin prompt bare; on Windows it passes a private per-run file with
+`--append-system-prompt-file` instead, because the process command line is capped at
+32,767 UTF-16 code units, and refuses remaining overlong arguments (including serialized
+library agents) with an actionable error that names no content. It disables Claude's
+system-prompt snapshot (`--system-prompt-snapshot off`) so a resumed turn receives the
+current context and instruction text, not the first request's recorded copy.
 
 For engines that do not own target instruction loading, the resolved checkout
 instructions follow in an `<orbyn_instructions trust="project-data">` block with a

@@ -399,6 +399,10 @@ impl EngineDriver for ClaudeDriver {
                 "args": args,
                 "cwd": spec.cwd,
                 "mcp": spec.mcp_url,
+                // On Windows the context rides in a file with the same path every run,
+                // so the key names the content too and keeps a warm process for another
+                // context from being adopted.
+                "context": spec.context,
                 "settings": launch_settings(spec, self.auto_compact_window),
                 "config_dir": self.config_dir,
                 "base_url": self.base_url,
@@ -558,15 +562,46 @@ impl ClaudeDriver {
             write_private(&run_settings_path(spec), settings.to_string().as_bytes())?;
         }
         let config_dir = resolve_config_dir(self.config_dir.as_deref());
-        let args = args::run_args_with_resume_at(spec, &mcp_path, config_dir.as_deref(), resume_at);
+        let context_file = args::context_file_path(spec);
+        let args = args::run_args_with_context_file(
+            spec,
+            &mcp_path,
+            config_dir.as_deref(),
+            resume_at,
+            context_file.as_deref(),
+        );
+        if cfg!(windows) {
+            args::check_windows_command_line(command.program.as_os_str(), &command.prefix, &args)?;
+        }
+        if let Some(path) = context_file.as_deref()
+            && let Err(error) = write_private(path, spec.context.as_bytes())
+        {
+            let _ = std::fs::remove_file(path);
+            return Err(CoreError::EngineUnavailable(format!(
+                "Could not write Claude Code's context file: {error}"
+            )));
+        }
         let env = self.build_launch_env(
             spec,
             spec.confine.is_none() && parity::chrome::is_chrome_enabled(config_dir.as_deref()),
         );
         let env_refs: Vec<(&str, &str)> =
             env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        let process =
-            spawn_engine_confined(&command, &args, &spec.cwd, &env_refs, spec.confine.as_ref())?;
+        let process = match spawn_engine_confined(
+            &command,
+            &args,
+            &spec.cwd,
+            &env_refs,
+            spec.confine.as_ref(),
+        ) {
+            Ok(process) => process,
+            Err(error) => {
+                if let Some(path) = context_file.as_deref() {
+                    let _ = std::fs::remove_file(path);
+                }
+                return Err(error);
+            }
+        };
         track_worker_tree(spec, &process);
         Ok(process)
     }
