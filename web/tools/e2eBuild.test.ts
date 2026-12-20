@@ -7,7 +7,8 @@ import { ensureBuiltUi } from "../e2e/global-setup";
 
 test("production browser checks reuse only matching sources and output", ({ onTestFinished }) => {
   onTestFinished(() => { vi.unstubAllEnvs(); });
-  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("NODE_ENV", undefined);
+  vi.stubEnv("VITE_USER_NODE_ENV", undefined);
   const root = mkdtempSync(join(tmpdir(), "orbyn-e2e-build-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "src"));
@@ -35,4 +36,20 @@ test("production browser checks reuse only matching sources and output", ({ onTe
   vi.stubEnv("NODE_ENV", "development");
   ensureBuiltUi(root, build);
   expect(build).toHaveBeenCalledTimes(5);
+  vi.stubEnv("NODE_ENV", undefined);
+  ensureBuiltUi(root, build);
+  vi.stubEnv("VITE_USER_NODE_ENV", "development");
+  ensureBuiltUi(root, build);
+  expect(build).toHaveBeenCalledTimes(7);
+
+  // A failed replacement can leave an index but remove its assets. Even reverting
+  // to the previously successful inputs must rebuild that incomplete output.
+  writeFileSync(file, "changed");
+  expect(() => ensureBuiltUi(root, () => {
+    unlinkSync(bundle);
+    throw new Error("partial output");
+  })).toThrow("partial output");
+  unlinkSync(file);
+  ensureBuiltUi(root, build);
+  expect(build).toHaveBeenCalledTimes(8);
 });

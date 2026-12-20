@@ -29,7 +29,7 @@ function fingerprint(root: string, paths: string[]): string {
 
 export function ensureBuiltUi(root: string, build: () => void): void {
   const stamp = join(root, "node_modules/.cache/orbyn-e2e-ui");
-  const source = JSON.stringify([process.env.NODE_ENV, process.version, fingerprint(root, INPUTS)]);
+  const source = JSON.stringify([process.env.NODE_ENV, process.env.VITE_USER_NODE_ENV, process.version, fingerprint(root, INPUTS)]);
   const snapshot = () => source + ":" + fingerprint(root, ["dist"]);
   if (existsSync(join(root, "dist/index.html")) && existsSync(stamp) && readFileSync(stamp, "utf8") === snapshot()) return;
   build();
