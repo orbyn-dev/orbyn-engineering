@@ -143,3 +143,24 @@ test.describe("To-do disclosure", () => {
     await expect(composer).toBeFocused();
   });
 });
+
+test("a short phone keeps the whole plan count, chat and draft reachable", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
+  const { pill, head } = await expectCleanPill(page, "3 done · 1 active · 6 pending");
+  const composer = page.getByRole("textbox", { name: /^Message/ });
+  await composer.fill("Keep this draft");
+  const progress = head.locator(".crew-todo-progress");
+  await expect(progress).toBeVisible();
+  await expect(progress).toHaveText("3 done · 1 active · 6 pending");
+  expect(await progress.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+  await head.click();
+  const last = pill.getByRole("listitem").last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  await expect(head).toBeInViewport({ ratio: 1 });
+  await expect(composer).toBeInViewport({ ratio: 1 });
+  expect(await page.locator(".transcript").evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(120);
+  await head.click();
+  await expect(composer).toHaveValue("Keep this draft");
+});
