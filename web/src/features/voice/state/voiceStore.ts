@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import { canSendPersonKey } from "../../../api/personKey";
 import type { VoiceStartRequest } from "../../../api/types";
-import type { BotState } from "../../crew";
 import {
   deliverVoiceTranscript,
   loadVoiceBootstrapSnapshot,
@@ -13,14 +12,19 @@ import {
   toVoiceErrorMessage,
 } from "../api/voiceBridge";
 import {
+  DISABLED_VOICE_RESET,
   INITIAL_VOICE_DATA,
   reduceStatusEvent,
   reduceTranscriptEvent,
-  type VoicePhase,
   type VoiceState,
 } from "./voiceReducers";
 
-export type { TranscriptFinalCallback, VoicePhase, VoiceState } from "./voiceReducers";
+export {
+  botStateForVoicePhase,
+  type TranscriptFinalCallback,
+  type VoicePhase,
+  type VoiceState,
+} from "./voiceReducers";
 
 const STREAM_RECONNECT_BASE_MS = 1000;
 const STREAM_RECONNECT_MAX_MS = 15000;
@@ -49,8 +53,7 @@ function clearStreamReconnectTimer(): void {
   }
 }
 
-function teardownStream(): void {
-  streamSubscribers = 0;
+function closeActiveStream(): void {
   streamReconnectAttempts = 0;
   clearStreamReconnectTimer();
   if (stopStreamSubscription) {
@@ -60,19 +63,9 @@ function teardownStream(): void {
   }
 }
 
-/** Maps a voice lifecycle phase + VAD activity to the Chief of Staff BotFace state. */
-export function botStateForVoicePhase(phase: VoicePhase, vadActive = false): BotState {
-  switch (phase) {
-    case "idle":
-      return "idle";
-    case "listening":
-      return vadActive ? "working" : "waiting";
-    case "thinking":
-      return "thinking";
-    case "speaking":
-    case "operating":
-      return "working";
-  }
+function teardownStream(): void {
+  streamSubscribers = 0;
+  closeActiveStream();
 }
 
 export const useVoiceStore = create<VoiceState>((set, get) => {
@@ -155,17 +148,34 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const snapshot = await loadVoiceBootstrapSnapshot();
       if (rSeq !== resetSeq || bSeq !== bootstrapSeq || !snapshot.loaded) return;
 
+      const disabledByConfig = snapshot.voiceConfigLoaded && !snapshot.voiceEnabled;
+      const enabledByConfig = snapshot.voiceConfigLoaded && snapshot.voiceEnabled;
+      if (disabledByConfig) {
+        startSeq += 1;
+        lastDispatchedSessionId = null;
+        closeActiveStream();
+      }
+
       set((state) => ({
-        voiceEnabled: snapshot.voiceEnabled,
-        floatingPillEnabled: snapshot.floatingPillEnabled,
-        hotkey: snapshot.hotkey,
+        ...(snapshot.voiceConfigLoaded
+          ? {
+              voiceEnabled: snapshot.voiceEnabled,
+              floatingPillEnabled: snapshot.floatingPillEnabled,
+              hotkey: snapshot.hotkey,
+            }
+          : {}),
         computerUseEnabled: snapshot.computerUseEnabled,
         includeActiveWindow: snapshot.computerUseEnabled
           ? state.includeActiveWindow || snapshot.includeActiveWindowDefault
           : false,
         modelReady: snapshot.modelReady,
         error: snapshot.modelReady && snapshot.status?.error ? snapshot.status.error : null,
+        ...(disabledByConfig ? DISABLED_VOICE_RESET : {}),
       }));
+
+      if (enabledByConfig && streamSubscribers > 0) {
+        ensureStream();
+      }
     },
 
     subscribeStream() {
@@ -313,7 +323,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           const stopped = needsDaemonStop
             ? await stopVoiceSession()
             : { stopped: false, session_id: null, last_transcript: null };
-          if (rSeq !== resetSeq) return false;
+          if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return false;
 
           const latest = get();
           const transcript =
@@ -377,7 +387,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               threadId: latest.activeThreadId ?? before.activeThreadId,
               onTranscriptFinal: opts?.onTranscriptFinal ?? latest.onTranscriptFinal,
             });
-            if (rSeq === resetSeq && myStopSeq === stopSeq && myStartSeq === startSeq) {
+            if (
+              rSeq === resetSeq &&
+              myStopSeq === stopSeq &&
+              myStartSeq === startSeq &&
+              get().voiceEnabled
+            ) {
               set({
                 phase: "idle",
                 vadActive: false,
@@ -386,7 +401,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               });
             }
           } catch (deliveryFailure) {
-            if (rSeq === resetSeq && myStopSeq === stopSeq && myStartSeq === startSeq) {
+            if (
+              rSeq === resetSeq &&
+              myStopSeq === stopSeq &&
+              myStartSeq === startSeq &&
+              get().voiceEnabled
+            ) {
               set({
                 phase: "idle",
                 vadActive: false,
@@ -398,7 +418,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           if (rSeq !== resetSeq) return false;
           return true;
         } catch (failure: unknown) {
-          if (rSeq !== resetSeq) return false;
+          if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return false;
           set({
             phase: "idle",
             vadActive: false,
@@ -436,7 +456,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
     async pause() {
       const rSeq = resetSeq;
-      startSeq += 1;
+      const myStartSeq = ++startSeq;
       let needsDaemonStop = true;
       if (inFlightStartPromise) {
         stopAwaitingStart = true;
@@ -450,6 +470,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         needsDaemonStop = pendingOrphanStop || get().activeSessionId !== null;
         pendingOrphanStop = false;
       }
+      if (myStartSeq !== startSeq || !get().voiceEnabled) {
+        if (needsDaemonStop) {
+          await stopVoiceSession().catch(() => undefined);
+        }
+        return;
+      }
       set({
         phase: "idle",
         paused: true,
@@ -460,7 +486,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       try {
         await stopVoiceSession();
       } catch (failure: unknown) {
-        if (rSeq !== resetSeq) return;
+        if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return;
         set({ error: toVoiceErrorMessage(failure) });
       }
     },

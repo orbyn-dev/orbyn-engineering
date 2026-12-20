@@ -1,4 +1,5 @@
 import type { VoiceStatus, VoiceTranscriptEvent } from "../../../api/types";
+import type { BotState } from "../../crew";
 import { DEFAULT_VOICE_HOTKEY, type VoiceActiveWindow } from "../api/voiceBridge";
 
 export type VoicePhase = "idle" | "listening" | "thinking" | "speaking" | "operating";
@@ -64,6 +65,32 @@ export const INITIAL_VOICE_DATA = {
   modelReady: false,
   onTranscriptFinal: null as TranscriptFinalCallback | null,
 };
+
+export const DISABLED_VOICE_RESET = {
+  phase: "idle" as VoicePhase,
+  paused: false,
+  pillOpen: false,
+  vadActive: false,
+  partialText: "",
+  finalText: "",
+  activeSessionId: null as string | null,
+  routedByServerSessionId: null as string | null,
+};
+
+/** Maps a voice lifecycle phase + VAD activity to the Chief of Staff BotFace state. */
+export function botStateForVoicePhase(phase: VoicePhase, vadActive = false): BotState {
+  switch (phase) {
+    case "idle":
+      return "idle";
+    case "listening":
+      return vadActive ? "working" : "waiting";
+    case "thinking":
+      return "thinking";
+    case "speaking":
+    case "operating":
+      return "working";
+  }
+}
 
 export function reduceTranscriptEvent(
   state: VoiceState,

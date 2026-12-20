@@ -27,6 +27,7 @@ export interface VoiceActiveWindow {
 
 export interface VoiceBootstrapSnapshot {
   loaded: boolean;
+  voiceConfigLoaded: boolean;
   voiceEnabled: boolean;
   floatingPillEnabled: boolean;
   hotkey: string;
@@ -459,6 +460,7 @@ export async function loadVoiceBootstrapSnapshot(
 
   return {
     loaded,
+    voiceConfigLoaded: voiceConfig !== null,
     voiceEnabled,
     floatingPillEnabled: voiceConfig ? voiceConfig.floating_pill : false,
     hotkey,

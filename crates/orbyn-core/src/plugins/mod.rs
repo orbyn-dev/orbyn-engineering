@@ -61,7 +61,11 @@ impl Core {
             }
             STREAMING_VOICE_ID => {
                 let next = apply_voice_toggle(voice, req)?;
-                target.enabled = self.store.save_voice_config(&next)?.enabled;
+                let saved = self.store.save_voice_config(&next)?;
+                target.enabled = saved.enabled;
+                if !saved.enabled {
+                    let _ = self.voice.stop();
+                }
             }
             _ => {
                 let existing = self
@@ -158,7 +162,11 @@ impl Core {
         let hotkey = config.hotkey.trim();
         voice::validate_voice_hotkey(hotkey).map_err(CoreError::Invalid)?;
         config.hotkey = hotkey.to_owned();
-        self.store.save_voice_config(&config)
+        let saved = self.store.save_voice_config(&config)?;
+        if !saved.enabled {
+            let _ = self.voice.stop();
+        }
+        Ok(saved)
     }
 
     /// Reports the current Streaming Voice readiness and model status.
