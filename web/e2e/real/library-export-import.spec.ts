@@ -9,7 +9,6 @@ import { openPanelTab, startProject, type Service } from "./service";
  * The unit tests answer with the mock; this run reads the real export and import routes.
  */
 
-const EXPORT_NOTICE = "Exported library to JSON (env sets include key names only, never values).";
 const DRY_RUN_NOTE = "Checked by the service. Nothing is written until you choose Import.";
 const NO_EXPORT = "This service has no library export. Update Orbyn, then try again.";
 const NO_IMPORT = "This version of the Orbyn service has no library import.";
@@ -91,7 +90,7 @@ test("Export saves the service's document and Import adds the same file back to 
   expect(document.prompts).toEqual([{ name: "Explain a diff", description: "Walks through a patch", body: "Explain this diff one file at a time.", params: [] }]);
   expect(document.env_sets).toEqual([{ name: "work-laptop", description: "Laptop variables", keys: ["API_BASE", "API_TOKEN"] }]);
   expect(text).not.toContain('"values"');
-  await expect(library.getByText(EXPORT_NOTICE)).toBeVisible();
+  await expect(library.getByRole("status").filter({ hasText: "Library exported." })).toBeVisible();
   expect(await counts()).toEqual({ workflows: 1, prompts: 1, envSets: 1 });
 
   // Import: the real file chooser hands the saved file back, and the service dry-runs it.
