@@ -47,6 +47,40 @@ impl Store {
         })
     }
 
+    /// Clear a provisional reading only if the current run still holds that kind of usage.
+    pub fn clear_run_usage_if(
+        &self,
+        run_id: &str,
+        matches: impl FnOnce(&ThreadUsage) -> bool,
+    ) -> Result<()> {
+        self.commit(|tx, _| {
+            guard_active(tx, &self.epoch, run_id)?;
+            let text: Option<String> =
+                tx.query_row("SELECT usage FROM runs WHERE id = ?1", [run_id], |row| {
+                    row.get(0)
+                })?;
+            if let Some(text) = text
+                && matches(&serde_json::from_str(&text)?)
+            {
+                tx.execute("UPDATE runs SET usage = NULL WHERE id = ?1", [run_id])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Record a live reading already billed to an earlier run, under the active run guard.
+    pub fn record_thread_usage_only(&self, run_id: &str, usage: &ThreadUsage) -> Result<()> {
+        let text = serde_json::to_string(usage)?;
+        self.commit(|tx, _| {
+            let guard = guard_active(tx, &self.epoch, run_id)?;
+            tx.execute(
+                "UPDATE threads SET usage = ?2 WHERE id = ?1",
+                params![guard.thread_id, text],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Updates only `threads.usage`, leaving `runs.usage` untouched.
     pub fn set_thread_usage(&self, thread_id: &str, usage: Option<&ThreadUsage>) -> Result<()> {
         let text = usage.map(serde_json::to_string).transpose()?;

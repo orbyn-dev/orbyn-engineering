@@ -9,6 +9,7 @@ pub(in super::super) struct RequestUsage {
     last_usage_fingerprint: Option<String>,
     acp: Option<AcpTotals>,
     raw_only: bool,
+    replay_session: Option<String>,
 }
 
 // Only the ledger knows whether an identified update is new. Keep the running sum
@@ -53,10 +54,82 @@ impl AcpTotals {
     }
 }
 
+// The generic parser supplies zero for missing output. Preserve unknowns instead.
+fn has_output(raw: &Value) -> bool {
+    let keys: &[&str] = if raw.get("prompt_tokens").is_some() {
+        &["completion_tokens", "output_tokens"]
+    } else {
+        &["outputTokens", "output_tokens", "output"]
+    };
+    keys.iter().any(|key| raw[*key].is_u64())
+}
+
+// An ignored insert can also be imported history or an ID collision. Only suppress a
+// leading reading when a completed live request on this same thread already owns it.
+fn prior_live_request(
+    runs: &RunManager,
+    thread: &Thread,
+    row: &crate::store::NewUsageRequest,
+) -> bool {
+    let Some(session) = row.session.as_deref().filter(|id| !id.trim().is_empty()) else {
+        return false;
+    };
+    let Ok(Some(prior)) = runs.store.usage_request(&row.request_key) else {
+        return false;
+    };
+    let Some(owner) = prior.run.as_deref() else {
+        return false;
+    };
+    let Some(raw) = prior
+        .raw_usage
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+    else {
+        return false;
+    };
+    raw["sessionUpdate"] == "usage_update"
+        && (prior.output_tokens.is_none() || has_output(&raw))
+        && prior.run != row.run
+        && prior.session == row.session
+        && prior.workspace == row.workspace
+        && prior.account == row.account
+        && prior.harness == row.harness
+        && prior.request_id == row.request_id
+        && prior.attempt == row.attempt
+        && prior.evidence == "provider_response"
+        && prior.activity == "user"
+        && prior.operation == "billable"
+        && prior.semantics == "increment"
+        && prior.input_tokens == row.input_tokens
+        && prior.output_tokens == row.output_tokens
+        && prior.cache_read_tokens == row.cache_read_tokens
+        && prior.cache_write_tokens == row.cache_write_tokens
+        && prior.prompt_tokens == row.prompt_tokens
+        && prior.reasoning_tokens == row.reasoning_tokens
+        && prior.reasoning_in_output == row.reasoning_in_output
+        && prior.total_tokens == row.total_tokens
+        && runs
+            .store
+            .run(owner)
+            .is_ok_and(|run| run.thread_id == thread.id && run.ended_at.is_some())
+        && runs
+            .store
+            .run_usage_session(owner)
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some(session)
+}
+
 impl RequestUsage {
+    pub(super) fn replay_only(&self) -> bool {
+        self.replay_session.is_some()
+    }
+
     // Never restart a partial sum after a gap, changed identity scope or failed write.
     fn fallback(&mut self) -> Option<ThreadUsage> {
         self.raw_only = true;
+        self.replay_session = None;
         self.acp = None;
         None
     }
@@ -71,6 +144,7 @@ impl RequestUsage {
             return self.fallback();
         }
         if inserted == Some(true) {
+            self.replay_session = None;
             let totals = self.acp.get_or_insert_with(|| AcpTotals {
                 session,
                 ..Default::default()
@@ -108,13 +182,6 @@ impl RequestUsage {
         }
         let request_id = raw_request_id(&usage.raw);
         let session = runs.store.run_usage_session(&scope.run_id);
-        // The generic parser supplies zero for missing output. Preserve unknowns instead.
-        let output_keys: &[&str] = if usage.raw.get("prompt_tokens").is_some() {
-            &["completion_tokens", "output_tokens"]
-        } else {
-            &["outputTokens", "output_tokens", "output"]
-        };
-        let has_output = output_keys.iter().any(|key| usage.raw[*key].is_u64());
         let identified = session.is_ok()
             && provider == Provider::Acp
             && activity == "user"
@@ -122,9 +189,10 @@ impl RequestUsage {
             && request_id.is_some()
             && parsed.semantics == "increment"
             && parsed.tokens.total().is_some()
-            && (parsed.tokens.total_only.is_some() || has_output);
+            && (parsed.tokens.total_only.is_some() || has_output(&usage.raw));
         let session = session.ok().flatten();
         if !identified
+            || (self.replay_only() && self.replay_session != session)
             || self.acp.as_ref().is_some_and(|sum| {
                 sum.session != session
                     || sum.input.is_some() != parsed.tokens.effective_input().is_some()
@@ -135,7 +203,9 @@ impl RequestUsage {
             let _ = self.fallback();
         }
         let fingerprint = match &request_id {
-            Some(id) if provider == Provider::Acp => format!("id:{session:?}:{id}"),
+            Some(id) if provider == Provider::Acp => {
+                format!("id:{session:?}:{id}:{:?}", parsed.tokens)
+            }
             Some(id) => format!("id:{id}"),
             None => format!("{}:{:?}", parsed.semantics, parsed.tokens),
         };
@@ -203,6 +273,14 @@ impl RequestUsage {
         if inserted.is_some() {
             self.usage_sequence = sequence.saturating_add(1);
             self.last_usage_fingerprint = Some(fingerprint);
+        }
+        if inserted == Some(false)
+            && !self.raw_only
+            && self.acp.is_none()
+            && prior_live_request(runs, thread, &row)
+        {
+            self.replay_session = identity.session;
+            return None;
         }
         self.aggregate(inserted, identity.session, &parsed.tokens)
     }

@@ -337,6 +337,7 @@ impl PumpState {
             if is_context {
                 self.saw_context_usage = true;
             }
+            let was_replay = self.requests.replay_only();
             let summary = self.requests.record(runs, thread, scope, &usage, activity);
             if usage.context_window.is_none() && self.last_context_window.is_some() {
                 usage.context_window = self.last_context_window;
@@ -344,16 +345,30 @@ impl PumpState {
             if !is_context && self.saw_context_usage {
                 // Keep the last context-occupancy reading on `threads.usage` (and Crew's
                 // context gauge) while recording the billable total on `runs.usage`.
+                if self.requests.replay_only() {
+                    // A gauge can arrive before we know the first request was already billed.
+                    if !was_replay
+                        && let Err(error) = runs.store.clear_run_usage_if(&scope.run_id, |stored| {
+                            crate::agents::usage::provider_usage::is_context_reading(&stored.raw)
+                        })
+                    {
+                        tracing::debug!(%error, "could not clear provisional run occupancy");
+                    }
+                    return None;
+                }
                 let run_usage = summary.as_ref().unwrap_or(&usage);
                 if let Err(error) = runs.store.record_run_usage_only(&scope.run_id, run_usage) {
                     tracing::debug!(%error, "could not keep run usage");
                 }
                 return None;
             }
-            if let Err(error) =
+            let recorded = if self.requests.replay_only() {
+                runs.store.record_thread_usage_only(&scope.run_id, &usage)
+            } else {
                 runs.store
                     .record_usage_with_summary(&scope.run_id, &usage, summary.as_ref())
-            {
+            };
+            if let Err(error) = recorded {
                 tracing::debug!(%error, "could not keep usage");
             }
             if let Some(core) = &self.crew {
