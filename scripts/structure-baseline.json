@@ -249,7 +249,7 @@
     "scripts/updater-e2e-macos.mjs": 605,
     "scripts/updater-e2e-windows.mjs": 968,
     "web/e2e/real/crew-needs-you-mac.spec.ts": 692,
-    "web/e2e/real/crew-prove-head.spec.ts": 613,
+    "web/e2e/real/crew-prove-head.spec.ts": 610,
     "web/e2e/real/issue-pages-non-github-writes.spec.ts": 625,
     "web/e2e/real/narrow-ui.spec.ts": 664,
     "web/e2e/real/pulls.spec.ts": 632,

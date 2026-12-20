@@ -358,7 +358,7 @@ test("Dismiss takes the proposal away, keeps its lessons and says so", async ({ 
   const dialog = page.getByRole("dialog", { name: "Dismiss this proposal?", exact: true });
   await expect(dialog).toBeVisible();
   await expect(
-    dialog.getByText("Nothing was added to skills-local. The lessons it was based on stay as they are.", { exact: true }),
+    dialog.getByText("No skill was added. The lessons it was based on stay as they are.", { exact: true }),
   ).toBeVisible();
   await expect(dialog.getByText(`3 lessons · This repository (${projectName})`, { exact: true })).toBeVisible();
 

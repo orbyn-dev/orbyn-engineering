@@ -460,8 +460,18 @@ test("proving checks on a pull request's new head passes in a real checkout, sto
         `This pull request has new commits since this run. The proof covers ${shortInitial}; the pull request is now at ${shortNew}. The checks below are from the earlier commit.`,
       ),
     ).toBeVisible({ timeout: PAGE_READY });
-    await expect(runSection.getByText(`Passed on ${shortInitial}`)).toBeVisible();
-    await expect(runSection.getByText("Stale", { exact: true })).toHaveCount(2);
+    const checks = runSection.locator("#rp-checks");
+    const receipt = runSection.getByRole("region", { name: "Run proof", exact: true });
+    await expect(checks.getByText(`Passed on ${shortInitial}`, { exact: true })).toBeVisible();
+    // The worker command and repository gate each carry a stale mark, separate from the receipt.
+    for (const command of ["grep -rq 'written by'", "repo_required: chk-repo-required"]) {
+      const row = checks.getByRole("listitem").filter({ hasText: command });
+      await expect(row.getByText("Stale", { exact: true })).toBeVisible();
+      await expect(row).toContainText(`commit ${shortInitial}`);
+    }
+    await expect(receipt.getByText("Stale", { exact: true })).toBeVisible();
+    await expect(receipt.getByText("Historical", { exact: true })).toBeVisible();
+    await expect(receipt.getByText(`Passed on ${shortInitial} (historical)`, { exact: true })).toBeVisible();
 
     const proveButton = runSection.getByRole("button", {
       name: "Run the checks again",
@@ -487,39 +497,26 @@ test("proving checks on a pull request's new head passes in a real checkout, sto
     expect(response.status()).toBe(200);
     expect(proveRequests).toBe(1);
 
-    await expect(
-      runSection.getByText(
-        `The checks passed on ${shortNew}, the pull request’s latest commit.`,
-      ),
-    ).toBeVisible({ timeout: PAGE_READY });
-    await expect(
-      runSection.getByText(/This pull request has new commits since this run\./),
-    ).toHaveCount(0);
-    await expect(
-      runSection.getByRole("button", { name: "Run the checks again" }),
-    ).toHaveCount(0);
-    await expect(runSection.getByText("Stale", { exact: true })).toHaveCount(0);
+    const expectCurrentProof = async () => {
+      const passed = `The checks passed on ${shortNew}, the pull request’s latest commit.`;
+      await expect(runSection.getByText(passed)).toBeVisible({ timeout: PAGE_READY });
+      await expect(runSection.getByText(/This pull request has new commits since this run\./)).toHaveCount(0);
+      await expect(checks.getByText(`Passed on ${shortNew}`, { exact: true })).toBeVisible();
+      await expect(checks.getByRole("listitem").filter({ hasText: `commit ${shortNew}` }).first()).toBeVisible();
+      await expect(receipt.getByText("Fresh", { exact: true })).toBeVisible();
+      await expect(receipt.getByText("Historical", { exact: true })).toHaveCount(0);
+      await expect(runSection.getByText("Stale", { exact: true })).toHaveCount(0);
+    };
+    await expectCurrentProof();
+    await expect(proveButton).toHaveCount(0);
     await expect(
       runSection.getByText(new RegExp(`^Passed on ${shortNew} · `)),
-    ).toBeVisible();
-    await expect(
-      runSection.locator(".rp-sec p", { hasText: `Passed on ${shortNew}` }),
-    ).toBeVisible();
-    await expect(
-      runSection.locator(".rp-sec li", { hasText: `commit ${shortNew}` }).first(),
     ).toBeVisible();
 
     // The proof is stored in the service and keeps the stale banner cleared across a fresh load.
     await page.reload();
     await expect(runSection).toBeVisible({ timeout: PAGE_READY });
-    await expect(
-      runSection.getByText(
-        `The checks passed on ${shortNew}, the pull request’s latest commit.`,
-      ),
-    ).toBeVisible({ timeout: PAGE_READY });
-    await expect(
-      runSection.getByText(/This pull request has new commits since this run\./),
-    ).toHaveCount(0);
+    await expectCurrentProof();
   } finally {
     await h.cleanup();
   }
