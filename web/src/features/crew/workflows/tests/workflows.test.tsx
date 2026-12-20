@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionPlan } from "../../../../generated/SessionPlan";
 import type { Thread } from "../../../../api/types";
+import { useThreadLogs } from "../../../../product/state/threadLogs";
+import { emptyLog } from "../../../../product/timeline/projection";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { ChiefPlanDock } from "../../../thread/crew/todos/ChiefPlanDock";
@@ -94,6 +96,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  useThreadLogs.setState({ logs: {} });
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   deleteStatus = 200;
@@ -322,6 +325,30 @@ describe("use workflow request", () => {
 });
 
 describe("Chief plan dock mount", () => {
+  it("names the attached plan as the workflow source while the dock shows live steps", async () => {
+    const user = userEvent.setup();
+    useWorkspace.setState({ threads: { lead: parent } });
+    useThreadLogs.setState({ logs: { lead: { ...emptyLog, items: [{
+      kind: "plan", key: "live", seq: 1, ts: parent.created_at, runId: "run-1",
+      steps: [{ text: "Review reconnect handling", status: "in_progress" }],
+    }] } } });
+    render(<ChiefPlanDock threadId="lead" />);
+    await user.click(await screen.findByRole("button", { name: /^To-dos/ }));
+    const dock = screen.getByRole("region", { name: "To-dos" });
+    expect(dock).toHaveTextContent("Review reconnect handling");
+    expect(dock).not.toHaveTextContent("Reproduce the approval timeout");
+    await user.click(await screen.findByRole("button", { name: "Save attached plan as workflow" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save attached plan as workflow" });
+    expect(dialog).toHaveTextContent("Steps from the attached plan");
+    expect(dialog).toHaveTextContent("Reproduce the approval timeout");
+    expect(dialog).not.toHaveTextContent("Review reconnect handling");
+    await user.type(within(dialog).getByLabelText("Workflow name"), "Approval triage");
+    await user.click(within(dialog).getByRole("button", { name: "Ask Chief to save" }));
+    expect(await screen.findByText(/Send it to save the attached plan/)).toBeVisible();
+    expect(useUi.getState().drafts["lead"]).toBe('Save the attached plan as a reusable workflow named "Approval triage". Include step prompts: yes.');
+    expect(nonGetCalls()).toHaveLength(0);
+  });
+
   it("shows Save as workflow and Workflows only when a current plan has steps and the thread's project is known", async () => {
     useWorkspace.setState({ threads: { lead: parent } });
     const view = render(<ChiefPlanDock threadId="lead" />);

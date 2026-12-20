@@ -200,8 +200,9 @@ export function validateWorkflowObjective(text: string): { ok: true; objective: 
   return { ok: true, objective: trimmed };
 }
 
-export function saveWorkflowInstruction(name: string, includePrompts: boolean): string {
-  return "Save this plan as a reusable workflow named " + JSON.stringify(name.trim()) + ". Include step prompts: " + (includePrompts ? "yes" : "no") + ".";
+export function saveWorkflowInstruction(name: string, includePrompts: boolean, showingLiveSteps = false): string {
+  const source = showingLiveSteps ? "the attached plan" : "this plan";
+  return "Save " + source + " as a reusable workflow named " + JSON.stringify(name.trim()) + ". Include step prompts: " + (includePrompts ? "yes" : "no") + ".";
 }
 
 export function workflowUseInstruction(workflow: Pick<WorkflowView, "name" | "id">, objective: string): string {
