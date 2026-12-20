@@ -138,7 +138,8 @@ export function CrewTaskDetailDrawer({
 }: CrewTaskDetailDrawerProps): JSX.Element | null {
   const enabled = Boolean(taskId);
   const read = useFlowTask(taskId ?? "", enabled);
-  const detail = read.data;
+  // A failed refresh retains the previous payload in useAsync. Never offer actions on that snapshot.
+  const detail = read.status === "ready" && read.data.row.id === taskId ? read.data : null;
   const botAnimations = useCrewProfiles((state) => state.global.botAnimations);
   const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
   const globalRoles = useCrewProfiles((state) => state.global.roles);
@@ -147,7 +148,13 @@ export function CrewTaskDetailDrawer({
   const animated = uiAnimations && botAnimations !== "off";
   const remote = useConnection((state) => state.remote);
   const ops = useWrites((state) => state.ops);
-  const [confirmRetry, setConfirmRetry] = useState(false);
+  const op = taskId ? ops[taskId] : undefined;
+  const busy = read.refreshing || op?.phase === "busy";
+  const [retryTarget, setRetryTarget] = useState<string | null>(null);
+  const confirmRetry = Boolean(retryTarget && retryTarget === taskId && !busy && !remote && detail?.row.could_not_start);
+  useEffect(() => {
+    if (retryTarget && !confirmRetry) setRetryTarget(null);
+  }, [retryTarget, confirmRetry]);
 
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -165,7 +172,7 @@ export function CrewTaskDetailDrawer({
   }, []);
 
   const handleClose = useCallback(() => {
-    setConfirmRetry(false);
+    setRetryTarget(null);
     consentReloadRef.current = false;
     restoreFocus();
     onClose();
@@ -183,7 +190,7 @@ export function CrewTaskDetailDrawer({
       }
       return;
     }
-    setConfirmRetry(false);
+    setRetryTarget(null);
     consentReloadRef.current = false;
     if (wasOpenRef.current) {
       restoreFocus();
@@ -220,18 +227,8 @@ export function CrewTaskDetailDrawer({
 
   if (!taskId) return null;
 
-  const missing =
-    read.status === "error" &&
-    read.error instanceof ApiFailure &&
-    read.error.status === 404;
-  const plainStatus: PlainStatusKey =
-    read.status === "error" && missing
-      ? "failed"
-      : detail
-        ? plainStatusForDetail(detail)
-        : read.status === "error"
-          ? "failed"
-          : "working";
+  const missing = read.status === "error" && read.error instanceof ApiFailure && [401, 403, 404].includes(read.error.status);
+  const plainStatus: PlainStatusKey = detail ? plainStatusForDetail(detail) : read.status === "error" ? "failed" : "working";
   const statusInfo = PLAIN_STATUS[plainStatus];
   const resolvedRole: CanonicalBotRole =
     botRole ??
@@ -248,10 +245,7 @@ export function CrewTaskDetailDrawer({
       ? match.faceStyle
       : undefined;
   })();
-  const title =
-    detail && !(read.status === "error" && missing)
-      ? friendlyTaskTitle(detail.row.name, "Team task")
-      : "Task details";
+  const title = detail ? friendlyTaskTitle(detail.row.name, "Team task") : "Task details";
 
   const setupHref = routeHref({
     name: "crew",
@@ -259,8 +253,6 @@ export function CrewTaskDetailDrawer({
     ...(projectId ? { repo: projectId } : {}),
   });
 
-  const op = ops[taskId];
-  const busy = op?.phase === "busy";
   const isActive = detail
     ? !["passed", "stopped", "cancelled"].includes(detail.row.state)
     : false;
@@ -313,16 +305,18 @@ export function CrewTaskDetailDrawer({
               role={resolvedRole}
               faceStyle={resolvedFaceStyle}
               phaseSeed={botName ?? detail?.row.owner ?? resolvedRole}
-              state={read.status === "loading" ? "idle" : botStateForPlainStatus(plainStatus)}
+              state={detail ? botStateForPlainStatus(plainStatus) : "idle"}
               size={28}
               halo
               animated={animated}
             />
             <div className="ch-drawer-titles">
               <h2 className="ch-drawer-title">{title}</h2>
-              <span className="ch-status-pill" data-tone={statusInfo.key}>
-                {!missing && detail?.row.state === "stopped" ? "Stopped" : statusInfo.label}
-              </span>
+              {detail ? (
+                <span className="ch-status-pill" data-tone={statusInfo.key}>
+                  {detail.row.state === "stopped" ? "Stopped" : statusInfo.label}
+                </span>
+              ) : null}
             </div>
           </div>
           <IconButton
@@ -337,9 +331,9 @@ export function CrewTaskDetailDrawer({
         <div className="ch-drawer-body">
           {read.status === "loading" ? (
             <Loading label="Reading task details" rows={3} />
-          ) : read.status === "error" && (!detail || missing) ? (
+          ) : !detail ? (
             <div className="ch-drawer-missing">
-              {missing ? (
+              {read.status !== "error" || missing ? (
                 <p className="ch-drawer-empty-copy">
                   This task is no longer available
                 </p>
@@ -354,7 +348,7 @@ export function CrewTaskDetailDrawer({
                 Back to Activity
               </Button>
             </div>
-          ) : detail ? (
+          ) : (
             <>
               <p className="ch-drawer-summary">{summaryLine}</p>
 
@@ -441,7 +435,7 @@ export function CrewTaskDetailDrawer({
                     disabled={busy || remote}
                     title={remoteWhy}
                     aria-description={remoteWhy}
-                    onClick={() => setConfirmRetry(true)}
+                    onClick={() => setRetryTarget(taskId)}
                   >
                     Retry
                   </Button>
@@ -458,16 +452,16 @@ export function CrewTaskDetailDrawer({
                 </p>
               </details>
             </>
-          ) : null}
+          )}
         </div>
 
         {confirmRetry && detail ? (
           <ConfirmWrite
             kind="retry"
             name={title}
-            onClose={() => setConfirmRetry(false)}
+            onClose={() => setRetryTarget(null)}
             onConfirm={(reason) => {
-              setConfirmRetry(false);
+              setRetryTarget(null);
               void runWrite("retry", detail.row.id, reason, triggerReload);
             }}
           />
