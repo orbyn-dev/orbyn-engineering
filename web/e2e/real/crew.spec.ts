@@ -95,8 +95,12 @@ test("Activity renders the real, empty crew list and Reviewer ledger", async ({ 
   expect(body.next_offset ?? null).toBeNull();
   await expect(page.getByRole("heading", { name: "Project activity", level: 1 })).toBeVisible({ timeout: PAGE_READY });
   await expect(workspace(page).getByRole("link", { name: "Activity", exact: true })).toHaveAttribute("aria-current", "page");
-  await expect(page.locator('section[aria-label="Reviewer ledger"]')).toBeVisible();
+  const ledger = page.getByRole("region", { name: "Reviewer ledger" });
   await expect(page.getByText("No delegated runs yet", { exact: true })).toBeVisible();
+  await expect(ledger).toHaveCount(0);
+  await page.getByRole("group", { name: "Filter activity" }).getByRole("button", { name: "Reviewer" }).click();
+  await expect(ledger).toBeVisible();
+  await expect(page.getByText("No Reviewer runs yet", { exact: true })).toBeVisible();
 });
 
 test("legacy Crew hashes redirect to the current workspace destinations", async ({ page }) => {
