@@ -99,8 +99,9 @@ test("one live queue dispatch pairs a glance and perk-up without changing the re
   const card = await openDelegation(page);
   await emit(page, "snapshot", 1, "historical");
   expect(await reactions(page)).toEqual([]);
-  const builder = card.getByRole("button", { name: /^Open Ada session/ }).locator(".bf-eyes");
-  await expect(builder).toHaveCSS("animation-name", "bf-type");
+  const builder = card.getByRole("button", { name: /^Open Ada session/ }).locator(".bb-head");
+  await expect(builder).toHaveCSS("animation-name", "bb-hop");
+  await expect(builder).not.toHaveCSS("animation-duration", "0s");
   await expect(builder).toHaveCSS("animation-delay", "0.4s");
   await expect(card.locator("[data-bot-strip-id] .bf-root")).toHaveCount(2);
   const layout = () => card.evaluate((node) => ({

@@ -280,7 +280,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bf-root :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades) {
+  /* The global reduced-motion fade would otherwise transition SVG strokes when glints become checks. */
+  .bf-root .bf-svg * {
     animation: none !important;
     transition: none !important;
   }
