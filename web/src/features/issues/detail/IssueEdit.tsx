@@ -71,11 +71,16 @@ function useTextDraft({ issue, writeKey: key, writing, write, offered, refreshin
   };
   const save = async () => {
     if (writing || blocked || !entry) return;
+    const pending = entry.error ? { ...entry, error: null } : entry;
     try {
-      const done = await write(() => issuesApi().update(issue, field === "title" ? { title: draft } : { body: draft }));
-      if (done && drafts.getState()[key] === entry) cancel();
+      const done = await write(() => {
+        // Clear the previous failure only when the page accepts this retry.
+        if (pending !== entry) drafts.setState({ [key]: pending });
+        return issuesApi().update(issue, field === "title" ? { title: draft } : { body: draft });
+      });
+      if (done && drafts.getState()[key] === pending) cancel();
     } catch (failure) {
-      if (drafts.getState()[key] === entry) drafts.setState({ [key]: { ...entry, error: failureWords(failure) } });
+      if (drafts.getState()[key] === pending) drafts.setState({ [key]: { ...pending, error: failureWords(failure) } });
     }
   };
   return { editing: !!entry, draft, error, problem, blocked, start, setDraft, cancel, save };

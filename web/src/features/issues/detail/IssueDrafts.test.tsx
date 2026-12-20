@@ -96,9 +96,20 @@ it.each([false, true])("settles a pending title write once after remount (failur
     expect(await screen.findByRole("alert")).toHaveTextContent("Nothing changed.");
     expect(await screen.findByLabelText("Title")).toHaveValue("New title");
     await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
-  } else {
-    await waitFor(() => expect(screen.getByRole("heading", { name: "New title" })).toBeVisible());
-    expect(screen.queryByLabelText("Title")).toBeNull();
+    let finish!: () => void;
+    const retry = new Promise<void>((resolve) => { finish = resolve; });
+    save.mockImplementationOnce(async (...args) => {
+      await retry;
+      return update(...args);
+    });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByLabelText("Title")).toBeDisabled();
+    fireEvent.submit(screen.getByLabelText("Title").closest("form")!);
+    expect(save).toHaveBeenCalledTimes(2);
+    await act(async () => { finish(); });
   }
-  expect(save).toHaveBeenCalledOnce();
+  await waitFor(() => expect(screen.getByRole("heading", { name: "New title" })).toBeVisible());
+  expect(screen.queryByLabelText("Title")).toBeNull();
+  expect(save).toHaveBeenCalledTimes(fail ? 2 : 1);
 });
