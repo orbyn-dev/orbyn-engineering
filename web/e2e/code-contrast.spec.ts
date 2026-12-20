@@ -64,7 +64,7 @@ function paint(layers: string[]): Rgba {
 for (const [name, prefs] of THEMES) {
   test(`${name}: a highlighted comment clears ${MIN}:1 on its composited code card`, async ({ page }) => {
     await page.addInitScript((stored) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify(stored)), prefs);
-    await page.goto("/#/threads/t-done");
+    await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
 
     // The mock's rust sample opens with a comment, so this is a real token span the highlighter painted.
     const comment = page.locator(".code-card code span[style]").filter({ hasText: "// Replay first" }).first();
