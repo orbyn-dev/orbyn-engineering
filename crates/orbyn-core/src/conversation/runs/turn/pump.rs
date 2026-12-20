@@ -80,8 +80,7 @@ impl RunManager {
             last_step: LastStepTracker::default(),
             native_reads: NativeReads::new(native_skill_route),
             is_compact,
-            usage_sequence: 0,
-            last_usage_fingerprint: None,
+            requests: Default::default(),
             saw_context_usage: false,
             recovery: Default::default(),
             recovery_generation: crate::agents::context_recovery::current_generation(

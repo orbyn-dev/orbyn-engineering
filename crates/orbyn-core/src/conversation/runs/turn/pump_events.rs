@@ -1,3 +1,5 @@
+mod requests;
+
 use std::pin::Pin;
 
 use orbyn_contracts::ThreadUsage;
@@ -7,9 +9,6 @@ use super::helpers::{compaction_failure_message, is_post_compaction_context_snap
 use super::stall::stall_failure_message;
 use super::trackers::{HumanWaitTracker, InFlightTools, LastStepTracker, NativeReads};
 use crate::agents::context_recovery::{self, CompactionRoute, RecoveryCode, RecoveryTracker};
-use crate::agents::usage::is_history_engine;
-use crate::agents::usage::provider_usage::{Provider, parse_usage};
-use crate::agents::usage::requests::{RequestIdentity, ledger_request_from_parsed};
 
 pub(super) fn route_for_thread(runs: &RunManager, thread: &Thread) -> CompactionRoute {
     match runs.engines.driver(&thread.engine) {
@@ -79,8 +78,7 @@ pub(super) struct PumpState {
     pub(super) last_step: LastStepTracker,
     pub(super) native_reads: NativeReads,
     pub(super) is_compact: bool,
-    pub(super) usage_sequence: u32,
-    pub(super) last_usage_fingerprint: Option<String>,
+    pub(super) requests: requests::RequestUsage,
     pub(super) saw_context_usage: bool,
     pub(super) recovery: RecoveryTracker,
     /// Generation captured for the observed compaction episode: run start, first session, or
@@ -296,7 +294,9 @@ impl PumpState {
             )
         } else if self.is_compact && self.compacted && !is_post_compaction_context_snapshot(&usage)
         {
-            self.record_request_usage(runs, thread, scope, &usage, "compaction");
+            let _ = self
+                .requests
+                .record(runs, thread, scope, &usage, "compaction");
             if let Err(error) = runs.store.record_run_usage_only(&scope.run_id, &usage) {
                 tracing::debug!(%error, "could not keep run usage");
             }
@@ -337,19 +337,23 @@ impl PumpState {
             if is_context {
                 self.saw_context_usage = true;
             }
-            self.record_request_usage(runs, thread, scope, &usage, activity);
+            let summary = self.requests.record(runs, thread, scope, &usage, activity);
             if usage.context_window.is_none() && self.last_context_window.is_some() {
                 usage.context_window = self.last_context_window;
             }
             if !is_context && self.saw_context_usage {
                 // Keep the last context-occupancy reading on `threads.usage` (and Crew's
                 // context gauge) while recording the billable total on `runs.usage`.
-                if let Err(error) = runs.store.record_run_usage_only(&scope.run_id, &usage) {
+                let run_usage = summary.as_ref().unwrap_or(&usage);
+                if let Err(error) = runs.store.record_run_usage_only(&scope.run_id, run_usage) {
                     tracing::debug!(%error, "could not keep run usage");
                 }
                 return None;
             }
-            if let Err(error) = runs.store.record_usage(&scope.run_id, &usage) {
+            if let Err(error) =
+                runs.store
+                    .record_usage_with_summary(&scope.run_id, &usage, summary.as_ref())
+            {
                 tracing::debug!(%error, "could not keep usage");
             }
             if let Some(core) = &self.crew {
@@ -363,96 +367,6 @@ impl PumpState {
                 }],
             )
         }
-    }
-
-    /// Records the provider's own usage for this call in the request-level ledger, so a live
-    /// run has the same identity, canonical counters, dedupe and cost evidence as imported rows.
-    /// Context-occupancy readings and compaction snapshots never add billable evidence; a repeat
-    /// of the same terminal reading inside one run is skipped.
-    fn record_request_usage(
-        &mut self,
-        runs: &RunManager,
-        thread: &Thread,
-        scope: &RunScope,
-        usage: &ThreadUsage,
-        activity: &str,
-    ) {
-        if usage.raw.get("runSummaryOnly").and_then(Value::as_bool) == Some(true) {
-            return;
-        }
-        let provider = Provider::from_harness(&scope.family);
-        let Some(parsed) = parse_usage(provider, &usage.raw) else {
-            return;
-        };
-        if parsed.operation != "billable" {
-            return;
-        }
-        let request_id = raw_request_id(&usage.raw);
-        let fingerprint = match &request_id {
-            Some(id) => format!("id:{id}"),
-            None => format!("{}:{:?}", parsed.semantics, parsed.tokens),
-        };
-        if self.last_usage_fingerprint.as_deref() == Some(fingerprint.as_str()) {
-            return;
-        }
-        let sequence = self.usage_sequence;
-        let context = runs
-            .store
-            .run_usage_context(&scope.run_id)
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        let session = runs.store.run_usage_session(&scope.run_id).ok().flatten();
-        let bot = runs
-            .store
-            .crew_task_for_worker(&thread.id)
-            .ok()
-            .flatten()
-            .map(|(_, run)| run.member);
-        let overlap = if is_history_engine(&scope.family) && scope.engine == scope.family {
-            Some("included_in_history".to_owned())
-        } else {
-            None
-        };
-        let evidence = if parsed.semantics == "cumulative" {
-            "stream_final"
-        } else {
-            "provider_response"
-        };
-        let identity = RequestIdentity {
-            request_key: None,
-            workspace: Some(scope.project_id.clone()),
-            account: scope.engine.clone(),
-            harness: scope.family.clone(),
-            backend: context.backend.clone(),
-            endpoint: context.endpoint.clone(),
-            runtime_version: context.runtime_version.clone(),
-            session,
-            run: Some(scope.run_id.clone()),
-            bot,
-            attempt: 0,
-            request_id,
-            sequence,
-            at: crate::util::now(),
-            day: String::new(),
-            evidence: evidence.to_owned(),
-            activity: activity.to_owned(),
-            model: context.model.clone(),
-            tier: None,
-            semantics: None,
-            operation: None,
-            reported_cost: None,
-            reported_currency: None,
-            parent_key: None,
-            overlap,
-        };
-        let row = ledger_request_from_parsed(&identity, provider, &parsed);
-        if let Err(error) = runs.store.record_usage_request(&row) {
-            tracing::debug!(%error, "could not record request usage");
-            return;
-        }
-        self.usage_sequence = sequence.saturating_add(1);
-        self.last_usage_fingerprint = Some(fingerprint);
     }
 
     #[allow(clippy::too_many_arguments)]
