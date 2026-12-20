@@ -118,7 +118,6 @@ export function useNeedsYou(project: string | null): NeedsState {
   const approvals = useWorkspace((state) => state.approvals);
   const [checked, setChecked] = useState<{ at: number; project: string | null }>();
   const checkedAt = checked?.project === project ? checked.at : undefined;
-  const chatItems = useMemo(() => threadDecisions(threads, approvals.data ?? []), [threads, approvals.data]);
   // Only terminal rows show how long it has been quiet; without one the poll causes no clock render.
   const clock = useNow(terminalWaits.length > 0, NEEDS_REFRESH_MS);
   const reloadNotices = notices.reload;
@@ -230,14 +229,14 @@ export function useNeedsYou(project: string | null): NeedsState {
       ...terminalAttentionItems(terminalWaits, (id) => threads[id]?.title ?? "", clock),
     ]);
     const covered = new Set(ranked.filter((item) => item.kind === "questions").map((item) => item.thread));
-    const additions = chatItems.filter((item) => item.kind !== "questions" || !covered.has(item.thread));
+    const additions = threadDecisions(threads, approvals.data ?? [], covered);
     const owner = (id: string) => threads[id]?.project_id;
     const all = projectInbox(additions.length ? rank([...ranked, ...additions]) : ranked, null, owner);
     return {
       items: project ? projectInbox(all, project, owner) : all,
       globalCount: all.filter((item) => item.kind !== "autonomy").length,
     };
-  }, [chatItems, remote, watched.data, terminalWaits, threads, clock, heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
+  }, [approvals.data, remote, watched.data, terminalWaits, threads, clock, heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
   // Keep only the dismissals whose row is still in the service's list, so the stored list cannot grow without end. The twice rows arrive
   // with the shared read: until it answers, its entries stay.
   // A could-not-start row's hide is kept in the same list, so it is pruned only once its own read has answered too.
