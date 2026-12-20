@@ -35,7 +35,7 @@ test("Update runs the owning installer, the dialog shows its lines as they print
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto(`${service().page}#/settings/providers`);
   // The shared Claude row opens engine details for both runtime paths.
-  await page.getByRole("table", { name: "Providers" }).getByRole("button", { name: "Claude", exact: true }).click();
+  await page.getByRole("table", { name: "Providers" }).getByRole("button", { name: "Open Claude Code", exact: true }).click();
   await page.getByRole("button", { name: "Update", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Update Claude Code?" });
   await expect(dialog).toBeVisible();
