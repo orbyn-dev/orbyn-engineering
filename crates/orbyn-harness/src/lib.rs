@@ -5,6 +5,7 @@ mod benchmark_eval;
 pub mod event;
 pub mod loop_runner;
 pub mod model;
+pub mod protocol;
 pub mod provider;
 pub mod receipt;
 pub mod scripted;
@@ -20,6 +21,11 @@ pub use benchmark::{
 pub use event::{HarnessError, HarnessEvent, TurnInput, TurnLimits, TurnOutcome};
 pub use loop_runner::{run_turn, run_turn_with_host};
 pub use model::{ModelChunk, ModelTransport};
+pub use protocol::openai_chat::{
+    ChatCompletionsStreamParser, ChatRequestOptions, build_chat_request,
+    build_chat_request_with_options, parse_openai_usage,
+};
+pub use protocol::{ProtocolError, SseLineDecoder, StreamUsage, ToolDefinition, UsageDelta};
 pub use provider::{
     AdmittedProviderPlan, AuthMode, CapabilitySnapshot, ProviderProfile, ProviderProtocol,
     ProviderValidationError, VerificationState, is_loopback_route, normalize_and_validate_route,

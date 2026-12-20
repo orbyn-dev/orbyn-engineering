@@ -266,6 +266,7 @@ async fn execute_step_tools(
         input.tool_results.push(ToolResult {
             call_id: proposal.call_id,
             name: proposal.name,
+            arguments: Some(proposal.arguments),
             outcome,
         });
     }

@@ -26,6 +26,8 @@ pub enum ToolOutcome {
 pub struct ToolResult {
     pub call_id: String,
     pub name: String,
+    #[serde(default)]
+    pub arguments: Option<serde_json::Value>,
     pub outcome: ToolOutcome,
 }
 
