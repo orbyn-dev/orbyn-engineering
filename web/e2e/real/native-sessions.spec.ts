@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { startProject } from "./service";
+import { startProject, type Service } from "./service";
 
 const executable = join(dirname(process.env.ORBYN_BIN ?? resolve(import.meta.dirname, "../../../target/debug/orbynd")), "orbyn-fake-engine");
 const history = (kind: string, text: string) => ({ sessionUpdate: kind, content: { type: "text", text } });
@@ -20,8 +20,10 @@ type SessionPage = { sessions: ListedSession[]; next_cursor: string | null };
 test("a local ACP agent's saved sessions are listed, imported and deleted through the service, and its row offers no session control", async ({ page }, info) => {
   test.setTimeout(120_000);
   const native = mkdtempSync(join(tmpdir(), "orbyn-native-"));
-  const { service } = await startProject({ nativeSessions: native });
+  let started: Service | undefined;
   try {
+    const { service } = await startProject({ nativeSessions: native });
+    started = service;
     const [project] = await service.api<{ id: string; path: string }[]>("GET", "/api/projects");
     writeFileSync(join(native, "sessions.json"), JSON.stringify([row("a1", project!.path, "Alpha chat"), row("b2", project!.path, "Beta chat"), row("c3", project!.path, "Gamma chat"), row("z9", "/not/this/project", "Elsewhere")]));
     await service.api("PUT", "/api/preferences", { values: { provider_instances: [{ id: "agent", driver: "_local_acp", name: "Saved agent", program: executable, args: ["acp"] }] } });
@@ -58,7 +60,10 @@ test("a local ACP agent's saved sessions are listed, imported and deleted throug
     await service.api("POST", "/api/engines/agent/native-sessions/delete", { project_id: project!.id, session_id: "b2" });
     expect(stored(native)).not.toContain("b2");
     expect(stored(native)).toContain("a1");
-  } finally { await service.stop(); }
+  } finally {
+    try { await started?.stop(); }
+    finally { rmSync(native, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  }
 });
 
 /**
