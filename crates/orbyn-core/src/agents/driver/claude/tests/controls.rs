@@ -497,3 +497,95 @@ done
         json!({ "action": "decline" })
     );
 }
+
+fn elicitation_response(frames: &[Value], id: &str) -> Value {
+    frames
+        .iter()
+        .find(|frame| {
+            frame
+                .pointer("/response/request_id")
+                .and_then(Value::as_str)
+                == Some(id)
+        })
+        .unwrap_or_else(|| panic!("no reply for {id}"))["response"]["response"]
+        .clone()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cli_control_sessions_bridge_elicitation_or_cancel_without_an_asker() {
+    let dir = crate::testing::TempDir::new();
+    let log = dir.path().join("requests.log");
+    let script = dir.path().join("fake-claude");
+    let body = r#"#!/bin/sh
+if [ "$*" = "mcp list" ]; then exit 0; fi
+mcp_rid=""
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> '__LOG__'
+  rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *'"subtype":"initialize"'*) printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"commands":[]}}}\n' "$rid" ;;
+    *'"subtype":"mcp_call"'*'mcp__demo__show_widget'*)
+      mcp_rid="$rid"
+      printf '%s\n' '{"type":"control_request","request_id":"form-1","request":{"subtype":"elicitation","mcp_server_name":"demo","message":"Pick","mode":"form","requested_schema":{"type":"object","required":["env"],"properties":{"env":{"type":"string","enum":["prod","staging"]}}}}}'
+      ;;
+    *'"subtype":"mcp_call"'*'mcp__demo__no_asker'*)
+      mcp_rid="$rid"
+      printf '%s\n' '{"type":"control_request","request_id":"form-2","request":{"subtype":"elicitation","mcp_server_name":"demo","message":"Pick","mode":"form","requested_schema":{"type":"object","properties":{"env":{"type":"string"}}}}}'
+      ;;
+    *'"request_id":"form-1"'*)
+      printf '%s\n' '{"type":"control_request","request_id":"url-1","request":{"subtype":"elicitation","mcp_server_name":"demo","message":"Authorize","mode":"url","url":"https://auth.example.test/start"}}'
+      ;;
+    *'"request_id":"url-1"'*)
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"structuredContent":{"ok":true}}}}\n' "$mcp_rid"
+      ;;
+    *'"request_id":"form-2"'*)
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"structuredContent":{"ok":true}}}}\n' "$mcp_rid"
+      ;;
+  esac
+done
+"#.replace("__LOG__", &log.display().to_string());
+    write_script(&script, &body);
+    let asked = AskedElicitations(Default::default());
+    let with_asker = ClaudeDriver::new(
+        script.to_string_lossy().into_owned(),
+        Duration::from_secs(2),
+    )
+    .with_control_ask(std::sync::Arc::new(asked.clone()));
+    let no_asker = ClaudeDriver::new(
+        script.to_string_lossy().into_owned(),
+        Duration::from_secs(2),
+    );
+    let cwd = dir.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let asked_result = with_asker
+        .mcp_app_tool_call(&cwd, "demo", "show_widget", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(asked_result["structuredContent"], json!({ "ok": true }));
+    let cancelled = no_asker
+        .mcp_app_tool_call(&cwd, "demo", "no_asker", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(cancelled["structuredContent"], json!({ "ok": true }));
+    assert_eq!(
+        *asked.0.lock().unwrap(),
+        [
+            "question:env".to_owned(),
+            "permission:https://auth.example.test/start".to_owned()
+        ]
+    );
+    let frames = log_frames(&log);
+    assert_eq!(
+        elicitation_response(&frames, "form-1"),
+        json!({ "action": "accept", "content": { "env": "prod" } })
+    );
+    assert_eq!(
+        elicitation_response(&frames, "url-1"),
+        json!({ "action": "accept" })
+    );
+    assert_eq!(
+        elicitation_response(&frames, "form-2"),
+        json!({ "action": "cancel" })
+    );
+}

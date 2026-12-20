@@ -323,12 +323,22 @@ impl RunManager {
                                 let run_id = scope.run_id.clone();
                                 let tracker = state.wait_tracker.clone();
                                 tokio::spawn(async move {
+                                    let crate::agents::driver::QuestionAsk {
+                                        questions,
+                                        reply,
+                                        cancel,
+                                    } = ask;
                                     let answers = desk
-                                        .ask_with_wait(&run_id, ask.questions, |waiting| {
-                                            tracker.observe(waiting);
-                                        })
+                                        .ask_with_wait(
+                                            &run_id,
+                                            questions,
+                                            cancel.as_ref(),
+                                            |waiting| {
+                                                tracker.observe(waiting);
+                                            },
+                                        )
                                         .await;
-                                    let _ = ask.reply.send(answers);
+                                    let _ = reply.send(answers);
                                 });
                             }
                             EngineEvent::Permission(request) => {
@@ -407,6 +417,7 @@ impl RunManager {
                 detail,
                 paths,
                 reply,
+                cancel,
             } = request;
             let ask = ActionAsk {
                 kind,
@@ -416,7 +427,7 @@ impl RunManager {
                 paths,
             };
             let verdict = gate
-                .request_with_wait(&scope, ask, |waiting| {
+                .request_with_wait(&scope, ask, cancel.as_ref(), |waiting| {
                     tracker.observe(waiting);
                 })
                 .await;

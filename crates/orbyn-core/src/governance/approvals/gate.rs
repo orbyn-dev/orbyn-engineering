@@ -6,6 +6,7 @@ use std::time::Duration;
 use orbyn_contracts::{ActionKind, ApprovalState, PolicyEffect};
 use serde_json::json;
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::error::Result;
@@ -44,7 +45,7 @@ impl ApprovalGate {
     /// precedes the effect. The future can be dropped safely: an abandoned
     /// approval expires rather than staying pending.
     pub async fn request(&self, scope: &RunScope, ask: ActionAsk) -> Verdict {
-        self.request_with_wait(scope, ask, |_| {}).await
+        self.request_with_wait(scope, ask, None, |_| {}).await
     }
 
     /// Like [`request`](Self::request), invoking `on_wait(true)` only when a durable
@@ -55,6 +56,7 @@ impl ApprovalGate {
         &self,
         scope: &RunScope,
         ask: ActionAsk,
+        cancel: Option<&CancellationToken>,
         on_wait: F,
     ) -> Verdict
     where
@@ -65,7 +67,7 @@ impl ApprovalGate {
             (ActionKind::FileChange, true) => vec![ask.target.clone()],
             _ => Vec::new(),
         };
-        match self.request_inner(scope, ask, &on_wait).await {
+        match self.request_inner(scope, ask, cancel, &on_wait).await {
             Ok(verdict) => {
                 // The last moment before the write, so the old bytes are still there.
                 if verdict.is_allowed() {
@@ -165,6 +167,7 @@ impl ApprovalGate {
         &self,
         scope: &RunScope,
         mut ask: ActionAsk,
+        cancel: Option<&CancellationToken>,
         on_wait: &F,
     ) -> Result<Verdict>
     where
@@ -303,16 +306,29 @@ impl ApprovalGate {
         })?;
         on_wait(true);
         let _wait_notify = WaitNotifyGuard { on_wait };
-        let outcome = tokio::time::timeout(self.timeout, receiver).await;
+        let outcome = match cancel {
+            Some(cancel) => tokio::select! {
+                biased;
+                result = tokio::time::timeout(self.timeout, receiver) => Some(result),
+                () = cancel.cancelled() => None,
+            },
+            None => Some(tokio::time::timeout(self.timeout, receiver).await),
+        };
         pending.settled = true;
         drop(_wait_notify);
         let state = match outcome {
-            Ok(Ok(state)) => state,
+            Some(Ok(Ok(state))) => state,
             // Timeout, or a waiter dropped by shutdown: the store decides what stands.
-            _ => {
+            Some(_) => {
                 self.lock().remove(&id);
                 self.take_persistence(&id);
                 self.store.expire_approval(&id, "system:timeout")?.state
+            }
+            // The engine withdrew its request: no person's decision is owed.
+            None => {
+                self.lock().remove(&id);
+                self.take_persistence(&id);
+                self.store.expire_approval(&id, "system:engine")?.state
             }
         };
         let verdict = match state {

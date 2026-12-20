@@ -46,6 +46,7 @@ impl ClaudeDriver {
             approval_timeout: self.approval_timeout,
             launch_env: keep_plain(env.plain),
             launch_secrets: keep_plain(env.secrets),
+            control_ask: self.control_ask.clone(),
         }
     }
 

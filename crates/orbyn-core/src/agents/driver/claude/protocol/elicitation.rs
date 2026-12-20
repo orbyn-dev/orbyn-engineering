@@ -5,7 +5,9 @@ use orbyn_contracts::{ActionKind, Question, QuestionOption};
 use serde_json::{Map, Value, json};
 use tokio::io::AsyncWrite;
 use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
 
+use super::super::ElicitationAsk;
 use super::frames::write_frame;
 use crate::agents::driver::{EngineEvent, PermissionRequest, QuestionAsk};
 use crate::conversation::questions::Answers;
@@ -15,7 +17,8 @@ const SERVER: &str = "mcp_elicitation";
 
 type Choices = Vec<(String, String, String)>;
 
-pub(super) type Replies = FuturesUnordered<BoxFuture<'static, (String, Value)>>;
+/// A request id and its response; `None` means the engine withdrew it and no answer is sent.
+pub(super) type Replies = FuturesUnordered<BoxFuture<'static, (String, Option<Value>)>>;
 
 pub(super) fn request_id(frame: &Value) -> Option<&str> {
     (frame.pointer("/request/subtype").and_then(Value::as_str) == Some("elicitation"))
@@ -23,9 +26,11 @@ pub(super) fn request_id(frame: &Value) -> Option<&str> {
         .flatten()
 }
 
-pub(super) fn cancel_request(frame: &Value, pending: &mut HashSet<String>) {
-    if let Some(id) = frame.get("request_id").and_then(Value::as_str) {
-        pending.remove(id);
+pub(super) fn cancel_request(frame: &Value, pending: &mut HashMap<String, CancellationToken>) {
+    if let Some(id) = frame.get("request_id").and_then(Value::as_str)
+        && let Some(cancel) = pending.remove(id)
+    {
+        cancel.cancel();
     }
 }
 
@@ -33,35 +38,48 @@ pub(super) async fn open(
     request: &Value,
     id: &str,
     tx: &mpsc::Sender<EngineEvent>,
-    pending: &mut HashSet<String>,
+    pending: &mut HashMap<String, CancellationToken>,
     replies: &mut Replies,
 ) -> bool {
     let id = id.to_owned();
+    let cancel = CancellationToken::new();
     match parse(request) {
         Ok(form) => {
             let (reply, rx) = oneshot::channel();
             let questions = form.questions.clone();
-            let event = EngineEvent::Question(QuestionAsk { questions, reply });
+            let event = EngineEvent::Question(QuestionAsk {
+                questions,
+                reply,
+                cancel: Some(cancel.clone()),
+            });
             if tx.send(event).await.is_err() {
                 return false;
             }
-            pending.insert(id.clone());
+            pending.insert(id.clone(), cancel.clone());
             replies.push(Box::pin(async move {
-                (id, form.respond(rx.await.ok().flatten()))
+                let answers = tokio::select! {
+                    biased;
+                    answers = rx => answers.ok().flatten(),
+                    () = cancel.cancelled() => return (id, None),
+                };
+                (id, Some(form.respond(answers)))
             }));
         }
         Err(detail) => {
             let (reply, rx) = oneshot::channel();
-            let event = EngineEvent::Permission(permission(detail, reply));
+            let event = EngineEvent::Permission(permission(detail, reply, cancel.clone()));
             if tx.send(event).await.is_err() {
                 return false;
             }
-            pending.insert(id.clone());
+            pending.insert(id.clone(), cancel.clone());
             replies.push(Box::pin(async move {
-                let verdict = rx
-                    .await
-                    .unwrap_or_else(|_| Verdict::Deny("The run has ended.".into()));
-                (id, verdict_response(&verdict))
+                let verdict = tokio::select! {
+                    biased;
+                    verdict = rx => verdict
+                        .unwrap_or_else(|_| Verdict::Deny("The run has ended.".into())),
+                    () = cancel.cancelled() => return (id, None),
+                };
+                (id, Some(verdict_response(&verdict)))
             }));
         }
     }
@@ -426,7 +444,11 @@ fn titled_options(value: &Value) -> Option<Choices> {
         .collect()
 }
 
-pub(super) fn permission(detail: Value, reply: oneshot::Sender<Verdict>) -> PermissionRequest {
+pub(super) fn permission(
+    detail: Value,
+    reply: oneshot::Sender<Verdict>,
+    cancel: CancellationToken,
+) -> PermissionRequest {
     PermissionRequest {
         kind: ActionKind::Tool,
         target: SERVER.into(),
@@ -434,6 +456,7 @@ pub(super) fn permission(detail: Value, reply: oneshot::Sender<Verdict>) -> Perm
         detail,
         paths: Vec::new(),
         reply,
+        cancel: Some(cancel),
     }
 }
 
@@ -448,11 +471,29 @@ pub(super) fn response(request_id: &str, response: &Value) -> String {
     json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request_id, "response": response } }).to_string()
 }
 
-pub(super) async fn settle<W: AsyncWrite + Unpin>(pending: &mut HashSet<String>, stdin: &mut W) {
-    let mut ids: Vec<String> = pending.drain().collect();
-    ids.sort();
+pub(crate) async fn answer_elicitation(request: &Value, ask: &dyn ElicitationAsk) -> Value {
+    match parse(request) {
+        Ok(form) => {
+            let questions = form.questions.clone();
+            form.respond(ask.question(questions).await)
+        }
+        Err(detail) => verdict_response(&ask.permission(detail).await),
+    }
+}
+
+pub(crate) fn elicitation_reply(request_id: &str, reply: &Value) -> String {
+    response(request_id, reply)
+}
+
+pub(super) async fn settle<W: AsyncWrite + Unpin>(
+    pending: &mut HashMap<String, CancellationToken>,
+    stdin: &mut W,
+) {
+    let mut entries: Vec<(String, CancellationToken)> = pending.drain().collect();
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
     let cancelled = json!({ "action": "cancel" });
-    for id in ids {
+    for (id, cancel) in entries {
+        cancel.cancel();
         let frame = response(&id, &cancelled);
         let _ = write_frame(stdin, &frame, "settle an MCP elicitation").await;
     }

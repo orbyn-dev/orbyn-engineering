@@ -271,6 +271,7 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
                         secret: false,
                     }],
                     reply: reply_tx,
+                    cancel: None,
                 }))
                 .await;
             let answers = reply_rx.await.unwrap();

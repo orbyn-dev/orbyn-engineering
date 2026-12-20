@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -17,7 +17,8 @@ use tokio::process::ChildStdin;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::codec::{FramedRead, LinesCodec};
 
-use super::ClaudeDriver;
+use super::protocol::elicitation::{answer_elicitation, elicitation_reply};
+use super::{ClaudeDriver, ElicitationAsk};
 use crate::agents::driver::ProbeDir;
 use crate::agents::driver::pipes::{EngineProcess, StderrTail, resolve_engine, spawn_engine_with};
 use crate::error::{CoreError, Result};
@@ -35,6 +36,7 @@ struct CliControl {
     stderr: StderrTail,
     stream: FramedRead<tokio::process::ChildStdout, LinesCodec>,
     next_id: u64,
+    ask: Option<Arc<dyn ElicitationAsk>>,
     _dir: ProbeDir,
 }
 
@@ -87,6 +89,7 @@ impl CliControl {
                 LinesCodec::new_with_max_length(MAX_CONTROL_LINE_BYTES),
             ),
             next_id: 1,
+            ask: driver.control_ask.clone(),
             _dir: dir,
         };
         client
@@ -104,12 +107,11 @@ impl CliControl {
             "request": request,
         })
         .to_string();
+        let ask = self.ask.clone();
         let stdin = &mut self.stdin;
         let stream = &mut self.stream;
         let work = async move {
-            stdin.write_all(frame.as_bytes()).await?;
-            stdin.write_all(b"\n").await?;
-            stdin.flush().await?;
+            write_control_line(stdin, &frame).await?;
             loop {
                 let Some(line) = stream.next().await else {
                     return Err(CoreError::EngineUnavailable(
@@ -127,23 +129,21 @@ impl CliControl {
                 match frame.get("type").and_then(Value::as_str) {
                     Some("control_request") => {
                         if frame.pointer("/request/subtype").and_then(Value::as_str)
-                            == Some("elicitation")
-                            && let Some(request_id) =
-                                frame.get("request_id").and_then(Value::as_str)
+                            != Some("elicitation")
                         {
-                            let reply = json!({
-                                "type": "control_response",
-                                "response": {
-                                    "subtype": "success",
-                                    "request_id": request_id,
-                                    "response": { "action": "decline" },
-                                },
-                            })
-                            .to_string();
-                            stdin.write_all(reply.as_bytes()).await?;
-                            stdin.write_all(b"\n").await?;
-                            stdin.flush().await?;
+                            continue;
                         }
+                        let Some(request_id) = frame.get("request_id").and_then(Value::as_str)
+                        else {
+                            continue;
+                        };
+                        let request = frame.get("request").cloned().unwrap_or(Value::Null);
+                        let response = match &ask {
+                            Some(ask) => answer_elicitation(&request, ask.as_ref()).await,
+                            None => json!({ "action": "cancel" }),
+                        };
+                        let reply = elicitation_reply(request_id, &response);
+                        write_control_line(stdin, &reply).await?;
                     }
                     Some("control_response") => {
                         let Some(reply) = frame.get("response") else {
@@ -184,6 +184,12 @@ impl CliControl {
             let _ = self.stderr.drained().await;
         }
     }
+}
+
+async fn write_control_line(stdin: &mut ChildStdin, frame: &str) -> tokio::io::Result<()> {
+    stdin.write_all(frame.as_bytes()).await?;
+    stdin.write_all(b"\n").await?;
+    stdin.flush().await
 }
 
 fn refused(error: &str) -> CoreError {

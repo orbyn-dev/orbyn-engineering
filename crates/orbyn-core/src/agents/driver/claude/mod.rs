@@ -35,6 +35,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use orbyn_contracts::{EngineCapabilities, EngineTier, ProviderInstance, SkillDelivery};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -102,6 +103,21 @@ pub struct ClaudeDriver {
     launch_env: Vec<(String, String)>,
     /// The named connection's bound keychain secrets; withheld from confined runs.
     launch_secrets: Vec<(String, String)>,
+    /// Hears elicitations from one-shot MCP control sessions when the service has a person to ask.
+    control_ask: Option<Arc<dyn ElicitationAsk>>,
+}
+
+/// Asks the person an MCP elicitation's form question or permission request. A driver with no
+/// asker answers `cancel`, so a control session never declines on the person's behalf.
+pub(crate) trait ElicitationAsk: Send + Sync {
+    fn question(
+        &self,
+        questions: Vec<orbyn_contracts::Question>,
+    ) -> BoxFuture<'static, Option<crate::conversation::questions::Answers>>;
+    fn permission(
+        &self,
+        detail: Value,
+    ) -> BoxFuture<'static, crate::governance::approvals::Verdict>;
 }
 
 impl ClaudeDriver {
@@ -116,12 +132,20 @@ impl ClaudeDriver {
             approval_timeout,
             launch_env: Vec::new(),
             launch_secrets: Vec::new(),
+            control_ask: None,
         }
     }
 
     /// Sets the person's opt-in to the modern task tools for every run.
     pub fn with_task_tools(mut self, enabled: bool) -> Self {
         self.task_tools = enabled;
+        self
+    }
+
+    /// Routes MCP elicitations from one-shot control sessions to `ask` instead of cancelling them.
+    #[cfg(test)]
+    pub(crate) fn with_control_ask(mut self, ask: Arc<dyn ElicitationAsk>) -> Self {
+        self.control_ask = Some(ask);
         self
     }
 }

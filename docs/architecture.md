@@ -1189,10 +1189,13 @@ id, Claude's `AskUserQuestion` takes one string per question, and an ACP agent a
 no questions, only permissions answered with an option. So the typed answer reaches
 the engine and the files stay in the record.
 Claude's CLI control channel maps MCP elicitations as the engine host did: schema forms to typed
-questions (raw enum and titled oneOf values with duplicate labels disambiguated, multi-choice
-arrays with item choices and item bounds, secret fields, and folded `__other` companions;
-dismissed or invalid declined), URL or unsupported forms to permissions (accept or decline), and
-pending ones to `cancel`; Claude's tools and `AskUserQuestion` stay on the MCP gate.
+questions (raw enum values with colliding labels quoted apart, string `oneOf` choices by their
+titles, multi-choice arrays with item choices and item bounds, secret fields, and folded
+`__other` companions; dismissed or invalid declined), URL or unsupported forms to permissions
+(accept or decline), and pending ones to `cancel`; a `control_cancel_request` dismisses or expires
+the open question or approval. One-shot MCP App/OAuth control sessions use the same mapping when
+an asker is attached and answer `cancel` otherwise; questions and approvals stay run-scoped.
+Claude's tools and `AskUserQuestion` stay on the MCP gate.
 
 Question Markdown uses a question-only remote-image link policy: a remote media
 URL becomes an ordinary link without mounting an image or video. General message

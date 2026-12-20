@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use tokio_util::codec::LinesCodecError;
 use tokio_util::sync::CancellationToken;
 
-mod elicitation;
+pub(super) mod elicitation;
 mod frames;
 mod steer;
 
@@ -221,7 +221,8 @@ where
     let mut interrupt_due = None;
     let mut hold = Held::default();
     let mut background = SteerBackground::default();
-    let mut pending: HashSet<String> = HashSet::new();
+    let mut pending: std::collections::HashMap<String, CancellationToken> =
+        std::collections::HashMap::new();
     let mut replies = elicitation::Replies::new();
     let end = 'frames: loop {
         let (limit_due, idle_due) = hold.due();
@@ -237,7 +238,9 @@ where
             }
             () = sleep_until(interrupt_due), if interrupt_due.is_some() => break 'frames End::Cancelled,
             Some((id, response)) = replies.next(), if !replies.is_empty() => {
-                if pending.remove(&id) {
+                if pending.remove(&id).is_some()
+                    && let Some(response) = response
+                {
                     let frame = elicitation::response(&id, &response);
                     let _ = write_frame(stdin, &frame, "answer an MCP elicitation").await;
                 }

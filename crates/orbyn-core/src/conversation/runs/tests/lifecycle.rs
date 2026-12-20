@@ -394,6 +394,7 @@ async fn engine_exit_during_approval_fails_the_run_and_expires() {
                     detail: Value::Null,
                     paths: Vec::new(),
                     reply,
+                    cancel: None,
                 }))
                 .await;
             wait_drop.notified().await;

@@ -231,6 +231,7 @@ impl Run {
             detail,
             paths: action.paths,
             reply,
+            cancel: None,
         };
         if self
             .events
@@ -277,7 +278,11 @@ impl Run {
         let (reply, answers) = oneshot::channel();
         if self
             .events
-            .send(EngineEvent::Question(QuestionAsk { questions, reply }))
+            .send(EngineEvent::Question(QuestionAsk {
+                questions,
+                reply,
+                cancel: None,
+            }))
             .await
             .is_err()
         {
