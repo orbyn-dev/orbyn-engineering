@@ -1,17 +1,61 @@
 use super::*;
 
 impl RunManager {
-    /// The engine refused a message it was handed mid-turn, so it goes in the queue.
-    /// Replaces this thread's app note, or clears it with `None`.
-    pub fn set_app_note(&self, thread_id: &str, note: Option<crate::tools::mcp_apps::AppNote>) {
+    /// Replace the pending note and return its opaque receipt when requested.
+    pub(crate) fn set_app_note(
+        &self,
+        thread_id: &str,
+        render_id: &str,
+        server: String,
+        text: &str,
+        receipt: bool,
+    ) -> Option<String> {
         let mut notes = self
             .app_notes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match note {
-            Some(note) => notes.insert(thread_id.to_owned(), note),
-            None => notes.remove(thread_id),
-        };
+        let note_id = receipt.then(new_id);
+        notes.insert(
+            thread_id.to_owned(),
+            crate::tools::mcp_apps::AppNote {
+                server,
+                text: text.to_owned(),
+                render_id: render_id.to_owned(),
+                note_id: note_id.clone(),
+            },
+        );
+        note_id
+    }
+
+    pub(crate) fn pending_app_note(&self, thread_id: &str) -> Option<(String, String)> {
+        let notes = self
+            .app_notes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let note = notes.get(thread_id)?;
+        Some((note.render_id.clone(), note.note_id.clone()?))
+    }
+
+    /// Compare and clear under the same lock. Old clients can only clear old-style notes.
+    pub(crate) fn clear_app_note(
+        &self,
+        thread_id: &str,
+        render_id: Option<&str>,
+        note_id: Option<&str>,
+    ) {
+        let mut notes = self
+            .app_notes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if notes.get(thread_id).is_some_and(|note| {
+            note.note_id.as_deref() == note_id
+                && match render_id {
+                    Some(id) => id == note.render_id,
+                    None => note_id.is_none(),
+                }
+        }) {
+            notes.remove(thread_id);
+        }
     }
 
     pub(super) fn take_app_note(&self, thread_id: &str) -> Option<crate::tools::mcp_apps::AppNote> {

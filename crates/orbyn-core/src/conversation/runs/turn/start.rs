@@ -288,7 +288,7 @@ impl RunManager {
             }
             let sent = AgUiEvent::Custom {
                 name: "mcp_app.context".into(),
-                value: serde_json::json!({ "server": note.server, "text": note.text }),
+                value: note.sent_value(),
             };
             self.notes_sent
                 .lock()
