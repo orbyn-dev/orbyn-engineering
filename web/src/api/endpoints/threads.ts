@@ -71,9 +71,14 @@ export const threadEndpoints = {
       confirmed: true,
     }),
   /** An MCP App's latest note for the model, sent with the thread's next turn. */
+  pendingMcpAppContext: (threadId: string) =>
+    request<{ pending: { render_id: string; note_id: string } | null }>("GET", `/api/threads/${q(threadId)}/mcp-app-context`),
   mcpAppContext: (threadId: string, renderId: string, text: string) =>
-    request<void>("PUT", `/api/threads/${q(threadId)}/mcp-apps/${q(renderId)}/context`, { text }),
-  clearMcpAppContext: (threadId: string) => request<void>("DELETE", `/api/threads/${q(threadId)}/mcp-app-context`),
+    request<{ render_id: string; note_id: string }>("PUT", `/api/threads/${q(threadId)}/mcp-apps/${q(renderId)}/context`, { receipt_text: text }),
+  clearFrameContext: (threadId: string, renderId: string, noteId: string) =>
+    request<void>("PUT", `/api/threads/${q(threadId)}/mcp-apps/${q(renderId)}/context`, { receipt_text: "", note_id: noteId }),
+  clearMcpAppContext: (threadId: string, renderId: string, noteId: string) =>
+    request<void>("DELETE", `/api/threads/${q(threadId)}/mcp-app-context?render_id=${q(renderId)}&note_id=${q(noteId)}`),
   queue: (threadId: string, signal?: AbortSignal) =>
     request<QueuedMessage[]>("GET", `/api/threads/${q(threadId)}/queue`, undefined, signal),
   enqueue: (threadId: string, prompt: string, attachmentIds: string[]) =>
