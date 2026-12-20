@@ -392,6 +392,31 @@ describe("Crew settings global default-roster selection", () => {
     });
   });
 
+  it("only migrates a legacy global selection after leaving an unavailable project for All projects", async () => {
+    const previous = useCrewProfiles.getState();
+    const user = userEvent.setup();
+    mock.setEngineModels("claude", claudeModels);
+    const legacy: CrewRoleConfig = { ...role, effort: "Medium" };
+    useCrewProfiles.setState({
+      global: { ...previous.global, roles: [legacy] },
+      hydrateGlobal: async () => {},
+    });
+    const read = vi.spyOn(channel, "getGlobalBotSelection").mockResolvedValue(plainView("claude"));
+    const write = vi.spyOn(channel, "putGlobalBotSelection").mockResolvedValue(plainView("claude"));
+    try {
+      const view = render(<CrewSettingsPage projectId="missing" onProjectChange={() => view.rerender(<CrewSettingsPage projectId="" />)} />);
+      await waitFor(() => expect(read).toHaveBeenCalledWith("chief"));
+      expect(screen.getByRole("alert")).toHaveTextContent("This project is unavailable");
+      expect(write).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Open All projects" }));
+      await waitFor(() => expect(write).toHaveBeenCalledWith("chief", expect.objectContaining({ provider: "claude", model: "sonnet-4.6" })));
+    } finally {
+      useCrewProfiles.setState(previous, true);
+      read.mockRestore();
+      write.mockRestore();
+    }
+  });
+
   it("saves a global default-roster bot's effort as a v2 selection record", async () => {
     const user = userEvent.setup();
     vi.spyOn(channel, "getGlobalBotSelection").mockImplementation(async (botId) =>

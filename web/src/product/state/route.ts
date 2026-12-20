@@ -286,7 +286,7 @@ export function routeHref(route: Route): string {
       if (route.machine !== undefined) params.set("machine", route.machine);
       if (route.selection?.kind === "project_group" || route.selection?.kind === "checkout") params.set("project", route.selection.group_key);
       if (route.selection?.kind === "checkout") params.set("checkout", route.selection.project_id);
-      if (route.repo !== undefined && route.crewPage && CREW_PAGES_WITH_REPO.includes(route.crewPage)) params.set("repo", route.repo);
+      if (route.repo !== undefined && route.section === "crew" && (!route.crewPage || CREW_PAGES_WITH_REPO.includes(route.crewPage))) params.set("repo", route.repo);
       if (route.from !== undefined && route.crewPage && CREW_PAGES_WITH_ORIGIN.includes(route.crewPage)) params.set("from", route.from);
       if (route.area !== undefined && route.area !== "" && route.crewPage && CREW_PAGES_WITH_AREA.includes(route.crewPage)) params.set("area", route.area);
       if (route.id !== undefined && route.crewPage && CREW_PAGES_WITH_ID.includes(route.crewPage)) params.set("id", route.id);
@@ -302,6 +302,7 @@ function crewPageOf(second: string | undefined, third: string | undefined, param
   const both = [second, third].filter(Boolean).join("/");
   // A longer address wins; an unknown sub-page is its parent (`areas/xyz` is Autopilot by area).
   const page = CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === both) ?? CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === second);
+  if (!both && params.has("repo")) return { repo: params.get("repo") ?? "" };
   if (!page) return both ? { unknownCrewPage: true } : {};
   if (RETIRED_CREW_SETTINGS_PAGES.includes(page)) return { unknownCrewPage: true };
   const origin = CREW_ORIGINS.find((entry) => entry === params.get("from"));
