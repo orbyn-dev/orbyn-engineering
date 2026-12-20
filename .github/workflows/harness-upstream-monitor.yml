@@ -1,0 +1,89 @@
+name: Harness upstream monitor
+
+# Read-only weekly monitor for the four upstream references pinned in
+# crates/orbyn-harness/UPSTREAM.md. Never executes upstream code, never imports
+# upstream files, and never advances reviewed commit pins automatically.
+on:
+  schedule:
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print the review record without updating the tracking issue
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: harness-upstream-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    name: Monitor harness upstreams
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Extract prior deduplication state
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 crates/orbyn-harness/scripts/sync_review_issue.py extract-state \
+            --out "$RUNNER_TEMP/prior-state.json"
+
+      - name: Fetch read-only upstream snapshot
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 crates/orbyn-harness/scripts/fetch_upstream_snapshot.py \
+            --register crates/orbyn-harness/UPSTREAM.md \
+            --snapshot-only \
+            --snapshot-out "$RUNNER_TEMP/snapshot.json"
+
+      - name: Evaluate upstream drift (offline pure Rust)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --quiet -p orbyn-harness --bin orbyn-harness-upstream -- \
+            --register crates/orbyn-harness/UPSTREAM.md \
+            --snapshot "$RUNNER_TEMP/snapshot.json" \
+            --state "$RUNNER_TEMP/prior-state.json" \
+            --write-state "$RUNNER_TEMP/next-state.json" \
+            --out "$RUNNER_TEMP/review-record.md" \
+            --json-summary "$RUNNER_TEMP/summary.json"
+          cat "$RUNNER_TEMP/review-record.md"
+
+      - name: Sync deduplicated review tracking issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          flag=()
+          if [ "$DRY_RUN" = true ]; then
+            flag=(--dry-run)
+          fi
+          python3 crates/orbyn-harness/scripts/sync_review_issue.py sync \
+            --report "$RUNNER_TEMP/review-record.md" \
+            --state "$RUNNER_TEMP/next-state.json" \
+            --summary "$RUNNER_TEMP/summary.json" \
+            "${flag[@]}"

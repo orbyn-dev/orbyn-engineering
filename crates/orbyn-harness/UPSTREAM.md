@@ -13,9 +13,29 @@ this crate without touching shared engineering skills or their watcher.
 ## Review instructions
 
 1. Review relevant upstream changes before updating a reviewed commit SHA in this table.
-2. Never copy upstream code into `orbyn-harness` or any other Orbyn crate.
+2. Never copy upstream code into `orbyn-harness` or any other Orbyn crate, and never execute
+   upstream code during review.
 3. Selectively adapt proven ideas behind Orbyn's own crate boundaries, event contracts, and
    governance rules.
-4. Rerun matched benchmarks before claiming a performance or reliability win.
+4. Rerun affected tests (`cargo test -p orbyn-harness` and `cargo test -p orbyn-core harness`) and
+   matched benchmarks before advancing a reviewed commit pin or claiming a performance/reliability win.
 5. Keep shared engineering skills and their watcher untouched; all harness upstream tracking stays
-   in this file.
+   inside `crates/orbyn-harness/`.
+
+## Running the read-only monitor manually
+
+The monitor never mutates this file or advances pins automatically.
+
+- **Offline deterministic dry-run** (zero network calls):
+  ```bash
+  python3 crates/orbyn-harness/scripts/fetch_upstream_snapshot.py --offline-fixture --dry-run
+  ```
+- **Live read-only dry-run** (queries GitHub REST API read-only; uses `GITHUB_TOKEN` or `GH_TOKEN`
+  if set):
+  ```bash
+  python3 crates/orbyn-harness/scripts/fetch_upstream_snapshot.py --dry-run
+  ```
+- **Recording a review decision:** inspect the generated compare links and any license drift
+  warnings, document accepted or rejected ideas in the tracking issue or PR, rerun the affected
+  tests above, and then manually update the `Reviewed commit` (and `License` if reviewed) in the
+  table above.

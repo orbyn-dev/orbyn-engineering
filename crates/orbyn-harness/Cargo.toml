@@ -6,6 +6,10 @@ rust-version.workspace = true
 publish.workspace = true
 license-file.workspace = true
 
+[[bin]]
+name = "orbyn-harness-upstream"
+path = "src/bin/orbyn_harness_upstream.rs"
+
 [dependencies]
 async-trait.workspace = true
 serde.workspace = true
