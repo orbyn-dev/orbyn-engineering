@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../../../api/types";
 import { useModelStore } from "../../../../product/state/modelStore";
+import { goToHash } from "../../../../product/state/route";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { CrewSettingsSection } from "../../autopilot/approvals/CrewSettings";
@@ -209,14 +210,32 @@ it("opens Autopilot for a non-Git project without reading a different Git reposi
   expect(scope()).toHaveTextContent("All projects");
 });
 
-it("keeps an unavailable project isolated until All projects is explicitly requested", async () => {
+it("restores the chosen project on Back from a Crew page opened through the shell router", async () => {
   const user = userEvent.setup();
-  window.location.hash = "#/settings/crew?repo=missing";
+  window.history.replaceState(null, "", "#/settings/crew");
+  const view = render(<CrewSettingsSection />);
+  const scope = () => screen.getByRole("button", { name: "Applying settings for" });
+  await user.click(scope());
+  await user.click(screen.getByRole("option", { name: "orbyn-web" }));
+  const href = screen.getByRole("link", { name: "Open Autopilot by area" }).getAttribute("href")!;
+  expect(href).toBe("#/settings/crew/areas?repo=p-web");
+  act(() => goToHash(href.slice(1)));
+  expect(window.location.hash).toBe(href);
+  view.unmount();
+  render(<CrewSettingsSection />);
+  window.history.back();
+  await waitFor(() => expect(scope()).toHaveTextContent("orbyn-web"));
+  expect(screen.getByRole("link", { name: "Open Thresholds" })).toHaveAttribute("href", "#/settings/crew/areas/thresholds?repo=p-web");
+});
+
+it.each(["missing", ""])("keeps unavailable repo=%s isolated until All projects is explicitly requested", async (repo) => {
+  const user = userEvent.setup();
+  window.location.hash = `#/settings/crew?repo=${repo}`;
   render(<CrewSettingsSection />);
   expect(await screen.findByRole("alert")).toHaveTextContent("This project is unavailable");
   expect(screen.queryByRole("switch", { name: "Enable Builder" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Crew pages" })).toBeNull();
-  expect(window.location.hash).toBe("#/settings/crew?repo=missing");
+  expect(window.location.hash).toBe(`#/settings/crew?repo=${repo}`);
   await user.click(screen.getByRole("button", { name: "Open All projects" }));
   expect(window.location.hash).toBe("#/settings/crew");
   expect(await screen.findByRole("button", { name: "Applying settings for" })).toHaveTextContent("All projects");

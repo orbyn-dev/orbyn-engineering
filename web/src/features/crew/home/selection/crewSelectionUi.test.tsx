@@ -404,7 +404,7 @@ describe("Crew settings global default-roster selection", () => {
     const read = vi.spyOn(channel, "getGlobalBotSelection").mockResolvedValue(plainView("claude"));
     const write = vi.spyOn(channel, "putGlobalBotSelection").mockResolvedValue(plainView("claude"));
     try {
-      const view = render(<CrewSettingsPage projectId="missing" onProjectChange={() => view.rerender(<CrewSettingsPage projectId="" />)} />);
+      const view = render(<CrewSettingsPage projectId="missing" onProjectChange={() => view.rerender(<CrewSettingsPage />)} />);
       await waitFor(() => expect(read).toHaveBeenCalledWith("chief"));
       expect(screen.getByRole("alert")).toHaveTextContent("This project is unavailable");
       expect(write).not.toHaveBeenCalled();

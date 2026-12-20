@@ -20,7 +20,7 @@ export function CrewSettingsSection() {
   const area = route.name === "settings" ? route.area : undefined;
   if (!page) return (
     <CrewSettingsPage
-      projectId={repo ?? ""}
+      projectId={repo}
       onProjectChange={(value) => navigate({ name: "settings", section: "crew", repo: value || undefined })}
     />
   );

@@ -203,9 +203,8 @@ export function Shell() {
   useEffect(() => {
     closeDrawer();
   }, [routeKey, navDrawer, phone, integratedIde, closeDrawer]);
-  // Settings links are plain addresses, and a browser navigation would push an entry for each one. Sending
-  // them through the router keeps Settings on the single entry it holds, so Close goes back to the page
-  // instead of leaving entries behind to back out of.
+  // Send Settings links through the router so Close can skip the Crew detail return step
+  // and go back to the workspace without leaving Settings entries behind.
   useEffect(() => {
     const intercept = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0) return;

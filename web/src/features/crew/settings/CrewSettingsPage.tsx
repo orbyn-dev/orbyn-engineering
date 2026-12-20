@@ -89,7 +89,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
   const isProjectScope = selectedProject !== null;
   const projectIdsKey = useMemo(() => projectsList.map((project) => project.id).join(","), [projectsList]);
 
-  const unavailable = Boolean(projectId ?? localProjectId) && !selectedProject;
+  const unavailable = (projectId !== undefined || Boolean(localProjectId)) && !selectedProject;
   const reads = useCrewSettingsReads(projectIdsKey, (projectId ?? localProjectId) || null);
   const providerChoices = useMemo(() => {
     const set = new Set<string>(CREW_PROVIDERS);

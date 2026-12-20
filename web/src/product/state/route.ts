@@ -478,14 +478,28 @@ export function navigate(route: Route): void {
 }
 
 /**
- * Settings covers the page under it rather than standing beside it, so it keeps exactly one history entry,
- * marked here: opening it pushes that entry, a move inside Settings replaces it, and closing it goes back.
- * Back therefore never walks back into Settings, and closing adds no entry to walk back out of.
+ * Settings normally holds one entry. A Crew detail keeps one extra return step so Back restores
+ * the actual picker scope, which can be All projects even when the detail shows one repository.
  */
 const SETTINGS_ENTRY = "orbynSettings";
+const CREW_PARENT = "orbynCrewParent";
+const CREW_ENTRY = "orbynCrewEntry";
 
 const holdsSettingsEntry = (state: unknown): boolean =>
   typeof state === "object" && state !== null && (state as Record<string, unknown>)[SETTINGS_ENTRY] === true;
+
+// The parent address may have changed between Back and Forward. Match the history
+// entry itself before replacing it with the requested Settings section or workspace.
+function leaveCrewDetail(parent: string, destination: string): void {
+  const restore = () => {
+    const state = window.history.state;
+    if (state?.[CREW_PARENT] === parent) return;
+    window.removeEventListener("popstate", restore);
+    if (state?.[CREW_ENTRY] === parent) window.history.replaceState(state, "", destination);
+  };
+  window.addEventListener("popstate", restore);
+  window.history.back();
+}
 
 /**
  * Moves to a hash route. While a modal sheet holds its history entry (`history.state.sheet`), the
@@ -496,14 +510,26 @@ export function goToHash(hash: string): void {
   if (deferNavigation(() => goToHash(hash))) return;
   const state = window.history.state as Record<string, unknown> | null;
   const sheet = state?.sheet === true;
-  if (parseRoute(`#${hash}`).name === "settings") {
+  const next = parseRoute(`#${hash}`);
+  if (next.name === "settings") {
     const held = holdsSettingsEntry(state);
-    if (held) {
-      // A move inside Settings keeps the entry the page underneath will find again.
-      window.history.replaceState({ ...(state ?? {}), [SETTINGS_ENTRY]: true }, "", `#${hash}`);
+    const current = parseRoute(window.location.hash);
+    const crewRoot = current.name === "settings" && current.section === "crew" && !current.crewPage;
+    const crewDetail = next.section === "crew" && next.crewPage;
+    const parent = state?.[CREW_PARENT];
+    if (typeof parent === "string" && !crewDetail) {
+      leaveCrewDetail(parent, `#${hash}`);
+      return;
+    }
+    if (!sheet && crewRoot && crewDetail) {
+      const entry = crypto.randomUUID();
+      window.history.replaceState({ ...state, [CREW_ENTRY]: entry }, "");
+      window.history.pushState({ [SETTINGS_ENTRY]: held, [CREW_PARENT]: entry }, "", `#${hash}`);
+    } else if (current.name === "settings" && !sheet) {
+      // A direct visit has no workspace entry underneath it, even after changing sections.
+      window.history.replaceState(state, "", `#${hash}`);
     } else {
-      // One fresh entry either way: a page under Settings is replaced, and Settings itself arrives with
-      // no trail of the page's own, so the navigation reads as a new place rather than a Back step.
+      // Opening Settings consumes an active sheet's entry, or pushes its own.
       if (sheet) window.history.replaceState({ [SETTINGS_ENTRY]: true }, "", `#${hash}`);
       else window.history.pushState({ [SETTINGS_ENTRY]: true }, "", `#${hash}`);
     }
@@ -519,20 +545,21 @@ export function goToHash(hash: string): void {
   window.location.hash = hash;
 }
 
-/**
- * Closes Settings without adding a history entry. When Settings holds the entry it pushed, Back is the way
- * out and the page underneath is already there. An address that arrived on its own (typed, or reloaded with
- * nothing under it) swaps the entry for the page instead, so closing never leaves an entry to back out of.
- */
+/** Skip the whole Settings visit, or replace a directly opened visit with the workspace. */
 export function closeSettings(underneath: Route): void {
   if (deferNavigation(() => closeSettings(underneath))) return;
-  if (holdsSettingsEntry(window.history.state)) window.history.back();
+  const state = window.history.state;
+  const parent = state?.[CREW_PARENT];
+  if (holdsSettingsEntry(state)) window.history.go(parent ? -2 : -1);
+  else if (typeof parent === "string") leaveCrewDetail(parent, routeHref(underneath));
   else redirect(underneath);
 }
 
 /** Swaps the current history entry for a route, so Back skips the screen that only passed the person on. */
 export function redirect(route: Route): void {
-  window.history.replaceState(null, "", routeHref(route));
+  // Forward can still reopen a Crew detail whose parent is this same entry.
+  const entry = window.history.state?.[CREW_ENTRY];
+  window.history.replaceState(typeof entry === "string" ? { [CREW_ENTRY]: entry } : null, "", routeHref(route));
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
