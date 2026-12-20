@@ -1,0 +1,126 @@
+import type { ChildProcess } from "node:child_process";
+import { rmSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { setImmediate } from "node:timers/promises";
+
+/**
+ * Deletes a run's temp directory once its processes have exited. Windows can still hold the service's
+ * workspace for a moment longer than the exit wait, and a busy box stretches that out (EBUSY), so retry
+ * there; a directory a stale child still holds after that is left to the OS rather than failing the run.
+ */
+async function removeRunDir(dir: string) {
+  const deadline = process.platform === "win32" ? Date.now() + 10_000 : 0;
+  for (;;) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      return;
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EBUSY") throw error;
+      if (Date.now() >= deadline) return;
+      await new Promise((done) => setTimeout(done, 250));
+    }
+  }
+}
+
+/** Never include the ready line in an error. It contains private credentials. */
+export function parseReady(line: string) {
+  let ready: { url?: unknown; token?: unknown; person_key?: unknown } | null;
+  try {
+    ready = JSON.parse(line);
+  } catch {
+    ready = null;
+  }
+  if (!ready || typeof ready.url !== "string" || !URL.canParse(ready.url) ||
+    typeof ready.token !== "string" || !ready.token ||
+    (ready.person_key !== undefined && typeof ready.person_key !== "string")) {
+    throw new Error("Invalid orbynd ready line");
+  }
+  return { url: ready.url, token: ready.token, person_key: ready.person_key };
+}
+
+async function stopChild(child: ChildProcess, parentStdin: boolean, startup: boolean) {
+  if (child.pid === undefined) return;
+  if (child.signalCode === "SIGKILL") throw new Error(`Process ${child.pid} was killed before cleanup`);
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  let escalate: NodeJS.Timeout | undefined;
+  let deadline: NodeJS.Timeout | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let forced = false;
+      child.once("exit", (_, signal) => {
+        if (forced || signal === "SIGKILL") reject(new Error(`Process ${child.pid} was forcibly stopped`));
+        else resolve();
+      });
+      // Only bound failed startup. A running service drains each run and Crew end task
+      // before closing terminals and previews, so normal shutdown has no fixed deadline.
+      if (startup) {
+        escalate = setTimeout(() => { forced = child.kill("SIGKILL"); }, 5000);
+        deadline = setTimeout(() => reject(new Error(`Process ${child.pid} did not stop`)), 10_000);
+      }
+      if (parentStdin && child.stdin) child.stdin.end();
+      else child.kill("SIGTERM");
+    });
+  } finally {
+    clearTimeout(escalate);
+    clearTimeout(deadline);
+  }
+}
+
+/** Own the profile and each child from spawn through the final stop, including failed startup. */
+export class ServiceRuntime {
+  readonly dir: string;
+  private readonly children = new Map<ChildProcess, boolean>();
+  private readonly startup = new AbortController();
+  private stopping?: Promise<void>;
+
+  constructor(dir: string) {
+    this.dir = dir;
+  }
+
+  async ready(child: ChildProcess, name: string, parentStdin = false, accepts = (_line: string) => true) {
+    this.children.set(child, parentStdin);
+    const { signal } = this.startup;
+    const fail = (error: Error) => this.startup.abort(error);
+    child.on("error", fail);
+    child.once("exit", (code, reason) => fail(new Error(`${name} exited with ${reason ?? code}`)));
+    child.stdin?.on("error", fail);
+    const output = child.stdout;
+    if (!output) throw new Error(`${name} has no output`);
+    output.on("error", fail);
+    signal.throwIfAborted();
+    const lines = createInterface({ input: output });
+    const timeout = setTimeout(() => fail(new Error(`${name} startup timed out`)), 20_000);
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        lines.once("error", fail);
+        lines.once("close", () => reject(new Error(`${name} closed startup output`)));
+        lines.on("line", (line) => { if (accepts(line)) resolve(line); });
+      });
+    } finally {
+      clearTimeout(timeout);
+      lines.close();
+      // The desktop shell may continue to receive messages after readiness.
+      output.resume();
+    }
+  }
+
+  async checkRunning() {
+    // Git setup blocks the event loop. Leave the current poll phase, then allow
+    // one full poll for exits queued while Git ran before handing off the service.
+    await setImmediate();
+    await setImmediate();
+    this.startup.signal.throwIfAborted();
+  }
+
+  stop(phase: "startup" | "normal" = "normal") {
+    return this.stopping ??= this.cleanup(phase === "startup");
+  }
+
+  private async cleanup(startup: boolean) {
+    const results = await Promise.allSettled([...this.children].map(([child, stdin]) => stopChild(child, stdin, startup)));
+    const errors = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+    if (errors.length) throw new AggregateError(errors, `Shutdown incomplete. Preserved service profile at ${this.dir}`);
+    await removeRunDir(this.dir);
+  }
+}
