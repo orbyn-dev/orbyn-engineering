@@ -55,7 +55,7 @@ export function ChiefPlanDock({ threadId }: { threadId: string }) {
   if (steps.length === 0) return null;
   const actions =
     plan && plan.steps.length > 0 && projectId ? (
-      <WorkflowPlanActions threadId={threadId} projectId={projectId} plan={plan} />
+      <WorkflowPlanActions threadId={threadId} projectId={projectId} plan={plan} showingLiveSteps={liveSteps.length > 0} />
     ) : null;
   return (
     <div className="crew-chief-plan">
