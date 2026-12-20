@@ -2,6 +2,8 @@ import type { UsageReport } from "../../api/types";
 import { usageTotals, type UsageDays, type UsageMetric } from "./usageModel";
 import { costByCurrency, formatCost, formatWindow, formatCount, formatReadWindow } from "./usageReadings";
 import { ReadingTag, UsageDisclosure } from "./UsageParts";
+import { OrgBilling, OrgBillingRow } from "./orgBilling/OrgBilling";
+import { useOrgBilling } from "./orgBilling/useOrgBilling";
 
 function ReadingCard({ label, value, note }: { label: string; value: string; note: string }) {
   return (
@@ -34,6 +36,8 @@ export function UsageBilling({
   nameOf(engine: string): string;
   onTab?(tab: UsageMetric): void;
 }) {
+  const org = useOrgBilling();
+  const orgConnected = org.connections.some((entry) => entry.status === "connected");
   const engines = report.engines.filter((engine) => engine.status !== "no_history" && (!only || engine.engine === only));
   const models = engines.flatMap((engine) => engine.models);
   const totals = usageTotals(engines, days, new Date(now));
@@ -58,7 +62,11 @@ export function UsageBilling({
     billed.length === 0 ? "Not connected" : partial && billedCents === 0 ? "Partial read" : formatCost(billedCents / 100, "USD");
   const statementNote =
     billed.length === 0
-      ? "No account statement in this window; organization reporting is not connected"
+      ? orgConnected
+        ? "No account statement in this window"
+        : org.overview
+          ? "No account statement in this window; organization reporting is not connected"
+          : "No account statement in this window"
       : partial
         ? billedCents === 0
           ? `No reported events in the account read window (${readWindow}); a complete zero is not claimed`
@@ -80,7 +88,7 @@ export function UsageBilling({
           note={statementNote}
         />
       </div>
-      <table className="usage-table usage-data-table">
+      <table className="usage-table usage-data-table org-billing-table">
         <thead>
           <tr><th scope="col">Row</th><th scope="col">Amount</th><th scope="col">Handling</th></tr>
         </thead>
@@ -120,21 +128,18 @@ export function UsageBilling({
               <td><ReadingTag tone="unavailable">Not connected</ReadingTag> No provider account statement in this window.</td>
             </tr>
           )}
-          <tr>
-            <td><b>Organization reporting</b></td>
-            <td>Not connected</td>
-            <td><ReadingTag tone="unavailable">Not connected</ReadingTag> Optional organization billing — not connected.</td>
-          </tr>
+          <OrgBillingRow org={org} />
         </tbody>
       </table>
+      <OrgBilling org={org} />
       <UsageDisclosure summary="About account billing">
         <div className="usage-callout usage-callout-warn">
           <b>Never add a provider statement to local estimates</b>
-          <p>A reported charge replaces the estimate for that request only. A separate organization total is never added. Where aggregation prevents exact reconciliation, both sources are shown with a coverage warning instead of one made-up number.</p>
+          <p>A reported charge replaces the estimate for that request only. A separate organization total is never added. Where aggregation prevents exact reconciliation, both sources are shown with a coverage warning instead of one made-up number.{orgConnected ? " Organization statements are org-wide and never allocated to bots or agents." : ""}</p>
         </div>
         <div className="usage-callout">
           <b>What is authorized</b>
-          <p>Reporting is optional and read-only and can be revoked without affecting chat. Orbyn never stores admin credentials for ordinary use and never allocates team-wide spend to a single bot. When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here.</p>
+          <p>Reporting is optional and read-only and can be revoked without affecting chat. Orbyn never stores admin credentials for ordinary use and never allocates team-wide spend to a single bot. {orgConnected ? "Disconnect removes the stored Admin API key and connection metadata; local measured usage, estimates and chat stay." : org.overview ? "When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here." : "When organization reporting is connected, unmatched external use and delayed data stay in their own rows."}</p>
         </div>
       </UsageDisclosure>
     </div>
