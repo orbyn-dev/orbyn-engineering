@@ -215,7 +215,7 @@ test("Crew Futures compares a custom rule, design alternatives, a conflict and o
     await expect(dialog.getByText("how", { exact: true })).toBeVisible();
     const missing = dialog.locator(".futures-skill").filter({ hasText: "orbyn-data-migration" });
     await expect(missing).toContainText("Unavailable");
-    await expect(missing).toContainText("Check whether older records retain intent");
+    await expect(missing).toContainText("Verify upgrade, existing-record compatibility, and recovery on stored data");
     await missing.scrollIntoViewIfNeeded();
     await frame("skills");
     await button("Experiments").click();
