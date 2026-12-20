@@ -3,7 +3,6 @@ import type { EngineStatus, QueuedMessage, Thread } from "../../../../api/types"
 import { toFailure } from "../../../../lib/useAsync";
 import { isUnmanaged } from "../../../../product/engines/unmanaged";
 import { effortOption, effortSelectedValue, resolveModel, useEngineModels } from "../../../../product/state/modelStore";
-import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { api } from "../../api";
 import { accessViewOf, neverAsks, offeredModes, shownAccess, useTraitsMenu } from "../chips/ComposerTraits";
@@ -39,7 +38,6 @@ export function useComposerControls({
   reloadQueue: () => void;
   setError: (message: string | null) => void;
 }) {
-  const setDraft = useUi((state) => state.setDraft);
   const plus = useRef<HTMLButtonElement>(null);
   const { putThread, setAccess, setEffort, pickModel } = useThreadSettings(thread, setError);
   const unmanaged = isUnmanaged(engine);
@@ -102,7 +100,6 @@ export function useComposerControls({
     stash,
     send,
     reloadQueue,
-    setDraft,
     setEffort,
     onOption: setOption,
     setError,

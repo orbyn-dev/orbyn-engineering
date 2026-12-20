@@ -275,16 +275,15 @@ impl Store {
 
     pub fn edit_queued(&self, id: &str, prompt: &str) -> Result<QueuedMessage> {
         self.commit(|tx, _| {
-            let changed = tx.execute(
-                "UPDATE queued_messages SET prompt = ?2 WHERE id = ?1",
+            // Dispatch can consume the row as soon as this transaction commits.
+            tx.query_row(
+                "UPDATE queued_messages SET prompt = ?2 WHERE id = ?1 RETURNING *",
                 params![id, prompt],
-            )?;
-            if changed == 0 {
-                return Err(CoreError::NotFound("queued message".into()));
-            }
-            Ok(())
-        })?;
-        self.queued(id)
+                queued_row,
+            )
+            .optional()?
+            .ok_or_else(|| CoreError::NotFound("queued message".into()))
+        })
     }
 
     pub fn remove_queued(&self, id: &str) -> Result<()> {

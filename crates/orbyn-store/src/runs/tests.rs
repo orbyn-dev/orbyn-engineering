@@ -263,3 +263,62 @@ fn has_compactable_history_checks_sessions_and_non_compact_runs() {
         .unwrap();
     assert!(store.has_compactable_history(&resumed).unwrap());
 }
+
+#[test]
+fn queued_edit_survives_reopen_and_cannot_recreate_a_dispatched_message() {
+    let (dir, store, project) = open();
+    let tid = thread(&store, &project, "codex", None);
+    let selection = orbyn_contracts::ModelSelection::default();
+    let first = store
+        .enqueue(&tid, "before", &["file-a".into()], &selection)
+        .unwrap();
+    let next = store.enqueue(&tid, "next", &[], &selection).unwrap();
+    let saved = store.edit_queued(&first.id, "after").unwrap();
+    assert_eq!(saved.id, first.id);
+    assert_eq!(saved.attachment_ids, ["file-a"]);
+    assert_eq!(saved.prompt, "after");
+    drop(store);
+
+    let store = Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-b").unwrap();
+    let queue = store.list_queue(&tid).unwrap();
+    assert_eq!(queue.len(), 2);
+    assert_eq!(queue[0].id, first.id);
+    assert_eq!(queue[1].id, next.id);
+    let (_, sent) = store.admit_next(&tid, "system:queue").unwrap().unwrap();
+    assert_eq!(sent.id, first.id);
+    assert_eq!(sent.prompt, "after");
+    assert_eq!(sent.attachment_ids, ["file-a"]);
+    assert!(matches!(
+        store.edit_queued(&first.id, "too late"),
+        Err(crate::error::CoreError::NotFound(_))
+    ));
+    let remaining = store.list_queue(&tid).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, next.id);
+}
+
+#[test]
+fn queued_edit_rolls_back_if_the_saved_row_cannot_be_read() {
+    let (_dir, store, project) = open();
+    let tid = thread(&store, &project, "codex", None);
+    let item = store
+        .enqueue(&tid, "before", &[], &Default::default())
+        .unwrap();
+    store
+        .writer()
+        .execute(
+            "UPDATE queued_messages SET attachment_ids = '{}' WHERE id = ?1",
+            [&item.id],
+        )
+        .unwrap();
+    assert!(store.edit_queued(&item.id, "after").is_err());
+    let prompt: String = store
+        .reader()
+        .query_row(
+            "SELECT prompt FROM queued_messages WHERE id = ?1",
+            [&item.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(prompt, "before");
+}

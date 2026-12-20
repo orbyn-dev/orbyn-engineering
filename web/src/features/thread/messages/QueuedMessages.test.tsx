@@ -20,6 +20,26 @@ const WAKE_XML =
   '<crew-bot-results batch_run_id="run-9" count="2" trust="data">\n- Builder (`@build`, `task-1`, status=Done):\n  Fixed bugs.\n</crew-bot-results>';
 
 describe("QueuedMessages", () => {
+  it("keeps edits available to copy when dispatch wins and never queues a replacement", async () => {
+    const user = userEvent.setup();
+    const edit = vi.spyOn(api, "editQueued").mockRejectedValue(new Error("Already dispatched"));
+    const props = { threadId: "th-crew-1", running: true, onChange: vi.fn() };
+    const view = render(<QueuedMessages {...props} items={[queued("q1", "Original")]} />);
+    await user.click(screen.getByRole("button", { name: "Edit: Original" }));
+    await user.type(screen.getByLabelText("Edit queued message"), " changes");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(props.onChange).toHaveBeenCalledOnce());
+    view.rerender(<QueuedMessages {...props} items={[]} />);
+    expect(screen.getByText("This message is no longer queued.")).toBeVisible();
+    expect(screen.getByLabelText("Edit queued message")).toHaveValue("Original changes");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(edit).toHaveBeenCalledOnce();
+    expect(edit).toHaveBeenCalledWith("q1", "Original changes");
+    await user.click(screen.getByLabelText("Edit queued message"));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByLabelText("Queued messages")).not.toBeInTheDocument();
+  });
+
   it("shows one status and one resume action for a held queue while retaining each prompt's controls", () => {
     render(
       <QueuedMessages
@@ -27,7 +47,6 @@ describe("QueuedMessages", () => {
         running={false}
         items={[queued("q1", "First request", true), queued("q2", "Second request", true)]}
         onChange={vi.fn()}
-        onEdit={vi.fn()}
       />,
     );
     expect(screen.getByText("Queued")).toBeVisible();
@@ -50,7 +69,6 @@ describe("QueuedMessages", () => {
         heldByTask
         items={[queued("q1", "Backfill the missing audit rows after the crash.", true)]}
         onChange={vi.fn()}
-        onEdit={vi.fn()}
       />,
     );
     expect(screen.getByText("Queued")).toBeVisible();
@@ -68,7 +86,6 @@ describe("QueuedMessages", () => {
     const user = userEvent.setup();
     const removeSpy = vi.spyOn(api, "removeQueued").mockResolvedValue(undefined as never);
     const onChange = vi.fn();
-    const onEdit = vi.fn();
 
     render(
       <QueuedMessages
@@ -80,7 +97,6 @@ describe("QueuedMessages", () => {
           queued("q-human", "Also update the changelog"),
         ]}
         onChange={onChange}
-        onEdit={onEdit}
       />,
     );
 
@@ -97,7 +113,7 @@ describe("QueuedMessages", () => {
     const removeWake = within(queue).getByRole("button", { name: "Remove queued bot results" });
     await user.click(removeWake);
     expect(removeSpy).toHaveBeenCalledWith("q-wake");
-    expect(onEdit).not.toHaveBeenCalled();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 
     // Human queued message beside it keeps all four normal controls.
     expect(within(queue).getByText("Also update the changelog")).toBeVisible();
@@ -114,7 +130,6 @@ describe("QueuedMessages", () => {
         running
         canSteer={false}
         onChange={vi.fn()}
-        onEdit={vi.fn()}
       />,
     );
     expect(screen.queryByRole("button", { name: /^Add to the running turn/ })).toBeNull();
@@ -133,7 +148,6 @@ describe("QueuedMessages", () => {
         running
         canSteer
         onChange={onChange}
-        onEdit={vi.fn()}
       />,
     );
 
@@ -157,7 +171,6 @@ describe("QueuedMessages", () => {
         running
         canSteer
         onChange={onChange}
-        onEdit={vi.fn()}
       />,
     );
 

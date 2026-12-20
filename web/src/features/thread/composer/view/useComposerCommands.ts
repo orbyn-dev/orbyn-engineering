@@ -25,7 +25,6 @@ export function useComposerCommands({
   stash,
   send,
   reloadQueue,
-  setDraft,
   setEffort,
   onOption,
   setError,
@@ -45,7 +44,6 @@ export function useComposerCommands({
   stash(): void;
   send(): Promise<boolean>;
   reloadQueue(): void;
-  setDraft(threadId: string, text: string): void;
   setEffort(value: string): Promise<void>;
   onOption(option: string, value: string): void;
   setError(message: string | null): void;
@@ -77,15 +75,6 @@ export function useComposerCommands({
         return undefined;
       })
       .then(reloadQueue, (failure: unknown) => setError(`Couldn't steer. ${toFailure(failure).message}`));
-  });
-  useOwnCommand("thread.editQueuedMessage", () => {
-    const editable = queued?.filter((item) => !isCrewWakePrompt(item.prompt));
-    const last = editable?.at(-1);
-    if (!last) return false;
-    void api.removeQueued(last.id).then(() => {
-      setDraft(thread.id, last.prompt);
-      reloadQueue();
-    });
   });
   useOwnCommand("composer.effort", () => {
     const trigger = plus.current;

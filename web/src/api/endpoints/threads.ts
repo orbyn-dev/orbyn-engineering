@@ -1,5 +1,6 @@
 import { ApiFailure, authHeaders, failureFrom, NETWORK_ERROR, request } from "./transport.ts";
 import { serviceUrl } from "../origin.ts";
+import type { EditQueuedMessage } from "../../generated/EditQueuedMessage";
 import type { CreateBranch } from "../../generated/CreateBranch";
 import type { JjStatus } from "../../generated/JjStatus";
 import type { McpAppToolInfo } from "../../generated/McpAppToolInfo";
@@ -99,6 +100,8 @@ export const threadEndpoints = {
   recoverSession: (threadId: string, runId: string, fresh: boolean) =>
     request<Run>("POST", `/api/threads/${q(threadId)}/runs/${q(runId)}/recover-session`, { fresh }),
   resumeQueue: (threadId: string) => request<void>("POST", `/api/threads/${q(threadId)}/queue/resume`),
+  editQueued: (id: string, prompt: string) =>
+    request<QueuedMessage>("PATCH", `/api/queue/${q(id)}`, { prompt } satisfies EditQueuedMessage),
   removeQueued: (id: string) => request<void>("DELETE", `/api/queue/${q(id)}`),
   sendQueuedNow: (id: string) => request<void>("POST", `/api/queue/${q(id)}/send-now`),
   steer: (threadId: string, prompt: string, messageId?: string) =>

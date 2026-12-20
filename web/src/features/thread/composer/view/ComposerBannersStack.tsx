@@ -20,7 +20,7 @@ export function ComposerBannersStack({
   runId,
   stoppedRun,
   queued,
-  draft,
+  side,
   stashes,
   stashOpen,
   limitsOpen,
@@ -29,7 +29,8 @@ export function ComposerBannersStack({
   crewSetupBanner,
   crewReplyBanner,
   onReloadQueue,
-  onEditQueued,
+  onQueueSaved,
+  onQueueClose,
   onCloseLimits,
   onRestoreStash,
   onDeleteStash,
@@ -43,7 +44,7 @@ export function ComposerBannersStack({
   runId: string | null;
   stoppedRun: string | null;
   queued: QueuedMessage[];
-  draft: string;
+  side: boolean;
   stashes: readonly StashedPrompt[];
   stashOpen: boolean;
   limitsOpen: boolean;
@@ -52,7 +53,8 @@ export function ComposerBannersStack({
   crewSetupBanner: ReactNode;
   crewReplyBanner: ReactNode;
   onReloadQueue: () => void;
-  onEditQueued: (nextDraft: string) => void;
+  onQueueSaved: (saved: QueuedMessage) => void;
+  onQueueClose: () => void;
   onCloseLimits: () => void;
   onRestoreStash: (id: string) => void;
   onDeleteStash: (id: string) => void;
@@ -81,7 +83,10 @@ export function ComposerBannersStack({
         canSteer={canSteer}
         heldByTask={heldByTask}
         onChange={onReloadQueue}
-        onEdit={(prompt) => onEditQueued(draft.trim() ? `${draft}\n\n${prompt}` : prompt)}
+        onSaved={onQueueSaved}
+        onClose={onQueueClose}
+        key={thread.id}
+        side={side}
       />
       <QuestionCard threadId={thread.id} waiting={thread.active_run?.state === "awaiting_approval"} />
       {gateCards}
