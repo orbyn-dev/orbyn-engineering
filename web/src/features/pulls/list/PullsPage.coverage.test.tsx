@@ -240,8 +240,8 @@ describe("what a row does", () => {
     render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("button", { name: "Close #7" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Close #7?")).toBeInTheDocument();
-    expect(within(dialog).getByText(/Pull 7 is closed without merging/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Close #7 without merging?")).toBeInTheDocument();
+    expect(within(dialog).getByText("“Pull 7” can be reopened later.")).toBeInTheDocument();
     expect(action).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Close pull request" }));
     await settle();

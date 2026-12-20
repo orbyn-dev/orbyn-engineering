@@ -374,6 +374,8 @@ describe("the compact panel", () => {
     await show(detail(), "panel");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     const dialog = screen.getByRole("dialog", { hidden: true });
+    expect(within(dialog).getByText("Close #142 without merging?")).toBeInTheDocument();
+    expect(within(dialog).getByText(`“${server.detail.pull.title}” can be reopened later.`)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Close pull request" }));
     await flush();
     expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "close" });
