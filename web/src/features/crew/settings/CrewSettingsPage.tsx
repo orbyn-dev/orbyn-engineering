@@ -35,6 +35,7 @@ import {
   type WorktreeCleanup,
 } from "../home/crewProfileStore";
 import { DeviceNotifications } from "../notify/DeviceNotifications";
+import { CrewPagesCard } from "./CrewPagesCard";
 import { CrewTemplateTable } from "./CrewTemplateTable";
 import {
   CrewAdvancedGroup,
@@ -326,6 +327,8 @@ export function CrewSettingsPage() {
         <CrewSaveFeedback projectId={null} label="All projects" />
         {selectedProject ? <CrewSaveFeedback projectId={selectedProject.id} label={selectedProject.name} /> : null}
       </section>
+
+      <CrewPagesCard projectId={selectedProject?.id ?? null} />
 
       {isProjectScope && selectedProject && scopedProfile ? (
         <CrewExecutionPolicyCard

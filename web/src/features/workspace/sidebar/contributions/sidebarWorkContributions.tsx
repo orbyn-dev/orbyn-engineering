@@ -1,4 +1,4 @@
-import { Clock, GitPullRequest, Puzzle, Users } from "lucide-react";
+import { BarChart3, BookOpen, Brain, Clock, GitPullRequest, Puzzle, ShieldAlert, Users } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { ContributionHost, orderContributions, validateContributionEntries, type ContributionEntry } from "../../../../product/contributions/registry";
 import { routeHref, type Route } from "../../../../product/state/route";
@@ -45,6 +45,10 @@ export const SIDEBAR_WORK_CONTRIBUTIONS: readonly ContributionEntry<SidebarWorkC
     { id: "work.issues", order: 30, render: ({ route }) => <IssuesNav current={route.name === "issues"} /> },
     { id: "work.scheduled", order: 40, render: ({ route }) => <WorkNavRow label="Scheduled" icon={<Clock size={16} aria-hidden />} route={{ name: "tasks" }} current={route.name === "tasks"} /> },
     { id: "work.plugins", order: 50, render: ({ route }) => <WorkNavRow label="Plugins" icon={<Puzzle size={16} aria-hidden />} route={{ name: "plugins" }} current={route.name === "plugins"} /> },
+    { id: "work.usage", order: 60, render: ({ route }) => <WorkNavRow label="Usage" icon={<BarChart3 size={16} aria-hidden />} route={{ name: "usage" }} current={route.name === "usage"} /> },
+    { id: "work.skills", order: 70, render: ({ route }) => <WorkNavRow label="Skills" icon={<BookOpen size={16} aria-hidden />} route={{ name: "skills" }} current={route.name === "skills"} /> },
+    { id: "work.memory", order: 80, render: ({ route }) => <WorkNavRow label="Memory" icon={<Brain size={16} aria-hidden />} route={{ name: "memory" }} current={route.name === "memory"} /> },
+    { id: "work.security-review", order: 90, render: ({ route }) => <WorkNavRow label="Security review" icon={<ShieldAlert size={16} aria-hidden />} route={{ name: "security-review" }} current={route.name === "security-review"} /> },
   ]),
 );
 

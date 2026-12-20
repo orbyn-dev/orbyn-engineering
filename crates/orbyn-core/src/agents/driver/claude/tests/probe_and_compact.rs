@@ -302,6 +302,20 @@ fn result_extracts_max_positive_context_window_from_model_usage() {
     )));
 }
 
+fn context_argument(spec: &RunSpec) -> (&'static str, String) {
+    if cfg!(windows) {
+        (
+            "--append-system-prompt-file",
+            spec.run_dir
+                .join(super::super::args::CONTEXT_FILE)
+                .to_string_lossy()
+                .into_owned(),
+        )
+    } else {
+        ("--append-system-prompt", spec.context.clone())
+    }
+}
+
 #[test]
 fn every_run_kind_preserves_context_via_append_system_prompt_on_claude_cli() {
     use crate::agents::driver::GoalAction;
@@ -316,11 +330,12 @@ fn every_run_kind_preserves_context_via_append_system_prompt_on_claude_cli() {
         .into_iter()
         .map(|arg| arg.into_string().unwrap())
         .collect();
+    let (flag, expected) = context_argument(&goal);
     let idx = args
         .iter()
-        .position(|arg| arg == "--append-system-prompt")
-        .expect("Goal turn must pass --append-system-prompt with spec.context");
-    assert_eq!(args[idx + 1], goal.context);
+        .position(|arg| arg == flag)
+        .expect("Goal turn must pass context");
+    assert_eq!(args[idx + 1], expected);
 
     // Ordinary turns use the same system-prompt channel as SDK turns, leaving stdin bare.
     let mut turn = goal.clone();
@@ -331,9 +346,9 @@ fn every_run_kind_preserves_context_via_append_system_prompt_on_claude_cli() {
         .collect();
     let idx = turn_args
         .iter()
-        .position(|arg| arg == "--append-system-prompt")
-        .expect("Turn must pass --append-system-prompt with spec.context");
-    assert_eq!(turn_args[idx + 1], turn.context);
+        .position(|arg| arg == flag)
+        .expect("Turn must pass context");
+    assert_eq!(turn_args[idx + 1], expected);
 
     // Compaction uses the same channel; empty context never adds a flag.
     let mut compact = goal.clone();
@@ -344,11 +359,17 @@ fn every_run_kind_preserves_context_via_append_system_prompt_on_claude_cli() {
         .collect();
     let idx = compact_args
         .iter()
-        .position(|arg| arg == "--append-system-prompt")
-        .expect("Compaction must pass --append-system-prompt with spec.context");
-    assert_eq!(compact_args[idx + 1], compact.context);
+        .position(|arg| arg == flag)
+        .expect("Compaction must pass context");
+    assert_eq!(compact_args[idx + 1], expected);
 
     for args in [&args, &turn_args, &compact_args] {
+        let other = if cfg!(windows) {
+            "--append-system-prompt"
+        } else {
+            "--append-system-prompt-file"
+        };
+        assert!(!args.iter().any(|arg| arg == other));
         let snapshot = args
             .iter()
             .position(|arg| arg == "--system-prompt-snapshot")
@@ -358,5 +379,9 @@ fn every_run_kind_preserves_context_via_append_system_prompt_on_claude_cli() {
     let mut blank_goal = goal;
     blank_goal.context = "   ".into();
     let blank_args = run_args(&blank_goal, Path::new("/tmp/mcp.json"));
-    assert!(!blank_args.iter().any(|arg| arg == "--append-system-prompt"));
+    assert!(
+        !blank_args
+            .iter()
+            .any(|arg| arg == "--append-system-prompt" || arg == "--append-system-prompt-file")
+    );
 }

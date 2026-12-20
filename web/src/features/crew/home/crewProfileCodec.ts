@@ -206,9 +206,10 @@ export function toWireBot(role: CrewRoleConfig): CrewBotConfig {
     id: role.id,
     name: role.name,
     role: toWireRole(role.role),
-    face_shape: BOT_ROLE_SHAPE[role.role],
+    face_shape: role.savedFace?.face_shape ?? BOT_ROLE_SHAPE[role.role],
     face_style: role.faceStyle,
-    face_color: BOT_ROLE_COLOR[role.role],
+    face_color: role.savedFace?.face_color ?? BOT_ROLE_COLOR[role.role],
+    ...(role.skillProfile !== undefined ? { skill_profile: role.skillProfile } : {}),
     provider: toWireProvider(role.provider),
     model:
       !trimmed || trimmed === "Default" || trimmed === "antigravity-default"
@@ -230,6 +231,9 @@ function fromWireBot(
     id: bot.id,
     role,
     faceStyle: isBotFaceStyle(bot.face_style) ? bot.face_style : fallbackStyle,
+    ...(bot.face_shape !== BOT_ROLE_SHAPE[role] || bot.face_color !== BOT_ROLE_COLOR[role]
+      ? { savedFace: { face_shape: bot.face_shape, face_color: bot.face_color } } : {}),
+    ...(bot.skill_profile !== undefined ? { skillProfile: bot.skill_profile } : {}),
     name: bot.name,
     responsibility: existing?.responsibility || BOT_ROLE_RESPONSIBILITY[role],
     provider: fromWireProvider(bot.provider),
@@ -298,7 +302,7 @@ export function toWireProjectProfile(
     cleanup_worktrees: (profile.worktreeCleanup ?? global.worktreeCleanup) !== "manual",
     max_depth: 1,
     checks: [...profile.checks],
-    detected_stack: [],
+    detected_stack: [...(profile.detectedStack ?? [])],
     updated_at: null,
   };
 }
@@ -463,6 +467,7 @@ export function roleTypeUpdatePatch(
     current.responsibility === BOT_ROLE_RESPONSIBILITY[current.role];
   return {
     role: nextRole,
+    ...(current.role !== nextRole ? { savedFace: undefined } : {}),
     isolatedWorktree,
     ...(shouldUpdateResp ? { responsibility: BOT_ROLE_RESPONSIBILITY[nextRole] } : {}),
   };
@@ -506,6 +511,9 @@ function wireMatchesDefaults(
       && bot.effort === ref.effort
       && bot.worktree_isolated === ref.worktree_isolated
       && bot.enabled === ref.enabled
+      && bot.skill_profile === ref.skill_profile
+      && bot.face_shape === ref.face_shape
+      && bot.face_color === ref.face_color
       && (bot.face_style ?? DEFAULT_BOT_FACE_STYLE) === (ref.face_style ?? DEFAULT_BOT_FACE_STYLE)
     );
   });
@@ -551,6 +559,7 @@ export function fromWireProjectProfile(
     workMode: wire.work_mode ?? "isolated",
     maxParallelBots: Math.min(8, Math.max(1, wire.max_parallel_bots)),
     checks: [...wire.checks],
+    ...(wire.detected_stack?.length ? { detectedStack: [...wire.detected_stack] } : {}),
     roles,
     staleReasons: [...wire.stale_reasons],
     defaultThreadMode: wire.default_thread_mode ?? null,

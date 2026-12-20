@@ -43,7 +43,7 @@ test("a dropped stream shows reconnecting and loses nothing", async ({ page }) =
   await page.route(new URL("/api/threads/t-empty/events", page.url()).href, (route) =>
     route.fulfill({ status: 503 }), { times: 2 });
   await page.evaluate(() => fetch("/__mock/drop-streams"));
-  const banner = page.getByRole("status").filter({ hasText: "Can’t reach the Orbyn service" });
+  const banner = page.getByRole("status").filter({ hasText: "Can’t reach Orbyn." });
   await expect(banner).toBeVisible();
   await expect(stop).toBeHidden({ timeout: 16_000 });
   await expect(banner).toBeHidden();
@@ -325,13 +325,15 @@ test("usage opens through Settings search even when Account is unavailable", asy
   await expect(page.getByRole("link", { name: "Account", exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("searchbox", { name: "Search settings" }).fill("usage");
-  await page.getByRole("link", { name: "Usage", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Usage", exact: true }).click();
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("heading", { name: "Daily processed tokens" })).toBeVisible();
-  await usage.getByRole("tab", { name: "Usage" }).focus();
+  await usage.getByRole("tab", { name: "Tokens" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(usage.getByRole("tab", { name: "Cost" })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("ArrowRight");
   await expect(usage.getByRole("tab", { name: "Limits" })).toHaveAttribute("aria-selected", "true");
-  await expect(usage.getByText("Subscription window")).toBeVisible();
+  await expect(usage.getByRole("heading", { name: "Usage · Limits" })).toBeVisible();
   await expect(usage.getByText("Codex is signed out. Sign in with the CLI, then check again.")).toBeVisible();
   await expect(usage.getByRole("meter")).toHaveCount(0);
   await page.keyboard.press("t");

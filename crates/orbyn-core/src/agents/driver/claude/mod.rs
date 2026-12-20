@@ -399,6 +399,8 @@ impl EngineDriver for ClaudeDriver {
                 "args": args,
                 "cwd": spec.cwd,
                 "mcp": spec.mcp_url,
+                // Windows rides context by file path, so keep its content in the key.
+                "context": spec.context,
                 "settings": launch_settings(spec, self.auto_compact_window),
                 "config_dir": self.config_dir,
                 "base_url": self.base_url,
@@ -558,7 +560,12 @@ impl ClaudeDriver {
             write_private(&run_settings_path(spec), settings.to_string().as_bytes())?;
         }
         let config_dir = resolve_config_dir(self.config_dir.as_deref());
+        let context_file = args::context_file_path(spec);
         let args = args::run_args_with_resume_at(spec, &mcp_path, config_dir.as_deref(), resume_at);
+        if cfg!(windows) {
+            args::check_windows_command_line(command.program.as_os_str(), &command.prefix, &args)?;
+        }
+        args::write_context_file(spec, context_file.as_deref())?;
         let env = self.build_launch_env(
             spec,
             spec.confine.is_none() && parity::chrome::is_chrome_enabled(config_dir.as_deref()),
@@ -566,7 +573,8 @@ impl ClaudeDriver {
         let env_refs: Vec<(&str, &str)> =
             env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let process =
-            spawn_engine_confined(&command, &args, &spec.cwd, &env_refs, spec.confine.as_ref())?;
+            spawn_engine_confined(&command, &args, &spec.cwd, &env_refs, spec.confine.as_ref())
+                .inspect_err(|_| args::remove_context_file(context_file.as_deref()))?;
         track_worker_tree(spec, &process);
         Ok(process)
     }

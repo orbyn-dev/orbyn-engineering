@@ -1,4 +1,5 @@
 import type { BotFaceStyle } from "../bot-faces";
+import type { CrewBotConfig } from "../../../generated/CrewBotConfig";
 import type { CrewExecutionPolicy } from "../../../generated/CrewExecutionPolicy";
 import type { HomeBotRole as BotRole } from "./botRole";
 
@@ -14,6 +15,9 @@ export interface CrewRoleConfig {
   id: string;
   role: BotRole;
   faceStyle: BotFaceStyle;
+  // The setup table edits style, but must retain any custom face and skill binding.
+  savedFace?: Pick<CrewBotConfig, "face_shape" | "face_color">;
+  skillProfile?: string;
   name: string;
   responsibility: string;
   provider: string;
@@ -30,6 +34,7 @@ export interface ProjectCrewProfile {
   workMode: CrewWorkMode;
   maxParallelBots: number;
   checks: string[];
+  detectedStack?: string[];
   roles: CrewRoleConfig[];
   staleReasons?: string[];
   defaultThreadMode?: CrewThreadMode | null;

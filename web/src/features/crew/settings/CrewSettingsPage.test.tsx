@@ -333,8 +333,8 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(screen.queryByRole("region", { name: "Independent oracle" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Reviewer backtest" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Free disk space Crew needs" })).toBeNull();
-    expect(screen.queryByText(/Review capacity|Independent oracle|Reviewer backtest|Free disk space Crew needs/i)).toBeNull();
-    expect(screen.queryByRole("button", { name: /Open Review capacity|Open Escapes|Open Independent oracle|Open Reviewer backtest/ })).toBeNull();
+    expect(screen.queryByText(/Independent oracle|Reviewer backtest|Free disk space Crew needs/i)).toBeNull();
+    expect(screen.queryByRole("link", { name: /Open Independent oracle|Open Reviewer backtest/ })).toBeNull();
     expect(document.getElementById("crew-free-disk-space")).toBeNull();
   });
 
