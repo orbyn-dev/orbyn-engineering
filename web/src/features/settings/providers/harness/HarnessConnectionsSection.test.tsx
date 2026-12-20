@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -171,7 +171,8 @@ describe("HarnessConnectionsSection", () => {
 
     // Edit preserves extra_headers, focuses name input, and returns focus on Save
     const editBtn = within(existingCard).getByRole("button", { name: "Edit" });
-    await user.click(editBtn);
+    // WebKit pointer clicks can activate the trigger without focusing it.
+    fireEvent.click(editBtn);
     expect(screen.getByLabelText("Profile name")).toHaveFocus();
     expect(screen.getByText(/Existing sessions stay pinned/i)).toBeInTheDocument();
     const endpointInput = screen.getByLabelText("Endpoint URL");
@@ -186,7 +187,7 @@ describe("HarnessConnectionsSection", () => {
 
     // Add via preset + manual model ID + focus return on Cancel
     const addBtn = screen.getByRole("button", { name: "Add connection" });
-    await user.click(addBtn);
+    fireEvent.click(addBtn);
     expect(screen.getByLabelText("Profile name")).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(addBtn).toHaveFocus());
@@ -198,6 +199,7 @@ describe("HarnessConnectionsSection", () => {
     await user.type(modelInput, "deepseek-reasoner-manual");
     await user.click(screen.getByRole("button", { name: "Save connection" }));
 
+    await waitFor(() => expect(addBtn).toHaveFocus());
     const deepseekCard = await screen.findByRole("listitem", { name: "Harness profile DeepSeek Chat" });
     expect(within(deepseekCard).getByText("deepseek-reasoner-manual")).toBeInTheDocument();
 
