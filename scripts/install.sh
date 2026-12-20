@@ -59,7 +59,6 @@ cleanup() {
   if [ -n "$activating" ] && [ -f "$launcher" ] && [ ! -e "$stage/cli" ]; then
     mv "$home/cli" "$stage/cli" || echo "orbyn install: could not undo package switch" >&2
   fi
-  if [ -n "$launcher" ]; then rm -f "$launcher"; fi
   if [ -n "$stage" ]; then
     if [ ! -e "$home/cli" ] && [ -d "$stage.old" ]; then
       mv "$stage.old" "$home/cli" ||
@@ -67,6 +66,8 @@ cleanup() {
     fi
     rm -rf "$stage"
   fi
+  # Restoring cli can make a symlink to the launcher directory reachable again.
+  if [ -n "$launcher" ]; then rm -f "$launcher"; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -112,6 +113,8 @@ chmod 755 "$launcher"
 if [ -e "$home/cli" ]; then
   mv "$home/cli" "$stage.old"
 fi
+# A symlink inside the old package may have pointed to an external bin.
+[ -f "$launcher" ] || fail "ORBYN_INSTALL_DIR must stay reachable without the old cli."
 activating=1
 mv "$stage/cli" "$home/cli" || fail "could not activate the new command."
 mv -f "$launcher" "$bin/orbyn" || fail "could not publish the launcher."

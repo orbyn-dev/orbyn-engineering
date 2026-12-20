@@ -5,7 +5,7 @@
 // parity case run.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { machine, tmpdir } from "node:os";
@@ -311,6 +311,19 @@ test("the launcher cannot live inside the package or its backup", { skip }, asyn
     assert.equal(readFileSync(marker, "utf8"), "original");
     assert.equal(await launch(first.home, "--version"), windows ? process.version : "orbyn --version");
   }
+});
+
+test("a launcher reached through the old package stays usable after a refused upgrade", { skip: process.platform !== "darwin" }, async () => {
+  const { home, env, status, stderr } = await install();
+  assert.equal(status, 0, stderr);
+  const route = join(env.ORBYN_HOME, "cli", "bin");
+  symlinkSync(env.ORBYN_INSTALL_DIR, route);
+  const failed = await runIn(home, { ...env, ORBYN_INSTALL_DIR: route });
+  assert.notEqual(failed.status, 0);
+  assert.equal(execFileSync(join(route, "orbyn"), ["--version"], { encoding: "utf8" }).trim(), "orbyn --version");
+  assert.deepEqual(readdirSync(env.ORBYN_HOME), ["cli"]);
+  assert.deepEqual(readdirSync(env.ORBYN_INSTALL_DIR), ["orbyn"]);
+  assert.match(failed.stderr, /ORBYN_INSTALL_DIR/);
 });
 
 function serveArchive(entries) {
