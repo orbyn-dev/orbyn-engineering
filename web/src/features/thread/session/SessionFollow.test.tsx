@@ -95,6 +95,7 @@ it("lets the person reopen Session after a failed read and hides inaccessible re
 });
 
 it("re-reads only the affected thread after another editor wins a save", async () => {
+  const planRead = vi.spyOn(operations, "readSessionPlan");
   render(<Header />);
   const reads = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => url === path && (init?.method ?? "GET") === "GET");
   await waitFor(() => expect(reads()).toHaveLength(1));
@@ -106,6 +107,12 @@ it("re-reads only the affected thread after another editor wins a save", async (
   });
   expect(await screen.findByText("Invoice exports · 1/2 · Verify download")).toBeVisible();
   expect(reads()).toHaveLength(2);
+  await act(async () => {
+    await operations.updateSessionPlan("t-done", { expected_revision: 1, plan: null });
+  });
+  await waitFor(() => expect(screen.queryByText(/Invoice exports ·/)).toBeNull());
+  expect(reads()).toHaveLength(3);
+  expect(planRead.mock.calls.map(([, , options]) => options?.share)).toEqual([true, false, false]);
 });
 
 it.each(["menu", "follow"])("keeps a draft and its conflict choice across layout changes from the %s", async (entry) => {
