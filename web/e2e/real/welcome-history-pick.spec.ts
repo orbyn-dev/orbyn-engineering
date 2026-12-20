@@ -230,7 +230,7 @@ test("Welcome history picker lists 4 sessions newest-first, defaults to 3, and i
 
   await importButton.click();
 
-  await expect(page.getByRole("heading", { name: "Bringing in your agent history" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Agent history" })).toBeVisible();
   await expect(page.getByRole("progressbar", { name: "Import progress" })).toHaveAttribute("aria-valuenow", "100", { timeout: 30_000 });
   await expect(page.getByText("2 of 2")).toBeVisible();
   await expect(page.getByRole("button", { name: "Finish" })).toBeEnabled();

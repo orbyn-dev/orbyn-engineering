@@ -72,11 +72,12 @@ it("welcome-history-importing: imports each session, shows progress and the head
   render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[older, newer]} onBack={() => undefined} onFinish={() => undefined} />);
   await user.click(screen.getByRole("button", { name: "Import 2 sessions" }));
   // Focus moves to the progress-step heading for screen-reader and keyboard users.
-  expect(screen.getByRole("heading", { name: "Bringing in your agent history" })).toHaveFocus();
-  expect(screen.getByText("Importing 2 sessions as threads. You can keep using Orbyn while this runs.")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Agent history" })).toHaveFocus();
   const bar = screen.getByRole("progressbar", { name: "Import progress" });
   await waitFor(() => expect(bar).toHaveAttribute("aria-valuenow", "100"));
   expect(screen.getByText("2 of 2")).toBeInTheDocument();
+  expect(screen.getByText("Import complete")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Run in background" })).toBeNull();
   expect(imports()).toEqual([
     { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h1" } },
     { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h2" } },
@@ -86,8 +87,16 @@ it("welcome-history-importing: imports each session, shows progress and the head
 it("keeps Finish off until the import settles, then calls onFinish (frame welcome-history-importing)", async () => {
   const user = userEvent.setup();
   const onFinish = vi.fn();
+  const held = holdFetch("POST", "/api/history/import", { times: 1 });
   render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1")]} onBack={() => undefined} onFinish={onFinish} />);
   await user.click(screen.getByRole("button", { name: "Import 1 session" }));
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Back" })).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Run in background" })).toHaveFocus();
+  held.release();
+  await screen.findByText("Import complete");
+  expect(screen.getByRole("button", { name: "Finish" })).toHaveFocus();
   await waitFor(() => expect(screen.getByRole("button", { name: "Finish" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "Finish" }));
   expect(onFinish).toHaveBeenCalledTimes(1);
@@ -96,10 +105,14 @@ it("keeps Finish off until the import settles, then calls onFinish (frame welcom
 it("Run in background closes the welcome while the import carries on (frame welcome-history-importing)", async () => {
   const user = userEvent.setup();
   const onFinish = vi.fn();
+  const held = holdFetch("POST", "/api/history/import", { times: 1 });
   render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={onFinish} />);
   await user.click(screen.getByRole("button", { name: "Import 2 sessions" }));
-  // Run in background is always available: it does not wait for the import to settle.
+  expect(screen.getByText("Importing sessions as threads. You can keep working.")).toHaveAttribute("aria-live", "polite");
+  expect(screen.getByRole("button", { name: "Finish" })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "Run in background" }));
+  held.release();
+  await screen.findByText("Import complete");
   expect(onFinish).toHaveBeenCalledTimes(1);
 });
 
@@ -118,7 +131,7 @@ it("imports each session once and keeps the progress when the step is left and r
   // Continue: a fresh step over the same scan observes the running task instead of starting another,
   // so it shows the progress view directly, never the ready state.
   render(<HistoryImportStep onScanAgain={async () => undefined} sessions={sessions} onBack={() => undefined} onFinish={() => undefined} />);
-  expect(screen.getByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Agent history" })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100"));
   // Each session was imported exactly once across both mounts; the progress carried on, it did not restart.
   expect(imports()).toEqual([
@@ -134,8 +147,8 @@ it("counts a failed session and names where to retry it (frame welcome-history-i
   render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={() => undefined} />);
   await user.click(screen.getByRole("button", { name: "Import 2 sessions" }));
   await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100"));
-  expect(screen.getByText(/1 session couldn't be imported/)).toBeInTheDocument();
-  expect(screen.getByText("Done, with some left")).toBeInTheDocument();
+  expect(screen.getByText("1 session couldn't be imported. Retry in Settings › Providers.")).toBeInTheDocument();
+  expect(screen.getByText("Import finished with errors")).toBeInTheDocument();
   // Finish is still offered once everything has settled, failures and all.
   expect(screen.getByRole("button", { name: "Finish" })).toBeEnabled();
 });
@@ -205,7 +218,7 @@ it("welcome-history: Import sends only the chosen sessions, Pi rows included", a
     { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "s3" } },
     { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "s5" } },
   ]);
-  expect(screen.getByText("Importing 3 sessions as threads. You can keep using Orbyn while this runs.")).toBeInTheDocument();
+  expect(screen.getByText("3 of 3")).toBeInTheDocument();
 });
 
 it("welcome-history: with nothing chosen the Import button is disabled and starts nothing", async () => {

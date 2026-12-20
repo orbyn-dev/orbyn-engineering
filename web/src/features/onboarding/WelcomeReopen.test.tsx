@@ -111,7 +111,7 @@ it("welcome-reopen: a failed scan on reopening says it could not look, not that 
   seed([engine], [project]);
   useUi.getState().setWelcomeStep(4);
   render(<WelcomeHost needsProject={false} />);
-  expect(await screen.findByText(/couldn’t look for past sessions/)).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn’t scan past sessions/)).toBeInTheDocument();
   expect(screen.queryByText(/No past agent sessions found/)).toBeNull();
   expect(screen.getByRole("button", { name: "Finish" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Scan again" }));
@@ -146,11 +146,11 @@ it("welcome-reopen: Back after a failed reopened scan, then Continue with a succ
   seed([engine], [project]);
   useUi.getState().setWelcomeStep(4);
   render(<WelcomeHost needsProject={false} />);
-  expect(await screen.findByText(/couldn’t look for past sessions/)).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn’t scan past sessions/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Back" }));
   await user.click(await screen.findByRole("button", { name: "Continue" }));
   expect(await screen.findByText(/No past agent sessions found/)).toBeInTheDocument();
-  expect(screen.queryByText(/couldn’t look for past sessions/)).toBeNull();
+  expect(screen.queryByText(/Couldn’t scan past sessions/)).toBeNull();
 });
 
 it("onboarding card: Start chat opens a new chat, and Create my own opens guided or Crew setup", async () => {
