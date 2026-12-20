@@ -39,6 +39,34 @@ impl Core {
         Ok(target)
     }
 
+    /// Check a saved linked checkout against fresh Git membership, never a cached listing.
+    pub(crate) async fn verify_linked_checkout(
+        &self,
+        project: &str,
+        path: &Path,
+        branch: &str,
+    ) -> Result<()> {
+        let id = super::worktree_id_of(path);
+        let target = crate::in_repo(None, self.fresh_target(project, &id)).await?;
+        if !target.member
+            || target.is_main
+            || target.subfolder
+            || target.path != path
+            || target.reason().is_some()
+        {
+            return Err(CoreError::PolicyDenied(
+                "The scheduled worktree is missing, locked, or no longer belongs to this project."
+                    .into(),
+            ));
+        }
+        if target.record.detached || target.record.branch.as_deref() != Some(branch) {
+            return Err(CoreError::PolicyDenied(
+                "The scheduled worktree is no longer on its saved branch.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// A person's action, scoped by project and opaque worktree id, never a thread.
     /// All active runs in the target block writes; no caller can claim their identity.
     pub async fn explorer_file_action(

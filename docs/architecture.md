@@ -3393,8 +3393,10 @@ tries again at the next time. Changing a task by id replaces what it does and ke
 what it earned: its history, pause, token and, unless replaced, signing secret. It
 stays in its project, and its thread must be in that project too. The transactions that save
 a binding and queue a prompt each recheck the thread's project, working directory,
-worktree path and branch against the validated thread. Another thread's queued or running work
-in that checkout blocks the firing. Queue insertion checks occupancy
+worktree path and branch against the validated thread. Before queueing into a linked worktree, the
+service verifies that the checkout exists, belongs to the project, is unlocked and
+on the saved branch, and contains the thread's working directory. Another thread's queued or
+running work in the checkout blocks the firing. Queue insertion checks occupancy
 again in the same transaction, so two scheduled threads cannot claim the same
 worktree at once. A task may queue behind its own run.
 
