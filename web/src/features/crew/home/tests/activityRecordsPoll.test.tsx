@@ -55,7 +55,7 @@ describe("Activity records across polling", () => {
     expect(rows).toBe(5);
     const outer = initial.closest("details.ch-records-disclosure") as HTMLDetailsElement | null;
     expect(outer?.open).toBe(false);
-    for (const row of initial.querySelectorAll(":scope > details")) expect(row.open).toBe(false);
+    for (const row of initial.querySelectorAll<HTMLDetailsElement>(":scope > details")) expect(row.open).toBe(false);
     fireEvent.click(within(initial).getByText("Feature health"));
     expect(within(initial).getByText("Feature health").closest("details")?.open).toBe(true);
     expect(await within(initial).findByRole("alert")).toHaveTextContent(/Could not refresh feature health/);
