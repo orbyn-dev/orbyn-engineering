@@ -11,9 +11,8 @@ import type { ShellStatus } from "../../src/generated/ShellStatus";
  * reset, and the real background git-fetch loop on trusted vs untrusted repos (K26).
  */
 
-const CADENCE_HINT = "Saver waits 3 times longer, Performance half as long, never under one minute.";
-const PAUSE_RULES =
-  "Pauses on screen lock, and on battery or Low Power Mode in Saver. Running threads continue.";
+const PROFILE_HINT =
+  "Saver waits 3× longer, Performance half as long (min 1 min). Pauses on screen lock, and on battery or Low Power Mode in Saver.";
 
 type CapturedWrite = Record<string, { op: string; value?: unknown }>;
 
@@ -57,10 +56,7 @@ test("Settings › General persists typed intervals, clamps 0 to 1, updates /api
     await expect(performance).toBeVisible();
     await expect(gitInterval).toHaveValue("5");
     await expect(healthInterval).toHaveValue("5");
-    await expect(page.getByText(CADENCE_HINT, { exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Pause background work", exact: true })).toBeVisible();
-    await expect(page.getByText(PAUSE_RULES, { exact: true })).toBeVisible();
-    await expect(page.getByText("Screen locked", { exact: true })).toBeVisible();
+    await expect(page.getByText(PROFILE_HINT, { exact: true })).toBeVisible();
 
     const pref = async (key: string) =>
       (await service.api<{ key: string; value: unknown }[]>("GET", "/api/preferences")).find((row) => row.key === key)?.value;
@@ -109,8 +105,7 @@ test("Settings › General persists typed intervals, clamps 0 to 1, updates /api
     await expect(saver).toBeChecked({ timeout: 30_000 });
     await expect(gitInterval).toHaveValue("12");
     await expect(healthInterval).toHaveValue("30");
-    await expect(page.getByText("On battery power", { exact: true })).toBeVisible();
-    await expect(page.getByText("Low Power Mode", { exact: true })).toBeVisible();
+    await expect(page.getByText(PROFILE_HINT, { exact: true })).toBeVisible();
 
     // Typing 0 clamps to 1 in the field before sending; 0 is never sent on the wire.
     await gitInterval.fill("0");
