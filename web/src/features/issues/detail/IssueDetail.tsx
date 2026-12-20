@@ -17,7 +17,7 @@ import { issuesApi, useApiVersion, useEditOffered } from "../api";
 import { activityEventWords, capText, closedWords, isIssueKey, isTracker, linkedChecksWord, pullWord, stateWord, trackerName } from "../model/model";
 import type { IssueDetail as Detail, LinkedPullRequest } from "../contract";
 import { CommentBox } from "./IssueComment";
-import { IssueTitle, PickerEditor, useDescriptionEditor, type EditProps, type IssueWriter } from "./IssueEdit";
+import { IssueTitle, PickerEditor, useDescriptionEditor, type EditProps, type IssueWriter, type TextEdit } from "./IssueEdit";
 import { Person } from "../list/IssuePerson";
 import { ReactionBar } from "./IssueReactions";
 import { IssueStateButton } from "./IssueStateMenu";
@@ -128,7 +128,7 @@ function Entry({ issue }: { issue: Detail }) {
 }
 
 /** The post with the description editor and the reaction bar: the header's pencil, and the editor in place of the text while it is open. */
-function EditableEntry({ issue, edit }: { issue: Detail; edit: EditProps }) {
+function EditableEntry({ issue, edit }: { issue: Detail; edit: TextEdit }) {
   const { pencil, editor, editing } = useDescriptionEditor(edit);
   return (
     <article className="iss-entry">
@@ -155,7 +155,7 @@ function Activity({ events }: { events: Detail["activity"] }) {
 }
 
 /** `page` is the issue as a page: it adds the description pencil (Planned until the service offers editing) and the linked pull requests after the description; the panel tab does not. */
-export function Body({ issue, page = false, edit }: { issue: Detail; page?: boolean; edit?: EditProps & { writeKey: string } }) {
+export function Body({ issue, page = false, edit }: { issue: Detail; page?: boolean; edit?: TextEdit }) {
   const content = (
     <>
       {page && edit ? <EditableEntry issue={issue} edit={edit} /> : <Entry issue={issue} />}
@@ -299,7 +299,7 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
   return (
     <>
       <PageBar back={embedded ? undefined : { name: "issues" }} actions={issue && issue.linked_threads.length > 0 ? <LinkedThreadsChip issue={issue} /> : undefined}>
-        {issue ? <IssueTitle issue={issue} offered={offered} write={write} writing={writing} /> : <h1 tabIndex={-1} data-page-title>{embedded ? `Issue ${display}` : "Issue"}</h1>}
+        {issue ? <IssueTitle issue={issue} writeKey={writeKey} refreshing={read.refreshing} offered={offered} write={write} writing={writing} /> : <h1 tabIndex={-1} data-page-title>{embedded ? `Issue ${display}` : "Issue"}</h1>}
         {issue ? (
           <span className="page-sub iss-page-sub">
             <span className="page-sub-item iss-sub-meta" title={`${issue.display_key} · ${trackerName(issue.tracker)} · ${issue.scope}`}>
@@ -333,7 +333,7 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
             ) : null}
             <div className="iss-main">
               {read.status === "ready" ? (
-                <Body issue={read.data} page edit={{ issue: read.data, offered, write, writing, writeKey }} />
+                <Body issue={read.data} page edit={{ issue: read.data, offered, write, writing, writeKey, refreshing: read.refreshing }} />
               ) : null}
               <CommentBox
                 key={writeKey}
