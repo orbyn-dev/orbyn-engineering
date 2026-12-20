@@ -424,7 +424,7 @@ export function ModelPopover({
                 <NotVerifiedLabel show={showNotVerified(section)} id={notVerifiedId(section.engine.id)} />
               </div>
               {state ? (
-                <PickerGapRow gap={state.gap} host={state.host} showChip />
+                <PickerGapRow gap={state.gap} host={state.host} showChip={state.gap.title !== state.gap.chip.label} />
               ) : groupRows.map((entry) => {
                 const at = indexOf.get(entry) ?? -1;
                 const on = isSelected(entry);
