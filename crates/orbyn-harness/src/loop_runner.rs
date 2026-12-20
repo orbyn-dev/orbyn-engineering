@@ -1,5 +1,7 @@
-//! Bounded single-turn execution loop with cancel-first select and at-most-once terminal events.
+//! Bounded multi-step turn execution loop with cancel-first select, serial tool
+//! execution via `HostPort`, and at-most-once terminal events.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
@@ -8,22 +10,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::event::{HarnessEvent, TurnInput, TurnOutcome};
 use crate::model::{ModelChunk, ModelTransport};
+use crate::tools::{HostPort, NoToolsHost, ToolOutcome, ToolProposal, ToolResult};
 
-enum SendOutcome {
-    Sent,
-    Cancelled,
-    Closed,
-    EventLimitExceeded,
+enum StepOutcome {
+    Done(Vec<ToolProposal>),
+    Terminate(Option<TurnOutcome>),
 }
 
-enum CloseOutcome {
-    ClosedAll,
-    Cancelled,
-    ChannelClosed,
-    EventLimitExceeded,
-}
-
-/// Ensures the spawned transport task is always cancelled and aborted if `run_turn` is dropped.
+/// Ensures the spawned transport task is always cancelled and aborted if the step is dropped.
 struct TransportGuard {
     cancel: CancellationToken,
     task: Option<JoinHandle<Result<(), String>>>,
@@ -55,16 +49,104 @@ impl Drop for TransportGuard {
     }
 }
 
-/// Runs one bounded model turn and emits framed `HarnessEvent`s onto `events`.
+struct TurnState {
+    output_bytes: usize,
+    emitted_events: usize,
+    terminal_emitted: bool,
+    max_events: usize,
+    max_output_bytes: usize,
+    seen_call_ids: HashSet<String>,
+}
+
+impl TurnState {
+    fn check_output_bytes(&mut self, delta_len: usize) -> Result<(), Option<TurnOutcome>> {
+        self.output_bytes = self.output_bytes.saturating_add(delta_len);
+        if self.output_bytes > self.max_output_bytes {
+            return Err(Some(TurnOutcome::Failed(format!(
+                "harness output limit exceeded ({} bytes)",
+                self.max_output_bytes
+            ))));
+        }
+        Ok(())
+    }
+
+    async fn emit(
+        &mut self,
+        events: &mpsc::Sender<HarnessEvent>,
+        cancel: &CancellationToken,
+        event: HarnessEvent,
+    ) -> Result<(), Option<TurnOutcome>> {
+        if self.emitted_events >= self.max_events {
+            return Err(Some(TurnOutcome::Failed(format!(
+                "harness event limit exceeded ({} events)",
+                self.max_events
+            ))));
+        }
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(Some(TurnOutcome::Cancelled)),
+            sent = events.send(event) => {
+                if sent.is_ok() {
+                    self.emitted_events += 1;
+                    Ok(())
+                } else {
+                    self.terminal_emitted = true;
+                    Err(None)
+                }
+            }
+        }
+    }
+
+    async fn close_open_messages(
+        &mut self,
+        events: &mpsc::Sender<HarnessEvent>,
+        cancel: &CancellationToken,
+        leftover_open: &mut bool,
+        leftover_id: &str,
+        text_started: &mut bool,
+        message_id: &str,
+    ) -> Result<(), Option<TurnOutcome>> {
+        if *leftover_open {
+            let end = HarnessEvent::Leftover(Box::new(HarnessEvent::TextEnd {
+                message_id: leftover_id.to_owned(),
+            }));
+            self.emit(events, cancel, end).await?;
+            *leftover_open = false;
+        }
+        if *text_started {
+            let end = HarnessEvent::TextEnd {
+                message_id: message_id.to_owned(),
+            };
+            self.emit(events, cancel, end).await?;
+            *text_started = false;
+        }
+        Ok(())
+    }
+}
+
+/// Runs one bounded model turn with `NoToolsHost` (denying all tool proposals).
+pub async fn run_turn(
+    input: TurnInput,
+    transport: Arc<dyn ModelTransport>,
+    events: mpsc::Sender<HarnessEvent>,
+    cancel: CancellationToken,
+) {
+    run_turn_with_host(input, transport, Arc::new(NoToolsHost), events, cancel).await;
+}
+
+/// Runs one bounded multi-step model turn and emits framed `HarnessEvent`s onto `events`.
 ///
 /// Guarantees:
 /// - Validates finite `TurnLimits` before invoking the transport.
 /// - Cancels promptly even under downstream channel backpressure (`biased;` select).
-/// - Never leaks the spawned transport task if `run_turn` is aborted or dropped.
+/// - Never leaks the spawned transport task if the turn is aborted or dropped.
+/// - Executes tool proposals serially in deterministic order via `host` and feeds
+///   paired `ToolResult`s into the next step up to `input.limits.max_steps`.
 /// - Emits at most one `HarnessEvent::Finished(...)` terminal event and drops late chunks.
-pub async fn run_turn(
-    input: TurnInput,
+pub async fn run_turn_with_host(
+    mut input: TurnInput,
     transport: Arc<dyn ModelTransport>,
+    host: Arc<dyn HostPort>,
     events: mpsc::Sender<HarnessEvent>,
     cancel: CancellationToken,
 ) {
@@ -82,6 +164,122 @@ pub async fn run_turn(
         return;
     }
 
+    let mut state = TurnState {
+        output_bytes: 0,
+        emitted_events: 0,
+        terminal_emitted: false,
+        max_events: input.limits.max_events,
+        max_output_bytes: input.limits.max_output_bytes,
+        seen_call_ids: HashSet::new(),
+    };
+
+    let max_steps = input.limits.max_steps;
+    let mut final_outcome: Option<TurnOutcome> = None;
+
+    for step_num in 1..=max_steps {
+        if cancel.is_cancelled() {
+            final_outcome = Some(TurnOutcome::Cancelled);
+            break;
+        }
+
+        let proposals = match run_model_step(
+            &input,
+            step_num,
+            Arc::clone(&transport),
+            &events,
+            &cancel,
+            &mut state,
+        )
+        .await
+        {
+            StepOutcome::Done(proposals) => proposals,
+            StepOutcome::Terminate(outcome) => {
+                final_outcome = outcome;
+                break;
+            }
+        };
+
+        if proposals.is_empty() {
+            final_outcome = Some(TurnOutcome::Completed);
+            break;
+        }
+
+        if let Err(early) =
+            execute_step_tools(&mut input, proposals, &host, &events, &cancel, &mut state).await
+        {
+            final_outcome = early;
+            break;
+        }
+
+        if step_num == max_steps {
+            final_outcome = Some(TurnOutcome::Failed(format!(
+                "harness step limit exceeded ({max_steps} steps)"
+            )));
+            break;
+        }
+    }
+
+    if !state.terminal_emitted
+        && let Some(outcome) = final_outcome
+    {
+        let _ = events.send(HarnessEvent::Finished(outcome)).await;
+    }
+}
+
+async fn execute_step_tools(
+    input: &mut TurnInput,
+    proposals: Vec<ToolProposal>,
+    host: &Arc<dyn HostPort>,
+    events: &mpsc::Sender<HarnessEvent>,
+    cancel: &CancellationToken,
+    state: &mut TurnState,
+) -> Result<(), Option<TurnOutcome>> {
+    for proposal in proposals {
+        let call_event = HarnessEvent::ToolCall {
+            call_id: proposal.call_id.clone(),
+            name: proposal.name.clone(),
+            arguments: proposal.arguments.clone(),
+        };
+        state.emit(events, cancel, call_event).await?;
+
+        let tool_cancel = cancel.child_token();
+        let outcome = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                tool_cancel.cancel();
+                return Err(Some(TurnOutcome::Cancelled));
+            }
+            outcome = host.execute_tool(proposal.clone(), tool_cancel.clone()) => outcome,
+        };
+
+        if matches!(outcome, ToolOutcome::Cancelled) || cancel.is_cancelled() {
+            return Err(Some(TurnOutcome::Cancelled));
+        }
+
+        let result_event = HarnessEvent::ToolResult {
+            call_id: proposal.call_id.clone(),
+            name: proposal.name.clone(),
+            outcome: outcome.clone(),
+        };
+        state.emit(events, cancel, result_event).await?;
+
+        input.tool_results.push(ToolResult {
+            call_id: proposal.call_id,
+            name: proposal.name,
+            outcome,
+        });
+    }
+    Ok(())
+}
+
+async fn run_model_step(
+    input: &TurnInput,
+    step_num: usize,
+    transport: Arc<dyn ModelTransport>,
+    events: &mpsc::Sender<HarnessEvent>,
+    cancel: &CancellationToken,
+    state: &mut TurnState,
+) -> StepOutcome {
     let inner_cancel = cancel.child_token();
     let (chunk_tx, mut chunk_rx) =
         mpsc::channel::<ModelChunk>(input.limits.stream_channel_capacity);
@@ -94,21 +292,17 @@ pub async fn run_turn(
     });
     let mut transport_guard = TransportGuard::new(inner_cancel.clone(), transport_task);
 
-    let message_id = format!("harness-{}-msg-1", input.run_id);
-    let leftover_id = format!("harness-{}-leftover", input.run_id);
+    let message_id = format!("harness-{}-msg-{step_num}", input.run_id);
+    let leftover_id = format!("harness-{}-step-{step_num}-leftover", input.run_id);
     let mut text_started = false;
     let mut leftover_open = false;
-    let mut output_bytes: usize = 0;
-    let mut emitted_events: usize = 0;
-    let mut terminal_emitted = false;
-    let max_events = input.limits.max_events;
-    let max_output_bytes = input.limits.max_output_bytes;
+    let mut proposals = Vec::new();
 
-    let outcome = loop {
+    let loop_result: Option<StepOutcome> = loop {
         let next_chunk = tokio::select! {
             biased;
             _ = cancel.cancelled() => {
-                break Some(TurnOutcome::Cancelled);
+                break Some(StepOutcome::Terminate(Some(TurnOutcome::Cancelled)));
             }
             chunk = chunk_rx.recv() => chunk,
         };
@@ -119,56 +313,24 @@ pub async fn run_turn(
 
         match chunk {
             ModelChunk::LeftoverText(delta) => {
-                output_bytes = output_bytes.saturating_add(delta.len());
-                if output_bytes > max_output_bytes {
-                    break Some(TurnOutcome::Failed(format!(
-                        "harness output limit exceeded ({max_output_bytes} bytes)"
-                    )));
+                if let Err(early) = state.check_output_bytes(delta.len()) {
+                    break Some(StepOutcome::Terminate(early));
                 }
                 if !leftover_open {
                     let start = HarnessEvent::Leftover(Box::new(HarnessEvent::TextStart {
                         message_id: leftover_id.clone(),
                     }));
-                    match send_non_terminal(
-                        &events,
-                        &cancel,
-                        start,
-                        &mut emitted_events,
-                        max_events,
-                    )
-                    .await
-                    {
-                        SendOutcome::Sent => leftover_open = true,
-                        SendOutcome::Cancelled => break Some(TurnOutcome::Cancelled),
-                        SendOutcome::Closed => {
-                            terminal_emitted = true;
-                            break None;
-                        }
-                        SendOutcome::EventLimitExceeded => {
-                            break Some(TurnOutcome::Failed(format!(
-                                "harness event limit exceeded ({max_events} events)"
-                            )));
-                        }
+                    if let Err(early) = state.emit(events, cancel, start).await {
+                        break Some(StepOutcome::Terminate(early));
                     }
+                    leftover_open = true;
                 }
                 let content = HarnessEvent::Leftover(Box::new(HarnessEvent::TextDelta {
                     message_id: leftover_id.clone(),
                     delta,
                 }));
-                match send_non_terminal(&events, &cancel, content, &mut emitted_events, max_events)
-                    .await
-                {
-                    SendOutcome::Sent => {}
-                    SendOutcome::Cancelled => break Some(TurnOutcome::Cancelled),
-                    SendOutcome::Closed => {
-                        terminal_emitted = true;
-                        break None;
-                    }
-                    SendOutcome::EventLimitExceeded => {
-                        break Some(TurnOutcome::Failed(format!(
-                            "harness event limit exceeded ({max_events} events)"
-                        )));
-                    }
+                if let Err(early) = state.emit(events, cancel, content).await {
+                    break Some(StepOutcome::Terminate(early));
                 }
             }
             ModelChunk::TextDelta(delta) => {
@@ -176,227 +338,113 @@ pub async fn run_turn(
                     let end = HarnessEvent::Leftover(Box::new(HarnessEvent::TextEnd {
                         message_id: leftover_id.clone(),
                     }));
-                    match send_non_terminal(&events, &cancel, end, &mut emitted_events, max_events)
-                        .await
-                    {
-                        SendOutcome::Sent => leftover_open = false,
-                        SendOutcome::Cancelled => break Some(TurnOutcome::Cancelled),
-                        SendOutcome::Closed => {
-                            terminal_emitted = true;
-                            break None;
-                        }
-                        SendOutcome::EventLimitExceeded => {
-                            break Some(TurnOutcome::Failed(format!(
-                                "harness event limit exceeded ({max_events} events)"
-                            )));
-                        }
+                    if let Err(early) = state.emit(events, cancel, end).await {
+                        break Some(StepOutcome::Terminate(early));
                     }
+                    leftover_open = false;
                 }
-                output_bytes = output_bytes.saturating_add(delta.len());
-                if output_bytes > max_output_bytes {
-                    break Some(TurnOutcome::Failed(format!(
-                        "harness output limit exceeded ({max_output_bytes} bytes)"
-                    )));
+                if let Err(early) = state.check_output_bytes(delta.len()) {
+                    break Some(StepOutcome::Terminate(early));
                 }
                 if !text_started {
                     let start = HarnessEvent::TextStart {
                         message_id: message_id.clone(),
                     };
-                    match send_non_terminal(
-                        &events,
-                        &cancel,
-                        start,
-                        &mut emitted_events,
-                        max_events,
-                    )
-                    .await
-                    {
-                        SendOutcome::Sent => text_started = true,
-                        SendOutcome::Cancelled => break Some(TurnOutcome::Cancelled),
-                        SendOutcome::Closed => {
-                            terminal_emitted = true;
-                            break None;
-                        }
-                        SendOutcome::EventLimitExceeded => {
-                            break Some(TurnOutcome::Failed(format!(
-                                "harness event limit exceeded ({max_events} events)"
-                            )));
-                        }
+                    if let Err(early) = state.emit(events, cancel, start).await {
+                        break Some(StepOutcome::Terminate(early));
                     }
+                    text_started = true;
                 }
                 let content = HarnessEvent::TextDelta {
                     message_id: message_id.clone(),
                     delta,
                 };
-                match send_non_terminal(&events, &cancel, content, &mut emitted_events, max_events)
-                    .await
-                {
-                    SendOutcome::Sent => {}
-                    SendOutcome::Cancelled => break Some(TurnOutcome::Cancelled),
-                    SendOutcome::Closed => {
-                        terminal_emitted = true;
-                        break None;
-                    }
-                    SendOutcome::EventLimitExceeded => {
-                        break Some(TurnOutcome::Failed(format!(
-                            "harness event limit exceeded ({max_events} events)"
-                        )));
-                    }
+                if let Err(early) = state.emit(events, cancel, content).await {
+                    break Some(StepOutcome::Terminate(early));
                 }
             }
+            ModelChunk::ToolCall(proposal) => {
+                if proposal.call_id.trim().is_empty() {
+                    break Some(StepOutcome::Terminate(Some(TurnOutcome::Failed(
+                        "tool proposal has empty call_id".into(),
+                    ))));
+                }
+                if !state.seen_call_ids.insert(proposal.call_id.clone()) {
+                    break Some(StepOutcome::Terminate(Some(TurnOutcome::Failed(format!(
+                        "duplicate tool call id in turn: {}",
+                        proposal.call_id
+                    )))));
+                }
+                if proposals.len() >= state.max_events {
+                    break Some(StepOutcome::Terminate(Some(TurnOutcome::Failed(format!(
+                        "harness tool proposal limit exceeded ({} proposals)",
+                        state.max_events
+                    )))));
+                }
+                proposals.push(proposal);
+            }
             ModelChunk::Complete => {
-                match close_open_messages(
-                    &events,
-                    &cancel,
-                    &mut leftover_open,
-                    &leftover_id,
-                    &mut text_started,
-                    &message_id,
-                    &mut emitted_events,
-                    max_events,
-                )
-                .await
+                match state
+                    .close_open_messages(
+                        events,
+                        cancel,
+                        &mut leftover_open,
+                        &leftover_id,
+                        &mut text_started,
+                        &message_id,
+                    )
+                    .await
                 {
-                    CloseOutcome::ClosedAll => break Some(TurnOutcome::Completed),
-                    CloseOutcome::Cancelled => break Some(TurnOutcome::Cancelled),
-                    CloseOutcome::ChannelClosed => {
-                        terminal_emitted = true;
-                        break None;
-                    }
-                    CloseOutcome::EventLimitExceeded => {
-                        break Some(TurnOutcome::Failed(format!(
-                            "harness event limit exceeded ({max_events} events)"
-                        )));
-                    }
+                    Ok(()) => break Some(StepOutcome::Done(std::mem::take(&mut proposals))),
+                    Err(early) => break Some(StepOutcome::Terminate(early)),
                 }
             }
             ModelChunk::Error(message) => {
-                break Some(TurnOutcome::Failed(message));
+                break Some(StepOutcome::Terminate(Some(TurnOutcome::Failed(message))));
             }
         }
     };
 
     drop(chunk_rx);
 
-    let final_outcome = match outcome {
-        Some(outcome) => {
-            transport_guard.abort();
-            Some(outcome)
-        }
-        None if terminal_emitted => {
-            transport_guard.abort();
-            None
-        }
-        None => {
-            if let Some(mut task) = transport_guard.take_task() {
-                let join_result = tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => {
-                        inner_cancel.cancel();
-                        task.abort();
-                        None
-                    }
-                    res = &mut task => Some(res),
-                };
+    if let Some(result) = loop_result {
+        transport_guard.abort();
+        return result;
+    }
+
+    if let Some(mut task) = transport_guard.take_task() {
+        let join_result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
                 inner_cancel.cancel();
-                match join_result {
-                    None => Some(TurnOutcome::Cancelled),
-                    Some(Ok(Ok(()))) => {
-                        match close_open_messages(
-                            &events,
-                            &cancel,
-                            &mut leftover_open,
-                            &leftover_id,
-                            &mut text_started,
-                            &message_id,
-                            &mut emitted_events,
-                            max_events,
-                        )
-                        .await
-                        {
-                            CloseOutcome::ClosedAll => Some(TurnOutcome::Completed),
-                            CloseOutcome::Cancelled => Some(TurnOutcome::Cancelled),
-                            CloseOutcome::ChannelClosed => {
-                                terminal_emitted = true;
-                                None
-                            }
-                            CloseOutcome::EventLimitExceeded => Some(TurnOutcome::Failed(format!(
-                                "harness event limit exceeded ({max_events} events)"
-                            ))),
-                        }
-                    }
-                    Some(Ok(Err(err))) => Some(TurnOutcome::Failed(err)),
-                    Some(Err(join_err)) => Some(TurnOutcome::Failed(format!(
-                        "model transport task failed: {join_err}"
-                    ))),
-                }
-            } else {
-                Some(TurnOutcome::Completed)
+                task.abort();
+                None
             }
-        }
-    };
-
-    if !terminal_emitted && let Some(outcome) = final_outcome {
-        let _ = events.send(HarnessEvent::Finished(outcome)).await;
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn close_open_messages(
-    events: &mpsc::Sender<HarnessEvent>,
-    cancel: &CancellationToken,
-    leftover_open: &mut bool,
-    leftover_id: &str,
-    text_started: &mut bool,
-    message_id: &str,
-    emitted: &mut usize,
-    max_events: usize,
-) -> CloseOutcome {
-    if *leftover_open {
-        let end = HarnessEvent::Leftover(Box::new(HarnessEvent::TextEnd {
-            message_id: leftover_id.to_owned(),
-        }));
-        match send_non_terminal(events, cancel, end, emitted, max_events).await {
-            SendOutcome::Sent => *leftover_open = false,
-            SendOutcome::Cancelled => return CloseOutcome::Cancelled,
-            SendOutcome::Closed => return CloseOutcome::ChannelClosed,
-            SendOutcome::EventLimitExceeded => return CloseOutcome::EventLimitExceeded,
-        }
-    }
-    if *text_started {
-        let end = HarnessEvent::TextEnd {
-            message_id: message_id.to_owned(),
+            res = &mut task => Some(res),
         };
-        match send_non_terminal(events, cancel, end, emitted, max_events).await {
-            SendOutcome::Sent => *text_started = false,
-            SendOutcome::Cancelled => return CloseOutcome::Cancelled,
-            SendOutcome::Closed => return CloseOutcome::ChannelClosed,
-            SendOutcome::EventLimitExceeded => return CloseOutcome::EventLimitExceeded,
+        inner_cancel.cancel();
+        match join_result {
+            None => StepOutcome::Terminate(Some(TurnOutcome::Cancelled)),
+            Some(Ok(Ok(()))) => match state
+                .close_open_messages(
+                    events,
+                    cancel,
+                    &mut leftover_open,
+                    &leftover_id,
+                    &mut text_started,
+                    &message_id,
+                )
+                .await
+            {
+                Ok(()) => StepOutcome::Done(proposals),
+                Err(early) => StepOutcome::Terminate(early),
+            },
+            Some(Ok(Err(err))) => StepOutcome::Terminate(Some(TurnOutcome::Failed(err))),
+            Some(Err(join_err)) => StepOutcome::Terminate(Some(TurnOutcome::Failed(format!(
+                "model transport task failed: {join_err}"
+            )))),
         }
-    }
-    CloseOutcome::ClosedAll
-}
-
-async fn send_non_terminal(
-    events: &mpsc::Sender<HarnessEvent>,
-    cancel: &CancellationToken,
-    event: HarnessEvent,
-    emitted: &mut usize,
-    max_events: usize,
-) -> SendOutcome {
-    if *emitted >= max_events {
-        return SendOutcome::EventLimitExceeded;
-    }
-    tokio::select! {
-        biased;
-        _ = cancel.cancelled() => SendOutcome::Cancelled,
-        sent = events.send(event) => {
-            if sent.is_ok() {
-                *emitted += 1;
-                SendOutcome::Sent
-            } else {
-                SendOutcome::Closed
-            }
-        }
+    } else {
+        StepOutcome::Done(proposals)
     }
 }

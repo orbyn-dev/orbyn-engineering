@@ -5,8 +5,8 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    HarnessError, HarnessEvent, ModelChunk, ScriptStep, ScriptedModel, TurnInput, TurnLimits,
-    TurnOutcome, run_turn,
+    HarnessError, HarnessEvent, ModelChunk, ScriptStep, ScriptedModel, ToolOutcome, TurnInput,
+    TurnLimits, TurnOutcome, run_turn,
 };
 
 fn turn_input(prompt: &str) -> TurnInput {
@@ -17,6 +17,7 @@ fn turn_input(prompt: &str) -> TurnInput {
         context: "workspace context".into(),
         model: None,
         limits: TurnLimits::default(),
+        tool_results: Vec::new(),
     }
 }
 
@@ -244,14 +245,14 @@ async fn leftover_chunks_are_wrapped_with_dedicated_message_id() {
         events,
         vec![
             HarnessEvent::Leftover(Box::new(HarnessEvent::TextStart {
-                message_id: "harness-run-1-leftover".into(),
+                message_id: "harness-run-1-step-1-leftover".into(),
             })),
             HarnessEvent::Leftover(Box::new(HarnessEvent::TextDelta {
-                message_id: "harness-run-1-leftover".into(),
+                message_id: "harness-run-1-step-1-leftover".into(),
                 delta: "Earlier background note.".into(),
             })),
             HarnessEvent::Leftover(Box::new(HarnessEvent::TextEnd {
-                message_id: "harness-run-1-leftover".into(),
+                message_id: "harness-run-1-step-1-leftover".into(),
             })),
             HarnessEvent::TextStart {
                 message_id: "harness-run-1-msg-1".into(),
@@ -348,4 +349,16 @@ fn frozen_schema_round_trips_through_json() {
     let decoded_event: HarnessEvent =
         serde_json::from_str(&encoded_event).expect("deserialize event");
     assert_eq!(decoded_event, event);
+
+    let tool_event = HarnessEvent::ToolResult {
+        call_id: "call-1".into(),
+        name: "read_file".into(),
+        outcome: ToolOutcome::Denied {
+            reason: "read-only".into(),
+        },
+    };
+    let encoded_tool = serde_json::to_string(&tool_event).expect("serialize tool event");
+    let decoded_tool: HarnessEvent =
+        serde_json::from_str(&encoded_tool).expect("deserialize tool event");
+    assert_eq!(decoded_tool, tool_event);
 }
