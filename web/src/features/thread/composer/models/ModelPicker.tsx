@@ -15,6 +15,7 @@ import { ModelReadiness } from "./ModelReadiness";
 import { UnmanagedLabel } from "../../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../../product/engines/unmanaged";
 import { closingProps, Presence } from "../../../../ui/Presence";
+import { tabbables } from "../../../../ui/focusReturn";
 import { usePopover } from "../../../../ui/usePopover";
 import {
   modelKey,
@@ -82,17 +83,20 @@ export function FloatingPicker({
     const viewport = { width: window.innerWidth, height: window.innerHeight };
     // Chosen once, for the tallest it can get, so switching tabs cannot move it.
     const tallest = Math.max(element.offsetHeight, Number.parseFloat(getComputedStyle(element).maxHeight) || 0);
-    side.current ??= chooseSide(anchor, tallest, viewport);
-    const place = placeFloating(
-      anchor,
-      { width: element.offsetWidth, height: element.offsetHeight },
-      viewport,
-      side.current,
-    );
-    element.style.left = `${place.left}px`;
-    element.style.top = `${place.top}px`;
-    element.style.transformOrigin = place.origin;
-  });
+    const placement = side.current ??= chooseSide(anchor, tallest, viewport);
+    // Readiness rows can arrive without a parent render. Keep the same side and clamp again.
+    const position = () => {
+      const place = placeFloating(anchor, { width: element.offsetWidth, height: element.offsetHeight }, viewport, placement);
+      element.style.left = `${place.left}px`;
+      element.style.top = `${place.top}px`;
+      element.style.transformOrigin = place.origin;
+    };
+    position();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(position);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [anchor, ref]);
   return createPortal(
     <div ref={ref} className={className} role="dialog" aria-label={label} onKeyDown={onKeyDown} {...closingProps(closing)}>
       {children}
@@ -196,11 +200,14 @@ export function ModelPopover({
   const search = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  // Two stops in visual order, search then the provider chips: Tab goes search -> chips and closes after
-  // them; Shift+Tab the reverse.
-  const stops = [
+  const readiness = useRef<HTMLElement>(null);
+  // Checks arrive independently. Include only the enabled actions present when Tab is pressed.
+  const stops = () => [
     { root: search, focus: () => input.current?.focus() },
     { root: chips, focus: () => chips.current?.querySelector<HTMLElement>('button[tabindex="0"]')?.focus() },
+    ...(readiness.current ? tabbables(readiness.current) : []).map((button) => ({
+      root: { current: button }, focus: () => button.focus(),
+    })),
   ];
   const popover = usePopover({
     kind: "menu",
@@ -397,9 +404,9 @@ export function ModelPopover({
         </div>
       </div>
       {visible.some(({ state }) => state == null) ? (
-        <section className="model-readiness-list" aria-label="Provider readiness">
+        <section ref={readiness} className="model-readiness-list" aria-label="Provider readiness">
           {visible.filter(({ state }) => state == null).map(({ section }) => (
-            <ModelReadiness key={section.key} engine={section.engine.id} />
+            <ModelReadiness key={section.key} engine={section.engine.id} name={section.name} beforeRecheck={() => input.current?.focus({ preventScroll: true })} />
           ))}
         </section>
       ) : null}
