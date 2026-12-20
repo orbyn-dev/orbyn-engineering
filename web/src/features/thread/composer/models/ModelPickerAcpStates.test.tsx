@@ -64,7 +64,7 @@ it("draws Signed out, Start failed and Not verified rows for ACP engines (frame 
   const signed = group("Kiro");
   expect(within(signed).getByText("Signed out", { selector: "b" })).toBeVisible();
   expect(within(signed).getByText("Kiro isn't signed in. Run kiro-cli login, then try again.")).toBeVisible();
-  expect(within(signed).getAllByText("Signed out")).toHaveLength(2);
+  expect(within(signed).getAllByText("Signed out")).toHaveLength(1);
   expect(within(signed).queryByRole("button")).toBeNull();
   expect(within(group("GLM")).getByText("GLM isn't signed in. Sign in with its own app, then try again.")).toBeVisible();
 
@@ -74,9 +74,8 @@ it("draws Signed out, Start failed and Not verified rows for ACP engines (frame 
     ["Kimi Code", "Couldn't run Kimi Code. The agent did not open a session."],
   ] as const) {
     const row = group(name);
-    expect(within(row).getAllByText("Start failed")).toHaveLength(2);
-    // The service has no start route, so the row names Settings > Providers and offers no button that would only reread the status.
-    expect(within(row).getByText(`${sentence} Open Settings > Providers to start it.`)).toBeVisible();
+    expect(within(row).getAllByText("Start failed")).toHaveLength(1);
+    expect(within(row).getByText(sentence)).toBeVisible();
     expect(within(row).queryByRole("button")).toBeNull();
   }
 
@@ -99,6 +98,23 @@ it("draws Signed out, Start failed and Not verified rows for ACP engines (frame 
   for (const id of ["kiro", "droid", "omp", "mistral-vibe", "glm", "kimi"]) expect(picker.queryByRole("option", { name: new RegExp(`${id} model`) })).toBeNull();
 });
 
+it("directs DeepSeek accounts to API keys and keeps external CLI sign-in commands", async () => {
+  serveProviders([]);
+  const picker = await open([
+    claude,
+    engine("deepseek", "DeepSeek Harness", { auth: "logged_out" }),
+    engine("deepseek:work", "Work", signedOut("Sign in through its own CLI.", { sign_in_command: "dsh login" })),
+    engine("kiro", "Kiro", { auth: "logged_out", sign_in_command: "kiro-cli login" }),
+  ]);
+  for (const name of ["DeepSeek Harness", "Work"]) {
+    const row = within(picker.getByRole("group", { name }));
+    expect(row.getByText("Signed out")).toBeVisible();
+    expect(row.getByText("Check your API key in Settings → Providers → DeepSeek Harness → Connections.")).toBeVisible();
+    expect(row.queryByText(/CLI|dsh login|own app/)).toBeNull();
+  }
+  expect(within(picker.getByRole("group", { name: "Kiro" })).getByText("Run kiro-cli login, then try again.")).toBeVisible();
+});
+
 it("draws the same rows at 640 px, with a mix of states (frame acp-status-picker-states-narrow)", async () => {
   setViewportWidth(640);
   const kiro = engine("kiro", "Kiro", { installed: false });
@@ -112,10 +128,10 @@ it("draws the same rows at 640 px, with a mix of states (frame acp-status-picker
   const group = (name: string) => picker.getByRole("group", { name });
 
   expect(within(group("Kiro")).getByText("kiro isn’t installed on this computer.")).toBeVisible();
-  expect(within(group("Oh My Pi")).getAllByText("Signed out")).toHaveLength(2);
+  expect(within(group("Oh My Pi")).getAllByText("Signed out")).toHaveLength(1);
   expect(within(group("Oh My Pi")).getByText("Oh My Pi isn't signed in. Sign in with its own app, then try again.")).toBeVisible();
-  expect(within(group("Mistral Vibe")).getAllByText("Start failed")).toHaveLength(2);
-  expect(within(group("Mistral Vibe")).getByText("Couldn't run Mistral Vibe. The agent did not open a session. Open Settings > Providers to start it.")).toBeVisible();
+  expect(within(group("Mistral Vibe")).getAllByText("Start failed")).toHaveLength(1);
+  expect(within(group("Mistral Vibe")).getByText("Couldn't run Mistral Vibe. The agent did not open a session.")).toBeVisible();
   // The three ready engines list their model; the three states list none.
   for (const id of ["droid", "glm", "kimi"]) expect(picker.getByRole("option", { name: new RegExp(`${id} model`) })).toBeVisible();
   for (const id of ["kiro", "omp", "mistral-vibe"]) expect(picker.queryByRole("option", { name: new RegExp(`${id} model`) })).toBeNull();
