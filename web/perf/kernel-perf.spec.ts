@@ -338,39 +338,41 @@ test("Crew Activity opening and Return Briefing loading", async () => {
   try {
     await page.goto(`${service.page}#/crew/activity`);
     await expect(page.getByRole("heading", { name: "Project activity", exact: true })).toBeVisible({ timeout: 45_000 });
-    await expect(page.locator(".ch-activity-coverage")).toBeVisible({ timeout: 30_000 });
-    const summary = page.locator("details").filter({ has: page.locator("summary", { hasText: /^While you were away$/ }) }).locator("> summary");
-    await expect(summary).toBeVisible({ timeout: 30_000 });
-    const details = page.locator("details").filter({ has: page.locator("summary", { hasText: /^While you were away$/ }) });
-    const briefingTarget = { anyText: ["Return Briefing", "No updates yet."] };
+    await expect(page.locator(".ch-filter-bar")).toBeVisible({ timeout: 30_000 });
+    const reviewBriefing = page.getByRole("button", { name: "Review while you were away", exact: true });
+    await expect(reviewBriefing).toBeVisible({ timeout: 30_000 });
+    const backToActivity = page.getByRole("button", { name: "Back to Activity", exact: true });
+    const briefingTarget = { selectors: [".cng-dest"], anyText: ["Return Briefing", "No updates yet."] };
     for (let i = 0; i < 5; i++) {
-      await journey(page, () => summary.click(), briefingTarget, 30_000);
-      await summary.click();
-      await expect(details).not.toHaveAttribute("open", "");
+      await journey(page, () => reviewBriefing.click(), briefingTarget, 30_000);
+      await backToActivity.click();
+      await expect(page.locator(".ch-filter-bar")).toBeVisible({ timeout: 30_000 });
+      await expect(reviewBriefing).toBeVisible({ timeout: 30_000 });
     }
     const briefingJourneys: Journey[] = [];
     const briefingResources: { count: number; durations: number[] }[] = [];
     let briefingState = "unknown";
     for (let i = 0; i < ACT; i++) {
       await clearResources(page);
-      briefingJourneys.push(await journey(page, () => summary.click(), briefingTarget, 30_000));
+      briefingJourneys.push(await journey(page, () => reviewBriefing.click(), briefingTarget, 30_000));
       const entries = await readResources(page, "/briefing");
       briefingResources.push({ count: entries.length, durations: entries.map((entry) => entry.duration_ms) });
       briefingState = (await page.locator("section[aria-label=\"Return Briefing\"]").count()) > 0 ? "card" : (await page.getByText("No updates yet.", { exact: true }).count()) > 0 ? "empty" : "error";
-      await summary.click();
-      await expect(details).not.toHaveAttribute("open", "");
+      await backToActivity.click();
+      await expect(page.locator(".ch-filter-bar")).toBeVisible({ timeout: 30_000 });
+      await expect(reviewBriefing).toBeVisible({ timeout: 30_000 });
     }
     await page.goto(`${service.page}#/crew/team`);
     await expect(page.getByRole("heading", { name: "Project Crew", exact: true })).toBeVisible({ timeout: 45_000 });
     const activityNav = page.locator("a.nav-row").filter({ hasText: /^Activity/ }).first();
     for (let i = 0; i < 5; i++) {
-      await journey(page, () => activityNav.click(), { selectors: [".ch-activity-coverage"] });
+      await journey(page, () => activityNav.click(), { selectors: [".ch-filter-bar"] });
       await page.evaluate(() => { window.location.hash = "#/crew/team"; });
       await expect(page.getByRole("heading", { name: "Project Crew", exact: true })).toBeVisible({ timeout: 30_000 });
     }
     const activity: Journey[] = [];
     for (let i = 0; i < ACT; i++) {
-      activity.push(await journey(page, () => activityNav.click(), { selectors: [".ch-activity-coverage"] }));
+      activity.push(await journey(page, () => activityNav.click(), { selectors: [".ch-filter-bar"] }));
       await page.evaluate(() => { window.location.hash = "#/crew/team"; });
       await expect(page.getByRole("heading", { name: "Project Crew", exact: true })).toBeVisible({ timeout: 30_000 });
     }
