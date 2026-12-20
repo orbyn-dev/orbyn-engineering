@@ -67,9 +67,10 @@ export function Library({ library }: { library: LibraryStatus }) {
   const snapshotReason =
     "This is the bundled snapshot. Check for updates to replace it with a live library.";
   const problem = library.problem ? libraryProblemText(library.problem) : null;
+  // R31 reports the missing app channel here, even when the library check succeeded.
   const failed = library.snapshot
     ? [checkError, library.snapshot_error]
-    : [checkError, updates?.error];
+    : [checkError, updates?.error === "This build has no update channel." ? null : updates?.error];
   const error = failed.find(
     (value): value is string => typeof value === "string" && value.length > 0,
   ) ?? null;

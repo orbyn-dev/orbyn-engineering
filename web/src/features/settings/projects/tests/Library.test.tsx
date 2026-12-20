@@ -59,13 +59,14 @@ it("reports a failed check beside the button with Retry", async () => {
   expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
 });
 
-it("shows a failed check returned as HTTP 200 with UpdateStatus.error", async () => {
+it("ignores the app-only no-channel notice but shows a real Library error after checking", async () => {
   const library = workspaceStatus([]).library!;
   const base = updateStatus(2);
   useWorkspace.setState({
     updates: {
       data: {
         ...base,
+        error: "This build has no update channel.",
         app: { ...base.app, unconfigured: true, blocked_reason: "This build has no update channel." },
       },
       error: null,
@@ -78,6 +79,8 @@ it("shows a failed check returned as HTTP 200 with UpdateStatus.error", async ()
   });
   const user = userEvent.setup();
   render(<Library library={library} />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Check for updates" }));
   const banner = await screen.findByRole("alert");
   expect(banner).toHaveTextContent(
