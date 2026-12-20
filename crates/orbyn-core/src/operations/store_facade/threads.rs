@@ -51,6 +51,18 @@ impl Core {
         self.store.list_queue(thread_id)
     }
 
+    pub fn reorder_queue(
+        &self,
+        thread_id: &str,
+        id: &str,
+        before_id: Option<&str>,
+        expected_ids: &[String],
+    ) -> Result<Vec<QueuedMessage>> {
+        crate::conversation::runs::check_person_thread(&self.store.thread(thread_id)?)?;
+        self.store
+            .reorder_queue(thread_id, id, before_id, expected_ids)
+    }
+
     pub fn edit_queued(&self, id: &str, prompt: &str) -> Result<QueuedMessage> {
         let message = self.store.queued(id)?;
         crate::conversation::runs::check_person_thread(&self.store.thread(&message.thread_id)?)?;

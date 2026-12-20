@@ -1,3 +1,5 @@
+mod reorder;
+
 use orbyn_contracts::{RunState, ThreadUsage};
 use rusqlite::params;
 use serde_json::json;

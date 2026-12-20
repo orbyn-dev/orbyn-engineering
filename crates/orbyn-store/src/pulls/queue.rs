@@ -2,6 +2,7 @@
 //! transaction, so it can neither start twice nor vanish between the two steps.
 
 mod enqueue;
+mod reorder;
 
 use std::collections::HashSet;
 
@@ -262,15 +263,6 @@ impl Store {
             )
             .optional()?
             .ok_or_else(|| CoreError::NotFound("queued message".into()))
-    }
-
-    pub fn list_queue(&self, thread_id: &str) -> Result<Vec<QueuedMessage>> {
-        let conn = self.reader();
-        let mut statement = conn.prepare_cached(
-            "SELECT * FROM queued_messages WHERE thread_id = ?1 ORDER BY urgent DESC, rowid",
-        )?;
-        let rows = statement.query_map([thread_id], queued_row)?;
-        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn edit_queued(&self, id: &str, prompt: &str) -> Result<QueuedMessage> {

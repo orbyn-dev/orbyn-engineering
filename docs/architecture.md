@@ -286,6 +286,11 @@ first and stops the running turn, and only that message escapes the hold. Prompt
 are capped at 120,000 characters. `/compact` and `/goal` reach Claude bare as its
 own commands and Codex as `thread/compact/start` and `thread/goal/set`.
 
+A queue move supplies the ordered IDs the client saw and a destination ID
+(or null for the end). The writer checks that order before moving the message.
+A stale order returns `409`. The move keeps attachments with their message and
+neither stops the active turn nor starts a run.
+
 A goal is set with `/goal <text>` and ended with `/goal clear`. `/goal pause` and
 `/goal resume` are refused with `422 unsupported` on an engine without
 `goal_control`, which today is every engine but Codex, whose status changes go
@@ -7114,6 +7119,7 @@ every method, path and which routes need a credential.
 | `POST /api/updates/apply-all` | `ApplyAllResult`; engines, library, app; stops at the first failure |
 | `POST /api/threads/:id/runs` | Admit a run with an optional `model`, `effort` and `options` (`202`, `409 thread_busy`, `403 folder_untrusted`, `422 unsupported_option`) |
 | `GET, POST /api/threads/:id/queue` | `QueuedMessage[]`; queue a message, which starts at once if idle and can carry a selection (`422 unsupported_option`) |
+| `POST /api/threads/:id/queue/reorder` | Move a waiting message by ID without interrupting the run |
 | `POST /api/threads/:id/queue/resume` | Release a held queue |
 | `POST /api/threads/:id/mcp-apps/:render_id/tool-call` | An MCP App's confirmed tool call on its own server |
 | `POST /api/threads/:id/mcp-apps/:render_id/message` | An MCP App's confirmed message, queued |

@@ -55,6 +55,7 @@ const SOURCE_LIMIT: usize = 64 * 1024;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/threads/{id}/queue", get(list_queue).post(enqueue))
+        .route("/api/threads/{id}/queue/reorder", post(reorder_queue))
         .route("/api/threads/{id}/queue/resume", post(resume_queue))
         .route("/api/queue/{id}", patch(edit_queued).delete(remove_queued))
         .route("/api/queue/{id}/send-now", post(send_queued_now))
@@ -103,6 +104,27 @@ async fn enqueue(
         .runs
         .enqueue_with(&id, &body.prompt, &body.attachment_ids, &wanted)?;
     Ok((StatusCode::CREATED, Json(message)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReorderQueue {
+    id: String,
+    before_id: Option<String>,
+    expected_ids: Vec<String>,
+}
+
+async fn reorder_queue(
+    State(state): State<AppState>,
+    Path(thread_id): Path<String>,
+    ApiJson(body): ApiJson<ReorderQueue>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.reorder_queue(
+        &thread_id,
+        &body.id,
+        body.before_id.as_deref(),
+        &body.expected_ids,
+    )?))
 }
 
 async fn edit_queued(
