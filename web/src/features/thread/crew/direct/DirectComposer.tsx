@@ -32,24 +32,28 @@ import {
 } from "./directModel";
 import {
   addDirectFailure,
-  clearQueueEdit,
+  settleEdit,
   directFailureKey,
-  getDirectDraft,
-  getQueueEdit,
+  currentEdit,
+  useScopedEdits,
   removeDirectFailure,
-  setDirectDraft,
-  setQueueEdit,
+  writeEdit,
   useDirectComposerFocus,
   useDirectDraft,
   useDirectFailures,
   useDirectQuote,
   type DirectFailure,
+  type ScopedEdit,
 } from "./directStore";
 import { useDirectMessages } from "./useDirectMessages";
 import { useDirectAttachmentCapability } from "./attachments/useDirectAttachmentCapability";
 import { useDirectAttachments } from "./attachments/useDirectAttachments";
 import { useDirectQuoteFocus } from "./useDirectQuoteFocus";
 import "./direct.css";
+type EditTarget = { id: string; draftKey: string; text: string; saved?: ScopedEdit };
+
+const RESTORED_EDIT = "Message locked. Your edit is in the original bot draft.";
+
 export interface DirectComposerProps {
   threadId: string;
   projectId: string;
@@ -94,8 +98,11 @@ export function DirectComposer({
   const connection = useConnectionKind();
   const offline = connection !== null;
   const model = useMemo(() => botDirectModel(botName, botState, hasSession), [botName, botState, hasSession]);
-  const draftKey = directDraftKey({ projectId, parentThreadId: threadId, recipient, botId, workerThreadId, attemptId });
+  const scope = { projectId, parentThreadId: threadId, botId, workerThreadId, attemptId };
+  const directKey = directDraftKey({ ...scope, recipient: "direct" });
+  const draftKey = recipient === "direct" ? directKey : directDraftKey({ ...scope, recipient });
   const [draft, setDraft] = useDirectDraft(draftKey);
+  const queueEdits = useScopedEdits(directKey);
   // A quote is kept beside the bot's direct draft (never in the typed text, never in the Chief route).
   const quoteKey = directQuoteKey({ projectId, parentThreadId: threadId, recipient, botId });
   const [quote, setQuote] = useDirectQuote(quoteKey);
@@ -108,8 +115,9 @@ export function DirectComposer({
   const clearSentAttachments = attach.clearSent;
   // Queue edit/remove state. Nothing is applied to a row until the service answers; confirmed
   // copies from the PATCH/DELETE response are merged over the polled row by timestamp.
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editText, setEditText] = useState("");
+  // An edit belongs to the bot session in which it began, even if the recipient or attempt changes.
+  const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
+  const editText = editTarget?.text ?? "";
   const [queueBusy, setQueueBusy] = useState<{ op: "edit" | "remove"; id: string } | null>(null);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [queueOverrides, setQueueOverrides] = useState<Record<string, DirectBotMessage>>({});
@@ -117,8 +125,7 @@ export function DirectComposer({
     setRecipient("direct");
     setNotice(null);
     setSending(false);
-    setEditingId(null);
-    setEditText("");
+    setEditTarget(null);
     setQueueBusy(null);
     setQueueError(null);
     setQueueOverrides({});
@@ -134,21 +141,13 @@ export function DirectComposer({
   // editor. The typed edit is never dropped: it moves into an empty composer draft when possible
   // and is otherwise kept in the persisted per-message edit draft.
   useEffect(() => {
-    if (!editingId) return;
-    const row = effectiveMessages.find((message) => message.id === editingId);
+    // A pending PATCH owns recovery until it settles, even when polling sees pickup first.
+    if (!editTarget || (queueBusy?.op === "edit" && queueBusy.id === editTarget.id)) return;
+    const row = effectiveMessages.find((message) => message.id === editTarget.id);
     if (row && isEditableQueuedMessage(row)) return;
-    const pendingEdit = getQueueEdit(editingId);
-    setEditingId(null);
-    setEditText("");
-    if (!pendingEdit) return;
-    if (getDirectDraft(draftKey) === "") {
-      setDirectDraft(draftKey, pendingEdit);
-      clearQueueEdit(editingId);
-      setNotice("The queued message is no longer editable. Your edited text is in the draft.");
-    } else {
-      setNotice("The queued message is no longer editable. Your edited text was kept, and your draft was not changed.");
-    }
-  }, [editingId, effectiveMessages, draftKey]);
+    setEditTarget(null);
+    if (settleEdit(editTarget.saved, true)) setNotice(RESTORED_EDIT);
+  }, [editTarget, effectiveMessages, queueBusy]);
   const trimmed = draft.trim();
   const chief = recipient === "chief";
   const directReadOnly = model.readOnly && !chief;
@@ -304,40 +303,42 @@ export function DirectComposer({
 
   const beginEdit = useCallback((message: DirectBotMessage) => {
     if (queueBusy || offline || !isEditableQueuedMessage(message)) return;
-    setEditingId(message.id);
-    setEditText(getQueueEdit(message.id) || message.queued_text || "");
+    const saved = currentEdit(directKey, message.id);
+    setEditTarget({ id: message.id, draftKey: directKey, text: saved?.text || message.queued_text || "", saved });
     setQueueError(null);
-  }, [offline, queueBusy]);
+  }, [directKey, offline, queueBusy]);
 
   const changeEditText = useCallback((message: DirectBotMessage, text: string) => {
-    setEditText(text);
-    setQueueEdit(message.id, text);
+    const saved = writeEdit(directKey, message.id, text);
+    if (text && !saved) {
+      setQueueError("Edit not applied. Use up to 100,000 characters without unsupported control characters.");
+      return;
+    }
+    setEditTarget({ id: message.id, draftKey: directKey, text, saved });
     setQueueError(null);
-  }, []);
+  }, [directKey]);
 
   const cancelEdit = useCallback((messageId: string) => {
-    clearQueueEdit(messageId);
-    setEditingId((current) => (current === messageId ? null : current));
-    setEditText("");
+    settleEdit(editTarget?.saved);
+    setEditTarget((current) => (current?.id === messageId ? null : current));
     setQueueError(null);
-  }, []);
+  }, [editTarget]);
 
   const saveEdit = useCallback(async (message: DirectBotMessage) => {
-    if (queueBusy || offline) return;
+    if (queueBusy || offline || editTarget?.id !== message.id || editTarget.draftKey !== directKey) return;
     const text = editText.trim();
     if (!text) {
       setQueueError("Enter a message before saving the edit.");
       return;
     }
-    const original = message.queued_text ?? "";
+    const submitted = editTarget.saved;
     setQueueBusy({ op: "edit", id: message.id });
     setQueueError(null);
     try {
       const response = await editDirectBotMessage(threadId, botId, message.id, { text });
       setQueueOverrides((previous) => ({ ...previous, [message.id]: response.message }));
-      clearQueueEdit(message.id);
-      setEditingId((current) => (current === message.id ? null : current));
-      setEditText("");
+      settleEdit(submitted);
+      setEditTarget((current) => (current === editTarget ? null : current));
       deliveries.refresh();
       onRefreshBots?.();
     } catch (failure) {
@@ -347,22 +348,13 @@ export function DirectComposer({
       deliveries.refresh();
       const noLongerEditable = api?.code === "task_busy" || api?.code === "not_found";
       if (noLongerEditable) {
-        setEditingId((current) => (current === message.id ? null : current));
-        setEditText("");
-        if (text !== original) {
-          if (getDirectDraft(draftKey) === "") {
-            setDirectDraft(draftKey, text);
-            clearQueueEdit(message.id);
-            setNotice("The message was no longer waiting in the queue. Your edited text is in the draft.");
-          } else {
-            setNotice("The message was no longer waiting in the queue. Your edited text was kept, and your draft was not changed.");
-          }
-        }
+        setEditTarget((current) => (current === editTarget ? null : current));
+        if (settleEdit(submitted, true)) setNotice(RESTORED_EDIT);
       }
     } finally {
       setQueueBusy(null);
     }
-  }, [botId, deliveries, draftKey, editText, offline, onRefreshBots, queueBusy, threadId]);
+  }, [botId, deliveries, directKey, editText, offline, onRefreshBots, queueBusy, editTarget, threadId]);
 
   const removeQueued = useCallback(async (message: DirectBotMessage) => {
     if (queueBusy || offline) return;
@@ -388,9 +380,7 @@ export function DirectComposer({
       } else {
         setQueueOverrides((previous) => ({ ...previous, [message.id]: response.message }));
       }
-      clearQueueEdit(message.id);
-      setEditingId((current) => (current === message.id ? null : current));
-      setEditText("");
+      setEditTarget((current) => (current?.id === message.id ? null : current));
       deliveries.refresh();
       onRefreshBots?.();
     } catch (failure) {
@@ -407,9 +397,27 @@ export function DirectComposer({
   return (
     <div className="crew-direct-composer" role="group" aria-label={chief ? ariaLabel : "Direct message to " + botName}>
       <DirectRecipientSwitch recipient={recipient} botName={botName} readOnly={directReadOnly} onSelect={setRecipient} />
+      {queueEdits.map((edit) => {
+        const row = effectiveMessages.find((message) => message.id === edit.id);
+        if (!edit.locked && !directReadOnly && (deliveries.status !== "ready" ||
+          (row && isEditableQueuedMessage(row)) || queueBusy?.id === edit.id)) return null;
+        return (
+          <details key={edit.version} className="crew-direct-notice">
+            <summary>Message locked. View your unsent edit.</summary>
+            <textarea className="crew-delivery-edit-input" aria-label="Unsent bot edit" readOnly value={edit.text} />
+            <button className="crew-direct-link" type="button" onClick={() => settleEdit(edit)}>Dismiss edit</button>
+          </details>
+        );
+      })}
       {directReadOnly ? (
         <div className="crew-direct-readonly" role="note">
           <p>{model.statusLine}</p>
+          {draft && (
+            <details className="crew-direct-notice">
+              <summary>View unsent bot draft</summary>
+              <pre className="crew-direct-recovered" aria-label="Unsent bot draft" tabIndex={0}>{draft}</pre>
+            </details>
+          )}
           <div className="crew-direct-actions">
             <Button small tone="primary" disabled={offline} onClick={() => askChief("")}>
               Ask Chief about history
@@ -442,7 +450,7 @@ export function DirectComposer({
                 const reasonCode = directReasonCodeOf(message);
                 const copy = directStatusCopy(message.status, message.action, botName, message.reason, reasonCode);
                 const editable = isEditableQueuedMessage(message);
-                const editing = editable && editingId === message.id;
+                const editing = editable && editTarget?.draftKey === directKey && editTarget.id === message.id;
                 const busyRemove = queueBusy?.op === "remove" && queueBusy.id === message.id;
                 const busyEdit = queueBusy?.op === "edit" && queueBusy.id === message.id;
                 const excerpt = (message.queued_text ?? "").slice(0, 48);
