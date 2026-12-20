@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { ModelPrice } from "../../generated/ModelPrice";
 import type { ServerSettings } from "../../generated/ServerSettings";
 import { installMockFetch } from "../../test-support";
@@ -163,4 +163,28 @@ it("closes without saving when cancelled", async () => {
   expect(closed).toBe(1);
   expect(saved).toBe(0);
   expect((mock.handle("GET", "/api/settings").body as ServerSettings).model_prices).toEqual([price()]);
+});
+
+it("shows a visible alert with Retry when loading settings fails, and enables Save price after retry succeeds", async () => {
+  const mock = serve(settings({ model_prices: [price()] }));
+  mock.fail("/api/settings", 1, 500, "internal", "Settings service unavailable.", "GET");
+  const user = userEvent.setup();
+  open();
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toBeVisible();
+  expect(alert).toHaveTextContent("Settings service unavailable.");
+  expect(screen.getByRole("button", { name: "Save price" })).toBeDisabled();
+
+  const retryButton = screen.getByRole("button", { name: "Retry" });
+  expect(retryButton).toBeVisible();
+  await user.click(retryButton);
+
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save price" })).toBeEnabled());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByLabelText("Input")).toHaveValue(3);
+  const settingsReads = vi.mocked(fetch).mock.calls.filter(
+    ([url, init]) => (init?.method ?? "GET") === "GET" && String(url) === "/api/settings",
+  );
+  expect(settingsReads).toHaveLength(2);
 });

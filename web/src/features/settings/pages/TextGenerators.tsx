@@ -139,10 +139,10 @@ export function TextGenerators() {
   const preferenceScope = scope?.active ? scope.query : {};
   const list = useAsync(`text-generators:${project ?? "global"}`, (signal) => listTextGenerators(project, signal), { keep: true });
   const [selectedEngineId, setSelectedEngineId] = useState<string | null>(null);
-  const [error, setError] = useState<{ engine: string; message: string } | null>(null);
+  const [error, setError] = useState<{ engine: string; source: "unified" | "row"; message: string } | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
 
-  const save = (engine: TextGeneratorEngineWithCapabilities, model: string | null) => {
+  const save = (engine: TextGeneratorEngineWithCapabilities, model: string | null, source: "unified" | "row") => {
     setError(null);
     setSaving(engine.engine);
     void (async () => {
@@ -155,7 +155,7 @@ export function TextGenerators() {
         await updatePreferences(change);
         useUi.getState().bumpPreferencesRevision();
       } catch (failure) {
-        setError({ engine: engine.engine, message: toFailure(failure).message });
+        setError({ engine: engine.engine, source, message: toFailure(failure).message });
       } finally {
         setSaving(null);
         if (wrote) list.reload();
@@ -216,33 +216,38 @@ export function TextGenerators() {
           ) : (
             <>
               {activeEngine && activeChoice ? (
-                <div className="textgen-unified" role="group" aria-label="Provider and model picker">
-                  <div className="textgen-unified-field">
-                    <span className="textgen-unified-label" aria-hidden="true">Provider</span>
-                    <NativeSelect
-                      className="textgen-unified-select"
-                      ariaLabel="Text generator provider"
-                      options={providerOptions}
-                      value={activeEngine.engine}
-                      disabled={saving !== null}
-                      onChange={(nextEngine) => setSelectedEngineId(nextEngine)}
-                    />
+                <>
+                  <div className="textgen-unified" role="group" aria-label="Provider and model picker">
+                    <div className="textgen-unified-field">
+                      <span className="textgen-unified-label" aria-hidden="true">Provider</span>
+                      <NativeSelect
+                        className="textgen-unified-select"
+                        ariaLabel="Text generator provider"
+                        options={providerOptions}
+                        value={activeEngine.engine}
+                        disabled={saving !== null}
+                        onChange={(nextEngine) => setSelectedEngineId(nextEngine)}
+                      />
+                    </div>
+                    <div className="textgen-unified-field">
+                      <span className="textgen-unified-label" aria-hidden="true">Model</span>
+                      <NativeSelect
+                        className="textgen-unified-select"
+                        ariaLabel="Text generator model"
+                        options={modelOptions}
+                        value={activeEngine.models.length === 0 ? "" : (activeChoice.chosen ?? "")}
+                        disabled={saving !== null || activeEngine.models.length === 0}
+                        onChange={(nextModel) => {
+                          const model = nextModel === "" ? null : nextModel;
+                          if (model !== activeChoice.chosen) save(activeEngine, model, "unified");
+                        }}
+                      />
+                    </div>
                   </div>
-                  <div className="textgen-unified-field">
-                    <span className="textgen-unified-label" aria-hidden="true">Model</span>
-                    <NativeSelect
-                      className="textgen-unified-select"
-                      ariaLabel="Text generator model"
-                      options={modelOptions}
-                      value={activeEngine.models.length === 0 ? "" : (activeChoice.chosen ?? "")}
-                      disabled={saving !== null || activeEngine.models.length === 0}
-                      onChange={(nextModel) => {
-                        const model = nextModel === "" ? null : nextModel;
-                        if (model !== activeChoice.chosen) save(activeEngine, model);
-                      }}
-                    />
-                  </div>
-                </div>
+                  {error?.source === "unified" && error.engine === activeEngine.engine ? (
+                    <p className="field-error textgen-unified-error" role="alert">{error.message}</p>
+                  ) : null}
+                </>
               ) : null}
               <AdvancedGroup id="textgen-overrides" label="Per-provider overrides">
                 <div className="setting-list">
@@ -250,8 +255,8 @@ export function TextGenerators() {
                     const { chosen, resolved, reason } = scopedTextGeneratorChoice(engine, project);
                     return <Row key={engine.engine} engine={engine} project={project !== null}
                       chosen={chosen} resolved={resolved} reason={reason}
-                      disabled={saving !== null} error={error?.engine === engine.engine ? error.message : null}
-                      save={(model) => save(engine, model)} />;
+                      disabled={saving !== null} error={error?.source === "row" && error.engine === engine.engine ? error.message : null}
+                      save={(model) => save(engine, model, "row")} />;
                   })}
                 </div>
               </AdvancedGroup>
