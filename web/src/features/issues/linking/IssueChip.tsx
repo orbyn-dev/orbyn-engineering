@@ -22,12 +22,17 @@ function Row({ thread, issue, phone, onOpen, onUnlinked }: { thread: Thread; iss
   const [busy, setBusy] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const unlink = async () => {
+  const unlink = async (from: HTMLButtonElement) => {
     if (busy) return;
+    const row = from.closest(".iss-prow");
+    const adjacent = row?.nextElementSibling?.querySelector<HTMLElement>(".iss-prow-open")
+      ?? row?.previousElementSibling?.querySelector<HTMLElement>(".iss-prow-open");
     setBusy(true);
     try {
       await issuesApi().unlink(thread.id, issue);
       await onUnlinked();
+      // A disabled or removed Unlink button loses focus. Respect any move made while the write was pending.
+      if (document.activeElement === from || document.activeElement === document.body) adjacent?.focus();
     } catch (failure) {
       setBusy(false);
       pushToast(`Couldn't do that. ${toFailure(failure).message}`);
@@ -53,7 +58,7 @@ function Row({ thread, issue, phone, onOpen, onUnlinked }: { thread: Thread; iss
           {issue.labels.slice(0, 3).map((label, at) => <span key={`${at}:${label.name}`} className="iss-label">{label.name}</span>)}
         </span>
       </button>
-      <button type="button" className="iss-unlink" aria-label={`Unlink ${issue.display_key}`} disabled={busy} onClick={() => void unlink()}>Unlink</button>
+      <button type="button" className="iss-unlink" aria-label={`Unlink ${issue.display_key}`} disabled={busy} onClick={(event) => void unlink(event.currentTarget)}>Unlink</button>
     </div>
   );
 }
@@ -149,7 +154,7 @@ function IssueList({ thread, onOpen, sheet = false }: { thread: Thread; onOpen()
   const [linking, setLinking] = useState(false);
   const phone = useLayoutWidth() === "phone";
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => { root.current?.querySelector<HTMLElement>(".iss-prow-open")?.focus(); }, []);
+  useEffect(() => { root.current?.querySelector<HTMLElement>(".iss-prow-open")?.focus(); }, [linking]);
   if (linking) return <div className="iss-pop" data-sheet={sheet || undefined}><LinkForm thread={thread} onDone={() => setLinking(false)} onCancel={() => setLinking(false)} /></div>;
   return (
     <div className="iss-pop" ref={root} data-sheet={sheet || undefined}>
@@ -170,6 +175,7 @@ export function IssueChip({ thread }: { thread: Thread }) {
   const sheet = useLayoutWidth() === "phone";
   if (issues.length === 0) return null;
   const one = issues.length === 1 ? issues[0]! : null;
+  const label = one ? one.display_key : `Issues ${issues.length}`;
   const everyClosed = issues.every((issue) => issue.state.category === "closed");
   return (
     <>
@@ -183,10 +189,10 @@ export function IssueChip({ thread }: { thread: Thread }) {
         onClick={(event) => setOpen(open ? null : { anchor: event.currentTarget, sheet })}
       >
         <IssueGlyph state={one?.state ?? { category: everyClosed ? "closed" : "open", name: "" }} />
-        {one ? one.display_key : `Issues ${issues.length}`}
+        {label}
       </button>
       {open ? (
-        <ToolbarPopover anchor={open.anchor} label="Issues" layout={open.sheet ? "sheet" : "popover"} width={392} closeNow={open.sheet && !sheet} onClose={() => setOpen(null)}>
+        <ToolbarPopover anchor={open.anchor} triggerLabel={label} label="Issues" layout={open.sheet ? "sheet" : "popover"} width={392} closeNow={open.sheet && !sheet} onClose={() => setOpen(null)}>
           {(dismiss) =>
             open.sheet ? (
               <>
