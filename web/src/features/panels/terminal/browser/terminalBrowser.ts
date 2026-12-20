@@ -1,8 +1,8 @@
-import { parseRoute } from "../../../product/state/route";
-import { useWorkspace } from "../../../product/state/workspace";
-import { useUi } from "../../../product/state/ui";
-import { inDesktopApp, openPreview, serviceSocketUrl } from "../api";
-import { VIEWPORT } from "../browser/browserModel";
+import { parseRoute } from "../../../../product/state/route";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { useUi } from "../../../../product/state/ui";
+import { inDesktopApp, openPreview, serviceSocketUrl } from "../../api";
+import { VIEWPORT } from "../../browser/browserModel";
 
 /** Only a control frame on this live thread socket can request a browser launch. */
 export function terminalBrowser(threadId: string, terminalId: string | undefined, live: () => boolean) {

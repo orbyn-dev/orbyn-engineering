@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { Thread } from "../../../api/types";
-import { useWorkspace } from "../../../product/state/workspace";
-import { useUi } from "../../../product/state/ui";
-import * as service from "../api";
+import type { Thread } from "../../../../api/types";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { useUi } from "../../../../product/state/ui";
+import * as service from "../../api";
 import { terminalBrowser } from "./terminalBrowser";
 
 const url = "http://localhost:4173/app";

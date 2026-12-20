@@ -9,7 +9,7 @@ import { useUi } from "../../../product/state/ui";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { charactersOver, chipId, promptWithChips, terminalSelection } from "../../../product/composer/composerContext";
 import { Button } from "../../../ui/controls";
-import { terminalBrowser } from "./terminalBrowser";
+import { terminalBrowser } from "./browser/terminalBrowser";
 import { terminalUrl } from "./terminalSocket";
 import { registerTerminal, terminalKey } from "./terminalControls";
 import { captureFocusReturn } from "../../../ui/focusReturn";
