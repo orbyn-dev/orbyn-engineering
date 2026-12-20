@@ -366,12 +366,42 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
                 |row| row.get(0),
             )?;
             if !applied {
-                // Migration 139 adds a column with ALTER TABLE, which SQLite cannot reapply over an
-                // existing column. A repair/rewind path can replay it over a table that already has
-                // the snapshot column; keep the column and its data and only record the migration.
-                let already_added = *version == 139
-                    && migration_checksum::has_column(&tx, "crew_direct_messages", "attachments")?;
-                if !already_added {
+                // Shipped migrations 139, 151, 152, and 153 use non-idempotent DDL (ALTER TABLE
+                // ADD COLUMN or CREATE TABLE without IF NOT EXISTS) whose checksums are immutable.
+                // A repair/rewind path can replay them over an already-migrated schema; keep the
+                // existing schema objects and data and only record the migration.
+                let already_applied = match *version {
+                    139 => {
+                        migration_checksum::has_column(&tx, "crew_direct_messages", "attachments")?
+                    }
+                    151 => {
+                        migration_checksum::has_column(
+                            &tx,
+                            "crew_reality_candidates",
+                            "offline_compatible_measured",
+                        )? && migration_checksum::has_column(
+                            &tx,
+                            "crew_reality_candidates",
+                            "accessibility_passed_measured",
+                        )?
+                    }
+                    152 => {
+                        migration_checksum::has_table(&tx, "crew_feature_repair_proposals")?
+                            && migration_checksum::has_index(
+                                &tx,
+                                "crew_feature_repair_proposals_by_project",
+                            )?
+                    }
+                    153 => {
+                        migration_checksum::has_table(&tx, "crew_decision_task_seen")?
+                            && migration_checksum::has_index(
+                                &tx,
+                                "crew_decision_task_seen_by_version",
+                            )?
+                    }
+                    _ => false,
+                };
+                if !already_applied {
                     tx.execute_batch(sql)?;
                 }
                 migration_checksum::ensure_checksum_column(&tx)?;

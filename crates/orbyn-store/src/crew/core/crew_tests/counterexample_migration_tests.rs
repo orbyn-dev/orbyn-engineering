@@ -424,3 +424,153 @@ fn foreign_crew_window_or_missing_reality_parent_fails_before_writes() {
         assert_eq!(kept, "kept");
     }
 }
+
+#[test]
+fn migration_151_rewind_preserves_existing_measured_columns_and_data() {
+    let dir = TempDir::new();
+    let path = dir.path().join("migration-151-rewind.sqlite3");
+    let store = Store::open(&path, "epoch-a").unwrap();
+    let project = store
+        .add_project(NewProject {
+            path: &dir.path().join("repo").to_string_lossy(),
+            name: "repo",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    drop(store);
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn.execute(
+            "INSERT INTO crew_reality_runs (id, project_id, title, requirement, base_revision, fixture_digest, criteria_json, time_budget_secs, spend_budget_cents, status, created_by, created_at, updated_at) VALUES ('run-151', ?1, 't', 'r', 'rev', 'dig', '{}', 60, 100, 'running', 'user', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [&project.id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO crew_reality_candidates (id, run_id, project_id, label, worktree_branch, status, offline_compatible_measured, accessibility_passed_measured, metrics_json, created_at, updated_at) VALUES ('cand-151', 'run-151', ?1, 'a', 'br', 'passed', 0, 0, '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [&project.id],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM schema_migrations WHERE version = 151", [])
+            .unwrap();
+    }
+    let reopened = Store::open(&path, "epoch-a").unwrap();
+    assert!(recorded_versions(&reopened).contains(&151));
+    let measured: (i64, i64) = reopened
+        .reader()
+        .query_row(
+            "SELECT offline_compatible_measured, accessibility_passed_measured FROM crew_reality_candidates WHERE id = 'cand-151'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(measured, (0, 0));
+}
+
+#[test]
+fn migrations_152_and_153_rewind_preserve_rows_checksums_and_fail_closed_without_index() {
+    let dir = TempDir::new();
+    let path = dir.path().join("migrations-152-153-rewind.sqlite3");
+    let store = Store::open(&path, "epoch-a").unwrap();
+    let project = store
+        .add_project(NewProject {
+            path: &dir.path().join("repo").to_string_lossy(),
+            name: "repo",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    drop(store);
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        for sql in [
+            "INSERT INTO crew_feature_health (id, project_id, feature_key, title, health_state, bound_decision_ids_json, bound_check_ids_json, bound_paths_json, bound_design_frames_json, created_at, updated_at) VALUES ('fh-152', ?1, 'k', 't', 'at_risk', '[]', '[]', '[]', '[]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            "INSERT INTO crew_feature_repair_proposals (id, project_id, feature_id, feature_key, title, revision, attempt, reason, status, created_at, updated_at) VALUES ('prop-152', ?1, 'fh-152', 'k', 't', 'rev', 1, 'r', 'open', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            "INSERT INTO crew_decisions (id, project_id, domain, title, created_at, updated_at) VALUES ('dec-153', ?1, 'd', 't', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            "INSERT INTO crew_decision_versions (id, decision_id, project_id, version_num, rule_summary, choice_kind, assumptions_json, invalidation_conditions_json, lifecycle_state, source_kind, origin_revision, approved_by, created_at) VALUES ('ver-153', 'dec-153', ?1, 1, 's', 'k', '[]', '[]', 'recorded', 'person_direct', 'rev', 'user', '2026-01-01T00:00:00Z')",
+            "INSERT INTO crew_decision_task_seen (project_id, task_key, decision_version_id, seen_at) VALUES (?1, 'task-153', 'ver-153', '2026-01-01T00:00:00Z')",
+        ] {
+            conn.execute(sql, [&project.id]).unwrap();
+        }
+        conn.execute(
+            "DELETE FROM schema_migrations WHERE version IN (152, 153)",
+            [],
+        )
+        .unwrap();
+    }
+    let reopened = Store::open(&path, "epoch-a").unwrap();
+    let reader = reopened.reader();
+    let cases = [
+        (152_i64, "crew_feature_repair_proposals_by_project"),
+        (153_i64, "crew_decision_task_seen_by_version"),
+    ];
+    for (version, index) in cases {
+        let sql = migrations::MIGRATIONS
+            .iter()
+            .find(|(v, _)| *v == version)
+            .unwrap()
+            .1;
+        let recorded: String = reader
+            .query_row(
+                "SELECT checksum FROM schema_migrations WHERE version = ?1",
+                [version],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(recorded, crate::db::migration_checksum::checksum(sql));
+        assert!(crate::db::migration_checksum::has_index(&reader, index).unwrap());
+    }
+    let prop: String = reader
+        .query_row(
+            "SELECT reason FROM crew_feature_repair_proposals WHERE id = 'prop-152'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(prop, "r");
+    let seen: String = reader
+        .query_row(
+            "SELECT seen_at FROM crew_decision_task_seen WHERE task_key = 'task-153'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(seen, "2026-01-01T00:00:00Z");
+    drop(reader);
+    drop(reopened);
+
+    // Fail closed if a table exists without its secondary index.
+    for (version, index) in cases {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute(&format!("DROP INDEX {index}"), []).unwrap();
+        conn.execute(
+            "DELETE FROM schema_migrations WHERE version = ?1",
+            [version],
+        )
+        .unwrap();
+        drop(conn);
+        assert!(Store::open(&path, "epoch-b").is_err());
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let recorded: bool = conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?1)",
+                [version],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!recorded);
+        let sql = migrations::MIGRATIONS
+            .iter()
+            .find(|(v, _)| *v == version)
+            .unwrap()
+            .1;
+        let create_index = sql.split(';').find(|s| s.contains("CREATE INDEX")).unwrap();
+        conn.execute_batch(create_index).unwrap();
+        drop(conn);
+        assert!(Store::open(&path, "epoch-c").is_ok());
+    }
+}

@@ -18,6 +18,22 @@ pub(crate) fn checksum(sql: &str) -> String {
     sha256_hex(normalized.as_bytes())
 }
 
+pub(crate) fn has_table(conn: &Connection, table: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [table],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) fn has_index(conn: &Connection, index: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+        [index],
+        |row| row.get(0),
+    )?)
+}
+
 pub(crate) fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
     let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
     let mut rows = statement.query([])?;
