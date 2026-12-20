@@ -373,6 +373,57 @@ describe("closing Settings", () => {
     await waitFor(() => expect(parseRoute(window.location.hash)).toEqual({ name: "usage" }));
   });
 
+  it.each([undefined, "p-site"])("keeps Crew scope %s across browser Back and closes to the workspace", async (repo) => {
+    window.history.replaceState(null, "", "#/threads/t-crew");
+    navigate({ name: "settings", section: "crew" });
+    if (repo) navigate({ name: "settings", section: "crew", repo });
+    const root = window.location.hash;
+    const project = repo ?? "p-app";
+    navigate({ name: "settings", section: "crew", crewPage: "areas", repo: project });
+    expect(window.location.hash).toBe(`#/settings/crew/areas?repo=${project}`);
+    window.history.back();
+    await waitFor(() => expect(window.location.hash).toBe(root));
+    navigate({ name: "settings", section: "crew", crewPage: "capacity", repo: project });
+    navigate({ name: "settings", section: "crew", crewPage: "coverage", repo: project });
+    closeSettings({ name: "thread", id: "t-crew" });
+    await waitFor(() => expect(window.location.hash).toBe("#/threads/t-crew"));
+  });
+
+  it("discards the old Crew return scope on a section change and closes a direct visit safely", async () => {
+    window.history.replaceState(null, "", "#/settings/crew?repo=p-site");
+    navigate({ name: "settings", section: "crew", crewPage: "areas", repo: "p-site" });
+    navigate({ name: "settings", section: "chat" });
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/chat"));
+    navigate({ name: "settings", section: "crew" });
+    closeSettings({ name: "home" });
+    await waitFor(() => expect(window.location.hash).toBe("#/"));
+  });
+
+  it.each(["change scope", "close"])("honors a section change after Back, %s, and Forward to the previous detail", async (action) => {
+    window.history.replaceState(null, "", "#/settings/crew?repo=p-site");
+    navigate({ name: "settings", section: "crew", crewPage: "areas", repo: "p-site" });
+    window.history.back();
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/crew?repo=p-site"));
+    if (action === "close") {
+      closeSettings({ name: "home" });
+      expect(window.location.hash).toBe("#/");
+    } else {
+      navigate({ name: "settings", section: "crew", repo: "p-app" });
+      expect(window.location.hash).toBe("#/settings/crew?repo=p-app");
+    }
+    window.history.forward();
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/crew/areas?repo=p-site"));
+    navigate({ name: "settings", section: "appearance" });
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/appearance"));
+  });
+
+  it("closes a directly opened Crew visit from a detail", async () => {
+    window.history.replaceState(null, "", "#/settings/crew?repo=p-site");
+    navigate({ name: "settings", section: "crew", crewPage: "areas", repo: "p-site" });
+    closeSettings({ name: "home" });
+    await waitFor(() => expect(window.location.hash).toBe("#/"));
+  });
+
   it("replaces its own entry when it arrived on its own address, so nothing grows", async () => {
     window.location.replace("#/settings/appearance");
     await settle();
