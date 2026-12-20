@@ -9,6 +9,7 @@ import { useConnection } from "../../../../product/state/connection";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
+import * as counterexamples from "../../../crew/counterexamples/api";
 import { Composer } from "../Composer";
 
 const makeEngine = () =>
@@ -61,12 +62,17 @@ describe("composer + menu", () => {
     expect(container.querySelector(".composer-pill")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Attach files" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Profile(?:$|:)/ })).toBeNull();
+    expect(screen.queryByText(/^(?:No profile|Profile)$/)).toBeNull();
     const plus = screen.getByRole("button", { name: "Composer actions" });
     expect(plus).toHaveAttribute("aria-expanded", "false");
 
     await user.click(plus);
     expect(plus).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("menu", { name: "Composer actions" })).toBeVisible();
+    const menu = screen.getByRole("menu", { name: "Composer actions" });
+    expect(menu).toBeVisible();
+    expect(within(menu).queryByRole("menuitem", { name: /^Profile(?:$|:)/ })).toBeNull();
+    expect(within(menu).queryByText(/^(?:No profile|Profile)$/)).toBeNull();
     expect(screen.getByRole("menuitem", { name: "Attach files" })).toHaveFocus();
     expect(screen.getByRole("menuitem", { name: /^Model/ })).toHaveTextContent("Opus");
     expect(screen.getByRole("menuitem", { name: "Effort: Medium" })).toBeVisible();
@@ -134,6 +140,11 @@ describe("composer + menu", () => {
 
   it("draws the Chief face and the Reply scope Team/Solo toggle when Crew preview is on", async () => {
     const user = userEvent.setup();
+    const client = counterexamples.counterexamplesApi("p1");
+    vi.spyOn(counterexamples, "counterexamplesApi").mockReturnValue({
+      ...client,
+      list: async () => ({ enabled: true, runner: { available: false }, scenarios: [], runs: [], findings: [], comparisons: [] }),
+    });
     useConnection.setState({ crewPreview: true });
     render(<Composer thread={makeThread()} engine={makeEngine()} showContext />);
     await user.click(screen.getByRole("button", { name: "Composer actions" }));
@@ -142,7 +153,12 @@ describe("composer + menu", () => {
     expect(within(chief).getByRole("tablist", { name: "Reply scope" })).toBeVisible();
     expect(within(chief).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Team", "Solo"]);
     expect(screen.getByRole("menuitem", { name: "Explore consequences" })).toBeVisible();
-    expect(screen.getByRole("menuitem", { name: "Counterexamples" })).toBeVisible();
+    const action = screen.getByRole("menuitem", { name: "Counterexamples" });
+    expect(action).toBeVisible();
+    await user.click(action);
+    const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
+    expect(await within(dialog).findByText(/^No scenarios yet/)).toBeVisible();
+    expect(counterexamples.counterexamplesApi).toHaveBeenCalledWith("p1");
   });
 
   it("places the + menu upward inside the composer width, with no sideways overflow at narrow widths", () => {
