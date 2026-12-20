@@ -3,6 +3,7 @@
 pub mod benchmark;
 mod benchmark_eval;
 pub mod context;
+pub mod custom_endpoint;
 pub mod event;
 pub mod loop_runner;
 pub mod model;
@@ -26,6 +27,10 @@ pub use context::{
     ContextItem, ContextItemKind, NormalizedUsage, OmissionRecord, PriceCard, RunBudgetLimits,
     RunBudgetTracker, SummaryError, assemble_context, assemble_turn_context, compact_with_retry,
     invalidate_on_account_switch,
+};
+pub use custom_endpoint::{
+    CapabilitySupport, CustomEndpointCapabilities, CustomEndpointError, CustomEndpointSpec,
+    EndpointUrlMode, ResolvedDestinationPreview, resolve_custom_endpoint, validate_extra_headers,
 };
 pub use event::{HarnessError, HarnessEvent, TurnInput, TurnLimits, TurnOutcome};
 pub use loop_runner::{run_turn, run_turn_with_host};
