@@ -153,12 +153,15 @@ describe("DirectComposer", () => {
     const { user, onSent } = setup();
     expect(screen.getByRole("radio", { name: "Message U2 directly" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("radio", { name: "Ask Chief about U2" })).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByText("Sends once to U2; no Chief turn.")).toBeInTheDocument();
+    expect(screen.getByText("The Chief won’t take a turn.")).toBeInTheDocument();
+    expect(screen.queryByText(/Files stay with this draft/)).toBeNull();
     expect(textbox()).toHaveAccessibleName("Message U2");
     await user.type(textbox(), "hello U2");
 
     await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
-    expect(screen.getByText("Goes to Chief of Staff with U2's context.")).toBeInTheDocument();
+    expect(screen.getByText("Enter adds this to your Chief draft with a reference to U2. Review it before sending.")).toBeInTheDocument();
+    expect(screen.queryByText("The Chief won’t take a turn.")).toBeNull();
+    expect(screen.queryByText("Your message starts a new session.")).toBeNull();
     expect(textbox()).toHaveAccessibleName("Ask Chief about U2");
     expect(textbox().value).toBe("");
     expect(screen.getByRole("button", { name: "Ask Chief about history" })).toBeInTheDocument();
@@ -230,7 +233,7 @@ describe("DirectComposer", () => {
     const { user, onStop } = setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
     expect(screen.getByRole("button", { name: "Steer U2" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Queue for U2" })).toBeInTheDocument();
-    expect(screen.getByText("Enter: Steer U2 · Queue explicit · Stop separate")).toBeInTheDocument();
+    expect(screen.getByText("Press Enter to steer U2.")).toBeInTheDocument();
     await user.type(textbox(), "keep Escape returning focus");
     expect(screen.getByRole("button", { name: "Steer U2" })).toBeEnabled();
     await user.keyboard("{Enter}");
@@ -390,6 +393,7 @@ describe("DirectComposer", () => {
   it("keeps a retired session read-only and offers only Ask Chief about history", async () => {
     const { user } = setup({ botState: "retired", hasSession: true });
     expect(screen.getByText(/Retired · read-only/)).toBeInTheDocument();
+    expect(screen.queryByText("The Chief won’t take a turn.")).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "Stop U2" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Ask Chief about history" }));

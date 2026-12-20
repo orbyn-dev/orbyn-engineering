@@ -161,12 +161,6 @@ export function DirectComposer({
   const canSubmit = !sending && !offline && (chief || ((trimmed.length > 0 || Boolean(quote)) && model.primary !== null && attachmentsReady && !steerBlocked));
   const ariaLabel = chief ? "Ask Chief about " + botName : model.ariaLabel;
   const placeholder = chief ? "Ask Chief about " + botName + "…" : model.placeholder;
-  const enterHint = chief
-    ? (trimmed ? "Enter: Ask Chief about " + botName : "Enter: Ask Chief about history")
-    : model.enterHint;
-  const hint = chief
-    ? "Goes to Chief of Staff with " + botName + "'s context. Review and send it in the Chief draft."
-    : model.statusLine;
   const offlineCopy = connection === "offline"
     ? "Offline · your message stays in this draft and is not rerouted."
     : connection === "service-down"
@@ -412,10 +406,10 @@ export function DirectComposer({
 
   return (
     <div className="crew-direct-composer" role="group" aria-label={chief ? ariaLabel : "Direct message to " + botName}>
-      <DirectRecipientSwitch recipient={recipient} botName={botName} onSelect={setRecipient} />
+      <DirectRecipientSwitch recipient={recipient} botName={botName} readOnly={directReadOnly} onSelect={setRecipient} />
       {directReadOnly ? (
         <div className="crew-direct-readonly" role="note">
-          <p>{model.statusLine} Viewing this transcript starts no run.</p>
+          <p>{model.statusLine}</p>
           <div className="crew-direct-actions">
             <Button small tone="primary" disabled={offline} onClick={() => askChief("")}>
               Ask Chief about history
@@ -550,7 +544,7 @@ export function DirectComposer({
                   disabledReason={attach.pickerDisabledReason}
                 />
               ) : null}
-              <span className="crew-direct-hint">{hint}</span>
+              {!chief && <span className="crew-direct-hint">{model.statusLine}</span>}
               <span className="grow" />
               {model.canStop && onStop ? (
                 <button type="button" className="crew-direct-stop" onClick={() => onStop(botId)}>
@@ -578,20 +572,10 @@ export function DirectComposer({
               </Button>
             </div>
           </div>
-          <div className="crew-direct-foot">
-            <span>
-              {chief
-                ? "Addressed to Chief of Staff · lands in your Chief draft"
-                : "Direct to " + botName + " · sends once · no Chief turn"}
-            </span>
-            <span className="grow" />
-            <span>{enterHint}</span>
-          </div>
-          <p className="crew-direct-note">
-            {chief
-              ? "Attachments stay in the Chief composer; changing the recipient never moves a draft or attachment."
-              : "Attachments stay in this direct draft; changing the recipient never moves them."}
-          </p>
+          {!chief && !steerBlocked && <div className="crew-direct-foot">{model.enterHint}</div>}
+          {!chief && hasAttachments && (
+            <p className="crew-direct-note">Files stay with this draft when you switch recipients.</p>
+          )}
         </>
       )}
     </div>
