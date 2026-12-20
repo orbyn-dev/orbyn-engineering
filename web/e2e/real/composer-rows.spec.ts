@@ -40,10 +40,17 @@ test("a goal shows at the end of the thread and can be cleared", async ({ page }
 test("a narrow composer keeps its controls in the + menu, upward inside the window", async ({ page }) => {
   const id = await fresh(page, "hello");
   await settled(service, id);
+  const composer = page.locator(".composer-box");
+  await expect(composer.getByRole("button", { name: "Composer actions" })).toBeVisible();
+  expect((await composer.boundingBox())!.width).toBeGreaterThan(520);
+  await expect(composer.getByRole("button", { name: /^Profile(?:$|:)/ })).toHaveCount(0);
+  await expect(composer.getByText(/^(?:No profile|Profile)$/)).toHaveCount(0);
   await page.setViewportSize({ width: 420, height: 800 });
   await page.getByRole("button", { name: "Composer actions" }).click();
   const menu = page.getByRole("menu", { name: "Composer actions" });
   await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: /^Profile(?:$|:)/ })).toHaveCount(0);
+  await expect(menu.getByText(/^(?:No profile|Profile)$/)).toHaveCount(0);
   const menuBox = await menu.boundingBox();
   const composerBox = await page.locator(".composer-box").boundingBox();
   expect(menuBox).not.toBeNull();
