@@ -36,24 +36,27 @@ test("cleanup is environment-only and changes only its touched rule", async ({ p
   const { service, projectId, group } = await fixture();
   const mutations: unknown[] = [];
   const legacyWrites: string[] = [];
+  const deletions: string[] = [];
   page.on("request", (request) => {
-    if (request.method() !== "PUT") return;
     const path = new URL(request.url()).pathname;
+    if (request.method() === "POST" && path === "/api/storage/cleanup") deletions.push(path);
+    if (request.method() !== "PUT") return;
     if (path === "/api/settings/preferences") mutations.push(request.postDataJSON());
-    if (path === "/api/preferences") legacyWrites.push(path);
+    if (path === "/api/preferences" || path === `/api/projects/${projectId}/preferences`) legacyWrites.push(path);
   });
   try {
     const project = `${service.page}#/settings/maintenance?project=${encodeURIComponent(group.key)}`;
-    for (const url of [project, `${project}&checkout=${encodeURIComponent(projectId)}`, `${service.page}#/settings/maintenance?project=missing-project`]) {
+    for (const url of [`${service.page}#/settings/maintenance`, project, `${service.page}#/settings/maintenance?project=missing-project`, `${project}&checkout=${encodeURIComponent(projectId)}`]) {
       await page.goto(url);
-      await expect(page.getByText("Choose one environment to configure its telemetry exports.")).toBeVisible();
-      await expect(page.getByRole("heading", { name: "Retention", exact: true })).toHaveCount(0);
-      await expect(deleteNow(page)).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Retention", exact: true })).toBeVisible();
+      await expect(logs(page)).toHaveValue("8");
+      await expect(artifacts(page)).toHaveValue("10");
+      await expect(deleteNow(page)).toBeEnabled();
+      await expect(page.getByRole("button", { name: /^Project scope:/ })).toHaveCount(0);
     }
     expect(await saved(service)).toEqual(INITIAL);
     expect(mutations).toEqual([]);
-    await page.goto(`${service.page}#/settings/maintenance`);
-    await expect(logs(page)).toHaveValue("8");
+    // Edit from the checkout link to prove it cannot redirect this environment write.
     await expect(page.getByRole("button", { name: "Preview", exact: true })).toHaveCount(0);
     await expect(page.getByLabel("Worktrees, days after settling", { exact: true })).toHaveCount(0);
     await logs(page).fill("5");
@@ -73,6 +76,7 @@ test("cleanup is environment-only and changes only its touched rule", async ({ p
     expect(mutations).toEqual([5, null, 8].map((value) => expect.objectContaining({ scope: {}, membership_version: expect.any(String),
       if_match: { storage_cleanup: expect.any(String) }, edits: { storage_cleanup: { op: "set", value: { logs_after_days: value } } } })));
     expect(legacyWrites).toEqual([]);
+    expect(deletions).toEqual([]);
     const legacy = await service.api<{ key: string; project_id: string | null; value: unknown }[]>("GET", `/api/preferences?project_id=${projectId}`);
     expect(legacy.find((entry) => entry.key === "storage_cleanup")?.value).toEqual({ logs_after_days: 1, opaque: "legacy-project" });
     await page.getByRole("heading", { name: "Retention", exact: true }).scrollIntoViewIfNeeded();
@@ -106,7 +110,17 @@ test("stale retention edits keep the draft and preserve concurrent fields", asyn
   } finally { await service.stop(); }
 });
 
-test("a delayed cleanup setting response cannot replace a new scope draft", async ({ page }) => {
+// Maintenance ignores project query changes. Visit a scoped section to unmount the
+// old form without reloading the document and cancelling its pending request.
+async function leaveMaintenance(page: Page, key: string) {
+  await page.evaluate((hash) => { location.hash = hash; }, `#/settings/projects?project=${encodeURIComponent(key)}`);
+  await expect(page.getByRole("button", { name: /^Project scope:/ })).toBeEnabled();
+  await expect(logs(page)).toHaveCount(0);
+  await expect(deleteNow(page)).toHaveCount(0);
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Maintenance", exact: true }).click();
+}
+
+test("a delayed cleanup setting response cannot replace a new environment draft", async ({ page }) => {
   const { service, group } = await fixture();
   let release = () => {};
   let committed = () => {};
@@ -127,14 +141,13 @@ test("a delayed cleanup setting response cannot replace a new scope draft", asyn
     await logs(page).fill("5");
     await logs(page).blur();
     await written;
-    // Maintenance shows no scope picker; a project scope is reached through the address.
-    await page.evaluate((key) => { location.hash = `#/settings/maintenance?project=${encodeURIComponent(key)}`; }, group.key);
-    await expect(logs(page)).toHaveCount(0);
-    await page.evaluate(() => { location.hash = "#/settings/maintenance"; });
+    await leaveMaintenance(page, group.key);
     await expect(logs(page)).toHaveValue("5");
     await logs(page).fill("12");
     release();
-    await (await oldResponse).finished();
+    const delivered = await oldResponse;
+    expect(delivered.ok()).toBe(true);
+    expect(await delivered.finished()).toBeNull();
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(logs(page)).toHaveValue("12");
     expect(await saved(service)).toEqual({ ...INITIAL, logs_after_days: 5 });
@@ -161,7 +174,6 @@ test("a delayed deletion response cannot replace a later environment report", as
   const held = new Promise<void>((resolve) => { release = resolve; });
   const written = new Promise<void>((resolve) => { committed = resolve; });
   let first = true;
-  const oldResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/storage/cleanup");
   await page.route("**/api/storage/cleanup", async (route) => {
     if (route.request().method() !== "POST" || !first) { await route.continue(); return; }
     first = false;
@@ -176,10 +188,7 @@ test("a delayed deletion response cannot replace a later environment report", as
     await confirmDelete(page).click();
     await written;
     expect(existsSync(firstFile)).toBe(false);
-    // The confirmation stays modal while the answer is held, so the scope changes through the address.
-    await page.evaluate((key) => { location.hash = `#/settings/maintenance?project=${encodeURIComponent(key)}`; }, group.key);
-    await expect(deleteNow(page)).toHaveCount(0);
-    await page.evaluate(() => { location.hash = "#/settings/maintenance"; });
+    await leaveMaintenance(page, group.key);
     await expect(deleteNow(page)).toBeVisible();
     const secondFile = expired("second-private.log");
     await deleteNow(page).click();
@@ -189,8 +198,12 @@ test("a delayed deletion response cannot replace a later environment report", as
     await page.getByRole("button", { name: "Last run", exact: true }).click();
     const report = page.getByRole("list", { name: "Cleanup report" });
     await expect(report).toContainText("second-private.log");
+    // Arm only after the second deletion has reported, so its response cannot satisfy this wait.
+    const oldResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/storage/cleanup");
     release();
-    await (await oldResponse).finished();
+    const delivered = await oldResponse;
+    expect(delivered.ok()).toBe(true);
+    expect(await delivered.finished()).toBeNull();
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(report).toContainText("second-private.log");
     await expect(report).not.toContainText("first-private.log");
