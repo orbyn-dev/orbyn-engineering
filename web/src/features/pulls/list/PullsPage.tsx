@@ -72,7 +72,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   const openOnRun = route.name === "pulls" && route.run === true;
   const setSelected = (next: { project: string; number: number; run?: boolean; repo?: string } | null) =>
     navigate(next ? { name: "pulls", project: next.project, number: next.number, ...(next.run ? { run: true } : {}), ...(next.repo ? { repo: next.repo } : {}) } : { name: "pulls" });
-  const [picked, setPicked] = useState<PullRowEntry[]>([]);
+  const [selection, setPicked] = useState<PullRowEntry[]>([]);
   const [merging, setMerging] = useState<PullRowEntry | null>(null);
   const [closing, setClosing] = useState<PullRowEntry | null>(null);
   const [repoByProject, setRepoByProject] = useState<Record<string, string | null>>(place.query?.repoByProject ?? {});
@@ -198,6 +198,14 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   // A load that finishes inside 400 ms shows nothing under the header. A longer one shows the
   // static skeleton, and the rows then fade in as it leaves.
   const skeletonShown = useWaited(loading) || (filterWaiting && details.waited);
+  // A hidden pick must never be closed or become selected again when a delayed row returns.
+  const rowsShown = table && !open && !signedOut && (filterWaiting ? !skeletonShown : !loading);
+  const picked = useMemo(() => {
+    if (!selection.length || !rowsShown) return [];
+    const visible = new Set(rows.map((row) => detailsKey(row.project_id, row.pull.number, row.repo_id)));
+    return selection.filter((row) => visible.has(detailsKey(row.project_id, row.pull.number, row.repo_id)));
+  }, [selection, rowsShown, rows]);
+  if (picked.length !== selection.length) setPicked(picked);
   const [revealed, setRevealed] = useState(false);
   useEffect(() => {
     if (loading) setRevealed(skeletonShown);
