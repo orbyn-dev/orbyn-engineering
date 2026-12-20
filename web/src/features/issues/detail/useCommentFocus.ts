@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { isWide, useLayoutWidth, WIDE_FROM } from "../../../lib/useLayout";
 import { useQueuePlace } from "../../../lib/useQueueReturn";
 
@@ -11,31 +11,20 @@ interface Selection {
 
 const commentPlace = (): { current: Selection | null } => ({ current: null });
 
-/** The replacement detail may still be loading when the user moves on. */
-export function useCancelCommentFocus() {
-  const place = useQueuePlace(commentPlace);
-  useEffect(() => {
-    const cancel = () => { place.current = null; };
-    window.addEventListener("pointerdown", cancel, true);
-    window.addEventListener("keydown", cancel, true);
-    window.addEventListener("hashchange", cancel);
-    return () => {
-      cancel();
-      window.removeEventListener("pointerdown", cancel, true);
-      window.removeEventListener("keydown", cancel, true);
-      window.removeEventListener("hashchange", cancel);
-    };
-  }, [place]);
-}
-
 /** Crossing the split-view breakpoint replaces the comment box, even on the same route. */
-export function useCommentFocus(key: string) {
+export function useCommentFocus(key: string, ready: boolean) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const [continuing, setContinuing] = useState(false);
   const place = useQueuePlace(commentPlace);
   const wide = isWide(useLayoutWidth());
   useLayoutEffect(() => {
     const field = ref.current;
     const saved = place.current;
+    // The old field saves its selection during unmount, after the replacement's first render.
+    if (!field && saved?.key === key && !continuing) {
+      setContinuing(true);
+      return;
+    }
     place.current = null;
     if (!field) return;
     const active = document.activeElement;
@@ -44,10 +33,11 @@ export function useCommentFocus(key: string) {
       field.focus();
       field.setSelectionRange(saved.start, saved.end, saved.direction);
     }
+    if (ready && continuing && document.activeElement === field) field.scrollIntoView?.({ block: "nearest" });
     return () => {
       if (document.activeElement !== field || wide === (window.innerWidth >= WIDE_FROM)) return;
       place.current = { key, start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection };
     };
-  }, [key, place, wide]);
-  return ref;
+  }, [key, place, wide, continuing, ready]);
+  return { ref, continuing };
 }

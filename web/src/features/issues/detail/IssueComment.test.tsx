@@ -264,15 +264,56 @@ it.each([false, true])("keeps a resize selection unless focus moved during the d
   view.rerender(page());
   await waitFor(() => expect(get).toHaveBeenCalled());
   const toggle = screen.getByRole("button", { name: "Show sidebar" });
-  if (moved) fireEvent.pointerDown(toggle);
-  toggle.focus();
-  await act(async () => { release(); });
   const replacement = await box();
   expect(replacement).not.toBe(original);
-  expect(replacement).toHaveValue("One reply");
+  expect(replacement).toHaveFocus();
+  expect([replacement.selectionStart, replacement.selectionEnd, replacement.selectionDirection]).toEqual([1, 5, "backward"]);
+  expect(commentButton()).toBeDisabled();
+  fireEvent.submit(replacement.closest("form")!);
+  expect(mock.writes).toEqual([]);
+  const user = userEvent.setup();
+  if (moved) await user.click(toggle);
+  else await user.keyboard("ur r");
+  await act(async () => { release(); });
+  await waitFor(() => expect(commentButton()).toBeEnabled());
+  expect(await box()).toBe(replacement);
+  expect(mock.writes).toEqual([]);
   if (moved) expect(toggle).toHaveFocus();
   else {
     expect(replacement).toHaveFocus();
-    expect([replacement.selectionStart, replacement.selectionEnd, replacement.selectionDirection]).toEqual([1, 5, "backward"]);
+    expect(replacement).toHaveValue("Our reply");
+    expect(replacement.selectionStart).toBe(5);
   }
+});
+
+it("allows typing but blocks a comment on a cached issue until the fresh read succeeds", async () => {
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  const cached = () => (
+    <QueueScope>
+      <IssueDetail tracker="github" scope="orbyn-dev/orbyn-engineering" issueKey="412" cacheScope="comment-refresh" />
+    </QueueScope>
+  );
+  const { rerender } = render(cached());
+  fireEvent.change(await box(), { target: { value: "Local draft" } });
+  rerender(<QueueScope>{null}</QueueScope>);
+  const get = mock.get;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  vi.spyOn(mock, "get").mockImplementationOnce(async (...args) => {
+    await gate;
+    return get(...args);
+  });
+  rerender(cached());
+  const field = await box();
+  expect(field).toHaveValue("Local draft");
+  expect(field).toBeEnabled();
+  fireEvent.change(field, { target: { value: "Updated draft" } });
+  expect(commentButton()).toBeDisabled();
+  fireEvent.submit(field.closest("form")!);
+  expect(mock.writes).toEqual([]);
+  await act(async () => { release(); });
+  await waitFor(() => expect(commentButton()).toBeEnabled());
+  expect(await box()).toHaveValue("Updated draft");
+  expect(mock.writes).toEqual([]);
 });
